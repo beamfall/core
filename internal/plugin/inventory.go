@@ -15,12 +15,17 @@ import (
 	"github.com/beamfall/plugin-sdk/catalogindex"
 )
 
-const inventorySchemaVersion = 1
+const (
+	inventorySchemaVersion = 1
+	maxInventoryHistory    = 5
+)
 
 var (
 	ErrInventoryConfirmation = errors.New("plugin inventory requires explicit confirmation")
 	ErrInventoryIdentity     = errors.New("plugin inventory identity mismatch")
 	ErrInventoryIncompatible = errors.New("plugin inventory SDK incompatible")
+	ErrInventoryNotFound     = errors.New("plugin not found in dynamic inventory")
+	ErrInventoryNoHistory    = errors.New("no prior plugin inventory snapshot available for rollback")
 )
 
 type BundleOrigin string
@@ -60,6 +65,11 @@ type InventoryEntry struct {
 type inventoryState struct {
 	SchemaVersion int              `json:"schema_version"`
 	Entries       []InventoryEntry `json:"entries"`
+}
+
+type inventoryHistory struct {
+	SchemaVersion int              `json:"schema_version"`
+	Snapshots     []inventoryState `json:"snapshots"`
 }
 
 // IncompatiblePlugin is an intact inventory entry that Core keeps but does not
@@ -160,6 +170,9 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 	if err != nil {
 		return current, false, fmt.Errorf("reject staged plugin inventory: %w", err)
 	}
+	if err := i.pushHistory(i.active); err != nil {
+		return current, false, fmt.Errorf("record plugin inventory history: %w", err)
+	}
 	if err := saveInventoryState(i.activePath(), staged); err != nil {
 		return current, false, fmt.Errorf("promote staged plugin inventory: %w", err)
 	}
@@ -168,6 +181,103 @@ func (i *Inventory) Apply() ([]Bundle, bool, error) {
 		return candidate, true, fmt.Errorf("remove applied plugin inventory: %w", err)
 	}
 	return candidate, true, nil
+}
+
+// Dir returns the filesystem directory backing this inventory.
+func (i *Inventory) Dir() string {
+	return i.dir
+}
+
+// ActiveEntries returns a cloned slice of active dynamic inventory entries.
+func (i *Inventory) ActiveEntries() []InventoryEntry {
+	out := make([]InventoryEntry, len(i.active.Entries))
+	for idx, entry := range i.active.Entries {
+		cloned := entry
+		cloned.Artifact = append([]byte(nil), entry.Artifact...)
+		cloned.Envelope = append([]byte(nil), entry.Envelope...)
+		cloned.Catalog = cloneCatalogEntry(entry.Catalog)
+		out[idx] = cloned
+	}
+	return out
+}
+
+// StagedEntries reads staged.json if present and returns its entries.
+func (i *Inventory) StagedEntries() ([]InventoryEntry, bool, error) {
+	staged, found, err := readInventoryState(i.stagedPath())
+	if err != nil || !found {
+		return nil, found, err
+	}
+	return append([]InventoryEntry(nil), staged.Entries...), true, nil
+}
+
+// HistoryCount reports how many prior snapshots are retained in history.json.
+func (i *Inventory) HistoryCount() (int, error) {
+	hist, err := readInventoryHistory(i.historyPath())
+	if err != nil {
+		return 0, err
+	}
+	return len(hist.Snapshots), nil
+}
+
+// StageRemove stages removal of one dynamically installed plugin bundle.
+// Compiled-in executable plugins cannot be removed via the dynamic inventory and
+// return ErrInventoryNotFound.
+func (i *Inventory) StageRemove(id ID) error {
+	target, found, err := readInventoryState(i.stagedPath())
+	if err != nil {
+		return fmt.Errorf("load staged plugin inventory: %w", err)
+	}
+	if !found {
+		target = cloneInventoryState(i.active)
+	}
+	filtered := make([]InventoryEntry, 0, len(target.Entries))
+	removed := false
+	for _, entry := range target.Entries {
+		bundle, err := decodeInventoryBundle(entry.Artifact)
+		if err == nil && bundle.ID == id {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	if !removed {
+		return ErrInventoryNotFound
+	}
+	target.Entries = filtered
+	if _, _, err := i.validate(target); err != nil {
+		return err
+	}
+	if err := saveInventoryState(i.stagedPath(), target); err != nil {
+		return fmt.Errorf("stage plugin removal: %w", err)
+	}
+	return nil
+}
+
+// StageRollback pops the most recent snapshot from history.json and stages it
+// into staged.json so the next restart/Apply restores it.
+func (i *Inventory) StageRollback() (int, error) {
+	hist, err := readInventoryHistory(i.historyPath())
+	if err != nil {
+		return 0, fmt.Errorf("load plugin inventory history: %w", err)
+	}
+	if len(hist.Snapshots) == 0 {
+		return 0, ErrInventoryNoHistory
+	}
+	prev := cloneInventoryState(hist.Snapshots[len(hist.Snapshots)-1])
+	if prev.SchemaVersion == 0 {
+		prev.SchemaVersion = inventorySchemaVersion
+	}
+	hist.Snapshots = hist.Snapshots[:len(hist.Snapshots)-1]
+	if _, _, err := i.validate(prev); err != nil {
+		return 0, fmt.Errorf("validate rollback snapshot: %w", err)
+	}
+	if err := saveInventoryState(i.stagedPath(), prev); err != nil {
+		return 0, fmt.Errorf("stage plugin rollback: %w", err)
+	}
+	if err := saveInventoryHistory(i.historyPath(), hist); err != nil {
+		return 0, fmt.Errorf("update plugin inventory history: %w", err)
+	}
+	return len(prev.Entries), nil
 }
 
 // Incompatible lists the active inventory entries Core keeps but does not load
@@ -297,6 +407,13 @@ func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
 }
 
 func decodeInventoryBundle(raw []byte) (Bundle, error) {
+	if IsBFP(raw) {
+		pkg, err := ParseBFP(raw)
+		if err != nil {
+			return Bundle{}, err
+		}
+		return pkg.Bundle, nil
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var bundle Bundle
@@ -310,6 +427,41 @@ func decodeInventoryBundle(raw []byte) (Bundle, error) {
 		return Bundle{}, err
 	}
 	return bundle, nil
+}
+
+// ActiveWASMModule holds one SDK-compatible verified WASI plugin package from
+// the active dynamic inventory.
+type ActiveWASMModule struct {
+	Bundle    Bundle
+	Manifest  BFPManifest
+	WasmBytes []byte
+}
+
+// ActiveWASMModules returns verified WASI modules from the active dynamic
+// inventory whose declared Bundle SDK range is compatible with sdk.Version.
+func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
+	modules := make([]ActiveWASMModule, 0)
+	for _, entry := range i.active.Entries {
+		if !IsBFP(entry.Artifact) {
+			continue
+		}
+		pkg, err := ParseBFP(entry.Artifact)
+		if err != nil {
+			return nil, err
+		}
+		if pkg.Manifest.Runtime != BFPRuntimeWasmWASIV1 {
+			continue
+		}
+		if !sdk.CompatibleWithSDK(pkg.Bundle, sdk.Version) {
+			continue
+		}
+		modules = append(modules, ActiveWASMModule{
+			Bundle:    pkg.Bundle,
+			Manifest:  pkg.Manifest,
+			WasmBytes: pkg.WasmBytes,
+		})
+	}
+	return modules, nil
 }
 
 // requireEmbeddedSDK rejects a bundle whose SDK range excludes the embedded
@@ -349,7 +501,7 @@ func validateStageIdentity(bundle Bundle, digest string, req StageBundleRequest)
 }
 
 func requireStageConfirmation(bundle Bundle, digest string, assessment PluginTrustAssessment, req StageBundleRequest) error {
-	if assessment.State != PluginUnsigned && req.Origin != BundleOriginSideloaded {
+	if assessment.State == PluginTrusted && req.Origin != BundleOriginSideloaded {
 		return nil
 	}
 	confirmation := req.Confirmation
@@ -437,5 +589,54 @@ func cloneCatalogEntry(entry *catalogindex.Entry) *catalogindex.Entry {
 	return &cloned
 }
 
-func (i *Inventory) activePath() string { return filepath.Join(i.dir, "last-good.json") }
-func (i *Inventory) stagedPath() string { return filepath.Join(i.dir, "staged.json") }
+func (i *Inventory) pushHistory(prev inventoryState) error {
+	hist, err := readInventoryHistory(i.historyPath())
+	if err != nil {
+		return err
+	}
+	snap := cloneInventoryState(prev)
+	if snap.SchemaVersion == 0 {
+		snap.SchemaVersion = inventorySchemaVersion
+	}
+	hist.SchemaVersion = inventorySchemaVersion
+	hist.Snapshots = append(hist.Snapshots, snap)
+	if len(hist.Snapshots) > maxInventoryHistory {
+		hist.Snapshots = append([]inventoryState(nil), hist.Snapshots[len(hist.Snapshots)-maxInventoryHistory:]...)
+	}
+	return saveInventoryHistory(i.historyPath(), hist)
+}
+
+func readInventoryHistory(path string) (inventoryHistory, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is composed only by this package from its own inventory directory and fixed filename history.json.
+	if errors.Is(err, os.ErrNotExist) {
+		return inventoryHistory{SchemaVersion: inventorySchemaVersion}, nil
+	}
+	if err != nil {
+		return inventoryHistory{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var hist inventoryHistory
+	if err := decoder.Decode(&hist); err != nil {
+		return inventoryHistory{}, err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return inventoryHistory{}, errors.New("plugin inventory history has trailing JSON")
+	}
+	if hist.SchemaVersion != inventorySchemaVersion {
+		return inventoryHistory{}, fmt.Errorf("plugin inventory history schema %d, want %d", hist.SchemaVersion, inventorySchemaVersion)
+	}
+	return hist, nil
+}
+
+func saveInventoryHistory(path string, hist inventoryHistory) error {
+	raw, err := json.MarshalIndent(hist, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeStateFile(path, raw)
+}
+
+func (i *Inventory) activePath() string  { return filepath.Join(i.dir, "last-good.json") }
+func (i *Inventory) stagedPath() string  { return filepath.Join(i.dir, "staged.json") }
+func (i *Inventory) historyPath() string { return filepath.Join(i.dir, "history.json") }

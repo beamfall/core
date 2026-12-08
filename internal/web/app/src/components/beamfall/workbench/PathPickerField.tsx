@@ -109,7 +109,7 @@ const BLOCKING = new Set(["outside-roots", "server-cannot-see-path", "blockliste
 function hostDistributionClass(): string | undefined {
   const host = getBeamfallHost();
   if (host?.clientClass === "ipad-manager-app-store") return "appStore";
-  if (host?.clientClass === "apple-manager-macos-direct") return "directDistribution";
+  if (host?.clientClass === "apple-manager-macos-direct") return "direct";
   return undefined;
 }
 

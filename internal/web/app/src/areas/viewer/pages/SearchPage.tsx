@@ -18,11 +18,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { fetchClientPrefs, fetchSemanticCapability } from "@/lib/graphql";
-import type { ClientPref, SearchMode, SemanticCapabilityInfo } from "@/lib/graphql/types";
+import { fetchPluginSurfaces, isPluginSurfaceAllowedForHost } from "@/lib/graphql/pluginSurfaces";
+import type {
+  ClientPref,
+  PluginSurfaceDescriptor,
+  SearchMode,
+  SemanticCapabilityInfo,
+} from "@/lib/graphql/types";
 import { useDisplayLocale, useI18n } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 import { MediaItemCard } from "../components/MediaItemCard";
+import { PluginSurfaceRenderer } from "../components/PluginSurfaceRenderer";
 import { ViewerActions } from "../components/ViewerActions";
 import { availableModes } from "../lib/searchModes";
 import {
@@ -68,6 +76,7 @@ export function SearchPage() {
   const [mode, setMode] = useState<SearchMode>("keyword");
   const [caps, setCaps] = useState<SemanticCapabilityInfo[]>([]);
   const [prefs, setPrefs] = useState<ClientPref[]>([]);
+  const [searchSurfaces, setSearchSurfaces] = useState<PluginSurfaceDescriptor[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const live = useLiveSearch(query, mode, libraryIDFilter);
   useSearchShortcut(inputRef);
@@ -81,10 +90,18 @@ export function SearchPage() {
       if (c.status === "fulfilled") setCaps(c.value);
       if (p.status === "fulfilled") setPrefs(p.value);
     });
+    const appStore = isBeamfallAppStoreHost();
+    void fetchPluginSurfaces("search", displayLocale)
+      .then((surfaces) => {
+        if (alive) {
+          setSearchSurfaces(surfaces.filter((s) => isPluginSurfaceAllowedForHost(s, appStore)));
+        }
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
-  }, []);
+  }, [displayLocale]);
 
   const modes = availableModes(caps, prefs);
   // If the selected mode is no longer offered (caps/prefs changed), fall back to
@@ -287,6 +304,15 @@ export function SearchPage() {
             )}
           </section>
         )}
+        {live.term.trim().length >= 2 &&
+          searchSurfaces.map((surface) => (
+            <PluginSurfaceRenderer
+              key={`${surface.pluginID}:${surface.surfaceID}`}
+              surface={surface}
+              query={live.term}
+              showWorkflowLink
+            />
+          ))}
       </div>
     </AppShell>
   );

@@ -102,6 +102,7 @@ type Supervisor struct {
 	capabilities      []string
 	pendingActions    map[string]chan error
 	pendingExtensions map[string]chan extensionResult
+	pendingSurfaces   map[string]chan surfaceResult
 	generation        *GenerationLease
 }
 
@@ -123,7 +124,10 @@ func NewSupervisor(pluginID string, artifact Artifact, host *Host, logger *slog.
 	}
 	var caps []string
 	if host != nil && host.deps.Extensions != nil {
-		caps = []string{CapabilityExtensionsV1}
+		caps = append(caps, CapabilityExtensionsV1)
+	}
+	if host != nil && host.deps.State != nil {
+		caps = append(caps, CapabilityPluginSurfaceV1)
 	}
 	return &Supervisor{
 		pluginID:      pluginID,

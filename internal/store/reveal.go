@@ -44,15 +44,19 @@ func hashRevealPINArgon2(ctx context.Context, pin string, salt []byte) string {
 // value tagged argon2: is checked with argon2id (salt required); any other
 // shape is treated as the legacy bare-sha256 verifier (HashDeviceSecret),
 // which carried no per-Profile salt.
-func verifyRevealPINHash(ctx context.Context, stored string, salt []byte, pin string) bool {
+func verifyRevealPINHash(ctx context.Context, stored string, salt []byte, pin string) (bool, error) {
 	if strings.HasPrefix(stored, revealArgon2Prefix) {
 		if len(salt) == 0 {
-			return false
+			return false, nil
 		}
-		want := hashRevealPINArgon2(ctx, pin, salt)
-		return subtle.ConstantTimeCompare([]byte(stored), []byte(want)) == 1
+		key, err := deriveCredentialKeyBounded(ctx, pin, salt, revealArgon2Time, revealArgon2Memory, revealArgon2Threads, revealArgon2KeyLen)
+		if err != nil {
+			return false, err
+		}
+		want := revealArgon2Prefix + hex.EncodeToString(key)
+		return subtle.ConstantTimeCompare([]byte(stored), []byte(want)) == 1, nil
 	}
-	return subtle.ConstantTimeCompare([]byte(stored), []byte(HashDeviceSecret(pin))) == 1
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(HashDeviceSecret(pin))) == 1, nil
 }
 
 // SetProfileRevealPIN stores the reveal PIN verifier for an adult Profile.
@@ -133,7 +137,11 @@ func (s *Store) VerifyRevealPIN(ctx context.Context, id ProfileID, pin string) e
 	if !hash.Valid || hash.String == "" {
 		return ErrNoRevealPath
 	}
-	if !verifyRevealPINHash(ctx, hash.String, salt, pin) {
+	ok, err := verifyRevealPINHash(ctx, hash.String, salt, pin)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return ErrRevealPINMismatch
 	}
 	if !strings.HasPrefix(hash.String, revealArgon2Prefix) {

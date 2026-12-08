@@ -130,19 +130,11 @@ func NewRevocationConsumer(revocationsURL, cachePath string, roots PluginTrustRo
 	if err != nil {
 		return nil, err
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
 	return &RevocationConsumer{
 		url:       cleaned,
 		cachePath: cachePath,
 		roots:     roots,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		client:    newSafeRegistryHTTPClient(10 * time.Second),
 	}, nil
 }
 
@@ -175,6 +167,12 @@ func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error
 		return RevocationStatus{List: cached, Stale: cachedRaw != nil}, errors.Join(cacheErr, fmt.Errorf("cache plugin revocations: %w", err))
 	}
 	return RevocationStatus{List: candidate, Stale: false}, cacheErr
+}
+
+// CachedOnly returns the locally cached verified revocation list without network I/O.
+func (c *RevocationConsumer) CachedOnly() (RevocationStatus, error) {
+	cachedRaw, cached, cacheErr := c.loadCache()
+	return RevocationStatus{List: cached, Stale: cachedRaw != nil}, cacheErr
 }
 
 func (c *RevocationConsumer) loadCache() ([]byte, RevocationList, error) {

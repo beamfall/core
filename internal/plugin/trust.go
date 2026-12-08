@@ -159,28 +159,34 @@ func AssessArtifactTrust(
 	}
 	registryRoot, registryKnown := roots.Registries[envelope.RegistryKeyID]
 	_, checksKnown := roots.ChecksVersions[envelope.ChecksVersion]
+	registryChecksBound := false
 	if registryKnown {
 		// The v1 countersignature contract covers author_signed but not
-		// checks_version, so each trusted registry root must bind exactly one
-		// checks version to prevent allowed-to-allowed version substitution.
-		if len(registryRoot.ChecksVersions) != 1 {
+		// checks_version, so each trusted registry root binds at most one
+		// checks version; multiple versions would allow allowed-to-allowed
+		// version substitution, while zero bound versions leaves checks_version
+		// unauthenticated (Unrecognized) while still verifying the signature.
+		if len(registryRoot.ChecksVersions) > 1 {
 			return trustAssessment(PluginTampered)
-		}
-		if checksKnown {
-			if _, bound := registryRoot.ChecksVersions[envelope.ChecksVersion]; !bound {
-				return trustAssessment(PluginTampered)
-			}
 		}
 		payload, err := canonicalArtifactSigned(canonicalManifest, envelope.AuthorSignature)
 		if err != nil || len(registryRoot.PublicKey) != ed25519.PublicKeySize || !ed25519.Verify(registryRoot.PublicKey, payload, registrySignature) {
 			return trustAssessment(PluginTampered)
+		}
+		if len(registryRoot.ChecksVersions) == 1 {
+			registryChecksBound = true
+			if checksKnown {
+				if _, bound := registryRoot.ChecksVersions[envelope.ChecksVersion]; !bound {
+					return trustAssessment(PluginTampered)
+				}
+			}
 		}
 	}
 
 	if containsTrustKeyID(revokedAuthorKeyIDs, envelope.AuthorKeyID) {
 		return trustAssessment(PluginRevoked)
 	}
-	if !authorKnown || !registryKnown || !checksKnown {
+	if !authorKnown || !registryKnown || !checksKnown || !registryChecksBound {
 		return trustAssessment(PluginUnrecognized)
 	}
 	return trustAssessment(PluginTrusted)

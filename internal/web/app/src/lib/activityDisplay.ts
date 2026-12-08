@@ -339,6 +339,24 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
     "activityNounPlugin",
     "plugin",
   ),
+  "plugin.publish_artifact": label(
+    "plugins",
+    "activityEventPluginPublishArtifact",
+    "activityNounPlugin",
+    "plugin",
+  ),
+  "plugin.extension_invoke": label(
+    "plugins",
+    "activityEventPluginExtensionInvoke",
+    "activityNounPlugin",
+    "plugin",
+  ),
+  "plugin.extension_bind": label(
+    "plugins",
+    "activityEventPluginExtensionBind",
+    "activityNounPlugin",
+    "plugin",
+  ),
   "capability.toggle": label(
     "plugins",
     "activityEventCapabilityToggle",

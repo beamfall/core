@@ -55,7 +55,11 @@ func CheckAdminPassword(ctx context.Context, st *store.Store, attempt AdminPassw
 		if !locked.IsZero() {
 			return ErrAdminLocked
 		}
-		return verifyAdminPasswordKDF(ctx, st, password)
+		err = verifyAdminPasswordKDF(ctx, st, password)
+		if errors.Is(err, store.ErrCredentialKDFBusy) {
+			return ErrAdminBusy
+		}
+		return err
 	})
 }
 

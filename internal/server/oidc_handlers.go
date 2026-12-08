@@ -68,6 +68,9 @@ func NewOIDCController(cfg oidc.ProviderConfig, providerName string, st OIDCStor
 	if clock == nil {
 		clock = time.Now
 	}
+	if httpClient == nil {
+		httpClient = oidc.NewHTTPClient(validated.AllowInsecureLoopback)
+	}
 	return &OIDCController{
 		cfg:          validated,
 		providerName: name,
@@ -166,16 +169,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure mirrors requestIsHTTPS for LAN HTTP compatibility; HttpOnly and SameSite=Lax are set.
-		Name:     oidcStateCookieName,
-		Value:    tx.State,
-		Path:     "/api/web/oidc",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   600,
-		Expires:  tx.ExpiresAt.UTC(),
-		Secure:   requestIsHTTPS(r),
-	})
+	setOIDCStateCookie(w, r, tx.State, tx.ExpiresAt)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"authorizationURL": authURL,
 		"state":            tx.State,
@@ -183,11 +177,32 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func oidcStateCookiePath(r *http.Request) string {
+	cookiePath := "/api/web/oidc"
+	if base := baseURLFromRequest(r); base != nil && base.Path != "" {
+		return base.Path + cookiePath
+	}
+	return cookiePath
+}
+
+func setOIDCStateCookie(w http.ResponseWriter, r *http.Request, state string, expires time.Time) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure mirrors requestIsHTTPS for LAN HTTP compatibility; HttpOnly and SameSite=Lax are set.
+		Name:     oidcStateCookieName,
+		Value:    state,
+		Path:     oidcStateCookiePath(r),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   600,
+		Expires:  expires.UTC(),
+		Secure:   requestIsHTTPS(r),
+	})
+}
+
 func clearOIDCStateCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure mirrors requestIsHTTPS for LAN HTTP compatibility; HttpOnly and SameSite=Lax are set.
 		Name:     oidcStateCookieName,
 		Value:    "",
-		Path:     "/api/web/oidc",
+		Path:     oidcStateCookiePath(r),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,

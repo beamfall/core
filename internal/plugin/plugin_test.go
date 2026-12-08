@@ -1060,3 +1060,72 @@ func TestInventoryRegistryStandingByOrigin(t *testing.T) {
 		t.Fatalf("inventory bundle standing = %#v, %v; want %#v", gotStagedStanding, ok, stagedStanding)
 	}
 }
+
+func TestRegistryIsOfficialSigned(t *testing.T) {
+	var nilReg *Registry
+	if nilReg.IsOfficialSigned("starlog") {
+		t.Fatal("nil Registry returned IsOfficialSigned == true")
+	}
+
+	b1 := validBundle()
+	builtinReg, err := NewBuiltinRegistry([]Bundle{b1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !builtinReg.IsOfficialSigned(b1.ID) {
+		t.Fatal("builtin registry bundle should have IsOfficialSigned == true")
+	}
+	if builtinReg.IsOfficialSigned("missing") {
+		t.Fatal("unknown plugin ID should have IsOfficialSigned == false")
+	}
+
+	sideloadReg, err := NewRegistry([]Bundle{b1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sideloadReg.IsOfficialSigned(b1.ID) {
+		t.Fatal("generic NewRegistry bundle should have IsOfficialSigned == false")
+	}
+
+	makeMinimal := func(id ID) Bundle {
+		return Bundle{
+			ID:           id,
+			Version:      "1.0.0",
+			SDKFloor:     sdk.Version,
+			SDKCeiling:   sdk.Version,
+			DisplayName:  L(string(id)),
+			MediaLabel:   L("Item"),
+			MediaClasses: []string{"video"},
+			Layouts:      []LayoutSpec{{ID: "home", Role: "browse"}},
+		}
+	}
+	dynOfficialSigned := makeMinimal("dyn-official")
+	dynCommunity := makeMinimal("dyn-community")
+	dynSideloaded := makeMinimal("dyn-sideloaded")
+	dynOfficialUnsigned := makeMinimal("dyn-official-unsigned")
+
+	invReg, err := NewInventoryRegistry(
+		[]Bundle{b1, dynOfficialSigned, dynCommunity, dynSideloaded, dynOfficialUnsigned},
+		map[ID]bool{b1.ID: true},
+		map[ID]PluginStanding{
+			dynOfficialSigned.ID:   {Provenance: ProvenanceFirstParty, TrustState: PluginTrusted},
+			dynCommunity.ID:        {Provenance: ProvenanceThirdParty, TrustState: PluginTrusted},
+			dynSideloaded.ID:       {Provenance: ProvenanceSideloaded, TrustState: PluginUnsigned},
+			dynOfficialUnsigned.ID: {Provenance: ProvenanceFirstParty, TrustState: PluginUnsigned},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !invReg.IsOfficialSigned(b1.ID) {
+		t.Fatal("inventory builtin should have IsOfficialSigned == true")
+	}
+	if !invReg.IsOfficialSigned(dynOfficialSigned.ID) {
+		t.Fatal("dynamic first-party trusted bundle should have IsOfficialSigned == true")
+	}
+	for _, id := range []ID{dynCommunity.ID, dynSideloaded.ID, dynOfficialUnsigned.ID} {
+		if invReg.IsOfficialSigned(id) {
+			t.Fatalf("%s unexpectedly reported IsOfficialSigned == true", id)
+		}
+	}
+}

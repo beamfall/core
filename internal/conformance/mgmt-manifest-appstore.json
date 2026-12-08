@@ -266,6 +266,10 @@
       "effect": "read"
     },
     {
+      "field": "pluginconfig",
+      "effect": "read"
+    },
+    {
       "field": "precomputeplaybackrenditions",
       "effect": "write"
     },

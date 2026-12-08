@@ -122,6 +122,9 @@ const (
 	// ActivityPluginFileMutationRequest audits a high-risk file-mutation request
 	// a worker submits through the audited mutation path (never a direct write).
 	ActivityPluginFileMutationRequest = "plugin.file_mutation_request"
+	// ActivityPluginPublishArtifact audits a high-risk publish-artifact request
+	// submitted through the Integration Host API (CORE/ADR-0058).
+	ActivityPluginPublishArtifact = "plugin.publish_artifact"
 	// ActivityPluginProfileLink audits a high-risk per-Profile account-link
 	// write made through the Integration Host API. TargetID is the plugin id;
 	// the target Profile is recorded separately in ProfileID.

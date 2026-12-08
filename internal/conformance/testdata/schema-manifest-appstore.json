@@ -620,6 +620,11 @@
     "tier": "session"
   },
   {
+    "field": "invokepluginsurfaceaction",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "issueofflinepackdownloadgrant",
     "effect": "write",
     "tier": "session"
@@ -1105,7 +1110,22 @@
     "tier": "admin"
   },
   {
+    "field": "pluginconfig",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "plugins",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "pluginsurfacequery",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "pluginsurfaces",
     "effect": "read",
     "tier": "session"
   },

@@ -1639,6 +1639,18 @@ export interface PluginActivationInfo {
   scrapers: PluginScraperInfo[];
 }
 
+export interface PluginConfigConditionInfo {
+  field: string;
+  equals: string;
+}
+
+export interface PluginScopedConfigInfo {
+  pluginID: string;
+  scope: string;
+  scopeID?: string;
+  fields: PluginConfigFieldInfo[];
+}
+
 /** Typed, non-secret plugin configuration field (graph.PluginConfigFieldInfo). */
 export interface PluginConfigFieldInfo {
   name: string;
@@ -1649,6 +1661,18 @@ export interface PluginConfigFieldInfo {
   value?: string;
   configured: boolean;
   options?: PluginConfigOptionInfo[];
+  description?: DisplayString;
+  group?: string;
+  scopes?: string[];
+  advanced?: boolean;
+  min?: number;
+  max?: number;
+  pattern?: string;
+  maxLength?: number;
+  visibleWhen?: PluginConfigConditionInfo;
+  effectiveSource?: string;
+  inheritedValue?: string;
+  overridden?: boolean;
 }
 
 export interface PluginConfigOptionInfo {
@@ -1749,6 +1773,124 @@ export interface ConsoleConfigInfo {
    */
   stripPhotoMetadata?: boolean;
   plugins: PluginActivationInfo[];
+}
+
+export interface UninstallPluginDataResult extends ConsoleConfigInfo {
+  purged?: number;
+}
+
+export interface PluginOutboundOriginInfo {
+  origin: string;
+  approved: boolean;
+}
+
+export interface PluginRegistryKeyInfo {
+  kid: string;
+  publicKey: string;
+}
+
+export interface PluginRegistrySourceInfo {
+  id: string;
+  name: string;
+  baseURL: string;
+  catalogURL?: string;
+  revocationsURL?: string;
+  publicKeys: PluginRegistryKeyInfo[];
+  authorKeys?: PluginRegistryKeyInfo[];
+  checksVersion?: string;
+  allowThirdParty: boolean;
+  allowUnsigned?: boolean;
+  official?: boolean;
+  enabled: boolean;
+}
+
+export interface PluginRegistrySourceInput {
+  id: string;
+  name: string;
+  baseURL: string;
+  catalogURL?: string;
+  revocationsURL?: string;
+  publicKeys?: PluginRegistryKeyInfo[] | Record<string, string>;
+  authorKeys?: PluginRegistryKeyInfo[] | Record<string, string>;
+  checksVersion?: string;
+  allowThirdParty?: boolean;
+  allowUnsigned?: boolean;
+  enabled: boolean;
+}
+
+export interface PluginRegistryConfigInfo {
+  offlineMode: boolean;
+  registries: PluginRegistrySourceInfo[];
+  historyCount: number;
+  pendingRestart: boolean;
+}
+
+export interface PluginCatalogEntryInfo {
+  registryID: string;
+  pluginID: string;
+  version: string;
+  sdkFloor: string;
+  sdkCeiling: string;
+  deliveryRef: string;
+  artifactSHA256: string;
+  license: string;
+  official?: boolean;
+  installed: boolean;
+  installedVersion?: string;
+  staged: boolean;
+  stale: boolean;
+}
+
+export interface PluginCatalogResultInfo {
+  stale: boolean;
+  offlineMode: boolean;
+  entries: PluginCatalogEntryInfo[];
+}
+
+export interface PluginInstallResultInfo {
+  pluginID: string;
+  version: string;
+  artifactSHA256: string;
+  origin: string;
+  provenance: string;
+  trustState: string;
+  pendingRestart: boolean;
+  historyCount: number;
+}
+
+export interface PluginHotReloadResultInfo {
+  applied: boolean;
+  loaded: string[];
+  unloaded: string[];
+  reloaded: string[];
+  pendingRestart: boolean;
+}
+
+export interface PluginDiagnosticLogEntry {
+  timestamp: string;
+  level: string;
+  message: string;
+}
+
+export interface PluginDiagnosticsInfo {
+  pluginID: string;
+  runtime: string;
+  version?: string;
+  loadedAt?: string;
+  capabilities: string[];
+  callCount: number;
+  errorCount: number;
+  lastError?: string;
+  lastCallAt?: string;
+  avgLatencyMS: number;
+  p95LatencyMS: number;
+  lastLatencyMS: number;
+  outboundCalls: number;
+  stateOps: number;
+  extensionCalls: number;
+  catalogOps: number;
+  playbackOps: number;
+  recentLogs: PluginDiagnosticLogEntry[];
 }
 
 /** One enrolled device in the Console device-administration list (graph.DeviceInfo, ADR-0081). */
@@ -2665,4 +2807,80 @@ export interface AccessRequestInfo {
   createdAt: string;
   ttlExpiresAt: string;
   responder: string;
+}
+
+export interface PluginSurfaceDescriptor {
+  pluginID: string;
+  surfaceID: string;
+  placement: "search" | "workflow" | string;
+  title: string;
+  navLabel?: string;
+  description?: string;
+  searchPlaceholder?: string;
+  searchable: boolean;
+  adminOnly: boolean;
+  healthy: boolean;
+  officialSigned?: boolean;
+  pluginProvenance?: string;
+  pluginTrustState?: string;
+  storeSensitivity?: string;
+}
+
+export interface PluginSurfaceFilterOption {
+  id: string;
+  label: string;
+}
+
+export interface PluginSurfaceMetaField {
+  label: string;
+  value: string;
+}
+
+export interface PluginSurfaceItemAction {
+  id: string;
+  label: string;
+  tone?: "default" | "primary" | "danger" | string;
+  disabled?: boolean;
+  confirmMessage?: string;
+  promptLabel?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface PluginSurfaceHeaderToggle {
+  id: string;
+  label: string;
+  description?: string;
+  checked: boolean;
+  actionID: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface PluginSurfaceItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  imageURL?: string;
+  badgeLabel?: string;
+  badgeTone?: "neutral" | "accent" | "success" | "warning" | "danger" | string;
+  mediaID?: string;
+  meta?: PluginSurfaceMetaField[];
+  actions?: PluginSurfaceItemAction[];
+}
+
+export interface PluginSurfaceQueryResponse {
+  title?: string;
+  emptyMessage?: string;
+  workflowSurfaceID?: string;
+  filters?: PluginSurfaceFilterOption[];
+  headerToggles?: PluginSurfaceHeaderToggle[];
+  headerActions?: PluginSurfaceItemAction[];
+  items: PluginSurfaceItem[];
+}
+
+export interface PluginSurfaceActionResponse {
+  ok: boolean;
+  message?: string;
+  refresh: boolean;
+  item?: PluginSurfaceItem | null;
 }

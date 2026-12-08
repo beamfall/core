@@ -44,10 +44,10 @@ func TestPluginWorkerSurfaceDescriptorsServerDeclared(t *testing.T) {
 	if len(info.LifecycleActions) == 0 {
 		t.Fatal("server must declare the closed lifecycle action set")
 	}
-	// The descriptor is pure data and advertises only implemented actions.
-	wantActions := []string{"apply-update", "disable", "run-action"}
+	// The descriptor is pure data and advertises all seven implemented lifecycle actions.
+	wantActions := []string{"apply-update", "check-update", "disable", "restart-worker", "run-action", "stage-update", "test-connection"}
 	if !slices.Equal(info.LifecycleActions, wantActions) {
-		t.Fatalf("executable lifecycle actions = %v, want apply/disable/run", info.LifecycleActions)
+		t.Fatalf("executable lifecycle actions = %v, want %v", info.LifecycleActions, wantActions)
 	}
 }
 
@@ -91,18 +91,30 @@ func TestAdvertisedLifecycleActionsDispatchAndExecute(t *testing.T) {
 			t.Fatalf("advertised lifecycle action %q was not dispatchable: %#v", action, errs)
 		}
 		switch action {
+		case integrationhost.ActionCheckUpdate:
+			if lifecycle.checkCalls != 1 || lifecycle.pluginID != "demo" {
+				t.Fatalf("check-update effect = checkCalls %d plugin %q", lifecycle.checkCalls, lifecycle.pluginID)
+			}
+		case integrationhost.ActionStageUpdate:
+			if lifecycle.stageCalls != 1 || lifecycle.pluginID != "demo" {
+				t.Fatalf("stage-update effect = stageCalls %d plugin %q", lifecycle.stageCalls, lifecycle.pluginID)
+			}
 		case integrationhost.ActionApplyUpdate:
 			if lifecycle.calls != 1 || lifecycle.pluginID != "demo" {
 				t.Fatalf("apply-update effect = calls %d plugin %q", lifecycle.calls, lifecycle.pluginID)
+			}
+		case integrationhost.ActionRestartWorker:
+			if runner.restartCalls != 1 || runner.pluginID != "demo" {
+				t.Fatalf("restart-worker effect = restartCalls %d plugin %q", runner.restartCalls, runner.pluginID)
 			}
 		case integrationhost.ActionDisable:
 			worker, ok, err := st.IntegrationWorker(context.Background(), "demo")
 			if err != nil || !ok || worker.State != "disabled" {
 				t.Fatalf("disable effect = worker %+v ok %v err %v", worker, ok, err)
 			}
-		case integrationhost.ActionRunAction:
-			if runner.calls != 1 || runner.pluginID != "demo" || runner.actionID != "test-connection" {
-				t.Fatalf("run-action effect = calls %d plugin %q action %q", runner.calls, runner.pluginID, runner.actionID)
+		case integrationhost.ActionRunAction, integrationhost.ActionTestConnection:
+			if runner.calls == 0 || runner.pluginID != "demo" {
+				t.Fatalf("%s effect = calls %d plugin %q action %q", action, runner.calls, runner.pluginID, runner.actionID)
 			}
 		default:
 			t.Fatalf("advertised lifecycle action %q has no asserted effect", action)
@@ -111,8 +123,22 @@ func TestAdvertisedLifecycleActionsDispatchAndExecute(t *testing.T) {
 }
 
 type recordingIntegrationLifecycle struct {
-	pluginID string
-	calls    int
+	pluginID   string
+	calls      int
+	checkCalls int
+	stageCalls int
+}
+
+func (r *recordingIntegrationLifecycle) CheckUpdate(_ context.Context, pluginID string) (integrationhost.VerifiedUpdateCandidate, error) {
+	r.pluginID = pluginID
+	r.checkCalls++
+	return integrationhost.VerifiedUpdateCandidate{PluginID: pluginID, Version: "1.0.1"}, nil
+}
+
+func (r *recordingIntegrationLifecycle) StageUpdate(_ context.Context, pluginID string) (integrationhost.VerifiedUpdateCandidate, error) {
+	r.pluginID = pluginID
+	r.stageCalls++
+	return integrationhost.VerifiedUpdateCandidate{PluginID: pluginID, Version: "1.0.1"}, nil
 }
 
 func (r *recordingIntegrationLifecycle) ApplyUpdate(_ context.Context, pluginID string) error {
@@ -362,15 +388,22 @@ func installVerifiedGraphWorker(t *testing.T, st *store.Store, handler *Handler,
 }
 
 type fakeActionRunner struct {
-	pluginID string
-	actionID string
-	calls    int
+	pluginID     string
+	actionID     string
+	calls        int
+	restartCalls int
 }
 
 func (f *fakeActionRunner) RunAction(_ context.Context, pluginID, actionID string) error {
 	f.pluginID = pluginID
 	f.actionID = actionID
 	f.calls++
+	return nil
+}
+
+func (f *fakeActionRunner) RestartWorker(_ context.Context, pluginID string) error {
+	f.pluginID = pluginID
+	f.restartCalls++
 	return nil
 }
 
@@ -386,5 +419,188 @@ func TestDeclaredDormantLifecycleActionsFailExplicitly(t *testing.T) {
 		if len(errs) == 0 {
 			t.Fatalf("%s must fail explicitly until its runtime controller is wired", action)
 		}
+	}
+}
+
+type fakeWASMActionRunner struct {
+	fakeActionRunner
+	wasmPlugins map[string]bool
+	lastInputs  map[string]string
+}
+
+func (f *fakeWASMActionRunner) HasWASMActionProvider(pluginID string) bool {
+	return f.wasmPlugins[pluginID]
+}
+
+func (f *fakeWASMActionRunner) RunActionWithInputs(_ context.Context, pluginID, actionID string, inputs map[string]string) error {
+	f.pluginID = pluginID
+	f.actionID = actionID
+	f.lastInputs = inputs
+	f.calls++
+	return nil
+}
+
+func TestWASMBundleDescriptorActionAndInputValidation(t *testing.T) {
+	st := storetest.Open(t)
+	minCount := 1.0
+	maxCount := 10.0
+	wasmBundle := plugin.Bundle{
+		ID:          "wasm-action-demo",
+		DisplayName: plugin.L("WASM Action Demo"),
+		MediaLabel:  plugin.L("Demo"),
+		Version:     "1.0.0",
+		Layouts:     []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		Permissions: []plugin.PermissionSpec{
+			{Kind: "declared-outbound", Label: plugin.L("Declared outbound access"), Description: plugin.L("Allows the plugin to send data to operator-approved network destinations."), Context: plugin.L("Need outbound")},
+		},
+		Actions: []plugin.ActionSpec{
+			{
+				ID:                  "sync-now",
+				Label:               plugin.L("Sync Now"),
+				Risk:                "low",
+				RequiredPermissions: []string{"declared-outbound"},
+				InputFields: []plugin.ConfigFieldSpec{
+					{Name: "limit", Type: "number", Label: plugin.L("Limit"), Min: &minCount, Max: &maxCount, Required: true},
+					{Name: "tag", Type: "text", Label: plugin.L("Tag"), Pattern: `^[a-z]+$`, MaxLength: 8},
+				},
+			},
+		},
+	}
+	reg, err := newTestPluginRegistry([]plugin.Bundle{wasmBundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandlerWithPlugins(st, reg)
+	runner := &fakeWASMActionRunner{wasmPlugins: map[string]bool{"wasm-action-demo": true}}
+	handler.SetIntegrationActionRunner(runner)
+
+	if err := st.SetPluginGrant(context.Background(), store.PluginGrantRow{
+		PluginID: "wasm-action-demo",
+		Kind:     "declared-outbound",
+		Approved: true,
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	openManagerAdminSession(t, st)
+
+	// Out-of-range numeric input and non-matching pattern must fail via ValidateConfigFieldValue.
+	_, errs := post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":99}}}`,
+		authorizeManager)
+	if len(errs) == 0 || runner.calls != 0 {
+		t.Fatalf("expected limit > max to be rejected, got errs=%#v calls=%d", errs, runner.calls)
+	}
+	_, errs = post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":5,"tag":"BAD_123"}}}`,
+		authorizeManager)
+	if len(errs) == 0 || runner.calls != 0 {
+		t.Fatalf("expected invalid pattern to be rejected, got errs=%#v calls=%d", errs, runner.calls)
+	}
+
+	// Valid WASM descriptor action dispatches via consoleManagedBundle fallback.
+	_, errs = post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":5,"tag":"ok"}}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("valid WASM action errs = %#v", errs)
+	}
+	if runner.calls != 1 || runner.actionID != "sync-now" || runner.lastInputs["limit"] != "5" || runner.lastInputs["tag"] != "ok" {
+		t.Fatalf("runner = %+v", runner)
+	}
+
+	// Non-WASM active bundle without a verified worker manifest must still fail closed.
+	runner.wasmPlugins["wasm-action-demo"] = false
+	_, errs = post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":5}}}`,
+		authorizeManager)
+	if len(errs) == 0 {
+		t.Fatal("expected non-WASM bundle without worker manifest to be rejected")
+	}
+}
+
+type recordingLocalOutboundLifecycle struct {
+	recordingIntegrationLifecycle
+	policy plugin.OutboundPolicy
+}
+
+func (r *recordingLocalOutboundLifecycle) OutboundPolicy(_ context.Context, _ string) (plugin.OutboundPolicy, bool, error) {
+	return r.policy, true, nil
+}
+
+func (r *recordingLocalOutboundLifecycle) ApproveOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.Approve(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func (r *recordingLocalOutboundLifecycle) RevokeOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.Revoke(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func (r *recordingLocalOutboundLifecycle) ApproveLocalOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.ApproveLocal(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func (r *recordingLocalOutboundLifecycle) RevokeLocalOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.RevokeLocal(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func TestSetPluginLocalOutboundOrigin(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newConsoleHandler(t, st)
+	installVerifiedGraphWorker(t, st, handler, "demo")
+	policy, err := plugin.NewOutboundPolicy(plugin.OutboundDeclaration{PluginID: "demo"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.integrationLifecycle = &recordingLocalOutboundLifecycle{policy: policy}
+	openManagerAdminSession(t, st)
+
+	data, errs := post(t, handler,
+		`{"query":"mutation L($pluginID:String!,$origin:String!,$approved:Boolean!){ setPluginLocalOutboundOrigin(pluginID:$pluginID,origin:$origin,approved:$approved){ pluginID localOutboundOrigins } }","variables":{"pluginID":"demo","origin":"HTTP://192.168.1.50:8989/","approved":true}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("approve local outbound errs = %#v", errs)
+	}
+	var info PluginWorkerInfo
+	mustUnmarshal(t, data["setPluginLocalOutboundOrigin"], &info)
+	if len(info.LocalOutboundOrigins) != 1 || info.LocalOutboundOrigins[0] != "http://192.168.1.50:8989" {
+		t.Fatalf("localOutboundOrigins = %#v", info.LocalOutboundOrigins)
+	}
+
+	_, errs = post(t, handler,
+		`{"query":"mutation L($pluginID:String!,$origin:String!,$approved:Boolean!){ setPluginLocalOutboundOrigin(pluginID:$pluginID,origin:$origin,approved:$approved){ pluginID localOutboundOrigins } }","variables":{"pluginID":"demo","origin":"http://169.254.169.254","approved":true}}`,
+		authorizeManager)
+	if len(errs) == 0 {
+		t.Fatal("expected metadata IP local origin to be rejected")
+	}
+
+	data, errs = post(t, handler,
+		`{"query":"mutation L($pluginID:String!,$origin:String!,$approved:Boolean!){ setPluginLocalOutboundOrigin(pluginID:$pluginID,origin:$origin,approved:$approved){ pluginID localOutboundOrigins } }","variables":{"pluginID":"demo","origin":"http://192.168.1.50:8989","approved":false}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("revoke local outbound errs = %#v", errs)
+	}
+	mustUnmarshal(t, data["setPluginLocalOutboundOrigin"], &info)
+	if len(info.LocalOutboundOrigins) != 0 {
+		t.Fatalf("expected revoked localOutboundOrigins to be empty, got %#v", info.LocalOutboundOrigins)
 	}
 }

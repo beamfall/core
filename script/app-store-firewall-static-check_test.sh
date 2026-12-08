@@ -77,10 +77,10 @@ mkdir -p "$TMP/ws/beamfall-apple/Apps/BeamfallMobile"
 printf 'import SwiftUI\n' >"$TMP/ws/beamfall-apple/Apps/BeamfallMobile/App.swift"
 BEAMFALL_WORKSPACE_ROOT="$TMP/ws" "$ROOT/script/app-store-firewall-static-check.sh" >"$TMP/check.out"
 grep -q 'PASS beamfall-iphone' "$TMP/check.out"
-mkdir -p "$TMP/ws/beamfall-apple-mobile-tv/Apps/BeamfallPad"
-printf 'import SwiftUI\n' >"$TMP/ws/beamfall-apple-mobile-tv/Apps/BeamfallPad/App.swift"
+mkdir -p "$TMP/ws/beamfall-apple-mobile-tv/Apps/BeamfallTV"
+printf 'import SwiftUI\n' >"$TMP/ws/beamfall-apple-mobile-tv/Apps/BeamfallTV/App.swift"
 BEAMFALL_WORKSPACE_ROOT="$TMP/ws" "$ROOT/script/app-store-firewall-static-check.sh" >"$TMP/check.out"
-grep -q 'PASS beamfall-ipad' "$TMP/check.out"
+grep -q 'PASS beamfall-tvos' "$TMP/check.out"
 grep -Fq "SKIP beamfall-iphone (missing $TMP/ws/beamfall-apple-mobile-tv/Apps/BeamfallMobile)" "$TMP/check.out"
 
 cat >"$TMP/apple/Leak.swift" <<'SWIFT'

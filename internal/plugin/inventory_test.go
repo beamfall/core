@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -550,5 +551,181 @@ func writeLastGoodInventory(t *testing.T, dir string, entries ...InventoryEntry)
 	state := inventoryState{SchemaVersion: inventorySchemaVersion, Entries: entries}
 	if err := saveInventoryState(filepath.Join(dir, "last-good.json"), state); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInventoryStageRemoveAndRollbackHistory(t *testing.T) {
+	dir := t.TempDir()
+	base := inventoryBundle("compiled")
+	inv, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.Dir() != dir {
+		t.Fatalf("Dir() = %q, want %q", inv.Dir(), dir)
+	}
+	if count, err := inv.HistoryCount(); err != nil || count != 0 {
+		t.Fatalf("initial HistoryCount = %d, %v", count, err)
+	}
+	if _, err := inv.StageRollback(); !errors.Is(err, ErrInventoryNoHistory) {
+		t.Fatalf("empty StageRollback = %v, want ErrInventoryNoHistory", err)
+	}
+	if err := inv.StageRemove(base.ID); !errors.Is(err, ErrInventoryNotFound) {
+		t.Fatalf("StageRemove compiled = %v, want ErrInventoryNotFound", err)
+	}
+
+	// Stage and apply 6 updates of dynamic bundle to test maxInventoryHistory = 5 cap.
+	for i := 1; i <= 6; i++ {
+		dyn := inventoryBundle("dynamic")
+		dyn.Version = fmt.Sprintf("1.0.%d", i)
+		art := inventoryArtifact(t, dyn)
+		if _, err := inv.Stage(sideloadRequest(t, dyn, art)); err != nil {
+			t.Fatalf("Stage %d: %v", i, err)
+		}
+		if staged, found, err := inv.StagedEntries(); err != nil || !found || len(staged) != 1 {
+			t.Fatalf("StagedEntries %d = (%d, %v, %v)", i, len(staged), found, err)
+		}
+		restarted, err := OpenInventory(dir, []Bundle{base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundles, applied, err := restarted.Apply()
+		if err != nil || !applied || !hasInventoryBundle(bundles, dyn.ID) {
+			t.Fatalf("Apply %d = (%v, %v, %v)", i, bundleIDs(bundles), applied, err)
+		}
+		inv = restarted
+	}
+	if count, err := inv.HistoryCount(); err != nil || count != maxInventoryHistory {
+		t.Fatalf("HistoryCount after 6 applies = %d, %v (want %d)", count, err, maxInventoryHistory)
+	}
+	if active := inv.ActiveEntries(); len(active) != 1 {
+		t.Fatalf("ActiveEntries = %d, want 1", len(active))
+	}
+
+	// StageRemove removes dynamic plugin on next Apply and keeps last-good/staged at schema_version 1.
+	if err := inv.StageRemove("dynamic"); err != nil {
+		t.Fatalf("StageRemove(dynamic): %v", err)
+	}
+	rawStaged, err := os.ReadFile(filepath.Join(dir, "staged.json")) // #nosec G304 -- temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rawCheck map[string]any
+	if err := json.Unmarshal(rawStaged, &rawCheck); err != nil || rawCheck["schema_version"] != float64(1) {
+		t.Fatalf("staged schema_version = %v, want 1", rawCheck["schema_version"])
+	}
+
+	restarted, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err := restarted.Apply()
+	if err != nil || !applied || hasInventoryBundle(bundles, "dynamic") {
+		t.Fatalf("Apply after StageRemove = (%v, %v, %v)", bundleIDs(bundles), applied, err)
+	}
+
+	// StageRollback restores dynamic 1.0.6 on Apply.
+	entriesCount, err := restarted.StageRollback()
+	if err != nil || entriesCount != 1 {
+		t.Fatalf("StageRollback = (%d, %v), want (1, nil)", entriesCount, err)
+	}
+	rolled, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err = rolled.Apply()
+	if err != nil || !applied || !hasInventoryBundle(bundles, "dynamic") {
+		t.Fatalf("Apply after StageRollback = (%v, %v, %v)", bundleIDs(bundles), applied, err)
+	}
+}
+
+func TestInventoryZeroCompiledBundlesLoadsDynamicBFP(t *testing.T) {
+	dir := t.TempDir()
+	addon := inventoryBundle("dynamic-bfp")
+	bfpBytes, err := BuildBFP(addon, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, addon, bfpBytes)); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err := restarted.Apply()
+	if err != nil || !applied {
+		t.Fatalf("Apply() with zero builtins = (%v, %v, %v)", bundleIDs(bundles), applied, err)
+	}
+	standings, err := restarted.ActiveStandings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := NewInventoryRegistry(bundles, nil, standings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.Bundle("dynamic-bfp"); !ok {
+		t.Fatal("expected dynamic-bfp bundle in zero-builtin registry")
+	}
+	builtins, err := NewBuiltinRegistry(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(builtins.IDs()) != 0 {
+		t.Fatalf("expected 0 builtin IDs, got %v", builtins.IDs())
+	}
+}
+
+func TestInventoryRequireStageConfirmationNonTrustedStates(t *testing.T) {
+	bundle := inventoryBundle("unrecognized-stage")
+	inv, err := OpenInventory(filepath.Join(t.TempDir(), "inv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. PluginUnrecognized (unknown author root) must reject without explicit confirmation.
+	unrecognizedReq := signedRegistryRequest(t, bundle, false)
+	delete(unrecognizedReq.Roots.Authors, "author-test")
+	if _, err := inv.Stage(unrecognizedReq); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginUnrecognized Stage = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// 2. PluginRevoked must reject when unconfirmed in requireStageConfirmation.
+	revokedReq := signedRegistryRequest(t, bundle, false)
+	revokedReq.RevokedAuthorKeyIDs = []string{"author-test"}
+	if _, err := inv.Stage(revokedReq); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginRevoked Stage = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// 3. PluginTampered must reject when unconfirmed in requireStageConfirmation.
+	tamperedReq := signedRegistryRequest(t, bundle, false)
+	tamperedReq.Envelope = []byte(`{"bad":true}`)
+	if _, err := inv.Stage(tamperedReq); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginTampered Stage = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// 4. Trusted registry bundle succeeds without confirmation; confirmed Unrecognized succeeds as Sideloaded.
+	trustedReq := signedRegistryRequest(t, bundle, false)
+	if _, err := inv.Stage(trustedReq); err != nil {
+		t.Fatalf("trusted Stage: %v", err)
+	}
+
+	unrecognizedReq.Confirmation = &StageConfirmation{
+		Origin:         BundleOriginRegistry,
+		PluginID:       bundle.ID,
+		Version:        bundle.Version,
+		ArtifactSHA256: artifactDigest(unrecognizedReq.Artifact),
+	}
+	staged, err := inv.Stage(unrecognizedReq)
+	if err != nil {
+		t.Fatalf("confirmed PluginUnrecognized Stage: %v", err)
+	}
+	if staged.Trust.State != PluginUnrecognized || staged.Provenance != ProvenanceSideloaded {
+		t.Fatalf("staged standing = (%q, %q), want (Unrecognized, Sideloaded)", staged.Trust.State, staged.Provenance)
 	}
 }

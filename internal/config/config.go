@@ -55,6 +55,9 @@ type Config struct {
 	// world (the known credentials are only safe on a non-production host).
 	AllowTestSeed       bool
 	AllowNetworkDataDir bool
+	// CoreOnly disables compiled first-party plugin bundles and hooks so the
+	// server boots as a pure domain-agnostic kernel loading only dynamic addons.
+	CoreOnly bool
 	// TranscodeCap is the per-server concurrent-transcode cap (ADR-0010 §6
 	// admission control; ADR-0013 resource governance).
 	TranscodeCap int
@@ -515,6 +518,13 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		}
 		cfg.AllowNetworkDataDir = allow
 	}
+	if value, ok := lookupEnv("BEAMFALL_CORE_ONLY"); ok && value != "" {
+		coreOnly, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_CORE_ONLY: %w", err)
+		}
+		cfg.CoreOnly = coreOnly
+	}
 
 	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_CAP"); ok && value != "" {
 		limit, err := strconv.Atoi(value)
@@ -714,6 +724,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.BoolVar(&cfg.AllowConformanceSeed, "allow-conformance-seed", cfg.AllowConformanceSeed, "permit the test/dev-only conformance seed profile")
 	fs.BoolVar(&cfg.AllowTestSeed, "allow-test-seed", cfg.AllowTestSeed, "permit the test/dev-only acceptance seed profile and --seed-development-data (plants known credentials; never a production serve)")
 	fs.BoolVar(&cfg.AllowNetworkDataDir, "allow-network-data-dir", cfg.AllowNetworkDataDir, "allow SQLite data directory on a network filesystem")
+	fs.BoolVar(&cfg.CoreOnly, "core-only", cfg.CoreOnly, "disable compiled first-party plugin bundles and hooks (load dynamic addons only)")
 	fs.IntVar(&cfg.TranscodeCap, "transcode-cap", cfg.TranscodeCap, "maximum concurrent transcode sessions")
 	fs.StringVar(&cfg.TranscodeScratchDir, "transcode-tmp", cfg.TranscodeScratchDir, "existing scratch directory for live HLS transcodes (empty = <data-dir>/transcode)")
 	fs.Uint64Var(&cfg.TranscodeScratchMaxBytes, "transcode-scratch-max-bytes", cfg.TranscodeScratchMaxBytes, "maximum concurrent live-HLS scratch reservations in bytes (0 = free-space headroom only)")

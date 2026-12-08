@@ -5,8 +5,10 @@ import { ServerActivity } from "@/components/beamfall/ServerActivity";
 import { Dialog as DialogPrimitive } from "@/components/ui/astryx-primitives";
 import { Badge } from "@/components/ui/badge";
 import { ActionTooltip } from "@/components/ui/tooltip";
-import { getBeamfallHost } from "@/lib/beamfallHost";
+import { getBeamfallHost, isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { useHeadingDocumentTitle } from "@/lib/documentTitle";
+import { fetchPluginSurfaces, isPluginSurfaceAllowedForHost } from "@/lib/graphql/pluginSurfaces";
+import type { PluginSurfaceDescriptor } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { findNodeBySlug } from "@/lib/nodePath";
 import { useRegister } from "@/lib/register";
@@ -90,10 +92,12 @@ export function AppShell({
   actions?: ReactNode;
 }) {
   const t = useT();
+  const displayLocale = useDisplayLocale();
   const location = useLocation();
   const { register } = useRegister();
   const { session, manifest, isManager, revealed, needsEnroll } = useSession();
   const connectionState = useServerConnectionState();
+  const [workflowSurfaces, setWorkflowSurfaces] = useState<PluginSurfaceDescriptor[]>([]);
   // Cached across remounts: every route mounts its own AppShell, and the bell
   // must not refetch the inbox on each navigation.
   const unreadNotifications = useUnreadNotifications(
@@ -102,6 +106,7 @@ export function AppShell({
       : null,
   );
   const beamfallHost = getBeamfallHost();
+  const appStoreHost = isBeamfallAppStoreHost();
   // The poster size roams with the Profile in the Viewer (CORE-2914).
   usePosterSizeRoot(register === "viewer" && session && !needsEnroll ? session.profileID : null);
   const sidebarId = useId();
@@ -117,6 +122,24 @@ export function AppShell({
   const [resizing, setResizing] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const hasSidebar = register === "viewer" && !!manifest && manifest.navigation.length > 0;
+  useEffect(() => {
+    if (!hasSidebar || !session || needsEnroll) {
+      setWorkflowSurfaces([]);
+      return;
+    }
+    let alive = true;
+    void fetchPluginSurfaces("workflow", displayLocale)
+      .then((list) => {
+        if (!alive) return;
+        setWorkflowSurfaces(list.filter((s) => isPluginSurfaceAllowedForHost(s, appStoreHost)));
+      })
+      .catch(() => {
+        if (alive) setWorkflowSurfaces([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [hasSidebar, session?.profileID, needsEnroll, displayLocale, appStoreHost]);
   // The Profile's own pin and order choice over the server navigation (CORE-2435).
   const [sidebarPrefs, saveSidebarPrefs, sidebarPrefsReady] = useSidebarPrefs(
     hasSidebar && session && !needsEnroll ? session.profileID : null,
@@ -294,6 +317,7 @@ export function AppShell({
                       onSavePrefs={sidebarEditable ? saveSidebarPrefs : undefined}
                       showPersonal={sidebarEditable}
                       pathname={location.pathname}
+                      workflowSurfaces={workflowSurfaces}
                     />
                   }
                 />
@@ -313,6 +337,7 @@ export function AppShell({
               onSavePrefs={sidebarEditable ? saveSidebarPrefs : undefined}
               showPersonal={sidebarEditable}
               pathname={location.pathname}
+              workflowSurfaces={workflowSurfaces}
               style={{ "--bf-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
             />
           ))}

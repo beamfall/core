@@ -22,6 +22,7 @@ import (
 	"github.com/beamfall/core/internal/governor"
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/jobs"
+	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/skipdetect"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -125,7 +126,7 @@ func TestConfigureSkipDetectionJobsRejectsMissingInvalidAndIncompatibleModelsBef
 			}
 			st := storetest.Open(t)
 			registry := jobs.NewRegistry(st, "no-model")
-			configured := configureSkipDetectionJobs(dataDir, st, ffmpeg.New(), registry, governor.New(), newJobWake(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+			configured := configureSkipDetectionJobs(dataDir, plugin.PluginTrustRoots{}, st, ffmpeg.New(), registry, governor.New(), newJobWake(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 			configured.enqueue(context.Background(), "settled-scan")
 			queued, err := st.ListJobs(context.Background())
 			if err != nil {
@@ -146,7 +147,7 @@ func TestAbsentAudioAdModelLogsInfoNotWarn(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	st := storetest.Open(t)
-	configureSkipDetectionJobs(t.TempDir(), st, ffmpeg.New(), jobs.NewRegistry(st, "fresh"), governor.New(), newJobWake(), logger)
+	configureSkipDetectionJobs(t.TempDir(), plugin.PluginTrustRoots{}, st, ffmpeg.New(), jobs.NewRegistry(st, "fresh"), governor.New(), newJobWake(), logger)
 
 	var sawAbsent bool
 	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
@@ -196,7 +197,7 @@ func TestAudioAdModelLoadClassifiesAbsentVersusInvalid(t *testing.T) {
 			if test.setup != nil {
 				test.setup(t, root)
 			}
-			_, err := loadAudioAdProjection(root)
+			_, err := loadAudioAdProjection(root, plugin.PluginTrustRoots{})
 			if err == nil {
 				t.Fatal("loadAudioAdProjection accepted a missing or invalid model")
 			}
@@ -210,7 +211,7 @@ func TestAudioAdModelLoadClassifiesAbsentVersusInvalid(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			st := storetest.Open(t)
-			configureSkipDetectionJobs(dataDir, st, ffmpeg.New(), jobs.NewRegistry(st, "classify"), governor.New(), newJobWake(), logger)
+			configureSkipDetectionJobs(dataDir, plugin.PluginTrustRoots{}, st, ffmpeg.New(), jobs.NewRegistry(st, "classify"), governor.New(), newJobWake(), logger)
 			wantLevel, wantReason := slog.LevelWarn.String(), "model-rejected"
 			if test.wantAbsent {
 				wantLevel, wantReason = slog.LevelInfo.String(), "model-absent"
@@ -246,7 +247,7 @@ func TestConfiguredAudioAdArmAndChildAreTranscodePreempted(t *testing.T) {
 	}
 	g := governor.New()
 	registry := jobs.NewRegistry(st, "preemption")
-	configured := configureSkipDetectionJobs(dataDir, st, ffmpeg.New(), registry, g, newJobWake(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	configured := configureSkipDetectionJobs(dataDir, plugin.PluginTrustRoots{}, st, ffmpeg.New(), registry, g, newJobWake(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	arm, err := configured.audio.NewArmJob("settled-scan", time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +286,7 @@ func TestConfiguredAudioAdArmAndChildAreTranscodePreempted(t *testing.T) {
 func writeAudioAdModelFixture(t *testing.T, dataDir, minimumRuntime string) integrationhost.ModelProjection {
 	t.Helper()
 	root := writeAudioAdModelFiles(t, dataDir, minimumRuntime)
-	projection, err := loadAudioAdProjection(root)
+	projection, err := loadAudioAdProjection(root, plugin.PluginTrustRoots{})
 	if err != nil {
 		t.Fatal(err)
 	}

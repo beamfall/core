@@ -1,6 +1,6 @@
-// Run-time theme seam (ADR-0231 D7, CORE-1179). The generated tokens.css carries the default
-// preset's resolved roles as --theme-dark-* / --theme-light-*; this module resolves the chosen
-// preset (or a theme document) with the app's resolver and writes the same custom properties
+// Run-time theme seam (ADR-0231 D7, CORE-1179). The generated tokens-preset.css carries the
+// default preset's resolved roles as --theme-dark-* / --theme-light-*; this module resolves the
+// chosen preset (or a theme document) with the app's resolver and writes the same custom properties
 // inline on <html>, so the whole app re-skins without a reload. src/styles/theme.css maps them
 // onto the role names the styles use.
 //

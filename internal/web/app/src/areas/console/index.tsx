@@ -474,14 +474,21 @@ function groupsForHost(appStoreHost: boolean): NavGroup[] {
     ...group,
     items: group.items
       .filter((item) => !APP_STORE_FIREWALL_PATHS.has(item.path))
-      .map((item) =>
-        item.path === "remote"
-          ? {
-              ...item,
-              element: <RemoteAccess suppressDispatchSurfaces />,
-            }
-          : item,
-      ),
+      .map((item) => {
+        if (item.path === "remote") {
+          return {
+            ...item,
+            element: <RemoteAccess suppressDispatchSurfaces />,
+          };
+        }
+        if (item.path === "plugins") {
+          return {
+            ...item,
+            element: <Plugins suppressAddonSurfaces />,
+          };
+        }
+        return item;
+      }),
   })).filter((group) => group.items.length > 0);
 }
 

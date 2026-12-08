@@ -1,0 +1,1055 @@
+package plugin
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/beamfall/core/internal/pluginserver"
+	sdk "github.com/beamfall/plugin-sdk"
+	"github.com/beamfall/plugin-sdk/catalogindex"
+)
+
+func TestAddonManagerE2ERegistryInstallOfflineSideloadRemoveRollback(t *testing.T) {
+	ctx := context.Background()
+
+	// Registry + author + policy reviewer keys.
+	regPub, regPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authPub, authPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revPub, revPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		regKeyID      = "reg-main"
+		authorKeyID   = "author-1"
+		checksVersion = "checks-v1"
+	)
+
+	// Build a valid declarative bundle artifact for a first-party catalog ID ("music")
+	// served by pluginserver.NewServer.
+	musicBundle := inventoryBundle("music")
+	musicBundle.Version = "2.1.0"
+	musicBundle.SDKFloor = sdk.Version
+	musicArtifact := inventoryArtifact(t, musicBundle)
+	musicSum := sha256.Sum256(musicArtifact)
+	musicHex := hex.EncodeToString(musicSum[:])
+	musicDelivery := "music-2.1.0.json"
+	musicEnv := buildCountersignedEnvelope(t, string(musicBundle.ID), musicBundle.Version, musicHex, authorKeyID, authPriv, regKeyID, regPriv, checksVersion)
+
+	serverDir := t.TempDir()
+	artifactsDir := filepath.Join(serverDir, "artifacts")
+	if err := os.MkdirAll(artifactsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifactsDir, musicDelivery), musicArtifact, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifactsDir, musicDelivery+".sig.json"), musicEnv, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	catalogBytes := buildManagerTestCatalog(t, regPriv, regKeyID, 1, musicBundle.ID, musicBundle.Version, musicDelivery, musicHex, revPub, revPriv)
+	catalogPath := filepath.Join(serverDir, "catalog-index.v2.json")
+	if err := os.WriteFile(catalogPath, catalogBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	revPath := filepath.Join(serverDir, "revocations.json")
+	if err := os.WriteFile(revPath, signedRevocationJSON(t, regPriv, regKeyID, 1, []string{"revoked-old"}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ps, err := pluginserver.NewServer(pluginserver.ServerConfig{
+		CatalogPath:     catalogPath,
+		RevocationsPath: revPath,
+		ArtifactsDir:    artifactsDir,
+		TrustedKeys:     map[string]ed25519.PublicKey{regKeyID: regPub},
+	})
+	if err != nil {
+		t.Fatalf("pluginserver.NewServer: %v", err)
+	}
+	defer func() { _ = ps.Close() }()
+
+	var serverHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverHits.Add(1)
+		ps.Handler().ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	compiledBase := inventoryBundle("filmtv")
+	invDir := filepath.Join(dataDir, "plugins", "inventory")
+	inv, err := OpenInventory(invDir, []Bundle{compiledBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roots := PluginTrustRoots{
+		Authors:        map[string]ed25519.PublicKey{authorKeyID: authPub},
+		ChecksVersions: map[string]struct{}{checksVersion: {}},
+	}
+	mgr := NewAddonManager(dataDir, inv, roots)
+
+	// 1. Save & validate registry config.
+	if _, err := mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		Registries:    []RegistrySource{{ID: "bad id", Name: "Bad", BaseURL: srv.URL, Enabled: true}},
+	}); err == nil {
+		t.Fatal("expected SaveConfig to reject invalid registry ID")
+	}
+
+	regPubEncoded := base64.RawURLEncoding.EncodeToString(regPub)
+	savedCfg, err := mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []RegistrySource{{
+			ID:            "selfhosted",
+			Name:          "Self-Hosted Registry",
+			BaseURL:       srv.URL,
+			PublicKeys:    map[string]string{regKeyID: regPubEncoded},
+			ChecksVersion: checksVersion,
+			Enabled:       true,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	if len(savedCfg.Registries) != 1 || savedCfg.Registries[0].BaseURL != srv.URL {
+		t.Fatalf("savedCfg = %#v", savedCfg)
+	}
+
+	// 2. Pull catalog from live pluginserver + third-party community registry test.
+	catalogEntries, stale, err := mgr.Catalog(ctx, "", true)
+	if err != nil || stale || len(catalogEntries) != 1 || catalogEntries[0].Entry.PluginID != "music" {
+		t.Fatalf("Catalog = (%#v, %v, %v), want 1 music entry", catalogEntries, stale, err)
+	}
+
+	// Also verify AllowThirdParty=true against an httptest registry hosting a non-first-party ID.
+	tpBundle := inventoryBundle("community-comics")
+	tpArt := inventoryArtifact(t, tpBundle)
+	tpSum := sha256.Sum256(tpArt)
+	tpHex := hex.EncodeToString(tpSum[:])
+	tpCatalog := buildManagerTestCatalog(t, regPriv, regKeyID, 1, tpBundle.ID, tpBundle.Version, "comics.json", tpHex, revPub, revPriv)
+	tpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog-index.v2.json" {
+			_, _ = w.Write(tpCatalog)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer tpSrv.Close()
+
+	_, err = mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []RegistrySource{
+			savedCfg.Registries[0],
+			{
+				ID:              "community",
+				Name:            "Community",
+				BaseURL:         tpSrv.URL,
+				PublicKeys:      map[string]string{regKeyID: regPubEncoded},
+				AllowThirdParty: true,
+				Enabled:         true,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveConfig community: %v", err)
+	}
+	allEntries, _, err := mgr.Catalog(ctx, "community", true)
+	if err != nil || len(allEntries) != 1 || allEntries[0].Entry.PluginID != "community-comics" {
+		t.Fatalf("community Catalog = (%#v, %v), want community-comics", allEntries, err)
+	}
+
+	// 3. Offline mode returns cached catalog with zero HTTP calls and refuses remote install.
+	if _, err := mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		OfflineMode:   true,
+		Registries:    []RegistrySource{savedCfg.Registries[0]},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hitsBefore := serverHits.Load()
+	offlineCatalog, offlineStale, err := mgr.Catalog(ctx, "", true)
+	if err != nil || !offlineStale || len(offlineCatalog) != 1 || offlineCatalog[0].Entry.PluginID != "music" {
+		t.Fatalf("offline Catalog = (%#v, %v, %v)", offlineCatalog, offlineStale, err)
+	}
+	if serverHits.Load() != hitsBefore {
+		t.Fatalf("offline Catalog made %d HTTP calls, want 0", serverHits.Load()-hitsBefore)
+	}
+	if _, err := mgr.InstallFromCatalog(ctx, "selfhosted", "music", ""); !errors.Is(err, ErrOfflineMode) {
+		t.Fatalf("offline InstallFromCatalog = %v, want ErrOfflineMode", err)
+	}
+
+	// Re-enable online mode.
+	if _, err := mgr.SaveConfig(savedCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Install signed addon from live pluginserver catalog -> stages -> Apply activates it.
+	stagedEntry, err := mgr.InstallFromCatalog(ctx, "selfhosted", "music", "")
+	if err != nil {
+		t.Fatalf("InstallFromCatalog(music): %v", err)
+	}
+	if stagedEntry.Trust.State != PluginTrusted {
+		t.Fatalf("staged Trust = %q, want Trusted", stagedEntry.Trust.State)
+	}
+	if !mgr.HasPendingStaged() {
+		t.Fatal("expected HasPendingStaged() == true after InstallFromCatalog")
+	}
+
+	restartedInv, err := OpenInventory(invDir, []Bundle{compiledBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appliedBundles, applied, err := restartedInv.Apply()
+	if err != nil || !applied || !hasInventoryBundle(appliedBundles, "music") {
+		t.Fatalf("Apply after InstallFromCatalog = (%v, %v, %v)", bundleIDs(appliedBundles), applied, err)
+	}
+	mgr = NewAddonManager(dataDir, restartedInv, roots)
+
+	// 5a. Revoked author key is rejected before staging.
+	if err := os.WriteFile(revPath, signedRevocationJSON(t, regPriv, regKeyID, 2, []string{authorKeyID}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.InstallFromCatalog(ctx, "selfhosted", "music", ""); !errors.Is(err, ErrArtifactRejected) {
+		t.Fatalf("InstallFromCatalog with revoked author = %v, want ErrArtifactRejected", err)
+	}
+
+	// 5b. Tampered artifact bytes fail SHA-256 verification before staging.
+	badBytes := []byte("tampered")
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog-index.v2.json":
+			_, _ = w.Write(catalogBytes)
+		case "/revocations.json":
+			_, _ = w.Write(signedRevocationJSON(t, regPriv, regKeyID, 1, nil))
+		case "/artifacts/" + musicDelivery:
+			_, _ = w.Write(badBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer badSrv.Close()
+	if _, err := mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []RegistrySource{{
+			ID:            "tamper",
+			Name:          "Tamper",
+			BaseURL:       badSrv.URL,
+			PublicKeys:    map[string]string{regKeyID: regPubEncoded},
+			ChecksVersion: checksVersion,
+			Enabled:       true,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.InstallFromCatalog(ctx, "tamper", "music", ""); !errors.Is(err, ErrArtifactRejected) {
+		t.Fatalf("InstallFromCatalog with tampered artifact = %v, want ErrArtifactRejected", err)
+	}
+
+	// 6. Sideload requires explicit confirm: true.
+	sideloadBundle := inventoryBundle("local-addon")
+	sideloadArt := inventoryArtifact(t, sideloadBundle)
+	if _, err := mgr.Sideload(sideloadArt, nil, false); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed Sideload = %v, want ErrInventoryConfirmation", err)
+	}
+	sideEntry, err := mgr.Sideload(sideloadArt, nil, true)
+	if err != nil {
+		t.Fatalf("confirmed Sideload: %v", err)
+	}
+	if sideEntry.Provenance != ProvenanceSideloaded {
+		t.Fatalf("sideload provenance = %q", sideEntry.Provenance)
+	}
+	restartedInv, err = OpenInventory(invDir, []Bundle{compiledBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appliedBundles, applied, err = restartedInv.Apply()
+	if err != nil || !applied || !hasInventoryBundle(appliedBundles, "local-addon") || !hasInventoryBundle(appliedBundles, "music") {
+		t.Fatalf("Apply after Sideload = (%v, %v, %v)", bundleIDs(appliedBundles), applied, err)
+	}
+	mgr = NewAddonManager(dataDir, restartedInv, roots)
+
+	// 7. Remove stages removal -> Apply drops local-addon -> Rollback stages previous state -> Apply restores it.
+	if err := mgr.Remove("local-addon"); err != nil {
+		t.Fatalf("Remove(local-addon): %v", err)
+	}
+	restartedInv, err = OpenInventory(invDir, []Bundle{compiledBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appliedBundles, applied, err = restartedInv.Apply()
+	if err != nil || !applied || hasInventoryBundle(appliedBundles, "local-addon") {
+		t.Fatalf("Apply after Remove = (%v, %v, %v)", bundleIDs(appliedBundles), applied, err)
+	}
+	mgr = NewAddonManager(dataDir, restartedInv, roots)
+
+	restoredCount, err := mgr.Rollback()
+	if err != nil || restoredCount != 2 {
+		t.Fatalf("Rollback = (%d, %v), want (2, nil)", restoredCount, err)
+	}
+	restartedInv, err = OpenInventory(invDir, []Bundle{compiledBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appliedBundles, applied, err = restartedInv.Apply()
+	if err != nil || !applied || !hasInventoryBundle(appliedBundles, "local-addon") {
+		t.Fatalf("Apply after Rollback = (%v, %v, %v)", bundleIDs(appliedBundles), applied, err)
+	}
+
+	listed, err := NewAddonManager(dataDir, restartedInv, roots).ListInstalled()
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("ListInstalled = (%#v, %v), want 3 entries (filmtv + music + local-addon)", listed, err)
+	}
+}
+
+func buildCountersignedEnvelope(
+	t *testing.T,
+	pluginID, version, digestHex string,
+	authorKeyID string, authorPriv ed25519.PrivateKey,
+	regKeyID string, regPriv ed25519.PrivateKey,
+	checksVersion string,
+) []byte {
+	t.Helper()
+	m := artifactManifest{
+		PluginID:       pluginID,
+		Version:        version,
+		ArtifactSHA256: digestHex,
+		AuthorKeyID:    authorKeyID,
+		IssuedAt:       time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC),
+	}
+	canonM, err := canonicalManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(authorPriv, canonM))
+	canonRegPayload, err := canonicalArtifactSigned(canonM, authSig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := countersignedArtifact{
+		AuthorSigned: authorSignedArtifact{
+			Manifest:        m,
+			AuthorSignature: authSig,
+		},
+		ChecksVersion:            checksVersion,
+		RegistryKeyID:            regKeyID,
+		RegistryCountersignature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(regPriv, canonRegPayload)),
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func buildManagerTestCatalog(
+	t *testing.T,
+	regPriv ed25519.PrivateKey,
+	regKeyID string,
+	seq uint64,
+	pluginID ID,
+	version string,
+	deliveryRef string,
+	artifactHex string,
+	revPub ed25519.PublicKey,
+	revPriv ed25519.PrivateKey,
+) []byte {
+	t.Helper()
+	const license = "LicenseRef-Test-Fixture"
+	const reviewerID = "Test fixture reviewer"
+	policy, err := catalogindex.SignPolicy(catalogindex.Policy{
+		PolicyID:              "TEST-POLICY",
+		IssuedAt:              time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
+		Licenses:              []catalogindex.PolicyLicense{{Expression: license}},
+		Reviewers:             []catalogindex.PolicyReviewer{{KeyID: "reviewer", Identity: reviewerID, PublicKey: base64.RawURLEncoding.EncodeToString(revPub)}},
+		AttestationMaxAgeDays: 365,
+	}, regKeyID, regPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyDigest, err := catalogindex.PolicyDigest(policy.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := catalogindex.Entry{
+		PluginID:       string(pluginID),
+		Version:        version,
+		SDKFloor:       sdk.Version,
+		SDKCeiling:     sdk.Version,
+		ArtifactSHA256: artifactHex,
+		DeliveryRef:    deliveryRef,
+		Legal: catalogindex.Legal{
+			LicenseExpression: license,
+			Notices:           []catalogindex.Notice{{Path: "LICENSE", SHA256: strings.Repeat("b", 64)}},
+			SourceRepository:  "https://example.invalid/plugins/" + string(pluginID),
+			SourceCommit:      strings.Repeat("c", 40),
+			SourceSHA256:      strings.Repeat("d", 64),
+			ProvenanceSHA256:  strings.Repeat("e", 64),
+			RightsAttestation: catalogindex.RightsAttestation{
+				ReviewerKeyID:    "reviewer",
+				ReviewerIdentity: reviewerID,
+				ReviewedAt:       time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC),
+				Disposition:      catalogindex.DispositionApproved,
+			},
+		},
+	}
+	entry.Legal.RightsAttestation, err = catalogindex.SignRightsAttestation(entry, policyDigest, revPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := catalogindex.SignIndex(catalogindex.Index{
+		SchemaVersion: catalogindex.SchemaVersion,
+		Sequence:      seq,
+		IssuedAt:      time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC),
+		Entries:       []catalogindex.Entry{entry},
+	}, policy, regKeyID, regPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
+	ctx := context.Background()
+
+	// Official trust roots (separate keys from any non-official community server).
+	officialRegPub, officialRegPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	officialAuthPub, officialAuthPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	officialRevPub, officialRevPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-official plugin server & community author keys.
+	commRegPub, commRegPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commAuthPub, commAuthPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commRevPub, commRevPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		officialRegKeyID  = "official-reg"
+		officialAuthKeyID = "official-author"
+		commRegKeyID      = "community-reg"
+		commAuthKeyID     = "community-author"
+		checksVersion     = "checks-v1"
+	)
+
+	// Official server artifacts: dynamic signed "music".
+	officialBundle := inventoryBundle("music")
+	officialBundle.Version = "2.2.0"
+	officialBundle.SDKFloor = sdk.Version
+	officialArt := inventoryArtifact(t, officialBundle)
+	officialSum := sha256.Sum256(officialArt)
+	officialHex := hex.EncodeToString(officialSum[:])
+	officialDelivery := "music-2.2.0.json"
+	officialEnv := buildCountersignedEnvelope(t, string(officialBundle.ID), officialBundle.Version, officialHex, officialAuthKeyID, officialAuthPriv, officialRegKeyID, officialRegPriv, checksVersion)
+
+	offDir := t.TempDir()
+	offArtDir := filepath.Join(offDir, "artifacts")
+	if err := os.MkdirAll(offArtDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(offArtDir, officialDelivery), officialArt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(offArtDir, officialDelivery+".sig.json"), officialEnv, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offCatalogPath := filepath.Join(offDir, "catalog-index.v2.json")
+	if err := os.WriteFile(offCatalogPath, buildManagerTestCatalog(t, officialRegPriv, officialRegKeyID, 1, officialBundle.ID, officialBundle.Version, officialDelivery, officialHex, officialRevPub, officialRevPriv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	officialPS, err := pluginserver.NewServer(pluginserver.ServerConfig{
+		CatalogPath:  offCatalogPath,
+		ArtifactsDir: offArtDir,
+		TrustedKeys:  map[string]ed25519.PublicKey{officialRegKeyID: officialRegPub},
+	})
+	if err != nil {
+		t.Fatalf("official pluginserver: %v", err)
+	}
+	defer func() { _ = officialPS.Close() }()
+	officialSrv := httptest.NewServer(officialPS.Handler())
+	defer officialSrv.Close()
+
+	// Non-official community server:
+	//   1) community-signed "community-comics"
+	//   2) unsigned "community-zine"
+	//   3) spoofed first-party author signature countersigned by non-official server (must never yield First-Party)
+	commSigned := inventoryBundle("community-comics")
+	commSigned.Version = "1.1.0"
+	commSigned.SDKFloor = sdk.Version
+	commSignedArt := inventoryArtifact(t, commSigned)
+	commSignedSum := sha256.Sum256(commSignedArt)
+	commSignedHex := hex.EncodeToString(commSignedSum[:])
+	commSignedDelivery := "community-comics-1.1.0.json"
+	commSignedEnv := buildCountersignedEnvelope(t, string(commSigned.ID), commSigned.Version, commSignedHex, commAuthKeyID, commAuthPriv, commRegKeyID, commRegPriv, checksVersion)
+
+	commUnsigned := inventoryBundle("community-zine")
+	commUnsigned.Version = "0.9.0"
+	commUnsigned.SDKFloor = sdk.Version
+	commUnsignedArt := inventoryArtifact(t, commUnsigned)
+	commUnsignedSum := sha256.Sum256(commUnsignedArt)
+	commUnsignedHex := hex.EncodeToString(commUnsignedSum[:])
+	commUnsignedDelivery := "community-zine-0.9.0.json"
+
+	spoofBundle := inventoryBundle("community-spoof")
+	spoofBundle.Version = "1.0.0"
+	spoofBundle.SDKFloor = sdk.Version
+	spoofArt := inventoryArtifact(t, spoofBundle)
+	spoofSum := sha256.Sum256(spoofArt)
+	spoofHex := hex.EncodeToString(spoofSum[:])
+	spoofDelivery := "community-spoof-1.0.0.json"
+	spoofEnv := buildCountersignedEnvelope(t, string(spoofBundle.ID), spoofBundle.Version, spoofHex, officialAuthKeyID, officialAuthPriv, commRegKeyID, commRegPriv, checksVersion)
+
+	commDir := t.TempDir()
+	commArtDir := filepath.Join(commDir, "artifacts")
+	if err := os.MkdirAll(commArtDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{
+		commSignedDelivery:               commSignedArt,
+		commSignedDelivery + ".sig.json": commSignedEnv,
+		commUnsignedDelivery:             commUnsignedArt,
+		spoofDelivery:                    spoofArt,
+		spoofDelivery + ".sig.json":      spoofEnv,
+	} {
+		if err := os.WriteFile(filepath.Join(commArtDir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Build a multi-entry signed catalog for the community pluginserver.
+	const commLicense = "LicenseRef-Test-Community"
+	const commReviewerID = "Community reviewer"
+	commPolicy, err := catalogindex.SignPolicy(catalogindex.Policy{
+		PolicyID:              "COMM-POLICY",
+		IssuedAt:              time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
+		Licenses:              []catalogindex.PolicyLicense{{Expression: commLicense}},
+		Reviewers:             []catalogindex.PolicyReviewer{{KeyID: "reviewer", Identity: commReviewerID, PublicKey: base64.RawURLEncoding.EncodeToString(commRevPub)}},
+		AttestationMaxAgeDays: 365,
+	}, commRegKeyID, commRegPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commPolicyDigest, err := catalogindex.PolicyDigest(commPolicy.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeCommEntry := func(b Bundle, ref, sumHex string) catalogindex.Entry {
+		e := catalogindex.Entry{
+			PluginID:       string(b.ID),
+			Version:        b.Version,
+			SDKFloor:       sdk.Version,
+			SDKCeiling:     sdk.Version,
+			ArtifactSHA256: sumHex,
+			DeliveryRef:    ref,
+			Legal: catalogindex.Legal{
+				LicenseExpression: commLicense,
+				Notices:           []catalogindex.Notice{{Path: "LICENSE", SHA256: strings.Repeat("b", 64)}},
+				SourceRepository:  "https://example.invalid/community/" + string(b.ID),
+				SourceCommit:      strings.Repeat("c", 40),
+				SourceSHA256:      strings.Repeat("d", 64),
+				ProvenanceSHA256:  strings.Repeat("e", 64),
+				RightsAttestation: catalogindex.RightsAttestation{
+					ReviewerKeyID:    "reviewer",
+					ReviewerIdentity: commReviewerID,
+					ReviewedAt:       time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC),
+					Disposition:      catalogindex.DispositionApproved,
+				},
+			},
+		}
+		signedAtt, err := catalogindex.SignRightsAttestation(e, commPolicyDigest, commRevPriv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Legal.RightsAttestation = signedAtt
+		return e
+	}
+	commSignedCatalog, err := catalogindex.SignIndex(catalogindex.Index{
+		SchemaVersion: catalogindex.SchemaVersion,
+		Sequence:      1,
+		IssuedAt:      time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC),
+		Entries: []catalogindex.Entry{
+			makeCommEntry(commSigned, commSignedDelivery, commSignedHex),
+			makeCommEntry(commUnsigned, commUnsignedDelivery, commUnsignedHex),
+			makeCommEntry(spoofBundle, spoofDelivery, spoofHex),
+		},
+	}, commPolicy, commRegKeyID, commRegPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commCatalogBytes, err := json.Marshal(commSignedCatalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commCatalogPath := filepath.Join(commDir, "catalog-index.v2.json")
+	if err := os.WriteFile(commCatalogPath, commCatalogBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	commPS, err := pluginserver.NewServer(pluginserver.ServerConfig{
+		CatalogPath:     commCatalogPath,
+		ArtifactsDir:    commArtDir,
+		TrustedKeys:     map[string]ed25519.PublicKey{commRegKeyID: commRegPub},
+		AllowThirdParty: true,
+	})
+	if err != nil {
+		t.Fatalf("community pluginserver: %v", err)
+	}
+	defer func() { _ = commPS.Close() }()
+	commSrv := httptest.NewServer(commPS.Handler())
+	defer commSrv.Close()
+
+	dataDir := t.TempDir()
+	invDir := filepath.Join(dataDir, "plugins", "inventory")
+	builtin := inventoryBundle("filmtv")
+	inv, err := OpenInventory(invDir, []Bundle{builtin})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roots := PluginTrustRoots{
+		Authors: map[string]ed25519.PublicKey{officialAuthKeyID: officialAuthPub},
+		Registries: map[string]RegistryTrustRoot{
+			officialRegKeyID: {
+				PublicKey:      officialRegPub,
+				ChecksVersions: map[string]struct{}{checksVersion: {}},
+			},
+		},
+		ChecksVersions:         map[string]struct{}{checksVersion: {}},
+		FirstPartyAuthorKeyIDs: map[string]struct{}{officialAuthKeyID: {}},
+	}
+	mgr := NewAddonManager(dataDir, inv, roots)
+	mgr.SetHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "registry.beamfall.com" {
+				clone := req.Clone(req.Context())
+				clone.URL.Scheme = "http"
+				clone.URL.Host = strings.TrimPrefix(officialSrv.URL, "http://")
+				return http.DefaultTransport.RoundTrip(clone)
+			}
+			return http.DefaultTransport.RoundTrip(req)
+		}),
+	})
+
+	// Discover community server keys via /keys.json.
+	discoveredKeys, err := mgr.FetchRegistryKeys(ctx, commSrv.URL)
+	if err != nil {
+		t.Fatalf("FetchRegistryKeys: %v", err)
+	}
+	if discoveredKeys[commRegKeyID] != base64.RawURLEncoding.EncodeToString(commRegPub) {
+		t.Fatalf("discovered keys = %#v, want %s", discoveredKeys, commRegKeyID)
+	}
+
+	officialSrc := RegistrySource{
+		ID:            "official",
+		Name:          "Official",
+		BaseURL:       DefaultOfficialRegistryBaseURL,
+		PublicKeys:    map[string]string{officialRegKeyID: base64.RawURLEncoding.EncodeToString(officialRegPub)},
+		ChecksVersion: checksVersion,
+		Enabled:       true,
+	}
+	communitySrc := RegistrySource{
+		ID:              "community",
+		Name:            "Community Server",
+		BaseURL:         commSrv.URL,
+		PublicKeys:      discoveredKeys,
+		AuthorKeys:      map[string]string{commAuthKeyID: base64.RawURLEncoding.EncodeToString(commAuthPub)},
+		ChecksVersion:   checksVersion,
+		AllowThirdParty: true,
+		Enabled:         true,
+	}
+	if !mgr.IsOfficialRegistry(officialSrc) {
+		t.Fatal("expected IsOfficialRegistry(officialSrc) == true")
+	}
+	if mgr.IsOfficialRegistry(communitySrc) {
+		t.Fatal("expected IsOfficialRegistry(communitySrc) == false")
+	}
+	// Arbitrary third-party URL with empty PublicKeys cannot spoof Official: true.
+	if mgr.IsOfficialRegistry(RegistrySource{
+		ID:      "third-party-empty-keys",
+		Name:    "Spoof",
+		BaseURL: commSrv.URL,
+		Enabled: true,
+	}) {
+		t.Fatal("expected arbitrary URL with empty PublicKeys to fail IsOfficialRegistry")
+	}
+
+	// Anti-spoofing: colliding official registry key ID or first-party author key ID must fail closed.
+	badKeyEncoded := base64.RawURLEncoding.EncodeToString(commRegPub)
+	if _, _, err := mgr.rootsForRegistry(RegistrySource{
+		ID:         "bad-reg",
+		BaseURL:    commSrv.URL,
+		PublicKeys: map[string]string{officialRegKeyID: badKeyEncoded},
+		Enabled:    true,
+	}); err == nil {
+		t.Fatal("expected conflicting PublicKeys over bundled official registry key to fail")
+	}
+	if _, _, err := mgr.rootsForRegistry(RegistrySource{
+		ID:         "bad-author",
+		BaseURL:    commSrv.URL,
+		AuthorKeys: map[string]string{officialAuthKeyID: badKeyEncoded},
+		Enabled:    true,
+	}); err == nil {
+		t.Fatal("expected conflicting AuthorKeys over FirstPartyAuthorKeyIDs to fail")
+	}
+
+	if _, err := mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		Registries:    []RegistrySource{officialSrc, communitySrc},
+	}); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+
+	entries, _, err := mgr.Catalog(ctx, "", true)
+	if err != nil {
+		t.Fatalf("Catalog: %v", err)
+	}
+	officialFlags := map[string]bool{}
+	for _, item := range entries {
+		officialFlags[item.RegistryID+":"+item.Entry.PluginID] = item.Official
+	}
+	if !officialFlags["official:music"] {
+		t.Fatalf("expected official:music Official == true, got %#v", officialFlags)
+	}
+	if officialFlags["community:community-comics"] || officialFlags["community:community-zine"] {
+		t.Fatalf("expected community entries Official == false, got %#v", officialFlags)
+	}
+
+	// 1. Official signed plugin installs as First-Party / Trusted.
+	offEntry, err := mgr.InstallFromCatalog(ctx, "official", "music", "")
+	if err != nil {
+		t.Fatalf("install official: %v", err)
+	}
+	if offEntry.Provenance != ProvenanceFirstParty || offEntry.Trust.State != PluginTrusted {
+		t.Fatalf("official entry standing = (%q, %q), want (First-Party, Trusted)", offEntry.Provenance, offEntry.Trust.State)
+	}
+
+	// 2. Community signed plugin installs cleanly as Third-Party / Trusted.
+	commEntry, err := mgr.InstallFromCatalog(ctx, "community", "community-comics", "")
+	if err != nil {
+		t.Fatalf("install community-comics: %v", err)
+	}
+	if commEntry.Provenance != ProvenanceThirdParty || commEntry.Trust.State != PluginTrusted {
+		t.Fatalf("community signed standing = (%q, %q), want (Third-Party, Trusted)", commEntry.Provenance, commEntry.Trust.State)
+	}
+
+	// 3. Unsigned non-official plugin requires confirmation (or AllowUnsigned), never succeeds unconfirmed.
+	if _, err := mgr.InstallFromCatalog(ctx, "community", "community-zine", ""); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed unsigned install = %v, want ErrInventoryConfirmation", err)
+	}
+	unsEntry, err := mgr.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: "community",
+		PluginID:   "community-zine",
+		Confirm:    true,
+	})
+	if err != nil {
+		t.Fatalf("confirmed unsigned install: %v", err)
+	}
+	if unsEntry.Provenance != ProvenanceSideloaded || unsEntry.Trust.State != PluginUnsigned {
+		t.Fatalf("unsigned standing = (%q, %q), want (Sideloaded, Unsigned)", unsEntry.Provenance, unsEntry.Trust.State)
+	}
+
+	// AllowUnsigned on the registry source also admits unsigned entries without per-call Confirm.
+	communityAllowUnsigned := communitySrc
+	communityAllowUnsigned.AllowUnsigned = true
+	if _, err := mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		Registries:    []RegistrySource{officialSrc, communityAllowUnsigned},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.InstallFromCatalog(ctx, "community", "community-zine", ""); err != nil {
+		t.Fatalf("AllowUnsigned registry install: %v", err)
+	}
+
+	// 4. First-party author signature countersigned by a non-official server never grants First-Party provenance.
+	spoofEntry, err := mgr.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: "community",
+		PluginID:   "community-spoof",
+		Confirm:    true,
+	})
+	if err != nil {
+		t.Fatalf("spoof install: %v", err)
+	}
+	if spoofEntry.Provenance == ProvenanceFirstParty {
+		t.Fatalf("non-official server granted First-Party provenance on spoofed artifact: %#v", spoofEntry)
+	}
+
+	// 5. Tampered .sig.json fails closed even with Confirm: true and AllowUnsigned: true.
+	tamperedSigSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog-index.v2.json":
+			_, _ = w.Write(commCatalogBytes)
+		case "/artifacts/" + commUnsignedDelivery:
+			_, _ = w.Write(commUnsignedArt)
+		case "/artifacts/" + commUnsignedDelivery + ".sig.json":
+			_, _ = w.Write([]byte(`{"corrupt":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tamperedSigSrv.Close()
+	tamperedSrc := communityAllowUnsigned
+	tamperedSrc.ID = "community-tampered-sig"
+	tamperedSrc.BaseURL = tamperedSigSrv.URL
+	if _, err := mgr.SaveConfig(RegistryConfig{
+		SchemaVersion: 1,
+		Registries:    []RegistrySource{tamperedSrc},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: "community-tampered-sig",
+		PluginID:   "community-zine",
+		Confirm:    true,
+	}); !errors.Is(err, ErrArtifactRejected) {
+		t.Fatalf("tampered .sig.json with Confirm+AllowUnsigned = %v, want ErrArtifactRejected", err)
+	}
+
+	// Apply inventory and verify Registry.IsOfficialSigned distinguishes official vs non-official addons.
+	restartedInv, err := OpenInventory(invDir, []Bundle{builtin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appliedBundles, applied, err := restartedInv.Apply()
+	if err != nil || !applied {
+		t.Fatalf("Apply = (%v, %v, %v)", bundleIDs(appliedBundles), applied, err)
+	}
+	listed, err := NewAddonManager(dataDir, restartedInv, roots).ListInstalled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	standings := make(map[ID]PluginStanding, len(listed))
+	for _, item := range listed {
+		if !item.Executable {
+			standings[ID(item.PluginID)] = PluginStanding{
+				Provenance: item.Provenance,
+				TrustState: item.TrustState,
+			}
+		}
+	}
+	reg, err := NewInventoryRegistry(appliedBundles, map[ID]bool{builtin.ID: true}, standings)
+	if err != nil {
+		t.Fatalf("NewInventoryRegistry: %v", err)
+	}
+	if !reg.IsOfficialSigned(builtin.ID) {
+		t.Fatal("builtin plugin must be IsOfficialSigned == true")
+	}
+	if !reg.IsOfficialSigned(officialBundle.ID) {
+		t.Fatal("signed official dynamic plugin must be IsOfficialSigned == true")
+	}
+	for _, id := range []ID{commSigned.ID, commUnsigned.ID, spoofBundle.ID} {
+		if reg.IsOfficialSigned(id) {
+			t.Fatalf("non-official plugin %s must have IsOfficialSigned == false", id)
+		}
+	}
+}
+
+type staticHostIPResolver map[string][]net.IPAddr
+
+func (r staticHostIPResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
+	return r[host], nil
+}
+
+func TestAddonManagerCustomPublicKeysPreservedWithoutChecksVersion(t *testing.T) {
+	ctx := context.Background()
+	regPub, regPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authPub, authPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revPub, revPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle := inventoryBundle("custom-pinned")
+	bundle.SDKFloor = sdk.Version
+	art := inventoryArtifact(t, bundle)
+	sum := sha256.Sum256(art)
+	hexSum := hex.EncodeToString(sum[:])
+
+	// Sign with custom registry key and custom author key under checks_version "1".
+	envBytes := buildCountersignedEnvelope(t, string(bundle.ID), bundle.Version, hexSum, "custom-auth", authPriv, "custom-reg", regPriv, "1")
+	tamperedEnv := append([]byte(nil), envBytes...)
+	var envMap map[string]any
+	_ = json.Unmarshal(tamperedEnv, &envMap)
+	envMap["registry_countersignature"] = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	badRegEnv, _ := json.Marshal(envMap)
+
+	catBytes := buildManagerTestCatalog(t, regPriv, "custom-reg", 1, bundle.ID, bundle.Version, "custom.json", hexSum, revPub, revPriv)
+
+	var serveTampered atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog-index.v2.json":
+			_, _ = w.Write(catBytes)
+		case "/artifacts/custom.json":
+			_, _ = w.Write(art)
+		case "/artifacts/custom.json.sig.json":
+			if serveTampered.Load() {
+				_, _ = w.Write(badRegEnv)
+			} else {
+				_, _ = w.Write(envBytes)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	inv, err := OpenInventory(filepath.Join(dataDir, "inv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Empty bundled trust roots (0 ChecksVersions) simulates dev/operator-only setup.
+	mgr := NewAddonManager(dataDir, inv, PluginTrustRoots{})
+	src := RegistrySource{
+		ID:              "custom-ops",
+		Name:            "Custom",
+		BaseURL:         srv.URL,
+		PublicKeys:      map[string]string{"custom-reg": base64.RawURLEncoding.EncodeToString(regPub)},
+		AuthorKeys:      map[string]string{"custom-auth": base64.RawURLEncoding.EncodeToString(authPub)},
+		AllowThirdParty: true,
+		AllowUnsigned:   false,
+		Enabled:         true,
+	}
+
+	_, artifactRoots, err := mgr.rootsForRegistry(src)
+	if err != nil {
+		t.Fatalf("rootsForRegistry: %v", err)
+	}
+	pinned, ok := artifactRoots.Registries["custom-reg"]
+	if !ok || !pinned.PublicKey.Equal(regPub) {
+		t.Fatalf("artifactRoots.Registries missing custom operator PublicKey: %#v", artifactRoots.Registries)
+	}
+
+	if _, err := mgr.SaveConfig(RegistryConfig{SchemaVersion: 1, Registries: []RegistrySource{src}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unpinned checksVersion yields PluginUnrecognized: must reject without confirmation.
+	if _, err := mgr.InstallFromCatalog(ctx, "custom-ops", string(bundle.ID), ""); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginUnrecognized install = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// Forged registry signature must be detected against pinned custom-reg and fail with ErrArtifactRejected even if confirmed.
+	serveTampered.Store(true)
+	if _, err := mgr.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: "custom-ops",
+		PluginID:   string(bundle.ID),
+		Confirm:    true,
+	}); !errors.Is(err, ErrArtifactRejected) {
+		t.Fatalf("tampered registry signature with custom PublicKeys = %v, want ErrArtifactRejected", err)
+	}
+
+	// With valid signature and explicit confirmation, operator-pinned custom install succeeds.
+	serveTampered.Store(false)
+	entry, err := mgr.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: "custom-ops",
+		PluginID:   string(bundle.ID),
+		Confirm:    true,
+	})
+	if err != nil {
+		t.Fatalf("confirmed custom install: %v", err)
+	}
+	if entry.Trust.State != PluginUnrecognized || entry.Provenance != ProvenanceSideloaded {
+		t.Fatalf("entry standing = (%q, %q), want (Unrecognized, Sideloaded)", entry.Trust.State, entry.Provenance)
+	}
+}
+
+func TestAddonManagerDefaultSSRFHygiene(t *testing.T) {
+	ctx := context.Background()
+	inv, err := OpenInventory(filepath.Join(t.TempDir(), "inv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewAddonManager(t.TempDir(), inv, PluginTrustRoots{})
+
+	// Non-HTTP/HTTPS schemes must fail closed.
+	if _, _, err := mgr.downloadBounded(ctx, "file:///etc/passwd", 1024); err == nil {
+		t.Fatal("expected file:// scheme to be rejected")
+	}
+	if _, _, err := mgr.downloadBounded(ctx, "gopher://127.0.0.1:70/1", 1024); err == nil {
+		t.Fatal("expected gopher:// scheme to be rejected")
+	}
+
+	dialFn := safeRegistryDialContext(&net.Dialer{Timeout: time.Second}, staticHostIPResolver{
+		"metadata.internal": {{IP: net.ParseIP("169.254.169.254")}},
+		"linklocal6.test":   {{IP: net.ParseIP("fe80::1")}},
+		"ec2v6.test":        {{IP: net.ParseIP("fd00:ec2::254")}},
+	})
+	for _, blocked := range []string{
+		"169.254.169.254:80",
+		"[::ffff:169.254.169.254]:80",
+		"[fe80::1]:80",
+		"[fd00:ec2::254]:80",
+		"0.0.0.0:80",
+		"metadata.internal:80",
+		"linklocal6.test:80",
+		"ec2v6.test:80",
+	} {
+		if conn, err := dialFn(ctx, "tcp", blocked); err == nil {
+			_ = conn.Close()
+			t.Fatalf("expected SSRF dialer to block %s", blocked)
+		}
+	}
+
+	// Redirect responses must never be followed and httptest loopback remains reachable.
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	defer redirectSrv.Close()
+	if _, status, err := mgr.downloadBounded(ctx, redirectSrv.URL+"/keys.json", 1024); err != nil || status != http.StatusFound {
+		t.Fatalf("redirect response = (%d, %v), want (302, nil) without following redirect", status, err)
+	}
+}

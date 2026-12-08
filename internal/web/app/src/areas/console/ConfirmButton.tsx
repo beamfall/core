@@ -25,6 +25,7 @@ export function ConfirmButton({
   actionLabel,
   confirm,
   onConfirm,
+  onBeforeOpen,
   variant = "destructive",
   size,
   disabled,
@@ -35,6 +36,8 @@ export function ConfirmButton({
   actionLabel?: ReactNode;
   confirm: StringKey;
   onConfirm: () => void | Promise<void>;
+  /** Optional pre-flight validation gate before opening the confirm dialog. */
+  onBeforeOpen?: () => boolean;
   variant?: "destructive" | "outline" | "secondary" | "default" | "ghost";
   size?: "sm" | "default";
   disabled?: boolean;
@@ -51,6 +54,7 @@ export function ConfirmButton({
   function onOpenChange(next: boolean) {
     // An action in flight cannot be cancelled, so the dialog waits for its answer.
     if (inFlight.current) return;
+    if (next && onBeforeOpen && !onBeforeOpen()) return;
     setOpen(next);
     if (next) setError(null);
   }

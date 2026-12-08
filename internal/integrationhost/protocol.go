@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/causation"
+	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -33,25 +34,30 @@ var ErrActionTimeout = errors.New("integrationhost: worker action timed out")
 // hostRequest is one Host API call from the worker. Method names the operation;
 // the remaining fields are method-specific (unused fields are ignored).
 type hostRequest struct {
-	Method           string              `json:"method"`
-	RequestID        string              `json:"requestID,omitempty"`
-	ActionID         string              `json:"actionID,omitempty"`
-	Err              string              `json:"err,omitempty"`
-	AfterSeq         int64               `json:"afterSeq,omitempty"`
-	Limit            int                 `json:"limit,omitempty"`
-	Ref              string              `json:"ref,omitempty"`
-	Value            string              `json:"value,omitempty"`
-	Kind             string              `json:"kind,omitempty"`
-	Payload          json.RawMessage     `json:"payload,omitempty"`
-	RunAfter         *time.Time          `json:"runAfter,omitempty"`
-	LibraryID        string              `json:"libraryID,omitempty"`
-	ExtensionPointID string              `json:"extensionPointID,omitempty"`
-	ChildPluginID    string              `json:"childPluginID,omitempty"`
-	FileMut          FileMutationRequest `json:"fileMutation,omitempty"`
-	Outbound         OutboundRequest     `json:"outbound,omitempty"`
-	Causation        causation.Token     `json:"causationToken,omitempty"`
+	Method           string                  `json:"method"`
+	RequestID        string                  `json:"requestID,omitempty"`
+	ActionID         string                  `json:"actionID,omitempty"`
+	Err              string                  `json:"err,omitempty"`
+	AfterSeq         int64                   `json:"afterSeq,omitempty"`
+	Limit            int                     `json:"limit,omitempty"`
+	Ref              string                  `json:"ref,omitempty"`
+	Value            string                  `json:"value,omitempty"`
+	Kind             string                  `json:"kind,omitempty"`
+	Payload          json.RawMessage         `json:"payload,omitempty"`
+	RunAfter         *time.Time              `json:"runAfter,omitempty"`
+	LibraryID        string                  `json:"libraryID,omitempty"`
+	ExtensionPointID string                  `json:"extensionPointID,omitempty"`
+	ChildPluginID    string                  `json:"childPluginID,omitempty"`
+	FileMut          FileMutationRequest     `json:"fileMutation,omitempty"`
+	Outbound         OutboundRequest         `json:"outbound,omitempty"`
+	Artifact         *PublishArtifactRequest `json:"artifact,omitempty"`
+	Inputs           map[string]string       `json:"inputs,omitempty"`
+	Causation        causation.Token         `json:"causationToken,omitempty"`
 	// Write carries the arguments of the scoped write and playback-read methods.
-	Write *WriteRequest `json:"write,omitempty"`
+	Write         *WriteRequest                   `json:"write,omitempty"`
+	SurfaceQuery  *pluginsurface.QueryRequest     `json:"surfaceQuery,omitempty"`
+	SurfaceAction *pluginsurface.ActionRequest    `json:"surfaceAction,omitempty"`
+	ExternalIDs   []pluginsurface.ExternalIDQuery `json:"externalIDs,omitempty"`
 }
 
 // hostResponse is the supervisor's reply. Err is the permission-denied (or other)
@@ -74,6 +80,7 @@ const (
 	methodRequestIngest       = "request-ingest"
 	methodRequestFileMutation = "request-file-mutation"
 	methodRequestOutbound     = "request-outbound"
+	methodPublishArtifact     = "publish-artifact"
 	methodWriteStatus         = "write-status"
 	methodLinkProfile         = "link-profile"
 	methodWriteMetadata       = "write-metadata"
@@ -86,9 +93,22 @@ const (
 	methodExtensionInvoke     = "extension-invoke"
 	methodHandleExtension     = "handle-extension"
 	methodExtensionResult     = "extension-result"
+	methodStateGet            = "state-get"
+	methodStatePut            = "state-put"
+	methodStateDelete         = "state-delete"
+	methodStateList           = "state-list"
+	methodLookupExternalIDs   = "lookup-external-ids"
+	methodSurfaceQuery        = "surface-query"
+	methodSurfaceAction       = "surface-action"
+	methodSurfaceResult       = "surface-result"
 )
 
 type extensionResult struct {
+	payload json.RawMessage
+	err     error
+}
+
+type surfaceResult struct {
 	payload json.RawMessage
 	err     error
 }
@@ -109,6 +129,9 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 	}
 	if s.pendingExtensions == nil {
 		s.pendingExtensions = map[string]chan extensionResult{}
+	}
+	if s.pendingSurfaces == nil {
+		s.pendingSurfaces = map[string]chan surfaceResult{}
 	}
 	s.actionMu.Unlock()
 	defer s.failPendingActions(fmt.Errorf("integrationhost: worker disconnected"))
@@ -134,6 +157,10 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 			s.completeExtension(req.RequestID, req.Payload, req.Err)
 			continue
 		}
+		if req.Method == methodSurfaceResult {
+			s.completeSurface(req.RequestID, req.Payload, req.Err)
+			continue
+		}
 		resp := s.dispatch(ctx, req)
 		s.writeMu.Lock()
 		err = writeResponse(conn, resp)
@@ -148,6 +175,12 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 // for its action-result frame. The graph layer already validated descriptor
 // identity and approved grants; this method is only the worker transport.
 func (s *Supervisor) RunAction(ctx context.Context, pluginID, actionID string) error {
+	return s.RunActionWithInputs(ctx, pluginID, actionID, nil)
+}
+
+// RunActionWithInputs sends a descriptor action request with optional validated
+// input field values to the connected worker and waits for its result frame.
+func (s *Supervisor) RunActionWithInputs(ctx context.Context, pluginID, actionID string, inputs map[string]string) error {
 	if pluginID != s.pluginID {
 		return fmt.Errorf("integrationhost: action plugin mismatch")
 	}
@@ -177,7 +210,7 @@ func (s *Supervisor) RunAction(ctx context.Context, pluginID, actionID string) e
 		return err
 	}
 	payload, err := json.Marshal(hostRequest{
-		Method: methodRunAction, RequestID: requestID, ActionID: actionID, Causation: causationToken,
+		Method: methodRunAction, RequestID: requestID, ActionID: actionID, Inputs: inputs, Causation: causationToken,
 	})
 	if err != nil {
 		s.dropAction(requestID)
@@ -237,6 +270,8 @@ func (s *Supervisor) failPendingActions(err error) {
 	s.pendingActions = nil
 	pendingExt := s.pendingExtensions
 	s.pendingExtensions = nil
+	pendingSurf := s.pendingSurfaces
+	s.pendingSurfaces = nil
 	s.actionConn = nil
 	s.actionMu.Unlock()
 	for _, ch := range pending {
@@ -244,6 +279,9 @@ func (s *Supervisor) failPendingActions(err error) {
 	}
 	for _, ch := range pendingExt {
 		ch <- extensionResult{err: err}
+	}
+	for _, ch := range pendingSurf {
+		ch <- surfaceResult{err: err}
 	}
 }
 
@@ -386,6 +424,10 @@ func (s *Supervisor) dispatchOwned(ctx context.Context, req hostRequest) hostRes
 		ctx = causation.WithToken(ctx, req.Causation)
 		resp, err := s.host.RequestOutbound(ctx, req.Outbound)
 		return jsonResp(resp, err)
+	case methodPublishArtifact:
+		ctx = causation.WithToken(ctx, req.Causation)
+		err := s.host.PublishArtifact(ctx, req.Artifact)
+		return jsonResp(struct{}{}, err)
 	case methodExtensionList:
 		bindings, err := s.host.ListExtensions(ctx)
 		return jsonResp(bindings, err)
@@ -399,6 +441,21 @@ func (s *Supervisor) dispatchOwned(ctx context.Context, req hostRequest) hostRes
 	case methodLinkProfile:
 		err := s.host.LinkProfile(ctx, store.ProfileID(req.Ref), req.Value)
 		return jsonResp(struct{}{}, err)
+	case methodStateGet:
+		entry, err := s.host.GetPluginState(ctx, req.Ref)
+		return jsonResp(entry, err)
+	case methodStatePut:
+		err := s.host.PutPluginState(ctx, req.Ref, req.Payload)
+		return jsonResp(struct{}{}, err)
+	case methodStateDelete:
+		err := s.host.DeletePluginState(ctx, req.Ref)
+		return jsonResp(struct{}{}, err)
+	case methodStateList:
+		entries, err := s.host.ListPluginState(ctx, req.Ref, req.Limit)
+		return jsonResp(entries, err)
+	case methodLookupExternalIDs:
+		matches, err := s.host.LookupExternalIDs(ctx, store.ProfileID(req.Ref), req.ExternalIDs)
+		return jsonResp(matches, err)
 	case methodWriteMetadata, methodCreateCollection, methodAddCollectionMedia,
 		methodSetArtwork, methodSetWatched, methodReadPlaybackState:
 		return s.dispatchWrite(causation.WithToken(ctx, req.Causation), req.Method, req.Write)

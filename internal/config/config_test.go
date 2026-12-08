@@ -577,6 +577,34 @@ func TestLoadRejectsInvalidAllowNetworkDataDirEnv(t *testing.T) {
 	}
 }
 
+func TestLoadCoreOnlyDefaultFlagAndEnv(t *testing.T) {
+	def, err := Load([]string{"--data-dir", t.TempDir()}, func(string) (string, bool) { return "", false })
+	if err != nil || def.CoreOnly {
+		t.Fatalf("default CoreOnly = (%v, %v), want (false, nil)", def.CoreOnly, err)
+	}
+	byEnv, err := Load([]string{"--data-dir", t.TempDir()}, func(name string) (string, bool) {
+		if name == "BEAMFALL_CORE_ONLY" {
+			return "true", true
+		}
+		return "", false
+	})
+	if err != nil || !byEnv.CoreOnly {
+		t.Fatalf("env CoreOnly = (%v, %v), want (true, nil)", byEnv.CoreOnly, err)
+	}
+	byFlag, err := Load([]string{"--data-dir", t.TempDir(), "--core-only"}, func(string) (string, bool) { return "", false })
+	if err != nil || !byFlag.CoreOnly {
+		t.Fatalf("flag CoreOnly = (%v, %v), want (true, nil)", byFlag.CoreOnly, err)
+	}
+	if _, err := Load([]string{"--data-dir", t.TempDir()}, func(name string) (string, bool) {
+		if name == "BEAMFALL_CORE_ONLY" {
+			return "not-bool", true
+		}
+		return "", false
+	}); err == nil {
+		t.Fatal("Load accepted invalid BEAMFALL_CORE_ONLY")
+	}
+}
+
 func TestLoadRejectsInvalidDevelopmentSeedEnv(t *testing.T) {
 	_, err := Load([]string{"--data-dir", t.TempDir()}, func(name string) (string, bool) {
 		if name == "BEAMFALL_SEED_DEVELOPMENT_DATA" {

@@ -405,4 +405,27 @@ describe("PathPickerField", () => {
     expect(screen.queryByLabelText("downloadDestination path")).toBeNull();
     expect(fetchPathPicker).not.toHaveBeenCalled();
   });
+
+  it("passes direct distributionClass on apple-manager-macos-direct hosts", async () => {
+    const user = userEvent.setup();
+    window.beamfallHost = {
+      kind: "apple-manager",
+      platform: "macos",
+      clientClass: "apple-manager-macos-direct",
+    };
+
+    renderField("downloadDestination", { suppressAppStoreDownload: true });
+    expect(screen.getByLabelText("downloadDestination path")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Browse" }));
+
+    await waitFor(() =>
+      expect(fetchPathPicker).toHaveBeenCalledWith(
+        expect.objectContaining({
+          role: "downloadDestination",
+          distributionClass: "direct",
+        }),
+      ),
+    );
+  });
 });

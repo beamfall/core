@@ -902,3 +902,16 @@ func (f *failPutKeyBucket) Put(ctx context.Context, key string, r io.Reader) err
 	}
 	return f.BucketClient.Put(ctx, key, r)
 }
+
+func TestDefaultS3HTTPClientRejectsRedirects(t *testing.T) {
+	if defaultS3HTTPClient.CheckRedirect == nil {
+		t.Fatal("defaultS3HTTPClient.CheckRedirect must be set")
+	}
+	req, err := http.NewRequest(http.MethodGet, "https://s3.example.com/key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultS3HTTPClient.CheckRedirect(req, []*http.Request{req}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("CheckRedirect err = %v, want http.ErrUseLastResponse", err)
+	}
+}

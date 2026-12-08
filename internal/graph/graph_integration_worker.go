@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -33,13 +35,37 @@ type IntegrationLifecycle interface {
 	ApplyUpdate(ctx context.Context, pluginID string) error
 }
 
+type integrationUpdateController interface {
+	CheckUpdate(ctx context.Context, pluginID string) (integrationhost.VerifiedUpdateCandidate, error)
+	StageUpdate(ctx context.Context, pluginID string) (integrationhost.VerifiedUpdateCandidate, error)
+}
+
+type integrationOutboundController interface {
+	OutboundPolicy(ctx context.Context, pluginID string) (plugin.OutboundPolicy, bool, error)
+	ApproveOutboundOrigin(ctx context.Context, pluginID, origin string) error
+	RevokeOutboundOrigin(ctx context.Context, pluginID, origin string) error
+}
+
+type integrationLocalOutboundController interface {
+	ApproveLocalOutboundOrigin(ctx context.Context, pluginID, origin string) error
+	RevokeLocalOutboundOrigin(ctx context.Context, pluginID, origin string) error
+}
+
+type integrationWorkerRestarter interface {
+	RestartWorker(ctx context.Context, pluginID string) error
+}
+
 type pluginLifecycleActionHandler func(*Handler, context.Context, auth.Scope, request, string) (PluginWorkerInfo, error)
 
 func pluginLifecycleActionHandlers() map[string]pluginLifecycleActionHandler {
 	return map[string]pluginLifecycleActionHandler{
-		integrationhost.ActionApplyUpdate: pluginLifecycleApplyUpdate,
-		integrationhost.ActionDisable:     pluginLifecycleDisable,
-		integrationhost.ActionRunAction:   pluginLifecycleRunAction,
+		integrationhost.ActionApplyUpdate:    pluginLifecycleApplyUpdate,
+		integrationhost.ActionCheckUpdate:    pluginLifecycleCheckUpdate,
+		integrationhost.ActionDisable:        pluginLifecycleDisable,
+		integrationhost.ActionRestartWorker:  pluginLifecycleRestartWorker,
+		integrationhost.ActionRunAction:      pluginLifecycleRunAction,
+		integrationhost.ActionStageUpdate:    pluginLifecycleStageUpdate,
+		integrationhost.ActionTestConnection: pluginLifecycleTestConnection,
 	}
 }
 
@@ -58,18 +84,27 @@ func (h *Handler) SetIntegrationActionRunner(r integrationhost.ActionRunner) {
 	h.integrationActionRunner = r
 }
 
+// PluginOutboundOriginInfo surfaces one manifest-declared outbound origin and
+// whether the operator currently approves requests to it.
+type PluginOutboundOriginInfo struct {
+	Origin   string `json:"origin"`
+	Approved bool   `json:"approved"`
+}
+
 // PluginWorkerInfo is the server-declared runtime state of one plugin's
 // Integration Worker plus its grant-approval state, surfaced in the Plugin
 // Surface status (ADR-0070 status card). It carries no secret material.
 type PluginWorkerInfo struct {
-	PluginID       string                  `json:"pluginID"`
-	Version        string                  `json:"version,omitempty"`
-	ArtifactSHA256 string                  `json:"artifactSHA256,omitempty"`
-	State          string                  `json:"state"`
-	LastError      string                  `json:"lastError,omitempty"`
-	Installed      bool                    `json:"installed"`
-	Grants         []PluginGrantInfo       `json:"grants"`
-	UpdateSource   *PluginUpdateSourceInfo `json:"updateSource,omitempty"`
+	PluginID             string                     `json:"pluginID"`
+	Version              string                     `json:"version,omitempty"`
+	ArtifactSHA256       string                     `json:"artifactSHA256,omitempty"`
+	State                string                     `json:"state"`
+	LastError            string                     `json:"lastError,omitempty"`
+	Installed            bool                       `json:"installed"`
+	Grants               []PluginGrantInfo          `json:"grants"`
+	OutboundOrigins      []PluginOutboundOriginInfo `json:"outboundOrigins"`
+	LocalOutboundOrigins []string                   `json:"localOutboundOrigins"`
+	UpdateSource         *PluginUpdateSourceInfo    `json:"updateSource,omitempty"`
 	// LifecycleActions is the closed set of server-owned actions a Manager/Console
 	// may request for this plugin. Stable ids; the client renders
 	// native controls.
@@ -102,10 +137,12 @@ type PluginUpdateSourceInfo struct {
 // the Console can render "not installed" with the configurable actions.
 func (h *Handler) pluginWorkerInfo(ctx context.Context, pluginID string) (PluginWorkerInfo, error) {
 	info := PluginWorkerInfo{
-		PluginID:         pluginID,
-		State:            "not-installed",
-		Grants:           []PluginGrantInfo{},
-		LifecycleActions: advertisedPluginLifecycleActions(),
+		PluginID:             pluginID,
+		State:                "not-installed",
+		Grants:               []PluginGrantInfo{},
+		OutboundOrigins:      []PluginOutboundOriginInfo{},
+		LocalOutboundOrigins: []string{},
+		LifecycleActions:     advertisedPluginLifecycleActions(),
 	}
 	worker, installed, err := h.store.IntegrationWorker(ctx, pluginID)
 	if err != nil {
@@ -137,6 +174,27 @@ func (h *Handler) pluginWorkerInfo(ctx context.Context, pluginID string) (Plugin
 			AllLibraries:   g.AllLibraries,
 		})
 	}
+	if outboundCtrl, ok := h.integrationLifecycle.(integrationOutboundController); ok {
+		policy, hasPolicy, policyErr := outboundCtrl.OutboundPolicy(ctx, pluginID)
+		if policyErr != nil {
+			return PluginWorkerInfo{}, policyErr
+		}
+		if hasPolicy {
+			approvedSet := make(map[string]bool, len(policy.Approved))
+			for _, origin := range policy.Approved {
+				approvedSet[origin] = true
+			}
+			for _, origin := range policy.Declared {
+				info.OutboundOrigins = append(info.OutboundOrigins, PluginOutboundOriginInfo{
+					Origin:   origin,
+					Approved: approvedSet[origin],
+				})
+			}
+			if len(policy.LocalApproved) > 0 {
+				info.LocalOutboundOrigins = append([]string(nil), policy.LocalApproved...)
+			}
+		}
+	}
 	src, hasSrc, err := h.store.PluginUpdateSource(ctx, pluginID)
 	if err != nil {
 		return PluginWorkerInfo{}, err
@@ -156,7 +214,7 @@ func (h *Handler) pluginWorkerField(ctx context.Context, req request) (PluginWor
 	if pluginID == "" {
 		return PluginWorkerInfo{}, clientError("pluginID is required")
 	}
-	if !h.knownPlugin(pluginID) {
+	if !h.knownWorkerPlugin(ctx, pluginID) {
 		return PluginWorkerInfo{}, clientError("unknown plugin")
 	}
 	return h.pluginWorkerInfo(ctx, pluginID)
@@ -172,7 +230,7 @@ func (h *Handler) approvePluginPermission(ctx context.Context, scope auth.Scope,
 	if pluginID == "" || kind == "" {
 		return PluginWorkerInfo{}, clientError("pluginID and kind are required")
 	}
-	if !h.knownPlugin(pluginID) {
+	if !h.knownWorkerPlugin(ctx, pluginID) {
 		return PluginWorkerInfo{}, clientError("unknown plugin")
 	}
 	if !integrationhost.IsKnownPermission(kind) {
@@ -230,6 +288,76 @@ func (h *Handler) approvePluginPermission(ctx context.Context, scope auth.Scope,
 	return h.pluginWorkerInfo(ctx, pluginID)
 }
 
+// setPluginOutboundOrigin approves or revokes one manifest-declared outbound
+// origin for an Integration Worker. Manager-gated; audited by Lifecycle.
+func (h *Handler) setPluginOutboundOrigin(ctx context.Context, _ auth.Scope, req request) (PluginWorkerInfo, error) {
+	pluginID := trimmedVariable(req, "pluginID")
+	origin := trimmedVariable(req, "origin")
+	if pluginID == "" || origin == "" {
+		return PluginWorkerInfo{}, clientError("pluginID and origin are required")
+	}
+	if !h.knownWorkerPlugin(ctx, pluginID) {
+		return PluginWorkerInfo{}, clientError("unknown plugin")
+	}
+	v := newVars(req)
+	approved, hasApproved := v.Bool("approved")
+	if err := v.Err(); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	if !hasApproved {
+		return PluginWorkerInfo{}, clientError("approved is required")
+	}
+	ctrl, ok := h.integrationLifecycle.(integrationOutboundController)
+	if !ok {
+		return PluginWorkerInfo{}, clientError("outbound origin policy is unavailable on this server")
+	}
+	var err error
+	if approved {
+		err = ctrl.ApproveOutboundOrigin(ctx, pluginID, origin)
+	} else {
+		err = ctrl.RevokeOutboundOrigin(ctx, pluginID, origin)
+	}
+	if err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	return h.pluginWorkerInfo(ctx, pluginID)
+}
+
+// setPluginLocalOutboundOrigin approves or revokes one operator-configured
+// local/LAN origin for an Integration Worker. Manager-gated; audited by Lifecycle.
+func (h *Handler) setPluginLocalOutboundOrigin(ctx context.Context, _ auth.Scope, req request) (PluginWorkerInfo, error) {
+	pluginID := trimmedVariable(req, "pluginID")
+	origin := trimmedVariable(req, "origin")
+	if pluginID == "" || origin == "" {
+		return PluginWorkerInfo{}, clientError("pluginID and origin are required")
+	}
+	if !h.knownWorkerPlugin(ctx, pluginID) {
+		return PluginWorkerInfo{}, clientError("unknown plugin")
+	}
+	v := newVars(req)
+	approved, hasApproved := v.Bool("approved")
+	if err := v.Err(); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	if !hasApproved {
+		return PluginWorkerInfo{}, clientError("approved is required")
+	}
+	ctrl, ok := h.integrationLifecycle.(integrationLocalOutboundController)
+	if !ok {
+		return PluginWorkerInfo{}, clientError("local outbound origin policy is unavailable on this server")
+	}
+	var err error
+	if approved {
+		err = ctrl.ApproveLocalOutboundOrigin(ctx, pluginID, origin)
+	} else {
+		err = ctrl.RevokeLocalOutboundOrigin(ctx, pluginID, origin)
+	}
+	if err != nil {
+		return PluginWorkerInfo{}, clientError(err.Error())
+	}
+	return h.pluginWorkerInfo(ctx, pluginID)
+}
+
 // setPluginUpdateSource configures the per-plugin Update Source. The
 // kind/pin vocabularies are validated; this is an acquisition-adjacent surface
 // pruned on App Store binaries by the existing ADR-0050 firewall (the descriptor
@@ -239,7 +367,7 @@ func (h *Handler) setPluginUpdateSource(ctx context.Context, scope auth.Scope, r
 	if pluginID == "" {
 		return PluginWorkerInfo{}, clientError("pluginID is required")
 	}
-	if !h.knownPlugin(pluginID) {
+	if !h.canConfigureWorkerPlugin(pluginID) {
 		return PluginWorkerInfo{}, clientError("unknown plugin")
 	}
 	kind := trimmedVariable(req, "kind")
@@ -287,7 +415,7 @@ func (h *Handler) runPluginLifecycleAction(ctx context.Context, scope auth.Scope
 	if pluginID == "" || action == "" {
 		return PluginWorkerInfo{}, clientError("pluginID and action are required")
 	}
-	if !h.knownPlugin(pluginID) {
+	if !h.knownWorkerPlugin(ctx, pluginID) {
 		return PluginWorkerInfo{}, clientError("unknown plugin")
 	}
 	actionHandler, ok := pluginLifecycleActionHandlers()[action]
@@ -308,7 +436,8 @@ func pluginLifecycleRunAction(h *Handler, ctx context.Context, scope auth.Scope,
 	if h.integrationActionRunner == nil {
 		return PluginWorkerInfo{}, clientError("plugin actions are unavailable on this server")
 	}
-	if err := h.runPluginDescriptorAction(ctx, scope, pluginID, actionID); err != nil {
+	rawInputs := anyMapVar(req, "inputs")
+	if err := h.runPluginDescriptorAction(ctx, scope, pluginID, actionID, rawInputs); err != nil {
 		return PluginWorkerInfo{}, err
 	}
 	return h.pluginWorkerInfo(ctx, pluginID)
@@ -330,11 +459,94 @@ func pluginLifecycleDisable(h *Handler, ctx context.Context, scope auth.Scope, _
 	return h.pluginWorkerInfo(ctx, pluginID)
 }
 
+func pluginLifecycleCheckUpdate(h *Handler, ctx context.Context, scope auth.Scope, _ request, pluginID string) (PluginWorkerInfo, error) {
+	ctrl, ok := h.integrationLifecycle.(integrationUpdateController)
+	if !ok {
+		return PluginWorkerInfo{}, clientError("plugin updates are unavailable on this server")
+	}
+	if _, err := ctrl.CheckUpdate(ctx, pluginID); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin", pluginID, ""); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	return h.pluginWorkerInfo(ctx, pluginID)
+}
+
+func pluginLifecycleStageUpdate(h *Handler, ctx context.Context, _ auth.Scope, _ request, pluginID string) (PluginWorkerInfo, error) {
+	ctrl, ok := h.integrationLifecycle.(integrationUpdateController)
+	if !ok {
+		return PluginWorkerInfo{}, clientError("plugin updates are unavailable on this server")
+	}
+	if _, err := ctrl.StageUpdate(ctx, pluginID); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	return h.pluginWorkerInfo(ctx, pluginID)
+}
+
 func pluginLifecycleApplyUpdate(h *Handler, ctx context.Context, _ auth.Scope, _ request, pluginID string) (PluginWorkerInfo, error) {
 	if h.integrationLifecycle == nil {
 		return PluginWorkerInfo{}, clientError("plugin updates are unavailable on this server")
 	}
 	if err := h.integrationLifecycle.ApplyUpdate(ctx, pluginID); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	return h.pluginWorkerInfo(ctx, pluginID)
+}
+
+func pluginLifecycleRestartWorker(h *Handler, ctx context.Context, scope auth.Scope, _ request, pluginID string) (PluginWorkerInfo, error) {
+	worker, installed, err := h.store.IntegrationWorker(ctx, pluginID)
+	if err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	if !installed {
+		return PluginWorkerInfo{}, clientError("worker is not installed on this server")
+	}
+	if h.integrationActionRunner == nil {
+		return PluginWorkerInfo{}, clientError("worker supervisor is unavailable on this server")
+	}
+	if restarter, ok := h.integrationActionRunner.(integrationWorkerRestarter); ok {
+		if err := restarter.RestartWorker(ctx, pluginID); err != nil {
+			return PluginWorkerInfo{}, err
+		}
+	} else {
+		worker.State = "installed"
+		worker.LastError = ""
+		if err := h.store.SetIntegrationWorker(ctx, worker, time.Now().UTC()); err != nil {
+			return PluginWorkerInfo{}, err
+		}
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin", pluginID, ""); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	return h.pluginWorkerInfo(ctx, pluginID)
+}
+
+func pluginLifecycleTestConnection(h *Handler, ctx context.Context, scope auth.Scope, _ request, pluginID string) (PluginWorkerInfo, error) {
+	manifest, _, err := h.verifiedWorkerManifest(ctx, pluginID)
+	if err != nil {
+		return PluginWorkerInfo{}, clientError("verified active plugin manifest is unavailable")
+	}
+	hasTestAction := false
+	for _, action := range manifest.Actions {
+		if action.ID == integrationhost.ActionTestConnection {
+			hasTestAction = true
+			break
+		}
+	}
+	if hasTestAction {
+		if h.integrationActionRunner == nil {
+			return PluginWorkerInfo{}, clientError("plugin actions are unavailable on this server")
+		}
+		if err := h.runPluginDescriptorAction(ctx, scope, pluginID, integrationhost.ActionTestConnection, nil); err != nil {
+			return PluginWorkerInfo{}, err
+		}
+		return h.pluginWorkerInfo(ctx, pluginID)
+	}
+	if _, _, err := h.store.PluginUpdateSource(ctx, pluginID); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin", pluginID, ""); err != nil {
 		return PluginWorkerInfo{}, err
 	}
 	return h.pluginWorkerInfo(ctx, pluginID)
@@ -356,13 +568,40 @@ func (h *Handler) appendIntegrationActivity(ctx context.Context, scope auth.Scop
 
 const actionPluginRunAction = "plugin.run_action"
 
-func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scope, pluginID, actionID string) error {
-	manifest, manifestBinding, err := h.verifiedWorkerManifest(ctx, pluginID)
-	if err != nil {
-		return clientError("verified active plugin manifest is unavailable")
+type wasmActionCapabilityChecker interface {
+	HasWASMActionProvider(pluginID string) bool
+}
+
+func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scope, pluginID, actionID string, rawInputs map[string]any) error {
+	var (
+		actions         []plugin.ActionSpec
+		manifestBinding string
+		isWorker        bool
+	)
+	manifest, binding, err := h.verifiedWorkerManifest(ctx, pluginID)
+	if err == nil {
+		actions = manifest.Actions
+		manifestBinding = binding
+		isWorker = true
+	} else {
+		wasmChecker, hasChecker := h.integrationActionRunner.(wasmActionCapabilityChecker)
+		if !hasChecker || !wasmChecker.HasWASMActionProvider(pluginID) {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		if _, incompat := h.incompatiblePlugin(plugin.ID(pluginID)); incompat || h.plugins == nil || h.pluginSuppressed(plugin.ID(pluginID)) {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		if _, active := h.plugins.Bundle(plugin.ID(pluginID)); !active {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		bundle, ok := h.consoleManagedBundle(plugin.ID(pluginID))
+		if !ok {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		actions = bundle.Actions
 	}
 	var spec plugin.ActionSpec
-	for _, action := range manifest.Actions {
+	for _, action := range actions {
 		if action.ID == actionID {
 			spec = action
 			break
@@ -370,6 +609,10 @@ func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scop
 	}
 	if spec.ID == "" {
 		return clientError("unknown plugin action")
+	}
+	encodedInputs, err := encodeActionInputs(spec, rawInputs)
+	if err != nil {
+		return err
 	}
 	grants, err := h.store.PluginGrants(ctx, pluginID)
 	if err != nil {
@@ -380,7 +623,7 @@ func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scop
 		if !grant.Approved {
 			continue
 		}
-		if integrationhost.IsHighRisk(grant.Kind) {
+		if isWorker && integrationhost.IsHighRisk(grant.Kind) {
 			binding, ok, bindingErr := integrationhost.GrantApprovalBinding(h.store.IntegrationArtifactRoot(), pluginID, grant.Kind)
 			if bindingErr != nil || !ok || binding != manifestBinding {
 				continue
@@ -396,10 +639,62 @@ func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scop
 			return clientError(fmt.Sprintf("permission %s is not approved", kind))
 		}
 	}
-	if err := h.integrationActionRunner.RunAction(ctx, pluginID, actionID); err != nil {
+	if scope.ProfileID != "" {
+		ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
+	}
+	if len(encodedInputs) > 0 {
+		if ir, ok := h.integrationActionRunner.(integrationhost.ActionInputRunner); ok {
+			if err := ir.RunActionWithInputs(ctx, pluginID, actionID, encodedInputs); err != nil {
+				return err
+			}
+		} else if err := h.integrationActionRunner.RunAction(ctx, pluginID, actionID); err != nil {
+			return err
+		}
+	} else if err := h.integrationActionRunner.RunAction(ctx, pluginID, actionID); err != nil {
 		return err
 	}
 	return h.logActivity(ctx, scope, actionPluginRunAction, "plugin", pluginID, "")
+}
+
+func encodeActionInputs(spec plugin.ActionSpec, rawInputs map[string]any) (map[string]string, error) {
+	if len(rawInputs) == 0 && len(spec.InputFields) == 0 {
+		return nil, nil
+	}
+	fieldByName := make(map[string]plugin.ConfigFieldSpec, len(spec.InputFields))
+	for _, f := range spec.InputFields {
+		fieldByName[f.Name] = f
+	}
+	encoded := make(map[string]string, len(rawInputs))
+	for name, raw := range rawInputs {
+		field, ok := fieldByName[name]
+		if !ok {
+			return nil, clientError("unknown action input field " + name)
+		}
+		val, err := encodePluginConfigValue(field, raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := plugin.ValidateConfigFieldValue(field, val); err != nil {
+			return nil, clientError(err.Error())
+		}
+		encoded[name] = val
+	}
+	for _, f := range spec.InputFields {
+		if val, provided := encoded[f.Name]; !provided || strings.TrimSpace(val) == "" {
+			if f.Default != "" {
+				if err := plugin.ValidateConfigFieldValue(f, f.Default); err != nil {
+					return nil, clientError(err.Error())
+				}
+				encoded[f.Name] = f.Default
+			} else if f.Required {
+				return nil, clientError(f.Name + " is required")
+			}
+		}
+	}
+	if len(encoded) == 0 {
+		return nil, nil
+	}
+	return encoded, nil
 }
 
 func (h *Handler) verifiedWorkerManifest(ctx context.Context, pluginID string) (plugin.PackageManifest, string, error) {
@@ -448,4 +743,33 @@ func (h *Handler) knownPlugin(pluginID string) bool {
 	}
 	_, found := h.plugins.Bundle(plugin.ID(pluginID))
 	return found
+}
+
+// canConfigureWorkerPlugin permits configuring an Update Source for either a
+// loaded plugin or any valid, unsuppressed plugin slug (decoupled standalone
+// Integration Workers before first install).
+func (h *Handler) canConfigureWorkerPlugin(pluginID string) bool {
+	if !plugin.ValidID(pluginID) || h.pluginSuppressed(plugin.ID(pluginID)) {
+		return false
+	}
+	return true
+}
+
+// knownWorkerPlugin permits Integration Worker inspection and lifecycle ops for
+// any loaded plugin OR any valid, unsuppressed plugin ID that already has an
+// installed worker or configured Update Source row.
+func (h *Handler) knownWorkerPlugin(ctx context.Context, pluginID string) bool {
+	if h.knownPlugin(pluginID) {
+		return true
+	}
+	if !h.canConfigureWorkerPlugin(pluginID) || h.store == nil {
+		return false
+	}
+	if _, ok, err := h.store.IntegrationWorker(ctx, pluginID); err == nil && ok {
+		return true
+	}
+	if _, ok, err := h.store.PluginUpdateSource(ctx, pluginID); err == nil && ok {
+		return true
+	}
+	return false
 }

@@ -2,8 +2,10 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -128,17 +130,45 @@ type PluginCredentialHelpInfo struct {
 	HelpLabel plugin.LocaleString `json:"helpLabel,omitempty"`
 }
 
+// PluginConfigConditionInfo declares when a config field is active based on
+// another field's effective value.
+type PluginConfigConditionInfo struct {
+	Field  string `json:"field"`
+	Equals string `json:"equals"`
+}
+
+// PluginScopedConfigInfo returns effective and override state for a plugin at a
+// single requested config scope (server, library, or profile).
+type PluginScopedConfigInfo struct {
+	PluginID string                  `json:"pluginID"`
+	Scope    string                  `json:"scope"`
+	ScopeID  string                  `json:"scopeID,omitempty"`
+	Fields   []PluginConfigFieldInfo `json:"fields"`
+}
+
 // PluginConfigFieldInfo is one typed, non-secret plugin setting plus its
 // persisted value. Secrets stay behind AuthRef/secure-store seams.
 type PluginConfigFieldInfo struct {
-	Name       string                   `json:"name"`
-	Type       string                   `json:"type"`
-	Label      plugin.LocaleString      `json:"label"`
-	Required   bool                     `json:"required"`
-	Default    string                   `json:"default,omitempty"`
-	Value      string                   `json:"value,omitempty"`
-	Configured bool                     `json:"configured"`
-	Options    []PluginConfigOptionInfo `json:"options,omitempty"`
+	Name            string                     `json:"name"`
+	Type            string                     `json:"type"`
+	Label           plugin.LocaleString        `json:"label"`
+	Required        bool                       `json:"required"`
+	Default         string                     `json:"default,omitempty"`
+	Value           string                     `json:"value,omitempty"`
+	Configured      bool                       `json:"configured"`
+	Options         []PluginConfigOptionInfo   `json:"options,omitempty"`
+	Description     plugin.LocaleString        `json:"description,omitempty"`
+	Group           string                     `json:"group,omitempty"`
+	Scopes          []string                   `json:"scopes,omitempty"`
+	Advanced        bool                       `json:"advanced,omitempty"`
+	Min             *float64                   `json:"min,omitempty"`
+	Max             *float64                   `json:"max,omitempty"`
+	Pattern         string                     `json:"pattern,omitempty"`
+	MaxLength       int                        `json:"maxLength,omitempty"`
+	VisibleWhen     *PluginConfigConditionInfo `json:"visibleWhen,omitempty"`
+	EffectiveSource string                     `json:"effectiveSource,omitempty"`
+	InheritedValue  string                     `json:"inheritedValue,omitempty"`
+	Overridden      bool                       `json:"overridden,omitempty"`
 }
 
 type PluginConfigOptionInfo struct {
@@ -476,21 +506,72 @@ func pluginConfigFieldInfo(fields []plugin.ConfigFieldSpec, values map[string]st
 	items := make([]PluginConfigFieldInfo, 0, len(fields))
 	for _, field := range fields {
 		value, configured := values[field.Name]
-		if !configured {
+		effectiveSource := ""
+		if configured {
+			effectiveSource = string(plugin.ConfigScopeServer)
+		} else {
 			value = field.Default
+			if value != "" {
+				effectiveSource = "default"
+			}
 		}
-		items = append(items, PluginConfigFieldInfo{
-			Name:       field.Name,
-			Type:       field.Type,
-			Label:      field.Label,
-			Required:   field.Required,
-			Default:    field.Default,
-			Value:      value,
-			Configured: configured,
-			Options:    pluginConfigOptionInfo(field.Options),
-		})
+		items = append(items, pluginConfigFieldItem(field, value, configured, effectiveSource, field.Default, configured))
 	}
 	return items
+}
+
+func pluginScopedConfigFieldInfo(resolved []plugin.ResolvedConfigField) []PluginConfigFieldInfo {
+	items := make([]PluginConfigFieldInfo, 0, len(resolved))
+	for _, entry := range resolved {
+		items = append(items, pluginConfigFieldItem(
+			entry.Spec,
+			entry.EffectiveValue,
+			entry.ScopeConfigured,
+			entry.EffectiveSource,
+			entry.InheritedValue,
+			entry.Overridden,
+		))
+	}
+	return items
+}
+
+func pluginConfigFieldItem(
+	field plugin.ConfigFieldSpec,
+	value string,
+	configured bool,
+	effectiveSource string,
+	inheritedValue string,
+	overridden bool,
+) PluginConfigFieldInfo {
+	var visibleWhen *PluginConfigConditionInfo
+	if field.VisibleWhen != nil {
+		visibleWhen = &PluginConfigConditionInfo{
+			Field:  field.VisibleWhen.Field,
+			Equals: field.VisibleWhen.Equals,
+		}
+	}
+	return PluginConfigFieldInfo{
+		Name:            field.Name,
+		Type:            field.Type,
+		Label:           field.Label,
+		Required:        field.Required,
+		Default:         field.Default,
+		Value:           value,
+		Configured:      configured,
+		Options:         pluginConfigOptionInfo(field.Options),
+		Description:     field.Description,
+		Group:           field.Group,
+		Scopes:          plugin.EffectiveConfigScopes(field),
+		Advanced:        field.Advanced,
+		Min:             field.Min,
+		Max:             field.Max,
+		Pattern:         field.Pattern,
+		MaxLength:       field.MaxLength,
+		VisibleWhen:     visibleWhen,
+		EffectiveSource: effectiveSource,
+		InheritedValue:  inheritedValue,
+		Overridden:      overridden,
+	}
 }
 
 func pluginConfigOptionInfo(options []plugin.ConfigOption) []PluginConfigOptionInfo {
@@ -795,7 +876,7 @@ func (h *Handler) uninstallPluginData(ctx context.Context, scope auth.Scope, req
 		}
 		bound = append(bound, lib.ID)
 	}
-	purged, err := h.store.PurgePluginData(ctx, bound, kinds)
+	purged, err := h.store.PurgePlugin(ctx, pluginID, bound, kinds)
 	if err != nil {
 		return UninstallPluginDataResult{}, err
 	}
@@ -809,11 +890,75 @@ func (h *Handler) uninstallPluginData(ctx context.Context, scope auth.Scope, req
 	if err := h.logActivity(ctx, scope, store.ActivityPluginUninstall, strconv.FormatInt(purged, 10), pluginID, ""); err != nil {
 		return UninstallPluginDataResult{}, err
 	}
+	if h.scraperCredentials != nil {
+		for _, scraper := range bundle.Scrapers {
+			if scraper.AuthRef != "" {
+				_ = h.scraperCredentials.SetSecret(scraper.AuthRef, "")
+			}
+		}
+		for _, imp := range bundle.Importers {
+			if imp.CredentialRef != "" {
+				_ = h.scraperCredentials.SetSecret(imp.CredentialRef, "")
+			}
+		}
+		if cleaner, ok := h.scraperCredentials.(interface{ ClearPluginSecrets(string) error }); ok {
+			_ = cleaner.ClearPluginSecrets(pluginID)
+		}
+	}
+	if h.addonManager != nil {
+		if err := h.addonManager.Remove(plugin.ID(pluginID)); err != nil && !errors.Is(err, plugin.ErrInventoryNotFound) {
+			return UninstallPluginDataResult{}, err
+		}
+	}
 	cfg, err := h.consoleConfig(ctx, scope, req)
 	if err != nil {
 		return UninstallPluginDataResult{}, err
 	}
 	return UninstallPluginDataResult{ConsoleConfigInfo: cfg, Purged: int(purged)}, nil
+}
+
+func (h *Handler) pluginConfig(ctx context.Context, req request) (PluginScopedConfigInfo, error) {
+	pluginID := trimmedVariable(req, "pluginID")
+	if pluginID == "" {
+		return PluginScopedConfigInfo{}, clientError("pluginID is required")
+	}
+	bundle, found := h.consoleManagedBundle(plugin.ID(pluginID))
+	if !found {
+		return PluginScopedConfigInfo{}, clientError("unknown plugin")
+	}
+	targetScope, err := plugin.ParseConfigScope(trimmedVariable(req, "scope"))
+	if err != nil {
+		return PluginScopedConfigInfo{}, clientError(err.Error())
+	}
+	scopeID := trimmedVariable(req, "scopeID")
+	var libID, profID string
+	switch targetScope {
+	case plugin.ConfigScopeServer:
+		if scopeID != "" {
+			return PluginScopedConfigInfo{}, clientError("scopeID must be empty for server scope")
+		}
+	case plugin.ConfigScopeLibrary:
+		if scopeID == "" {
+			return PluginScopedConfigInfo{}, clientError("scopeID is required for library scope")
+		}
+		libID = scopeID
+	case plugin.ConfigScopeProfile:
+		if scopeID == "" {
+			return PluginScopedConfigInfo{}, clientError("scopeID is required for profile scope")
+		}
+		profID = scopeID
+	}
+	serverVals, libraryVals, profileVals, err := h.store.EffectivePluginConfigValues(ctx, pluginID, libID, profID)
+	if err != nil {
+		return PluginScopedConfigInfo{}, err
+	}
+	resolved := plugin.ResolveEffectiveConfig(bundle.ConfigFields, serverVals, libraryVals, profileVals, targetScope)
+	return PluginScopedConfigInfo{
+		PluginID: pluginID,
+		Scope:    string(targetScope),
+		ScopeID:  scopeID,
+		Fields:   pluginScopedConfigFieldInfo(resolved),
+	}, nil
 }
 
 func (h *Handler) setPluginConfig(ctx context.Context, scope auth.Scope, req request) (ConsoleConfigInfo, error) {
@@ -825,38 +970,44 @@ func (h *Handler) setPluginConfig(ctx context.Context, scope auth.Scope, req req
 	if !found {
 		return ConsoleConfigInfo{}, clientError("unknown plugin")
 	}
+	targetScope, err := plugin.ParseConfigScope(trimmedVariable(req, "scope"))
+	if err != nil {
+		return ConsoleConfigInfo{}, clientError(err.Error())
+	}
+	scopeID := trimmedVariable(req, "scopeID")
+	if targetScope == plugin.ConfigScopeServer && scopeID != "" {
+		return ConsoleConfigInfo{}, clientError("scopeID must be empty for server scope")
+	}
+	if (targetScope == plugin.ConfigScopeLibrary || targetScope == plugin.ConfigScopeProfile) && scopeID == "" {
+		return ConsoleConfigInfo{}, clientError("scopeID is required for " + string(targetScope) + " scope")
+	}
 	rawValues := anyMapVar(req, "values")
 	clears := stringSliceVar(req, "clear")
 	if len(rawValues) == 0 && len(clears) == 0 {
 		return ConsoleConfigInfo{}, clientError("values or clear is required")
 	}
-	fieldSpecs := map[string]plugin.ConfigFieldSpec{}
-	for _, field := range bundle.ConfigFields {
-		fieldSpecs[field.Name] = field
+	writes, validatedClears, err := plugin.ValidateScopedConfigPatch(bundle.ConfigFields, targetScope, rawValues, clears)
+	if err != nil {
+		return ConsoleConfigInfo{}, clientError(err.Error())
 	}
-	writes := map[string]string{}
-	for name, raw := range rawValues {
-		spec, ok := fieldSpecs[name]
-		if !ok {
-			return ConsoleConfigInfo{}, clientError("unknown plugin config field")
-		}
-		value, err := encodePluginConfigValue(spec, raw)
-		if err != nil {
-			return ConsoleConfigInfo{}, err
-		}
-		writes[name] = value
-	}
-	for _, name := range clears {
-		spec, ok := fieldSpecs[name]
-		if !ok {
-			return ConsoleConfigInfo{}, clientError("unknown plugin config field")
-		}
-		if spec.Required && spec.Default == "" {
-			return ConsoleConfigInfo{}, clientError("required plugin config field cannot be cleared")
-		}
-	}
-	if err := h.store.SetPluginConfigValues(ctx, pluginID, writes, clears, time.Now().UTC()); err != nil {
+	now := time.Now().UTC()
+	if err := h.store.SetPluginScopedConfigValues(ctx, pluginID, store.PluginConfigScope(targetScope), scopeID, writes, validatedClears, now); err != nil {
 		return ConsoleConfigInfo{}, err
+	}
+	if h.configChangeBus != nil {
+		updated := make([]string, 0, len(writes))
+		for k := range writes {
+			updated = append(updated, k)
+		}
+		sort.Strings(updated)
+		h.configChangeBus.Publish(plugin.ConfigChangeEvent{
+			PluginID:    plugin.ID(pluginID),
+			Scope:       targetScope,
+			ScopeID:     scopeID,
+			UpdatedKeys: updated,
+			ClearedKeys: append([]string(nil), validatedClears...),
+			At:          now,
+		})
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityConfigUpdate, "plugin-config", pluginID, ""); err != nil {
 		return ConsoleConfigInfo{}, err

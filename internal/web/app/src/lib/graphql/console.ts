@@ -49,6 +49,14 @@ import type {
   PlayInfo,
   PlayStatsFilter,
   PlayStatsInfo,
+  PluginCatalogResultInfo,
+  PluginDiagnosticsInfo,
+  PluginHotReloadResultInfo,
+  PluginInstallResultInfo,
+  PluginRegistryConfigInfo,
+  PluginRegistryKeyInfo,
+  PluginRegistrySourceInput,
+  PluginScopedConfigInfo,
   PrePlayClipsInfo,
   ProfileAdminInfo,
   QBittorrentIngestInfo,
@@ -63,6 +71,7 @@ import type {
   TerminateSessionResult,
   TranscodeConfigInfo,
   TranscodeConfigUpdate,
+  UninstallPluginDataResult,
   UpdateStatusInfo,
   WebhookDeliveryInfo,
   WebhookEndpointInfo,
@@ -121,8 +130,10 @@ export async function checkRemoteAccessReachability(
 
 // --- Console config: workers + plugin activation (ADR-0013) ---------------
 
-const CONSOLE_CONFIG_FIELDS =
-  "backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes stripPhotoMetadata plugins { id displayName active controlPolicy config { name type label required default value configured options { value label } } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { name type label required default value configured options { value label } } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }";
+const PLUGIN_CONFIG_FIELD_SELECTION =
+  "name type label required default value configured options { value label } description group scopes advanced min max pattern maxLength visibleWhen { field equals } effectiveSource inheritedValue overridden";
+
+const CONSOLE_CONFIG_FIELDS = `backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes stripPhotoMetadata plugins { id displayName active controlPolicy config { ${PLUGIN_CONFIG_FIELD_SELECTION} } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { ${PLUGIN_CONFIG_FIELD_SELECTION} } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }`;
 
 const CONSOLE_CONFIG_QUERY = `query ConsoleConfig { consoleConfig { ${CONSOLE_CONFIG_FIELDS} } }`;
 
@@ -184,7 +195,7 @@ export async function setPluginActive(
   return data.setPluginActive;
 }
 
-const UNINSTALL_PLUGIN_DATA_MUTATION = `mutation UninstallPluginData($pluginID: String!, $confirm: Boolean!) { uninstallPluginData(pluginID: $pluginID, confirm: $confirm) { ${CONSOLE_CONFIG_FIELDS} } }`;
+const UNINSTALL_PLUGIN_DATA_MUTATION = `mutation UninstallPluginData($pluginID: String!, $confirm: Boolean!) { uninstallPluginData(pluginID: $pluginID, confirm: $confirm) { ${CONSOLE_CONFIG_FIELDS} purged } }`;
 
 /**
  * UninstallPluginData — the explicit, Admin-Session-gated purge (ADR-0104).
@@ -195,8 +206,8 @@ const UNINSTALL_PLUGIN_DATA_MUTATION = `mutation UninstallPluginData($pluginID: 
 export async function uninstallPluginData(
   pluginID: string,
   signal?: AbortSignal,
-): Promise<ConsoleConfigInfo> {
-  const data = await graphql<{ uninstallPluginData: ConsoleConfigInfo }>(
+): Promise<UninstallPluginDataResult> {
+  const data = await graphql<{ uninstallPluginData: UninstallPluginDataResult }>(
     UNINSTALL_PLUGIN_DATA_MUTATION,
     { pluginID, confirm: true },
 
@@ -205,24 +216,47 @@ export async function uninstallPluginData(
   return data.uninstallPluginData;
 }
 
-const SET_PLUGIN_CONFIG_MUTATION = `mutation SetPluginConfig($pluginID: String!, $values: JSON, $clear: [String!]) { setPluginConfig(pluginID: $pluginID, values: $values, clear: $clear) { ${CONSOLE_CONFIG_FIELDS} } }`;
+const PLUGIN_CONFIG_QUERY = `query PluginConfig($pluginID: String!, $scope: String, $scopeID: String) { pluginConfig(pluginID: $pluginID, scope: $scope, scopeID: $scopeID) { pluginID scope scopeID fields { ${PLUGIN_CONFIG_FIELD_SELECTION} } } }`;
+
+/** PluginConfig — resolve effective and override values for one plugin scope. */
+export async function fetchPluginConfig(
+  pluginID: string,
+  scope?: string,
+  scopeID?: string,
+  signal?: AbortSignal,
+): Promise<PluginScopedConfigInfo> {
+  const data = await graphql<{ pluginConfig: PluginScopedConfigInfo }>(
+    PLUGIN_CONFIG_QUERY,
+    { pluginID, scope, scopeID },
+    signal,
+  );
+  return data.pluginConfig;
+}
+
+const SET_PLUGIN_CONFIG_MUTATION = `mutation SetPluginConfig($pluginID: String!, $values: JSON, $clear: [String!], $scope: String, $scopeID: String) { setPluginConfig(pluginID: $pluginID, values: $values, clear: $clear, scope: $scope, scopeID: $scopeID) { ${CONSOLE_CONFIG_FIELDS} } }`;
 
 /** SetPluginConfig — update non-secret typed plugin config values. */
 export async function setPluginConfig(
   pluginID: string,
   values: Record<string, unknown>,
   clear: string[] = [],
-
+  scopeOrSignal?: string | AbortSignal,
+  scopeID?: string,
   signal?: AbortSignal,
 ): Promise<ConsoleConfigInfo> {
+  const scope = typeof scopeOrSignal === "string" ? scopeOrSignal : undefined;
+  const resolvedSignal = typeof scopeOrSignal === "string" ? signal : (scopeOrSignal ?? signal);
+  const variables: Record<string, unknown> = { pluginID, values, clear };
+  if (scope !== undefined) {
+    variables.scope = scope;
+  }
+  if (scopeID !== undefined) {
+    variables.scopeID = scopeID;
+  }
   const data = await graphql<{ setPluginConfig: ConsoleConfigInfo }>(
     SET_PLUGIN_CONFIG_MUTATION,
-    {
-      pluginID,
-      values,
-      clear,
-    },
-    signal,
+    variables,
+    resolvedSignal,
   );
   return data.setPluginConfig;
 }
@@ -1682,4 +1716,175 @@ export async function extensionRequest(
     signal,
   );
   return data.extensionRequest;
+}
+
+// --- Dynamic plugin registries & addon catalog ------------------------------
+
+const PLUGIN_REGISTRY_CONFIG_FIELDS =
+  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } authorKeys { kid publicKey } checksVersion allowThirdParty allowUnsigned official enabled }";
+
+const PLUGIN_CATALOG_FIELDS =
+  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license official installed installedVersion staged stale }";
+
+const PLUGIN_INSTALL_RESULT_FIELDS =
+  "pluginID version artifactSHA256 origin provenance trustState pendingRestart historyCount";
+
+const PLUGIN_REGISTRIES_QUERY = `query PluginRegistries { pluginRegistries { ${PLUGIN_REGISTRY_CONFIG_FIELDS} } }`;
+
+export async function fetchPluginRegistries(
+  signal?: AbortSignal,
+): Promise<PluginRegistryConfigInfo> {
+  const data = await graphql<{ pluginRegistries: PluginRegistryConfigInfo }>(
+    PLUGIN_REGISTRIES_QUERY,
+    {},
+    signal,
+  );
+  return data.pluginRegistries;
+}
+
+const FETCH_PLUGIN_REGISTRY_KEYS_QUERY =
+  "query FetchPluginRegistryKeys($url: String!) { fetchPluginRegistryKeys(url: $url) { kid publicKey } }";
+
+/** FetchPluginRegistryKeys — discover signing public keys from a registry URL (TOFU). */
+export async function fetchPluginRegistryKeys(
+  url: string,
+  signal?: AbortSignal,
+): Promise<PluginRegistryKeyInfo[]> {
+  const data = await graphql<{ fetchPluginRegistryKeys: PluginRegistryKeyInfo[] | null }>(
+    FETCH_PLUGIN_REGISTRY_KEYS_QUERY,
+    { url },
+    signal,
+  );
+  return data.fetchPluginRegistryKeys ?? [];
+}
+
+const PLUGIN_CATALOG_QUERY = `query PluginCatalog($registryID: String, $refresh: Boolean) { pluginCatalog(registryID: $registryID, refresh: $refresh) { ${PLUGIN_CATALOG_FIELDS} } }`;
+
+export async function fetchPluginCatalog(
+  options: { registryID?: string; refresh?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<PluginCatalogResultInfo> {
+  const data = await graphql<{ pluginCatalog: PluginCatalogResultInfo }>(
+    PLUGIN_CATALOG_QUERY,
+    {
+      ...(options.registryID ? { registryID: options.registryID } : {}),
+      ...(options.refresh !== undefined ? { refresh: options.refresh } : {}),
+    },
+    signal,
+  );
+  return data.pluginCatalog;
+}
+
+const SET_PLUGIN_REGISTRIES_MUTATION = `mutation SetPluginRegistries($offlineMode: Boolean, $registries: [JSON!]) { setPluginRegistries(offlineMode: $offlineMode, registries: $registries) { ${PLUGIN_REGISTRY_CONFIG_FIELDS} } }`;
+
+export async function setPluginRegistries(
+  input: { offlineMode?: boolean; registries?: PluginRegistrySourceInput[] },
+  signal?: AbortSignal,
+): Promise<PluginRegistryConfigInfo> {
+  const data = await graphql<{ setPluginRegistries: PluginRegistryConfigInfo }>(
+    SET_PLUGIN_REGISTRIES_MUTATION,
+    input,
+    signal,
+  );
+  return data.setPluginRegistries;
+}
+
+const INSTALL_PLUGIN_FROM_CATALOG_MUTATION = `mutation InstallPluginFromCatalog($pluginID: String!, $registryID: String, $version: String, $confirm: Boolean) { installPluginFromCatalog(pluginID: $pluginID, registryID: $registryID, version: $version, confirm: $confirm) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function installPluginFromCatalog(
+  pluginID: string,
+  options: { registryID?: string; version?: string; confirm?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ installPluginFromCatalog: PluginInstallResultInfo }>(
+    INSTALL_PLUGIN_FROM_CATALOG_MUTATION,
+    {
+      pluginID,
+      ...(options.registryID ? { registryID: options.registryID } : {}),
+      ...(options.version ? { version: options.version } : {}),
+      ...(options.confirm !== undefined ? { confirm: options.confirm } : {}),
+    },
+    signal,
+  );
+  return data.installPluginFromCatalog;
+}
+
+const SIDELOAD_PLUGIN_MUTATION = `mutation SideloadPlugin($artifact: String!, $confirm: Boolean!, $envelope: String) { sideloadPlugin(artifact: $artifact, confirm: $confirm, envelope: $envelope) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function sideloadPlugin(
+  artifact: string,
+  confirm: boolean,
+  envelope?: string,
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ sideloadPlugin: PluginInstallResultInfo }>(
+    SIDELOAD_PLUGIN_MUTATION,
+    {
+      artifact,
+      confirm,
+      ...(envelope ? { envelope } : {}),
+    },
+    signal,
+  );
+  return data.sideloadPlugin;
+}
+
+const REMOVE_INSTALLED_PLUGIN_MUTATION = `mutation RemoveInstalledPlugin($pluginID: String!, $confirm: Boolean!) { removeInstalledPlugin(pluginID: $pluginID, confirm: $confirm) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function removeInstalledPlugin(
+  pluginID: string,
+  confirm = true,
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ removeInstalledPlugin: PluginInstallResultInfo }>(
+    REMOVE_INSTALLED_PLUGIN_MUTATION,
+    { pluginID, confirm },
+    signal,
+  );
+  return data.removeInstalledPlugin;
+}
+
+const ROLLBACK_PLUGIN_MUTATION = `mutation RollbackPlugin($confirm: Boolean!) { rollbackPlugin(confirm: $confirm) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function rollbackPlugin(
+  confirm = true,
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ rollbackPlugin: PluginInstallResultInfo }>(
+    ROLLBACK_PLUGIN_MUTATION,
+    { confirm },
+    signal,
+  );
+  return data.rollbackPlugin;
+}
+
+const PLUGIN_HOT_RELOAD_RESULT_FIELDS = "applied loaded unloaded reloaded pendingRestart";
+
+const APPLY_STAGED_PLUGINS_MUTATION = `mutation ApplyStagedPlugins { applyStagedPlugins { ${PLUGIN_HOT_RELOAD_RESULT_FIELDS} } }`;
+
+export async function applyStagedPlugins(signal?: AbortSignal): Promise<PluginHotReloadResultInfo> {
+  const data = await graphql<{ applyStagedPlugins: PluginHotReloadResultInfo }>(
+    APPLY_STAGED_PLUGINS_MUTATION,
+    {},
+    signal,
+  );
+  return data.applyStagedPlugins;
+}
+
+const PLUGIN_DIAGNOSTICS_FIELDS =
+  "pluginID runtime version loadedAt capabilities callCount errorCount lastError lastCallAt avgLatencyMS p95LatencyMS lastLatencyMS outboundCalls stateOps extensionCalls catalogOps playbackOps recentLogs { timestamp level message }";
+
+const PLUGIN_DIAGNOSTICS_QUERY = `query PluginDiagnostics($pluginID: String) { pluginDiagnostics(pluginID: $pluginID) { ${PLUGIN_DIAGNOSTICS_FIELDS} } }`;
+
+export async function pluginDiagnostics(
+  pluginID?: string,
+  signal?: AbortSignal,
+): Promise<PluginDiagnosticsInfo[]> {
+  const trimmed = pluginID?.trim();
+  const data = await graphql<{ pluginDiagnostics: PluginDiagnosticsInfo[] | null }>(
+    PLUGIN_DIAGNOSTICS_QUERY,
+    trimmed ? { pluginID: trimmed } : {},
+    signal,
+  );
+  return data.pluginDiagnostics ?? [];
 }

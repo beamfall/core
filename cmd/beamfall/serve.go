@@ -63,7 +63,15 @@ func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), erro
 		release()
 		return nil, nil, err
 	}
-	beamfall, err := app.New(ctx, cfg, slog.Default(), firstPartyBundles(), firstPartyHooks())
+	var (
+		bundles = firstPartyBundles()
+		hooks   = firstPartyHooks()
+	)
+	if cfg.CoreOnly {
+		bundles = nil
+		hooks = app.Hooks{}
+	}
+	beamfall, err := app.New(ctx, cfg, slog.Default(), bundles, hooks)
 	if err != nil {
 		release()
 		return nil, nil, err

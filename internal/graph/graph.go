@@ -34,6 +34,7 @@ import (
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/scan"
 	schedulepkg "github.com/beamfall/core/internal/schedule"
 	"github.com/beamfall/core/internal/store"
@@ -669,6 +670,21 @@ type Handler struct {
 	// Descriptors to the worker transport after graph validates the descriptor
 	// and its required grants. Nil means run-action is unavailable.
 	integrationActionRunner integrationhost.ActionRunner
+	// pluginSurfaceService queries and invokes Integration Worker declared
+	// generic Viewer surfaces (ADR-0058 / ADR-0241). Nil leaves the surface dormant.
+	pluginSurfaceService PluginSurfaceService
+	// pluginHotReloader applies staged plugin inventory changes into the live
+	// runtime without requiring a server restart.
+	pluginHotReloader PluginHotReloader
+	// pluginDiagnosticsProvider reports live runtime diagnostics and bounded logs
+	// for active sandboxed plugins.
+	pluginDiagnosticsProvider PluginDiagnosticsProvider
+	// addonManager manages dynamic plugin registries, verified installs,
+	// confirmed sideloads, removal staging, and rollback history.
+	addonManager *plugin.AddonManager
+	// configChangeBus notifies in-process plugin runtimes when scoped plugin
+	// config values are persisted or cleared.
+	configChangeBus *plugin.ConfigChangeBus
 	// scraperCredentialInvalidator clears runtime auth caches after an AuthRef
 	// rotates or is disabled. The scrape engine caches login-bearer tokens by
 	// endpoint+AuthRef; mutation success must make old tokens stop being reused.
@@ -792,6 +808,87 @@ type OfflinePackService interface {
 // SetOfflinePacks wires the Offline Pack substrate (ADR-0098 area 6).
 func (h *Handler) SetOfflinePacks(svc OfflinePackService) {
 	h.offlinePacks = svc
+}
+
+// SetAddonManager wires the dynamic plugin registry, catalog install, and
+// rollback manager on Handler.
+func (h *Handler) SetAddonManager(mgr *plugin.AddonManager) {
+	h.addonManager = mgr
+}
+
+// PluginSurfaceService exposes generic worker-provided Viewer surfaces and
+// interactive action execution (ADR-0058 / ADR-0241).
+type PluginSurfaceService interface {
+	PluginSurfaces(ctx context.Context, placement, locale string, includeAdmin bool) ([]pluginsurface.SurfaceDescriptor, error)
+	QueryPluginSurface(ctx context.Context, pluginID string, req pluginsurface.QueryRequest, allowAdmin bool) (pluginsurface.QueryResponse, error)
+	InvokePluginSurfaceAction(ctx context.Context, pluginID string, req pluginsurface.ActionRequest, allowAdmin bool) (pluginsurface.ActionResponse, error)
+}
+
+// PluginHotReloadResultInfo reports the outcome of applying staged plugin
+// inventory changes to the live runtime without restarting the server.
+type PluginHotReloadResultInfo struct {
+	Applied        bool     `json:"applied"`
+	Loaded         []string `json:"loaded"`
+	Unloaded       []string `json:"unloaded"`
+	Reloaded       []string `json:"reloaded"`
+	PendingRestart bool     `json:"pendingRestart"`
+}
+
+// PluginDiagnosticLogEntry describes one recent bounded host log emitted by
+// a sandboxed plugin.
+type PluginDiagnosticLogEntry struct {
+	Timestamp string `json:"timestamp"`
+	Level     string `json:"level"`
+	Message   string `json:"message"`
+}
+
+// PluginDiagnosticsInfo reports runtime health, call counts, latency, and
+// recent bounded logs for one active sandboxed plugin.
+type PluginDiagnosticsInfo struct {
+	PluginID       string                     `json:"pluginID"`
+	Runtime        string                     `json:"runtime"`
+	Version        string                     `json:"version,omitempty"`
+	LoadedAt       string                     `json:"loadedAt,omitempty"`
+	Capabilities   []string                   `json:"capabilities"`
+	CallCount      int64                      `json:"callCount"`
+	ErrorCount     int64                      `json:"errorCount"`
+	LastError      string                     `json:"lastError,omitempty"`
+	LastCallAt     string                     `json:"lastCallAt,omitempty"`
+	AvgLatencyMS   float64                    `json:"avgLatencyMS"`
+	P95LatencyMS   float64                    `json:"p95LatencyMS"`
+	LastLatencyMS  float64                    `json:"lastLatencyMS"`
+	OutboundCalls  int64                      `json:"outboundCalls"`
+	StateOps       int64                      `json:"stateOps"`
+	ExtensionCalls int64                      `json:"extensionCalls"`
+	CatalogOps     int64                      `json:"catalogOps"`
+	PlaybackOps    int64                      `json:"playbackOps"`
+	RecentLogs     []PluginDiagnosticLogEntry `json:"recentLogs"`
+}
+
+// PluginHotReloader promotes staged plugin inventory changes into the live
+// runtime without restarting the server.
+type PluginHotReloader interface {
+	ApplyStagedPlugins(ctx context.Context) (PluginHotReloadResultInfo, error)
+}
+
+// PluginDiagnosticsProvider reports runtime diagnostics for active plugins.
+type PluginDiagnosticsProvider interface {
+	PluginDiagnostics(ctx context.Context, pluginID string) ([]PluginDiagnosticsInfo, error)
+}
+
+// SetPluginHotReloader wires the live plugin hot reloader on Handler.
+func (h *Handler) SetPluginHotReloader(reloader PluginHotReloader) {
+	h.pluginHotReloader = reloader
+}
+
+// SetPluginDiagnosticsProvider wires the live plugin diagnostics provider on Handler.
+func (h *Handler) SetPluginDiagnosticsProvider(provider PluginDiagnosticsProvider) {
+	h.pluginDiagnosticsProvider = provider
+}
+
+// SetConfigChangeBus wires the live plugin config change bus on Handler.
+func (h *Handler) SetConfigChangeBus(bus *plugin.ConfigChangeBus) {
+	h.configChangeBus = bus
 }
 
 // PushRegistrar is the device-push-token registration seam (ADR-0039 §2.5 /
@@ -2877,11 +2974,11 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 	attemptKey := pinAttemptKey(targetID, scope.DeviceID)
 	now := time.Now().UTC()
 	if adult {
-		until, err := h.store.AuthBackoffUntil(ctx, profileEntryAttemptAction, attemptKey, now, profileEntryBackoff)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, []string{attemptKey}, now, profileEntryBackoff)
 		if err != nil {
 			return SessionInfo{}, err
 		}
-		if now.Before(until) {
+		if !lockedUntil.IsZero() {
 			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
 	}
@@ -2891,23 +2988,22 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		// after the new binding is durable and before returning it to clients.
 		h.transcodeTerminator.TerminateSession(scope.SessionID)
 	}
-	if adult {
-		recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
+	if adult && switchErr == nil {
+		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
 			OccurredAt: now,
 			Action:     profileEntryAttemptAction,
 			Key:        attemptKey,
-			Success:    switchErr == nil,
-		})
-		if recordErr != nil {
-			if switchErr != nil {
-				return SessionInfo{}, recordErr
-			}
+			Success:    true,
+		}); recordErr != nil {
 			slog.Error("profile entry success attempt append failed", "profile", profileID, "error", recordErr)
 		}
 	}
 	if switchErr != nil {
 		if errors.Is(switchErr, store.ErrNoProfileEntryPIN) || errors.Is(switchErr, store.ErrProfileEntryPINMismatch) {
 			return SessionInfo{}, clientError("profile PIN required")
+		}
+		if errors.Is(switchErr, store.ErrCredentialKDFBusy) {
+			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
 		if errors.Is(switchErr, store.ErrProfileDisabled) {
 			return SessionInfo{}, clientError(switchErr.Error())
@@ -3253,9 +3349,15 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	familyScope := trimmedVariable(req, "familyScope")
 	var bundle plugin.Bundle
 	var hasBundle bool
-	if pluginID != "" && h.plugins != nil {
+	if pluginID != "" {
+		if h.plugins == nil || h.pluginSuppressed(plugin.ID(pluginID)) {
+			return LibraryInfo{}, clientError("unknown plugin")
+		}
 		bundle, hasBundle = h.plugins.Bundle(plugin.ID(pluginID))
-		if hasBundle && bundle.LibraryDefaults.Restricted {
+		if !hasBundle {
+			return LibraryInfo{}, clientError("unknown plugin")
+		}
+		if bundle.LibraryDefaults.Restricted {
 			restricted = true
 		}
 	}
@@ -4774,24 +4876,19 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 	if fields["reveal"] {
 		now := time.Now().UTC()
 		attemptKey := pinAttemptKey(scope.ProfileID, scope.DeviceID)
-		until, err := h.store.AuthBackoffUntil(ctx, revealAttemptAction, attemptKey, now, revealBackoff)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, []string{attemptKey}, now, revealBackoff)
 		if err != nil {
 			return nil, err
 		}
-		if now.Before(until) {
+		if !lockedUntil.IsZero() {
 			return nil, clientError("reveal attempts throttled")
 		}
 		pin := stringVar(req, "pin")
 		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, strings.TrimSpace(pin))
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     revealAttemptAction,
-			Key:        attemptKey,
-			Success:    verifyErr == nil,
-		}); recordErr != nil {
-			return nil, recordErr
-		}
 		if verifyErr != nil {
+			if errors.Is(verifyErr, store.ErrCredentialKDFBusy) {
+				return nil, clientError("reveal attempts throttled")
+			}
 			if logErr := h.logActivity(ctx, scope, store.ActivityRevealDenied, "", "", ""); logErr != nil {
 				return nil, logErr
 			}
@@ -4799,6 +4896,14 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 				return nil, clientError(verifyErr.Error())
 			}
 			return nil, clientError("reveal PIN mismatch")
+		}
+		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
+			OccurredAt: now,
+			Action:     revealAttemptAction,
+			Key:        attemptKey,
+			Success:    true,
+		}); recordErr != nil {
+			return nil, recordErr
 		}
 		if err := h.whileScopeProfile(ctx, scope, func() error {
 			return h.store.SetSessionRevealed(ctx, scope.SessionID, true)
@@ -7478,6 +7583,8 @@ var queryFields = map[string]bool{
 	"navigationmanifest":     true,
 	"manifest":               true,
 	"plugins":                true,
+	"pluginsurfaces":         true,
+	"pluginsurfacequery":     true,
 	"playbackrenditioncache": true,
 	"entity":                 true,
 	"entitiesformedia":       true,
@@ -7599,35 +7706,40 @@ var queryFields = map[string]bool{
 	"accessrequest":         true,
 	"pendingaccessrequests": true,
 	// ADR-0113 §2.3: per-title access grant read.
-	"accessgrantsforprofile": true,
-	"remoteaccess":           true,
-	"watcherstatus":          true,
-	"mediafieldlocks":        true,
-	"mediametadata":          true,
-	"consoleconfig":          true,
-	"pluginworker":           true,
-	"updatestatus":           true,
-	"transcodeconfig":        true,
-	"livesessions":           true,
-	"managedlivesessions":    true,
-	"offlineowner":           true,
-	"hostmetrics":            true,
-	"playhistory":            true,
-	"playstats":              true,
-	"devices":                true,
-	"setupstate":             true,
-	"importers":              true,
-	"importstatus":           true,
-	"scanestimate":           true,
-	"savedfilters":           true,
-	"collections":            true,
-	"smartcollections":       true,
-	"channels":               true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
-	"livesources":            true, // ADR-0244 D2: a live Library's lineup with now/next
-	"livesourcepage":         true, // CORE-248: bounded keyset lineup page
-	"liveschedule":           true, // ADR-0244 D2: bounded guide-window read
-	"liveschedulepage":       true, // CORE-248: bounded visible-window guide page
-	"retentionrules":         true, // ADR-0051 RET-2; admin-gated (see adminFields)
+	"accessgrantsforprofile":  true,
+	"remoteaccess":            true,
+	"watcherstatus":           true,
+	"mediafieldlocks":         true,
+	"mediametadata":           true,
+	"consoleconfig":           true,
+	"pluginregistries":        true,
+	"fetchpluginregistrykeys": true,
+	"plugincatalog":           true,
+	"plugindiagnostics":       true,
+	"pluginconfig":            true,
+	"pluginworker":            true,
+	"updatestatus":            true,
+	"transcodeconfig":         true,
+	"livesessions":            true,
+	"managedlivesessions":     true,
+	"offlineowner":            true,
+	"hostmetrics":             true,
+	"playhistory":             true,
+	"playstats":               true,
+	"devices":                 true,
+	"setupstate":              true,
+	"importers":               true,
+	"importstatus":            true,
+	"scanestimate":            true,
+	"savedfilters":            true,
+	"collections":             true,
+	"smartcollections":        true,
+	"channels":                true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
+	"livesources":             true, // ADR-0244 D2: a live Library's lineup with now/next
+	"livesourcepage":          true, // CORE-248: bounded keyset lineup page
+	"liveschedule":            true, // ADR-0244 D2: bounded guide-window read
+	"liveschedulepage":        true, // CORE-248: bounded visible-window guide page
+	"retentionrules":          true, // ADR-0051 RET-2; admin-gated (see adminFields)
 	// Stations (MUSIC-5, ADR-0098 area 5): saved-Station reads + the read-only
 	// generation preview (computes a rolling window, mutates nothing).
 	"stations":        true,
@@ -7840,8 +7952,17 @@ var mutationFields = map[string]bool{
 	"uninstallplugindata":                true,
 	"setpluginconfig":                    true,
 	"approvepluginpermission":            true,
+	"setpluginoutboundorigin":            true,
+	"setpluginlocaloutboundorigin":       true,
 	"setpluginupdatesource":              true,
 	"runpluginlifecycleaction":           true,
+	"setpluginregistries":                true,
+	"installpluginfromcatalog":           true,
+	"sideloadplugin":                     true,
+	"removeinstalledplugin":              true,
+	"rollbackplugin":                     true,
+	"applystagedplugins":                 true,
+	"invokepluginsurfaceaction":          true,
 	"setscrapercredential":               true,
 	"validatescrapercredential":          true,
 	"disablescrapercredential":           true,
@@ -8029,18 +8150,31 @@ var adminFields = map[string]bool{
 	"rewrapencryptedlibrary":    true,
 	"encryptedlibrarystatus":    true,
 	// Plugins + server config (§4)
-	"consoleconfig":             true,
-	"setconsoleconfig":          true,
-	"setpluginactive":           true,
-	"uninstallplugindata":       true,
-	"setpluginconfig":           true,
-	"pluginworker":              true,
-	"approvepluginpermission":   true,
-	"setpluginupdatesource":     true,
-	"runpluginlifecycleaction":  true,
-	"setscrapercredential":      true,
-	"validatescrapercredential": true,
-	"disablescrapercredential":  true,
+	"consoleconfig":                true,
+	"setconsoleconfig":             true,
+	"setpluginactive":              true,
+	"uninstallplugindata":          true,
+	"pluginconfig":                 true,
+	"setpluginconfig":              true,
+	"pluginworker":                 true,
+	"approvepluginpermission":      true,
+	"setpluginoutboundorigin":      true,
+	"setpluginlocaloutboundorigin": true,
+	"setpluginupdatesource":        true,
+	"runpluginlifecycleaction":     true,
+	"pluginregistries":             true,
+	"fetchpluginregistrykeys":      true,
+	"plugincatalog":                true,
+	"plugindiagnostics":            true,
+	"setpluginregistries":          true,
+	"installpluginfromcatalog":     true,
+	"sideloadplugin":               true,
+	"removeinstalledplugin":        true,
+	"rollbackplugin":               true,
+	"applystagedplugins":           true,
+	"setscrapercredential":         true,
+	"validatescrapercredential":    true,
+	"disablescrapercredential":     true,
 	// Opt-in update awareness (ADR-0013 §7 — Console operation class)
 	"updatestatus": true,
 	// Profiles & access — CRUD + policies (§4)

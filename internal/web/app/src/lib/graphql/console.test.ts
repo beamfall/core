@@ -25,6 +25,7 @@ import {
   fetchPlaybackCache,
   fetchPlayHistory,
   fetchPlayStats,
+  fetchPluginRegistryKeys,
   fetchProfilesAdmin,
   fetchQBittorrentIngest,
   fetchRemoteAccess,
@@ -147,6 +148,7 @@ const DATA = {
   testWebhook: { ok: true, statusClass: "2xx", diagnostic: "", durationMs: 40 },
   setWebhookSettings: { publicBaseURL: "https://media.example.net", formats: [], eventKinds: [] },
   serverLogs: { available: true, capacity: 2000, lines: [] },
+  fetchPluginRegistryKeys: [{ kid: "k1", publicKey: "pub1" }],
 };
 
 // The transport matrix: every Console READ the common fetch path
@@ -177,6 +179,7 @@ const CONSOLE_READS: [string, (signal: AbortSignal) => Promise<unknown>][] = [
   ["fetchWebhookDeliveries", (s) => fetchWebhookDeliveries(s)],
   ["fetchWebhookSettings", (s) => fetchWebhookSettings(s)],
   ["fetchServerLogs", (s) => fetchServerLogs(undefined, s)],
+  ["fetchPluginRegistryKeys", (s) => fetchPluginRegistryKeys("https://plugins.example.org", s)],
 ];
 
 beforeEach(() => {
@@ -612,5 +615,15 @@ describe("console GraphQL requests", () => {
     expect(recorded[1].variables).toEqual({ profileID: "p-1", name: "Seerr" });
     expect(recorded[2].query).toContain(`revokeJellyfinCompatKey(id: $id) ${fields}`);
     expect(recorded[2].variables).toEqual({ id: "key-1" });
+  });
+
+  it("fetchPluginRegistryKeys queries TOFU signing keys by registry URL", async () => {
+    const keys = await fetchPluginRegistryKeys("https://plugins.example.org");
+    expect(keys).toEqual([{ kid: "k1", publicKey: "pub1" }]);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].query).toContain(
+      "query FetchPluginRegistryKeys($url: String!) { fetchPluginRegistryKeys(url: $url) { kid publicKey } }",
+    );
+    expect(recorded[0].variables).toEqual({ url: "https://plugins.example.org" });
   });
 });

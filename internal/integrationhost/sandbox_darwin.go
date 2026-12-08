@@ -11,12 +11,53 @@ import (
 )
 
 func defaultWorkerSandboxPath() string {
-	path, _ := exec.LookPath("sandbox-exec")
+	path, err := confinementBinary(LocalInferenceSandboxExecPath)
+	if err != nil {
+		return ""
+	}
 	return path
+}
+
+func workerDarwinDeniedReadTrees() []string {
+	trees := append([]string{}, sandboxDeniedReadTrees()...)
+	extraRoots := []string{
+		"/Users",
+		"/home",
+		"/Volumes",
+		"/Library/Keychains",
+		"/private/var/db/dslocal",
+		"/private/var/db/ConfigurationProfiles",
+	}
+	seen := make(map[string]struct{}, len(trees)+len(extraRoots)*2)
+	out := make([]string, 0, len(trees)+len(extraRoots)*2)
+	addPath := func(p string) {
+		if p == "" {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	for _, tree := range trees {
+		addPath(tree)
+	}
+	for _, root := range extraRoots {
+		addPath(root)
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			addPath(resolved)
+		}
+	}
+	return out
 }
 
 func sandboxedWorkerCommand(sandboxPath, shimPath, artifactPath string, shimArgs []string, runtimeDir string, writablePaths []string) (*exec.Cmd, error) {
 	if sandboxPath == "" {
+		return nil, ErrWorkerSandboxRequired
+	}
+	verifiedSandbox, err := confinementBinary(sandboxPath)
+	if err != nil {
 		return nil, ErrWorkerSandboxRequired
 	}
 	resolvedShim, err := realSandboxPath(shimPath)
@@ -39,6 +80,7 @@ func sandboxedWorkerCommand(sandboxPath, shimPath, artifactPath string, shimArgs
 		`(import "system.sb")`,
 		"(allow process-fork)",
 		"(allow signal (target same-sandbox))",
+		`(deny file-read* ` + sbplSubpaths(workerDarwinDeniedReadTrees()) + `)`,
 		`(allow process-exec (literal "` + sbplQuote(resolvedShim) + `") (literal "` + sbplQuote(resolvedArtifact) + `") (literal "/bin/sh"))`,
 		`(allow file-read* (literal "` + sbplQuote(resolvedShim) + `") (literal "` + sbplQuote(resolvedArtifact) + `") (subpath "` + sbplQuote(resolvedRuntime) + `"))`,
 		`(allow file-write* (subpath "` + sbplQuote(resolvedRuntime) + `"))`,
@@ -60,5 +102,5 @@ func sandboxedWorkerCommand(sandboxPath, shimPath, artifactPath string, shimArgs
 	}
 	args := append([]string{"-f", profilePath, shimPath}, shimArgs...)
 	// #nosec G204 -- sandboxPath and shimPath are trusted server configuration; artifactPath is a verified content-addressed object.
-	return exec.Command(sandboxPath, args...), nil
+	return exec.Command(verifiedSandbox, args...), nil
 }

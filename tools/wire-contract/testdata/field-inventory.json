@@ -304,6 +304,18 @@
       ]
     },
     {
+      "field": "applystagedplugins",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "applied",
+        "loaded",
+        "pendingRestart",
+        "reloaded",
+        "unloaded"
+      ]
+    },
+    {
       "field": "approvepluginpermission",
       "effect": "write",
       "tier": "admin",
@@ -313,6 +325,8 @@
         "installed",
         "lastError",
         "lifecycleActions",
+        "localOutboundOrigins",
+        "outboundOrigins",
         "pluginID",
         "state",
         "updateSource",
@@ -1357,6 +1371,15 @@
       ]
     },
     {
+      "field": "fetchpluginregistrykeys",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "kid",
+        "publicKey"
+      ]
+    },
+    {
       "field": "fixmatch",
       "effect": "write",
       "tier": "session",
@@ -1704,6 +1727,21 @@
       ]
     },
     {
+      "field": "installpluginfromcatalog",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "artifactSHA256",
+        "historyCount",
+        "origin",
+        "pendingRestart",
+        "pluginID",
+        "provenance",
+        "trustState",
+        "version"
+      ]
+    },
+    {
       "field": "invitetowatchparty",
       "effect": "write",
       "tier": "session",
@@ -1714,6 +1752,19 @@
         "members",
         "partyID",
         "relaxed"
+      ]
+    },
+    {
+      "field": "invokepluginsurfaceaction",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "item",
+        "mediaID",
+        "message",
+        "ok",
+        "payload",
+        "refresh"
       ]
     },
     {
@@ -3311,6 +3362,63 @@
       ]
     },
     {
+      "field": "plugincatalog",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "entries",
+        "offlineMode",
+        "stale"
+      ]
+    },
+    {
+      "field": "pluginconfig",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "fields",
+        "pluginID",
+        "scope",
+        "scopeID"
+      ]
+    },
+    {
+      "field": "plugindiagnostics",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "avgLatencyMS",
+        "callCount",
+        "capabilities",
+        "catalogOps",
+        "errorCount",
+        "extensionCalls",
+        "lastCallAt",
+        "lastError",
+        "lastLatencyMS",
+        "loadedAt",
+        "outboundCalls",
+        "p95LatencyMS",
+        "playbackOps",
+        "pluginID",
+        "recentLogs",
+        "runtime",
+        "stateOps",
+        "version"
+      ]
+    },
+    {
+      "field": "pluginregistries",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "historyCount",
+        "offlineMode",
+        "pendingRestart",
+        "registries"
+      ]
+    },
+    {
       "field": "plugins",
       "effect": "read",
       "tier": "session",
@@ -3326,6 +3434,49 @@
       ]
     },
     {
+      "field": "pluginsurfacequery",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "activeFilter",
+        "emptyMessage",
+        "filters",
+        "headerActions",
+        "headerToggles",
+        "items",
+        "nextCursor",
+        "subtitle",
+        "title",
+        "workflowSurfaceID"
+      ]
+    },
+    {
+      "field": "pluginsurfaces",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "adminOnly",
+        "badge",
+        "description",
+        "emptyMessage",
+        "healthy",
+        "icon",
+        "navLabel",
+        "officialSigned",
+        "order",
+        "placement",
+        "pluginID",
+        "pluginProvenance",
+        "pluginTrustState",
+        "searchPlaceholder",
+        "searchable",
+        "slot",
+        "storeSensitivity",
+        "surfaceID",
+        "title"
+      ]
+    },
+    {
       "field": "pluginworker",
       "effect": "read",
       "tier": "admin",
@@ -3335,6 +3486,8 @@
         "installed",
         "lastError",
         "lifecycleActions",
+        "localOutboundOrigins",
+        "outboundOrigins",
         "pluginID",
         "state",
         "updateSource",
@@ -3862,6 +4015,21 @@
       ]
     },
     {
+      "field": "removeinstalledplugin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "artifactSHA256",
+        "historyCount",
+        "origin",
+        "pendingRestart",
+        "pluginID",
+        "provenance",
+        "trustState",
+        "version"
+      ]
+    },
+    {
       "field": "removelastengagement",
       "effect": "write",
       "tier": "session",
@@ -4371,6 +4539,21 @@
       ]
     },
     {
+      "field": "rollbackplugin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "artifactSHA256",
+        "historyCount",
+        "origin",
+        "pendingRestart",
+        "pluginID",
+        "provenance",
+        "trustState",
+        "version"
+      ]
+    },
+    {
       "field": "runeventscompaction",
       "effect": "write",
       "tier": "admin",
@@ -4437,6 +4620,8 @@
         "installed",
         "lastError",
         "lifecycleActions",
+        "localOutboundOrigins",
+        "outboundOrigins",
         "pluginID",
         "state",
         "updateSource",
@@ -5240,6 +5425,53 @@
       ]
     },
     {
+      "field": "setpluginlocaloutboundorigin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "artifactSHA256",
+        "grants",
+        "installed",
+        "lastError",
+        "lifecycleActions",
+        "localOutboundOrigins",
+        "outboundOrigins",
+        "pluginID",
+        "state",
+        "updateSource",
+        "version"
+      ]
+    },
+    {
+      "field": "setpluginoutboundorigin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "artifactSHA256",
+        "grants",
+        "installed",
+        "lastError",
+        "lifecycleActions",
+        "localOutboundOrigins",
+        "outboundOrigins",
+        "pluginID",
+        "state",
+        "updateSource",
+        "version"
+      ]
+    },
+    {
+      "field": "setpluginregistries",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "historyCount",
+        "offlineMode",
+        "pendingRestart",
+        "registries"
+      ]
+    },
+    {
       "field": "setpluginupdatesource",
       "effect": "write",
       "tier": "admin",
@@ -5249,6 +5481,8 @@
         "installed",
         "lastError",
         "lifecycleActions",
+        "localOutboundOrigins",
+        "outboundOrigins",
         "pluginID",
         "state",
         "updateSource",
@@ -5551,6 +5785,21 @@
         "eventKinds",
         "formats",
         "publicBaseURL"
+      ]
+    },
+    {
+      "field": "sideloadplugin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "artifactSHA256",
+        "historyCount",
+        "origin",
+        "pendingRestart",
+        "pluginID",
+        "provenance",
+        "trustState",
+        "version"
       ]
     },
     {
@@ -6071,6 +6320,7 @@
         "eventsRetentionDays",
         "observabilityEnabled",
         "plugins",
+        "purged",
         "remoteEnrollmentEnabled",
         "remoteMaxBitrate",
         "sessionLifetimeDays",

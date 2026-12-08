@@ -3,16 +3,16 @@ module github.com/beamfall/core
 go 1.27.4
 
 require (
-	github.com/beamfall/plugin-audiobook v0.1.22
+	github.com/beamfall/plugin-audiobook v0.1.23
 	github.com/beamfall/plugin-enrichment v0.1.0
-	github.com/beamfall/plugin-familyarchive v0.1.18
-	github.com/beamfall/plugin-filmtv v0.1.29
-	github.com/beamfall/plugin-karaoke v0.1.15
-	github.com/beamfall/plugin-livetv v0.0.4
-	github.com/beamfall/plugin-music v0.1.22
-	github.com/beamfall/plugin-photos v0.1.16
-	github.com/beamfall/plugin-podcasts v0.1.18
-	github.com/beamfall/plugin-sdk v0.5.0
+	github.com/beamfall/plugin-familyarchive v0.1.19
+	github.com/beamfall/plugin-filmtv v0.1.30
+	github.com/beamfall/plugin-karaoke v0.1.17
+	github.com/beamfall/plugin-livetv v0.0.5
+	github.com/beamfall/plugin-music v0.1.23
+	github.com/beamfall/plugin-photos v0.1.17
+	github.com/beamfall/plugin-podcasts v0.1.19
+	github.com/beamfall/plugin-sdk v0.6.1
 	github.com/brutella/dnssd v1.2.14
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/hashicorp/yamux v0.1.2
@@ -27,7 +27,7 @@ require (
 	golang.org/x/crypto v0.58.0
 	golang.org/x/mod v0.42.0
 	golang.org/x/net v0.61.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 	golang.org/x/tools v0.52.0
 	modernc.org/sqlite v1.53.0

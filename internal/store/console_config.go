@@ -775,19 +775,55 @@ func (s *Store) SetCapabilityEnabled(ctx context.Context, id string, enabled boo
 const pluginConfigPrefix = "plugin."
 
 var pluginConfigKeyPartPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var pluginConfigScopeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
-func pluginConfigKey(pluginID, name string) (string, error) {
+// PluginConfigScope selects which hierarchy layer holds a plugin config override.
+type PluginConfigScope string
+
+const (
+	PluginConfigScopeServer  PluginConfigScope = "server"
+	PluginConfigScopeLibrary PluginConfigScope = "library"
+	PluginConfigScopeProfile PluginConfigScope = "profile"
+)
+
+func pluginScopedConfigPrefix(pluginID string, scope PluginConfigScope, scopeID string) (string, error) {
 	if !pluginConfigKeyPartPattern.MatchString(pluginID) {
 		return "", ValidationError("pluginID must be a lowercase slug")
+	}
+	switch scope {
+	case "", PluginConfigScopeServer:
+		if strings.TrimSpace(scopeID) != "" {
+			return "", ValidationError("scopeID must be empty for server scope")
+		}
+		return pluginConfigPrefix + pluginID + ".", nil
+	case PluginConfigScopeLibrary:
+		if !pluginConfigScopeIDPattern.MatchString(scopeID) {
+			return "", ValidationError("scopeID must be a valid library identifier")
+		}
+		return pluginConfigPrefix + pluginID + ".lib." + scopeID + ".", nil
+	case PluginConfigScopeProfile:
+		if !pluginConfigScopeIDPattern.MatchString(scopeID) {
+			return "", ValidationError("scopeID must be a valid profile identifier")
+		}
+		return pluginConfigPrefix + pluginID + ".prof." + scopeID + ".", nil
+	default:
+		return "", ValidationError("unknown plugin config scope")
+	}
+}
+
+func pluginScopedConfigKey(pluginID string, scope PluginConfigScope, scopeID, name string) (string, error) {
+	prefix, err := pluginScopedConfigPrefix(pluginID, scope, scopeID)
+	if err != nil {
+		return "", err
 	}
 	if !pluginConfigKeyPartPattern.MatchString(name) {
 		return "", ValidationError("plugin config key must be a lowercase slug")
 	}
-	return pluginConfigPrefix + pluginID + "." + name, nil
+	return prefix + name, nil
 }
 
-// PluginConfigValues reads the persisted non-secret config values for one
-// plugin. The caller owns validating pluginID against the loaded registry.
+// PluginConfigValues reads the persisted server-scoped non-secret config values
+// for one plugin. Scoped overrides use dotted sub-prefixes and are excluded.
 func (s *Store) PluginConfigValues(ctx context.Context, pluginID string) (map[string]string, error) {
 	if !pluginConfigKeyPartPattern.MatchString(pluginID) {
 		return nil, ValidationError("pluginID must be a lowercase slug")
@@ -799,20 +835,93 @@ func (s *Store) PluginConfigValues(ctx context.Context, pluginID string) (map[st
 	prefix := pluginConfigPrefix + pluginID + "."
 	out := map[string]string{}
 	for key, value := range values {
-		if name, ok := strings.CutPrefix(key, prefix); ok {
+		if name, ok := strings.CutPrefix(key, prefix); ok && !strings.Contains(name, ".") {
 			out[name] = value
 		}
 	}
 	return out, nil
 }
 
+// PluginScopedConfigValues reads the persisted overrides for one plugin at a
+// single scope layer (server, library, or profile).
+func (s *Store) PluginScopedConfigValues(ctx context.Context, pluginID string, scope PluginConfigScope, scopeID string) (map[string]string, error) {
+	prefix, err := pluginScopedConfigPrefix(pluginID, scope, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	values, err := s.serverConfigValues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for key, value := range values {
+		if name, ok := strings.CutPrefix(key, prefix); ok && !strings.Contains(name, ".") {
+			out[name] = value
+		}
+	}
+	return out, nil
+}
+
+// EffectivePluginConfigValues partitions persisted config rows for pluginID into
+// server, optional library, and optional profile override maps in one read.
+func (s *Store) EffectivePluginConfigValues(ctx context.Context, pluginID, libraryID, profileID string) (serverVals, libraryVals, profileVals map[string]string, err error) {
+	if !pluginConfigKeyPartPattern.MatchString(pluginID) {
+		return nil, nil, nil, ValidationError("pluginID must be a lowercase slug")
+	}
+	var libPrefix, profPrefix string
+	if libraryID != "" {
+		libPrefix, err = pluginScopedConfigPrefix(pluginID, PluginConfigScopeLibrary, libraryID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if profileID != "" {
+		profPrefix, err = pluginScopedConfigPrefix(pluginID, PluginConfigScopeProfile, profileID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	values, err := s.serverConfigValues(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	srvPrefix := pluginConfigPrefix + pluginID + "."
+	serverVals = map[string]string{}
+	libraryVals = map[string]string{}
+	profileVals = map[string]string{}
+	for key, value := range values {
+		if name, ok := strings.CutPrefix(key, srvPrefix); ok && !strings.Contains(name, ".") {
+			serverVals[name] = value
+			continue
+		}
+		if libPrefix != "" {
+			if name, ok := strings.CutPrefix(key, libPrefix); ok && !strings.Contains(name, ".") {
+				libraryVals[name] = value
+				continue
+			}
+		}
+		if profPrefix != "" {
+			if name, ok := strings.CutPrefix(key, profPrefix); ok && !strings.Contains(name, ".") {
+				profileVals[name] = value
+			}
+		}
+	}
+	return serverVals, libraryVals, profileVals, nil
+}
+
 // SetPluginConfigValues persists non-secret plugin configuration under the
 // existing server_config key-value table. Secrets deliberately do not flow
 // through this helper.
 func (s *Store) SetPluginConfigValues(ctx context.Context, pluginID string, values map[string]string, clears []string, now time.Time) error {
+	return s.SetPluginScopedConfigValues(ctx, pluginID, PluginConfigScopeServer, "", values, clears, now)
+}
+
+// SetPluginScopedConfigValues persists non-secret plugin configuration at the
+// requested scope layer in server_config.
+func (s *Store) SetPluginScopedConfigValues(ctx context.Context, pluginID string, scope PluginConfigScope, scopeID string, values map[string]string, clears []string, now time.Time) error {
 	writes := map[string]string{}
 	for name, value := range values {
-		key, err := pluginConfigKey(pluginID, name)
+		key, err := pluginScopedConfigKey(pluginID, scope, scopeID, name)
 		if err != nil {
 			return err
 		}
@@ -820,7 +929,7 @@ func (s *Store) SetPluginConfigValues(ctx context.Context, pluginID string, valu
 	}
 	clearKeys := make([]string, 0, len(clears))
 	for _, name := range clears {
-		key, err := pluginConfigKey(pluginID, name)
+		key, err := pluginScopedConfigKey(pluginID, scope, scopeID, name)
 		if err != nil {
 			return err
 		}

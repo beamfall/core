@@ -39,12 +39,30 @@ type LibrarySummary struct {
 	// Library has no plugin or the plugin declares none, so existing
 	// payloads keep their shape.
 	Accent string `json:"accent,omitempty"`
+	// StoreSensitivity mirrors the bound plugin's declared store-policy
+	// category ("adult" or "acquisition-adjacent"); omitted when unrestricted.
+	StoreSensitivity string `json:"storeSensitivity,omitempty"`
 	// Icon names the Library's symbol from the fixed Library icon vocabulary
 	// (store.LibraryIcons): the owner's choice, otherwise a default from the
 	// bound plugin's media classes. Always set by this server; optional on
 	// the wire so older payloads stay valid. A client draws its own
 	// placeholder for a name it does not know.
 	Icon string `json:"icon,omitempty"`
+	// Surfaces forwards plugin-declared declarative surface templates mapped to
+	// closed host primitives; omitted when empty.
+	Surfaces []plugin.SurfaceSpec `json:"surfaces,omitempty"`
+	// PluginProvenance reports loader-owned authorship provenance for the
+	// bound plugin ("First-Party", "Third-Party", "Sideloaded"); omitted when
+	// unbound or absent.
+	PluginProvenance string `json:"pluginProvenance,omitempty"`
+	// PluginTrustState reports loader-owned cryptographic trust standing for
+	// the bound plugin ("Trusted", "Unsigned", "Unrecognized", "Revoked",
+	// "Tampered"); omitted when unbound or absent.
+	PluginTrustState string `json:"pluginTrustState,omitempty"`
+	// OfficialSigned reports whether the bound plugin is a verified signed
+	// official plugin (or compiled first-party builtin) supported on mobile
+	// surfaces; omitted when the Library is not bound to an activated plugin.
+	OfficialSigned *bool `json:"officialSigned,omitempty"`
 }
 
 // NavigationNode is an allowlisted navigation entry. Title is a locale map
@@ -86,6 +104,10 @@ type Section struct {
 	ID                    string              `json:"id"`
 	Kind                  string              `json:"kind"`
 	Title                 plugin.LocaleString `json:"title"`
+	Subtitle              plugin.LocaleString `json:"subtitle,omitempty"`
+	CardStyle             string              `json:"cardStyle,omitempty"`
+	Limit                 int                 `json:"limit,omitempty"`
+	HideWhenEmpty         bool                `json:"hideWhenEmpty,omitempty"`
 	ArtworkSlot           string              `json:"artworkSlot"`
 	Source                SourceSpec          `json:"source"`
 	ProgressFilter        string              `json:"progressFilter,omitempty"`
@@ -236,8 +258,19 @@ func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *ti
 		var declaredIcon string
 		var mediaClasses []string
 		if library.PluginID != nil && s.plugins != nil {
-			if bundle, ok := s.plugins.Bundle(plugin.ID(*library.PluginID)); ok {
+			pid := plugin.ID(*library.PluginID)
+			if bundle, ok := s.plugins.Bundle(pid); ok {
 				summary.Accent = bundle.Accent
+				summary.StoreSensitivity = bundle.StoreSensitivity
+				if len(bundle.Surfaces) > 0 {
+					summary.Surfaces = append([]plugin.SurfaceSpec(nil), bundle.Surfaces...)
+				}
+				if standing, hasStanding := s.plugins.Standing(pid); hasStanding {
+					summary.PluginProvenance = string(standing.Provenance)
+					summary.PluginTrustState = string(standing.TrustState)
+				}
+				official := s.plugins.IsOfficialSigned(pid)
+				summary.OfficialSigned = &official
 				declaredIcon = bundle.LibraryDefaults.Icon
 				mediaClasses = bundle.MediaClasses
 				for _, layout := range BundleLayouts(bundle) {
@@ -635,6 +668,10 @@ func BundleLayouts(bundle plugin.Bundle) []Layout {
 				ID:                    section.ID,
 				Kind:                  section.Kind,
 				Title:                 section.Title,
+				Subtitle:              section.Subtitle,
+				CardStyle:             section.CardStyle,
+				Limit:                 section.Limit,
+				HideWhenEmpty:         section.HideWhenEmpty,
 				ArtworkSlot:           section.ArtworkSlot,
 				ProgressFilter:        section.ProgressFilter,
 				ProgressFilterOptions: section.ProgressFilterOptions,

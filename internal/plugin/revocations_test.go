@@ -135,4 +135,11 @@ func TestRevocationConsumerLifecycleAndRollback(t *testing.T) {
 	if !errors.Is(err, ErrRevocationUnavailable) || !got.Stale || got.List.Version != 2 {
 		t.Fatalf("unavailable Check = %#v, %v", got, err)
 	}
+
+	// Offline CachedOnly reads cached v2 without hitting the server.
+	ts.Close()
+	cachedGot, err := consumer.CachedOnly()
+	if err != nil || !cachedGot.Stale || cachedGot.List.Version != 2 {
+		t.Fatalf("CachedOnly = %#v, %v", cachedGot, err)
+	}
 }

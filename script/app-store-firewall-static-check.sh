@@ -32,7 +32,6 @@ add_default_targets() {
     store_apps="$WORKSPACE_ROOT/beamfall-apple-mobile-tv"
   fi
   targets+=("apple:beamfall-iphone:$store_apps/Apps/BeamfallMobile")
-  targets+=("apple:beamfall-ipad:$store_apps/Apps/BeamfallPad")
   targets+=("apple:beamfall-tvos:$store_apps/Apps/BeamfallTV")
   targets+=("apple:beamfall-apple-policy:$store_apps/Sources/BeamfallAppStorePolicy")
   targets+=("apple:beamfall-mobile:$store_apps/Sources/BeamfallMobile")

@@ -1051,3 +1051,102 @@ func TestLibraryNodeIDsReserveRestrictedAndTrashedIDs(t *testing.T) {
 	}
 	check()
 }
+
+func TestLibrarySummaryPluginStandingAndMobileOfficialFlag(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+
+	mkBundle := func(id string) plugin.Bundle {
+		return plugintest.Compatible(plugin.Bundle{
+			ID:           plugin.ID(id),
+			Version:      "1.0.0",
+			DisplayName:  plugin.L(id),
+			MediaLabel:   plugin.L("Entry"),
+			MediaClasses: []string{"video"},
+			Layouts: []plugin.LayoutSpec{
+				{ID: "home", Role: "browse", Sections: []plugin.SectionSpec{
+					{ID: "everything", Kind: "grid", Title: plugin.L("All"), Source: plugin.SourceSpec{Kind: "all-items"}},
+				}},
+			},
+		})
+	}
+
+	builtin := mkBundle("filmtv")
+	dynOfficial := mkBundle("music")
+	commSigned := mkBundle("community-comics")
+	unsSideload := mkBundle("local-zine")
+
+	registry, err := plugin.NewInventoryRegistry(
+		[]plugin.Bundle{builtin, dynOfficial, commSigned, unsSideload},
+		map[plugin.ID]bool{builtin.ID: true},
+		map[plugin.ID]plugin.PluginStanding{
+			dynOfficial.ID: {Provenance: plugin.ProvenanceFirstParty, TrustState: plugin.PluginTrusted},
+			commSigned.ID:  {Provenance: plugin.ProvenanceThirdParty, TrustState: plugin.PluginTrusted},
+			unsSideload.ID: {Provenance: plugin.ProvenanceSideloaded, TrustState: plugin.PluginUnsigned},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.CreateLibrary(ctx, "BuiltIn", false, string(builtin.ID), "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateLibrary(ctx, "DynOfficial", false, string(dynOfficial.ID), "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateLibrary(ctx, "CommSigned", false, string(commSigned.ID), "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateLibrary(ctx, "UnsSideload", false, string(unsSideload.ID), "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateLibrary(ctx, "Unbound", false, "", "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+
+	scope, err := auth.NewService(st).Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := NewService(st, func() time.Time { return time.Unix(0, 0).UTC() }, registry).Document(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byTitle := map[string]LibrarySummary{}
+	for _, lib := range doc.Libraries {
+		byTitle[lib.Title] = lib
+	}
+
+	checkBound := func(title string, wantProv, wantTrust string, wantOfficial bool) {
+		t.Helper()
+		lib, ok := byTitle[title]
+		if !ok {
+			t.Fatalf("missing library %q", title)
+		}
+		if lib.PluginProvenance != wantProv || lib.PluginTrustState != wantTrust {
+			t.Fatalf("%s standing = (%q, %q), want (%q, %q)", title, lib.PluginProvenance, lib.PluginTrustState, wantProv, wantTrust)
+		}
+		if lib.OfficialSigned == nil || *lib.OfficialSigned != wantOfficial {
+			t.Fatalf("%s OfficialSigned = %v, want %v", title, lib.OfficialSigned, wantOfficial)
+		}
+	}
+
+	checkBound("BuiltIn", string(plugin.ProvenanceFirstParty), string(plugin.PluginUnsigned), true)
+	checkBound("DynOfficial", string(plugin.ProvenanceFirstParty), string(plugin.PluginTrusted), true)
+	checkBound("CommSigned", string(plugin.ProvenanceThirdParty), string(plugin.PluginTrusted), false)
+	checkBound("UnsSideload", string(plugin.ProvenanceSideloaded), string(plugin.PluginUnsigned), false)
+
+	unbound := byTitle["Unbound"]
+	if unbound.PluginProvenance != "" || unbound.PluginTrustState != "" || unbound.OfficialSigned != nil {
+		t.Fatalf("unbound library carried standing fields: %+v", unbound)
+	}
+	wireUnbound, err := json.Marshal(unbound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wireUnbound), "officialSigned") || strings.Contains(string(wireUnbound), "pluginProvenance") {
+		t.Fatalf("unbound library serialized standing keys: %s", wireUnbound)
+	}
+}

@@ -9,8 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -116,9 +120,10 @@ func (g integrationGrantStore) OutboundPolicy(ctx context.Context, pluginID stri
 		}
 		return plugin.OutboundPolicy{}, false, fmt.Errorf("integrationhost: decode outbound policy for plugin %q: %w", pluginID, err)
 	}
-	normalized, err := plugin.NewOutboundPolicy(
+	normalized, err := plugin.NewOutboundPolicyWithLocal(
 		plugin.OutboundDeclaration{PluginID: policy.PluginID, Origins: policy.Declared},
 		policy.Approved,
+		policy.LocalApproved,
 	)
 	if err != nil {
 		return plugin.OutboundPolicy{}, false, fmt.Errorf("integrationhost: validate outbound policy for plugin %q: %w", pluginID, err)
@@ -130,9 +135,10 @@ func (g integrationGrantStore) OutboundPolicy(ctx context.Context, pluginID stri
 }
 
 func (g integrationGrantStore) SetOutboundPolicy(ctx context.Context, policy plugin.OutboundPolicy, now time.Time) error {
-	normalized, err := plugin.NewOutboundPolicy(
+	normalized, err := plugin.NewOutboundPolicyWithLocal(
 		plugin.OutboundDeclaration{PluginID: policy.PluginID, Origins: policy.Declared},
 		policy.Approved,
+		policy.LocalApproved,
 	)
 	if err != nil {
 		return err
@@ -266,11 +272,13 @@ func integrationHostDeps(st *store.Store, secrets secretFiles, lifecycle *integr
 		// Scoped writes and the playback read (CORE-1695). Artwork needs the
 		// artwork service, which the composition root attaches with
 		// setArtworkWriter before Run.
-		Scope:       st,
-		Metadata:    st,
-		Collections: st,
-		WatchState:  integrationWatchStateWriter{st: st},
-		Playback:    st,
+		Scope:            st,
+		Metadata:         st,
+		Collections:      st,
+		WatchState:       integrationWatchStateWriter{st: st},
+		Playback:         st,
+		State:            integrationStateStore{st: st},
+		ExternalIDLookup: integrationExternalIDLookup{st: st},
 	}
 }
 
@@ -302,14 +310,15 @@ func verifyIntegrationUpdateCandidate(ctx context.Context, st *store.Store, plug
 	if err != nil {
 		return integrationhost.VerifiedUpdateCandidate{}, err
 	}
-	manifestRaw, found, err := readIntegrationPackageManifest(src.Location, pluginID)
+	sourcePath, manifestRaw, found, cleanup, err := materializeUpdateSource(ctx, src, pluginID)
 	if err != nil {
 		return integrationhost.VerifiedUpdateCandidate{}, err
 	}
+	defer cleanup()
 	if !found {
 		return integrationhost.VerifiedUpdateCandidate{}, errors.New("integrationhost: verified update candidate has no package manifest")
 	}
-	source := integrationhost.Artifact{PluginID: pluginID, Path: filepath.Join(src.Location, pluginID)}
+	source := integrationhost.Artifact{PluginID: pluginID, Path: sourcePath}
 	artifact, err := integrationhost.InstallVerifiedUpdateCandidate(st.IntegrationArtifactRoot(), source, manifestRaw, pin)
 	if err != nil {
 		return integrationhost.VerifiedUpdateCandidate{}, err
@@ -459,31 +468,64 @@ var (
 // shipping artifacts in v1 this is normally dormant — no overhead on a server
 // with no third-party plugins.
 func buildIntegrationManager(ctx context.Context, st *store.Store, plugins *plugin.Registry, secrets secretFiles, lifecycle *integrationhost.Lifecycle, logger *slog.Logger, shimPath string) (*integrationManager, error) {
-	if plugins == nil {
+	if st == nil {
 		return nil, nil
 	}
 	if logger == nil {
 		logger = slog.Default()
 	}
+	candidateSet := map[string]struct{}{}
+	if plugins != nil {
+		for _, id := range plugins.IDs() {
+			candidateSet[string(id)] = struct{}{}
+		}
+	}
+	workerRows, err := st.IntegrationWorkers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range workerRows {
+		if row.PluginID != "" {
+			candidateSet[row.PluginID] = struct{}{}
+		}
+	}
+	sourceRows, err := st.PluginUpdateSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range sourceRows {
+		if row.PluginID != "" {
+			candidateSet[row.PluginID] = struct{}{}
+		}
+	}
+	if len(candidateSet) == 0 {
+		return nil, nil
+	}
+	candidates := make([]string, 0, len(candidateSet))
+	for id := range candidateSet {
+		candidates = append(candidates, id)
+	}
+	sort.Strings(candidates)
+
 	cap := causation.NewCausationCap(causation.DefaultLimits(), time.Now)
 	workers := make(map[string]*integrationManager)
 	var order []string
-	for _, id := range plugins.IDs() {
-		m, err := buildIntegrationManagerForWithCausation(ctx, st, string(id), secrets, lifecycle, logger, shimPath, cap)
+	for _, id := range candidates {
+		m, err := buildIntegrationManagerForWithCausation(ctx, st, id, secrets, lifecycle, logger, shimPath, cap)
 		if err != nil {
 			var quarantine *integrationWorkerQuarantineError
 			if !errors.As(err, &quarantine) {
 				return nil, err
 			}
-			if err := quarantineIntegrationWorker(ctx, st, string(id), quarantine.err); err != nil {
+			if err := quarantineIntegrationWorker(ctx, st, id, quarantine.err); err != nil {
 				return nil, err
 			}
 			logger.Error("integration worker quarantined", "plugin_id", id, "error", quarantine.err)
 			continue
 		}
 		if m != nil {
-			workers[string(id)] = m
-			order = append(order, string(id))
+			workers[id] = m
+			order = append(order, id)
 		}
 	}
 	if err := wireIntegrationExtensions(ctx, st, order, workers, logger); err != nil {
@@ -686,16 +728,14 @@ func buildIntegrationManagerForWithCausation(ctx context.Context, st *store.Stor
 	if lifecycle == nil {
 		return nil, errors.New("integrationhost: lifecycle unavailable")
 	}
-	sourceArtifact := integrationhost.Artifact{
-		PluginID: pluginID,
-		Version:  worker.Version,
-		Path:     filepath.Join(src.Location, pluginID),
-	}
 	artifactRoot := st.IntegrationArtifactRoot()
 	if worker.ArtifactSHA256 != "" {
-		object := sourceArtifact
-		object.Path = filepath.Join(artifactRoot, "sha256", worker.ArtifactSHA256)
-		object.VerifiedSHA256 = worker.ArtifactSHA256
+		object := integrationhost.Artifact{
+			PluginID:       pluginID,
+			Version:        worker.Version,
+			Path:           filepath.Join(artifactRoot, "sha256", worker.ArtifactSHA256),
+			VerifiedSHA256: worker.ArtifactSHA256,
+		}
 		if _, statErr := os.Stat(object.Path); statErr == nil {
 			if err := object.Verify(integrationhost.Pin{Kind: integrationhost.PinHash, Hash: worker.ArtifactSHA256}); err != nil {
 				return nil, quarantineIntegrationWorkerError(err)
@@ -705,16 +745,22 @@ func buildIntegrationManagerForWithCausation(ctx context.Context, st *store.Stor
 			return nil, quarantineIntegrationWorkerError(statErr)
 		}
 	}
-	// Verify the on-disk artifact against the operator's pin before it is ever
+	// Verify the artifact against the operator's pin before it is ever
 	// launchable. Fail CLOSED on an unverifiable pin: a worker is never launched
 	// without verification.
 	pin, err := integrationArtifactPin(src.PinKind, src.Pin, src.SigningKey, src.Signature)
 	if err != nil {
 		return nil, quarantineIntegrationWorkerError(err)
 	}
-	manifestRaw, hasManifest, err := readIntegrationPackageManifest(src.Location, pluginID)
+	sourcePath, manifestRaw, hasManifest, cleanup, err := materializeUpdateSource(ctx, src, pluginID)
 	if err != nil {
 		return nil, quarantineIntegrationWorkerError(err)
+	}
+	defer cleanup()
+	sourceArtifact := integrationhost.Artifact{
+		PluginID: pluginID,
+		Version:  worker.Version,
+		Path:     sourcePath,
 	}
 	var artifact integrationhost.Artifact
 	if hasManifest {
@@ -815,7 +861,121 @@ func candidatePermissionsApproved(ctx context.Context, st *store.Store, pluginID
 	return true, nil
 }
 
-const integrationPackageManifestSuffix = ".manifest.json"
+const (
+	integrationPackageManifestSuffix = ".manifest.json"
+	maxWorkerArtifactDownloadBytes   = 64 << 20
+	maxWorkerManifestDownloadBytes   = 4 << 20
+)
+
+func materializeUpdateSource(ctx context.Context, src store.PluginUpdateSourceRow, pluginID string) (string, []byte, bool, func(), error) {
+	noop := func() {}
+	switch src.Kind {
+	case "folder":
+		manifestRaw, found, err := readIntegrationPackageManifest(src.Location, pluginID)
+		if err != nil {
+			return "", nil, false, noop, err
+		}
+		return filepath.Join(src.Location, pluginID), manifestRaw, found, noop, nil
+	case "url":
+		parsed, err := url.Parse(strings.TrimSpace(src.Location))
+		if err != nil || parsed.Host == "" || parsed.User != nil {
+			return "", nil, false, noop, errors.New("integrationhost: invalid update source url")
+		}
+		if parsed.Scheme != "https" {
+			return "", nil, false, noop, errors.New("integrationhost: update source url must use https")
+		}
+		client := hardenedUpdateDownloadClient()
+		tmpDir, err := os.MkdirTemp("", "bf-worker-dl-*")
+		if err != nil {
+			return "", nil, false, noop, err
+		}
+		cleanup := func() { _ = os.RemoveAll(tmpDir) }
+		artifactBytes, _, err := downloadBoundedURL(ctx, client, parsed.String(), maxWorkerArtifactDownloadBytes, false)
+		if err != nil {
+			cleanup()
+			return "", nil, false, noop, err
+		}
+		artifactPath := filepath.Join(tmpDir, pluginID)
+		if err := os.WriteFile(artifactPath, artifactBytes, 0o600); err != nil {
+			cleanup()
+			return "", nil, false, noop, err
+		}
+		manifestURL := parsed.String() + integrationPackageManifestSuffix
+		manifestRaw, found, err := downloadBoundedURL(ctx, client, manifestURL, maxWorkerManifestDownloadBytes, true)
+		if err != nil {
+			cleanup()
+			return "", nil, false, noop, err
+		}
+		return artifactPath, manifestRaw, found, cleanup, nil
+	default:
+		return "", nil, false, noop, fmt.Errorf("integrationhost: unsupported update source kind %q", src.Kind)
+	}
+}
+
+func hardenedUpdateDownloadClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for _, ip := range ips {
+			if !scrape.IsPublicRoutableIP(ip.IP) {
+				return nil, fmt.Errorf("integrationhost: update source refused non-public address %s", ip.IP)
+			}
+		}
+		for _, ip := range ips {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			err = dialErr
+		}
+		if err == nil {
+			return nil, fmt.Errorf("integrationhost: no dialable address for %s", host)
+		}
+		return nil, err
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func downloadBoundedURL(ctx context.Context, client *http.Client, targetURL string, limit int64, allowNotFound bool) ([]byte, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if allowNotFound && resp.StatusCode == http.StatusNotFound {
+		return nil, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("integrationhost: update source HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, false, fmt.Errorf("integrationhost: update source response exceeds %d bytes", limit)
+	}
+	return raw, true, nil
+}
 
 func loadActiveIntegrationPackageManifest(artifactPath, artifactSHA256, pluginID string) (plugin.PackageManifest, string, bool, error) {
 	raw, err := integrationhost.ReadPackageManifest(integrationhost.VerifiedUpdateManifestPath(artifactPath))
@@ -860,6 +1020,10 @@ func parseIntegrationPackageManifest(raw []byte, pluginID string) (plugin.Packag
 }
 
 func (m *integrationManager) RunAction(ctx context.Context, pluginID, actionID string) error {
+	return m.RunActionWithInputs(ctx, pluginID, actionID, nil)
+}
+
+func (m *integrationManager) RunActionWithInputs(ctx context.Context, pluginID, actionID string, inputs map[string]string) error {
 	if m == nil {
 		return fmt.Errorf("integrationhost: worker unavailable")
 	}
@@ -868,7 +1032,7 @@ func (m *integrationManager) RunAction(ctx context.Context, pluginID, actionID s
 		if worker == nil {
 			return fmt.Errorf("integrationhost: worker unavailable")
 		}
-		return worker.RunAction(ctx, pluginID, actionID)
+		return worker.RunActionWithInputs(ctx, pluginID, actionID, inputs)
 	}
 	if m.runAction != nil {
 		return m.runAction(ctx, pluginID, actionID)
@@ -886,5 +1050,39 @@ func (m *integrationManager) RunAction(ctx context.Context, pluginID, actionID s
 	if sup == nil {
 		return fmt.Errorf("integrationhost: worker unavailable")
 	}
+	if len(inputs) > 0 {
+		return sup.RunActionWithInputs(ctx, pluginID, actionID, inputs)
+	}
 	return sup.RunAction(ctx, pluginID, actionID)
+}
+
+// RestartWorker retires the active worker generation so the supervisor loop
+// relaunches it cleanly.
+func (m *integrationManager) RestartWorker(ctx context.Context, pluginID string) error {
+	if m == nil {
+		return fmt.Errorf("integrationhost: worker unavailable")
+	}
+	if len(m.workers) != 0 {
+		worker := m.workers[pluginID]
+		if worker == nil {
+			return fmt.Errorf("integrationhost: worker unavailable")
+		}
+		return worker.RestartWorker(ctx, pluginID)
+	}
+	if m.pluginID != pluginID {
+		return fmt.Errorf("integrationhost: worker unavailable")
+	}
+	state, ok, err := m.st.IntegrationWorker(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("integrationhost: worker not installed")
+	}
+	state.State = "installed"
+	state.LastError = ""
+	if err := m.st.SetIntegrationWorker(ctx, state, time.Now().UTC()); err != nil {
+		return err
+	}
+	return m.retireGeneration(integrationhost.ErrWorkerExited)
 }

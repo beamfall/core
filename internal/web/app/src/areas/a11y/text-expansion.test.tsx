@@ -52,6 +52,8 @@ import { expandDisplayString, STRESS } from "@/test/pseudo";
 vi.mock("@/lib/graphql", () => ({
   // Plugins asks for keys only for plugins a Library uses (CORE-2311).
   fetchLibraries: vi.fn().mockResolvedValue([]),
+  fetchProfilesAdmin: vi.fn().mockResolvedValue([]),
+  fetchPluginRegistryKeys: vi.fn().mockResolvedValue([]),
   fetchConsoleConfig: vi.fn().mockResolvedValue({
     backgroundWorkers: 2,
     updateCheckEnabled: false,
@@ -84,6 +86,7 @@ vi.mock("@/lib/graphql", () => ({
     ],
   }),
   setPluginActive: vi.fn(),
+  fetchPluginConfig: vi.fn(),
   setPluginConfig: vi.fn(),
   setScraperCredential: vi.fn(),
   validateScraperCredential: vi.fn(),
@@ -232,7 +235,8 @@ const CLIP_UTILITY =
 // text stays in the DOM text node for AT.
 // 2026-11-26 (core-p1-stack7): +8 in origin/main were HomeEditor.tsx (2) and HomeShelfInspector.tsx (6); sidebar group and player chapter/queue (564214807, 0feafca3d) use CSS classes instead.
 // 2026-11-26 (CORE-3514): -3 -> 57 after removing summary truncation in HomeEditor.tsx and whitespace-nowrap on HomeShelfInspector.tsx switches so labels wrap; the 5 remaining sites carry title attributes for graceful truncation.
-const CLIP_BASELINE = 57;
+// 2026-12-07 (PR #285): +2 -> 59 for PluginSurfaceRenderer.tsx item title truncate and description line-clamp-3.
+const CLIP_BASELINE = 59;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

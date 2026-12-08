@@ -113,7 +113,10 @@
     {
       "icon": "film",
       "id": "library-directory-discover",
+      "officialSigned": true,
       "pluginID": "starlog",
+      "pluginProvenance": "First-Party",
+      "pluginTrustState": "Unsigned",
       "previewClips": true,
       "title": "Directory Discover"
     }

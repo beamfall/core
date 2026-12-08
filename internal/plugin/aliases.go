@@ -12,6 +12,7 @@ type (
 	EntityKind           = sdk.EntityKind
 	FieldSpec            = sdk.FieldSpec
 	ConfigFieldSpec      = sdk.ConfigFieldSpec
+	ConfigCondition      = sdk.ConfigCondition
 	ConfigOption         = sdk.ConfigOption
 	PermissionSpec       = sdk.PermissionSpec
 	ActionSpec           = sdk.ActionSpec
@@ -30,6 +31,11 @@ type (
 	LoginSpec            = sdk.LoginSpec
 	ImporterSpec         = sdk.ImporterSpec
 	FamilyScopeSpec      = sdk.FamilyScopeSpec
+	SurfaceSpec          = sdk.SurfaceSpec
+	SurfaceSlotBinding   = sdk.SurfaceSlotBinding
+	SurfacePresentation  = sdk.SurfacePresentation
+	SurfaceTemplateDef   = sdk.SurfaceTemplateDef
+	SurfaceSlotSchema    = sdk.SurfaceSlotSchema
 	Candidate            = sdk.Candidate
 	ParsedMedia          = sdk.ParsedMedia
 	MatchScorer          = sdk.MatchScorer
@@ -46,6 +52,7 @@ func Archetypes() []string                   { return sdk.Archetypes() }
 func LayoutRoles() []string                  { return sdk.LayoutRoles() }
 func LayoutArchetypes() []string             { return sdk.LayoutArchetypes() }
 func SectionKinds() []string                 { return sdk.SectionKinds() }
+func CardStyles() []string                   { return sdk.CardStyles() }
 func PlaybackAffordances() []string          { return sdk.PlaybackAffordances() }
 func SourceKinds() []string                  { return sdk.SourceKinds() }
 func AvailabilityValues() []string           { return sdk.AvailabilityValues() }
@@ -60,6 +67,26 @@ func AuthStyleForms() []string                      { return sdk.AuthStyleForms(
 func TransformKinds() []string                      { return sdk.TransformKinds() }
 func FilterableSourceKinds() []string               { return sdk.FilterableSourceKinds() }
 func PermissionKinds() []string                     { return sdk.PermissionKinds() }
+func ConfigScopes() []string                        { return sdk.ConfigScopes() }
+func EffectiveConfigScopes(field ConfigFieldSpec) []string {
+	return sdk.EffectiveConfigScopes(field)
+}
+func ConfigFieldAllowsScope(field ConfigFieldSpec, scope string) bool {
+	return sdk.ConfigFieldAllowsScope(field, scope)
+}
+func ValidateConfigFieldValue(field ConfigFieldSpec, raw string) error {
+	return sdk.ValidateConfigFieldValue(field, raw)
+}
+func SurfacePlacements() []string   { return sdk.SurfacePlacements() }
+func SurfaceBindingKinds() []string { return sdk.SurfaceBindingKinds() }
+func SurfaceDensities() []string    { return sdk.SurfaceDensities() }
+func SurfaceEmphases() []string     { return sdk.SurfaceEmphases() }
+func SurfaceTemplateDefinitions() []SurfaceTemplateDef {
+	return sdk.SurfaceTemplateDefinitions()
+}
+func ValidateSurfaceSpecs(pluginID ID, bundle Bundle) error {
+	return sdk.ValidateSurfaceSpecs(pluginID, bundle)
+}
 
 const (
 	IdentificationPolicyQueue = sdk.IdentificationPolicyQueue

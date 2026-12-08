@@ -30,12 +30,14 @@ type OutboundAllowlist struct {
 }
 
 // OutboundPolicy is the server-owned policy for one plugin. Declared contains
-// the manifest's claims; Approved is the operator-approved subset. Both contain
-// normalized exact origins. The transport allows only origins present in both.
+// the manifest's claims; Approved is the operator-approved public HTTPS subset;
+// LocalApproved contains operator-approved local/LAN origins (HTTP or HTTPS)
+// entered explicitly at runtime without requiring a manifest claim.
 type OutboundPolicy struct {
-	PluginID ID       `json:"pluginID"`
-	Declared []string `json:"declared"`
-	Approved []string `json:"approved"`
+	PluginID      ID       `json:"pluginID"`
+	Declared      []string `json:"declared"`
+	Approved      []string `json:"approved"`
+	LocalApproved []string `json:"localApproved,omitempty"`
 }
 
 // NewOutboundAllowlist validates and owns the declarations. An origin is exact:
@@ -83,6 +85,12 @@ func (a *OutboundAllowlist) DeclaredOutbound(_ context.Context, pluginID string)
 // approvals. An approval outside the declaration is rejected: plugin claim and
 // operator consent are independent requirements.
 func NewOutboundPolicy(declaration OutboundDeclaration, approvals []string) (OutboundPolicy, error) {
+	return NewOutboundPolicyWithLocal(declaration, approvals, nil)
+}
+
+// NewOutboundPolicyWithLocal validates and owns one declaration, its approved
+// declared origins, and operator-approved local/LAN origins.
+func NewOutboundPolicyWithLocal(declaration OutboundDeclaration, approvals, localApprovals []string) (OutboundPolicy, error) {
 	allowlist, err := NewOutboundAllowlist([]OutboundDeclaration{declaration})
 	if err != nil {
 		return OutboundPolicy{}, err
@@ -115,16 +123,30 @@ func NewOutboundPolicy(declaration OutboundDeclaration, approvals []string) (Out
 			approved = append(approved, origin)
 		}
 	}
+	localSeen := make(map[string]bool, len(localApprovals))
+	localApproved := make([]string, 0, len(localApprovals))
+	for _, raw := range localApprovals {
+		origin, err := NormalizeLocalOutboundOrigin(raw)
+		if err != nil {
+			return OutboundPolicy{}, fmt.Errorf("plugin %s local outbound approval: %w", declaration.PluginID, err)
+		}
+		if localSeen[origin] {
+			return OutboundPolicy{}, fmt.Errorf("plugin %s has duplicate local outbound approval %q", declaration.PluginID, origin)
+		}
+		localSeen[origin] = true
+		localApproved = append(localApproved, origin)
+	}
 	return OutboundPolicy{
-		PluginID: declaration.PluginID,
-		Declared: declared,
-		Approved: approved,
+		PluginID:      declaration.PluginID,
+		Declared:      declared,
+		Approved:      approved,
+		LocalApproved: localApproved,
 	}, nil
 }
 
 // Reconcile installs a new manifest declaration set while retaining approval
-// only for unchanged origins. Removed origins lose approval; newly declared
-// origins default to denied.
+// only for unchanged declared origins. Operator-configured LocalApproved origins
+// stay preserved across worker updates.
 func (p OutboundPolicy) Reconcile(declaration OutboundDeclaration) (OutboundPolicy, error) {
 	allowlist, err := NewOutboundAllowlist([]OutboundDeclaration{declaration})
 	if err != nil {
@@ -144,7 +166,7 @@ func (p OutboundPolicy) Reconcile(declaration OutboundDeclaration) (OutboundPoli
 			retained = append(retained, origin)
 		}
 	}
-	return NewOutboundPolicy(declaration, retained)
+	return NewOutboundPolicyWithLocal(declaration, retained, p.LocalApproved)
 }
 
 // Approve returns a policy with one exact declared origin operator-approved.
@@ -160,7 +182,7 @@ func (p OutboundPolicy) Approve(raw string) (OutboundPolicy, error) {
 		return p, nil
 	}
 	approved := append(append([]string(nil), p.Approved...), origin)
-	return NewOutboundPolicy(OutboundDeclaration{PluginID: p.PluginID, Origins: p.Declared}, approved)
+	return NewOutboundPolicyWithLocal(OutboundDeclaration{PluginID: p.PluginID, Origins: p.Declared}, approved, p.LocalApproved)
 }
 
 // Revoke returns a policy with one origin no longer approved.
@@ -175,7 +197,35 @@ func (p OutboundPolicy) Revoke(raw string) (OutboundPolicy, error) {
 			approved = append(approved, current)
 		}
 	}
-	return NewOutboundPolicy(OutboundDeclaration{PluginID: p.PluginID, Origins: p.Declared}, approved)
+	return NewOutboundPolicyWithLocal(OutboundDeclaration{PluginID: p.PluginID, Origins: p.Declared}, approved, p.LocalApproved)
+}
+
+// ApproveLocal returns a policy with one validated local/LAN origin approved.
+func (p OutboundPolicy) ApproveLocal(raw string) (OutboundPolicy, error) {
+	origin, err := NormalizeLocalOutboundOrigin(raw)
+	if err != nil {
+		return OutboundPolicy{}, err
+	}
+	if contains(p.LocalApproved, origin) {
+		return p, nil
+	}
+	local := append(append([]string(nil), p.LocalApproved...), origin)
+	return NewOutboundPolicyWithLocal(OutboundDeclaration{PluginID: p.PluginID, Origins: p.Declared}, p.Approved, local)
+}
+
+// RevokeLocal returns a policy with one local/LAN origin revoked.
+func (p OutboundPolicy) RevokeLocal(raw string) (OutboundPolicy, error) {
+	origin, err := NormalizeLocalOutboundOrigin(raw)
+	if err != nil {
+		return OutboundPolicy{}, err
+	}
+	local := make([]string, 0, len(p.LocalApproved))
+	for _, current := range p.LocalApproved {
+		if current != origin {
+			local = append(local, current)
+		}
+	}
+	return NewOutboundPolicyWithLocal(OutboundDeclaration{PluginID: p.PluginID, Origins: p.Declared}, p.Approved, local)
 }
 
 // Allows reports whether an exact origin is both declared and operator-approved.
@@ -185,6 +235,24 @@ func (p OutboundPolicy) Allows(raw string) bool {
 		return false
 	}
 	return contains(p.Declared, origin) && contains(p.Approved, origin)
+}
+
+// AllowsLocal reports whether an exact origin is operator-approved as a local/LAN origin.
+func (p OutboundPolicy) AllowsLocal(raw string) bool {
+	origin, err := NormalizeLocalOutboundOrigin(raw)
+	if err != nil {
+		return false
+	}
+	return contains(p.LocalApproved, origin)
+}
+
+// IsForbiddenLocalOutboundIP rejects link-local/cloud-metadata, unspecified,
+// and multicast IP addresses even for operator-approved local/LAN origins.
+func IsForbiddenLocalOutboundIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
 }
 
 // NormalizeOutboundOrigin validates and canonicalizes one declared origin.
@@ -212,4 +280,41 @@ func NormalizeOutboundOrigin(raw string) (string, error) {
 		host = net.JoinHostPort(hostname, port)
 	}
 	return "https://" + host, nil
+}
+
+// NormalizeLocalOutboundOrigin validates and canonicalizes one operator-approved
+// local/LAN origin (HTTP or HTTPS, hostname or non-link-local IPv4/IPv6).
+func NormalizeLocalOutboundOrigin(raw string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("invalid local origin %q", raw)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("local origin %q must use http or https", raw)
+	}
+	if parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("local origin %q must contain only scheme and host", raw)
+	}
+	hostname := strings.ToLower(parsed.Hostname())
+	if hostname == "" {
+		return "", fmt.Errorf("local origin %q requires a host", raw)
+	}
+	if ip := net.ParseIP(hostname); ip != nil {
+		if IsForbiddenLocalOutboundIP(ip) {
+			return "", fmt.Errorf("local origin %q targets a disallowed IP range", raw)
+		}
+		hostname = ip.String()
+	}
+	port := parsed.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	host := hostname
+	if port != "" {
+		host = net.JoinHostPort(hostname, port)
+	} else if ip := net.ParseIP(hostname); ip != nil && ip.To4() == nil {
+		host = "[" + hostname + "]"
+	}
+	return scheme + "://" + host, nil
 }

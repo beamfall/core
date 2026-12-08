@@ -278,3 +278,106 @@ func TestValidatePackageExtensionsCrossManifest(t *testing.T) {
 		t.Fatal("children exceeding maxChildren accepted")
 	}
 }
+
+func TestValidatePackageManifestViewerSurfaces(t *testing.T) {
+	t.Run("valid search and workflow surfaces accepted", func(t *testing.T) {
+		m := loadTestIntegrationManifest(t)
+		m.ViewerSurfaces = []ViewerSurfaceSpec{
+			{
+				ID:                "search",
+				Placement:         ViewerSurfacePlacementSearch,
+				Title:             L("External Discovery"),
+				Description:       L("Query connected third-party providers"),
+				SearchPlaceholder: L("Search external catalogs"),
+				Searchable:        true,
+			},
+			{
+				ID:        "queue",
+				Placement: ViewerSurfacePlacementWorkflow,
+				Title:     L("Activity Queue"),
+				NavLabel:  L("Queue"),
+			},
+		}
+		if err := ValidatePackageManifest(m); err != nil {
+			t.Fatalf("valid viewerSurfaces manifest rejected: %v", err)
+		}
+	})
+
+	t.Run("workflow tier rejected", func(t *testing.T) {
+		data, err := os.ReadFile(filepath.Join("testdata", "package-"+TierWorkflow+".json")) // #nosec G304 -- fixed test fixture path.
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := ParsePackageManifest(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.ViewerSurfaces = []ViewerSurfaceSpec{{ID: "search", Placement: ViewerSurfacePlacementSearch, Title: L("Search")}}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("workflow manifest with viewerSurfaces accepted")
+		}
+	})
+
+	t.Run("invalid placement duplicate empty title and markup rejected", func(t *testing.T) {
+		cases := []struct {
+			name string
+			mod  func(*PackageManifest)
+		}{
+			{
+				name: "invalid placement",
+				mod: func(m *PackageManifest) {
+					m.ViewerSurfaces = []ViewerSurfaceSpec{{ID: "s1", Placement: "sidebar", Title: L("X")}}
+				},
+			},
+			{
+				name: "duplicate id",
+				mod: func(m *PackageManifest) {
+					m.ViewerSurfaces = []ViewerSurfaceSpec{
+						{ID: "dup", Placement: ViewerSurfacePlacementSearch, Title: L("A")},
+						{ID: "dup", Placement: ViewerSurfacePlacementWorkflow, Title: L("B")},
+					}
+				},
+			},
+			{
+				name: "blank title",
+				mod: func(m *PackageManifest) {
+					m.ViewerSurfaces = []ViewerSurfaceSpec{{ID: "s1", Placement: ViewerSurfacePlacementSearch}}
+				},
+			},
+			{
+				name: "raw HTML in description",
+				mod: func(m *PackageManifest) {
+					m.ViewerSurfaces = []ViewerSurfaceSpec{{
+						ID:          "s1",
+						Placement:   ViewerSurfacePlacementWorkflow,
+						Title:       L("Clean"),
+						Description: L("<script>alert(1)</script>"),
+					}}
+				},
+			},
+			{
+				name: "too many surfaces",
+				mod: func(m *PackageManifest) {
+					var list []ViewerSurfaceSpec
+					for i := range MaxViewerSurfaces + 1 {
+						list = append(list, ViewerSurfaceSpec{
+							ID:        "s" + string(rune('a'+i)),
+							Placement: ViewerSurfacePlacementWorkflow,
+							Title:     L("Item"),
+						})
+					}
+					m.ViewerSurfaces = list
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				m := loadTestIntegrationManifest(t)
+				tc.mod(&m)
+				if err := ValidatePackageManifest(m); err == nil {
+					t.Fatalf("case %q unexpectedly accepted", tc.name)
+				}
+			})
+		}
+	})
+}

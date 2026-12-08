@@ -37,6 +37,7 @@ import { PartyStagePage } from "./pages/PartyStagePage";
 import { PlaylistPage } from "./pages/PlaylistPage";
 import { PlaylistsPage } from "./pages/PlaylistsPage";
 import { PlayOnDisplayPage } from "./pages/PlayOnDisplayPage";
+import { PluginSurfacePage } from "./pages/PluginSurfacePage";
 import { ProfilePickerPage } from "./pages/ProfilePickerPage";
 import { ProfileSettingsPage } from "./pages/ProfileSettingsPage";
 import { RemotePage } from "./pages/RemotePage";
@@ -227,6 +228,7 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
           <Route path="/collections" element={<CollectionListPage />} />
           <Route path="/collections/:libraryId/:collectionId" element={<CollectionPage />} />
           <Route path="/search" element={<SearchPage />} />
+          <Route path="/plugin/:pluginID/:surfaceID" element={<PluginSurfacePage />} />
           <Route path="/mydata" element={<MyDataPage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/history" element={<HistoryPage />} />

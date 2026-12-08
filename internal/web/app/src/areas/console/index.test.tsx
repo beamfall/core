@@ -56,7 +56,14 @@ vi.mock("./sections/SetupChecklist", async (importOriginal) => ({
   fetchHasBrowsableContent: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("./sections/Libraries", () => ({ Libraries: () => <div>libraries-panel</div> }));
-vi.mock("./sections/Plugins", () => ({ Plugins: () => <div>plugins-panel</div> }));
+vi.mock("./sections/Plugins", () => ({
+  Plugins: ({ suppressAddonSurfaces = false }: { suppressAddonSurfaces?: boolean }) => (
+    <div>
+      <div>plugins-panel</div>
+      {!suppressAddonSurfaces && <div>addon-catalog-panel</div>}
+    </div>
+  ),
+}));
 vi.mock("./sections/Config", () => ({ Config: () => <div>config-panel</div> }));
 vi.mock("./sections/AccessAdmin", () => ({
   AccessAdmin: () => <div>access-panel</div>,
@@ -225,6 +232,25 @@ describe("ConsoleArea App Store host firewall", () => {
     await screen.findByRole("heading", { name: "Common tasks" });
     expect(screen.queryByRole("heading", { name: "Optional features" })).toBeNull();
     expect(container.textContent).not.toMatch(/qBittorrent|Capabilities/i);
+  });
+
+  it("suppresses addon catalog surfaces on /console/plugins for iPad App Store hosts while keeping official plugins accessible", async () => {
+    setHost("ipad-manager-app-store");
+    const appStore = renderConsole("/console/plugins");
+
+    expect(await screen.findByText("plugins-panel")).toBeVisible();
+    expect(screen.queryByText("addon-catalog-panel")).toBeNull();
+    expect(screen.getByRole("link", { name: "Plugins" })).toBeInTheDocument();
+    appStore.unmount();
+
+    setHost("apple-manager-macos-direct");
+    const direct = renderConsole("/console/plugins");
+    expect(await screen.findByText("addon-catalog-panel")).toBeInTheDocument();
+    direct.unmount();
+
+    delete window.beamfallHost;
+    renderConsole("/console/plugins");
+    expect(await screen.findByText("addon-catalog-panel")).toBeInTheDocument();
   });
 });
 

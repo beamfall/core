@@ -1,0 +1,418 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { invokePluginSurfaceAction, queryPluginSurface } from "@/lib/graphql/pluginSurfaces";
+import type {
+  PluginSurfaceActionResponse,
+  PluginSurfaceDescriptor,
+  PluginSurfaceItem,
+  PluginSurfaceItemAction,
+  PluginSurfaceQueryResponse,
+} from "@/lib/graphql/types";
+import { useDisplayLocale, useI18n } from "@/lib/i18n";
+
+function badgeClassForTone(tone?: string): string {
+  switch (tone) {
+    case "success":
+      return "border-[var(--state-direct)] text-[var(--state-direct)]";
+    case "warning":
+      return "border-[var(--state-warning)] text-[var(--state-warning)]";
+    case "danger":
+      return "border-[var(--state-danger)] text-[var(--state-danger)]";
+    case "accent":
+      return "border-[var(--accent-primary)] text-[var(--accent-primary)]";
+    default:
+      return "border-[var(--border-subtle)] text-[var(--text-secondary)]";
+  }
+}
+
+export function PluginSurfaceRenderer({
+  surface,
+  query = "",
+  showWorkflowLink = false,
+}: {
+  surface: PluginSurfaceDescriptor;
+  query?: string;
+  showWorkflowLink?: boolean;
+}) {
+  const { t } = useI18n();
+  const locale = useDisplayLocale();
+  const [activeFilter, setActiveFilter] = useState("");
+  const [data, setData] = useState<PluginSurfaceQueryResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [promptTarget, setPromptTarget] = useState<{
+    itemId: string;
+    action: PluginSurfaceItemAction;
+    note: string;
+  } | null>(null);
+
+  const [headerPrompt, setHeaderPrompt] = useState<{
+    action: PluginSurfaceItemAction;
+    note: string;
+  } | null>(null);
+
+  const runQuery = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    try {
+      const resp = await queryPluginSurface({
+        pluginID: surface.pluginID,
+        surfaceID: surface.surfaceID,
+        query: query || undefined,
+        filter: activeFilter || undefined,
+        locale,
+      });
+      setData(resp);
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [surface.pluginID, surface.surfaceID, query, activeFilter, locale]);
+
+  useEffect(() => {
+    void runQuery();
+  }, [runQuery]);
+
+  async function executeAction(
+    key: string,
+    actionID: string,
+    payload?: Record<string, unknown>,
+    note?: string,
+  ) {
+    setBusyKey(key);
+    setStatusMessage(null);
+    try {
+      const resp: PluginSurfaceActionResponse = await invokePluginSurfaceAction({
+        pluginID: surface.pluginID,
+        surfaceID: surface.surfaceID,
+        actionID,
+        payload,
+        note: note?.trim() || undefined,
+        locale,
+      });
+      if (resp.message) {
+        setStatusMessage(resp.message);
+      }
+      if (resp.item) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                items: prev.items.map((it) => (it.id === resp.item?.id ? resp.item : it)),
+              }
+            : prev,
+        );
+      }
+      setPromptTarget(null);
+      setHeaderPrompt(null);
+      if (resp.refresh) {
+        await runQuery();
+      }
+    } catch {
+      setStatusMessage(t("pluginSurfaceActionFailed"));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function onItemActionClick(item: PluginSurfaceItem, action: PluginSurfaceItemAction) {
+    const key = `${item.id}:${action.id}`;
+    if (action.promptLabel || action.confirmMessage) {
+      setPromptTarget({ itemId: item.id, action, note: "" });
+      return;
+    }
+    void executeAction(key, action.id, action.payload);
+  }
+
+  function onHeaderActionClick(action: PluginSurfaceItemAction) {
+    if (action.promptLabel || action.confirmMessage) {
+      setHeaderPrompt({ action, note: "" });
+      return;
+    }
+    void executeAction(`hdr:${action.id}`, action.id, action.payload);
+  }
+
+  const heading = data?.title || surface.title;
+
+  return (
+    <section
+      aria-label={heading}
+      className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-base font-semibold text-[var(--text-primary)]">{heading}</h3>
+          {surface.description && (
+            <p className="text-xs text-[var(--text-secondary)]">{surface.description}</p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {showWorkflowLink && data?.workflowSurfaceID && (
+            <Link
+              to={`/plugin/${encodeURIComponent(surface.pluginID)}/${encodeURIComponent(data.workflowSurfaceID)}`}
+              className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+            >
+              {t("pluginSurfaceOpenWorkflow")}
+            </Link>
+          )}
+          {data?.headerActions?.map((action) => (
+            <Button
+              key={action.id}
+              type="button"
+              size="sm"
+              variant={action.tone === "primary" ? "default" : "outline"}
+              disabled={action.disabled || busyKey !== null}
+              onClick={() => onHeaderActionClick(action)}
+            >
+              {action.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {headerPrompt && (
+        <div className="flex flex-col gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+          {headerPrompt.action.confirmMessage && (
+            <p className="text-xs text-[var(--text-secondary)]">
+              {headerPrompt.action.confirmMessage}
+            </p>
+          )}
+          {headerPrompt.action.promptLabel && (
+            <Input
+              aria-label={headerPrompt.action.promptLabel}
+              placeholder={headerPrompt.action.promptLabel}
+              value={headerPrompt.note}
+              onChange={(e) => setHeaderPrompt({ ...headerPrompt, note: e.target.value })}
+            />
+          )}
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busyKey !== null}
+              onClick={() =>
+                void executeAction(
+                  `hdr:${headerPrompt.action.id}`,
+                  headerPrompt.action.id,
+                  headerPrompt.action.payload,
+                  headerPrompt.note,
+                )
+              }
+            >
+              {headerPrompt.action.label}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busyKey !== null}
+              onClick={() => setHeaderPrompt(null)}
+            >
+              {t("cancel")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {data?.headerToggles && data.headerToggles.length > 0 && (
+        <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-subtle)] pt-3">
+          {data.headerToggles.map((tg) => (
+            <div key={tg.id} className="flex items-center gap-2.5">
+              <Switch
+                aria-label={tg.label}
+                checked={tg.checked}
+                disabled={busyKey !== null}
+                onCheckedChange={(checked) =>
+                  void executeAction(`toggle:${tg.id}`, tg.actionID, {
+                    ...(tg.payload ?? {}),
+                    checked,
+                  })
+                }
+              />
+              <div className="flex flex-col">
+                <span className="text-xs font-medium text-[var(--text-primary)]">{tg.label}</span>
+                {tg.description && (
+                  <span className="text-xs text-[var(--text-secondary)]">{tg.description}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {data?.filters && data.filters.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {data.filters.map((f) => {
+            const selected = (activeFilter || data.filters?.[0]?.id || "") === f.id;
+            return (
+              <Button
+                key={f.id}
+                type="button"
+                size="sm"
+                variant={selected ? "default" : "outline"}
+                onClick={() => setActiveFilter(f.id)}
+              >
+                {f.label}
+              </Button>
+            );
+          })}
+        </div>
+      )}
+
+      {statusMessage && (
+        <p role="status" className="text-xs text-[var(--text-secondary)]">
+          {statusMessage}
+        </p>
+      )}
+      {loading && <p className="text-xs text-[var(--text-secondary)]">{t("loading")}</p>}
+      {loadFailed && (
+        <p role="alert" className="text-xs text-[var(--state-danger)]">
+          {t("pluginSurfaceLoadFailed")}
+        </p>
+      )}
+
+      {!loading && !loadFailed && data && data.items.length === 0 && (
+        <p className="text-sm text-[var(--text-secondary)]">
+          {data.emptyMessage || t("pluginSurfaceEmpty")}
+        </p>
+      )}
+
+      {!loadFailed && data && data.items.length > 0 && (
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {data.items.map((item) => {
+            const prompting = promptTarget?.itemId === item.id;
+            return (
+              <li
+                key={item.id || item.title}
+                className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3"
+              >
+                <div className="flex gap-3">
+                  {item.imageURL && (
+                    <img
+                      src={item.imageURL}
+                      alt=""
+                      className="h-20 w-14 shrink-0 rounded object-cover"
+                      loading="lazy"
+                    />
+                  )}
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex flex-wrap items-start justify-between gap-1.5">
+                      <h4 className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                        {item.title}
+                      </h4>
+                      {item.badgeLabel && (
+                        <Badge variant="outline" className={badgeClassForTone(item.badgeTone)}>
+                          {item.badgeLabel}
+                        </Badge>
+                      )}
+                    </div>
+                    {item.subtitle && (
+                      <p className="text-xs text-[var(--text-secondary)]">{item.subtitle}</p>
+                    )}
+                    {item.description && (
+                      <p className="line-clamp-3 text-xs text-[var(--text-secondary)]">
+                        {item.description}
+                      </p>
+                    )}
+                    {item.meta && item.meta.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {item.meta.map((m) => (
+                          <span
+                            key={`${m.label}:${m.value}`}
+                            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                          >
+                            {m.label}: {m.value}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {prompting && promptTarget ? (
+                  <div className="flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-2">
+                    {promptTarget.action.confirmMessage && (
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        {promptTarget.action.confirmMessage}
+                      </p>
+                    )}
+                    {promptTarget.action.promptLabel && (
+                      <Input
+                        aria-label={promptTarget.action.promptLabel}
+                        placeholder={promptTarget.action.promptLabel}
+                        value={promptTarget.note}
+                        onChange={(e) => setPromptTarget({ ...promptTarget, note: e.target.value })}
+                      />
+                    )}
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busyKey !== null}
+                        onClick={() =>
+                          void executeAction(
+                            `${item.id}:${promptTarget.action.id}`,
+                            promptTarget.action.id,
+                            promptTarget.action.payload,
+                            promptTarget.note,
+                          )
+                        }
+                      >
+                        {promptTarget.action.label}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busyKey !== null}
+                        onClick={() => setPromptTarget(null)}
+                      >
+                        {t("cancel")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2">
+                    {item.mediaID && (
+                      <Link
+                        to={`/media/${encodeURIComponent(item.mediaID)}`}
+                        className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+                      >
+                        {t("pluginSurfaceOpenInLibrary")}
+                      </Link>
+                    )}
+                    {item.actions?.map((action) => (
+                      <Button
+                        key={action.id}
+                        type="button"
+                        size="sm"
+                        variant={
+                          action.tone === "danger"
+                            ? "destructive"
+                            : action.tone === "primary"
+                              ? "default"
+                              : "outline"
+                        }
+                        disabled={action.disabled || busyKey !== null}
+                        onClick={() => onItemActionClick(item, action)}
+                      >
+                        {action.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

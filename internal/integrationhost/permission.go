@@ -21,6 +21,7 @@ const (
 	PermPluginSecret        = "plugin-secret"
 	PermStatusWrite         = "status-write"
 	PermPluginJob           = "plugin-job"
+	PermPublishArtifact     = "publish-artifact"
 	PermProfileLink         = "profile-link"
 	PermRequestIngest       = "request-ingest"
 	PermRequestFileMutation = "request-file-mutation"
@@ -37,6 +38,7 @@ const (
 // until approved, and a permission-expanding update flips it back to unapproved.
 var highRiskPermissions = map[string]bool{
 	PermReadCatalog:         true,
+	PermPublishArtifact:     true,
 	PermProfileLink:         true,
 	PermRequestIngest:       true,
 	PermRequestFileMutation: true,
@@ -72,6 +74,7 @@ var knownPermissions = map[string]bool{
 	PermPluginSecret:        true,
 	PermStatusWrite:         true,
 	PermPluginJob:           true,
+	PermPublishArtifact:     true,
 	PermProfileLink:         true,
 	PermRequestIngest:       true,
 	PermRequestFileMutation: true,
@@ -103,6 +106,7 @@ var permissionDispatch = map[string]string{
 	PermPluginSecret:        methodGetSecret, // also methodSetSecret; one method per kind suffices
 	PermStatusWrite:         methodWriteStatus,
 	PermPluginJob:           methodEnqueueJob,
+	PermPublishArtifact:     methodPublishArtifact,
 	PermProfileLink:         methodLinkProfile,
 	PermRequestIngest:       methodRequestIngest,
 	PermRequestFileMutation: methodRequestFileMutation,

@@ -215,31 +215,11 @@ type MyQueueEntryInfo struct {
 // Throttled on a separate per-Profile lane from the delete lane.
 func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req request) (MyEngagementExportInfo, error) {
 	// ADR-0117 step-up gate: verify reveal PIN before serving the export.
-	now := time.Now().UTC()
-	until, err := h.store.AuthBackoffUntil(ctx, myDataExportAttemptAction, string(scope.ProfileID), now, myDataExportBackoff)
+	pinSet, err := h.store.ProfileRevealPINSet(ctx, scope.ProfileID)
 	if err != nil {
 		return MyEngagementExportInfo{}, err
 	}
-	if now.Before(until) {
-		return MyEngagementExportInfo{}, clientError("reveal PIN attempts throttled")
-	}
-	pin := trimmedVariable(req, "pin")
-	verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, pin)
-	switch {
-	case verifyErr == nil, errors.Is(verifyErr, store.ErrRevealPINMismatch):
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     myDataExportAttemptAction,
-			Key:        string(scope.ProfileID),
-			Success:    verifyErr == nil,
-		}); recordErr != nil {
-			return MyEngagementExportInfo{}, recordErr
-		}
-	}
-	switch {
-	case verifyErr == nil:
-		// verified
-	case errors.Is(verifyErr, store.ErrNoRevealPath):
+	if !pinSet {
 		profile, err := h.store.Profile(ctx, scope.ProfileID)
 		if err != nil {
 			return MyEngagementExportInfo{}, err
@@ -251,10 +231,46 @@ func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req reques
 			}
 		}
 		// managed profiles do not hold recovery material, so engagement-only export proceeds
-	case errors.Is(verifyErr, store.ErrRevealPINMismatch):
-		return MyEngagementExportInfo{}, revealPINRefusal(clientError("reveal PIN required to export your data"), pin)
-	default:
-		return MyEngagementExportInfo{}, verifyErr
+	} else {
+		now := time.Now().UTC()
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, myDataExportAttemptAction, []string{string(scope.ProfileID)}, now, myDataExportBackoff)
+		if err != nil {
+			return MyEngagementExportInfo{}, err
+		}
+		if !lockedUntil.IsZero() {
+			return MyEngagementExportInfo{}, clientError("reveal PIN attempts throttled")
+		}
+		pin := trimmedVariable(req, "pin")
+		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, pin)
+		switch {
+		case verifyErr == nil:
+			if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
+				OccurredAt: now,
+				Action:     myDataExportAttemptAction,
+				Key:        string(scope.ProfileID),
+				Success:    true,
+			}); recordErr != nil {
+				return MyEngagementExportInfo{}, recordErr
+			}
+		case errors.Is(verifyErr, store.ErrCredentialKDFBusy):
+			return MyEngagementExportInfo{}, clientError("reveal PIN attempts throttled")
+		case errors.Is(verifyErr, store.ErrNoRevealPath):
+			profile, err := h.store.Profile(ctx, scope.ProfileID)
+			if err != nil {
+				return MyEngagementExportInfo{}, err
+			}
+			if profile.Kind != store.ProfileManaged {
+				return MyEngagementExportInfo{}, reasonedClientError{
+					message: clientError("reveal PIN must be set before exporting your data"),
+					reason:  ErrorReasonRevealPINNotSet,
+				}
+			}
+			// managed profiles do not hold recovery material, so engagement-only export proceeds
+		case errors.Is(verifyErr, store.ErrRevealPINMismatch):
+			return MyEngagementExportInfo{}, revealPINRefusal(clientError("reveal PIN required to export your data"), pin)
+		default:
+			return MyEngagementExportInfo{}, verifyErr
+		}
 	}
 
 	filter, err := h.sealedFilter(ctx, scope.LibraryFilter())
@@ -616,38 +632,43 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 			return MyDataDeleteResult{}, historyMismatch()
 		}
 	}
-	now := time.Now().UTC()
-	until, err := h.store.AuthBackoffUntil(ctx, myDataDeleteAttemptAction, string(scope.ProfileID), now, myDataDeleteBackoff)
+	pinSet, err := h.store.ProfileRevealPINSet(ctx, scope.ProfileID)
 	if err != nil {
 		return MyDataDeleteResult{}, err
 	}
-	if now.Before(until) {
-		return MyDataDeleteResult{}, clientError("reveal PIN attempts throttled")
-	}
-	pin := trimmedVariable(req, "pin")
-	verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, pin)
-	// Record an attempt only when there was a real PIN to verify against: a
-	// match (success) or a mismatch (failure). ErrNoRevealPath means the Profile
-	// has no PIN to brute-force, so it neither counts nor records — it would
-	// otherwise pollute the lane for a non-existent secret.
-	switch {
-	case verifyErr == nil, errors.Is(verifyErr, store.ErrRevealPINMismatch):
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     myDataDeleteAttemptAction,
-			Key:        string(scope.ProfileID),
-			Success:    verifyErr == nil,
-		}); recordErr != nil {
-			return MyDataDeleteResult{}, recordErr
+	if pinSet {
+		now := time.Now().UTC()
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, myDataDeleteAttemptAction, []string{string(scope.ProfileID)}, now, myDataDeleteBackoff)
+		if err != nil {
+			return MyDataDeleteResult{}, err
 		}
-	}
-	switch {
-	case verifyErr == nil, errors.Is(verifyErr, store.ErrNoRevealPath):
-		// verified, or no reveal PIN exists to confirm against
-	case errors.Is(verifyErr, store.ErrRevealPINMismatch):
-		return MyDataDeleteResult{}, revealPINRefusal(clientError("reveal PIN required to delete your data"), pin)
-	default:
-		return MyDataDeleteResult{}, verifyErr
+		if !lockedUntil.IsZero() {
+			return MyDataDeleteResult{}, clientError("reveal PIN attempts throttled")
+		}
+		pin := trimmedVariable(req, "pin")
+		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, pin)
+		// Record success only when a real PIN verified; failures were already
+		// reserved above, and ProfileRevealPINSet avoids polluting the lane when
+		// no reveal PIN exists.
+		switch {
+		case verifyErr == nil:
+			if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
+				OccurredAt: now,
+				Action:     myDataDeleteAttemptAction,
+				Key:        string(scope.ProfileID),
+				Success:    true,
+			}); recordErr != nil {
+				return MyDataDeleteResult{}, recordErr
+			}
+		case errors.Is(verifyErr, store.ErrCredentialKDFBusy):
+			return MyDataDeleteResult{}, clientError("reveal PIN attempts throttled")
+		case errors.Is(verifyErr, store.ErrNoRevealPath):
+			// concurrent PIN clear: no reveal PIN exists to confirm against
+		case errors.Is(verifyErr, store.ErrRevealPINMismatch):
+			return MyDataDeleteResult{}, revealPINRefusal(clientError("reveal PIN required to delete your data"), pin)
+		default:
+			return MyDataDeleteResult{}, verifyErr
+		}
 	}
 	filter, err := h.sealedFilter(ctx, scope.LibraryFilter())
 	if err != nil {

@@ -90,6 +90,11 @@
     "tier": "admin"
   },
   {
+    "field": "applystagedplugins",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "approvepluginpermission",
     "effect": "write",
     "tier": "admin"
@@ -515,6 +520,11 @@
     "tier": "session"
   },
   {
+    "field": "fetchpluginregistrykeys",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "fixmatch",
     "effect": "write",
     "tier": "session"
@@ -630,7 +640,17 @@
     "tier": "admin"
   },
   {
+    "field": "installpluginfromcatalog",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "invitetowatchparty",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "invokepluginsurfaceaction",
     "effect": "write",
     "tier": "session"
   },
@@ -1130,7 +1150,37 @@
     "tier": "admin"
   },
   {
+    "field": "plugincatalog",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
+    "field": "pluginconfig",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
+    "field": "plugindiagnostics",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
+    "field": "pluginregistries",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "plugins",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "pluginsurfacequery",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "pluginsurfaces",
     "effect": "read",
     "tier": "session"
   },
@@ -1313,6 +1363,11 @@
     "field": "removecollectionmedia",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "removeinstalledplugin",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "removelastengagement",
@@ -1506,6 +1561,11 @@
   },
   {
     "field": "rewrapencryptedlibrary",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "rollbackplugin",
     "effect": "write",
     "tier": "admin"
   },
@@ -1785,6 +1845,21 @@
     "tier": "admin"
   },
   {
+    "field": "setpluginlocaloutboundorigin",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "setpluginoutboundorigin",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "setpluginregistries",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setpluginupdatesource",
     "effect": "write",
     "tier": "admin"
@@ -1896,6 +1971,11 @@
   },
   {
     "field": "setwebhooksettings",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "sideloadplugin",
     "effect": "write",
     "tier": "admin"
   },

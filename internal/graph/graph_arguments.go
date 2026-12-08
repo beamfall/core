@@ -58,11 +58,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "root", Kind: "string", Optional: true},
 		{Name: "title", Kind: "string", Optional: true},
 	},
-	"adminsession": {},
-	"agentcatalog": {},
-	"ambientqueue": fieldArguments["ambientqueue"],
-	"apikeys":      {},
-	"apitokens":    {},
+	"adminsession":       {},
+	"agentcatalog":       {},
+	"ambientqueue":       fieldArguments["ambientqueue"],
+	"apikeys":            {},
+	"apitokens":          {},
+	"applystagedplugins": {},
 	"approvepluginpermission": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "allLibraries", Kind: "boolean", Optional: true},
@@ -398,7 +399,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "id", Kind: "string"},
 	},
 	"clearmediaordinal": fieldArguments["clearmediaordinal"],
-	"fixmatch":          fieldArguments["fixmatch"],
+	"fetchpluginregistrykeys": {
+		{Name: "url", Kind: "string"},
+	},
+	"fixmatch": fieldArguments["fixmatch"],
 	"fixmatchcandidates": {
 		{Name: "mediaID", Kind: "string", Optional: true},
 		{Name: "pluginID", Kind: "string"},
@@ -461,6 +465,24 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"inspectbackup": {
 		{Name: "backupKey", Kind: "string"},
 		{Name: "envelope", Kind: "string"},
+	},
+	"installpluginfromcatalog": {
+		{Name: "confirm", Kind: "boolean", Optional: true},
+		{Name: "pluginID", Kind: "string"},
+		{Name: "registryID", Kind: "string", Optional: true},
+		{Name: "version", Kind: "string", Optional: true},
+	},
+	"invokepluginsurfaceaction": {
+		{Name: "actionID", Kind: "string"},
+		{Name: "entityID", Kind: "string", Optional: true},
+		{Name: "itemID", Kind: "string", Optional: true},
+		{Name: "locale", Kind: "string", Optional: true},
+		{Name: "mediaID", Kind: "string", Optional: true},
+		{Name: "note", Kind: "string", Optional: true},
+		{Name: "params", Kind: "object", Optional: true},
+		{Name: "payload", Kind: "object", Optional: true},
+		{Name: "pluginID", Kind: "string"},
+		{Name: "surfaceID", Kind: "string"},
 	},
 	"invitetowatchparty": {
 		{Name: "displayName", Kind: "string"},
@@ -693,6 +715,34 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"playerdisplays": {},
 	"playerprofiles": {},
 	"plugins":        {},
+	"plugincatalog": {
+		{Name: "refresh", Kind: "boolean", Optional: true},
+		{Name: "registryID", Kind: "string", Optional: true},
+	},
+	"pluginconfig": {
+		{Name: "pluginID", Kind: "string"},
+		{Name: "scope", Kind: "string", Optional: true},
+		{Name: "scopeID", Kind: "string", Optional: true},
+	},
+	"plugindiagnostics": {
+		{Name: "pluginID", Kind: "string", Optional: true},
+	},
+	"pluginregistries": {},
+	"pluginsurfacequery": {
+		{Name: "entityID", Kind: "string", Optional: true},
+		{Name: "filter", Kind: "string", Optional: true},
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "locale", Kind: "string", Optional: true},
+		{Name: "mediaID", Kind: "string", Optional: true},
+		{Name: "pluginID", Kind: "string"},
+		{Name: "query", Kind: "string", Optional: true},
+		{Name: "surfaceID", Kind: "string"},
+	},
+	"pluginsurfaces": {
+		{Name: "locale", Kind: "string", Optional: true},
+		{Name: "placement", Kind: "string", Optional: true},
+		{Name: "slot", Kind: "string", Optional: true},
+	},
 	"pluginworker": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
@@ -801,6 +851,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "collectionID", Kind: "string", Optional: true},
 		{Name: "id", Kind: "string", Optional: true},
 		{Name: "mediaIDs", Kind: "list"},
+	},
+	"removeinstalledplugin": {
+		{Name: "confirm", Kind: "boolean"},
+		{Name: "pluginID", Kind: "string"},
 	},
 	"removelastengagement": {
 		{Name: "entityID", Kind: "string", Optional: true},
@@ -927,6 +981,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "passphrase", Kind: "string", Optional: true},
 		{Name: "unsealMode", Kind: "string", Optional: true},
 	},
+	"rollbackplugin": {
+		{Name: "confirm", Kind: "boolean"},
+	},
 	"runeventscompaction": {},
 	"runimport": {
 		{Name: "categories", Kind: "list", Optional: true},
@@ -944,6 +1001,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "action", Kind: "string"},
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
+		{Name: "inputs", Kind: "object", Optional: true},
 		{Name: "pluginID", Kind: "string"},
 	},
 	"savedfilters": {
@@ -1128,7 +1186,23 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"setpluginconfig": {
 		{Name: "clear", Kind: "list", Optional: true},
 		{Name: "pluginID", Kind: "string"},
+		{Name: "scope", Kind: "string", Optional: true},
+		{Name: "scopeID", Kind: "string", Optional: true},
 		{Name: "values", Kind: "object", Optional: true},
+	},
+	"setpluginlocaloutboundorigin": {
+		{Name: "approved", Kind: "boolean"},
+		{Name: "origin", Kind: "string"},
+		{Name: "pluginID", Kind: "string"},
+	},
+	"setpluginoutboundorigin": {
+		{Name: "approved", Kind: "boolean"},
+		{Name: "origin", Kind: "string"},
+		{Name: "pluginID", Kind: "string"},
+	},
+	"setpluginregistries": {
+		{Name: "offlineMode", Kind: "boolean", Optional: true},
+		{Name: "registries", Kind: "list", Optional: true},
 	},
 	"setpluginupdatesource": {
 		{Name: "actionID", Kind: "string", Optional: true},
@@ -1252,6 +1326,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"setwebhooksettings": {
 		{Name: "publicBaseURL", Kind: "string", Optional: true},
+	},
+	"sideloadplugin": {
+		{Name: "artifact", Kind: "string"},
+		{Name: "confirm", Kind: "boolean"},
+		{Name: "envelope", Kind: "string", Optional: true},
 	},
 	"skipdetectionenabled": {},
 	"sonicanalysisenabled": {},

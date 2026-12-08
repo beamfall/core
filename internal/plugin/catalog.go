@@ -34,41 +34,41 @@ type CatalogAvailability struct {
 }
 
 type CatalogConsumer struct {
-	url       string
-	cachePath string
-	roots     PluginTrustRoots
-	client    *http.Client
+	url        string
+	cachePath  string
+	roots      PluginTrustRoots
+	verifyOpts catalogindex.VerifyOptions
+	client     *http.Client
 }
 
 func NewCatalogConsumer(cachePath string, roots PluginTrustRoots) *CatalogConsumer {
-	return newCatalogConsumer(CatalogURL, cachePath, roots)
+	return newCatalogConsumer(CatalogURL, cachePath, roots, catalogindex.VerifyOptions{})
 }
 
 // NewCatalogConsumerForURL creates a CatalogConsumer targeting a specific
 // registry catalog URL (e.g. a self-hosted beamfall plugin-server). The URL
 // must be http or https with a non-empty host and no query or fragment.
 func NewCatalogConsumerForURL(catalogURL, cachePath string, roots PluginTrustRoots) (*CatalogConsumer, error) {
+	return NewCatalogConsumerForURLWithOptions(catalogURL, cachePath, roots, catalogindex.VerifyOptions{})
+}
+
+// NewCatalogConsumerForURLWithOptions creates a CatalogConsumer targeting a
+// specific registry catalog URL with explicit verification options.
+func NewCatalogConsumerForURLWithOptions(catalogURL, cachePath string, roots PluginTrustRoots, opts catalogindex.VerifyOptions) (*CatalogConsumer, error) {
 	cleaned, err := validateRegistryEndpointURL(catalogURL)
 	if err != nil {
 		return nil, err
 	}
-	return newCatalogConsumer(cleaned, cachePath, roots), nil
+	return newCatalogConsumer(cleaned, cachePath, roots, opts), nil
 }
 
-func newCatalogConsumer(catalogURL, cachePath string, roots PluginTrustRoots) *CatalogConsumer {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
+func newCatalogConsumer(catalogURL, cachePath string, roots PluginTrustRoots, opts catalogindex.VerifyOptions) *CatalogConsumer {
 	return &CatalogConsumer{
-		url:       catalogURL,
-		cachePath: cachePath,
-		roots:     roots,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		url:        catalogURL,
+		cachePath:  cachePath,
+		roots:      roots,
+		verifyOpts: opts,
+		client:     newSafeRegistryHTTPClient(10 * time.Second),
 	}
 }
 
@@ -93,13 +93,20 @@ func (c *CatalogConsumer) CheckAll(ctx context.Context) (CatalogAvailability, er
 	return CatalogAvailability{Entries: entries, Stale: stale}, err
 }
 
+// CachedOnly returns verified entries from the local cache without network I/O.
+func (c *CatalogConsumer) CachedOnly() (CatalogAvailability, error) {
+	cachedRaw, cached, cacheErr := c.loadCache()
+	entries := append([]catalogindex.Entry(nil), cached.Entries...)
+	return CatalogAvailability{Entries: entries, Stale: cachedRaw != nil}, cacheErr
+}
+
 func (c *CatalogConsumer) checkIndex(ctx context.Context) (catalogindex.Index, bool, error) {
 	cachedRaw, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
 	if err != nil {
 		return cached, cachedRaw != nil, errors.Join(cacheErr, err)
 	}
-	candidate, err := catalogindex.ParseAndVerify(candidateRaw, c.registryKeys(), 0)
+	candidate, err := catalogindex.ParseAndVerifyWithOptions(candidateRaw, c.registryKeys(), 0, c.verifyOpts)
 	if err != nil {
 		return cached, cachedRaw != nil, errors.Join(cacheErr, fmt.Errorf("%w: %w", ErrCatalogCorrupt, err))
 	}
@@ -123,7 +130,7 @@ func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
 	if err != nil {
 		return nil, catalogindex.Index{}, fmt.Errorf("read plugin catalog cache: %w", err)
 	}
-	index, err := catalogindex.ParseAndVerify(raw, c.registryKeys(), 0)
+	index, err := catalogindex.ParseAndVerifyWithOptions(raw, c.registryKeys(), 0, c.verifyOpts)
 	if errors.Is(err, catalogindex.ErrLegacySchema) {
 		// A schema 1 cache from before the schema 2 upgrade is not corrupt,
 		// only superseded: treat it as absent so the next fetch replaces it.
@@ -136,6 +143,13 @@ func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
 }
 
 func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
+	parsedURL, err := url.Parse(c.URL())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+	}
+	if scheme := strings.ToLower(parsedURL.Scheme); scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrCatalogUnavailable, parsedURL.Scheme)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
@@ -161,23 +175,23 @@ func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
 func validateRegistryEndpointURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", errors.New("registry endpoint URL is required")
+		return "", fmt.Errorf("%w: registry endpoint URL is required", ErrInvalidRegistryEndpoint)
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("invalid registry endpoint URL: %w", err)
+		return "", fmt.Errorf("%w: invalid registry endpoint URL: %v", ErrInvalidRegistryEndpoint, err)
 	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return "", fmt.Errorf("unsupported registry endpoint scheme %q", parsed.Scheme)
+		return "", fmt.Errorf("%w: unsupported registry endpoint scheme %q", ErrInvalidRegistryEndpoint, parsed.Scheme)
 	}
 	if parsed.Host == "" {
-		return "", errors.New("registry endpoint URL requires a host")
+		return "", fmt.Errorf("%w: registry endpoint URL requires a host", ErrInvalidRegistryEndpoint)
 	}
 	if parsed.User != nil {
-		return "", errors.New("registry endpoint URL must not carry credentials")
+		return "", fmt.Errorf("%w: registry endpoint URL must not carry credentials", ErrInvalidRegistryEndpoint)
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", errors.New("registry endpoint URL must not carry query or fragment")
+		return "", fmt.Errorf("%w: registry endpoint URL must not carry query or fragment", ErrInvalidRegistryEndpoint)
 	}
 	return parsed.String(), nil
 }

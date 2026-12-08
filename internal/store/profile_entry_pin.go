@@ -120,12 +120,15 @@ func verifyProfileEntryPINVerifier(ctx context.Context, verifier, pin string) er
 	if saltErr != nil || hashErr != nil {
 		return ErrMalformedProfileEntryPIN
 	}
-	got := deriveCredentialKey(ctx, pin, salt,
+	got, err := deriveCredentialKeyBounded(ctx, pin, salt,
 		profileEntryPINArgon2Time,
 		profileEntryPINArgon2Memory,
 		profileEntryPINArgon2Threads,
 		profileEntryPINArgon2KeyLen,
 	)
+	if err != nil {
+		return err
+	}
 	if subtle.ConstantTimeCompare(got, want) != 1 {
 		return ErrProfileEntryPINMismatch
 	}
@@ -288,6 +291,9 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 	}
 	if kind == ProfileAdult && verifier.Valid && verifier.String != "" {
 		if err := verifyProfileEntryPINVerifier(ctx, verifier.String, pin); err != nil {
+			if errors.Is(err, ErrCredentialKDFBusy) {
+				return err
+			}
 			return ErrProfileEntryPINMismatch
 		}
 	}

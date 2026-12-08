@@ -6,6 +6,7 @@ import (
 
 	"github.com/beamfall/core/internal/graphshape"
 	"github.com/beamfall/core/internal/manifest"
+	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 )
@@ -408,12 +409,28 @@ var resultTypes = map[string]any{
 	"revokeapitoken":                     APITokenInfo{},
 	"setconsoleconfig":                   ConsoleConfigInfo{},
 	"setpluginactive":                    ConsoleConfigInfo{},
-	"uninstallplugindata":                ConsoleConfigInfo{},
+	"uninstallplugindata":                UninstallPluginDataResult{},
 	"setpluginconfig":                    ConsoleConfigInfo{},
+	"pluginconfig":                       PluginScopedConfigInfo{},
 	"pluginworker":                       PluginWorkerInfo{},
 	"approvepluginpermission":            PluginWorkerInfo{},
+	"setpluginoutboundorigin":            PluginWorkerInfo{},
+	"setpluginlocaloutboundorigin":       PluginWorkerInfo{},
 	"setpluginupdatesource":              PluginWorkerInfo{},
 	"runpluginlifecycleaction":           PluginWorkerInfo{},
+	"pluginregistries":                   PluginRegistryConfigInfo{},
+	"fetchpluginregistrykeys":            []PluginRegistryKeyInfo{},
+	"plugincatalog":                      PluginCatalogResultInfo{},
+	"setpluginregistries":                PluginRegistryConfigInfo{},
+	"installpluginfromcatalog":           PluginInstallResultInfo{},
+	"sideloadplugin":                     PluginInstallResultInfo{},
+	"removeinstalledplugin":              PluginInstallResultInfo{},
+	"rollbackplugin":                     PluginInstallResultInfo{},
+	"applystagedplugins":                 PluginHotReloadResultInfo{},
+	"plugindiagnostics":                  []PluginDiagnosticsInfo{},
+	"pluginsurfaces":                     pluginsurface.SurfaceDescriptor{},
+	"pluginsurfacequery":                 pluginsurface.QueryResponse{},
+	"invokepluginsurfaceaction":          pluginsurface.ActionResponse{},
 	"setscrapercredential":               ScraperCredentialInfo{},
 	"validatescrapercredential":          ScraperCredentialInfo{},
 	"disablescrapercredential":           ScraperCredentialInfo{},
