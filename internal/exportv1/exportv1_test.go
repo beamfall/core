@@ -256,11 +256,11 @@ func TestValidatePackageRejections(t *testing.T) {
 			if d.IsDir() {
 				return os.MkdirAll(target, 0o750)
 			}
-			raw, err := os.ReadFile(p) // #nosec G304 -- test fixture walk
+			raw, err := os.ReadFile(p) // #nosec G122,G304 -- test fixture walk
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(target, raw, 0o600)
+			return os.WriteFile(target, raw, 0o600) // #nosec G703 -- test TempDir target
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -270,12 +270,12 @@ func TestValidatePackageRejections(t *testing.T) {
 
 	t.Run("duplicate JSON key in manifest", func(t *testing.T) {
 		dir := copyFixture(t)
-		raw, err := os.ReadFile(filepath.Join(dir, "manifest.json")) // #nosec G304 -- test TempDir
+		raw, err := os.ReadFile(filepath.Join(dir, "manifest.json")) // #nosec G304 -- test TempDir // #nosec G304 -- test TempDir
 		if err != nil {
 			t.Fatal(err)
 		}
 		mutated := strings.Replace(string(raw), `"exportID": "fixture-full-state-v1",`, `"exportID": "fixture-full-state-v1", "exportID": "dup",`, 1)
-		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dir); err == nil {
@@ -296,9 +296,9 @@ func TestValidatePackageRejections(t *testing.T) {
 
 	t.Run("disclosure acknowledged false rejected", func(t *testing.T) {
 		dir := copyFixture(t)
-		raw, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		raw, _ := os.ReadFile(filepath.Join(dir, "manifest.json")) // #nosec G304 -- test TempDir
 		mutated := strings.Replace(string(raw), `"householdDataDisclosureAcknowledged": true`, `"householdDataDisclosureAcknowledged": false`, 1)
-		_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o600)
 		if _, err := exportv1.ValidatePackage(dir); err == nil {
 			t.Fatal("expected householdDataDisclosureAcknowledged=false to fail")
 		}
@@ -336,7 +336,7 @@ func TestValidatePackageRejections(t *testing.T) {
 
 	t.Run("bad digest and byteLength rejected", func(t *testing.T) {
 		dir := copyFixture(t)
-		if err := os.WriteFile(filepath.Join(dir, "media", "library-1", "example-media.bin"), []byte("tampered"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "media", "library-1", "example-media.bin"), []byte("tampered"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dir); err == nil {
@@ -346,7 +346,7 @@ func TestValidatePackageRejections(t *testing.T) {
 
 	t.Run("tampered embedded schema copy rejected", func(t *testing.T) {
 		dir := copyFixture(t)
-		if err := os.WriteFile(filepath.Join(dir, "schema", "record.schema.json"), []byte("{}"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "schema", "record.schema.json"), []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dir); err == nil {
@@ -357,7 +357,7 @@ func TestValidatePackageRejections(t *testing.T) {
 	t.Run("symlink inside package rejected", func(t *testing.T) {
 		dir := copyFixture(t)
 		outside := filepath.Join(t.TempDir(), "outside.bin")
-		if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
+		if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		target := filepath.Join(dir, "media", "library-1", "example-media.bin")
@@ -381,7 +381,7 @@ func TestValidatePackageRejections(t *testing.T) {
 
 	t.Run("undeclared file under media rejected", func(t *testing.T) {
 		dir := copyFixture(t)
-		if err := os.WriteFile(filepath.Join(dir, "media", "library-1", "extra.bin"), []byte("unindexed"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "media", "library-1", "extra.bin"), []byte("unindexed"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dir); err == nil {
@@ -391,7 +391,7 @@ func TestValidatePackageRejections(t *testing.T) {
 
 	t.Run("unexpected entries in package root rejected", func(t *testing.T) {
 		dirFile := copyFixture(t)
-		if err := os.WriteFile(filepath.Join(dirFile, "stray.txt"), []byte("extra"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dirFile, "stray.txt"), []byte("extra"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dirFile); err == nil || !strings.Contains(err.Error(), "unexpected entry") {
@@ -424,12 +424,12 @@ func TestValidatePackageRejections(t *testing.T) {
 	t.Run("media object sha256 and byteLength mismatches rejected via streaming check", func(t *testing.T) {
 		dirHash := copyFixture(t)
 		target := filepath.Join(dirHash, "media", "library-1", "example-media.bin")
-		raw, err := os.ReadFile(target)
+		raw, err := os.ReadFile(target) // #nosec G304 -- test TempDir
 		if err != nil || len(raw) == 0 {
 			t.Fatalf("read fixture media object: %v (len=%d)", err, len(raw))
 		}
 		raw[0] ^= 0xff
-		if err := os.WriteFile(target, raw, 0o644); err != nil {
+		if err := os.WriteFile(target, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dirHash); err == nil || !strings.Contains(err.Error(), "sha256=") {
@@ -438,7 +438,7 @@ func TestValidatePackageRejections(t *testing.T) {
 
 		dirLen := copyFixture(t)
 		targetLen := filepath.Join(dirLen, "media", "library-1", "example-media.bin")
-		if err := os.WriteFile(targetLen, []byte("short"), 0o644); err != nil {
+		if err := os.WriteFile(targetLen, []byte("short"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dirLen); err == nil || !strings.Contains(err.Error(), "byteLength=") {
@@ -476,7 +476,7 @@ func ptr(s string) *string { return &s }
 
 func readManifest(t *testing.T, dir string) exportv1.Manifest {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json")) // #nosec G304 -- test TempDir
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func writeManifest(t *testing.T, dir string, m exportv1.Manifest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -502,7 +502,7 @@ func writeRehashedDataFile(t *testing.T, dir, relPath, content string) {
 	t.Helper()
 	dst := filepath.Join(dir, filepath.FromSlash(relPath))
 	raw := []byte(content)
-	if err := os.WriteFile(dst, raw, 0o644); err != nil {
+	if err := os.WriteFile(dst, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m := readManifest(t, dir)

@@ -283,7 +283,7 @@ func cmdKeygen(args []string, stdout io.Writer) error {
 		sum := sha256.Sum256(pub)
 		kid = "bfk-" + hex.EncodeToString(sum[:6])
 	}
-	if err := os.MkdirAll(filepath.Dir(outPrefix), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(outPrefix), 0o750); err != nil {
 		return err
 	}
 	privEncoded := base64.RawURLEncoding.EncodeToString(priv)
@@ -387,10 +387,10 @@ func cmdPack(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(outPath, bfpBytes, 0o644); err != nil {
+	if err := os.WriteFile(outPath, bfpBytes, 0o600); err != nil {
 		return err
 	}
 	sum := sha256.Sum256(bfpBytes)
@@ -426,10 +426,10 @@ func cmdPack(args []string, stdout io.Writer) error {
 		if envFile == "" {
 			envFile = outPath + ".sig.json"
 		}
-		if err := os.MkdirAll(filepath.Dir(envFile), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(envFile), 0o750); err != nil {
 			return err
 		}
-		if err := os.WriteFile(envFile, append(envBytes, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(envFile, append(envBytes, '\n'), 0o600); err != nil {
 			return err
 		}
 	}
