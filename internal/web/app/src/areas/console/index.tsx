@@ -19,6 +19,7 @@ import {
   ServerCog,
   ShieldCheck,
   Stethoscope,
+  TriangleAlert,
   Users,
   Webhook,
 } from "lucide-react";
@@ -63,6 +64,7 @@ import { JellyfinCompat } from "./sections/JellyfinCompat";
 import { Libraries } from "./sections/Libraries";
 import { UpdateAwareness } from "./sections/Operations";
 import { OperationsControls } from "./sections/OperationsControls";
+import { PlaybackStalls } from "./sections/PlaybackStalls";
 import { PlayHistory } from "./sections/PlayHistory";
 import { Plugins } from "./sections/Plugins";
 import { MigrationWizard, RemoteAccess } from "./sections/RemoteAccess";
@@ -314,6 +316,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         label: "playHistoryHeading",
         icon: History,
         element: <PlayHistory />,
+        placement: "Monitor/Play History",
+      },
+      {
+        path: "stalls",
+        label: "playbackStallsHeading",
+        icon: TriangleAlert,
+        element: <PlaybackStalls />,
         placement: "Monitor/Play History",
       },
       {

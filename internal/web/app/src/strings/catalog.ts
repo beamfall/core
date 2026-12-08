@@ -44,6 +44,7 @@ import { miniPlayerStrings } from "./mini-player";
 import { onboardingStrings } from "./onboarding";
 import { partyStrings } from "./party";
 import { pickerStrings } from "./pickers";
+import { playbackStallStrings } from "./playback-stalls";
 import { playerDeviceConsoleStrings } from "./player-devices-console";
 import { playerDisplayStrings } from "./player-displays";
 import { playerRecoveryStrings } from "./player-recovery";
@@ -107,6 +108,7 @@ export const en = {
   ...consoleAccessStrings.en,
   ...consoleAccessLockStrings.en,
   ...libraryHealthStrings.en,
+  ...playbackStallStrings.en,
   ...consoleOperationsStrings.en,
   ...consoleOperationsCacheStrings.en,
   ...consoleOperationsOpsStrings.en,
@@ -202,6 +204,7 @@ export const fr = {
   ...consoleAccessStrings.fr,
   ...consoleAccessLockStrings.fr,
   ...libraryHealthStrings.fr,
+  ...playbackStallStrings.fr,
   ...consoleOperationsStrings.fr,
   ...consoleOperationsCacheStrings.fr,
   ...consoleOperationsOpsStrings.fr,
@@ -297,6 +300,7 @@ export const de = {
   ...consoleAccessStrings.de,
   ...consoleAccessLockStrings.de,
   ...libraryHealthStrings.de,
+  ...playbackStallStrings.de,
   ...consoleOperationsStrings.de,
   ...consoleOperationsCacheStrings.de,
   ...consoleOperationsOpsStrings.de,
@@ -392,6 +396,7 @@ export const es = {
   ...consoleAccessStrings.es,
   ...consoleAccessLockStrings.es,
   ...libraryHealthStrings.es,
+  ...playbackStallStrings.es,
   ...consoleOperationsStrings.es,
   ...consoleOperationsCacheStrings.es,
   ...consoleOperationsOpsStrings.es,
@@ -487,6 +492,7 @@ export const pt = {
   ...consoleAccessStrings.pt,
   ...consoleAccessLockStrings.pt,
   ...libraryHealthStrings.pt,
+  ...playbackStallStrings.pt,
   ...consoleOperationsStrings.pt,
   ...consoleOperationsCacheStrings.pt,
   ...consoleOperationsOpsStrings.pt,

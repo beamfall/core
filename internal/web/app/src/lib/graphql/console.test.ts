@@ -23,6 +23,8 @@ import {
   fetchJellyfinCompatKeys,
   fetchLiveSessions,
   fetchPlaybackCache,
+  fetchPlaybackStallAnalysis,
+  fetchPlaybackStalls,
   fetchPlayHistory,
   fetchPlayStats,
   fetchPluginRegistryKeys,
@@ -160,6 +162,8 @@ const CONSOLE_READS: [string, (signal: AbortSignal) => Promise<unknown>][] = [
   ["fetchTranscodeConfig", (s) => fetchTranscodeConfig(s)],
   ["fetchLiveSessions", (s) => fetchLiveSessions(s)],
   ["fetchHostMetrics", (s) => fetchHostMetrics(s)],
+  ["fetchPlaybackStalls", (s) => fetchPlaybackStalls(s)],
+  ["fetchPlaybackStallAnalysis", (s) => fetchPlaybackStallAnalysis("stall-1", s)],
   ["fetchPlayHistory", (s) => fetchPlayHistory({}, s)],
   ["fetchPlayStats", (s) => fetchPlayStats({ windowDays: 30 }, s)],
   ["fetchDevices", (s) => fetchDevices(s)],
@@ -209,6 +213,13 @@ afterEach(() => {
 });
 
 describe("console GraphQL requests", () => {
+  it("fetchPlaybackStallAnalysis asks for one incident by ID", async () => {
+    await fetchPlaybackStallAnalysis("stall-1");
+    expect(recorded[0].query).toContain("query PlaybackStallAnalysis");
+    expect(recorded[0].query).toContain("evidence { key value } fixes");
+    expect(recorded[0].variables).toEqual({ incidentID: "stall-1" });
+  });
+
   it("fetchRemoteAccess requests endpoint connection classes", async () => {
     await fetchRemoteAccess();
     expect(recorded).toHaveLength(1);

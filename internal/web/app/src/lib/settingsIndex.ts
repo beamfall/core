@@ -584,6 +584,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["operations", "consoleOperationsDestination"],
       ["sessions", "liveSessionsHeading"],
       ["history", "playHistoryHeading"],
+      ["stalls", "playbackStallsHeading"],
       ["health", "libraryHealthHeading"],
       ["activity", "activityLogHeading"],
       ["logs", "serverLogsHeading"],

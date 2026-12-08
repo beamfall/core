@@ -2022,6 +2022,72 @@ export interface HostMetricsInfo {
   samples: HostMetricSample[];
 }
 
+/** Where a stall incident came from (CORE-3842): the client's own rebuffer
+ * reports, inference from playback position, or an operator's question. */
+export type PlaybackStallSource = "client" | "inferred" | "operator";
+
+/** The closed set of stall causes (stalldiag.Cause). */
+export type PlaybackStallCause =
+  | "transcode-slow"
+  | "cpu-saturated"
+  | "upload-saturated"
+  | "bitrate-over-path"
+  | "server-unavailable"
+  | "server-slow"
+  | "client";
+
+/** One stall incident (graph.PlaybackStallIncidentInfo). `title` is empty
+ * when the Media is outside the caller's visibility; device and profile are
+ * empty once the session's playback grant has gone. `cause` is the top
+ * finding's, empty when there is none. */
+export interface PlaybackStallIncidentInfo {
+  id: string;
+  sessionID: string;
+  mediaID: string;
+  title: string;
+  deviceName: string;
+  profileName: string;
+  startedAt: string;
+  endedAt: string;
+  lostSeconds: number;
+  source: PlaybackStallSource;
+  cause: PlaybackStallCause | "";
+  confidence: number;
+  confidenceKnown: boolean;
+}
+
+/** Stall sampling settings and recent incidents (graph.PlaybackStallsInfo). */
+export interface PlaybackStallsInfo {
+  enabled: boolean;
+  intervalSeconds: number;
+  retentionSeconds: number;
+  incidents: PlaybackStallIncidentInfo[];
+}
+
+/** One measured value behind a finding, under a closed key. */
+export interface PlaybackStallEvidence {
+  key: string;
+  value: number;
+}
+
+/** One likely cause, its confidence, evidence and fixes (closed codes). */
+export interface PlaybackStallFinding {
+  cause: PlaybackStallCause;
+  confidence: number;
+  confidenceKnown: boolean;
+  evidence: PlaybackStallEvidence[];
+  fixes: string[];
+}
+
+/** An incident and its ranked findings (graph.PlaybackStallAnalysisInfo). */
+export interface PlaybackStallAnalysisInfo {
+  incident: PlaybackStallIncidentInfo;
+  findings: PlaybackStallFinding[];
+  otherStreams: number;
+  uploadCapacityBps: number;
+  uploadCapacityEstimated: boolean;
+}
+
 /** How a play was delivered: as stored, remuxed or transcoded (CORE-1703).
  * "unknown" is a play recorded before the method was, or with no decision. */
 export type PlayMethod = "direct" | "remux" | "transcode" | "unknown";

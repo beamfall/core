@@ -44,6 +44,8 @@ import type {
   OperationsGovernorInfo,
   PlaybackCacheInfo,
   PlaybackCacheOpResult,
+  PlaybackStallAnalysisInfo,
+  PlaybackStallsInfo,
   PlayerControllersInfo,
   PlayHistoryFilter,
   PlayInfo,
@@ -485,6 +487,42 @@ export async function fetchHostMetrics(signal?: AbortSignal): Promise<HostMetric
   );
   const info = data.hostMetrics;
   return { intervalSeconds: info?.intervalSeconds ?? 0, samples: info?.samples ?? [] };
+}
+
+const STALL_INCIDENT_FIELDS =
+  "id sessionID mediaID title deviceName profileName startedAt endedAt lostSeconds source cause confidence confidenceKnown";
+
+const PLAYBACK_STALLS_QUERY = `query PlaybackStalls($limit: Int) { playbackStalls(limit: $limit) { enabled intervalSeconds retentionSeconds incidents { ${STALL_INCIDENT_FIELDS} } } }`;
+
+/** PlaybackStalls — recent stall incidents, newest first (CORE-3842). */
+export async function fetchPlaybackStalls(signal?: AbortSignal): Promise<PlaybackStallsInfo> {
+  const data = await graphql<{ playbackStalls: PlaybackStallsInfo | null }>(
+    PLAYBACK_STALLS_QUERY,
+    {},
+    signal,
+  );
+  const info = data.playbackStalls;
+  return {
+    enabled: info?.enabled ?? false,
+    intervalSeconds: info?.intervalSeconds ?? 0,
+    retentionSeconds: info?.retentionSeconds ?? 0,
+    incidents: info?.incidents ?? [],
+  };
+}
+
+const PLAYBACK_STALL_ANALYSIS_QUERY = `query PlaybackStallAnalysis($incidentID: String) { playbackStallAnalysis(incidentID: $incidentID) { incident { ${STALL_INCIDENT_FIELDS} } findings { cause confidence confidenceKnown evidence { key value } fixes } otherStreams uploadCapacityBps uploadCapacityEstimated } }`;
+
+/** PlaybackStallAnalysis — an incident's likely causes, most likely first. */
+export async function fetchPlaybackStallAnalysis(
+  incidentID: string,
+  signal?: AbortSignal,
+): Promise<PlaybackStallAnalysisInfo> {
+  const data = await graphql<{ playbackStallAnalysis: PlaybackStallAnalysisInfo }>(
+    PLAYBACK_STALL_ANALYSIS_QUERY,
+    { incidentID },
+    signal,
+  );
+  return data.playbackStallAnalysis;
 }
 
 const PLAY_HISTORY_QUERY = `query PlayHistory($profileID: String, $libraryID: String, $mediaID: String, $deviceID: String, $playMethod: String, $since: String, $until: String, $limit: Int) { playHistory(profileID: $profileID, libraryID: $libraryID, mediaID: $mediaID, deviceID: $deviceID, playMethod: $playMethod, since: $since, until: $until, limit: $limit) { ${PLAY_FIELDS} } }`;

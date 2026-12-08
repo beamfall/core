@@ -23,11 +23,11 @@ reports), but nothing joins them over time.
   configurable, can be turned off, and nothing leaves the server.
 - Two admin-only Graph reads, `playbackStalls` and `playbackStallAnalysis`, return recent
   incidents and the analysis of one incident or of a session at a given time.
-- A Manage page lists incidents and renders an analysis, in EN and fr-CA.
+- A Console page (Monitor › Playback stalls) lists incidents and renders an analysis, in EN and fr-CA.
 
 ## Scope
 
-This change covers the server, the wire and the embedded web Manage page. Native clients that want
+This change covers the server, the wire and the embedded web Console page. Native clients that want
 their rebuffer events counted directly send `rebufferMS` in their own follow-up work; until then
 their sessions are covered by inference. Download-client traffic and other processes' network use
 are not visible to the server and are not diagnosed.

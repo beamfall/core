@@ -108,12 +108,12 @@ suppressed when the Media is outside the operator's visibility.
 - **WHEN** an admin asks for the analysis of a session at a time no incident covers
 - **THEN** the minute before that time is analysed and returned with source `operator`
 
-### Requirement: Manage renders stall diagnosis
+### Requirement: The Console renders stall diagnosis
 
-The Manage area SHALL list recent stall incidents and render the analysis of a chosen incident,
+The Console SHALL list recent stall incidents and render the analysis of a chosen incident,
 with every label, cause, evidence key and fix in EN and fr-CA.
 
 #### Scenario: Admin opens an incident
 
-- **WHEN** an admin opens Manage > Playback stalls and chooses an incident
+- **WHEN** an admin opens Console > Monitor > Playback stalls and chooses an incident
 - **THEN** its findings render with localized causes, evidence and fixes
