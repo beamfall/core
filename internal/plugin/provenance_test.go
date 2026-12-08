@@ -86,7 +86,7 @@ func TestRegistryStandingComesFromLoadPath(t *testing.T) {
 	}
 	assertPluginStanding(t, builtin, bundle.ID, PluginStanding{
 		Provenance: ProvenanceFirstParty,
-		TrustState: PluginUnsigned,
+		TrustState: PluginTrusted,
 	})
 }
 

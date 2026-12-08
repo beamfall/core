@@ -1052,8 +1052,8 @@ func TestInventoryRegistryStandingByOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	builtinStanding, ok := reg.Standing(builtin.ID)
-	if !ok || builtinStanding.Provenance != ProvenanceFirstParty {
-		t.Fatalf("executable bundle standing = %#v, %v; want First-Party", builtinStanding, ok)
+	if !ok || builtinStanding.Provenance != ProvenanceFirstParty || builtinStanding.TrustState != PluginTrusted {
+		t.Fatalf("executable bundle standing = %#v, %v; want (First-Party, Trusted)", builtinStanding, ok)
 	}
 	gotStagedStanding, ok := reg.Standing(staged.ID)
 	if !ok || gotStagedStanding != stagedStanding {

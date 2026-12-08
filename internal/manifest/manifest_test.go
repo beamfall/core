@@ -1133,7 +1133,7 @@ func TestLibrarySummaryPluginStandingAndMobileOfficialFlag(t *testing.T) {
 		}
 	}
 
-	checkBound("BuiltIn", string(plugin.ProvenanceFirstParty), string(plugin.PluginUnsigned), true)
+	checkBound("BuiltIn", string(plugin.ProvenanceFirstParty), string(plugin.PluginTrusted), true)
 	checkBound("DynOfficial", string(plugin.ProvenanceFirstParty), string(plugin.PluginTrusted), true)
 	checkBound("CommSigned", string(plugin.ProvenanceThirdParty), string(plugin.PluginTrusted), false)
 	checkBound("UnsSideload", string(plugin.ProvenanceSideloaded), string(plugin.PluginUnsigned), false)

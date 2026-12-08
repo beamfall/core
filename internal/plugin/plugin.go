@@ -211,14 +211,15 @@ func newRegistryWithPaths(bundles []Bundle, pathFor func(ID) pluginLoadPath) (*R
 		}
 		scopeBundleCredentialRefs(&owned)
 		path := pathFor(bundle.ID)
-		trust := AssessPluginTrust(nil, nil, PluginTrustRoots{}, nil)
+		trustState := AssessPluginTrust(nil, nil, PluginTrustRoots{}, nil).State
 		r.bundles[bundle.ID] = owned
 		if path == loadPathBuiltin {
 			r.executable[bundle.ID] = true
+			trustState = PluginTrusted
 		}
 		r.standing[bundle.ID] = PluginStanding{
-			Provenance: derivePluginProvenance(path, trust.State),
-			TrustState: trust.State,
+			Provenance: derivePluginProvenance(path, trustState),
+			TrustState: trustState,
 		}
 		r.order = append(r.order, bundle.ID)
 	}
