@@ -91,9 +91,10 @@ const (
 	// seekLookaheadSegments is how far past the produced frontier a request
 	// may wait for the running transcode instead of forcing a restart.
 	seekLookaheadSegments = 3
-	// Time-based lookahead for keyframe timelines where encoder GOPs are short
-	// (1–2s), preventing unnecessary remux/transcode restarts on small forward
-	// seeks or 10s merged-segment prefetches (CORE-0023).
+	// Time-based lookahead for keyframe timelines and short-segment rungs where
+	// segments are 1–2s, preventing unnecessary remux/transcode restarts on
+	// small forward seeks, startup prefetches, or 10s merged-segment prefetches
+	// (CORE-0023).
 	encodeSeekLookahead = 16 * time.Second
 	copySeekLookahead   = 30 * time.Second
 	// Encode-ahead pacing thresholds (CORE-0022): pause the live encoder when
@@ -2315,7 +2316,7 @@ func (s *hlsSession) withinSeekLookaheadLocked(rung Rung, base, segment int) boo
 	if segment <= s.frontier+seekLookaheadSegments {
 		return true
 	}
-	if s.timeline == nil || rung.AudioOnly {
+	if (s.timeline == nil && rungSegmentSeconds(rung) >= segmentSeconds) || rung.AudioOnly {
 		return false
 	}
 	maxAhead := encodeSeekLookahead

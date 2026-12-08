@@ -3,8 +3,10 @@ package playback
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +225,63 @@ func TestComposedShapedSessionRefusesUnresolvedPicture(t *testing.T) {
 		if !errors.Is(err, ErrComposedPictureUnavailable) {
 			t.Errorf("%s: err = %v, want ErrComposedPictureUnavailable", name, err)
 		}
+	}
+}
+
+func TestComposedStartupPrefetchDoesNotRestartEncoder(t *testing.T) {
+	t.Parallel()
+	transcoder := &fakeTranscoder{holdChild: true, segmentsToLay: 1}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	sessions.stopEncoder = func(p *ffmpeg.HLSProcess) { p.Kill() }
+	defer sessions.Close()
+	sessions.SetPictureComposer(func(context.Context, store.MediaID, string) (ComposedPicture, bool, error) {
+		return ComposedPicture{TimedText: composedTestText}, true, nil
+	})
+
+	key := SessionKey{SessionID: "session-composed-prefetch", MediaID: "media-song"}
+	shape := StreamShape{ComposedPicture: true}
+	src := filepath.Join(t.TempDir(), "song.mp3")
+	seedScratchFile(t, src)
+
+	masterPath, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
+		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, masterPlaylistName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
+		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prefetching seg00001..seg00003 (and seg00004 = 8s) on the 2s composed grid
+	// must stay on the initial base_segment=0 encode instead of restarting it.
+	rungDir := filepath.Join(filepath.Dir(masterPath), ComposedRungID)
+	for seg := 1; seg <= 4; seg++ {
+		segName := fmt.Sprintf("%s/seg%05d.m4s", ComposedRungID, seg)
+		done := make(chan error, 1)
+		go func() {
+			_, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
+				ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, segName)
+			done <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+		if got := transcoder.segmentStartsSnapshot(); !slices.Equal(got, []int{0}) {
+			t.Fatalf("after prefetching %s, segmentStarts = %v, want [0]", segName, got)
+		}
+		if err := os.WriteFile(filepath.Join(rungDir, fmt.Sprintf("seg%05d.m4s", seg)), []byte("seg"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("prefetch %s: %v", segName, err)
+		}
+	}
+
+	// A genuine far seek past encodeSeekLookahead (16s past frontier 8s = seg00013) still restarts.
+	if _, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
+		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00013.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	if got := transcoder.segmentStartsSnapshot(); !slices.Equal(got, []int{0, 13}) {
+		t.Fatalf("after far seek seg00013.m4s, segmentStarts = %v, want [0 13]", got)
 	}
 }
