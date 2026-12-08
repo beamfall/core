@@ -90,6 +90,34 @@ func TestHLSProcessProgressAdvancesAndKillIsNotAStop(t *testing.T) {
 	}
 }
 
+// TestHLSProcessReportsSpeed proves the live encoder's last valid speed is
+// kept for stall diagnosis and N/A never clears it.
+func TestHLSProcessReportsSpeed(t *testing.T) {
+	script := `printf 'out_time_us=1000000\nspeed=0.7x\nprogress=continue\nout_time_us=2000000\nspeed=N/A\nprogress=continue\n'; exec sleep 30`
+	cmd := exec.CommandContext(context.Background(), "sh", "-c", script, "sh", "-progress", "pipe:1") // #nosec G204 -- fixed test script
+	p, err := startHLSProcess(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if speed, ok := p.Speed(); ok {
+			if speed != 0.7 {
+				t.Fatalf("Speed = %v, want 0.7", speed)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Speed never reported")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ok := (*HLSProcess)(nil).Speed(); ok {
+		t.Fatal("nil process reported a speed")
+	}
+}
+
 func TestHLSProcessWithoutProgressArgsDoesNotReport(t *testing.T) {
 	cmd := exec.CommandContext(context.Background(), "sh", "-c", "exit 0")
 	p, err := startHLSProcess(cmd)

@@ -44,6 +44,9 @@ type PlayObservation struct {
 	Method  string
 	Reason  string
 	Bitrate int // bits per second; 0 when unknown
+	// Remote marks a decision made for a client outside the LAN, which stall
+	// diagnosis weighs against the upload (CORE-3842).
+	Remote bool
 }
 
 type observationKey struct {
@@ -82,6 +85,17 @@ func (o *observations) record(key observationKey, obs PlayObservation, now time.
 		}
 	}
 	o.m[key] = observedPlay{PlayObservation: obs, at: now}
+}
+
+// markRemote stamps whether the decision held for key was made for a remote
+// client; it does nothing when no decision is held.
+func (o *observations) markRemote(key observationKey, remote bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if v, ok := o.m[key]; ok {
+		v.Remote = remote
+		o.m[key] = v
+	}
 }
 
 func (o *observations) lookup(key observationKey) (observedPlay, bool) {
@@ -277,4 +291,53 @@ func videoRefusalCause(media store.Media, file store.MediaFile, streams []store.
 	}
 	// What remains of videoPlayable is the codec profile and level.
 	return PlayReasonVideoProfile
+}
+
+// EncodeState is a live encoder's progress for stall diagnosis (CORE-3842).
+// Speed is FFmpeg's speed as a multiple of real time; Lead is how far the
+// encoder has produced past the furthest segment the player has asked for.
+// Paused marks an encoder idling because it is far enough ahead.
+type EncodeState struct {
+	Speed      float64
+	SpeedKnown bool
+	Lead       time.Duration
+	LeadKnown  bool
+	Paused     bool
+}
+
+// EncodeState reports the live encoder serving the session's item, and false
+// when no encoder is running for it.
+func (s *Service) EncodeState(sessionID store.SessionID, mediaID store.MediaID) (EncodeState, bool) {
+	if s.sessions == nil {
+		return EncodeState{}, false
+	}
+	return s.sessions.encodeState(sessionID, mediaID)
+}
+
+// encodeState reads the most recently read transcode of the session's item
+// that has a running encoder. The lead comes from the cached frontier, which
+// may understate what is on disk, never overstate it.
+func (s *Sessions) encodeState(sessionID store.SessionID, mediaID store.MediaID) (EncodeState, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var current *hlsSession
+	for key, session := range s.sessions {
+		if key.SessionID != sessionID || key.MediaID != mediaID || session.proc == nil || session.currentRung == "" {
+			continue
+		}
+		if current == nil || session.lastAccess.After(current.lastAccess) {
+			current = session
+		}
+	}
+	if current == nil {
+		return EncodeState{}, false
+	}
+	var st EncodeState
+	st.Speed, st.SpeedKnown = current.proc.Speed()
+	st.Paused = current.run != nil && current.run.paused.Load()
+	if rung, ok := current.rung(current.currentRung); ok && current.requestedFrontier >= current.baseSegment {
+		lead := current.segmentStart(rung, current.frontier+1) - current.segmentStart(rung, current.requestedFrontier+1)
+		st.Lead, st.LeadKnown = max(0, lead), true
+	}
+	return st, true
 }

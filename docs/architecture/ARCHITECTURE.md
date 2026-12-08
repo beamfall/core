@@ -147,6 +147,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `graphquery` | Pure GraphQL operation selection and top-level field parsing for the hand-written graph dispatcher | 0001, 0011 §8 |
 | `graphshape` | Generic JSON-shape reflection walker used by graph's nested schema artifact | 0011 §8 |
 | `hostmetrics` | In-memory one-hour ring of host CPU, memory and this server's own network traffic for the console graphs; never persisted or sent off the server | — |
+| `stalldiag` | Bounded in-memory timeline of playback progress and server samples, stall incident detection and cause analysis for the Manage page; never persisted or sent off the server | — |
 | `redact` | Secret-class and personal-detail redaction for operational log text (API keys, auth headers, URL tokens, content paths, secret-named values, home-directory user names, IP addresses) | — |
 | `lyrics` | Local lyric reads for audio files: LRC and plain-text same-name sidecars through a rooted, size-bounded open, and ID3v2 SYLT/USLT frames (CORE-1638) | — |
 | `photometa` | On-the-fly removal of EXIF/XMP/IPTC location and device metadata from JPEG, PNG, WebP, HEIF/AVIF and TIFF-based photos as a seekable view; keeps orientation and the ICC profile, never writes files (CORE-3805) | — |
@@ -225,6 +226,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `nodehostd` | `nodehost` (node-facing mTLS SESSION transport, ADR-0129 §5: the node dials the main; main-side listener + node-side dialer pin SPKI in both directions. The `app` composition root prepares the cloned self-signed mTLS config + compatibility policy and passes them in, so no `remoteaccess`/`config` edge.) |
 | `capabilities` | — (leaf; compile/runtime capability self-report for clients and CI manifest checks) |
 | `hostmetrics` | — (leaf; host CPU, memory and own-traffic sampler behind the console graphs, CORE-1195; stdlib only, no internal deps) |
+| `stalldiag` | — (leaf; playback stall timeline, detection and analysis, CORE-3842; stdlib only, no internal deps) |
 | `redact` | — (leaf; log-text redaction shared by `jobs` and `logtail`; stdlib only, no internal deps) |
 | `lyrics` | — (leaf; local lyric reads for the `mediaLyrics` graph read; stdlib only, no internal deps) |
 | `photometa` | — (leaf; strips location and device metadata from photo bytes for `mediahttp` and `photoexport`; stdlib only, no internal deps) |

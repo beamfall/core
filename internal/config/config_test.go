@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadCreatesStreamTokenKeyFile0600(t *testing.T) {
@@ -995,5 +996,55 @@ func TestOIDCConfigDefaultsValidationEnvAndFlags(t *testing.T) {
 	}
 	if !cfg.OIDC.Enabled || cfg.OIDC.ProviderName != "Pocket ID" || cfg.OIDC.Issuer != "https://id.example.com" {
 		t.Fatalf("unexpected env OIDC config: %+v", cfg.OIDC)
+	}
+}
+
+func TestParseStallDiagnosis(t *testing.T) {
+	cases := []struct {
+		name    string
+		env     map[string]string
+		want    StallDiagnosisConfig
+		wantErr bool
+	}{
+		{name: "defaults on", want: StallDiagnosisConfig{Enabled: true, Interval: 15 * time.Second, Retention: 6 * time.Hour}},
+		{
+			name: "off",
+			env:  map[string]string{"BEAMFALL_STALL_DIAGNOSIS": "off"},
+			want: StallDiagnosisConfig{Enabled: false, Interval: 15 * time.Second, Retention: 6 * time.Hour},
+		},
+		{
+			name: "tuned",
+			env: map[string]string{
+				"BEAMFALL_STALL_DIAGNOSIS_INTERVAL":    "30s",
+				"BEAMFALL_STALL_DIAGNOSIS_RETENTION":   "24h",
+				"BEAMFALL_STALL_DIAGNOSIS_UPLOAD_MBPS": "40",
+			},
+			want: StallDiagnosisConfig{Enabled: true, Interval: 30 * time.Second, Retention: 24 * time.Hour, UploadMbps: 40},
+		},
+		{name: "bad switch", env: map[string]string{"BEAMFALL_STALL_DIAGNOSIS": "maybe"}, wantErr: true},
+		{name: "interval too short", env: map[string]string{"BEAMFALL_STALL_DIAGNOSIS_INTERVAL": "1s"}, wantErr: true},
+		{name: "retention too long", env: map[string]string{"BEAMFALL_STALL_DIAGNOSIS_RETENTION": "100h"}, wantErr: true},
+		{name: "bad duration", env: map[string]string{"BEAMFALL_STALL_DIAGNOSIS_RETENTION": "soon"}, wantErr: true},
+		{name: "negative upload", env: map[string]string{"BEAMFALL_STALL_DIAGNOSIS_UPLOAD_MBPS": "-1"}, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load([]string{"--data-dir", t.TempDir()}, func(name string) (string, bool) {
+				v, ok := tc.env[name]
+				return v, ok
+			})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("Load accepted an invalid stall diagnosis setting")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load returned error: %v", err)
+			}
+			if cfg.StallDiagnosis != tc.want {
+				t.Fatalf("StallDiagnosis = %+v, want %+v", cfg.StallDiagnosis, tc.want)
+			}
+		})
 	}
 }

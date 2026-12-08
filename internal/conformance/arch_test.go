@@ -37,6 +37,7 @@ var archWhitelist = map[string][]string{
 	"decodeverify":      {"store", "jobs"},                    // decode-verify sampling job (FEAT-8 / ADR-0009 §9): flags corrupt/truncated files broken; the ffmpeg DecodeVerify seam is a consumer-side interface, so no ffmpeg edge (same shape as genassets)
 	"discovery":         {},
 	"hostmetrics":       {},                                                     // leaf; in-memory one-hour ring of host CPU, memory and this server's own network traffic for the console (CORE-1195), stdlib only, never persisted or sent off the server
+	"stalldiag":         {},                                                     // leaf; bounded in-memory playback stall timeline, incident detection and cause analysis for the Manage page (CORE-3842), stdlib only, never persisted or sent off the server
 	"redact":            {},                                                     // leaf; log-text redaction shared by jobs and logtail (CORE-1716), stdlib only
 	"chapters":          {},                                                     // leaf; chapter lists from fetched chapters documents and from timestamps in item descriptions (CORE-2965), stdlib only
 	"lanorigin":         {},                                                     // leaf; dormant host-enrolled LAN stream bindings (CORE-250), stdlib only, no internal deps

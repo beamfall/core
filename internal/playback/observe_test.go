@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -199,5 +200,53 @@ func TestDirectPlayRefusalNamesAudioForTracks(t *testing.T) {
 		if got := directPlayRefusalCause(media, store.MediaFile{}, streams, profile, nil, quirkOverlay{}); got != PlayReasonAudio {
 			t.Errorf("%s profile: refusal cause = %q, want %q", name, got, PlayReasonAudio)
 		}
+	}
+}
+
+func TestPlayObservationMarksRemoteClients(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		service, scope := newTestServiceWithMediaFile(t, "session-default", "media-alpha")
+		profile := CapabilityProfile{Containers: []string{"mp4"}, DirectCodecs: []string{"h264"}}
+		if _, err := service.Info(context.Background(), scope, InfoRequest{MediaID: "media-alpha", CapabilityProfile: profile, RemoteClient: remote}); err != nil {
+			t.Fatalf("Info returned error: %v", err)
+		}
+		if obs, ok := service.PlayObservation(scope.SessionID, "media-alpha"); !ok || obs.Remote != remote {
+			t.Fatalf("observation = %#v (held %v), want Remote %v", obs, ok, remote)
+		}
+	}
+}
+
+// Stall diagnosis reads how far the live encoder is ahead of the player and
+// whether it idles because it is ahead (CORE-3842).
+func TestEncodeStateReportsLeadAndPause(t *testing.T) {
+	service, scope := newTestServiceWithMediaFile(t, "session-default", "media-alpha")
+	if _, ok := service.EncodeState(scope.SessionID, "media-alpha"); ok {
+		t.Fatal("encode state without sessions")
+	}
+	service.sessions = newTestSessionsInDir(t, nil, t.TempDir(), time.Now)
+	rung := Rung{ID: "720p", Bandwidth: 4_000_000}
+	session := &hlsSession{rungs: []Rung{rung}, started: true, currentRung: rung.ID, frontier: 9, requestedFrontier: 6}
+	key := SessionKey{SessionID: scope.SessionID, MediaID: "media-alpha"}
+	service.sessions.sessions[key] = session
+	// The hand-built session has no real encoder to tear down; drop it
+	// before the Sessions cleanup (registered earlier, so run later) closes.
+	t.Cleanup(func() { delete(service.sessions.sessions, key) })
+	if _, ok := service.EncodeState(scope.SessionID, "media-alpha"); ok {
+		t.Fatal("encode state without a running encoder")
+	}
+
+	session.proc = &ffmpeg.HLSProcess{}
+	run := &encoderRun{session: session, proc: session.proc}
+	session.run = run
+	st, ok := service.EncodeState(scope.SessionID, "media-alpha")
+	want := time.Duration(3*rungSegmentSeconds(rung)) * time.Second
+	if !ok || !st.LeadKnown || st.Lead != want || st.Paused || st.SpeedKnown {
+		t.Fatalf("encode state = %#v (ok %v), want lead %v, running, speed unknown", st, ok, want)
+	}
+
+	session.requestedFrontier = 12 // the player is waiting past what is produced
+	run.paused.Store(true)
+	if st, _ = service.EncodeState(scope.SessionID, "media-alpha"); st.Lead != 0 || !st.Paused {
+		t.Fatalf("encode state = %#v, want no lead and paused", st)
 	}
 }

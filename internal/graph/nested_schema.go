@@ -524,6 +524,7 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "playbackID", Kind: "string", Optional: true},
 		{Name: "playedMS", Kind: "int", Optional: true},
 		{Name: "positionSeconds", Kind: "int", Optional: true},
+		{Name: "rebufferMS", Kind: "int", Optional: true},
 		{Name: "sequence", Kind: "int", Optional: true},
 	},
 	"issueofflinepackdownloadgrant": {

@@ -986,6 +986,7 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 	if err != nil {
 		return InfoResponse{}, err
 	}
+	s.observed.markRemote(observationKey{session: scope.SessionID, media: main.media.ID}, req.RemoteClient)
 	resp := InfoResponse{
 		MediaID:             mediaID,
 		Decision:            main.verdict,

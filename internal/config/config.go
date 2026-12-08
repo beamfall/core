@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/beamfall/core/internal/serverrole"
 )
@@ -115,6 +116,11 @@ type Config struct {
 	// skip; already-trashed items stay restorable and expired trash still
 	// purges. Changing it requires a restart (v1 — no live toggle).
 	TrashEnabled bool
+
+	// StallDiagnosis configures in-memory playback stall sampling (CORE-3842):
+	// on by default, every 15 seconds, kept for 6 hours, never sent off the
+	// server.
+	StallDiagnosis StallDiagnosisConfig
 
 	// PushRegistrationEnabled enables device push registration and dispatch
 	// through the transports configured in the server's protected secrets directory.
@@ -402,7 +408,12 @@ func Default() Config {
 		PlaybackCacheBudgetBytes: DefaultPlaybackCacheBudgetBytes,
 		EventsRetentionDays:      180,
 		TrashEnabled:             true,
-		PodcastAppleChart:        true,
+		StallDiagnosis: StallDiagnosisConfig{
+			Enabled:   true,
+			Interval:  15 * time.Second,
+			Retention: 6 * time.Hour,
+		},
+		PodcastAppleChart: true,
 		JellyfinCompat: JellyfinCompatConfig{
 			AllowedCIDRs: []string{"127.0.0.0/8", "::1/128"},
 		},
@@ -601,6 +612,9 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 			return Config{}, fmt.Errorf("invalid BEAMFALL_TRASH_ENABLED: %w", err)
 		}
 		cfg.TrashEnabled = enabled
+	}
+	if err := parseStallDiagnosis(&cfg.StallDiagnosis, lookupEnv); err != nil {
+		return Config{}, err
 	}
 	if value, ok := lookupEnv("BEAMFALL_PUSH_REGISTRATION_ENABLED"); ok && value != "" {
 		enabled, err := strconv.ParseBool(value)
@@ -1221,4 +1235,64 @@ func isLoopbackHost(host string) bool {
 	}
 	addr, err := netip.ParseAddr(host)
 	return err == nil && addr.IsLoopback()
+}
+
+// StallDiagnosisConfig is the playback stall sampler's configuration.
+// UploadMbps is the operator's upload capacity in megabits per second; zero
+// leaves analysis to estimate it from the peak sent.
+type StallDiagnosisConfig struct {
+	Enabled    bool
+	Interval   time.Duration
+	Retention  time.Duration
+	UploadMbps float64
+}
+
+// Stall diagnosis limits.
+const (
+	stallDiagnosisMinInterval  = 5 * time.Second
+	stallDiagnosisMaxInterval  = 5 * time.Minute
+	stallDiagnosisMinRetention = time.Minute
+	stallDiagnosisMaxRetention = 72 * time.Hour
+)
+
+func parseStallDiagnosis(c *StallDiagnosisConfig, lookupEnv func(string) (string, bool)) error {
+	if value, ok := lookupEnv("BEAMFALL_STALL_DIAGNOSIS"); ok && value != "" {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "off", "false", "0":
+			c.Enabled = false
+		case "on", "true", "1":
+			c.Enabled = true
+		default:
+			return fmt.Errorf("invalid BEAMFALL_STALL_DIAGNOSIS %q: want on or off", value)
+		}
+	}
+	duration := func(name string, lo, hi time.Duration, dst *time.Duration) error {
+		value, ok := lookupEnv(name)
+		if !ok || value == "" {
+			return nil
+		}
+		d, err := time.ParseDuration(value)
+		if err != nil {
+			return fmt.Errorf("invalid %s: %w", name, err)
+		}
+		if d < lo || d > hi {
+			return fmt.Errorf("invalid %s %v: want %v to %v", name, d, lo, hi)
+		}
+		*dst = d
+		return nil
+	}
+	if err := duration("BEAMFALL_STALL_DIAGNOSIS_INTERVAL", stallDiagnosisMinInterval, stallDiagnosisMaxInterval, &c.Interval); err != nil {
+		return err
+	}
+	if err := duration("BEAMFALL_STALL_DIAGNOSIS_RETENTION", stallDiagnosisMinRetention, stallDiagnosisMaxRetention, &c.Retention); err != nil {
+		return err
+	}
+	if value, ok := lookupEnv("BEAMFALL_STALL_DIAGNOSIS_UPLOAD_MBPS"); ok && value != "" {
+		mbps, err := strconv.ParseFloat(value, 64)
+		if err != nil || mbps < 0 || math.IsNaN(mbps) || math.IsInf(mbps, 0) {
+			return fmt.Errorf("invalid BEAMFALL_STALL_DIAGNOSIS_UPLOAD_MBPS %q: want a non-negative number", value)
+		}
+		c.UploadMbps = mbps
+	}
+	return nil
 }

@@ -2853,6 +2853,9 @@ type HLSProcess struct {
 	started         time.Time
 	progressedAt    atomic.Int64
 	reportsProgress bool
+	// speedBits holds math.Float64bits of the encoder's last reported speed,
+	// 0 until FFmpeg reports a valid one (stall diagnosis, CORE-3842).
+	speedBits atomic.Uint64
 	// stderrWithheld marks an encrypted live run, whose stderr is discarded:
 	// FFmpeg there decodes an Encrypted Library's plaintext, and its
 	// diagnostics (or a compromised decoder) could carry that plaintext into
@@ -3075,6 +3078,11 @@ func startHLSProcessWith(ctx context.Context, cmd *exec.Cmd, withholdStderr bool
 	reportsProgress := cmd.Stdout == nil && requestsProgress(cmd.Args)
 	if reportsProgress {
 		p.progress.advance = func() { p.progressedAt.Store(int64(time.Since(p.started))) }
+		p.progress.onProgress = func(cp ConvertProgress) {
+			if cp.Speed > 0 {
+				p.speedBits.Store(math.Float64bits(cp.Speed))
+			}
+		}
 		cmd.Stdout = &p.progress
 		cmd.WaitDelay = hlsStderrWaitDelay
 	}
@@ -3202,6 +3210,17 @@ func (p *HLSProcess) ProgressedAt() time.Time {
 		return time.Time{}
 	}
 	return p.started.Add(time.Duration(p.progressedAt.Load()))
+}
+
+// Speed returns the encoder's last reported speed as a multiple of real time,
+// and false before FFmpeg has reported one or when it writes no -progress
+// stream.
+func (p *HLSProcess) Speed() (float64, bool) {
+	if p == nil {
+		return 0, false
+	}
+	bits := p.speedBits.Load()
+	return math.Float64frombits(bits), bits != 0
 }
 
 // StopRequested reports whether the owner asked this process to exit (Stop or

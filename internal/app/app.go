@@ -69,6 +69,7 @@ import (
 	schedulepkg "github.com/beamfall/core/internal/schedule"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/server"
+	"github.com/beamfall/core/internal/stalldiag"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 	"github.com/beamfall/core/internal/updatecheck"
@@ -98,6 +99,7 @@ type App struct {
 	jobs            *jobs.Registry
 	hls             *playback.Sessions
 	hostMetrics     *hostmetrics.Sampler
+	stallSampler    *stallSampler
 	identify        *identify.Service
 	governor        *governor.Governor
 	surfaces        *reveal.Registry
@@ -918,6 +920,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	// Console resource graphs: an in-memory ring of host samples, never persisted.
 	hostSampler := hostmetrics.New(hostmetrics.DefaultInterval, hostmetrics.DefaultWindow)
+	// Playback stall diagnosis: a bounded in-memory timeline, never persisted
+	// or sent off the server (CORE-3842).
+	stallRecorder := stalldiag.NewRecorder(stallRecorderConfig(cfg.StallDiagnosis))
 	var hlsSessions *playback.Sessions
 	if startupScratchDir == "" && !cfg.TranscodeScratchDirExplicit {
 		hlsSessions, err = playback.NewSessions(ffmpegRunner, cfg.DataDir, time.Now)
@@ -1488,6 +1493,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		TranscodeTerminator:          hlsSessions,
 		PlaybackObserver:             playbackObserverAdapter{service: playbackInfo},
 		HostMetrics:                  hostSampler,
+		StallDiagnosis:               stallRecorder,
 		TranscodeAdmission:           hlsSessions,
 		TranscodeRuntime:             transcodeRuntime,
 		UpdateChecker:                graphUpdateChecker,
@@ -1884,6 +1890,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		jobs:                   jobRegistry,
 		hls:                    hlsSessions,
 		hostMetrics:            hostSampler,
+		stallSampler:           &stallSampler{recorder: stallRecorder, sessions: st, host: hostSampler, playback: playbackInfo, now: time.Now},
 		identify:               identifyService,
 		governor:               resourceGovernor,
 		surfaces:               surfaces,
@@ -2348,6 +2355,11 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	go func() {
 		defer jobsDone.Done()
 		a.hostMetrics.Run(jobsCtx)
+	}()
+	jobsDone.Add(1)
+	go func() {
+		defer jobsDone.Done()
+		a.stallSampler.Run(jobsCtx)
 	}()
 	// Artwork actions an identification committed before the last stop but
 	// never fetched complete now, each exactly once (CORE-0706).

@@ -37,6 +37,7 @@ import (
 	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/scan"
 	schedulepkg "github.com/beamfall/core/internal/schedule"
+	"github.com/beamfall/core/internal/stalldiag"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 	"github.com/beamfall/core/internal/workflow/convert"
@@ -459,24 +460,27 @@ type Options struct {
 	TranscodeTerminator          TranscodeTerminator
 	PlaybackObserver             PlaybackObserver
 	HostMetrics                  HostMetricsSource
-	TranscodeAdmission           TranscodeCapacityProbe
-	UpdateChecker                UpdateChecker
-	ServerVersion                string
-	WatcherStatus                WatcherStatusProvider
-	TranscodeRuntime             TranscodeRuntime
-	QBittorrentIngest            QBittorrentIngestProvider
-	QBittorrentIngestConfigurer  QBittorrentIngestConfigurer
-	IntegrationLifecycle         IntegrationLifecycle
-	IntegrationActionRunner      integrationhost.ActionRunner
-	RemoteAccess                 RemoteAccessProvider
-	PortMapping                  PortMappingController
-	LibEncrypt                   LibEncryptManager
-	EncryptedLibraryDBLifecycle  EncryptedLibraryDBLifecycle
-	EncryptedGeneratedAssets     EncryptedGeneratedAssetRewrapper
-	EncryptedDerivativePurgers   []EncryptedDerivativePurger
-	ExtensionPusher              ExtensionPusher
-	AccessRequestPusher          AccessRequestPusher
-	OfflinePacks                 OfflinePackService
+	// StallDiagnosis is the bounded in-memory stall timeline: playback reports
+	// feed it, and the admin stall reads analyse it (CORE-3842). Nil means off.
+	StallDiagnosis              *stalldiag.Recorder
+	TranscodeAdmission          TranscodeCapacityProbe
+	UpdateChecker               UpdateChecker
+	ServerVersion               string
+	WatcherStatus               WatcherStatusProvider
+	TranscodeRuntime            TranscodeRuntime
+	QBittorrentIngest           QBittorrentIngestProvider
+	QBittorrentIngestConfigurer QBittorrentIngestConfigurer
+	IntegrationLifecycle        IntegrationLifecycle
+	IntegrationActionRunner     integrationhost.ActionRunner
+	RemoteAccess                RemoteAccessProvider
+	PortMapping                 PortMappingController
+	LibEncrypt                  LibEncryptManager
+	EncryptedLibraryDBLifecycle EncryptedLibraryDBLifecycle
+	EncryptedGeneratedAssets    EncryptedGeneratedAssetRewrapper
+	EncryptedDerivativePurgers  []EncryptedDerivativePurger
+	ExtensionPusher             ExtensionPusher
+	AccessRequestPusher         AccessRequestPusher
+	OfflinePacks                OfflinePackService
 }
 
 // Handler serves the GraphQL HTTP endpoint.
@@ -628,6 +632,7 @@ type Handler struct {
 	// playback decision per live session, and the in-memory host sample ring.
 	playbackObserver PlaybackObserver
 	hostMetrics      HostMetricsSource
+	stallDiagnosis   *stalldiag.Recorder
 	// transcodeAdmission is the join-time capacity probe:
 	// acceptWatchParty consults it to tell a joining member whether a transcode-
 	// needing client will be degraded to the lowest rung under current server
@@ -1067,6 +1072,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.transcodeTerminator = o.TranscodeTerminator
 	h.playbackObserver = o.PlaybackObserver
 	h.hostMetrics = o.HostMetrics
+	h.stallDiagnosis = o.StallDiagnosis
 	h.transcodeAdmission = o.TranscodeAdmission
 	h.transcodeRuntime = o.TranscodeRuntime
 	h.liveTranscodeCap.Store(int64(o.TranscodeRuntime.StartupCap))
@@ -5317,6 +5323,17 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		}
 		sequence = &v
 	}
+	// rebufferMS is the time, in milliseconds, the player spent rebuffering
+	// since its previous report. Optional; a client that sends it at all has
+	// its stalls taken from it instead of inferred (CORE-3842).
+	var rebufferMS *int64
+	if raw, ok := req.Variables["rebufferMS"]; ok && raw != nil {
+		v, ok := playedMSVar(raw)
+		if !ok || v > maxRebufferMS {
+			return PlaybackReport{}, rejectReport("rebufferMS must be a whole number from 0 to 3600000")
+		}
+		rebufferMS = &v
+	}
 	// REPORT_REJECTED is for refusals a retry cannot change: a missing or
 	// hidden Media (the store answers a ValidationError) or a bad argument. A
 	// store failure stays a plain error the client retries.
@@ -5332,6 +5349,7 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		durationSeconds = media.DurationSeconds
 	}
 	h.notePlaybackActivity(ctx, scope, media.ID)
+	h.observeStallReport(scope, media.ID, positionSeconds, paused, rebufferMS)
 	if ambient {
 		// Engagement-silent: no write. Echo back the Profile's
 		// EXISTING stored state for the Media unchanged — an ambient play never
@@ -5445,7 +5463,31 @@ func (h *Handler) RecordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 		report.DurationSeconds = media.DurationSeconds
 	}
 	h.notePlaybackActivity(ctx, scope, media.ID)
+	h.observeStallReport(scope, media.ID, report.PositionSeconds, report.Paused, nil)
 	return h.reportPlaybackForScope(ctx, scope, media, report, finished)
+}
+
+// maxRebufferMS bounds one report's rebufferMS at an hour.
+const maxRebufferMS = 3_600_000
+
+// observeStallReport adds a playback report to the in-memory stall timeline
+// (CORE-3842). It keeps the session, the Media, the position and whether the
+// player was paused or rebuffering; a report without a session is dropped.
+func (h *Handler) observeStallReport(scope auth.Scope, mediaID store.MediaID, positionSeconds int, paused *bool, rebufferMS *int64) {
+	if h.stallDiagnosis == nil {
+		return
+	}
+	rep := stalldiag.Report{
+		Stream:          stalldiag.StreamKey{SessionID: string(scope.SessionID), MediaID: string(mediaID)},
+		At:              time.Now(),
+		PositionSeconds: float64(positionSeconds),
+		Paused:          paused != nil && *paused,
+	}
+	if rebufferMS != nil {
+		rep.RebufferReported = true
+		rep.Rebuffer = time.Duration(*rebufferMS) * time.Millisecond
+	}
+	h.stallDiagnosis.ObserveReport(rep)
 }
 
 func (h *Handler) reportPlaybackForScope(ctx context.Context, scope auth.Scope, media store.Media, report store.PlaybackProgress, finished bool) (store.PlaybackProgress, error) {
