@@ -549,7 +549,7 @@ func TestTrendingFeedsLiveServerOverHTTP(t *testing.T) {
 	t.Run("neither_enabled_makes_no_outbound_request", func(t *testing.T) {
 		piHits.Store(0)
 		appleHits.Store(0)
-		addr := bootTrendingLiveServer(t, t.TempDir(), map[string]string{}, fixtures.URL)
+		addr := bootTrendingLiveServer(t, t.TempDir(), map[string]string{"BEAMFALL_PODCAST_APPLE_CHART": "false"}, fixtures.URL)
 		got := queryTrendingOverHTTP(t, addr, "CA", "fr")
 		if len(got) != 0 || piHits.Load() != 0 || appleHits.Load() != 0 {
 			t.Fatalf("got=%+v piHits=%d appleHits=%d, want empty and 0 requests", got, piHits.Load(), appleHits.Load())
@@ -570,7 +570,7 @@ func TestTrendingFeedsLiveServerOverHTTP(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(secretsDir, "podcast-index-secret"), []byte("live-secret\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		addr := bootTrendingLiveServer(t, dataDir, map[string]string{}, fixtures.URL)
+		addr := bootTrendingLiveServer(t, dataDir, map[string]string{"BEAMFALL_PODCAST_APPLE_CHART": "false"}, fixtures.URL)
 		got := queryTrendingOverHTTP(t, addr, "CA", "fr")
 		if len(got) != 1 || got[0].Title != "PI Live" || got[0].Source != graph.TrendingSourceIndex {
 			t.Fatalf("got=%+v, want 1 PI Live entry", got)
@@ -583,10 +583,10 @@ func TestTrendingFeedsLiveServerOverHTTP(t *testing.T) {
 		}
 	})
 
-	t.Run("apple_chart_opt_in_only", func(t *testing.T) {
+	t.Run("apple_chart_default_on", func(t *testing.T) {
 		piHits.Store(0)
 		appleHits.Store(0)
-		addr := bootTrendingLiveServer(t, t.TempDir(), map[string]string{"BEAMFALL_PODCAST_APPLE_CHART": "true"}, fixtures.URL)
+		addr := bootTrendingLiveServer(t, t.TempDir(), map[string]string{}, fixtures.URL)
 		got := queryTrendingOverHTTP(t, addr, "CA", "fr")
 		if len(got) != 1 || got[0].Title != "Chart Live" || got[0].Source != graph.TrendingSourceChart || got[0].FeedURL != "https://feeds.example.com/chart-live.xml" {
 			t.Fatalf("got=%+v, want 1 Chart Live entry", got)
