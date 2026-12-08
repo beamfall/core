@@ -32,7 +32,7 @@ func newUploadSink(t *testing.T) (*uploadSink, UploadedLiveEndpoint) {
 	prefix := "/" + uploadSinkToken + "/out/r/"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, ok := strings.CutPrefix(r.URL.Path, prefix)
-		if r.Method != http.MethodPut || !ok || name == "" || path.Base(name) != name {
+		if r.Method != http.MethodPut || !ok || name == "" || name == "." || name == ".." || path.Base(name) != name {
 			http.Error(w, "refused", http.StatusForbidden)
 			return
 		}
@@ -41,7 +41,7 @@ func newUploadSink(t *testing.T) (*uploadSink, UploadedLiveEndpoint) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := os.WriteFile(filepath.Join(s.dir, name), data, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(s.dir, name), data, 0o600); err != nil { // #nosec G703 -- name is one path element checked above, written under the test-owned dir.
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
