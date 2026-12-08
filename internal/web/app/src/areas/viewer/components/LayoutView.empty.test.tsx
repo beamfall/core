@@ -3,8 +3,15 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  fetchFeedCategories,
+  fetchFollowSuggestions,
+  fetchTrendingFeeds,
+  libraryHasFeedSubscriptions,
+} from "@/lib/graphql";
 import type { Section } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { resetLibraryFeedsCache } from "../lib/feeds";
 import { fetchSectionItems } from "../lib/sections";
 import { LayoutView } from "./LayoutView";
 
@@ -23,6 +30,16 @@ vi.mock("../lib/sections", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/sections")>();
   return { ...actual, fetchSectionItems: vi.fn() };
 });
+vi.mock("@/lib/graphql", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/graphql")>();
+  return {
+    ...actual,
+    libraryHasFeedSubscriptions: vi.fn().mockResolvedValue(false),
+    fetchTrendingFeeds: vi.fn().mockResolvedValue([]),
+    fetchFeedCategories: vi.fn().mockResolvedValue([]),
+    fetchFollowSuggestions: vi.fn().mockResolvedValue([]),
+  };
+});
 
 function renderEmpty(isManager: boolean) {
   mockSession.mockReturnValue({ manifest: null, isManager });
@@ -38,8 +55,13 @@ function renderEmpty(isManager: boolean) {
 
 afterEach(() => {
   cleanup();
+  resetLibraryFeedsCache();
   mockSession.mockReset();
   vi.mocked(fetchSectionItems).mockReset();
+  vi.mocked(libraryHasFeedSubscriptions).mockReset().mockResolvedValue(false);
+  vi.mocked(fetchTrendingFeeds).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchFeedCategories).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchFollowSuggestions).mockReset().mockResolvedValue([]);
 });
 
 describe("LayoutView empty-as-activation", () => {
@@ -128,5 +150,34 @@ describe("LayoutView empty-as-activation", () => {
     expect(screen.queryByRole("button", { name: /start first scan/i })).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: /try again/i }));
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders FeedFollowPanel with Trending Top Shows on an empty feed-backed library", async () => {
+    vi.mocked(libraryHasFeedSubscriptions).mockResolvedValue(true);
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+      {
+        feedURL: "https://feeds.example.com/top.xml",
+        title: "Top Science Show",
+        artworkURL: "",
+        description: "Weekly science",
+        source: "directory-chart",
+      },
+    ]);
+    mockSession.mockReturnValue({
+      session: { profile: "adult", deviceRole: "manager" },
+      manifest: null,
+      isManager: true,
+    });
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LayoutView layout={{ id: "browse", sections: [] }} libraryID="lib-podcasts" />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Top Science Show")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /start first scan/i })).toBeNull();
   });
 });

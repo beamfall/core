@@ -3,16 +3,19 @@ import { Link, useNavigationType } from "react-router";
 import { ErrorState } from "@/components/beamfall/workbench";
 import { sectionMatchesLens, useExperienceLens } from "@/components/chrome/experienceLens";
 import { Button, buttonVariants } from "@/components/ui/button";
-import type { FieldFilters, Layout, Section } from "@/lib/graphql/types";
+import type { FeedSubscription, FieldFilters, Layout, Section } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { useServerRecoveryEpoch } from "@/lib/serverConnection";
 import { useSession } from "@/lib/session";
 import { HiddenAwareEmpty } from "../actions/HiddenControls";
+import { markLibraryHasFeeds, useLibraryHasFeeds } from "../lib/feeds";
 import { gridLayoutID } from "../lib/gridChoices";
 import { applyRenderFocus } from "../lib/renderFocus";
 import { findHomeRecentSection, MAX_RENDERED_SECTIONS, SECTION_KINDS } from "../lib/sections";
 import { FilterBar } from "./FilterBar";
 import { FirstScanButton } from "./FirstScanButton";
+import { FeedFollowPanel } from "./feeds/FeedFollowPanel";
 import { Hero } from "./Hero";
 import { HomeRecentShelves, useHomeArtwork, useHomeRecent } from "./HomeRecent";
 import { HydratedSection, type SectionHydrationState, SectionSkeleton } from "./HydratedSection";
@@ -50,7 +53,9 @@ export function LayoutView({
   onEmptyChange?: (empty: boolean) => void;
 }) {
   const t = useT();
-  const { manifest, isManager, refresh } = useSession();
+  const { session, manifest, isManager, refresh } = useSession();
+  const hasFeeds = useLibraryHasFeeds(libraryID);
+  const canFollow = session?.profile === "adult" || session?.deviceRole === "manager" || isManager;
   const recoveryEpoch = useServerRecoveryEpoch();
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
   const { activeLens, libraryIDFilter } = useExperienceLens();
@@ -307,6 +312,22 @@ export function LayoutView({
     });
   }
 
+  const retrySections = useCallback(() => {
+    setConnectionLost(false);
+    setHydration({ layout, states: {} });
+    setAttempt((n) => n + 1);
+  }, [layout]);
+
+  const handleFeedFollowed = useCallback(
+    (subscription: FeedSubscription) => {
+      markLibraryHasFeeds(subscription.libraryID || libraryID);
+      requestManifestRefresh();
+      void refresh?.();
+      retrySections();
+    },
+    [libraryID, refresh, retrySections],
+  );
+
   // No manifest at all once the session settled means it failed to load (the
   // session keeps a session even when the manifest fetch fails).
   if (!layout && !manifest) {
@@ -316,13 +337,12 @@ export function LayoutView({
   // around it already has its header, and the library onboarding empty state
   // (first scan, migrate) does not belong inside an Entity (CORE-1786).
   if (!layout || !sections.length) {
-    return entityID ? null : <LibraryEmpty isManager={isManager} />;
-  }
-
-  function retrySections() {
-    setConnectionLost(false);
-    setHydration({ layout, states: {} });
-    setAttempt((n) => n + 1);
+    if (entityID) return null;
+    return hasFeeds && canFollow ? (
+      <FeedFollowPanel libraryID={libraryID} onFollowed={handleFeedFollowed} />
+    ) : (
+      <LibraryEmpty isManager={isManager} />
+    );
   }
 
   return (
@@ -352,7 +372,15 @@ export function LayoutView({
         <LoadFailed onRetry={retrySections} />
       ) : aggregateEmpty ? (
         entityID ? null : (
-          <HiddenAwareEmpty fallback={<LibraryEmpty isManager={isManager} />} />
+          <HiddenAwareEmpty
+            fallback={
+              hasFeeds && canFollow ? (
+                <FeedFollowPanel libraryID={libraryID} onFollowed={handleFeedFollowed} />
+              ) : (
+                <LibraryEmpty isManager={isManager} />
+              )
+            }
+          />
         )
       ) : (
         renderOrder.map(({ section, index }) => {

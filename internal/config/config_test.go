@@ -664,6 +664,31 @@ func TestLoadRejectsInvalidTrashEnabledEnv(t *testing.T) {
 	}
 }
 
+func TestLoadPodcastAppleChartDefaultsOn(t *testing.T) {
+	cfg, err := Load([]string{"--data-dir", t.TempDir()}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if !cfg.PodcastAppleChart {
+		t.Fatal("PodcastAppleChart defaulted false; want true")
+	}
+}
+
+func TestLoadPodcastAppleChartCanBeDisabledByEnv(t *testing.T) {
+	cfg, err := Load([]string{"--data-dir", t.TempDir()}, func(name string) (string, bool) {
+		if name == "BEAMFALL_PODCAST_APPLE_CHART" {
+			return "false", true
+		}
+		return "", false
+	})
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.PodcastAppleChart {
+		t.Fatal("PodcastAppleChart = true with BEAMFALL_PODCAST_APPLE_CHART=false")
+	}
+}
+
 func TestLoadRejectsStreamTokenKeyFileNot0600(t *testing.T) {
 	dataDir := t.TempDir()
 	key := make([]byte, 32)

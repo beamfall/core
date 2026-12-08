@@ -120,8 +120,8 @@ type Config struct {
 	// through the transports configured in the server's protected secrets directory.
 	// The in-app inbox works independently of this default-off flag.
 	PushRegistrationEnabled bool
-	// PodcastAppleChart opts the server into the top-shows chart in the
-	// Trending directory (CORE-3554). Default false: no outbound chart request.
+	// PodcastAppleChart enables the top-shows chart in the Trending directory
+	// (CORE-3554). Default true; set BEAMFALL_PODCAST_APPLE_CHART=false to opt out.
 	PodcastAppleChart bool
 
 	// --- qBittorrent ingest ---
@@ -402,6 +402,7 @@ func Default() Config {
 		PlaybackCacheBudgetBytes: DefaultPlaybackCacheBudgetBytes,
 		EventsRetentionDays:      180,
 		TrashEnabled:             true,
+		PodcastAppleChart:        true,
 		JellyfinCompat: JellyfinCompatConfig{
 			AllowedCIDRs: []string{"127.0.0.0/8", "::1/128"},
 		},
