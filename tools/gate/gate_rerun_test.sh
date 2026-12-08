@@ -41,21 +41,25 @@ with mock.patch.object(module, "all_process_ids", return_value=[424243]), \
 with mock.patch.object(module, "all_process_ids", return_value=[424243]), \
      mock.patch.object(module.os, "getsid", return_value=424242), \
      mock.patch.object(module, "process_matches_effective_uid", return_value=True), \
-     mock.patch.object(module, "process_has_token", side_effect=AssertionError("owned session must win")):
+     mock.patch.object(module, "process_has_token", side_effect=AssertionError("owned session must win")), \
+     mock.patch.object(module, "process_identity", return_value=(424243, 10)):
     pids, unknown = module.owned_process_ids(
         424242, "token", frozenset({(424243, 10)})
     )
-    if pids != [424243] or unknown:
+    if pids != [(424243, 10)] or unknown:
         raise SystemExit("process supervisor let baseline identity hide an owned session")
+# A baseline identity predates the per-run token, so only a reused PID (a new
+# start time) can carry it; a stale baseline must not hide that process.
 with mock.patch.object(module, "all_process_ids", return_value=[424243]), \
      mock.patch.object(module.os, "getsid", return_value=999), \
      mock.patch.object(module, "process_matches_effective_uid", return_value=True), \
      mock.patch.object(module, "process_has_token", return_value=True), \
-     mock.patch.object(module, "linux_process_identity", return_value=(424243, 10)):
+     mock.patch.object(module, "active_subreaper_identity", return_value=None), \
+     mock.patch.object(module, "process_identity", return_value=(424243, 10)):
     pids, unknown = module.owned_process_ids(
-        424242, "token", frozenset({(424243, 10)})
+        424242, "token", frozenset({(424243, 9)})
     )
-    if pids != [424243] or unknown:
+    if pids != [(424243, 10)] or unknown:
         raise SystemExit("process supervisor let baseline identity hide a matching token")
 with mock.patch.object(module, "all_process_ids", return_value=[1]), \
      mock.patch.object(module.os, "getsid", return_value=1), \

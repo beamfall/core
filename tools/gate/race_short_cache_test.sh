@@ -96,6 +96,9 @@ if grep -Fq PLANTED_RED "$root/internal/wired/wired.go"; then
 fi
 EOF
 chmod +x "$RUNNER" "$HELPER"
+# The enclosing gate exports these; a diff-scoped or release run never writes
+# a receipt, which is not what this test proves.
+unset GATE_DIFF_BASE GATE_DIFF_HEAD GATE_MODE GITHUB_WORKFLOW EXPLAIN
 export GATE_STEP_CACHE_DIR="$CACHE"
 export GOCACHE="$TMP/gocache"
 
