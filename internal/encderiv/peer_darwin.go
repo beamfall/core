@@ -18,7 +18,7 @@ import (
 // refused even with the right token. A lookup that fails refuses: the check
 // fails closed (ADR-0235 D1).
 //
-// macOS does not show other processes' sockets in the kernel's TCP table
+// macOS does not expose other processes' sockets in the kernel's TCP table
 // without a private entitlement, so the socket is found through the
 // descendants' own file descriptors instead.
 func checkPeer(peer, server netip.AddrPort) error {

@@ -37,7 +37,14 @@ printf '%s\n' "$@" > "$BEAMFALL_TEST_FFMPEG_ARGS"
 last=
 for arg in "$@"; do last=$arg; done
 dir=${last%/*}
+send() { perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new(Peer => shift) or exit 1; local $/; print $s <STDIN>; $s->shutdown(1); <$s>; close $s or exit 1' "$1"; }
 case "$last" in
+  unix:*)
+    d=${last#unix:}; d=${d%/*}
+    printf '\000\000\000\014ftypiso6\000\000\000\010moov' | send "$d/init.mp4" || exit 1
+    printf '\000\000\000\030stypmsdh\000\000\000\000msdhmsix\000\000\000\020moof\000\000\000\000\000\000\000\000\000\000\000\023mdatmedia-bytes' | send "$d/seg00000.m4s" || exit 1
+    printf '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4.0,\nseg00000.m4s\n' | send "$d/live.m3u8" || exit 1
+    ;;
   http:*)
     curl -fsS -X PUT --data-binary init "$dir/init.mp4" >/dev/null || exit 1
     curl -fsS -X PUT --data-binary m4s "$dir/seg00000.m4s" >/dev/null || exit 1

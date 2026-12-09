@@ -3,6 +3,7 @@ package mediahttp
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1416,24 +1417,28 @@ type fakeHLSEncryptedTranscoder struct {
 	fakeHLSTranscoder
 }
 
-const fakeLiveSegment = "live-segment-bytes"
+// fakeLiveSegment is a minimal media segment: styp, moof, mdat. The live run
+// checks the box structure before it publishes a segment (CORE-3940).
+var fakeLiveSegment = string(fakeBox("styp", "msdh\x00\x00\x00\x00msdhmsix")) +
+	string(fakeBox("moof", "\x00\x00\x00\x00\x00\x00\x00\x00")) + string(fakeBox("mdat", "live-segment-bytes"))
+
+func fakeBox(typ, payload string) []byte {
+	out := make([]byte, 8, 8+len(payload))
+	binary.BigEndian.PutUint32(out, uint32(8+len(payload))) // #nosec G115 -- test payloads are a few bytes
+	copy(out[4:], typ)
+	return append(out, payload...)
+}
 
 func (fakeHLSEncryptedTranscoder) StartEncryptedHLSSegments(_ context.Context, ep ffmpeg.EncryptedLiveEndpoint, startSegment, _ int, _ ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
-	for name, body := range map[string]string{
-		"init.mp4":                               "init",
-		fmt.Sprintf("seg%05d.m4s", startSegment): fakeLiveSegment,
+	// In order: a Unix socket output publishes a segment once a playlist
+	// that lists it confirms it was written whole (CORE-3940).
+	for _, u := range []struct{ name, body string }{
+		{"init.mp4", string(fakeBox("ftyp", "iso6")) + string(fakeBox("moov", "\x00\x00\x00\x00\x00\x00\x00\x00"))},
+		{fmt.Sprintf("seg%05d.m4s", startSegment), fakeLiveSegment},
+		{"live.m3u8", fmt.Sprintf("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg%05d.m4s\n", startSegment)},
 	} {
-		req, err := http.NewRequest(http.MethodPut, ep.Output+"/"+name, strings.NewReader(body))
-		if err != nil {
+		if err := putLiveFile(ep.Output+"/"+u.name, u.body); err != nil {
 			return nil, err
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("PUT %s: %s", name, resp.Status)
 		}
 	}
 	return &ffmpeg.HLSProcess{}, nil
@@ -2929,4 +2934,32 @@ func TestHLSUnknownStreamFileIsNotFoundWithoutErrorLog(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(logs.String(), "level=ERROR") {
 		t.Fatalf("encoder fault = %d, logs %q; want 503 logged at ERROR", rec.Code, logs.String())
 	}
+}
+
+// putLiveFile uploads body as ffmpeg does: to the file's Unix socket for a
+// unix: output, or with HTTP PUT. The socket write runs in a child process
+// because the server only accepts peers it started (CORE-1965).
+func putLiveFile(url, body string) error {
+	if path, ok := strings.CutPrefix(url, "unix:"); ok {
+		cmd := exec.Command("perl", "-MIO::Socket::UNIX", "-e", // #nosec G204 -- fixed script, test-owned path
+			`$s = IO::Socket::UNIX->new(Peer => shift) or exit 1; local $/; print $s <STDIN>; $s->shutdown(1); <$s>; close $s or exit 1`, path)
+		cmd.Stdin = strings.NewReader(body)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("unix upload %s: %w: %s", path, err, out)
+		}
+		return nil
+	}
+	req, err := http.NewRequest(http.MethodPut, url, strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("PUT %s: %s", url, resp.Status)
+	}
+	return nil
 }

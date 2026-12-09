@@ -16,7 +16,7 @@ import (
 // class, and the authenticated envelope version declares the expected at-rest
 // format — never sniffed from the payload, never derived from paths.
 
-func mintTestKey(t *testing.T) BackupKey {
+func mintTestKey(t testing.TB) BackupKey {
 	t.Helper()
 	key, err := MintBackupKey()
 	if err != nil {

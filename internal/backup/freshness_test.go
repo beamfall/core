@@ -169,3 +169,27 @@ func TestReplicatorRefusesRolledBackManifest(t *testing.T) {
 		t.Fatalf("rolled-back manifest error = %v, want ErrFreshnessMismatch", err)
 	}
 }
+
+func FuzzOpenReceipt(f *testing.F) {
+	key := mintTestKey(f)
+	pub, err := key.PublicWrapKey()
+	if err != nil {
+		f.Fatal(err)
+	}
+	valid, err := sealReceipt(pub, Receipt{BackupID: "backup:fuzz", Generation: 1})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(valid)
+	f.Add([]byte("BFR1"))
+	f.Add([]byte("{}"))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		got, err := openReceipt(pub, "backup:fuzz", raw)
+		if err != nil {
+			return
+		}
+		if got.BackupID != "backup:fuzz" || got.Version != receiptVersion {
+			t.Fatalf("opened a receipt that does not match its binding: %+v", got)
+		}
+	})
+}
