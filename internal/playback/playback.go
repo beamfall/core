@@ -15,6 +15,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/playerspec"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 )
@@ -63,6 +64,11 @@ type InfoRequest struct {
 	// request is capped at the lower of the client's MaxStreamingBitrate and
 	// the admin's remote bitrate policy (CORE-1717).
 	RemoteClient bool `json:"-"`
+	// RenderingCapabilities lists the playerspec-* rendering capabilities the
+	// client renders (ADR-0246 §3.6). Absent means undeclared: the Player
+	// Spec is not filtered, which is how clients older than the field behave.
+	// An empty list keeps only the guaranteed controls and tabs.
+	RenderingCapabilities []string `json:"renderingCapabilities,omitempty"`
 }
 
 // PreviewInfoRequest asks for the card-preview Generated Asset only. It is
@@ -360,6 +366,13 @@ type InfoResponse struct {
 	// badge what the file holds next to the rendition it is playing. Omitted
 	// for an item with no video stream or no servable file.
 	SourceVideo *SourceVideo `json:"sourceVideo,omitempty"`
+	// PlayerSpec is the resolved player shape for this play (ADR-0246 §4.3).
+	// Core always sends it: the resolver falls back to the stream-shape
+	// preset. It is optional on the wire because a server older than 3.24.0
+	// sends none and the client then uses its compiled preset (ADR-0246);
+	// omitempty marks that and never omits a struct value.
+	// The next block carries none; the next item resolves when it starts.
+	PlayerSpec playerspec.ResolvedPlayerSpec `json:"playerSpec,omitempty"`
 	// Next is the ahead-of-time decision for the declared next queue item.
 	// Omitted whenever the next item cannot be served — an item the scope
 	// cannot see is indistinguishable from an unknown ID (Reveal contract).
@@ -668,6 +681,7 @@ type Service struct {
 	feedEntries    feedEntryLookup
 	feedPreviews   FeedPreviewLookup
 	partDurations  partDurationCache
+	playerSpecs    PlayerSpecSource
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -1018,6 +1032,7 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 		resp.RestrictedOrigin = main.restrictedOrigin
 	}
 	resp.Loudness = main.loudnessInfo
+	resp.PlayerSpec = resolvePlayerSpec(s.playerSpecInput(ctx, scope, req, policy, main))
 	resp.SelectedSubtitleTrack = main.subtitles.selection
 	resp.SubtitlesUnavailableReason = main.subtitles.unavailableReason
 	// Commanded and party eligibility is evaluated when an item becomes current.

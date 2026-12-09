@@ -62,7 +62,22 @@ func TestLivePlaybackUsesFilteredTargetMediaProxy(t *testing.T) {
 	if err != nil || grant.MediaID != "media-alpha" {
 		t.Fatalf("proxy grant = %+v, %v", grant, err)
 	}
-	raw, err := json.Marshal(resp)
+	// The Player Spec ref names the plugin that shaped the player by design
+	// (ADR-0246 §4.3); here no plugin did. It is the only place a plugin
+	// may be named, so scan the rest of the response.
+	if resp.PlayerSpec.Ref.PluginID != "" {
+		t.Fatalf("player spec ref names a plugin: %+v", resp.PlayerSpec.Ref)
+	}
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "playerSpec")
+	raw, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
 	}

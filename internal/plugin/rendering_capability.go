@@ -1,11 +1,17 @@
 package plugin
 
-import "sort"
+import (
+	"sort"
 
-// RenderingCapabilityVocabularyVersion identifies the first closed vocabulary
-// authorized by ADR-0138. It is diagnostic/CI metadata only; runtime
-// negotiation is exclusively set intersection over capability IDs.
-const RenderingCapabilityVocabularyVersion = "1.0.0"
+	"github.com/beamfall/core/internal/playerspec"
+)
+
+// RenderingCapabilityVocabularyVersion identifies the closed vocabulary
+// authorized by ADR-0138. 1.1.0 adds the generated playerspec-<field>-<value>
+// IDs (ADR-0246); 1.2.0 adds playerspec-horizontal-skip-interval-scrubber and
+// playerspec-vertical-queue. It is diagnostic/CI metadata only; runtime negotiation is
+// exclusively set intersection over capability IDs.
+const RenderingCapabilityVocabularyVersion = "1.2.0"
 
 const (
 	RenderingAccentStyle                = "accent-style"
@@ -48,7 +54,9 @@ const (
 	RenderingSidecarInteractive         = "sidecar-interactive"
 )
 
-var renderingCapabilityVocabulary = []string{
+// bundleRenderingCapabilities are the IDs derived from renderable Bundle
+// fields. The full vocabulary adds the generated Player Spec IDs.
+var bundleRenderingCapabilities = []string{
 	RenderingAccentStyle,
 	RenderingActionExecute,
 	RenderingCertificationFilter,
@@ -88,6 +96,12 @@ var renderingCapabilityVocabulary = []string{
 	RenderingSectionShelf,
 	RenderingSidecarInteractive,
 }
+
+var renderingCapabilityVocabulary = func() []string {
+	out := append(append([]string(nil), bundleRenderingCapabilities...), playerspec.CapabilityIDs()...)
+	sort.Strings(out)
+	return out
+}()
 
 // RenderingCapabilities returns a sorted defensive copy of the core-owned
 // Tier-1 vocabulary. Plugins and clients may select from it but cannot extend

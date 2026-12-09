@@ -13,6 +13,7 @@ import (
 	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 type fakePluginSurfaceService struct {
@@ -76,7 +77,7 @@ func makeTestSurfaceBundle(id, sensitivity string) plugin.Bundle {
 		ID:               plugin.ID(id),
 		Version:          "1.0.0",
 		SDKFloor:         "0.4.7",
-		SDKCeiling:       "0.6.0",
+		SDKCeiling:       sdk.Version,
 		DisplayName:      plugin.L(id),
 		MediaLabel:       plugin.L(id),
 		StoreSensitivity: sensitivity,
