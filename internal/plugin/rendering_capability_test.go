@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"github.com/beamfall/core/internal/playerspec"
 )
 
 var expectedRenderingCapabilities = []string{
@@ -49,10 +51,21 @@ var expectedRenderingCapabilities = []string{
 	"sidecar-interactive",
 }
 
+// expectedVocabulary is the Bundle-derived IDs plus the generated Player Spec
+// IDs (vocabulary 1.1.0, ADR-0246).
+func expectedVocabulary() []string {
+	want := append(append([]string(nil), expectedRenderingCapabilities...), playerspec.CapabilityIDs()...)
+	sort.Strings(want)
+	return want
+}
+
 func TestRenderingCapabilityVocabularyAndUsedDerivation(t *testing.T) {
 	gotVocabulary := RenderingCapabilities()
-	if !reflect.DeepEqual(gotVocabulary, expectedRenderingCapabilities) {
-		t.Fatalf("RenderingCapabilities() = %v, want %v", gotVocabulary, expectedRenderingCapabilities)
+	if !reflect.DeepEqual(gotVocabulary, expectedVocabulary()) {
+		t.Fatalf("RenderingCapabilities() = %v, want %v", gotVocabulary, expectedVocabulary())
+	}
+	if !KnownRenderingCapability("playerspec-control-speed") || KnownRenderingCapability("playerspec-control-play-pause") {
+		t.Fatal("generated Player Spec IDs are not closed-vocabulary members, or a guaranteed control became one")
 	}
 	gotVocabulary[0] = "fabricated"
 	if !KnownRenderingCapability(RenderingActionExecute) || KnownRenderingCapability("fabricated") {
@@ -95,6 +108,7 @@ func TestRenderingCapabilityVocabularyCoversClosedDiscriminators(t *testing.T) {
 	for _, value := range SectionKinds() {
 		want = append(want, "section-"+value)
 	}
+	want = append(want, playerspec.CapabilityIDs()...)
 	sort.Strings(want)
 	if got := RenderingCapabilities(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("RenderingCapabilities() = %v, mechanically derived closed vocabulary = %v", got, want)

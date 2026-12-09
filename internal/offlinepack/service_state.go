@@ -17,6 +17,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/encderiv"
+	"github.com/beamfall/core/internal/playerspec"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -219,6 +220,9 @@ type packBuildSource struct {
 	duration time.Duration
 	// markers are the Media's chapter Markers, carried on its Part 0 only.
 	markers []ManifestMarker
+	// playerSpec is the Media's Player Spec without the user layer, on its
+	// Part 0 only, for a client that declared ManifestPlayerSpec.
+	playerSpec *playerspec.OfflineSpec
 }
 
 func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, ids []store.MediaID, visible map[store.MediaID]store.Media, filter store.LibraryFilter, req BuildPackRequest, quality string) ([]packBuildSource, error) {
@@ -276,6 +280,10 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 			}
 			if file.PartOrdinal == 0 {
 				source.markers = markers
+				if req.ManifestPlayerSpec && s.playerSpecs != nil {
+					spec := s.playerSpecs(ctx, scope, media)
+					source.playerSpec = &spec
+				}
 			}
 			if transcode {
 				if len(parts) == 1 && media.DurationSeconds > 0 {

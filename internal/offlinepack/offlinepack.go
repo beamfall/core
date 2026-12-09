@@ -259,6 +259,8 @@ type Service struct {
 	downloadGrantAttempts map[store.SessionID]int
 	// resolveContext binds each encrypted open to its immutable object identity.
 	resolveContext ObjectContextResolver
+	// playerSpecs resolves manifest Player Specs; nil leaves them out.
+	playerSpecs PlayerSpecResolver
 	// pipePoll overrides the encrypted transcode's re-authorization interval;
 	// zero keeps the encderiv default.
 	pipePoll time.Duration
@@ -311,6 +313,10 @@ type BuildPackRequest struct {
 	// manifest keeps the original item shape: chapter Markers are left out and
 	// a multi-Part Media is refused with ErrManifestPartsUnsupported.
 	ManifestParts bool
+	// ManifestPlayerSpec reports that the client accepts a player_spec on
+	// manifest items (ADR-0246 §4.3). Kits that predate it reject unknown
+	// item fields, so without it the item keeps its earlier shape.
+	ManifestPlayerSpec bool
 }
 
 // BuildJobPayload is the durable payload for BuildJobKind. It carries the
@@ -336,6 +342,7 @@ type BuildJobPayload struct {
 	Quality               string                          `json:"quality,omitempty"`
 	PackID                store.OfflinePackID             `json:"packID,omitempty"`
 	ManifestParts         bool                            `json:"manifestParts,omitempty"`
+	ManifestPlayerSpec    bool                            `json:"manifestPlayerSpec,omitempty"`
 
 	// A legacy payload's zero value is valid only while the Device is still
 	// at its initial binding generation.
@@ -368,6 +375,7 @@ func BuildJobPayloadFor(scope auth.Scope, req BuildPackRequest) ([]byte, error) 
 		Quality:               req.Quality,
 		PackID:                req.PackID,
 		ManifestParts:         req.ManifestParts,
+		ManifestPlayerSpec:    req.ManifestPlayerSpec,
 
 		PlayerBindingGeneration: scope.PlayerBindingGeneration,
 	})
@@ -409,6 +417,7 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 		Quality:               job.Quality,
 		PackID:                job.PackID,
 		ManifestParts:         job.ManifestParts,
+		ManifestPlayerSpec:    job.ManifestPlayerSpec,
 	})
 	if err != nil {
 		if failErr := s.recordBuildFailure(ctx, job.PackID, err); failErr != nil {
@@ -624,6 +633,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		manifestItems = append(manifestItems, ManifestItem{
 			MediaID: string(source.mediaID), SelectedVersion: source.selectedVersion,
 			Size: source.size, SHA256: digest, PartOrdinal: source.partOrdinal, Markers: source.markers,
+			PlayerSpec: source.playerSpec,
 		})
 		librarySet[string(source.libraryID)] = struct{}{}
 	}

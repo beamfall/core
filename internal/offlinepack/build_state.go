@@ -136,7 +136,7 @@ func (s *Service) RetryBuild(ctx context.Context, scope auth.Scope, id store.Off
 		DevicePublicKey: job.DevicePublicKey, DeviceAttestation: job.DeviceAttestation,
 		WrapSuite: job.WrapSuite, HybridDevicePublicKey: job.HybridDevicePublicKey,
 		SelectedVersions: job.SelectedVersions, Quality: job.Quality, PackID: id,
-		ManifestParts: job.ManifestParts,
+		ManifestParts: job.ManifestParts, ManifestPlayerSpec: job.ManifestPlayerSpec,
 	})
 	if err != nil {
 		return store.OfflinePackBuild{}, nil, err

@@ -1,0 +1,525 @@
+{
+  "$id": "https://beamfall.dev/contracts/player-spec/v1/schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Generated from internal/playerspec. Structural rules only: the cross-field rules (one home per concept, speed steps include 1, play-pause fits in primary, navigation, Actions, appliesTo selectors, requiredCapabilities used) are enforced by the core validator and pinned by vectors-resolution.json.",
+  "properties": {
+    "appliesTo": {
+      "additionalProperties": false,
+      "properties": {
+        "entityKinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "mediaClasses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "audioStage": {
+      "additionalProperties": false,
+      "properties": {
+        "artworkSlot": {
+          "enum": [
+            "poster",
+            "backdrop",
+            "thumb",
+            "logo",
+            "portrait",
+            "banner",
+            "clearart",
+            "disc",
+            "season-poster",
+            "square",
+            "none"
+          ],
+          "type": "string"
+        },
+        "subtitleLine": {
+          "enum": [
+            "container",
+            "artist",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "extends": {
+      "enum": [
+        "video",
+        "audio-track",
+        "audio-long-form",
+        "live"
+      ],
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+    },
+    "inputs": {
+      "additionalProperties": false,
+      "properties": {
+        "horizontal": {
+          "enum": [
+            "scrub",
+            "skip-interval",
+            "item",
+            "chapter",
+            "none"
+          ],
+          "type": "string"
+        },
+        "nextPrevious": {
+          "enum": [
+            "item",
+            "chapter",
+            "skip-interval"
+          ],
+          "type": "string"
+        },
+        "systemSkip": {
+          "enum": [
+            "interval",
+            "track"
+          ],
+          "type": "string"
+        },
+        "vertical": {
+          "enum": [
+            "default",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "markers": {
+      "additionalProperties": false,
+      "properties": {
+        "ad": {
+          "enum": [
+            "offer-skip",
+            "auto-skip",
+            "offer-next",
+            "none"
+          ],
+          "type": "string"
+        },
+        "credits": {
+          "enum": [
+            "offer-skip",
+            "auto-skip",
+            "offer-next",
+            "none"
+          ],
+          "type": "string"
+        },
+        "intro": {
+          "enum": [
+            "offer-skip",
+            "auto-skip",
+            "offer-next",
+            "none"
+          ],
+          "type": "string"
+        },
+        "recap": {
+          "enum": [
+            "offer-skip",
+            "auto-skip",
+            "offer-next",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "more": {
+      "items": {
+        "anyOf": [
+          {
+            "enum": [
+              "mark-played",
+              "go-to-container",
+              "share",
+              "add-to-playlist",
+              "download"
+            ],
+            "type": "string"
+          },
+          {
+            "pattern": "^action:[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        ],
+        "type": "string"
+      },
+      "maxItems": 8,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "playbackOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "key-tempo": {
+          "additionalProperties": false,
+          "properties": {
+            "offered": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "quality": {
+          "additionalProperties": false,
+          "properties": {
+            "offered": {
+              "enum": [
+                "when-video",
+                false
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "sleep-timer": {
+          "additionalProperties": false,
+          "properties": {
+            "endOfChapter": {
+              "type": "boolean"
+            },
+            "endOfItem": {
+              "type": "boolean"
+            },
+            "offered": {
+              "type": "boolean"
+            },
+            "presetsMinutes": {
+              "items": {
+                "maximum": 720,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 8,
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "type": "object"
+        },
+        "speed": {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "maximum": 1.5,
+              "minimum": 0.75,
+              "type": "number"
+            },
+            "offered": {
+              "type": "boolean"
+            },
+            "remember": {
+              "enum": [
+                "none",
+                "per-item",
+                "per-container",
+                "global"
+              ],
+              "type": "string"
+            },
+            "steps": {
+              "contains": {
+                "const": 1
+              },
+              "items": {
+                "maximum": 3,
+                "minimum": 0.5,
+                "type": "number"
+              },
+              "maxItems": 10,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "type": "object"
+        },
+        "trim-silence": {
+          "additionalProperties": false,
+          "properties": {
+            "offered": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "version": {
+          "additionalProperties": false,
+          "properties": {
+            "offered": {
+              "enum": [
+                "when-multiple",
+                false
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "queue": {
+      "additionalProperties": false,
+      "properties": {
+        "autoplayNext": {
+          "type": "boolean"
+        },
+        "countdownSeconds": {
+          "maximum": 60,
+          "minimum": 5,
+          "type": "integer"
+        },
+        "postPlay": {
+          "enum": [
+            "next-card",
+            "countdown",
+            "return",
+            "none"
+          ],
+          "type": "string"
+        },
+        "upNext": {
+          "enum": [
+            "container-order",
+            "queue",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "requiredCapabilities": {
+      "items": {
+        "enum": [
+          "playerspec-control-chapters",
+          "playerspec-control-favorite",
+          "playerspec-control-info",
+          "playerspec-control-key-tempo",
+          "playerspec-control-live-edge",
+          "playerspec-control-lyrics",
+          "playerspec-control-more",
+          "playerspec-control-next-chapter",
+          "playerspec-control-next-item",
+          "playerspec-control-previous-chapter",
+          "playerspec-control-previous-item",
+          "playerspec-control-restart",
+          "playerspec-control-skip-back",
+          "playerspec-control-skip-forward",
+          "playerspec-control-sleep-timer",
+          "playerspec-control-speed",
+          "playerspec-control-up-next",
+          "playerspec-control-visualizer",
+          "playerspec-horizontal-chapter",
+          "playerspec-horizontal-item",
+          "playerspec-horizontal-scrub",
+          "playerspec-horizontal-skip-interval",
+          "playerspec-marker-auto-skip",
+          "playerspec-marker-offer-next",
+          "playerspec-marker-offer-skip",
+          "playerspec-more-action",
+          "playerspec-more-add-to-playlist",
+          "playerspec-more-download",
+          "playerspec-more-go-to-container",
+          "playerspec-more-mark-played",
+          "playerspec-more-share",
+          "playerspec-next-previous-chapter",
+          "playerspec-next-previous-item",
+          "playerspec-next-previous-skip-interval",
+          "playerspec-option-key-tempo",
+          "playerspec-option-quality",
+          "playerspec-option-sleep-timer",
+          "playerspec-option-speed",
+          "playerspec-option-trim-silence",
+          "playerspec-option-version",
+          "playerspec-post-play-countdown",
+          "playerspec-post-play-next-card",
+          "playerspec-post-play-return",
+          "playerspec-system-skip-interval",
+          "playerspec-system-skip-track",
+          "playerspec-tab-chapters",
+          "playerspec-tab-items",
+          "playerspec-tab-lyrics",
+          "playerspec-tab-playback",
+          "playerspec-tab-queue",
+          "playerspec-tab-tech",
+          "playerspec-up-next-container-order",
+          "playerspec-up-next-queue",
+          "playerspec-vertical-default"
+        ],
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schemaVersion": {
+      "description": "A value newer than the reader's is ignored with a warning.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "sheet": {
+      "additionalProperties": false,
+      "properties": {
+        "tabs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "tab": {
+                "enum": [
+                  "info",
+                  "tech",
+                  "chapters",
+                  "items",
+                  "audio",
+                  "subtitles",
+                  "playback",
+                  "lyrics",
+                  "queue"
+                ],
+                "type": "string"
+              },
+              "when": {
+                "enum": [
+                  "always",
+                  "has-chapters",
+                  "has-items",
+                  "has-video",
+                  "has-multiple-audio",
+                  "has-subtitles",
+                  "has-lyrics",
+                  "has-multiple-versions"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "tab"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "skip": {
+      "additionalProperties": false,
+      "properties": {
+        "back": {
+          "maximum": 300,
+          "minimum": 5,
+          "type": "integer"
+        },
+        "forward": {
+          "maximum": 300,
+          "minimum": 5,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "stage": {
+      "enum": [
+        "video",
+        "audio",
+        "auto"
+      ],
+      "type": "string"
+    },
+    "transport": {
+      "additionalProperties": false,
+      "properties": {
+        "primary": {
+          "items": {
+            "enum": [
+              "play-pause",
+              "skip-back",
+              "skip-forward",
+              "previous-item",
+              "next-item",
+              "previous-chapter",
+              "next-chapter",
+              "restart",
+              "live-edge",
+              "speed",
+              "sleep-timer",
+              "chapters",
+              "up-next",
+              "lyrics",
+              "visualizer",
+              "favorite",
+              "audio-subtitles",
+              "key-tempo",
+              "info",
+              "more"
+            ],
+            "type": "string"
+          },
+          "maxItems": 5,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "secondary": {
+          "items": {
+            "enum": [
+              "play-pause",
+              "skip-back",
+              "skip-forward",
+              "previous-item",
+              "next-item",
+              "previous-chapter",
+              "next-chapter",
+              "restart",
+              "live-edge",
+              "speed",
+              "sleep-timer",
+              "chapters",
+              "up-next",
+              "lyrics",
+              "visualizer",
+              "favorite",
+              "audio-subtitles",
+              "key-tempo",
+              "info",
+              "more"
+            ],
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id"
+  ],
+  "title": "Beamfall plugin-declared Player Spec v1 (declared form)",
+  "type": "object"
+}

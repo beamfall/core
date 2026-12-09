@@ -104,6 +104,7 @@ var exactRouteClasses = map[string]AccessClass{
 	"GET " + subscriptionExportPath:     AccessPrivateUI,
 	"POST /api/playback-info":           AccessPrivateUI,
 	"POST /api/preview-info":            AccessPrivateUI,
+	"POST /api/player-spec/resolve":     AccessPrivateUI,
 	"POST /api/beam/offers":             AccessPrivateUI,
 	"POST /api/beam/claims":             AccessPrivateUI,
 	"POST /api/pairing-codes":           AccessPrivateUI,

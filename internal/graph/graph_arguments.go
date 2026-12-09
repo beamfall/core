@@ -279,6 +279,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "devicePublicKey", Kind: "string", Optional: true},
 		{Name: "hybridDevicePublicKey", Kind: "string", Optional: true},
 		{Name: "manifestParts", Kind: "boolean", Optional: true},
+		{Name: "manifestPlayerSpec", Kind: "boolean", Optional: true},
 		{Name: "quality", Kind: "string", Optional: true},
 		{Name: "selectedVersions", Kind: "object", Optional: true},
 		{Name: "targetKind", Kind: "string"},

@@ -11,6 +11,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/encderiv"
+	"github.com/beamfall/core/internal/playerspec"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -21,6 +22,16 @@ type deviceRegistration struct {
 
 func (s *Service) SetDeviceKeyAttestationVerifier(verifier DeviceKeyAttestationVerifier) {
 	s.attester = verifier
+}
+
+// PlayerSpecResolver resolves an item's Player Spec for its manifest entry,
+// without the user layer (ADR-0246 §4.3). It must not fail.
+type PlayerSpecResolver func(ctx context.Context, scope auth.Scope, media store.Media) playerspec.OfflineSpec
+
+// SetPlayerSpecResolver wires Player Spec resolution for manifests. Without
+// one, manifests carry no player_spec even for a client that accepts it.
+func (s *Service) SetPlayerSpecResolver(resolve PlayerSpecResolver) {
+	s.playerSpecs = resolve
 }
 
 func (s *Service) SetPackRoot(root string) {

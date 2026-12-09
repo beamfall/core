@@ -368,6 +368,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, subscriptionExportPath, reveal.ContentBytes, s.exportSubscriptions)
 	s.handle(http.MethodPost, "/api/playback-info", reveal.ContentJSON, s.playbackInfo)
 	s.handle(http.MethodPost, "/api/preview-info", reveal.ContentJSON, s.previewInfo)
+	s.handle(http.MethodPost, "/api/player-spec/resolve", reveal.ContentJSON, s.resolvePlayerSpec)
 	s.handle(http.MethodPost, "/api/beam/offers", reveal.ContentJSON, s.createBeamOffer)
 	s.handle(http.MethodPost, "/api/beam/claims", reveal.ContentJSON, s.claimBeamOffer)
 	s.handle(http.MethodPost, "/api/pairing-codes", reveal.ContentJSON, s.createPairingCode)
@@ -1446,6 +1447,39 @@ func (s *Server) playbackInfo(w http.ResponseWriter, r *http.Request) {
 		InfoResponse:            resp,
 		SystemSurfaceDisclosure: s.mediaSystemSurfaceDisclosure(r.Context(), scope, store.MediaID(req.MediaID)),
 	})
+}
+
+// resolvePlayerSpec re-resolves the Player Spec of an item another session is
+// playing against the caller's own rendering capabilities (ADR-0246 §4.3).
+// It opens no playback session and issues no Stream Token.
+func (s *Server) resolvePlayerSpec(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
+	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
+	if err != nil {
+		writePlaybackScopeError(w, r, err)
+		return
+	}
+	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
+		return
+	}
+	var req playback.ResolvePlayerSpecRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeDecodeError(w, r, err)
+		return
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled && !s.playerCommandedAllowed(r.Context(), scope, store.MediaID(req.MediaID)) {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+		return
+	}
+	resp, err := s.playback.ResolvePlayerSpec(r.Context(), scope, req)
+	if err != nil {
+		writePlaybackError(w, r, "player spec unavailable", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) previewInfo(w http.ResponseWriter, r *http.Request) {

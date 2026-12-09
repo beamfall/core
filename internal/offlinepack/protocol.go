@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/beamfall/core/internal/playerspec"
 )
 
 const (
@@ -77,6 +79,11 @@ type ManifestItem struct {
 	SHA256          string           `json:"sha256"`
 	PartOrdinal     int              `json:"part_ordinal,omitempty"`
 	Markers         []ManifestMarker `json:"markers,omitempty"`
+	// PlayerSpec is the item's Player Spec resolved without the user layer
+	// (ADR-0246 §4.3), on Part 0 only, for a client that declared
+	// ManifestPlayerSpec. The client compares its digest with a fresh
+	// resolution on reconnect.
+	PlayerSpec *playerspec.OfflineSpec `json:"player_spec,omitempty"`
 }
 
 // ManifestMarker is a chapter Marker carried in the manifest for offline
@@ -354,11 +361,11 @@ func validateGrantBindings(c GrantClaims, e GrantExpectations) error {
 }
 
 // validManifestParts checks an item's Part ordinal and chapter Markers: a
-// non-negative ordinal, Markers only on Part 0, and finite Marker times with
-// any end after its start.
+// non-negative ordinal, Markers and a Player Spec only on Part 0, and finite
+// Marker times with any end after its start.
 func validManifestParts(item ManifestItem) bool {
 	if item.PartOrdinal < 0 || len(item.Markers) > MaxManifestMarkers ||
-		(item.PartOrdinal != 0 && len(item.Markers) > 0) {
+		(item.PartOrdinal != 0 && (len(item.Markers) > 0 || item.PlayerSpec != nil)) {
 		return false
 	}
 	for _, marker := range item.Markers {

@@ -1636,6 +1636,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	offlinePackAuthority.SetIssueEnabled(!cfg.Role.Attached())
 	offlinePacks := offlinepack.NewService(st, offlinePackAuthority, readClock)
 	offlinePacks.SetPackRoot(filepath.Join(cfg.DataDir, store.OfflinePackDirName))
+	// Manifests carry each item's Player Spec without the user layer, for a
+	// client that asks (ADR-0246 §4.3).
+	offlinePacks.SetPlayerSpecResolver(playbackInfo.OfflinePlayerSpec)
 	// A crash mid-build can leave encrypted staging files whose keys died
 	// with the process; reclaim them before any build runs.
 	if err := offlinePacks.SweepStaging(); err != nil {

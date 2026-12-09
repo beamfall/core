@@ -165,6 +165,9 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 		TargetRef:        stringVar(req, "targetRef"),
 		SelectedVersions: selectedVersionsFromVariables(req),
 		ManifestParts:    boolVar(req, "manifestParts"),
+		// The kits that predate ADR-0246 reject an unknown manifest item
+		// field, so the Player Spec rides only when the client asks.
+		ManifestPlayerSpec: boolVar(req, "manifestPlayerSpec"),
 	}
 	var err error
 	build.DevicePublicKey, err = decodeOfflinePackBytes(req, "devicePublicKey")
@@ -204,7 +207,7 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 	if _, err := h.store.EnqueueJob(ctx, store.Job{
 		Kind:      offlinepack.BuildJobKind,
 		Class:     store.JobClassInteractive,
-		DedupeKey: offlinePackBuildDedupeKey(scope.ProfileID, kind, build.TargetRef) + manifestPartsKey(build.ManifestParts) + wrapRecipientKey(build),
+		DedupeKey: offlinePackBuildDedupeKey(scope.ProfileID, kind, build.TargetRef) + manifestPartsKey(build.ManifestParts) + manifestPlayerSpecKey(build.ManifestPlayerSpec) + wrapRecipientKey(build),
 		Payload:   payload,
 		CreatedAt: started,
 	}); err != nil {
@@ -254,7 +257,7 @@ func (h *Handler) queueOfflinePackBuild(ctx context.Context, scope auth.Scope, b
 	job, err := h.store.EnqueueJob(ctx, store.Job{
 		Kind:      offlinepack.BuildJobKind,
 		Class:     store.JobClassBackground,
-		DedupeKey: offlinePackQueueDedupeKey(scope, build.TargetKind, build.TargetRef, build.Quality, build.SelectedVersions, build.ManifestParts) + wrapRecipientKey(build),
+		DedupeKey: offlinePackQueueDedupeKey(scope, build.TargetKind, build.TargetRef, build.Quality, build.SelectedVersions, build.ManifestParts) + manifestPlayerSpecKey(build.ManifestPlayerSpec) + wrapRecipientKey(build),
 		Payload:   payload,
 		CreatedAt: time.Now().UTC(),
 	})
@@ -334,7 +337,7 @@ func (h *Handler) retryOfflinePack(ctx context.Context, scope auth.Scope, req re
 			// The original build's key: an operator jobRetry keeps that key, so
 			// a retry from either side joins the other's active job instead of
 			// running a second builder for the same pack ID.
-			DedupeKey: offlinePackQueueDedupeKey(scope, job.TargetKind, job.TargetRef, job.Quality, job.SelectedVersions, job.ManifestParts) + wrapRecipientKey(offlinepack.BuildPackRequest{
+			DedupeKey: offlinePackQueueDedupeKey(scope, job.TargetKind, job.TargetRef, job.Quality, job.SelectedVersions, job.ManifestParts) + manifestPlayerSpecKey(job.ManifestPlayerSpec) + wrapRecipientKey(offlinepack.BuildPackRequest{
 				WrapSuite: job.WrapSuite, HybridDevicePublicKey: job.HybridDevicePublicKey,
 			}),
 			Payload:   payload,
@@ -434,6 +437,15 @@ func wrapRecipientKey(build offlinepack.BuildPackRequest) string {
 func manifestPartsKey(manifestParts bool) string {
 	if manifestParts {
 		return "\x1fparts"
+	}
+	return ""
+}
+
+// manifestPlayerSpecKey keeps a build whose manifest carries Player Specs
+// apart from one whose manifest must not.
+func manifestPlayerSpecKey(playerSpec bool) string {
+	if playerSpec {
+		return "\x1fplayerspec"
 	}
 	return ""
 }

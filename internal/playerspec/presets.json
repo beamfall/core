@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "presetsVersion": "1.0.0",
+  "presets": {
+    "video": {
+      "stage": "video",
+      "audioStage": { "artworkSlot": "poster", "subtitleLine": "container" },
+      "transport": { "primary": ["play-pause"], "secondary": [] },
+      "skip": { "back": 10, "forward": 10 },
+      "inputs": { "horizontal": "scrub", "nextPrevious": "item", "vertical": "default", "systemSkip": "interval" },
+      "sheet": {
+        "tabs": [
+          { "tab": "info" },
+          { "tab": "tech" },
+          { "tab": "chapters", "when": "has-chapters" },
+          { "tab": "items", "when": "has-items" },
+          { "tab": "audio" },
+          { "tab": "subtitles" },
+          { "tab": "playback" }
+        ]
+      },
+      "playbackOptions": {
+        "speed": { "offered": true, "steps": [0.5, 0.75, 1, 1.25, 1.5, 2], "default": 1, "remember": "none" },
+        "sleep-timer": { "offered": false, "presetsMinutes": [15, 30, 45, 60], "endOfItem": true, "endOfChapter": false },
+        "trim-silence": { "offered": false },
+        "key-tempo": { "offered": false },
+        "quality": { "offered": "when-video" },
+        "version": { "offered": "when-multiple" }
+      },
+      "queue": { "upNext": "container-order", "autoplayNext": true, "postPlay": "next-card", "countdownSeconds": 10 },
+      "markers": { "intro": "offer-skip", "recap": "offer-skip", "credits": "offer-next", "ad": "offer-skip" },
+      "more": []
+    },
+    "audio-track": {
+      "stage": "audio",
+      "audioStage": { "artworkSlot": "square", "subtitleLine": "artist" },
+      "transport": { "primary": ["previous-item", "play-pause", "next-item"], "secondary": ["favorite", "lyrics", "up-next", "visualizer", "more"] },
+      "skip": { "back": 10, "forward": 10 },
+      "inputs": { "horizontal": "item", "nextPrevious": "item", "vertical": "default", "systemSkip": "track" },
+      "sheet": {
+        "tabs": [
+          { "tab": "info" },
+          { "tab": "lyrics", "when": "has-lyrics" },
+          { "tab": "queue" }
+        ]
+      },
+      "playbackOptions": {
+        "speed": { "offered": false, "steps": [0.5, 0.75, 1, 1.25, 1.5, 2], "default": 1, "remember": "none" },
+        "sleep-timer": { "offered": false, "presetsMinutes": [15, 30, 45, 60], "endOfItem": true, "endOfChapter": false },
+        "trim-silence": { "offered": false },
+        "key-tempo": { "offered": false },
+        "quality": { "offered": "when-video" },
+        "version": { "offered": "when-multiple" }
+      },
+      "queue": { "upNext": "queue", "autoplayNext": true, "postPlay": "none", "countdownSeconds": 10 },
+      "markers": { "intro": "none", "recap": "none", "credits": "none", "ad": "none" },
+      "more": []
+    },
+    "audio-long-form": {
+      "stage": "audio",
+      "audioStage": { "artworkSlot": "poster", "subtitleLine": "container" },
+      "transport": { "primary": ["skip-back", "play-pause", "skip-forward"], "secondary": ["speed", "sleep-timer", "chapters", "up-next", "more"] },
+      "skip": { "back": 15, "forward": 30 },
+      "inputs": { "horizontal": "skip-interval", "nextPrevious": "chapter", "vertical": "default", "systemSkip": "interval" },
+      "sheet": {
+        "tabs": [
+          { "tab": "info" },
+          { "tab": "chapters", "when": "has-chapters" },
+          { "tab": "playback" }
+        ]
+      },
+      "playbackOptions": {
+        "speed": { "offered": true, "steps": [0.75, 1, 1.25, 1.5, 1.75, 2], "default": 1, "remember": "per-container" },
+        "sleep-timer": { "offered": true, "presetsMinutes": [5, 15, 30, 45, 60], "endOfItem": true, "endOfChapter": true },
+        "trim-silence": { "offered": false },
+        "key-tempo": { "offered": false },
+        "quality": { "offered": "when-video" },
+        "version": { "offered": "when-multiple" }
+      },
+      "queue": { "upNext": "container-order", "autoplayNext": true, "postPlay": "next-card", "countdownSeconds": 10 },
+      "markers": { "intro": "offer-skip", "recap": "none", "credits": "none", "ad": "offer-skip" },
+      "more": ["mark-played", "go-to-container"]
+    },
+    "live": {
+      "stage": "video",
+      "audioStage": { "artworkSlot": "poster", "subtitleLine": "container" },
+      "transport": { "primary": ["play-pause", "live-edge"], "secondary": [] },
+      "skip": { "back": 10, "forward": 10 },
+      "inputs": { "horizontal": "scrub", "nextPrevious": "item", "vertical": "default", "systemSkip": "interval" },
+      "sheet": {
+        "tabs": [
+          { "tab": "info" },
+          { "tab": "tech" },
+          { "tab": "audio" },
+          { "tab": "subtitles" }
+        ]
+      },
+      "playbackOptions": {
+        "speed": { "offered": false, "steps": [0.5, 0.75, 1, 1.25, 1.5, 2], "default": 1, "remember": "none" },
+        "sleep-timer": { "offered": false, "presetsMinutes": [15, 30, 45, 60], "endOfItem": true, "endOfChapter": false },
+        "trim-silence": { "offered": false },
+        "key-tempo": { "offered": false },
+        "quality": { "offered": "when-video" },
+        "version": { "offered": false }
+      },
+      "queue": { "upNext": "none", "autoplayNext": false, "postPlay": "none", "countdownSeconds": 10 },
+      "markers": { "intro": "none", "recap": "none", "credits": "none", "ad": "none" },
+      "more": []
+    }
+  }
+}
