@@ -1990,6 +1990,12 @@ func (r Rendition) videoArgs() []string {
 			"-crf", r.softwareCRF(),
 			"-sc_threshold", "0",
 			"-pix_fmt", "yuv420p",
+			"-profile:v", SoftwareH264Profile,
+		}
+		// A level is pinned only where the rendition's size is known to fit
+		// it; an encode at source size leaves the level to libx264.
+		if r.Height > 0 && r.Height <= SoftwareH264MaxHeight {
+			args = append(args, "-level:v", SoftwareH264Level)
 		}
 	}
 	if r.needsToneMap() {
@@ -2001,6 +2007,26 @@ func (r Rendition) videoArgs() []string {
 		)
 	}
 	return args
+}
+
+// The libx264 path pins its profile, and its level for rungs up to
+// SoftwareH264MaxHeight, so the HLS master can advertise an exact RFC 6381
+// CODECS value (CORE-216). SoftwareH264CodecsTag is that value for High
+// profile (0x64), no constraint flags, level 4.2 (0x2A): 1080p at 60 fps.
+const (
+	SoftwareH264Profile   = "high"
+	SoftwareH264Level     = "4.2"
+	SoftwareH264MaxHeight = 1080
+	SoftwareH264CodecsTag = "avc1.64002a"
+)
+
+// SoftwareH264Under reports that an H.264 rendition started under policy
+// encodes with libx264: the policy is software-only, or the runner has no
+// verified hardware encoder.
+//
+//io:ignore — in-memory capability check, not an I/O operation (cmd/ioe2e ledger).
+func (r *Runner) SoftwareH264Under(policy EncodePolicy) bool {
+	return policy.SoftwareOnly || r.hwAccel == ""
 }
 
 // softwareCRF is libx264's constant-rate factor for the Console quality.

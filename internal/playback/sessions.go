@@ -61,6 +61,7 @@ type transcodeCodecSupporter interface {
 type encodePolicySource interface {
 	EncodePolicy() ffmpeg.EncodePolicy
 	SupportsTranscodeCodecUnder(policy ffmpeg.EncodePolicy, codec string) bool
+	SoftwareH264Under(policy ffmpeg.EncodePolicy) bool
 }
 
 // SessionKey identifies one transcode session: the same auth session asking
@@ -1862,7 +1863,8 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		if s.writeSetupPlaylist != nil {
 			write = func(rel string, data []byte) error { return s.writeSetupPlaylist(session, rel, data) }
 		}
-		err = writeSessionPlaylists(dir, requestedRungs, durationSeconds, timeline, primed, write)
+		advertise := s.advertisesCodecs(policy, audioProfile)
+		err = writeSessionPlaylists(dir, requestedRungs, advertise, durationSeconds, timeline, primed, write)
 	}
 	if err == nil && burnText && burnSubtitleIndex >= 0 {
 		session.burnSubtitleFile, session.burnFontsDir, err = s.extractBurnSubtitle(ctx, src, dir, burnSubtitleIndex)
@@ -2004,8 +2006,8 @@ func rungsEqual(left, right []Rung) bool {
 // playlist each variant serves before a single segment exists. The audio-copy
 // rung's playlist follows timeline when there is one. write stores one
 // playlist under its slash-separated name relative to dir.
-func writeSessionPlaylists(dir string, rungs []Rung, durationSeconds int, timeline *keyframeTimeline, primed primedGrid, write func(rel string, data []byte) error) error {
-	if err := write(masterPlaylistName, []byte(masterPlaylist(rungs))); err != nil {
+func writeSessionPlaylists(dir string, rungs []Rung, codecs bool, durationSeconds int, timeline *keyframeTimeline, primed primedGrid, write func(rel string, data []byte) error) error {
+	if err := write(masterPlaylistName, []byte(masterPlaylist(rungs, codecs))); err != nil {
 		return err
 	}
 	for _, rung := range rungs {
@@ -2563,8 +2565,9 @@ func primedAACGrid(source store.MediaFileStream, audioProfile ffmpeg.AudioProfil
 // source can back appear (rungsFor already enforced the never-upscale rule),
 // and BANDWIDTH is the encoder's enforced ceiling — the advertisement is
 // honest by construction. RESOLUTION is declared only when the source
-// dimensions are known.
-func masterPlaylist(rungs []Rung) string {
+// dimensions are known. CODECS is declared only when codecs is set and the
+// rung's codec string is exact (rungCodecs, CORE-216).
+func masterPlaylist(rungs []Rung, codecs bool) string {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	b.WriteString("#EXT-X-VERSION:7\n")
@@ -2573,10 +2576,35 @@ func masterPlaylist(rungs []Rung) string {
 		if rung.Width > 0 && rung.Height > 0 {
 			b.WriteString(fmt.Sprintf(",RESOLUTION=%dx%d", rung.Width, rung.Height))
 		}
+		if tag := rungCodecs(rung); codecs && tag != "" {
+			fmt.Fprintf(&b, ",CODECS=%q", tag)
+		}
 		b.WriteString("\n")
 		b.WriteString(rung.ID + "/index.m3u8\n")
 	}
 	return b.String()
+}
+
+// rungCodecs is the exact RFC 6381 CODECS value of a rung encoded by libx264
+// with AAC-LC audio, or "" when no exact value is guaranteed: copied video,
+// audio-only, HEVC, or a size outside the pinned level.
+func rungCodecs(rung Rung) string {
+	if rung.CopyVideo || rung.AudioOnly || (rung.Codec != "" && rung.Codec != "h264") ||
+		rung.Height <= 0 || rung.Height > ffmpeg.SoftwareH264MaxHeight {
+		return ""
+	}
+	return ffmpeg.SoftwareH264CodecsTag + ",mp4a.40.2"
+}
+
+// advertisesCodecs reports whether a session's master may declare CODECS: its
+// H.264 rungs are encoded by libx264 (hardware encoders pick their own
+// profile and level) and its audio is AAC-LC.
+func (s *Sessions) advertisesCodecs(policy *ffmpeg.EncodePolicy, audio ffmpeg.AudioProfile) bool {
+	if audio.Codec != "" && audio.Codec != "aac" {
+		return false
+	}
+	source, ok := s.transcoder.(encodePolicySource)
+	return ok && policy != nil && source.SoftwareH264Under(*policy)
 }
 
 // vodPlaylist synthesizes the full VOD playlist for a known duration so the
