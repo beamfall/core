@@ -139,7 +139,7 @@ func (s *Sessions) reserveScratchLocked(path *scratchPath, rungs []Rung, space s
 		return false, fmt.Errorf("%w: transcode scratch headroom would be exhausted", ErrTranscodeCapacity)
 	}
 	safeGrowth := space.available - headroom
-	pending := s.scratchReservedBytes - min(s.scratchReservedBytes, s.scratchObservedBytes)
+	pending := s.scratchPendingLocked()
 	if pending > safeGrowth || delta > safeGrowth-pending {
 		return false, fmt.Errorf("%w: transcode scratch headroom would be exhausted", ErrTranscodeCapacity)
 	}
@@ -194,7 +194,7 @@ func (s *Sessions) admitScratchWrite(path *scratchPath, bytes uint64) error {
 	if delta == 0 || path.reservedBytes > math.MaxUint64-delta || s.scratchReservedBytes > math.MaxUint64-delta {
 		return fmt.Errorf("%w: scratch reservation accounting overflow", ErrTranscodeCapacity)
 	}
-	pending := s.scratchReservedBytes - min(s.scratchReservedBytes, s.scratchObservedBytes)
+	pending := s.scratchPendingLocked()
 	headroom := s.scratchHeadroomBytes
 	if headroom == 0 {
 		headroom = max(defaultScratchMinHeadroom, space.total/defaultScratchHeadroomPct)
@@ -218,6 +218,16 @@ func (s *Sessions) admitScratchWrite(path *scratchPath, bytes uint64) error {
 	return nil
 }
 
+// scratchPendingLocked is the growth still owed against free space: reserved
+// but unwritten bytes, plus admitted writes a probe may not have seen yet.
+func (s *Sessions) scratchPendingLocked() uint64 {
+	pending := s.scratchReservedBytes - min(s.scratchReservedBytes, s.scratchObservedBytes)
+	if pending > math.MaxUint64-s.scratchInflightBytes {
+		return math.MaxUint64
+	}
+	return pending + s.scratchInflightBytes
+}
+
 func (s *Sessions) scratchWritableLocked(path *scratchPath) bool {
 	if path == nil {
 		return false
@@ -235,6 +245,11 @@ func (s *Sessions) consumeScratchWriteLocked(path *scratchPath, bytes uint64) bo
 	}
 	path.observedBytes += bytes
 	s.scratchObservedBytes += bytes
+	// The write is admitted before it reaches the filesystem, so a concurrent
+	// probe may not yet see it. Each session's writes are serial, so only its
+	// latest admitted write can be in flight; hold it back from free space.
+	s.scratchInflightBytes = s.scratchInflightBytes - path.inflightBytes + bytes
+	path.inflightBytes = bytes
 	return true
 }
 
@@ -259,7 +274,7 @@ func (s *Sessions) admitScratchResume(path *scratchPath) error {
 	if space.available <= headroom {
 		return fmt.Errorf("%w: transcode scratch headroom would be exhausted", ErrTranscodeCapacity)
 	}
-	pending := s.scratchReservedBytes - min(s.scratchReservedBytes, s.scratchObservedBytes)
+	pending := s.scratchPendingLocked()
 	if pending > space.available-headroom {
 		return fmt.Errorf("%w: transcode scratch headroom would be exhausted", ErrTranscodeCapacity)
 	}
@@ -270,6 +285,8 @@ func (s *Sessions) releaseScratchReservationLocked(path *scratchPath) {
 	if path == nil || path.reservedBytes == 0 {
 		return
 	}
+	s.scratchInflightBytes -= min(s.scratchInflightBytes, path.inflightBytes)
+	path.inflightBytes = 0
 	if path.reservedBytes > s.scratchReservedBytes || path.observedBytes > path.reservedBytes || path.observedBytes > s.scratchObservedBytes {
 		// Corrupt accounting must leak capacity rather than erase another
 		// session's charge and permit unsafe over-admission.
