@@ -114,6 +114,21 @@ find_manifest_above() {
   return 1
 }
 
+# A discovered workspace is often the shared checkout, which goes stale: on 2026-12-09 it was
+# ten commits behind origin with uncommitted registry edits, and two core gates failed on a
+# pin origin had already moved (CORE-1597). When the discovered root is itself a git checkout
+# with an origin/main, its registry must match origin/main. A layout from
+# script/fresh-siblings.sh is not its own checkout, so it is trusted as laid out; an explicit
+# BEAMFALL_WORKSPACE_ROOT is trusted as given.
+require_current_registry() {
+  local root="$1" top
+  top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  [[ "$(cd "$top" && pwd -P)" == "$(cd "$root" && pwd -P)" ]] || return 0
+  git -C "$root" rev-parse --verify --quiet origin/main >/dev/null || return 0
+  git -C "$root" diff --quiet origin/main -- "$WORKSPACE_CONTRACT_REGISTRY" \
+    || fail "workspace contract registry is not origin/main: $root/$WORKSPACE_CONTRACT_REGISTRY differs from that checkout's origin/main (behind, ahead or locally edited). Gate from a fresh layout (script/fresh-siblings.sh in the workspace, with this checkout inside it) or set BEAMFALL_WORKSPACE_ROOT"
+}
+
 resolve_workspace_registry() {
   local root="${BEAMFALL_WORKSPACE_ROOT:-}" common
   if [[ -z "$root" ]]; then
@@ -132,6 +147,7 @@ resolve_workspace_registry() {
     || fail "workspace contract registry unresolved: set BEAMFALL_WORKSPACE_ROOT to the workspace checkout holding $WORKSPACE_CONTRACT_REGISTRY (no $WORKSPACE_MANIFEST above $ROOT)"
   [[ -f "$root/$WORKSPACE_CONTRACT_REGISTRY" ]] \
     || fail "workspace contract registry missing: $root/$WORKSPACE_CONTRACT_REGISTRY (BEAMFALL_WORKSPACE_ROOT=${BEAMFALL_WORKSPACE_ROOT:-<unset>})"
+  [[ -n "${BEAMFALL_WORKSPACE_ROOT:-}" ]] || require_current_registry "$root"
   printf '%s\n' "$root/$WORKSPACE_CONTRACT_REGISTRY"
 }
 
@@ -261,7 +277,9 @@ if not isinstance(consumer_version, str) or semver.fullmatch(consumer_version) i
 if registry_version != consumer_version:
     fail(
         f"consumer contract version mismatch: registry_pinned_version={registry_version} "
-        f"consumer_contract_version={consumer_version} consumer_commit={consumer_commit}"
+        f"consumer_contract_version={consumer_version} consumer_commit={consumer_commit}; "
+        f"either the workspace registry ({registry_path}) is stale or the {consumer_repo} pin in "
+        "testing/release-gates/gate-commands.tsv no longer carries the registry's version"
     )
 print(
     f"CONTRACT consumer repo={consumer_repo} registry_pinned_version={registry_version} "

@@ -152,6 +152,29 @@ run_case linked-worktree
 grep -F "REGISTRY workspace path=$WORKSPACE/contracts/registry.json" "$CASE_LOG" >/dev/null \
   || fail_case "linked worktree did not resolve the workspace registry via the git common dir"
 
+# A discovered workspace that is its own checkout must carry origin/main's registry: the
+# shared checkout goes stale, and two core gates once failed on a pin origin had already
+# moved (CORE-1597). An explicit BEAMFALL_WORKSPACE_ROOT is trusted as given.
+git -C "$WORKSPACE" init -q
+git -C "$WORKSPACE" add contracts/registry.json workspace-repos.json
+git -C "$WORKSPACE" -c commit.gpgsign=false -c user.name='Beamfall Test' \
+  -c user.email=test@beamfall.invalid commit -qm workspace
+git -C "$WORKSPACE" update-ref refs/remotes/origin/main HEAD
+run_case workspace-checkout-current
+[[ "$CASE_STATUS" -eq 0 ]] || fail_case "workspace checkout matching origin/main failed"
+printf '%s\n' \
+  '{"schemaVersion":1, "boundaries":[{"id":"client-core-wire","consumers":[{"repo":"beamfall-web","pinnedVersion":"1.0.0"}]}]}' \
+  >"$WORKSPACE/contracts/registry.json"
+run_case workspace-checkout-stale
+[[ "$CASE_STATUS" -ne 0 ]] || fail_case "workspace registry differing from origin/main did not fail closed"
+grep -F "workspace contract registry is not origin/main: $WORKSPACE/contracts/registry.json" "$CASE_LOG" >/dev/null \
+  || fail_case "stale workspace registry diagnostic not found"
+CASE_WORKSPACE="$WORKSPACE"
+run_case workspace-checkout-explicit
+[[ "$CASE_STATUS" -eq 0 ]] || fail_case "explicit BEAMFALL_WORKSPACE_ROOT was not trusted as given"
+CASE_WORKSPACE=""
+git -C "$WORKSPACE" checkout -q -- contracts/registry.json
+
 # A workspace sibling holding the pin is cloned locally instead of the remote;
 # one without it falls back to the default remote; an explicit source wins
 # (CORE-1550).
@@ -175,4 +198,4 @@ run_case explicit-source
 grep -F "CHECKOUT consumer sha=$CONSUMER_SHA source=$CONSUMER" "$CASE_LOG" >/dev/null \
   || fail_case "explicit consumer source did not win over the workspace sibling"
 
-echo "crossrepo-conformance_pin_test: OK (no-workspace/missing-registry/missing/unresolvable RED; exact pin resolved $CONSUMER_SHA against the workspace registry, also from a linked worktree outside it; workspace sibling used only when it holds the pin)"
+echo "crossrepo-conformance_pin_test: OK (no-workspace/missing-registry/missing/unresolvable RED; exact pin resolved $CONSUMER_SHA against the workspace registry, also from a linked worktree outside it; a discovered workspace registry off origin/main RED; workspace sibling used only when it holds the pin)"

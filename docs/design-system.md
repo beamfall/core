@@ -105,6 +105,12 @@ should feel like a native media client, not an admin app with videos.
 
 Default theme: Cinema Dark.
 
+Atmosphere: depth comes from stepped dark neutral surfaces with hairline borders and, at most, a
+soft beam glow. No purple or blue gradients, gradient text, accent-tinted glass or branded display
+fonts; type is the platform system font. The beam accent (`color.beam.500`) marks focus and
+playback progress and stays under 10% of any Viewer screen. Hero, detail and top-navigation
+recipes: [Viewer hero and detail treatment](#viewer-hero-and-detail-treatment).
+
 Key patterns:
 
 - Profile picker and PIN entry
@@ -370,7 +376,7 @@ skip, hydration policy, and accessibility semantics.
 
 | Section | Purpose | Key behavior |
 |---|---|---|
-| `hero` | Prominent featured Media, Entity, or Library state | One focusable primary action, optional secondary action, backdrop or generated art, no autoplay video by default |
+| `hero` | Prominent featured Media, Entity, or Library state | One focusable primary action, optional secondary action, backdrop or generated art, no autoplay video by default; Viewer treatment (logo lockup, frosted metadata panel, page dots and arrows) in [Viewer hero and detail treatment](#viewer-hero-and-detail-treatment) |
 | `shelf` | Horizontal rail for bounded browse | Max visible source set before See All, focus-restoring, fast inertial movement on TV |
 | `grid` | Paginated or virtualized browse | Stable item geometry, filter/sort aware, keyboard and D-pad pagination |
 | `list` | Dense or metadata-heavy rows | Good for Manager and Console, supports multi-select where authorized |
@@ -466,6 +472,41 @@ Required modules:
 - Field provenance and locks in Manager mode
 - File facts and stream inventory in Manager mode
 
+### Viewer hero and detail treatment
+
+Art first, one white primary action, quiet metadata. The board and the exact recipe values (panel
+fill and blur, scrims, logo boxes, targets, contrast) are in
+`beamfall-design-system/mockups/viewer-cinematic/` and
+`beamfall-design-system/docs/design/viewer-cinematic.md` (CORE-3917). They build on the
+`logo` slot (CORE-0314, CORE-0323 tvOS) and the web detail lockup (CORE-1785).
+
+- **Logo lockup.** The `logo` artwork is the title, fitted inside the surface's logo box and
+  aligned to the lead edge. With no logo, or one that fails to load, the title renders in the
+  Display role, two lines at most. The accessible name is always the title.
+- **Hero.** Full-bleed `backdrop` under a lead-edge scrim. Below the logo, a frosted metadata panel
+  holds year, Certification, runtime, genres, the Scores line and a 2 to 3 line synopsis; muted
+  text on it meets 4.5:1 even over a white frame. Then one white Play and at most two quiet
+  actions. Page dots, plus previous and next arrows on TV and web, page the hero.
+- **Detail order.** Logo lockup, one dense metadata line (year, Certification, runtime, genres,
+  video format, audio), the Scores line, the tagline, the action row, resume progress, synopsis,
+  then credits as grouped chips (Director, Cast, Writers) with headshots where they exist.
+- **Action row.** One primary action with a white fill and dark ink: Play or Resume (Resume shows
+  the time left; a series names the episode). Then smaller quiet icon actions in this order:
+  Restart, Subtitles, Trailer, Watch with group, Watched, More, each labelled on hover or focus. An
+  action the item cannot perform is hidden, never disabled: Restart needs progress, Watch with
+  group needs the server to offer group watching.
+- **Scores line.** At most three Scores, each a number followed by its source label in muted text;
+  no source logos and never a Certification. With no Scores the line is omitted, with no
+  placeholder or reserved space; while loading there is no skeleton and the action row does not
+  move. The data arrives with CORE-0363 and CORE-0370.
+- **Top navigation.** Where the platform has no system equivalent (web), a slim icon pill sits at
+  the top and recedes (icons only, reduced opacity, no border) until the pointer reaches the top
+  edge, the page scrolls up, keyboard focus enters it, or Menu or Back is pressed. tvOS uses the
+  system top tab bar, Android TV a Material tab row that recedes the same way, the Mac its system
+  toolbar, phones and iPad the platform tab bar.
+- **Focus.** The focus ring keeps a dark gap so it reads on the white primary action. TV adds the
+  system lift and targets of at least 80 pt (64 minimum).
+
 ## Playback transport
 
 Beamfall has one custom transport UI across playback engines.
@@ -524,6 +565,10 @@ surface (ADR-0022); this section is its design posture.
   bounce), implemented with Compose animation primitives.
 - **Cinema Dark only at launch.** No light Viewer theme; Workbench Light remains a
   Manager/Console concern.
+- **Viewer hero and detail.** The [treatment](#viewer-hero-and-detail-treatment) applies with
+  Material structure: the metadata panel is an opaque Cinema Dark surface on the large shape (no
+  blur), quiet actions are tonal buttons, and the primary action stays white, never a dynamic or
+  accent fill.
 - Type: Roboto via Material type roles, mapped to the Beamfall type roles above (Display →
   displaySmall, Title 1 → headlineMedium, Title 2 → titleLarge, Body → bodyLarge, Label →
   labelLarge); tabular numerals and the line-length/weight rules apply unchanged. Density mode:
@@ -589,6 +634,9 @@ their design posture.
 - **Cinema Dark content under glass chrome.** The Viewer's content canvas keeps the Beamfall
   Cinema Dark tokens; glass surfaces float above it and pick up the canvas naturally. Library
   accents appear in content (cards, accent details), never as glass tint.
+- **Viewer hero and detail.** The [treatment](#viewer-hero-and-detail-treatment)'s frosted
+  metadata panel is the system material (regular), untinted; no custom tinted glass. The
+  primary action stays white and focus uses the system lift.
 - **Shell**: iPhone tab bar (system, glass) / iPad `NavigationSplitView` with sidebar — both
   client chrome, with content inside each destination Layout-rendered through the same six
   Section renderers (defensive rules, ADR-0014). iPad is a full pointer + hardware-keyboard
