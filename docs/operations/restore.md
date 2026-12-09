@@ -71,3 +71,22 @@ through the same path as the offline restore: the data directory is kept as
 reports the outcome and the rollback copy. If the original data cannot be put back, the server
 refuses to start, leaving both directories for the operator. A staged restore can be canceled from
 the console until the restart.
+
+## Rollback detection for bucket backups (freshness receipts)
+
+A bucket holder can swap in an older, still-valid backup object. When a freshness
+receipt store is configured (`backup.FreshnessConfig`, or `ReplicationOptions.Receipts`
+for replication sets), each confirmed backup write records a locally stored, authenticated
+receipt (generation, ciphertext SHA-256, minimum envelope version). A checked restore
+compares the stored object with the receipt before any plaintext is produced and fails with
+`ErrFreshnessMismatch` for a rolled-back or replaced object.
+
+- Restoring an older generation on purpose, or after the receipt directory was lost, uses
+  `RestoreHistorical`, which reports the restore as `unchecked`. It needs only the Backup Key.
+- `AdoptCurrent` re-records the current object as trusted after receipt loss. It cannot prove
+  the object is the newest one.
+- Receipts live outside the bucket and are not a secret. Keep them on the backing-up host.
+  Receipt integrity uses a key derived from the public wrap key, so it detects damage and
+  edits, not an attacker who can already rewrite local state.
+- The server does not yet construct receipt stores and there is no CLI flag; this is the
+  library contract only.

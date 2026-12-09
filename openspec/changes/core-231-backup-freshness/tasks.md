@@ -1,0 +1,7 @@
+- [x] Receipt type, HMAC authentication and local store (`internal/backup/freshness.go`)
+- [x] `Backup*` writes the receipt after a confirmed Put; digest of the stored bytes
+- [x] `Restore` checked and historical modes; digest check before any plaintext
+- [x] Adopt operation and missing/tampered receipt errors
+- [x] Docs in docs/operations/restore.md and replicator manifest wiring (`ReplicationOptions.Receipts`)
+- [ ] CLI flags and server construction of a receipt store (no production caller of the bucket Service or Replicator exists yet)
+- [x] Tests: rollback v4, legacy replace, tampered receipt, lost state, failed upload, offline

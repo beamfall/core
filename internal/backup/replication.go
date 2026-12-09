@@ -56,6 +56,10 @@ type ReplicationOptions struct {
 	SetID       string
 	MaxAttempts int
 	Backoff     time.Duration
+	// Receipts, when set, records a freshness receipt for the sealed manifest
+	// and makes Restore refuse a rolled-back manifest (#231). Without it the
+	// manifest is accepted statelessly, as before.
+	Receipts ReceiptStore
 }
 
 // ReplicationMigrationOptions configures a bucket-to-bucket copy of a sealed
@@ -525,13 +529,39 @@ func (r *Replicator) sealManifest(ctx context.Context, manifest *ReplicationMani
 	if err != nil {
 		return err
 	}
-	svc := NewService(r.opts.Bucket)
+	svc, err := r.manifestService()
+	if err != nil {
+		return err
+	}
 	return r.retry(ctx, func() error {
 		return svc.BackupObject(ctx, r.opts.Key, r.manifestBackupID(), bytes.NewReader(plaintext))
 	})
 }
 
+// manifestService is the bucket service for the manifest object, with
+// freshness receipts when configured.
+func (r *Replicator) manifestService() (*Service, error) {
+	svc := NewService(r.opts.Bucket)
+	if r.opts.Receipts == nil {
+		return svc, nil
+	}
+	pub, err := r.opts.Key.PublicWrapKey()
+	if err != nil {
+		return nil, err
+	}
+	return svc.WithFreshness(FreshnessConfig{Store: r.opts.Receipts, Recipient: pub}), nil
+}
+
 func (r *Replicator) loadManifest(ctx context.Context) (ReplicationManifest, error) {
+	if r.opts.Receipts != nil {
+		svc, err := r.manifestService()
+		if err != nil {
+			return ReplicationManifest{}, err
+		}
+		if err := svc.checkFreshness(ctx, r.manifestBackupID()); err != nil {
+			return ReplicationManifest{}, err
+		}
+	}
 	var data []byte
 	if err := r.retry(ctx, func() error {
 		rc, err := r.opts.Bucket.Get(ctx, r.manifestKey())
