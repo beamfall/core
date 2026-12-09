@@ -242,6 +242,11 @@ export interface PlaybackInfo {
   subtitlesUnavailableReason?: string;
   /** The source audio and whether the primary stream delivers it unchanged (CORE-1627). */
   audioQuality?: AudioQuality;
+  /**
+   * The resolved Player Spec (ADR-0246) the player renders; read it through
+   * `playerSpecFor`, which applies the client rules for unknown values.
+   */
+  playerSpec?: unknown;
 }
 
 /** playback-info `audioQuality` (CORE-1627). Rate in Hz, depth in bits; absent when unknown. */

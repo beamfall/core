@@ -46,6 +46,7 @@ import type { MetadataAttribution } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { songSecondsPerStreamSecond } from "../lib/playback";
+import { compiledPreset, type PlayerSpecRender } from "../lib/playerSpec";
 import { SKIP_INTERVALS, type SkipInterval } from "../lib/preferences";
 import {
   SUBTITLE_APPEARANCE_DEFAULTS,
@@ -129,6 +130,9 @@ const GESTURE_THRESHOLD = 24;
 /** The subtitle menu row that opens online search; never a track id. */
 const SUBTITLE_SEARCH_ROW = "subtitle-search-online";
 
+// The transport's skip pair before a spec arrives: the video preset's.
+const VIDEO_SKIP = compiledPreset("video").skip;
+
 export function PlayerTransport({
   videoRef,
   hlsRef,
@@ -138,8 +142,9 @@ export function PlayerTransport({
   profileID = "",
   metadataAttribution,
   stageRef,
-  skipBack = 10,
-  skipForward = 10,
+  skipBack = VIDEO_SKIP.back,
+  skipForward = VIDEO_SKIP.forward,
+  specInputs,
   showSkipInterval = "",
   showSkipIntervalLabel = "",
   showSkipIntervalCollection = "",
@@ -194,6 +199,11 @@ export function PlayerTransport({
   /** Seconds used by the transport's back/forward skip controls. */
   skipBack?: number;
   skipForward?: number;
+  /**
+   * The rendered Player Spec's ← / → actions, with the chrome hidden and on the focused scrubber
+   * (ADR-0246 §6.2). Unset, the arrows skip and the focused scrubber scrubs.
+   */
+  specInputs?: Pick<PlayerSpecRender, "chromeHidden" | "scrubberFocused">;
   /** Optional per-show override value; empty means use the Profile default. */
   showSkipInterval?: SkipInterval | "";
   /** The per-collection skip-interval row's label; the row is hidden without one. */
@@ -729,6 +739,7 @@ export function PlayerTransport({
     videoRef,
     skipBack,
     skipForward,
+    ...(specInputs && { horizontal: specInputs.chromeHidden }),
     speeds: SPEEDS,
     setSpeed: onSpeed,
     markers: state.markers,
@@ -790,6 +801,11 @@ export function PlayerTransport({
   function onScrubberKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
+    // Under skip-interval-scrubber the focused scrubber skips (ADR-0246 §6.2).
+    const input = specInputs?.scrubberFocused[e.key === "ArrowLeft" ? "left" : "right"];
+    if (input?.action === "none") return;
+    if (input?.action === "skip-back") return seekBy(-skipBack);
+    if (input?.action === "skip-forward") return seekBy(skipForward);
     const amount = e.shiftKey ? 30 : 5;
     seekBy(e.key === "ArrowLeft" ? -amount : amount);
   }

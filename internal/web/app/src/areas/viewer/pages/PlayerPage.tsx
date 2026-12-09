@@ -51,6 +51,7 @@ import {
   sameAdjustment,
   songSecondsPerStreamSecond,
 } from "../lib/playback";
+import { type PlayerSpecFacts, playerSpecFor, renderPlayerSpec } from "../lib/playerSpec";
 import {
   leavePlayQueue,
   playQueueHandle,
@@ -830,9 +831,30 @@ function FeaturePlayer({
   const collection = credits.find((credit) => credit.archetype === "container");
   const collectionID = collection?.entityID || "";
   const showSkipInterval = collectionID ? skipIntervalOverrideValue(clientPrefs, collectionID) : "";
+  // ADR-0246: the item's resolved Player Spec sets the default skip pair and
+  // what the arrows do; until this item's playback-info arrives, the
+  // stream-shape preset. The viewer's own skip choices still win.
+  const wirePlayerSpec = infoIsCurrent ? state.info?.playerSpec : undefined;
+  const playerSpec = useMemo(
+    () => playerSpecFor(wirePlayerSpec, !isAudio),
+    [wirePlayerSpec, isAudio],
+  );
+  const specHasChapters = hasChapters(state.markers);
+  const hasNextItem = Boolean(infoIsCurrent && state.info?.next);
+  const specInputs = useMemo(
+    () =>
+      renderPlayerSpec(playerSpec, {
+        ...NO_SPEC_FACTS,
+        hasVideo: !isAudio,
+        hasChapters: specHasChapters,
+        hasNextItem,
+        reduceMotion: resolvedPrefs.reduceMotion,
+      }),
+    [playerSpec, isAudio, specHasChapters, hasNextItem, resolvedPrefs.reduceMotion],
+  );
   const { skipBack, skipForward } = resolveSkipIntervals(
     resolvedPrefs,
-    infoIsCurrent && state.info?.timeline?.resumableAudio === true,
+    playerSpec.skip,
     showSkipInterval,
   );
   const subtitleAppearance = useMemo(() => resolveSubtitleAppearance(clientPrefs), [clientPrefs]);
@@ -2324,6 +2346,7 @@ function FeaturePlayer({
                 stageRef={stageRef}
                 skipBack={skipBack}
                 skipForward={skipForward}
+                specInputs={specInputs}
                 showSkipInterval={showSkipInterval}
                 showSkipIntervalLabel={showSkipIntervalLabel}
                 showSkipIntervalCollection={collectionTitle}
@@ -2466,6 +2489,22 @@ function FeaturePlayer({
 }
 
 const NO_CREDITS: readonly MediaCredit[] = [];
+// Player Spec facts for the render. The viewer consumes only the skip pair and
+// the input map so far, which the facts it does not set leave unchanged; every
+// stream the web viewer plays can seek.
+const NO_SPEC_FACTS: PlayerSpecFacts = {
+  hasVideo: false,
+  hasChapters: false,
+  hasItems: false,
+  hasLyrics: false,
+  hasMultipleAudio: false,
+  hasSubtitles: false,
+  hasAudioDescription: false,
+  hasMultipleVersions: false,
+  hasNextItem: false,
+  reduceMotion: false,
+  seekable: true,
+};
 
 /** What the audio stage shows for one item. */
 interface StageItem {

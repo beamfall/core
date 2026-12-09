@@ -918,6 +918,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		bundle, ok := plugins.Bundle(plugin.ID(id))
 		return ok && (store.ResumePolicy{Class: store.MediaClassAudio, Override: bundle.Engagement.ResumeMedia}).Eligible()
 	})
+	// ADR-0246: the owning plugin's declared Player Specs and trust shape the
+	// player. Offline packs resolve through playbackInfo, so they share it.
+	playbackInfo.SetPlayerSpecSource(newPlayerSpecSource(st, plugins))
 	// Console resource graphs: an in-memory ring of host samples, never persisted.
 	hostSampler := hostmetrics.New(hostmetrics.DefaultInterval, hostmetrics.DefaultWindow)
 	// Playback stall diagnosis: a bounded in-memory timeline, never persisted
