@@ -74,15 +74,15 @@
     "more": [],
     "playbackOptions": {
       "key-tempo": {
-        "offered": false
+        "offered": true
       },
       "quality": {
         "offered": true
       },
       "sleep-timer": {
-        "endOfChapter": false,
+        "endOfChapter": true,
         "endOfItem": true,
-        "offered": false,
+        "offered": true,
         "presetsMinutes": [
           15,
           30,
@@ -118,10 +118,10 @@
       "upNext": "container-order"
     },
     "ref": {
-      "digest": "d811290c45b81a850890043a171b09c45c869bbf618138d6d25fd6e9399be4be",
+      "digest": "450aa4b51d14519d7a88727503c6eb8087e7938b24647cee6f8914a5fa8e65f2",
       "pluginId": "",
       "pluginVersion": "",
-      "presetsVersion": "1.0.0",
+      "presetsVersion": "1.1.0",
       "specId": "video"
     },
     "schemaVersion": 1,
@@ -160,7 +160,9 @@
     "stage": "video",
     "transport": {
       "primary": [
-        "play-pause"
+        "skip-back",
+        "play-pause",
+        "skip-forward"
       ],
       "secondary": []
     }

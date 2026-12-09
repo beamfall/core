@@ -112,6 +112,27 @@ It enforces these invariants:
 - a secondary row longer than 8 folds into `more`;
 - on a stream that is not seekable, horizontal input falls back to revealing the chrome.
 
+## Presets
+
+Each preset reproduces the behaviour clients shipped before Player Spec, so a server
+that sends no `playerSpec` changes nothing (ADR-0246 §4.3). Where clients differed,
+the preset takes the majority and offers an option rather than drop it; a client that
+does not declare the option's capability filters it out.
+
+- `video`: on-screen ±10 s skip around play/pause, speed, and a sleep timer with
+  end-of-item and end-of-chapter. Android and the web viewer had no video sleep timer.
+- `audio-track`: previous, play/pause and next on screen, Left/Right scrubs, and
+  speed, sleep timer, chapters and a playback tab. tvOS had no on-screen
+  previous/next for audio.
+- An audiobook with no spec gets `audio-track`, because stream-shape selection looks
+  only at video. Its 15/30 s skips need a server that sends `audio-long-form`.
+- Trim silence stays off: only the web viewer's listening stage and a tvOS
+  preference had it.
+
+`key-tempo.offered` means the option is permitted, not that it shows. A client shows
+Key & Tempo only when the server sends adjustment ranges for the item, as every
+client did before Player Spec.
+
 ## Versioning
 
 - **Additive changes** bump `presetsVersion`, or the rendering-capability vocabulary

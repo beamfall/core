@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "presetsVersion": "1.0.0",
+  "presetsVersion": "1.1.0",
   "presets": {
     "video": {
       "stage": "video",
       "audioStage": { "artworkSlot": "poster", "subtitleLine": "container" },
-      "transport": { "primary": ["play-pause"], "secondary": [] },
+      "transport": { "primary": ["skip-back", "play-pause", "skip-forward"], "secondary": [] },
       "skip": { "back": 10, "forward": 10 },
       "inputs": { "horizontal": "scrub", "nextPrevious": "item", "vertical": "default", "systemSkip": "interval" },
       "sheet": {
@@ -21,9 +21,9 @@
       },
       "playbackOptions": {
         "speed": { "offered": true, "steps": [0.5, 0.75, 1, 1.25, 1.5, 2], "default": 1, "remember": "none" },
-        "sleep-timer": { "offered": false, "presetsMinutes": [15, 30, 45, 60], "endOfItem": true, "endOfChapter": false },
+        "sleep-timer": { "offered": true, "presetsMinutes": [15, 30, 45, 60], "endOfItem": true, "endOfChapter": true },
         "trim-silence": { "offered": false },
-        "key-tempo": { "offered": false },
+        "key-tempo": { "offered": true },
         "quality": { "offered": "when-video" },
         "version": { "offered": "when-multiple" }
       },
@@ -36,19 +36,21 @@
       "audioStage": { "artworkSlot": "square", "subtitleLine": "artist" },
       "transport": { "primary": ["previous-item", "play-pause", "next-item"], "secondary": ["favorite", "lyrics", "up-next", "visualizer", "more"] },
       "skip": { "back": 10, "forward": 10 },
-      "inputs": { "horizontal": "item", "nextPrevious": "item", "vertical": "default", "systemSkip": "track" },
+      "inputs": { "horizontal": "scrub", "nextPrevious": "item", "vertical": "default", "systemSkip": "track" },
       "sheet": {
         "tabs": [
           { "tab": "info" },
+          { "tab": "chapters", "when": "has-chapters" },
           { "tab": "lyrics", "when": "has-lyrics" },
-          { "tab": "queue" }
+          { "tab": "queue" },
+          { "tab": "playback" }
         ]
       },
       "playbackOptions": {
-        "speed": { "offered": false, "steps": [0.5, 0.75, 1, 1.25, 1.5, 2], "default": 1, "remember": "none" },
-        "sleep-timer": { "offered": false, "presetsMinutes": [15, 30, 45, 60], "endOfItem": true, "endOfChapter": false },
+        "speed": { "offered": true, "steps": [0.5, 0.75, 1, 1.25, 1.5, 2], "default": 1, "remember": "none" },
+        "sleep-timer": { "offered": true, "presetsMinutes": [15, 30, 45, 60], "endOfItem": true, "endOfChapter": true },
         "trim-silence": { "offered": false },
-        "key-tempo": { "offered": false },
+        "key-tempo": { "offered": true },
         "quality": { "offered": "when-video" },
         "version": { "offered": "when-multiple" }
       },

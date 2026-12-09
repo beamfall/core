@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "presetsVersion": "1.0.0",
+  "presetsVersion": "1.1.0",
   "description": "ADR-0246 §4.4 resolution vectors. Inputs are hand-written; expect blocks are core output, regenerated with go test ./internal/conformance -run PlayerSpec -update-player-spec and reviewed by hand.",
   "validation": [
     {
@@ -1056,8 +1056,8 @@
             "pluginId": "",
             "specId": "video",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "f7ce53df553b4f6e1f337dee6071b5d7a24fa3b2ff15f3c1c51f31589efbf16e"
+            "presetsVersion": "1.1.0",
+            "digest": "e4ae0c9a9ee0fe3480c2400c7d277300c0cc579d24af8432c3edb73ce21d0e1e"
           },
           "stage": "video",
           "audioStage": {
@@ -1066,7 +1066,9 @@
           },
           "transport": {
             "primary": [
-              "play-pause"
+              "skip-back",
+              "play-pause",
+              "skip-forward"
             ],
             "secondary": [
               "audio-subtitles"
@@ -1125,7 +1127,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -1133,13 +1135,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -1195,8 +1197,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+            "presetsVersion": "1.1.0",
+            "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
           },
           "stage": "audio",
           "audioStage": {
@@ -1222,7 +1224,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -1240,12 +1242,16 @@
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -1258,7 +1264,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -1266,13 +1272,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -1371,7 +1377,7 @@
             "pluginId": "",
             "specId": "audio-long-form",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "15a5bb22e099eb4077340cfc7009a70a8e034049e04fd489164ab82d3da48557"
           },
           "stage": "audio",
@@ -1548,7 +1554,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
           },
           "stage": "audio",
@@ -1724,7 +1730,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
           },
           "stage": "audio",
@@ -1900,8 +1906,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+            "presetsVersion": "1.1.0",
+            "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
           "audioStage": {
@@ -1927,7 +1933,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -1939,18 +1945,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "always"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -1963,7 +1977,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -1971,13 +1985,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -2078,8 +2092,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+            "presetsVersion": "1.1.0",
+            "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
           "audioStage": {
@@ -2105,7 +2119,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -2117,18 +2131,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "always"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -2141,7 +2163,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -2149,13 +2171,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -2256,8 +2278,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+            "presetsVersion": "1.1.0",
+            "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
           "audioStage": {
@@ -2283,7 +2305,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -2295,18 +2317,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "always"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -2319,7 +2349,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -2327,13 +2357,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -2434,7 +2464,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "8aa326112a1ddf55ae966be460100cc927da17acb45d3598e408d40004e58fdd"
           },
           "stage": "audio",
@@ -2616,8 +2646,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+            "presetsVersion": "1.1.0",
+            "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
           "audioStage": {
@@ -2643,7 +2673,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -2655,18 +2685,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "always"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -2679,7 +2717,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -2687,13 +2725,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -2794,7 +2832,7 @@
             "pluginId": "example.plugin",
             "specId": "by-kind-and-class",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "15a5bb22e099eb4077340cfc7009a70a8e034049e04fd489164ab82d3da48557"
           },
           "stage": "audio",
@@ -2979,8 +3017,8 @@
             "pluginId": "example.plugin",
             "specId": "alt",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
-            "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+            "presetsVersion": "1.1.0",
+            "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
           "audioStage": {
@@ -3006,7 +3044,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -3018,18 +3056,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "always"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -3042,7 +3088,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -3050,13 +3096,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -3155,7 +3201,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
           },
           "stage": "audio",
@@ -3344,7 +3390,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "c9a8333851031923ba0735d404f94deeb504eb9c039f46fb18bd43532937a618"
           },
           "stage": "audio",
@@ -3530,7 +3576,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "64372f0a364a3af17f4aa41611306fae71d15040754f03d65f4105ce65a90e63"
           },
           "stage": "audio",
@@ -3712,7 +3758,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "9a623588b328994cd08ab65658942c7d0bcdd5615077a1e6d20d85a8a89b6090"
           },
           "stage": "audio",
@@ -3851,8 +3897,8 @@
             "pluginId": "",
             "specId": "video",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "5619036ea5a19233e0e5e94c1d84dbade602f71851a667b946df798aee351b7f"
+            "presetsVersion": "1.1.0",
+            "digest": "b15fe0186288385be2bb368f3c76b10a0cc26bc439a5760ec32a24015bf56797"
           },
           "stage": "video",
           "audioStage": {
@@ -3861,7 +3907,9 @@
           },
           "transport": {
             "primary": [
-              "play-pause"
+              "skip-back",
+              "play-pause",
+              "skip-forward"
             ],
             "secondary": [
               "audio-subtitles"
@@ -3920,7 +3968,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -3928,13 +3976,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -4031,7 +4079,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
           },
           "stage": "audio",
@@ -4205,7 +4253,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "036dbfedb2419acce5647fd9fae8927ed9503079dbdcdd36b394a410670a8cd2"
           },
           "stage": "audio",
@@ -4377,7 +4425,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "2f95117451ea6cc5f9f03d58a8c35d8d80652f5b069878c49ca46bde5fd326ca"
           },
           "stage": "audio",
@@ -4548,8 +4596,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
-            "digest": "437d637802a10e1829155e5221c6ec35ba010bd97c6270bc3b47ef9b164a209a"
+            "presetsVersion": "1.1.0",
+            "digest": "b6cacd00ac1e450eeb6dff38b41a82a80b1e5a456790e4644e771b8d190d3965"
           },
           "stage": "audio",
           "audioStage": {
@@ -4575,7 +4623,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -4593,12 +4641,16 @@
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -4611,7 +4663,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -4619,13 +4671,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -4714,8 +4766,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
-            "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+            "presetsVersion": "1.1.0",
+            "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
           },
           "stage": "audio",
           "audioStage": {
@@ -4741,7 +4793,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -4759,12 +4811,16 @@
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -4777,7 +4833,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -4785,13 +4841,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -4891,8 +4947,8 @@
             "pluginId": "example.plugin",
             "specId": "bare",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
-            "digest": "78ca35618ebf4a04eb38cc63483f69eba020264ce509dc63d6e362b31c8b8043"
+            "presetsVersion": "1.1.0",
+            "digest": "9dc50c78ae8e9ec8bf169364f83b5918ffc9e375c24185d2994b9eb481f3aa03"
           },
           "stage": "video",
           "audioStage": {
@@ -4948,7 +5004,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -4956,13 +5012,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -5057,8 +5113,8 @@
             "pluginId": "example.plugin",
             "specId": "edges",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
-            "digest": "1f3f516f342fee45092e5fbe61c27c3fb14be2b9f50acbc2de46496d7b2c2979"
+            "presetsVersion": "1.1.0",
+            "digest": "f095a54dc487e3a61eabd1cdeac91c8f30d6a1580507b959a2d485ff2fcd231f"
           },
           "stage": "audio",
           "audioStage": {
@@ -5086,7 +5142,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -5104,12 +5160,16 @@
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -5122,7 +5182,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -5130,13 +5190,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": false
@@ -5233,7 +5293,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "b9aa35be86969e3eda9754ad92d0e911a5409c7daa8f0a5f044bb08e88614c3a"
           },
           "stage": "audio",
@@ -5409,8 +5469,8 @@
             "pluginId": "example.plugin",
             "specId": "skippy",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
-            "digest": "1801161f15b223f1b51a1c0f3201641472bac808df03b2b7cab8008a5732bfc1"
+            "presetsVersion": "1.1.0",
+            "digest": "4ed6ca7345f4d0310ef1a49cfcce9cbae7037fe2537a55a77e1dfaa1109dc1f8"
           },
           "stage": "video",
           "audioStage": {
@@ -5419,7 +5479,9 @@
           },
           "transport": {
             "primary": [
-              "play-pause"
+              "skip-back",
+              "play-pause",
+              "skip-forward"
             ],
             "secondary": [
               "audio-subtitles"
@@ -5478,7 +5540,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -5486,13 +5548,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -5550,8 +5612,8 @@
             "pluginId": "",
             "specId": "video",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "d5143ef33559548d9ed2c192cc8a58c1d543852d7d2f1de11b05a10b80067c11"
+            "presetsVersion": "1.1.0",
+            "digest": "6c7d17802e9836ecb5dabc7abe41046d2122da3331e17943e86af58923d27b5d"
           },
           "stage": "video",
           "audioStage": {
@@ -5560,7 +5622,9 @@
           },
           "transport": {
             "primary": [
-              "play-pause"
+              "skip-back",
+              "play-pause",
+              "skip-forward"
             ],
             "secondary": [
               "audio-subtitles"
@@ -5619,7 +5683,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -5627,13 +5691,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -5728,7 +5792,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "2c78e841d42957ae08006b05afa4e3d835dee103b5ba168f73be885b40818af5"
           },
           "stage": "audio",
@@ -5899,7 +5963,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "3166b8a8836a8e9e214b4b3823f918bfd8b65e193f9dd3fb470a0a5a6670ac49"
           },
           "stage": "audio",
@@ -6076,7 +6140,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "c97b6e93577fc32b72b84c5b87aa6d8e7b78bc10d23d98fb414b3b7dab25f85b"
           },
           "stage": "audio",
@@ -6249,8 +6313,8 @@
             "pluginId": "example.plugin",
             "specId": "needs-lyrics",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
-            "digest": "f956f37e07b42985f1ed9ba46ca71fd12af767cc971aafe27b9f9a0aa2d5bf56"
+            "presetsVersion": "1.1.0",
+            "digest": "43a5352415021b2c906036c7a5573e754ade58e4266f00d19e6404346101486c"
           },
           "stage": "audio",
           "audioStage": {
@@ -6306,7 +6370,7 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
@@ -6419,7 +6483,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.0.0",
+            "presetsVersion": "1.1.0",
             "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
           },
           "stage": "audio",
@@ -6601,8 +6665,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "e39378caff5832a34772c4fee349d884187c5f7522c5f7556fabfbb30f60e1c1"
+            "presetsVersion": "1.1.0",
+            "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
           "audioStage": {
@@ -6628,7 +6692,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -6640,18 +6704,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "has-chapters"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -6664,7 +6736,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -6672,13 +6744,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -6785,8 +6857,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "e39378caff5832a34772c4fee349d884187c5f7522c5f7556fabfbb30f60e1c1"
+            "presetsVersion": "1.1.0",
+            "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
           "audioStage": {
@@ -6812,7 +6884,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -6824,18 +6896,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "has-chapters"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -6848,7 +6928,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -6856,13 +6936,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -6969,8 +7049,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "e39378caff5832a34772c4fee349d884187c5f7522c5f7556fabfbb30f60e1c1"
+            "presetsVersion": "1.1.0",
+            "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
           "audioStage": {
@@ -6996,7 +7076,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -7008,18 +7088,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "has-chapters"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -7032,7 +7120,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -7040,13 +7128,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -7153,8 +7241,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "e39378caff5832a34772c4fee349d884187c5f7522c5f7556fabfbb30f60e1c1"
+            "presetsVersion": "1.1.0",
+            "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
           "audioStage": {
@@ -7180,7 +7268,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -7192,18 +7280,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "has-chapters"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -7216,7 +7312,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -7224,13 +7320,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -7337,8 +7433,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "e39378caff5832a34772c4fee349d884187c5f7522c5f7556fabfbb30f60e1c1"
+            "presetsVersion": "1.1.0",
+            "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
           "audioStage": {
@@ -7364,7 +7460,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -7376,18 +7472,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "has-chapters"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -7400,7 +7504,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -7408,13 +7512,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -7521,8 +7625,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "e39378caff5832a34772c4fee349d884187c5f7522c5f7556fabfbb30f60e1c1"
+            "presetsVersion": "1.1.0",
+            "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
           "audioStage": {
@@ -7548,7 +7652,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -7560,18 +7664,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "has-chapters"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -7584,7 +7696,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -7592,13 +7704,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true
@@ -7705,8 +7817,8 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.0.0",
-            "digest": "e39378caff5832a34772c4fee349d884187c5f7522c5f7556fabfbb30f60e1c1"
+            "presetsVersion": "1.1.0",
+            "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
           "audioStage": {
@@ -7732,7 +7844,7 @@
             "forward": 10
           },
           "inputs": {
-            "horizontal": "item",
+            "horizontal": "scrub",
             "nextPrevious": "item",
             "vertical": "default",
             "systemSkip": "track"
@@ -7744,18 +7856,26 @@
                 "when": "always"
               },
               {
+                "tab": "chapters",
+                "when": "has-chapters"
+              },
+              {
                 "tab": "lyrics",
                 "when": "has-lyrics"
               },
               {
                 "tab": "queue",
                 "when": "always"
+              },
+              {
+                "tab": "playback",
+                "when": "always"
               }
             ]
           },
           "playbackOptions": {
             "speed": {
-              "offered": false,
+              "offered": true,
               "steps": [
                 0.5,
                 0.75,
@@ -7768,7 +7888,7 @@
               "remember": "none"
             },
             "sleep-timer": {
-              "offered": false,
+              "offered": true,
               "presetsMinutes": [
                 15,
                 30,
@@ -7776,13 +7896,13 @@
                 60
               ],
               "endOfItem": true,
-              "endOfChapter": false
+              "endOfChapter": true
             },
             "trim-silence": {
               "offered": false
             },
             "key-tempo": {
-              "offered": false
+              "offered": true
             },
             "quality": {
               "offered": true

@@ -46,7 +46,7 @@
           "pluginId": "",
           "specId": "audio-long-form",
           "pluginVersion": "",
-          "presetsVersion": "1.0.0",
+          "presetsVersion": "1.1.0",
           "digest": "15a5bb22e099eb4077340cfc7009a70a8e034049e04fd489164ab82d3da48557"
         },
         "stage": "audio",
@@ -313,8 +313,8 @@
           "pluginId": "",
           "specId": "video",
           "pluginVersion": "",
-          "presetsVersion": "1.0.0",
-          "digest": "f7ce53df553b4f6e1f337dee6071b5d7a24fa3b2ff15f3c1c51f31589efbf16e"
+          "presetsVersion": "1.1.0",
+          "digest": "e4ae0c9a9ee0fe3480c2400c7d277300c0cc579d24af8432c3edb73ce21d0e1e"
         },
         "stage": "video",
         "audioStage": {
@@ -323,7 +323,9 @@
         },
         "transport": {
           "primary": [
-            "play-pause"
+            "skip-back",
+            "play-pause",
+            "skip-forward"
           ],
           "secondary": [
             "audio-subtitles"
@@ -382,7 +384,7 @@
             "remember": "none"
           },
           "sleep-timer": {
-            "offered": false,
+            "offered": true,
             "presetsMinutes": [
               15,
               30,
@@ -390,13 +392,13 @@
               60
             ],
             "endOfItem": true,
-            "endOfChapter": false
+            "endOfChapter": true
           },
           "trim-silence": {
             "offered": false
           },
           "key-tempo": {
-            "offered": false
+            "offered": true
           },
           "quality": {
             "offered": true
@@ -423,7 +425,15 @@
       "expect": {
         "primary": [
           {
+            "control": "skip-back",
+            "enabled": true
+          },
+          {
             "control": "play-pause",
+            "enabled": true
+          },
+          {
+            "control": "skip-forward",
             "enabled": true
           }
         ],
@@ -444,7 +454,9 @@
         ],
         "initialFocus": "play-pause",
         "focusOrder": [
+          "skip-back",
           "play-pause",
+          "skip-forward",
           "audio-subtitles"
         ],
         "skip": {
@@ -547,8 +559,8 @@
           "pluginId": "",
           "specId": "audio-track",
           "pluginVersion": "",
-          "presetsVersion": "1.0.0",
-          "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+          "presetsVersion": "1.1.0",
+          "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
         },
         "stage": "audio",
         "audioStage": {
@@ -574,7 +586,7 @@
           "forward": 10
         },
         "inputs": {
-          "horizontal": "item",
+          "horizontal": "scrub",
           "nextPrevious": "item",
           "vertical": "default",
           "systemSkip": "track"
@@ -592,12 +604,16 @@
             {
               "tab": "queue",
               "when": "always"
+            },
+            {
+              "tab": "playback",
+              "when": "always"
             }
           ]
         },
         "playbackOptions": {
           "speed": {
-            "offered": false,
+            "offered": true,
             "steps": [
               0.5,
               0.75,
@@ -610,7 +626,7 @@
             "remember": "none"
           },
           "sleep-timer": {
-            "offered": false,
+            "offered": true,
             "presetsMinutes": [
               15,
               30,
@@ -618,13 +634,13 @@
               60
             ],
             "endOfItem": true,
-            "endOfChapter": false
+            "endOfChapter": true
           },
           "trim-silence": {
             "offered": false
           },
           "key-tempo": {
-            "offered": false
+            "offered": true
           },
           "quality": {
             "offered": false
@@ -681,7 +697,8 @@
         "moreEntries": [],
         "tabs": [
           "info",
-          "queue"
+          "queue",
+          "playback"
         ],
         "initialFocus": "play-pause",
         "focusOrder": [
@@ -698,10 +715,10 @@
         },
         "chromeHidden": {
           "left": {
-            "action": "previous-item"
+            "action": "scrub-backward"
           },
           "right": {
-            "action": "next-item"
+            "action": "scrub-forward"
           },
           "up": {
             "action": "focus-controls"
@@ -726,12 +743,10 @@
             "action": "previous-item"
           },
           "fastForward": {
-            "action": "skip-forward",
-            "seconds": 10
+            "action": "scrub-forward"
           },
           "rewind": {
-            "action": "skip-back",
-            "seconds": 10
+            "action": "scrub-backward"
           },
           "playPause": {
             "action": "toggle-play"
@@ -792,8 +807,8 @@
           "pluginId": "",
           "specId": "audio-track",
           "pluginVersion": "",
-          "presetsVersion": "1.0.0",
-          "digest": "f0eb9f3a8cc70fe5e90f07626459c979e307edd9f3b58ec20cc433e7694838d5"
+          "presetsVersion": "1.1.0",
+          "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
         },
         "stage": "audio",
         "audioStage": {
@@ -819,7 +834,7 @@
           "forward": 10
         },
         "inputs": {
-          "horizontal": "item",
+          "horizontal": "scrub",
           "nextPrevious": "item",
           "vertical": "default",
           "systemSkip": "track"
@@ -837,12 +852,16 @@
             {
               "tab": "queue",
               "when": "always"
+            },
+            {
+              "tab": "playback",
+              "when": "always"
             }
           ]
         },
         "playbackOptions": {
           "speed": {
-            "offered": false,
+            "offered": true,
             "steps": [
               0.5,
               0.75,
@@ -855,7 +874,7 @@
             "remember": "none"
           },
           "sleep-timer": {
-            "offered": false,
+            "offered": true,
             "presetsMinutes": [
               15,
               30,
@@ -863,13 +882,13 @@
               60
             ],
             "endOfItem": true,
-            "endOfChapter": false
+            "endOfChapter": true
           },
           "trim-silence": {
             "offered": false
           },
           "key-tempo": {
-            "offered": false
+            "offered": true
           },
           "quality": {
             "offered": false
@@ -935,7 +954,8 @@
         "tabs": [
           "info",
           "lyrics",
-          "queue"
+          "queue",
+          "playback"
         ],
         "initialFocus": "play-pause",
         "focusOrder": [
@@ -954,10 +974,10 @@
         },
         "chromeHidden": {
           "left": {
-            "action": "previous-item"
+            "action": "scrub-backward"
           },
           "right": {
-            "action": "next-item"
+            "action": "scrub-forward"
           },
           "up": {
             "action": "focus-controls"
@@ -982,12 +1002,10 @@
             "action": "previous-item"
           },
           "fastForward": {
-            "action": "skip-forward",
-            "seconds": 10
+            "action": "scrub-forward"
           },
           "rewind": {
-            "action": "skip-back",
-            "seconds": 10
+            "action": "scrub-backward"
           },
           "playPause": {
             "action": "toggle-play"
@@ -1052,7 +1070,7 @@
           "pluginId": "",
           "specId": "live",
           "pluginVersion": "",
-          "presetsVersion": "1.0.0",
+          "presetsVersion": "1.1.0",
           "digest": "59d1a5507603e7bf7f949fed468f8b6a3dec5a347d049901d6a55be0d3823e26"
         },
         "stage": "video",
@@ -1318,7 +1336,7 @@
           "pluginId": "example.plugin",
           "specId": "wide",
           "pluginVersion": "1.2.0",
-          "presetsVersion": "1.0.0",
+          "presetsVersion": "1.1.0",
           "digest": "331f56304574d1fa446689f737e16d16c7c2b067bb4afd88420508d4fbee8c6b"
         },
         "stage": "audio",
@@ -1621,7 +1639,7 @@
           "pluginId": "",
           "specId": "audio-long-form",
           "pluginVersion": "",
-          "presetsVersion": "1.0.0",
+          "presetsVersion": "1.1.0",
           "digest": "f0d5d25854e326fe0eb4dca02907b55203546e313f9715bc2ef8262e347a58ba"
         },
         "stage": "audio",
@@ -1913,8 +1931,8 @@
           "pluginId": "example.plugin",
           "specId": "still",
           "pluginVersion": "1.2.0",
-          "presetsVersion": "1.0.0",
-          "digest": "f4465f1d4d5d76e901dfda06ef876eab2b25ea28a8eb0b7a1efed285dcffe5e0"
+          "presetsVersion": "1.1.0",
+          "digest": "f3193d24b6169cbf53b523fc124a29650130b272f7618137e2eba873eab352ee"
         },
         "stage": "video",
         "audioStage": {
@@ -1923,7 +1941,9 @@
         },
         "transport": {
           "primary": [
-            "play-pause"
+            "skip-back",
+            "play-pause",
+            "skip-forward"
           ],
           "secondary": []
         },
@@ -1980,7 +2000,7 @@
             "remember": "none"
           },
           "sleep-timer": {
-            "offered": false,
+            "offered": true,
             "presetsMinutes": [
               15,
               30,
@@ -1988,13 +2008,13 @@
               60
             ],
             "endOfItem": true,
-            "endOfChapter": false
+            "endOfChapter": true
           },
           "trim-silence": {
             "offered": false
           },
           "key-tempo": {
-            "offered": false
+            "offered": true
           },
           "quality": {
             "offered": true
@@ -2021,7 +2041,15 @@
       "expect": {
         "primary": [
           {
+            "control": "skip-back",
+            "enabled": true
+          },
+          {
             "control": "play-pause",
+            "enabled": true
+          },
+          {
+            "control": "skip-forward",
             "enabled": true
           }
         ],
@@ -2037,7 +2065,9 @@
         ],
         "initialFocus": "play-pause",
         "focusOrder": [
-          "play-pause"
+          "skip-back",
+          "play-pause",
+          "skip-forward"
         ],
         "skip": {
           "back": 10,
