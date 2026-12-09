@@ -252,6 +252,16 @@ func (r *Registry) Standing(id ID) (PluginStanding, bool) {
 	return standing, ok
 }
 
+// Builtin reports whether an activated plugin is compiled into the server
+// executable rather than installed from an artifact. ADR-0246 §4.1 treats
+// these as Bundled.
+func (r *Registry) Builtin(id ID) bool {
+	if r == nil {
+		return false
+	}
+	return r.executable[id]
+}
+
 // IsOfficialSigned reports whether an activated plugin has verified official
 // standing for mobile surfaces: either compiled into the server executable as a
 // first-party builtin, or dynamically installed with verified first-party

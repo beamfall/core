@@ -888,6 +888,16 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 			t.Fatalf("non-official plugin %s must have IsOfficialSigned == false", id)
 		}
 	}
+	// Builtin (ADR-0246 Bundled) is the compiled-in load path only: a signed
+	// official install is Trusted, never Bundled.
+	if !reg.Builtin(builtin.ID) {
+		t.Fatal("compiled-in plugin must be Builtin")
+	}
+	for _, id := range []ID{officialBundle.ID, commSigned.ID, commUnsigned.ID, spoofBundle.ID} {
+		if reg.Builtin(id) {
+			t.Fatalf("installed plugin %s must not be Builtin", id)
+		}
+	}
 }
 
 type staticHostIPResolver map[string][]net.IPAddr
