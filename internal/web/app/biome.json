@@ -10,6 +10,7 @@
     "includes": [
       "**",
       "!src/l10n/locales.json",
+      "!src/areas/viewer/lib/playerSpecPresets.json",
       "!src/styles/tokens.css",
       "!src/styles/tokens-preset.css",
       "!src/lib/theme/theme.generated.ts",

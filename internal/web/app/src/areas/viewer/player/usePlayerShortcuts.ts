@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
 import type { PlaybackMarker } from "@/lib/graphql/types";
+import type { InputAction } from "../lib/playerSpec";
 import { chapterSeekTarget } from "../lib/transport";
 import type { PartPlayback } from "./partTimeline";
 import {
+  arrowShortcut,
   type FrameClock,
   frameStepTarget,
   JUMP_SECONDS,
@@ -22,6 +24,8 @@ export interface PlayerShortcutHandlers {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   skipBack: number;
   skipForward: number;
+  /** The Player Spec's ← / → actions with the chrome hidden (ADR-0246); unset, they skip. */
+  horizontal?: { left: InputAction; right: InputAction };
   speeds: readonly number[];
   /** Where a speed step goes when the player keeps a persisted speed (CORE-2960). */
   setSpeed?: (speed: number) => void;
@@ -141,9 +145,16 @@ function apply(
     case "jumpForward":
       return h.seekBy(JUMP_SECONDS);
     case "skipBack":
-      return h.seekBy(-h.skipBack);
-    case "skipForward":
-      return h.seekBy(h.skipForward);
+    case "skipForward": {
+      // Only the arrows resolve to a skip; the spec says what they do. A skip
+      // moves by the resolved pair, so the viewer's own interval still wins.
+      const back = shortcut.action === "skipBack";
+      const arrow = arrowShortcut(h.horizontal?.[back ? "left" : "right"], back ? -1 : 1);
+      if (arrow?.action === "skipBack") return h.seekBy(-h.skipBack);
+      if (arrow?.action === "skipForward") return h.seekBy(h.skipForward);
+      if (arrow) apply(arrow, h, lastSubtitleRef, frameClock);
+      return;
+    }
     case "volumeUp":
       return h.setVolume((video ? fadeBaseVolume(video) : 0) + 0.05);
     case "volumeDown":

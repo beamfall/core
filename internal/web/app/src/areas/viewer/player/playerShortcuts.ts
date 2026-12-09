@@ -190,3 +190,30 @@ export function subtitleToggleId(
   const usable = options.filter((option) => option.id !== "off" && !option.disabled);
   return (usable.find((option) => option.id === remembered) ?? usable[0])?.id ?? null;
 }
+
+/**
+ * What ← or → does under the Player Spec's chrome-hidden input action (ADR-0246 §6.2). This is a
+ * keyboard player, so a scrub step is the skip interval the arrows always moved by; item and
+ * chapter modes step the queue or the chapter; reveal-chrome and none leave the position alone.
+ * With no spec the arrows skip, as before Player Spec.
+ */
+export function arrowShortcut(
+  input: { action: string } | undefined,
+  direction: -1 | 1,
+): ResolvedShortcut | null {
+  const back = direction < 0;
+  switch (input?.action ?? (back ? "skip-back" : "skip-forward")) {
+    case "skip-back":
+    case "skip-forward":
+    case "scrub-backward":
+    case "scrub-forward":
+      return { action: back ? "skipBack" : "skipForward" };
+    case "previous-item":
+    case "next-item":
+      return { action: back ? "previousItem" : "nextItem" };
+    case "previous-chapter":
+    case "next-chapter":
+      return { action: back ? "previousChapter" : "nextChapter" };
+  }
+  return null;
+}

@@ -24,6 +24,7 @@
 
 import type { ClientPref } from "@/lib/graphql/types";
 import { THEME_PREF_KEYS } from "@/lib/theme/runtime";
+import type { PlayerSpecSkip } from "./playerSpec";
 
 /** Canonical clientPref keys. Mirror the server's namespaced keys exactly. */
 export const PREF_KEYS = {
@@ -262,25 +263,21 @@ export function resolvePreferences(prefs: ClientPref[]): ViewerPreferences {
   };
 }
 
-/** Resolve both directions for the current item, honoring the existing collection override. */
+/**
+ * Resolve both directions for the current item, honoring the existing collection override. A
+ * direction left at "default" takes the item's Player Spec skip pair (ADR-0246), so the 15/30 s
+ * podcast and audiobook defaults come from the spec, not from a constant here.
+ */
 export function resolveSkipIntervals(
   prefs: Pick<ViewerPreferences, "skipBack" | "skipForward">,
-  resumableAudio: boolean,
+  specSkip: PlayerSpecSkip,
   collectionOverride: SkipInterval | "",
 ): { skipBack: number; skipForward: number } {
+  const pick = (choice: string, specDefault: number) =>
+    Number(collectionOverride || (choice === SKIP_INTERVAL_DEFAULT ? specDefault : choice));
   return {
-    skipBack: Number(
-      collectionOverride ||
-        (prefs.skipBack === SKIP_INTERVAL_DEFAULT ? (resumableAudio ? 15 : 10) : prefs.skipBack),
-    ),
-    skipForward: Number(
-      collectionOverride ||
-        (prefs.skipForward === SKIP_INTERVAL_DEFAULT
-          ? resumableAudio
-            ? 30
-            : 10
-          : prefs.skipForward),
-    ),
+    skipBack: pick(prefs.skipBack, specSkip.back),
+    skipForward: pick(prefs.skipForward, specSkip.forward),
   };
 }
 

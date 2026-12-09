@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useT } from "@/lib/i18n";
 import type { PlaybackNext } from "../lib/playback";
+import { compiledPreset } from "../lib/playerSpec";
 import { resetStillWatching } from "../lib/stillWatching";
 import type { PartPlayback } from "./partTimeline";
 import { markViewerIntent } from "./viewerIntent";
@@ -20,7 +21,8 @@ import { markViewerIntent } from "./viewerIntent";
 // route, so this cleanup runs and no previous-Profile metadata lingers on the
 // OS surface.
 
-const SEEK_STEP_SECONDS = 10;
+// The seek step before the player passes its resolved skip pair: the video preset's.
+const VIDEO_SKIP = compiledPreset("video").skip;
 
 export interface MediaSessionOptions {
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -70,8 +72,8 @@ export function useMediaSession({
   artworkURL,
   songScale = 1,
   multipart,
-  skipBack = SEEK_STEP_SECONDS,
-  skipForward = SEEK_STEP_SECONDS,
+  skipBack = VIDEO_SKIP.back,
+  skipForward = VIDEO_SKIP.forward,
 }: MediaSessionOptions): void {
   const t = useT();
   const brand = t("brand");

@@ -64,6 +64,36 @@ function press(key: string, init: KeyboardEventInit = {}) {
 }
 
 describe("usePlayerShortcuts (CORE-1682)", () => {
+  it("moves the arrows by the resolved skip pair under a skip spec (ADR-0246)", () => {
+    const horizontal = {
+      left: { action: "skip-back", seconds: 15 },
+      right: { action: "skip-forward", seconds: 30 },
+    };
+    // The resolved pair, not the spec's seconds: the viewer's own interval wins.
+    const { video } = setup({ horizontal, skipBack: 5, skipForward: 20 });
+    press("ArrowRight");
+    expect(video.currentTime).toBe(50);
+    press("ArrowLeft");
+    expect(video.currentTime).toBe(45);
+  });
+
+  it("steps the queue under horizontal item and holds the position on reveal-chrome", () => {
+    const onPreviousInQueue = vi.fn();
+    const onNextInQueue = vi.fn();
+    const items = { left: { action: "previous-item" }, right: { action: "next-item" } };
+    const { video, unmount } = setup({ horizontal: items, onPreviousInQueue, onNextInQueue });
+    press("ArrowLeft");
+    press("ArrowRight");
+    expect(onPreviousInQueue).toHaveBeenCalledOnce();
+    expect(onNextInQueue).toHaveBeenCalledOnce();
+    expect(video.currentTime).toBe(30);
+    unmount();
+    const reveal = { left: { action: "reveal-chrome" }, right: { action: "reveal-chrome" } };
+    const held = setup({ horizontal: reveal });
+    press("ArrowRight");
+    expect(held.video.currentTime).toBe(30);
+  });
+
   it("jumps 10 s with J and L, independent of the skip interval", () => {
     const { video } = setup();
     expect(press("l").defaultPrevented).toBe(true);

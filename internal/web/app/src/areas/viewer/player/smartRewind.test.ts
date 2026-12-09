@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
+import { compiledPreset } from "../lib/playerSpec";
 import {
   PREF_KEYS,
   resolvePreferences,
@@ -34,7 +35,11 @@ it("uses the published preference keys, choices and defaults", () => {
     collectionOverridePrefix: skipIntervalOverrideKey(""),
     skipChoices: SKIP_INTERVALS,
     mediaDefaultValue: SKIP_INTERVAL_DEFAULT,
-    resumableAudioDefaults: resolveSkipIntervals(resolvePreferences([]), true, ""),
-    otherDefaults: resolveSkipIntervals(resolvePreferences([]), false, ""),
+    resumableAudioDefaults: resolveSkipIntervals(
+      resolvePreferences([]),
+      compiledPreset("audio-long-form").skip,
+      "",
+    ),
+    otherDefaults: resolveSkipIntervals(resolvePreferences([]), compiledPreset("video").skip, ""),
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { compiledPreset } from "./playerSpec";
 import {
   DOWNSTREAM_AUDIO_DEFAULT,
   encodeBool,
@@ -13,6 +14,9 @@ import {
   skipIntervalOverrideKey,
   skipIntervalOverrideValue,
 } from "./preferences";
+
+const LONG_FORM = compiledPreset("audio-long-form").skip;
+const VIDEO = compiledPreset("video").skip;
 
 describe("resolvePreferences", () => {
   it("defaults every preference to its opt-out posture on an empty list", () => {
@@ -111,10 +115,10 @@ describe("resolvePreferences", () => {
     ).toBe(DOWNSTREAM_AUDIO_DEFAULT);
   });
 
-  it("defaults by playback posture and ignores an invalid legacy choice", () => {
+  it("defaults to the Player Spec skip pair and ignores an invalid legacy choice", () => {
     const prefs = resolvePreferences([{ key: PREF_KEYS.skipInterval, value: "99" }]);
-    expect(resolveSkipIntervals(prefs, true, "")).toEqual({ skipBack: 15, skipForward: 30 });
-    expect(resolveSkipIntervals(prefs, false, "")).toEqual({ skipBack: 10, skipForward: 10 });
+    expect(resolveSkipIntervals(prefs, LONG_FORM, "")).toEqual({ skipBack: 15, skipForward: 30 });
+    expect(resolveSkipIntervals(prefs, VIDEO, "")).toEqual({ skipBack: 10, skipForward: 10 });
   });
 
   it("preserves the legacy choice independently in both directions", () => {
@@ -126,7 +130,7 @@ describe("resolvePreferences", () => {
           { key: PREF_KEYS.skipBack, value: back ?? "" },
           { key: PREF_KEYS.skipForward, value: forward ?? "" },
         ]),
-        true,
+        LONG_FORM,
         "",
       );
     expect(resolve()).toEqual({ skipBack: 45, skipForward: 45 });
@@ -134,7 +138,7 @@ describe("resolvePreferences", () => {
     expect(resolve("default", "60")).toEqual({ skipBack: 15, skipForward: 60 });
     expect(resolve("99", "15")).toEqual({ skipBack: 45, skipForward: 15 });
     const explicitlySetTen = resolvePreferences([{ ...legacy, value: "10" }]);
-    expect(resolveSkipIntervals(explicitlySetTen, true, "")).toEqual({
+    expect(resolveSkipIntervals(explicitlySetTen, LONG_FORM, "")).toEqual({
       skipBack: 10,
       skipForward: 10,
     });
@@ -147,11 +151,15 @@ describe("resolvePreferences", () => {
       { key: skipIntervalOverrideKey("show/1"), value: "45" },
     ];
     const prefs = resolvePreferences(raw);
-    expect(resolveSkipIntervals(prefs, true, skipIntervalOverrideValue(raw, "show/1"))).toEqual({
+    expect(
+      resolveSkipIntervals(prefs, LONG_FORM, skipIntervalOverrideValue(raw, "show/1")),
+    ).toEqual({
       skipBack: 45,
       skipForward: 45,
     });
-    expect(resolveSkipIntervals(prefs, true, skipIntervalOverrideValue(raw, "show/2"))).toEqual({
+    expect(
+      resolveSkipIntervals(prefs, LONG_FORM, skipIntervalOverrideValue(raw, "show/2")),
+    ).toEqual({
       skipBack: 15,
       skipForward: 30,
     });
