@@ -27,9 +27,9 @@
     {
       "boundary": "client-core-wire",
       "producer": "beamfall",
-      "artifact": "internal/conformance/wire-contract-v3.23.0.json",
-      "version": "3.23.0",
-      "activeArtifactVersion": "3.23.0",
+      "artifact": "internal/conformance/wire-contract-v3.24.0.json",
+      "version": "3.24.0",
+      "activeArtifactVersion": "3.24.0",
       "license": "AGPL",
       "consumers": ["beamfall-web", "beamfall-apple", "beamfall-android", "beamfall-windows"],
       "conformanceTest": "internal/conformance/wire_contract_test.go",
@@ -191,6 +191,17 @@
       "license": "AGPL",
       "consumers": ["beamfall-apple", "beamfall-android"],
       "conformanceTest": "internal/conformance/offlinepack_wrap_vectors_test.go (freshness, W01-W28 coverage, tuple uniqueness with W14-only reuse, reference verification, and registry-pin RED proof)",
+      "knownDrift": []
+    },
+    {
+      "boundary": "player-spec",
+      "producer": "beamfall",
+      "artifact": "contracts/player-spec/v1/",
+      "version": "1.0.0",
+      "activeArtifactVersion": "1.0.0",
+      "license": "AGPL",
+      "consumers": ["beamfall-plugin-sdk", "beamfall-apple", "beamfall-web", "beamfall-android-ui", "beamfall-android"],
+      "conformanceTest": "internal/conformance/player_spec_vectors_test.go (ADR-0246 §4.4: presets, every validation, resolution, canonicalization, digest and render vector, the required negative vectors and the render invariants) and internal/playerspec/contract_test.go (schema and vocabulary agree with the Go types)",
       "knownDrift": []
     }
   ]

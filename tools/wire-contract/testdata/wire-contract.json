@@ -87287,6 +87287,16 @@
             "type": "string",
             "optional": true
           }
+        },
+        {
+          "name": "renderingCapabilities",
+          "shape": {
+            "type": "array",
+            "element": {
+              "type": "string"
+            },
+            "optional": true
+          }
         }
       ]
     },
@@ -87607,6 +87617,430 @@
               }
             ],
             "optional": true
+          }
+        },
+        {
+          "name": "playerSpec",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "schemaVersion",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "ref",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "pluginId",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "specId",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "pluginVersion",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "presetsVersion",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "digest",
+                      "shape": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "stage",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "audioStage",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "artworkSlot",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "subtitleLine",
+                      "shape": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "transport",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "primary",
+                      "shape": {
+                        "type": "array",
+                        "element": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "name": "secondary",
+                      "shape": {
+                        "type": "array",
+                        "element": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "skip",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "back",
+                      "shape": {
+                        "type": "integer"
+                      }
+                    },
+                    {
+                      "name": "forward",
+                      "shape": {
+                        "type": "integer"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "inputs",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "horizontal",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "nextPrevious",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "vertical",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "systemSkip",
+                      "shape": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "sheet",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "tabs",
+                      "shape": {
+                        "type": "array",
+                        "element": {
+                          "type": "object",
+                          "fields": [
+                            {
+                              "name": "tab",
+                              "shape": {
+                                "type": "string"
+                              }
+                            },
+                            {
+                              "name": "when",
+                              "shape": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "playbackOptions",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "speed",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "offered",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          },
+                          {
+                            "name": "steps",
+                            "shape": {
+                              "type": "array",
+                              "element": {
+                                "type": "number"
+                              }
+                            }
+                          },
+                          {
+                            "name": "default",
+                            "shape": {
+                              "type": "number"
+                            }
+                          },
+                          {
+                            "name": "remember",
+                            "shape": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "sleep-timer",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "offered",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          },
+                          {
+                            "name": "presetsMinutes",
+                            "shape": {
+                              "type": "array",
+                              "element": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          {
+                            "name": "endOfItem",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          },
+                          {
+                            "name": "endOfChapter",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "trim-silence",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "offered",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "key-tempo",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "offered",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "quality",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "offered",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "version",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "offered",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "queue",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "upNext",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "autoplayNext",
+                      "shape": {
+                        "type": "boolean"
+                      }
+                    },
+                    {
+                      "name": "postPlay",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "countdownSeconds",
+                      "shape": {
+                        "type": "integer"
+                      }
+                    },
+                    {
+                      "name": "stillWatchingPrompt",
+                      "shape": {
+                        "type": "boolean"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "markers",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "intro",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "recap",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "credits",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "ad",
+                      "shape": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "more",
+                "shape": {
+                  "type": "array",
+                  "element": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "name": "refusal",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "reasonCode",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "missingCapabilities",
+                      "shape": {
+                        "type": "array",
+                        "element": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ],
+                  "optional": true
+                }
+              }
+            ]
           }
         },
         {
