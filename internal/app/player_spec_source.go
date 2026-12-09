@@ -85,7 +85,7 @@ func playerSpecPlugin(bundle plugin.Bundle, trust string) *playerspec.Plugin {
 
 // playerSpecHolderKind returns the kind of the Entity that holds the Media as
 // its container: a bundle-declared relation to Media with cardinality "one"
-// (a podcast show's episode). Credits and other many-relations do not decide
+// (a series holding its items). Credits and other many-relations do not decide
 // how an item plays. No container leaves the kind empty, which selects the
 // plugin's media-class or catch-all spec.
 func playerSpecHolderKind(ctx context.Context, st playerSpecPluginStore, bundle plugin.Bundle, media store.Media) string {

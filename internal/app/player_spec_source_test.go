@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	podcasts "github.com/beamfall/plugin-podcasts"
+	sdk "github.com/beamfall/plugin-sdk"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/playback"
@@ -24,14 +24,42 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
-// playerSpecEpisode boots the app with the podcasts plugin compiled in and
-// imports one audio episode into a podcasts Library.
-func playerSpecEpisode(t *testing.T, hooks ...Hooks) (*App, store.MediaID) {
+// spokenBundle is a compiled-in fixture plugin shaped like a long-form audio
+// plugin: a container kind holding Media by a "one" relation, a credit kind
+// linked by a "many" relation, and one declared Player Spec. A fixture,
+// because internal/app never imports external plugin modules; cmd/beamfall
+// composes them and pins their declared specs (player_spec_bundles_test.go).
+func spokenBundle() plugin.Bundle {
+	bundle := testBundle("spoken")
+	bundle.MediaClasses = []string{"audio"}
+	bundle.EntityKinds = []plugin.EntityKind{
+		{
+			Name: "series", Archetype: "container", OrderedChildren: true,
+			Relations: []plugin.RelationSpec{{Name: "series-item", ToKind: plugin.MediaKindName, Cardinality: "one"}},
+		},
+		{
+			Name: "speaker", Archetype: "person",
+			Relations: []plugin.RelationSpec{{Name: "credit", ToKind: plugin.MediaKindName, Cardinality: "many"}},
+		},
+	}
+	bundle.PlayerSpecs = []sdk.PlayerSpec{{
+		SchemaVersion:        sdk.PlayerSpecSchemaVersion,
+		ID:                   "listen",
+		Extends:              "audio-long-form",
+		Inputs:               &sdk.PlayerSpecInputs{Horizontal: "skip-interval-scrubber"},
+		RequiredCapabilities: []string{},
+	}}
+	return bundle
+}
+
+// playerSpecItem boots the app with the fixture plugin compiled in and
+// imports one audio item into a Library that plugin owns.
+func playerSpecItem(t *testing.T, hooks ...Hooks) (*App, store.MediaID) {
 	t.Helper()
 	ctx := t.Context()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
-	beamfall, err := New(ctx, cfg, nil, []plugin.Bundle{podcasts.Bundle()}, hooks...)
+	beamfall, err := New(ctx, cfg, nil, []plugin.Bundle{spokenBundle()}, hooks...)
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
@@ -40,16 +68,16 @@ func playerSpecEpisode(t *testing.T, hooks ...Hooks) (*App, store.MediaID) {
 			t.Errorf("Close: %v", err)
 		}
 	})
-	library, err := beamfall.store.CreateLibrary(ctx, "Podcasts", false, "podcasts", "profile-default")
+	library, err := beamfall.store.CreateLibrary(ctx, "Spoken", false, "spoken", "profile-default")
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "episode.mp3")
-	if err := os.WriteFile(path, []byte("episode-audio-bytes"), 0o600); err != nil {
+	path := filepath.Join(t.TempDir(), "item.mp3")
+	if err := os.WriteFile(path, []byte("item-audio-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	media, _, err := beamfall.store.ImportMediaFile(ctx, store.ImportMediaFile{
-		LibraryID: library.ID, Path: path, Title: "Episode", Container: "mp3", Codec: "mp3",
+		LibraryID: library.ID, Path: path, Title: "Item", Container: "mp3", Codec: "mp3",
 		Class: store.MediaClassAudio, ContentFingerprint: "fp-core-3884", DurationSecondsHint: 1800,
 	})
 	if err != nil {
@@ -92,14 +120,17 @@ func playerSpecFromPlaybackInfo(t *testing.T, beamfall *App, mediaID store.Media
 	return info.PlayerSpec
 }
 
-// TestPlaybackInfoResolvesThePodcastsPluginSpec covers CORE-3884's first
-// criterion: with the podcasts plugin compiled in, an episode resolves through
-// POST /api/playback-info to the plugin's own spec with a stable digest.
-func TestPlaybackInfoResolvesThePodcastsPluginSpec(t *testing.T) {
-	beamfall, mediaID := playerSpecEpisode(t)
+// TestPlaybackInfoResolvesThePluginSpec covers CORE-3884's first criterion:
+// with a plugin compiled in, its item resolves through POST
+// /api/playback-info to the plugin's own spec with a stable digest.
+func TestPlaybackInfoResolvesThePluginSpec(t *testing.T) {
+	beamfall, mediaID := playerSpecItem(t)
 	first := playerSpecFromPlaybackInfo(t, beamfall, mediaID)
-	if first.Ref.PluginID != "podcasts" || first.Ref.SpecID != "episode" || first.Ref.PluginVersion == "" {
-		t.Fatalf("ref = %+v, want the podcasts plugin's episode spec", first.Ref)
+	if first.Ref.PluginID != "spoken" || first.Ref.SpecID != "listen" || first.Ref.PluginVersion == "" {
+		t.Fatalf("ref = %+v, want the plugin's listen spec", first.Ref)
+	}
+	if first.Skip.Back != 15 || first.Skip.Forward != 30 {
+		t.Fatalf("skip = %+v, want the audio-long-form 15/30 it extends", first.Skip)
 	}
 	if first.Inputs.Horizontal != "skip-interval-scrubber" {
 		t.Fatalf("inputs.horizontal = %q, want the plugin's skip-interval-scrubber", first.Inputs.Horizontal)
@@ -116,8 +147,8 @@ func TestPlaybackInfoResolvesThePodcastsPluginSpec(t *testing.T) {
 // of CORE-3884's first criterion (ADR-0246 §4.1): the same plugin installed
 // with Revoked standing no longer shapes the player.
 func TestPlaybackInfoRevokedPluginFallsBackToThePreset(t *testing.T) {
-	revoked, err := plugin.NewInventoryRegistry([]plugin.Bundle{podcasts.Bundle()}, nil, map[plugin.ID]plugin.PluginStanding{
-		"podcasts": {Provenance: plugin.ProvenanceThirdParty, TrustState: plugin.PluginRevoked},
+	revoked, err := plugin.NewInventoryRegistry([]plugin.Bundle{spokenBundle()}, nil, map[plugin.ID]plugin.PluginStanding{
+		"spoken": {Provenance: plugin.ProvenanceThirdParty, TrustState: plugin.PluginRevoked},
 	})
 	if err != nil {
 		t.Fatalf("NewInventoryRegistry: %v", err)
@@ -128,18 +159,18 @@ func TestPlaybackInfoRevokedPluginFallsBackToThePreset(t *testing.T) {
 	}
 	t.Cleanup(func() { newPlayerSpecSource = prev })
 
-	beamfall, mediaID := playerSpecEpisode(t)
+	beamfall, mediaID := playerSpecItem(t)
 	spec := playerSpecFromPlaybackInfo(t, beamfall, mediaID)
-	if spec.Ref.PluginID != "" || spec.Ref.SpecID == "" || spec.Ref.SpecID == "episode" || spec.Inputs.Horizontal == "skip-interval-scrubber" {
+	if spec.Ref.PluginID != "" || spec.Ref.SpecID == "" || spec.Ref.SpecID == "listen" || spec.Inputs.Horizontal == "skip-interval-scrubber" {
 		t.Fatalf("ref = %+v inputs %+v, want a stream-shape preset", spec.Ref, spec.Inputs)
 	}
 }
 
-// TestOfflinePackManifestCarriesThePodcastsPluginSpec covers CORE-3884's
+// TestOfflinePackManifestCarriesThePluginSpec covers CORE-3884's
 // second criterion: a pack built with manifestPlayerSpec resolves through the
 // same source, so its manifest names the plugin's spec without a user layer.
-func TestOfflinePackManifestCarriesThePodcastsPluginSpec(t *testing.T) {
-	beamfall, mediaID := playerSpecEpisode(t, Hooks{OfflinePackAttestationVerifier: acceptingAttestation{}})
+func TestOfflinePackManifestCarriesThePluginSpec(t *testing.T) {
+	beamfall, mediaID := playerSpecItem(t, Hooks{OfflinePackAttestationVerifier: acceptingAttestation{}})
 	want := playerSpecFromPlaybackInfo(t, beamfall, mediaID)
 
 	deviceKey, err := ecdh.P256().GenerateKey(rand.Reader)
@@ -198,8 +229,8 @@ func TestOfflinePackManifestCarriesThePodcastsPluginSpec(t *testing.T) {
 		t.Fatalf("manifest items = %s, want one item with player_spec", payload)
 	}
 	got := claims.Items[0].PlayerSpec.Spec.Ref
-	if got.PluginID != "podcasts" || got.SpecID != want.Ref.SpecID || got.PluginVersion != want.Ref.PluginVersion {
-		t.Fatalf("offline ref = %+v, want the podcasts spec %+v", got, want.Ref)
+	if got.PluginID != "spoken" || got.SpecID != want.Ref.SpecID || got.PluginVersion != want.Ref.PluginVersion {
+		t.Fatalf("offline ref = %+v, want the plugin's spec %+v", got, want.Ref)
 	}
 }
 
@@ -229,24 +260,24 @@ func (f fakePlayerSpecStore) MediaHolderLinks(context.Context, store.LibraryID, 
 // the container holding the Media by a "one" relation (credits do not count),
 // and a store failure leaves only the media class.
 func TestPlayerSpecSourceLayers(t *testing.T) {
-	builtin, err := plugin.NewBuiltinRegistry([]plugin.Bundle{podcasts.Bundle()})
+	builtin, err := plugin.NewBuiltinRegistry([]plugin.Bundle{spokenBundle()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	media := store.Media{ID: "media-episode", LibraryID: "library-podcasts", Class: store.MediaClassAudio}
-	st := fakePlayerSpecStore{pluginID: "podcasts", links: []store.EntityLink{
-		{EntityID: "person-host", Kind: "person", Relation: "credit"},
-		{EntityID: "show-one", Kind: "show", Relation: "episode"},
+	media := store.Media{ID: "media-item", LibraryID: "library-spoken", Class: store.MediaClassAudio}
+	st := fakePlayerSpecStore{pluginID: "spoken", links: []store.EntityLink{
+		{EntityID: "speaker-one", Kind: "speaker", Relation: "credit"},
+		{EntityID: "series-one", Kind: "series", Relation: "series-item"},
 	}}
 	layers := newPlayerSpecSource(st, builtin)(t.Context(), auth.Scope{}, media)
-	if layers.Plugin == nil || layers.Plugin.ID != "podcasts" || layers.Plugin.Trust != playerspec.TrustBundled || !layers.Plugin.ActionsAllowed {
-		t.Fatalf("plugin = %+v, want Bundled podcasts with actions", layers.Plugin)
+	if layers.Plugin == nil || layers.Plugin.ID != "spoken" || layers.Plugin.Trust != playerspec.TrustBundled || !layers.Plugin.ActionsAllowed {
+		t.Fatalf("plugin = %+v, want the Bundled plugin with actions", layers.Plugin)
 	}
 	if len(layers.Plugin.Specs) != 1 || len(layers.Plugin.EntityKinds) == 0 || len(layers.Plugin.MediaClasses) == 0 {
 		t.Fatalf("plugin = %+v, want its declared spec and vocabulary", layers.Plugin)
 	}
-	if layers.EntityKind != "show" || layers.MediaClass != "audio" {
-		t.Fatalf("kind/class = %q/%q, want show/audio", layers.EntityKind, layers.MediaClass)
+	if layers.EntityKind != "series" || layers.MediaClass != "audio" {
+		t.Fatalf("kind/class = %q/%q, want series/audio", layers.EntityKind, layers.MediaClass)
 	}
 
 	st.err = errors.New("store closed")
