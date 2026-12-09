@@ -10,10 +10,11 @@ import (
 )
 
 // TestPodcastEpisodeResolvesToAudioLongForm pins the pinned Podcasts
-// release's declared episode spec to the audio-long-form preset: resolving it
-// must give the same player a library pin of that preset gives, so moving
-// podcasts onto a plugin-declared spec changes nothing a listener sees
-// (ADR-0246 §4.4, CORE-3871).
+// release's declared episode spec to the audio-long-form preset plus one
+// override: left/right on the focused scrubber skip by the preset's intervals
+// (skip-interval-scrubber) and Down opens the queue. Everything else must match
+// a library pin of that preset, so moving podcasts onto a plugin-declared spec
+// changes nothing else a listener sees (ADR-0246 §4.4, CORE-3871, CORE-3872).
 func TestPodcastEpisodeResolvesToAudioLongForm(t *testing.T) {
 	b := podcasts.Bundle()
 	if len(b.PlayerSpecs) == 0 {
@@ -59,10 +60,19 @@ func TestPodcastEpisodeResolvesToAudioLongForm(t *testing.T) {
 		t.Fatalf("preset pin: fallback=%v diagnostics=%v", want.Fallback, want.Diagnostics)
 	}
 
-	// The ref names the declaring spec, so it differs by design; everything
-	// the player renders must match.
+	if h := got.Spec.Inputs.Horizontal; h != "skip-interval-scrubber" {
+		t.Fatalf("plugin-podcasts %s episode inputs.horizontal = %q, want skip-interval-scrubber", b.Version, h)
+	}
+	if v := got.Spec.Inputs.Vertical; v != "queue" {
+		t.Fatalf("plugin-podcasts %s episode inputs.vertical = %q, want queue", b.Version, v)
+	}
+
+	// The ref names the declaring spec, so it differs by design, and the
+	// horizontal input is the declared override; everything else the player
+	// renders must match.
 	cmp := got.Spec
 	cmp.Ref = want.Spec.Ref
+	cmp.Inputs.Horizontal = want.Spec.Inputs.Horizontal
 	gotJSON, err := json.Marshal(cmp)
 	if err != nil {
 		t.Fatal(err)

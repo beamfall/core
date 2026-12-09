@@ -11,8 +11,8 @@ require (
 	github.com/beamfall/plugin-livetv v0.0.6
 	github.com/beamfall/plugin-music v0.1.24
 	github.com/beamfall/plugin-photos v0.1.18
-	github.com/beamfall/plugin-podcasts v0.1.20
-	github.com/beamfall/plugin-sdk v0.7.2
+	github.com/beamfall/plugin-podcasts v0.1.21
+	github.com/beamfall/plugin-sdk v0.7.3
 	github.com/brutella/dnssd v1.2.14
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/hashicorp/yamux v0.1.2
