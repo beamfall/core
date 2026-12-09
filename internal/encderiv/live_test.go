@@ -63,6 +63,7 @@ func startLiveRunFixture(t *testing.T, session *LiveSession, rung string, idle t
 		Size:        1000,
 		IdleTimeout: idle,
 		peer:        acceptPeer,
+		httpOutput:  true,
 	})
 	if err != nil {
 		t.Fatal(err)

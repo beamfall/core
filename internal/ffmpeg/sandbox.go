@@ -38,14 +38,17 @@ import (
 // quoted literal so a path containing SBPL metacharacters cannot break out of
 // the string; an empty path is skipped.
 func sandboxProfile(roPaths, rwPaths []string) string {
-	return sandboxProfileNet(roPaths, rwPaths, 0)
+	return sandboxProfileNet(roPaths, rwPaths, 0, "")
 }
 
-// sandboxProfileNet is sandboxProfile with one exception to the network
-// denial: when port is non-zero, outbound TCP to that loopback port. The
-// encrypted-library pipe transcode reads its source from that port and is
-// given no other reach.
-func sandboxProfileNet(roPaths, rwPaths []string, port int) string {
+// sandboxProfileNet is sandboxProfile with up to two exceptions to the
+// network denial: when port is non-zero, outbound TCP to that loopback port,
+// and when unixDir is set, connecting to Unix sockets beneath that directory.
+// The encrypted-library pipe transcode reads its source from that port, a
+// live run uploads its output to those sockets, and neither is given other
+// reach. The socket grant is network-only: it gives no file access to the
+// directory.
+func sandboxProfileNet(roPaths, rwPaths []string, port int, unixDir string) string {
 	var b strings.Builder
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default)\n")
@@ -64,6 +67,13 @@ func sandboxProfileNet(roPaths, rwPaths []string, port int) string {
 	b.WriteString("(deny network*)\n")
 	if port > 0 && port <= 65535 {
 		fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%d\"))\n", port)
+	}
+	if unixDir != "" {
+		// Seatbelt matches the socket's resolved path (/private/var/...).
+		if resolved, err := filepath.EvalSymlinks(unixDir); err == nil {
+			unixDir = resolved
+		}
+		fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (subpath %s)))\n", sandboxQuote(unixDir))
 	}
 	// VideoToolbox: the IOSurface, GPU and media-engine user clients a hardware
 	// encode or decode opens. Without them a VideoToolbox job fails under the
@@ -97,7 +107,7 @@ const sandboxVideoToolboxRule = `(allow iokit-open (iokit-user-client-class "IOS
 // libraries it links (never the executable's parent directory subtree).
 func sandboxProfileFor(conf confinement, shimPath, binPath string) string {
 	var b strings.Builder
-	b.WriteString(sandboxProfileNet(conf.ReadOnly, conf.ReadWrite, conf.LoopbackPort))
+	b.WriteString(sandboxProfileNet(conf.ReadOnly, conf.ReadWrite, conf.LoopbackPort, conf.UnixSocketDir))
 	literals := []string{shimPath, binPath}
 	literals = append(literals, sandboxBinaryRuntimeLibs(binPath)...)
 	for _, p := range sandboxResolvePaths(literals) {

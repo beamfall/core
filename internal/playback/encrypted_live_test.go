@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func (f *fakeEncryptedTranscoder) StartEncryptedHLSSegments(_ context.Context, e
 	uploads := []struct {
 		name string
 		body []byte
-	}{{"init.mp4", mp4Box("ftyp", []byte("iso6"))}}
+	}{{"init.mp4", liveInitSegment()}}
 	for i := startSegment; i < startSegment+2; i++ {
 		uploads = append(uploads, struct {
 			name string
@@ -52,7 +53,7 @@ func (f *fakeEncryptedTranscoder) StartEncryptedHLSSegments(_ context.Context, e
 	uploads = append(uploads, struct {
 		name string
 		body []byte
-	}{"live.m3u8", []byte("#EXTM3U\n")})
+	}{"live.m3u8", livePlaylist(startSegment, startSegment+1)})
 	for _, u := range uploads {
 		if err := putLive(ep.Output+"/"+u.name, u.body); err != nil {
 			return nil, err
@@ -67,7 +68,29 @@ func (f *fakeEncryptedTranscoder) encryptedStarts() int {
 	return len(f.encStarts)
 }
 
+// liveInitSegment is a minimal init segment: ftyp, moov.
+func liveInitSegment() []byte {
+	return append(mp4Box("ftyp", []byte("iso6")), mp4Box("moov", make([]byte, 8))...)
+}
+
+// livePlaylist is the muxer's playlist listing segments first..last. A Unix
+// socket output publishes a segment once a later one or a playlist that
+// lists it confirms it was written whole.
+func livePlaylist(first, last int) []byte {
+	b := []byte("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n")
+	for i := first; i <= last; i++ {
+		b = fmt.Appendf(b, "#EXTINF:4.0,\nseg%05d.m4s\n", i)
+	}
+	return b
+}
+
+// putLive uploads body as the muxer does: to a unix:<dir> output's socket
+// for the file, or with HTTP PUT. Either way it returns once the run has
+// handled the upload, as the fakes' callers expect.
 func putLive(url string, body []byte) error {
+	if rest, ok := strings.CutPrefix(url, "unix:"); ok {
+		return sendUnix(rest, bytes.NewReader(body))
+	}
 	req, err := http.NewRequest(http.MethodPut, url, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -83,6 +106,24 @@ func putLive(url string, body []byte) error {
 		return fmt.Errorf("PUT %s: %s", url[strings.LastIndex(url, "/")+1:], resp.Status)
 	}
 	return nil
+}
+
+// sendUnix writes body to the socket at path, then waits for the run to
+// close the connection, which it does once it has handled the upload.
+func sendUnix(path string, body io.Reader) error {
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := io.Copy(conn, body); err != nil {
+		return err
+	}
+	if err := conn.(*net.UnixConn).CloseWrite(); err != nil {
+		return err
+	}
+	_, err = io.Copy(io.Discard, conn)
+	return err
 }
 
 // testEncryptedSource is a source whose plaintext the engine never needs: the

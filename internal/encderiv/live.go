@@ -2,10 +2,13 @@ package encderiv
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,6 +42,8 @@ const (
 	liveUploadFileOverhead int64 = 4 << 10
 	// livePartSuffix marks a file still being written.
 	livePartSuffix = ".part"
+	// maxSegmentIndex is the highest segment index liveSegmentName takes.
+	maxSegmentIndex = 999_999_999
 )
 
 var (
@@ -257,50 +262,124 @@ func (s *LiveSession) WriteFile(rel string, data []byte) error {
 // place. A name already published, or one another upload is writing, is
 // refused with errUploadExists before body is read (first writer wins).
 func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, admit func(int64) error, publish func(func() error) error) error {
-	if _, err := s.resolve(rel); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(s.dir)
+	staged, err := s.stagePut(rel, body, runBytes, admit)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
+	return staged.commit(publish)
+}
+
+// stagePut is put up to the rename: the upload is complete in rel.part, which
+// keeps the name reserved until the staged upload is committed or discarded.
+func (s *LiveSession) stagePut(rel string, body io.Reader, runBytes *int64, admit func(int64) error) (*stagedUpload, error) {
+	if _, err := s.resolve(rel); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return nil, err
+	}
 	path := filepath.FromSlash(rel)
 	part := path + livePartSuffix
 	s.publish.Lock()
 	if _, err := root.Lstat(path); err == nil {
 		s.publish.Unlock()
-		return errUploadExists
+		_ = root.Close()
+		return nil, errUploadExists
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		s.publish.Unlock()
-		return err
+		_ = root.Close()
+		return nil, err
 	}
 	f, err := root.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	s.publish.Unlock()
-	if errors.Is(err, fs.ErrExist) {
-		return errUploadExists
-	}
 	if err != nil {
-		return err
+		_ = root.Close()
+		if errors.Is(err, fs.ErrExist) {
+			return nil, errUploadExists
+		}
+		return nil, err
 	}
 	err = s.encrypt(&liveUploadWriter{dst: f, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead, admit: admit}, body, rel)
+	return s.staged(root, f, part, path, err)
+}
+
+// stageReplace is replace up to the rename, into a .part file of its own, so
+// no lock is held while the upload waits to be committed.
+func (s *LiveSession) stageReplace(rel string, body io.Reader, runBytes *int64, admit func(int64) error) (*stagedUpload, error) {
+	if !s.plaintext {
+		return nil, errors.New("encderiv: mutable live upload requires a plaintext session")
+	}
+	if _, err := s.resolve(rel); err != nil {
+		return nil, err
+	}
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.FromSlash(rel)
+	part := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"-"+hex.EncodeToString(nonce[:])+livePartSuffix)
+	f, err := root.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	_, err = io.Copy(&liveUploadWriter{dst: f, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead, admit: admit}, body)
+	return s.staged(root, f, part, path, err)
+}
+
+// staged closes a staged upload's .part file and holds it, or removes it when
+// writing failed or the session was cut off meanwhile.
+func (s *LiveSession) staged(root *os.Root, f *os.File, part, path string, err error) (*stagedUpload, error) {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err == nil && s.isCutoff() {
 		err = ErrLiveSessionClosed
 	}
-	if err == nil {
+	staged := &stagedUpload{session: s, root: root, part: part, path: path}
+	if err != nil {
+		staged.discard()
+		return nil, err
+	}
+	return staged, nil
+}
+
+// stagedUpload is a complete upload held in its .part file until commit
+// renames it into place or discard removes it.
+type stagedUpload struct {
+	session    *LiveSession
+	root       *os.Root
+	part, path string
+}
+
+// commit publishes the upload through publish, under the session's publish
+// lock, or removes it if publication is refused.
+func (u *stagedUpload) commit(publish func(func() error) error) error {
+	s := u.session
+	err := ErrLiveSessionClosed
+	if !s.isCutoff() {
 		s.publish.Lock()
-		err = publish(func() error { return root.Rename(part, path) })
+		err = publish(func() error { return u.root.Rename(u.part, u.path) })
 		s.publish.Unlock()
 	}
-	if err == nil {
-		s.notify()
-	} else {
-		_ = root.Remove(part)
+	if err != nil {
+		u.discard()
+		return err
 	}
-	return err
+	_ = u.root.Close()
+	s.notify()
+	return nil
+}
+
+// discard removes the upload unpublished.
+func (u *stagedUpload) discard() {
+	_ = u.root.Remove(u.part)
+	_ = u.root.Close()
 }
 
 // replace stores a mutable plaintext upload (the unknown-duration event
@@ -548,6 +627,14 @@ func (k *liveSink) upload(name string, body io.Reader, publish func(func() error
 	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes, k.admit, publish)
 }
 
+// stage stores a media upload (init.mp4 or a segment) without publishing it.
+func (k *liveSink) stage(name string, body io.Reader) (*stagedUpload, error) {
+	if name == liveInitName && k.session.plaintext {
+		return k.session.stageReplace(k.rung+"/"+name, body, &k.uploadedBytes, k.admit)
+	}
+	return k.session.stagePut(k.rung+"/"+name, body, &k.uploadedBytes, k.admit)
+}
+
 // liveUploadWriter charges ciphertext before it reaches the scratch file.
 // Charges are cumulative, including writes to files that fail to publish.
 type liveUploadWriter struct {
@@ -595,9 +682,20 @@ type LiveRunConfig struct {
 	// AdmitUpload runs before each bounded output chunk is written to scratch.
 	// It may reserve exact retained growth or refuse the run.
 	AdmitUpload func(int64) error
+	// StartSegment is the first media segment the encoder writes. On Linux
+	// and macOS the encoder uploads over Unix sockets (see unixOutput), and
+	// the segment sockets are bound from here.
+	StartSegment int
 
 	now  func() time.Time
 	peer peerChecker
+	// peerUID reads a Unix socket peer's user; nil means the kernel's.
+	peerUID func(*net.UnixConn) (int, error)
+	// httpOutput keeps the loopback HTTP PUT output where Unix sockets
+	// would be used, for the tests of that transport.
+	httpOutput bool
+	// acceptGate, when set, holds the Unix sockets' accepts until it closes.
+	acceptGate <-chan struct{}
 }
 
 // LiveRun is one encoder run's endpoint: the source the encoder reads and the
@@ -615,6 +713,8 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		return nil, errors.New("encderiv: negative source size")
 	case !liveRungName.MatchString(cfg.Rung):
 		return nil, errors.New("encderiv: invalid live rung")
+	case cfg.StartSegment < 0 || cfg.StartSegment > maxSegmentIndex:
+		return nil, errors.New("encderiv: invalid live start segment")
 	}
 	if cfg.TTL <= 0 {
 		cfg.TTL = DefaultTTL
@@ -628,6 +728,15 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 	if cfg.peer == nil {
 		cfg.peer = checkPeer
 	}
+	if cfg.peerUID == nil {
+		cfg.peerUID = socketPeerUID
+	}
+	sink := &liveSink{session: cfg.Session, rung: cfg.Rung, admit: cfg.AdmitUpload}
+	unixOut := unixOutputSupported && !cfg.httpOutput
+	var httpSink uploadSink = sink
+	if unixOut {
+		httpSink = nil
+	}
 	ep, err := startEndpoint(endpointConfig{
 		disabled: cfg.Disabled,
 		cutoff:   cfg.Session.isCutoff,
@@ -637,11 +746,17 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		idle:     cfg.IdleTimeout,
 		now:      cfg.now,
 		peer:     cfg.peer,
-		sink:     &liveSink{session: cfg.Session, rung: cfg.Rung, admit: cfg.AdmitUpload},
+		sink:     httpSink,
 		rung:     cfg.Rung,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if unixOut {
+		if err := startUnixOutput(ep, sink, cfg.StartSegment, cfg.peerUID, cfg.acceptGate); err != nil {
+			ep.Revoke()
+			return nil, err
+		}
 	}
 	return &LiveRun{ep: ep}, nil
 }
@@ -649,8 +764,14 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 // SourceURL is the plaintext source the encoder reads. It carries the token.
 func (r *LiveRun) SourceURL() string { return r.ep.URL() }
 
-// OutputURL is the base the encoder uploads under. It carries the token.
-func (r *LiveRun) OutputURL() string { return r.ep.OutputURL() }
+// OutputURL is the base the encoder uploads under: unix:<dir> for the Unix
+// socket output, otherwise an HTTP URL that carries the token.
+func (r *LiveRun) OutputURL() string {
+	if r.ep.out != nil {
+		return "unix:" + r.ep.out.dir
+	}
+	return r.ep.OutputURL()
+}
 
 // Port is the loopback port the encoder's sandbox must allow.
 func (r *LiveRun) Port() int { return r.ep.Port() }

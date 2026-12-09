@@ -87,6 +87,9 @@ type endpoint struct {
 	// out/<rung>/ (a live run, ADR-0236 D1).
 	sink uploadSink
 	rung string
+	// out, when set, receives the encoder's uploads over Unix sockets
+	// instead of sink (see unixOutput).
+	out *unixOutput
 
 	srv       *http.Server
 	serveDone chan struct{}
@@ -209,6 +212,9 @@ func (e *endpoint) Abort() {
 		e.revoked = true
 		e.mu.Unlock()
 		_ = e.srv.Close()
+		if e.out != nil {
+			e.out.abort()
+		}
 	})
 }
 
@@ -216,6 +222,9 @@ func (e *endpoint) Abort() {
 func (e *endpoint) Revoke() {
 	e.Abort()
 	e.revokeOnce.Do(func() {
+		if e.out != nil {
+			e.out.close()
+		}
 		e.inflight.Wait()
 		<-e.serveDone
 		e.mu.Lock()
@@ -234,6 +243,9 @@ func (e *endpoint) Drain() {
 	wait := e.idle
 	if wait <= 0 {
 		wait = readHeaderTimeout
+	}
+	if e.out != nil {
+		e.out.drain()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
@@ -373,7 +385,16 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resource, ok := e.route(r.URL.Path)
-	if !ok || (resource != sourcePath && e.sink == nil) {
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if resource != sourcePath && e.sink == nil {
+		if e.out != nil {
+			// The encoder uploads over Unix sockets, so a request with the
+			// token for anything but the source is not the encoder's.
+			e.fail(errForbidden)
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -475,22 +496,29 @@ func (e *endpoint) receive(w http.ResponseWriter, r *http.Request, name string, 
 // with no deadline, and a stalled encoder never sees the refusal.
 func (e *endpoint) failUpload(w http.ResponseWriter, cause error) {
 	w.Header().Set("Connection", "close")
+	status, text := e.uploadFailure(cause)
+	http.Error(w, text, status)
+}
+
+// uploadFailure records an upload that did not complete, as failUpload
+// describes, and returns the HTTP answer for it.
+func (e *endpoint) uploadFailure(cause error) (int, string) {
 	switch {
 	case cause == errUploadBudget, cause == errUploadConcurrency:
 		e.fail(cause)
-		http.Error(w, cause.Error(), http.StatusRequestEntityTooLarge)
+		return http.StatusRequestEntityTooLarge, cause.Error()
 	case errors.Is(cause, errUploadTooLarge):
 		e.fail(errUploadTooLarge)
-		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+		return http.StatusRequestEntityTooLarge, "too large"
 	case errors.Is(cause, ErrRevoked), errors.Is(cause, ErrExpired):
 		e.fail(cause)
-		http.Error(w, "gone", http.StatusGone)
+		return http.StatusGone, "gone"
 	case isTimeout(cause):
 		e.expire()
-		http.Error(w, "gone", http.StatusGone)
+		return http.StatusGone, "gone"
 	default:
 		e.fail(errUploadFailure)
-		http.Error(w, "unavailable", http.StatusInternalServerError)
+		return http.StatusInternalServerError, "unavailable"
 	}
 }
 
@@ -506,7 +534,7 @@ func isTimeout(err error) bool {
 type uploadBody struct {
 	e         *endpoint
 	src       io.Reader
-	rc        *http.ResponseController
+	rc        interface{ SetReadDeadline(time.Time) error }
 	remaining int64
 	err       error
 }

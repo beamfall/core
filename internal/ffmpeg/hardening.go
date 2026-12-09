@@ -190,6 +190,11 @@ func DefaultShimPath() string {
 // lets the child reach (the encrypted-library pipe). Landlock does not fence
 // TCP at the ABI the shim requires, so Linux ignores it.
 //
+// UnixSocketDir, when set, is the directory of Unix sockets the macOS profile
+// lets the child connect to (a live run's upload output, CORE-3940), and
+// nothing else under it. Landlock does not fence connecting to a pathname
+// socket at the ABI the shim requires, so Linux needs no grant and ignores it.
+//
 // RequireLandlock makes Linux Landlock ABI >= 3 mandatory (--require-landlock)
 // instead of best-effort. Encrypted-library pipe transcodes set it because
 // they read decrypted bytes; ordinary transcodes and probes leave it false so
@@ -201,6 +206,7 @@ type confinement struct {
 	DRI             bool
 	NVIDIA          bool
 	LoopbackPort    int
+	UnixSocketDir   string
 	RequireLandlock bool
 }
 

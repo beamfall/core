@@ -2,12 +2,15 @@ package ffmpeg
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +55,63 @@ func newUploadSink(t *testing.T) (*uploadSink, UploadedLiveEndpoint) {
 	t.Cleanup(srv.Close)
 	return s, UploadedLiveEndpoint{Output: srv.URL + "/" + uploadSinkToken + "/out/r", Secret: uploadSinkToken}
 }
+
+// newUnixUploadSink is newUploadSink over Unix sockets, the output core gives
+// FFmpeg on Linux and macOS (CORE-3940): one socket per file name in a
+// private directory, each connection carrying one whole file.
+func newUnixUploadSink(t *testing.T) (*uploadSink, UploadedLiveEndpoint) {
+	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Unix socket output is used on Linux and macOS only")
+	}
+	s := &uploadSink{dir: t.TempDir(), got: map[string]bool{}}
+	// A short directory, so every socket path fits sun_path.
+	sockets, err := os.MkdirTemp("", "bfup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockets) })
+	var handlers sync.WaitGroup
+	t.Cleanup(handlers.Wait) // runs after the listeners close below
+	names := []string{"init.mp4", "index.m3u8", "live.m3u8"}
+	for i := range 32 {
+		names = append(names, fmt.Sprintf("seg%05d.m4s", i))
+	}
+	for _, name := range names {
+		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(sockets, name), Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		handlers.Go(func() {
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				data, err := io.ReadAll(conn)
+				_ = conn.Close()
+				if err != nil {
+					continue
+				}
+				tmp := filepath.Join(s.dir, "."+name)
+				if os.WriteFile(tmp, data, 0o600) != nil || os.Rename(tmp, filepath.Join(s.dir, name)) != nil {
+					continue
+				}
+				s.mu.Lock()
+				s.got[name] = true
+				s.mu.Unlock()
+			}
+		})
+	}
+	return s, UploadedLiveEndpoint{Output: "unix:" + sockets, Secret: uploadSinkToken}
+}
+
+// uploadSinks are the outputs the real-encode tests run against.
+var uploadSinks = []struct {
+	name string
+	open func(*testing.T) (*uploadSink, UploadedLiveEndpoint)
+}{{"http", newUploadSink}, {"unix", newUnixUploadSink}}
 
 // uploaded reports whether FFmpeg has PUT the named file.
 func (s *uploadSink) uploaded(name string) bool {
@@ -103,62 +163,78 @@ func requireUploadedStreams(t *testing.T, playlist string) {
 }
 
 // TestStartUploadedHLSRealEncode transcodes a real source with every output
-// file uploaded over loopback PUT, then probes the uploaded playlist.
+// file uploaded over loopback PUT, and again over Unix sockets, then probes
+// the uploaded playlist.
 //
 // io:ffmpeg-start-uploaded-hls
 func TestStartUploadedHLSRealEncode(t *testing.T) {
 	src := uploadedSource(t)
-	sink, ep := newUploadSink(t)
-	proc, err := New().StartUploadedHLS(context.Background(), src, ep, Rendition{Height: 64, VideoKbps: 200})
-	if err != nil {
-		t.Fatal(err)
+	for _, sinkKind := range uploadSinks {
+		t.Run(sinkKind.name, func(t *testing.T) {
+			sink, ep := sinkKind.open(t)
+			proc, err := New().StartUploadedHLS(context.Background(), src, ep, Rendition{Height: 64, VideoKbps: 200})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := proc.Wait(); err != nil {
+				t.Fatalf("encode: %v", err)
+			}
+			for _, name := range []string{"index.m3u8", "init.mp4", "seg00000.m4s"} {
+				if !sink.uploaded(name) {
+					t.Fatalf("FFmpeg did not upload %s", name)
+				}
+			}
+			requireUploadedStreams(t, filepath.Join(sink.dir, "index.m3u8"))
+		})
 	}
-	if err := proc.Wait(); err != nil {
-		t.Fatalf("encode: %v", err)
-	}
-	for _, name := range []string{"index.m3u8", "init.mp4", "seg00000.m4s"} {
-		if !sink.uploaded(name) {
-			t.Fatalf("FFmpeg did not upload %s", name)
-		}
-	}
-	requireUploadedStreams(t, filepath.Join(sink.dir, "index.m3u8"))
 }
 
 // TestStartUploadedHLSSegmentsRealEncode restarts the absolute-offset
-// segmenter at segment 1 with its output uploaded over loopback PUT.
+// segmenter at segment 1 with its output uploaded over loopback PUT and over
+// Unix sockets.
 //
 // io:ffmpeg-start-uploaded-hls-segments
 func TestStartUploadedHLSSegmentsRealEncode(t *testing.T) {
 	src := uploadedSource(t)
-	sink, ep := newUploadSink(t)
-	proc, err := New().StartUploadedHLSSegments(context.Background(), src, ep, 1, 2, Rendition{Height: 64, VideoKbps: 200})
-	if err != nil {
-		t.Fatal(err)
+	for _, sinkKind := range uploadSinks {
+		t.Run(sinkKind.name, func(t *testing.T) {
+			sink, ep := sinkKind.open(t)
+			proc, err := New().StartUploadedHLSSegments(context.Background(), src, ep, 1, 2, Rendition{Height: 64, VideoKbps: 200})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink.waitUploaded(t, proc, "live.m3u8", "seg00001.m4s")
+			if sink.uploaded("seg00000.m4s") {
+				t.Fatal("restart at segment 1 uploaded segment 0")
+			}
+			requireUploadedStreams(t, filepath.Join(sink.dir, "live.m3u8"))
+		})
 	}
-	sink.waitUploaded(t, proc, "live.m3u8", "seg00001.m4s")
-	if sink.uploaded("seg00000.m4s") {
-		t.Fatal("restart at segment 1 uploaded segment 0")
-	}
-	requireUploadedStreams(t, filepath.Join(sink.dir, "live.m3u8"))
 }
 
 // TestStartUploadedHLSKeyframeSegmentsRealEncode runs the keyframe-cut
-// stream-copy segmenter with its output uploaded over loopback PUT.
+// stream-copy segmenter with its output uploaded over loopback PUT and over
+// Unix sockets.
 //
 // io:ffmpeg-start-uploaded-hls-keyframe-segments
 func TestStartUploadedHLSKeyframeSegmentsRealEncode(t *testing.T) {
 	src := uploadedSource(t)
-	sink, ep := newUploadSink(t)
-	proc, err := New().StartUploadedHLSKeyframeSegments(context.Background(), src, ep, 0, 0, Rendition{CopyVideo: true})
-	if err != nil {
-		t.Fatal(err)
+	for _, sinkKind := range uploadSinks {
+		t.Run(sinkKind.name, func(t *testing.T) {
+			sink, ep := sinkKind.open(t)
+			proc, err := New().StartUploadedHLSKeyframeSegments(context.Background(), src, ep, 0, 0, Rendition{CopyVideo: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink.waitUploaded(t, proc, "live.m3u8", "seg00000.m4s")
+			requireUploadedStreams(t, filepath.Join(sink.dir, "live.m3u8"))
+		})
 	}
-	sink.waitUploaded(t, proc, "live.m3u8", "seg00000.m4s")
-	requireUploadedStreams(t, filepath.Join(sink.dir, "live.m3u8"))
 }
 
 // TestStartUploadedComposedHLSSegmentsRealEncode composes a graphics picture
-// over real audio with the segments uploaded over loopback PUT.
+// over real audio with the segments uploaded over loopback PUT and over Unix
+// sockets.
 //
 // io:ffmpeg-start-uploaded-composed-hls-segments
 func TestStartUploadedComposedHLSSegmentsRealEncode(t *testing.T) {
@@ -174,12 +250,16 @@ func TestStartUploadedComposedHLSSegmentsRealEncode(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sink, ep := newUploadSink(t)
-	proc, err := New().StartUploadedComposedHLSSegments(context.Background(), audio, dir, ep, ComposedPicture{GraphicsPath: graphics}, 0, 2,
-		Rendition{Height: 720, VideoKbps: 1500, AudioCodec: "aac", AudioChannels: 2})
-	if err != nil {
-		t.Fatal(err)
+	for _, sinkKind := range uploadSinks {
+		t.Run(sinkKind.name, func(t *testing.T) {
+			sink, ep := sinkKind.open(t)
+			proc, err := New().StartUploadedComposedHLSSegments(context.Background(), audio, dir, ep, ComposedPicture{GraphicsPath: graphics}, 0, 2,
+				Rendition{Height: 720, VideoKbps: 1500, AudioCodec: "aac", AudioChannels: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink.waitUploaded(t, proc, "live.m3u8", "seg00000.m4s")
+			requireUploadedStreams(t, filepath.Join(sink.dir, "live.m3u8"))
+		})
 	}
-	sink.waitUploaded(t, proc, "live.m3u8", "seg00000.m4s")
-	requireUploadedStreams(t, filepath.Join(sink.dir, "live.m3u8"))
 }

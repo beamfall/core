@@ -123,9 +123,9 @@ func (r *Runner) StartUploadedComposedHLSSegments(ctx context.Context, audioSrc,
 	if startSegment < 0 || segmentSeconds <= 0 {
 		return nil, fmt.Errorf("ffmpeg: invalid composed segment start %d of %ds", startSegment, segmentSeconds)
 	}
-	port, err := loopbackPort(ep.Output + "/")
-	if err != nil || strings.HasSuffix(ep.Output, "/") {
-		return nil, errPipeInput
+	out, err := parseUploadOutput(ep.Output)
+	if err != nil {
+		return nil, err
 	}
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -137,8 +137,8 @@ func (r *Runner) StartUploadedComposedHLSSegments(ctx context.Context, audioSrc,
 	}
 	conf := readConfinement(audioSrc)
 	conf.ReadOnly = dedupeDirs(append(conf.ReadOnly, dir)...)
-	conf.LoopbackPort = port
-	args := composedSegmentArgsFor(audioSrc, picture, startSegment, segmentSeconds, rendition, uploadedSegmentOutputArgs(ep))
+	conf.LoopbackPort, conf.UnixSocketDir = out.port, out.unixDir
+	args := composedSegmentArgsFor(audioSrc, picture, startSegment, segmentSeconds, rendition, out.segmentOutputArgs())
 	cmd := r.confinedCommand(ctx, ffmpegPath, conf, args)
 	cmd.Env = pipeEnv(os.Environ())
 	process, err := startComposedProcessWithheld(ctx, cmd, audioSrc, picture, rendition, startSegment*segmentSeconds)
