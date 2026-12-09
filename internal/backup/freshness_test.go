@@ -141,3 +141,31 @@ func (failingBucket) Put(_ context.Context, _ string, r io.Reader) error {
 	_, _ = io.Copy(io.Discard, r)
 	return errors.New("bucket unavailable")
 }
+
+func TestReplicatorRefusesRolledBackManifest(t *testing.T) {
+	key := mintTestKey(t)
+	bucket := newMemBucket()
+	receipts := FileReceiptStore{Dir: filepath.Join(t.TempDir(), "r")}
+	rep, err := NewReplicator(ReplicationOptions{Enabled: true, Bucket: bucket, Key: key, SetID: "set-1", Receipts: receipts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	m := ReplicationManifest{Version: replicationManifestVersion, SetID: "set-1"}
+	if err := rep.sealManifest(ctx, &m); err != nil {
+		t.Fatal(err)
+	}
+	old := bucket.rawBytes(rep.manifestBackupID())
+	m2 := m
+	m2.Objects = []ReplicationManifestObject{{BackupID: "x"}}
+	if err := rep.sealManifest(ctx, &m2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.loadManifest(ctx); err != nil {
+		t.Fatalf("current manifest rejected: %v", err)
+	}
+	bucket.objects[rep.manifestKey()] = old
+	if _, err := rep.loadManifest(ctx); !errors.Is(err, ErrFreshnessMismatch) {
+		t.Fatalf("rolled-back manifest error = %v, want ErrFreshnessMismatch", err)
+	}
+}
