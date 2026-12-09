@@ -313,8 +313,9 @@ func (h *Handler) fixMatchSources(ctx context.Context, scope auth.Scope, req req
 		return sources, nil
 	}
 	// The remembered match's scraper leads; without one, the first scraper
-	// for the item's parsed class does, so an episode opens on a TV source
-	// rather than the bundle's first (movie) scraper (CORE-3866).
+	// for the item's parsed class does, so an item parsed as a series child
+	// opens on that class's source rather than the bundle's first scraper
+	// (CORE-3866).
 	if defaultIndex < 0 {
 		defaultIndex = max(classIndex, 0)
 	}
