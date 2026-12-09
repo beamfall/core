@@ -1,0 +1,3 @@
+- [x] Process cap and egress reservation in admission (`internal/playback/capacity_limits.go`)
+- [x] `--process-cap` and `--egress-budget-kbps` flags, wired in `internal/app`
+- [x] Tests for cap, egress ceiling, degraded bypass and priority preemption

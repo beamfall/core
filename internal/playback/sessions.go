@@ -642,7 +642,11 @@ type Sessions struct {
 	sessions map[SessionKey]*hlsSession
 	nextID   int
 	cap      int
-	governor *governor.Governor
+	// processCap and egressBudgetBPS bound every charged session (zero =
+	// unbounded); see capacity_limits.go.
+	processCap      int
+	egressBudgetBPS int64
+	governor        *governor.Governor
 	// composer resolves the picture of a composed-picture session (see
 	// SetPictureComposer); nil refuses such sessions.
 	composer GenerationComposer
@@ -949,7 +953,7 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	if session, ok := s.sessions[key]; ok && session.holdsTranscodeLocked() {
 		return true
 	}
-	if s.liveCount() < s.cap {
+	if s.liveCount() < s.cap && s.processFreeLocked() {
 		return true
 	}
 	return s.liveCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil

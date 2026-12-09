@@ -96,12 +96,12 @@ func (s *Sessions) admitEncoderLocked(start *encoderStart, now time.Time) (*sess
 	}
 	cost := sessionSlotCost(h)
 	live := s.liveCount()
-	if live == 0 || live+cost <= s.cap {
+	if (live == 0 || live+cost <= s.cap) && (h.degraded || s.limitsFitLocked(h, nil)) {
 		s.reserveEncoderLocked(h)
 		return nil, nil
 	}
 	if live <= s.cap || h.degraded {
-		if victim := s.preemptableLocked(h.key, h.priority, now); victim != nil {
+		if victim := s.preemptableLocked(h.key, h.priority, now); victim != nil && (h.degraded || s.limitsFitLocked(h, victim)) {
 			victim.run.transfer = start
 			return s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown, nil
 		}
@@ -233,7 +233,7 @@ func (s *Sessions) childReapedLocked(run *encoderRun) {
 		s.releaseEncoderLocked(h)
 	}
 	if target := run.transfer; target != nil && s.liveStartLocked(target) && target.ctx.Err() == nil &&
-		(s.liveCount() < s.cap || target.session.degraded) && s.profileAllowsLocked(target) {
+		(target.session.degraded || (s.liveCount() < s.cap && s.limitsFitLocked(target.session, nil))) && s.profileAllowsLocked(target) {
 		s.reserveEncoderLocked(target.session)
 	}
 	close(run.reaped)

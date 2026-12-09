@@ -62,6 +62,12 @@ type Config struct {
 	// TranscodeCap is the per-server concurrent-transcode cap (ADR-0010 §6
 	// admission control; ADR-0013 resource governance).
 	TranscodeCap int
+	// ProcessCap bounds every FFmpeg-holding playback session, including
+	// copied-video and audio-only ones that cost no transcode slot (0 = unbounded).
+	ProcessCap int
+	// EgressBudgetKbps is the server's playback egress budget; reservations may
+	// reach 80% of it (0 = unbounded).
+	EgressBudgetKbps int
 	// TranscodeCapExplicit records that BEAMFALL_TRANSCODE_CAP or
 	// --transcode-cap set TranscodeCap, so it overrides the Console-stored cap.
 	TranscodeCapExplicit bool
@@ -397,6 +403,7 @@ func Default() Config {
 		ServerName:   "Beamfall",
 		Discovery:    DiscoveryConfig{Enabled: true},
 		TranscodeCap: 4,
+		ProcessCap:   16,
 		// Low-power defaults: one generation worker, one
 		// background-CPU budget slot, and a niced (de-prioritized) FFmpeg so a
 		// Celeron/N100-class box stays responsive. Stronger hardware raises these.
@@ -741,6 +748,8 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.BoolVar(&cfg.AllowNetworkDataDir, "allow-network-data-dir", cfg.AllowNetworkDataDir, "allow SQLite data directory on a network filesystem")
 	fs.BoolVar(&cfg.CoreOnly, "core-only", cfg.CoreOnly, "disable compiled first-party plugin bundles and hooks (load dynamic addons only)")
 	fs.IntVar(&cfg.TranscodeCap, "transcode-cap", cfg.TranscodeCap, "maximum concurrent transcode sessions")
+	fs.IntVar(&cfg.ProcessCap, "process-cap", cfg.ProcessCap, "maximum concurrent FFmpeg playback processes, copied-video and audio-only included (0 = unbounded)")
+	fs.IntVar(&cfg.EgressBudgetKbps, "egress-budget-kbps", cfg.EgressBudgetKbps, "playback egress budget in kbit/s; sessions may reserve 80% of it (0 = unbounded)")
 	fs.StringVar(&cfg.TranscodeScratchDir, "transcode-tmp", cfg.TranscodeScratchDir, "existing scratch directory for live HLS transcodes (empty = <data-dir>/transcode)")
 	fs.Uint64Var(&cfg.TranscodeScratchMaxBytes, "transcode-scratch-max-bytes", cfg.TranscodeScratchMaxBytes, "maximum concurrent live-HLS scratch reservations in bytes (0 = free-space headroom only)")
 	fs.Uint64Var(&cfg.TranscodeScratchHeadroomBytes, "transcode-scratch-headroom-bytes", cfg.TranscodeScratchHeadroomBytes, "free scratch bytes live HLS must preserve (0 = max(5 GiB, 10%))")
