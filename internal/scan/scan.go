@@ -312,6 +312,10 @@ type Request struct {
 	// Backfill re-runs local metadata hydration for already-imported Media that
 	// lacks the plugin-declared marker. A normal scan leaves it false.
 	Backfill bool
+	// RetryUnmatched re-runs auto-identify for unchanged Media still in the
+	// Unmatched queue, so a scorer or provider that has improved since the
+	// item was queued can match it. A normal scan leaves queued items alone.
+	RetryUnmatched bool
 }
 
 // JobRequest describes a Library root scan to enqueue as a durable job.
@@ -322,16 +326,21 @@ type JobRequest struct {
 	CreatedAt time.Time
 	// Backfill — see Request.Backfill; carried into the durable job payload.
 	Backfill bool
+	// RetryUnmatched — see Request.RetryUnmatched; carried into the payload.
+	RetryUnmatched bool
 }
 
 // jobPayload version history: v1 carried {library_id, root}; v2 adds the
 // metadata-backfill flag. A v1 payload still loads — the absent field decodes
 // as false, so an in-flight pre-upgrade scan job resumes as a normal scan.
+// retry_unmatched is an optional v2 field: it is omitted when false, and a
+// reader that predates it runs the job as a normal scan.
 type jobPayload struct {
-	Version   int             `json:"version"`
-	LibraryID store.LibraryID `json:"library_id"`
-	Root      string          `json:"root"`
-	Backfill  bool            `json:"backfill"`
+	Version        int             `json:"version"`
+	LibraryID      store.LibraryID `json:"library_id"`
+	Root           string          `json:"root"`
+	Backfill       bool            `json:"backfill"`
+	RetryUnmatched bool            `json:"retry_unmatched,omitempty"`
 }
 
 type jobCheckpoint struct {

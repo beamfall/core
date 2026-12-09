@@ -31,10 +31,11 @@ func NewJob(req JobRequest) (store.Job, error) {
 		return store.Job{}, err
 	}
 	payload, err := json.Marshal(jobPayload{
-		Version:   2,
-		LibraryID: req.LibraryID,
-		Root:      root,
-		Backfill:  req.Backfill,
+		Version:        2,
+		LibraryID:      req.LibraryID,
+		Root:           root,
+		Backfill:       req.Backfill,
+		RetryUnmatched: req.RetryUnmatched,
 	})
 	if err != nil {
 		return store.Job{}, err
@@ -45,6 +46,11 @@ func NewJob(req JobRequest) (store.Job, error) {
 	dedupeKey := string(req.LibraryID) + ":" + root
 	if req.Backfill {
 		dedupeKey += ":backfill"
+	}
+	// A retry of the Unmatched backlog is likewise distinct: a queued normal
+	// scan would leave the queued items alone.
+	if req.RetryUnmatched {
+		dedupeKey += ":retry-unmatched"
 	}
 	return store.Job{
 		ID:        req.ID,

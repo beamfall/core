@@ -195,3 +195,78 @@ func TestRescanRetryRecoversEmbeddedSearchHints(t *testing.T) {
 		}
 	}
 }
+
+// TestRetryUnmatchedRescanRescoresQueuedItems covers CORE-3866: an unchanged
+// file whose last auto-identify attempt left it in the Unmatched queue (here a
+// score from an older scorer) is left alone by a normal rescan, but a rescan
+// requested to retry the unmatched backlog re-runs identification on it, so a
+// scorer that has since improved can match it.
+func TestRetryUnmatchedRescanRescoresQueuedItems(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("family archive bytes"))
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Family Archive", false, "familyarchive", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identifier := &recordingIdentifier{}
+	scan := func(retry bool) {
+		t.Helper()
+		if _, err := Scan(ctx, st, nil, nil, map[string]FilenameParser{"familyarchive": familyArchiveParser{}}, nil, identifier, Request{
+			LibraryID: library.ID, Root: root, RetryUnmatched: retry,
+		}); err != nil {
+			t.Fatalf("Scan(retry=%t): %v", retry, err)
+		}
+	}
+	scan(false)
+	if identifier.calls != 1 {
+		t.Fatalf("identifier calls after first scan = %d, want 1", identifier.calls)
+	}
+	if err := st.QueueUnmatched(ctx, store.UnmatchedItem{
+		MediaID: identifier.mediaID, PluginID: "familyarchive", ScraperID: "archive-search",
+		Confidence: 0.53, Threshold: 0.75, CandidateTitle: "Summer Picnic",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scan(false)
+	if identifier.calls != 1 {
+		t.Fatalf("identifier calls after normal rescan = %d, want 1 (a queued item waits for review)", identifier.calls)
+	}
+	scan(true)
+	if identifier.calls != 2 {
+		t.Fatalf("identifier calls after retry-unmatched rescan = %d, want 2 (the queued item is re-scored)", identifier.calls)
+	}
+}
+
+// TestRetryUnmatchedJobPayloadRoundTrips checks the retry flag survives the
+// durable job payload and gets its own dedupe key, so a queued normal scan of
+// the same root never swallows a retry request (CORE-3866).
+func TestRetryUnmatchedJobPayloadRoundTrips(t *testing.T) {
+	root := t.TempDir()
+	normal, err := NewJob(JobRequest{LibraryID: "library-tv", Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := NewJob(JobRequest{LibraryID: "library-tv", Root: root, RetryUnmatched: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normal.DedupeKey == retry.DedupeKey {
+		t.Fatalf("retry dedupe key %q equals the normal scan's", retry.DedupeKey)
+	}
+	req, err := requestFromJobPayload(retry.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !req.RetryUnmatched || req.Backfill {
+		t.Fatalf("decoded request = %+v, want RetryUnmatched only", req)
+	}
+	req, err = requestFromJobPayload(normal.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.RetryUnmatched {
+		t.Fatalf("normal scan decoded with RetryUnmatched")
+	}
+}

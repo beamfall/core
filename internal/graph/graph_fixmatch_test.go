@@ -94,6 +94,62 @@ func TestFixMatchSourcesUsesOwningBundleAndProvenance(t *testing.T) {
 	}
 }
 
+// TestFixMatchSourcesDefaultsToTheMediaClassScraper covers CORE-3866: with no
+// remembered match, the default source is the first scraper that identifies
+// the item's parsed class, so an episode opens on TMDB TV rather than TMDB
+// Movies, a film stays on TMDB Movies, and an unclassified item keeps the
+// bundle's first source.
+func TestFixMatchSourcesDefaultsToTheMediaClassScraper(t *testing.T) {
+	st := storetest.Open(t)
+	registry, err := newTestPluginRegistry([]plugin.Bundle{filmtv.Bundle()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	ctx := t.Context()
+	library, err := st.CreateLibrary(ctx, "TV", false, "filmtv", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		class string
+		want  []string
+	}{
+		{"episode", []string{"tmdb-tv", "tmdb-movie", "tvdb-series", "tvmaze-show", "anilist-series", "anilist-movie"}},
+		{"movie", []string{"tmdb-movie", "tmdb-tv", "tvdb-series", "tvmaze-show", "anilist-series", "anilist-movie"}},
+		{"", []string{"tmdb-movie", "tmdb-tv", "tvdb-series", "tvmaze-show", "anilist-series", "anilist-movie"}},
+	} {
+		t.Run("class="+tc.class, func(t *testing.T) {
+			media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+				LibraryID: library.ID, Path: "/fixtures/" + tc.class + ".mkv", Title: "Carol and The End of the World",
+				Container: "mkv", Codec: "h264", ContentFingerprint: "sha256:class-" + tc.class,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.class != "" {
+				if err := st.RefreshParserMediaFields(ctx, media.ID, store.ParserFieldRefresh{Fields: []store.MediaField{
+					{Name: "class", Type: store.EntityFieldText, Text: tc.class},
+				}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var sources []FixMatchSourceInfo
+			execGraph(t, handler, authorizeManager, fixMatchSourcesTestQuery, map[string]any{"mediaID": string(media.ID)}, "fixMatchSources", &sources)
+			var ids []string
+			for i, source := range sources {
+				ids = append(ids, source.ScraperID)
+				if source.IsDefault != (i == 0) {
+					t.Fatalf("source %d = %+v, want only the first as default", i, source)
+				}
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("scraper IDs = %v, want %v", ids, tc.want)
+			}
+		})
+	}
+}
+
 func TestFixMatchReadsRequireManagerAndVisibleMedia(t *testing.T) {
 	handler, _ := newIdentifyTestHandler(t)
 	for _, query := range []string{

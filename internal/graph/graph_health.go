@@ -260,8 +260,10 @@ func (h *Handler) remediateSelectedMediaIdentification(ctx context.Context, scop
 
 // bulkRescanUnmatched enqueues a scan job for each persisted root of one visible
 // Library, re-running the standard scan/identify pipeline over the unmatched
-// backlog. It reuses the durable scan-job path (dedupes by library+root), so a
-// rescan already queued is not duplicated. Returns the number of jobs enqueued.
+// backlog: the job retries auto-identify for unchanged Media still in the
+// Unmatched queue, which a normal scan leaves alone. It reuses the durable
+// scan-job path (dedupes by library+root), so a rescan already queued is not
+// duplicated. Returns the number of jobs enqueued.
 func (h *Handler) bulkRescanUnmatched(ctx context.Context, scope auth.Scope, req request) (BulkOpResult, error) {
 	libraryID := trimmedVariable(req, "libraryID")
 	if libraryID == "" {
@@ -287,9 +289,10 @@ func (h *Handler) bulkRescanUnmatched(ctx context.Context, scope auth.Scope, req
 	enqueued := 0
 	for _, root := range roots {
 		job, err := scan.NewJob(scan.JobRequest{
-			LibraryID: store.LibraryID(libraryID),
-			Root:      root,
-			CreatedAt: time.Now().UTC(),
+			LibraryID:      store.LibraryID(libraryID),
+			Root:           root,
+			CreatedAt:      time.Now().UTC(),
+			RetryUnmatched: true,
 		})
 		if err != nil {
 			return BulkOpResult{}, err

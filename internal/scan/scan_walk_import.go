@@ -198,6 +198,9 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 // the Unmatched queue. That is the state a failed attempt leaves (a missing
 // provider credential, a network error), and without this a rescan's fast path
 // would never revisit it. Pinned matches are left alone inside AutoIdentify.
+// A queued item waits for review, unless the scan was asked to retry the
+// Unmatched backlog: then it is scored again, so an item queued by an older
+// scorer or a provider miss can match now (CORE-3866).
 func (s *scanWalkState) retryAutoIdentify(task *workerTask, mediaID store.MediaID, fingerprint string, parsed ParsedMedia) error {
 	if s.identifier == nil || s.libraryPluginID == "" {
 		return nil
@@ -210,7 +213,7 @@ func (s *scanWalkState) retryAutoIdentify(task *workerTask, mediaID store.MediaI
 	if err != nil {
 		return err
 	}
-	if queued {
+	if queued && !s.req.RetryUnmatched {
 		s.noteFile(task.path, func(t *fileTally) { t.unmatched = true })
 		return nil
 	}

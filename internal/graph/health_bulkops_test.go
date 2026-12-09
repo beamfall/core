@@ -201,6 +201,11 @@ func TestBulkRescanUnmatchedAdminGatedEnqueuesAndIsIdempotent(t *testing.T) {
 		!strings.Contains(string(queued[0].Payload), "/media/local") {
 		t.Errorf("enqueued job payload = %s, want library-local + root", queued[0].Payload)
 	}
+	// The job retries the Unmatched backlog: a plain scan leaves queued
+	// unchanged items alone (CORE-3866).
+	if !strings.Contains(string(queued[0].Payload), `"retry_unmatched":true`) {
+		t.Errorf("enqueued job payload = %s, want retry_unmatched", queued[0].Payload)
+	}
 
 	// Idempotency: a second rescan dedupes by library+root (the job is still
 	// queued), so the affected count is unchanged and no second job is queued.

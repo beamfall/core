@@ -276,6 +276,11 @@ func (h *Handler) fixMatchSources(ctx context.Context, scope auth.Scope, req req
 	if err != nil {
 		return nil, err
 	}
+	class, err := h.fixMatchMediaClass(ctx, media.ID, bundle)
+	if err != nil {
+		return nil, err
+	}
+	defaultIndex, classIndex := -1, -1
 	for _, scraper := range bundle.Scrapers {
 		if scraper.SearchTemplate == "" || plugin.LocalFileScraperKind(scraper.Kind) {
 			continue
@@ -297,15 +302,54 @@ func (h *Handler) fixMatchSources(ctx context.Context, scope auth.Scope, req req
 			AcceptsPastedID:  scraper.LookupTemplate != "" || len(scraper.LookupByIDTemplate) != 0,
 		}
 		if current.PluginID == pluginID && current.ScraperID == scraper.ID {
-			sources = slices.Insert(sources, 0, source)
-		} else {
-			sources = append(sources, source)
+			defaultIndex = len(sources)
+		}
+		if classIndex < 0 && class != "" && scraperImpliedClass(scraper) == class {
+			classIndex = len(sources)
+		}
+		sources = append(sources, source)
+	}
+	if len(sources) == 0 {
+		return sources, nil
+	}
+	// The remembered match's scraper leads; without one, the first scraper
+	// for the item's parsed class does, so an episode opens on a TV source
+	// rather than the bundle's first (movie) scraper (CORE-3866).
+	if defaultIndex < 0 {
+		defaultIndex = max(classIndex, 0)
+	}
+	source := sources[defaultIndex]
+	source.IsDefault = true
+	sources = slices.Insert(slices.Delete(sources, defaultIndex, defaultIndex+1), 0, source)
+	return sources, nil
+}
+
+// fixMatchMediaClass is the item's parsed class (the Media field a scraper's
+// implied class is written to), or "" when the bundle declares none or the
+// item has no value.
+func (h *Handler) fixMatchMediaClass(ctx context.Context, mediaID store.MediaID, bundle plugin.Bundle) (string, error) {
+	field := ""
+	for _, scraper := range bundle.Scrapers {
+		key := "media.class"
+		if _, ok := scraper.ImpliedMediaFields[key]; !ok {
+			key = "class"
+		}
+		if _, ok := scraper.ImpliedMediaFields[key]; !ok {
+			continue
+		}
+		if route, err := plugin.ClassifyMediaFieldKey(key, bundle.MediaFieldTypes()); err == nil {
+			field = route.MediaField
+			break
 		}
 	}
-	if len(sources) != 0 {
-		sources[0].IsDefault = true
+	if field == "" {
+		return "", nil
 	}
-	return sources, nil
+	values, err := h.store.MediaCardFieldValues(ctx, []store.MediaID{mediaID}, []string{field})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(values[mediaID][field].Text), nil
 }
 
 // FixMatchCurrentInfo pairs the applied candidate with the item's stored title and year.

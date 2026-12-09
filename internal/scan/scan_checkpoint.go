@@ -18,9 +18,10 @@ func requestFromJobPayload(payload []byte) (Request, error) {
 	// decode the same struct — a v1 payload's absent "backfill" is false.
 	if decoded.Version == 1 || decoded.Version == 2 {
 		return Request{
-			LibraryID: decoded.LibraryID,
-			Root:      decoded.Root,
-			Backfill:  decoded.Backfill,
+			LibraryID:      decoded.LibraryID,
+			Root:           decoded.Root,
+			Backfill:       decoded.Backfill,
+			RetryUnmatched: decoded.RetryUnmatched,
 		}, nil
 	}
 	if decoded.Version == 0 && decoded.LibraryID == "" && decoded.Root == "" {
