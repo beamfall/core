@@ -20,6 +20,9 @@ type PlayerSpecLayers struct {
 	MediaClass string
 	Library    playerspec.LibraryLayer
 	User       playerspec.UserLayer
+	// UserOverrides are the Profile's stored per-spec overrides; the one for
+	// the spec step 1 selects is laid over User.
+	UserOverrides map[playerspec.SpecKey]playerspec.UserLayer
 }
 
 // PlayerSpecSource supplies the layers for an item. It must not fail: an item
@@ -52,6 +55,7 @@ func (s *Service) playerSpecInput(ctx context.Context, scope auth.Scope, req Inf
 		in.MediaClass = layers.MediaClass
 		in.Library = layers.Library
 		in.User = layers.User
+		in.UserOverrides = layers.UserOverrides
 	}
 	return in
 }
@@ -85,14 +89,23 @@ func (s *Service) OfflinePlayerSpec(ctx context.Context, scope auth.Scope, media
 // session is playing against this client's own rendering capabilities
 // (ADR-0246 §4.3): a controller, Play on target or satellite display renders
 // its own copy rather than the target's filtered one.
+//
+// Offline asks instead for the spec an offline pack would carry now: resolved
+// without the user layer or a capability filter, with the Profile's user layer
+// for that spec beside it. A client compares its digest with the pack's and
+// swaps the spec in place, with no media download, then lays UserLayer over
+// it locally (ADR-0246 §4.3).
 type ResolvePlayerSpecRequest struct {
 	MediaID               string   `json:"mediaID"`
 	RenderingCapabilities []string `json:"renderingCapabilities,omitempty"`
+	Offline               bool     `json:"offline,omitempty"`
 }
 
-// ResolvePlayerSpecResponse carries the controller's resolution.
+// ResolvePlayerSpecResponse carries the controller's resolution. UserLayer is
+// set only for an Offline request.
 type ResolvePlayerSpecResponse struct {
 	PlayerSpec playerspec.ResolvedPlayerSpec `json:"playerSpec"`
+	UserLayer  *playerspec.UserLayer         `json:"userLayer,omitempty"`
 }
 
 // ResolvePlayerSpec re-resolves an item's spec without opening a playback
@@ -107,6 +120,10 @@ func (s *Service) ResolvePlayerSpec(ctx context.Context, scope auth.Scope, req R
 	in := playerspec.Input{
 		Policy:                playerspec.Policy{Managed: policy.Kind == store.ProfileManaged, AutoplayAllowed: true},
 		RenderingCapabilities: req.RenderingCapabilities,
+		OmitUserLayer:         req.Offline,
+	}
+	if req.Offline {
+		in.RenderingCapabilities = nil
 	}
 	media, err := s.decisionLookup.Media(ctx, store.MediaID(req.MediaID), playerSpecFilter(scope))
 	var validation store.ValidationError
@@ -126,9 +143,14 @@ func (s *Service) ResolvePlayerSpec(ctx context.Context, scope auth.Scope, req R
 	}
 	if layers, ok := s.playerSpecLayers(ctx, scope, media); ok {
 		in.Plugin, in.EntityKind, in.MediaClass = layers.Plugin, layers.EntityKind, layers.MediaClass
-		in.Library, in.User = layers.Library, layers.User
+		in.Library, in.User, in.UserOverrides = layers.Library, layers.User, layers.UserOverrides
 	}
-	return ResolvePlayerSpecResponse{PlayerSpec: resolvePlayerSpec(in)}, nil
+	spec := resolvePlayerSpec(in)
+	if !req.Offline {
+		return ResolvePlayerSpecResponse{PlayerSpec: spec}, nil
+	}
+	user := in.ClientUserLayer(spec)
+	return ResolvePlayerSpecResponse{PlayerSpec: spec, UserLayer: &user}, nil
 }
 
 // playerSpecLayers calls the configured source. A panic in it reads as no

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/beamfall/plugin-sdk"
 
@@ -253,6 +254,22 @@ func (f fakePlayerSpecStore) LibraryPluginID(context.Context, store.LibraryID) (
 
 func (f fakePlayerSpecStore) MediaHolderLinks(context.Context, store.LibraryID, store.MediaID) ([]store.EntityLink, error) {
 	return f.links, f.err
+}
+
+func (f fakePlayerSpecStore) LibraryPlaybackOverride(context.Context, store.LibraryID) (store.LibraryPlaybackOverride, bool, error) {
+	return store.LibraryPlaybackOverride{}, false, f.err
+}
+
+func (f fakePlayerSpecStore) PlayerSpecOverrides(context.Context, store.ProfileID) ([]store.PlayerSpecOverride, error) {
+	return nil, f.err
+}
+
+func (f fakePlayerSpecStore) ClientPrefs(context.Context, store.ProfileID) ([]store.ClientPref, error) {
+	return nil, f.err
+}
+
+func (f fakePlayerSpecStore) ActiveGrantOriginatorForSession(context.Context, store.SessionID, store.MediaID, time.Time) (store.ProfileID, bool) {
+	return "", false
 }
 
 // TestPlayerSpecSourceLayers pins the layer mapping: a compiled-in plugin is
