@@ -279,23 +279,52 @@ func scanDisk(t *testing.T, needles [][]byte, dirs ...string) (leaks, stages []s
 	return leaks, stages
 }
 
-// fetchSource reads the decrypted source the way FFmpeg would.
+// fetchSource reads the encrypted-derivative endpoint the way FFmpeg does,
+// from a child process: the endpoint serves only processes the server could
+// have spawned (on macOS, its descendants), not the test process itself.
 func fetchSource(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$") // #nosec G204 G702 -- the test binary itself.
+	cmd.Env = append(os.Environ(), sourceReaderEnv+"="+url)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("source read: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
+	return out, nil
+}
+
+// sourceReaderEnv makes the test binary a source reader: it fetches the URL
+// and writes the body to stdout.
+const sourceReaderEnv = "OFFLINEPACK_TEST_SOURCE_READER_URL"
+
+func TestMain(m *testing.M) {
+	if url := os.Getenv(sourceReaderEnv); url != "" {
+		os.Exit(readSourceAsHelper(url))
+	}
+	os.Exit(m.Run())
+}
+
+func readSourceAsHelper(url string) int {
 	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
+	resp, err := client.Get(url) // #nosec G107 G704 -- url is the parent test's loopback endpoint.
 	if err != nil {
-		return nil, err
+		fmt.Fprintln(os.Stderr, err)
+		return 2
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("source status %d", resp.StatusCode)
+		fmt.Fprintf(os.Stderr, "source status %d\n", resp.StatusCode)
+		return 3
 	}
-	return io.ReadAll(resp.Body)
+	if _, err := io.Copy(os.Stdout, resp.Body); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 4
+	}
+	return 0
 }
 
 type encryptedVideoFixture struct {

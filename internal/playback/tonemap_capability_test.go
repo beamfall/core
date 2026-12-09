@@ -20,6 +20,9 @@ import (
 // capability itself state the other case explicitly via withToneMapSupport
 // or withComposedRecipeSupport.
 func TestMain(m *testing.M) {
+	if url := os.Getenv(sourceReaderEnv); url != "" {
+		os.Exit(readSourceAsHelper(url))
+	}
 	toneMapSupported = func(context.Context) bool { return true }
 	composedRecipeSupported = func(context.Context, bool, ffmpeg.Rendition) bool { return true }
 	audioAdjustSupported = func(context.Context, ffmpeg.Rendition) bool { return true }

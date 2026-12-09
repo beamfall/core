@@ -41,10 +41,15 @@ const (
 // per request and closes it when the response ends.
 type Opener func() (io.ReadSeekCloser, error)
 
-// peerChecker refuses a connection whose peer socket is not owned by this
-// process's user. On Linux it reads the kernel socket tables; elsewhere it
-// accepts (macOS peer verification is a deferred ADR-0235 item).
+// peerChecker refuses a connection whose client socket the server cannot
+// vouch for. On Linux the socket must be owned by this process's user (the
+// kernel socket tables); on macOS it must be held by a process the server
+// spawned (proc_info); elsewhere every loopback peer is accepted.
 type peerChecker func(peer, server netip.AddrPort) error
+
+// defaultPeer is the check a job, capture or live run uses unless it sets
+// its own. A variable so tests whose transcoder runs in-process can widen it.
+var defaultPeer peerChecker = checkPeer
 
 // uploadSink stores the uploads a live run's encoder sends (ADR-0236 D1). The
 // endpoint routes only out/<rung>/<name> for its own rung to it.
@@ -87,6 +92,9 @@ type endpoint struct {
 	// out/<rung>/ (a live run, ADR-0236 D1).
 	sink uploadSink
 	rung string
+	// out, when set, receives the encoder's uploads over Unix sockets
+	// instead of sink (see unixOutput).
+	out *unixOutput
 
 	srv       *http.Server
 	serveDone chan struct{}
@@ -120,6 +128,9 @@ type endpointConfig struct {
 	peer     peerChecker
 	sink     uploadSink
 	rung     string
+	// noListener starts no HTTP server: a live run whose encoder neither
+	// reads the source nor uploads over HTTP needs none.
+	noListener bool
 }
 
 // startEndpoint listens on an ephemeral IPv4 loopback port and serves until
@@ -129,17 +140,21 @@ func startEndpoint(cfg endpointConfig) (*endpoint, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("encderiv: token: %w", err)
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return nil, fmt.Errorf("encderiv: listen: %w", err)
+	var ln net.Listener
+	var server netip.AddrPort
+	if !cfg.noListener {
+		var err error
+		if ln, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
+			return nil, fmt.Errorf("encderiv: listen: %w", err)
+		}
+		tcp, ok := ln.Addr().(*net.TCPAddr)
+		if !ok {
+			_ = ln.Close()
+			return nil, errors.New("encderiv: listener has no TCP address")
+		}
+		server = tcp.AddrPort()
+		server = netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
 	}
-	tcp, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		_ = ln.Close()
-		return nil, errors.New("encderiv: listener has no TCP address")
-	}
-	server := tcp.AddrPort()
-	server = netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
 	now := cfg.now
 	if now == nil {
 		now = time.Now
@@ -163,6 +178,10 @@ func startEndpoint(cfg endpointConfig) (*endpoint, error) {
 		failed:    make(chan struct{}),
 	}
 	clear(raw)
+	if ln == nil {
+		close(e.serveDone)
+		return e, nil
+	}
 	e.srv = &http.Server{
 		Handler:           e,
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -208,7 +227,12 @@ func (e *endpoint) Abort() {
 		e.mu.Lock()
 		e.revoked = true
 		e.mu.Unlock()
-		_ = e.srv.Close()
+		if e.srv != nil {
+			_ = e.srv.Close()
+		}
+		if e.out != nil {
+			e.out.abort()
+		}
 	})
 }
 
@@ -216,6 +240,9 @@ func (e *endpoint) Abort() {
 func (e *endpoint) Revoke() {
 	e.Abort()
 	e.revokeOnce.Do(func() {
+		if e.out != nil {
+			e.out.close()
+		}
 		e.inflight.Wait()
 		<-e.serveDone
 		e.mu.Lock()
@@ -235,9 +262,14 @@ func (e *endpoint) Drain() {
 	if wait <= 0 {
 		wait = readHeaderTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
-	_ = e.srv.Shutdown(ctx)
+	if e.out != nil {
+		e.out.drain()
+	}
+	if e.srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		_ = e.srv.Shutdown(ctx)
+	}
 	e.Revoke()
 }
 
@@ -373,7 +405,16 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resource, ok := e.route(r.URL.Path)
-	if !ok || (resource != sourcePath && e.sink == nil) {
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if resource != sourcePath && e.sink == nil {
+		if e.out != nil {
+			// The encoder uploads over Unix sockets, so a request with the
+			// token for anything but the source is not the encoder's.
+			e.fail(errForbidden)
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -475,22 +516,29 @@ func (e *endpoint) receive(w http.ResponseWriter, r *http.Request, name string, 
 // with no deadline, and a stalled encoder never sees the refusal.
 func (e *endpoint) failUpload(w http.ResponseWriter, cause error) {
 	w.Header().Set("Connection", "close")
+	status, text := e.uploadFailure(cause)
+	http.Error(w, text, status)
+}
+
+// uploadFailure records an upload that did not complete, as failUpload
+// describes, and returns the HTTP answer for it.
+func (e *endpoint) uploadFailure(cause error) (int, string) {
 	switch {
 	case cause == errUploadBudget, cause == errUploadConcurrency:
 		e.fail(cause)
-		http.Error(w, cause.Error(), http.StatusRequestEntityTooLarge)
+		return http.StatusRequestEntityTooLarge, cause.Error()
 	case errors.Is(cause, errUploadTooLarge):
 		e.fail(errUploadTooLarge)
-		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+		return http.StatusRequestEntityTooLarge, "too large"
 	case errors.Is(cause, ErrRevoked), errors.Is(cause, ErrExpired):
 		e.fail(cause)
-		http.Error(w, "gone", http.StatusGone)
+		return http.StatusGone, "gone"
 	case isTimeout(cause):
 		e.expire()
-		http.Error(w, "gone", http.StatusGone)
+		return http.StatusGone, "gone"
 	default:
 		e.fail(errUploadFailure)
-		http.Error(w, "unavailable", http.StatusInternalServerError)
+		return http.StatusInternalServerError, "unavailable"
 	}
 }
 
@@ -506,7 +554,7 @@ func isTimeout(err error) bool {
 type uploadBody struct {
 	e         *endpoint
 	src       io.Reader
-	rc        *http.ResponseController
+	rc        interface{ SetReadDeadline(time.Time) error }
 	remaining int64
 	err       error
 }

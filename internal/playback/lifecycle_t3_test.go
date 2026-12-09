@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -782,6 +783,9 @@ func (f *finalUploadTranscoder) StartEncryptedHLSSegments(ctx context.Context, e
 	if err := putLive(fmt.Sprintf("%s/seg%05d.m4s", ep.Output, segment), mediaSegment()); err != nil {
 		return nil, err
 	}
+	if err := putLive(ep.Output+"/live.m3u8", livePlaylist(segment, segment)); err != nil {
+		return nil, err
+	}
 	if f.calls.Add(1) != 1 {
 		close(f.next)
 		return &ffmpeg.HLSProcess{}, nil
@@ -816,7 +820,7 @@ func testFinalUploadReap(t *testing.T, failed bool) {
 	encrypted := SessionKey{SessionID: "encrypted"}
 	plain := SessionKey{SessionID: "plain"}
 	secure := testEncryptedSource(nil)
-	first, err := encryptedFilePath(s, encrypted, secure, 120, -1, false, "720p/seg00000.m4s")
+	first, err := encryptedFilePath(s, encrypted, secure, 120, -1, false, "720p/seg00022.m4s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -828,7 +832,24 @@ func testFinalUploadReap(t *testing.T, failed bool) {
 	defer writer.Close()
 	upload := make(chan error, 1)
 	payload := mediaSegment()
+	socketDir, unixOutput := strings.CutPrefix(ep.Output, "unix:")
+	// Over Unix sockets a segment is published only once the encoder is
+	// seen to have finished it, which FFmpeg shows by rewriting its playlist
+	// last: the playlist connection is open across the reap too.
+	var playlist net.Conn
+	if unixOutput {
+		if playlist, err = net.Dial("unix", socketDir+"/live.m3u8"); err != nil {
+			t.Fatal(err)
+		}
+		defer playlist.Close()
+	}
 	go func() {
+		if unixOutput {
+			// The socket carries no length: the run tells a cut-off upload
+			// from its boxes, so the client sees no failure either way.
+			upload <- sendUnix(socketDir+"/seg00029.m4s", body)
+			return
+		}
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, ep.Output+"/seg00029.m4s", body)
 		if err != nil {
 			upload <- err
@@ -886,8 +907,19 @@ func testFinalUploadReap(t *testing.T, failed bool) {
 		}
 	}
 	_ = writer.Close()
-	if err := waitScratchResult(t, upload); (err != nil) != failed {
+	if err := waitScratchResult(t, upload); (err != nil) != (failed && !unixOutput) {
 		t.Fatalf("final upload = %v, want failure %v", err, failed)
+	}
+	if unixOutput {
+		if !failed {
+			// It lists only the segments this fake uploaded: a listed
+			// segment the run never received would fail it.
+			final := append(livePlaylist(22, 22), "#EXTINF:4.0,\nseg00029.m4s\n"...)
+			if _, err := playlist.Write(final); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = playlist.Close()
 	}
 	waitScratchSignal(t, run.exited)
 	want := exitEndOfInput
@@ -1647,7 +1679,12 @@ case " $* " in
   *" -i http:"*) : > "$fixture/unexpected-spawn"; exit 1 ;;
 esac
 for arg do output="$arg"; done
+send() { perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new(Peer => shift) or exit 1; local $/; print $s <STDIN>; close $s or exit 1' "$1"; }
 case "$output" in
+  unix:*)
+    dir="${output#unix:}"; dir="${dir%/*}"
+    printf '\000\000\000\014ftypiso6\000\000\000\010moov' | send "$dir/init.mp4" || exit 1
+    printf '#EXTM3U\n' | send "$dir/live.m3u8" || exit 1 ;;
   http:*) curl -fsS -X PUT --data-binary init "${output%/*}/init.mp4" >/dev/null || exit 1 ;;
   *) printf init > "${output%/*}/init.mp4" ;;
 esac
@@ -1733,14 +1770,8 @@ fi
 				t.Fatalf("preparing target has charge %v, endpoint registered %v", got, registered)
 			}
 			endpoint := start.run.live.SourceURL()
-			resp, err := http.Get(endpoint) // #nosec G107 -- endpoint is the test's loopback server.
-			if err != nil {
-				t.Fatal("registered endpoint did not accept source reads")
-			}
-			plainBytes, readErr := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			if readErr != nil || resp.StatusCode != http.StatusOK || string(plainBytes) != "plaintext-source" {
-				t.Fatal("registered endpoint returned the wrong source")
+			if plainBytes, err := readSourceAsChild(endpoint); err != nil || plainBytes != "plaintext-source" {
+				t.Fatalf("registered endpoint returned the wrong source: %q, %v", plainBytes, err)
 			}
 			want := context.Canceled
 			if action == "revoke instance" {
@@ -2785,4 +2816,39 @@ func TestT3DelayedKeyframeCacheHitDoesNotDisplaceReplacementLoad(t *testing.T) {
 	if cached == nil || cached.segmentStart(1) != 4*time.Second {
 		t.Fatalf("newer load failed to cache its grid: %v", cached)
 	}
+}
+
+// sourceReaderEnv makes the test binary a source reader: it fetches the URL
+// and prints the body. The endpoint serves only processes the server could
+// have spawned (on macOS, its descendants), so the test reads the source the
+// way FFmpeg does, from a child process.
+const sourceReaderEnv = "PLAYBACK_TEST_SOURCE_READER_URL"
+
+func readSourceAsHelper(url string) int {
+	resp, err := http.Get(url) // #nosec G107 G704 -- url is the parent test's loopback endpoint.
+	if err != nil {
+		return 2
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return 3
+	}
+	if _, err := io.Copy(os.Stdout, resp.Body); err != nil {
+		return 4
+	}
+	return 0
+}
+
+func readSourceAsChild(url string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$") // #nosec G204 G702 -- the test binary itself.
+	cmd.Env = append(os.Environ(), sourceReaderEnv+"="+url)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("source read: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
 }

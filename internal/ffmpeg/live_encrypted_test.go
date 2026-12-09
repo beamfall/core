@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,61 @@ func TestEncryptedSegmentArgsRunSoftwareAndUploadOverLoopback(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestEncryptedSegmentArgsUploadOverUnixSockets: a unix:<dir> output keeps
+// the source on its loopback port and gives the muxer only the unix protocol
+// (CORE-3940), with no PUT method.
+func TestEncryptedSegmentArgsUploadOverUnixSockets(t *testing.T) {
+	ep := testEncryptedEndpoint()
+	ep.Output = "unix:/tmp/bf-out"
+	rendition := Rendition{Height: 720, VideoCodec: "h264", VideoKbps: 3000, AudioCodec: "aac", AudioChannels: 2}
+	args, port, dir, err := encryptedSegmentArgsContext(context.Background(), ep, 3, 4, rendition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port != 43210 || dir != "/tmp/bf-out" {
+		t.Fatalf("port %d, socket dir %q", port, dir)
+	}
+	if !containsArgPair(args, "-i", ep.Source) {
+		t.Fatalf("input is not the endpoint source: %v", args)
+	}
+	tail := []string{
+		"-protocol_whitelist", "unix",
+		"-hls_flags", "independent_segments",
+		"-hls_segment_filename", "unix:/tmp/bf-out/seg%05d.m4s",
+		"--", "unix:/tmp/bf-out/live.m3u8",
+	}
+	if len(args) < len(tail) || !equalArgs(args[len(args)-len(tail):], tail) {
+		t.Fatalf("output tail %v, want %v", args[max(0, len(args)-len(tail)):], tail)
+	}
+	if slices.Contains(args, "-method") {
+		t.Fatalf("unix output carries an HTTP method: %v", args)
+	}
+	if !containsArgPair(args, "-protocol_whitelist", pipeProtocolAllowlist) {
+		t.Fatalf("the source input lost its http,tcp allowlist: %v", args)
+	}
+}
+
+func TestParseUploadOutputAcceptsOnlyLoopbackHTTPOrAPlainUnixDir(t *testing.T) {
+	for output, want := range map[string]uploadOutput{
+		"http://127.0.0.1:43210/tok/out/r": {base: "http://127.0.0.1:43210/tok/out/r", port: 43210},
+		"unix:/tmp/bf-out":                 {base: "unix:/tmp/bf-out", unixDir: "/tmp/bf-out"},
+	} {
+		got, err := parseUploadOutput(output)
+		if err != nil || got != want {
+			t.Fatalf("parseUploadOutput(%q) = %+v, %v, want %+v", output, got, err, want)
+		}
+	}
+	for _, output := range []string{
+		"", "unix:", "unix:/", "unix:relative/dir", "unix:/tmp/bf-out/", "unix:/tmp/../etc",
+		"unix:/tmp/bf out", "unix:/tmp/bf;out", "unix:/tmp/bf\nout",
+		"http://127.0.0.1:43210/tok/out/r/", "http://192.0.2.1:43210/tok/out/r", "file:/tmp/out",
+	} {
+		if got, err := parseUploadOutput(output); !errors.Is(err, errPipeInput) {
+			t.Fatalf("parseUploadOutput(%q) = %+v, %v, want errPipeInput", output, got, err)
+		}
 	}
 }
 

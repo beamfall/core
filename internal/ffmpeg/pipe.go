@@ -341,19 +341,21 @@ func pipeConfinementRefusal(goos, shimPath string) error {
 // is the loopback port and which grants no writable path.
 func (r *Runner) pipeCommand(ctx context.Context, goos string, port int, toolPath string, args []string) (*exec.Cmd, error) {
 	binPath, binArgs := r.niceWrap(toolPath, args)
-	return r.loopbackCommand(ctx, goos, port, binPath, binArgs)
+	return r.loopbackCommand(ctx, goos, port, "", binPath, binArgs)
 }
 
 // loopbackCommand is pipeCommand without the niceness wrapper: the same
 // confinement around binPath and binArgs, for a run a viewer is waiting on.
-func (r *Runner) loopbackCommand(ctx context.Context, goos string, port int, binPath string, binArgs []string) (*exec.Cmd, error) {
+// unixDir, when set, also lets the run connect to the Unix sockets beneath it
+// (see confinement.UnixSocketDir).
+func (r *Runner) loopbackCommand(ctx context.Context, goos string, port int, unixDir, binPath string, binArgs []string) (*exec.Cmd, error) {
 	if err := pipeConfinementRefusal(goos, r.shimPath); err != nil {
 		return nil, err
 	}
 	if r.shimPath != "" {
 		// The common spawn seam's confinement, granting no path and only the
 		// loopback port, with mandatory Landlock ABI >= 3 on Linux.
-		argv, err := confinedArgv(goos, r.shimPath, binPath, confinement{LoopbackPort: port, RequireLandlock: true}, binArgs)
+		argv, err := confinedArgv(goos, r.shimPath, binPath, confinement{LoopbackPort: port, UnixSocketDir: unixDir, RequireLandlock: true}, binArgs)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPipeConfinementUnavailable, err)
 		}
@@ -362,7 +364,7 @@ func (r *Runner) loopbackCommand(ctx context.Context, goos string, port int, bin
 		return exec.CommandContext(ctx, argv[0], argv[1:]...), nil
 	}
 	inner := r.hardenedCommand(ctx, binPath, nil, nil, binArgs)
-	sandboxPath, sandboxArgs, wrapped := sandboxWrapNet(port, inner.Path, inner.Args[1:])
+	sandboxPath, sandboxArgs, wrapped := sandboxWrapNet(port, unixDir, inner.Path, inner.Args[1:])
 	if !wrapped {
 		return nil, ErrPipeConfinementUnavailable
 	}

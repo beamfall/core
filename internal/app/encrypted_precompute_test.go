@@ -58,17 +58,7 @@ func (r *endpointRenditionRunner) RenditionToPipe(ctx context.Context, in ffmpeg
 	if segmentSeconds != playback.PrecomputeSegmentSeconds {
 		return fmt.Errorf("segment seconds = %d", segmentSeconds)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL, nil)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	got, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
+	got, err := readEndpoint(ctx, in.URL)
 	if err != nil {
 		return err
 	}

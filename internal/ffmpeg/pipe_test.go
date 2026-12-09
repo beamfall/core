@@ -471,7 +471,7 @@ int main(int argc, char **argv) {
 }
 
 func TestSandboxProfileNetGrantsOnlyTheLoopbackPort(t *testing.T) {
-	profile := sandboxProfileNet(nil, nil, 4321)
+	profile := sandboxProfileNet(nil, nil, 4321, "")
 	deny := strings.Index(profile, "(deny network*)")
 	allow := strings.Index(profile, `(allow network-outbound (remote ip "localhost:4321"))`)
 	if deny < 0 || allow < deny {
@@ -486,8 +486,34 @@ func TestSandboxProfileNetGrantsOnlyTheLoopbackPort(t *testing.T) {
 	if strings.Contains(sandboxProfile([]string{"/in"}, []string{"/out"}), "network-outbound") {
 		t.Fatal("the convert profile gained a network grant")
 	}
-	if strings.Contains(sandboxProfileNet(nil, nil, 70000), "network-outbound") {
+	if strings.Contains(sandboxProfileNet(nil, nil, 70000, ""), "network-outbound") {
 		t.Fatal("an out-of-range port produced a network grant")
+	}
+}
+
+// TestSandboxProfileNetGrantsOnlyTheUnixSocketDir: a Unix socket output adds
+// one outbound grant, for sockets under the output directory as resolved
+// (CORE-3940), and no file access to it.
+func TestSandboxProfileNetGrantsOnlyTheUnixSocketDir(t *testing.T) {
+	dir := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := sandboxProfileNet(nil, nil, 4321, dir)
+	deny := strings.Index(profile, "(deny network*)")
+	allow := strings.Index(profile, "(allow network-outbound (remote unix-socket (subpath "+sandboxQuote(resolved)+")))")
+	if deny < 0 || allow < deny {
+		t.Fatalf("profile must deny network, then allow the socket dir:\n%s", profile)
+	}
+	if strings.Count(profile, "(allow network") != 2 {
+		t.Fatalf("profile has other network grants:\n%s", profile)
+	}
+	if strings.Contains(profile, "file-write") || strings.Contains(profile, "file-read* (subpath "+sandboxQuote(resolved)) {
+		t.Fatalf("socket dir gained file access:\n%s", profile)
+	}
+	if strings.Contains(sandboxProfileNet(nil, nil, 0, dir), "remote ip") {
+		t.Fatal("a Unix-only output gained a loopback port")
 	}
 }
 

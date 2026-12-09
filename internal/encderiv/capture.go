@@ -60,7 +60,7 @@ func (c *Capture) normalize() error {
 		c.now = time.Now
 	}
 	if c.peer == nil {
-		c.peer = checkPeer
+		c.peer = defaultPeer
 	}
 	return nil
 }

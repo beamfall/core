@@ -3,7 +3,6 @@ package playback
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -90,11 +89,12 @@ func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, 
 		return nil, ErrEncryptedLiveUnavailable
 	}
 	live, err := encderiv.StartLiveRun(encderiv.LiveRunConfig{
-		Session:  session.live,
-		Rung:     rung.ID,
-		Open:     session.secure.Open,
-		Size:     session.secure.Size,
-		Disabled: true,
+		Session:      session.live,
+		Rung:         rung.ID,
+		Open:         session.secure.Open,
+		Size:         session.secure.Size,
+		Disabled:     true,
+		StartSegment: segment,
 		AdmitUpload: func(bytes int64) error {
 			if bytes < 0 {
 				return ErrTranscodeCapacity
@@ -127,8 +127,9 @@ func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, 
 }
 
 // startUploadedRung puts ordinary HLS output through the authenticated,
-// atomic loopback sink. Files remain plaintext, but the sink reserves exact
-// bytes before publication and FFmpeg owns no writable scratch path.
+// atomic upload sink (Unix sockets on Linux and macOS, loopback HTTP
+// elsewhere). Files remain plaintext, but the sink reserves exact bytes
+// before publication and FFmpeg owns no writable scratch path.
 func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, error) {
 	s.mu.Lock()
 	session := start.session
@@ -138,14 +139,16 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 	if !ok || session.upload == nil {
 		return nil, errors.New("playback: uploaded HLS output is unavailable")
 	}
+	first := segment
+	if _, ok := session.rendition(rung).Picture(); !ok && session.durationSeconds <= 0 {
+		first = 0 // StartUploadedHLS numbers its segments from zero
+	}
 	live, err := encderiv.StartLiveRun(encderiv.LiveRunConfig{
-		Session: session.upload,
-		Rung:    rung.ID,
-		Open: func() (io.ReadSeekCloser, error) {
-			return os.Open(session.src) // #nosec G304 -- output-only endpoint; source route is unused
-		},
-		Size:     0,
-		Disabled: true,
+		Session:      session.upload,
+		Rung:         rung.ID,
+		NoSource:     true, // FFmpeg reads session.src itself
+		Disabled:     true,
+		StartSegment: first,
 		AdmitUpload: func(bytes int64) error {
 			if bytes < 0 {
 				return ErrTranscodeCapacity
