@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "presetsVersion": "1.1.0",
+  "presetsVersion": "1.2.0",
   "presets": {
     "video": {
       "stage": "video",
@@ -63,7 +63,7 @@
       "audioStage": { "artworkSlot": "poster", "subtitleLine": "container" },
       "transport": { "primary": ["skip-back", "play-pause", "skip-forward"], "secondary": ["speed", "sleep-timer", "chapters", "up-next", "more"] },
       "skip": { "back": 15, "forward": 30 },
-      "inputs": { "horizontal": "skip-interval", "nextPrevious": "chapter", "vertical": "default", "systemSkip": "interval" },
+      "inputs": { "horizontal": "skip-interval", "nextPrevious": "chapter", "vertical": "queue", "systemSkip": "interval" },
       "sheet": {
         "tabs": [
           { "tab": "info" },

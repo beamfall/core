@@ -8,9 +8,10 @@ import (
 
 // RenderingCapabilityVocabularyVersion identifies the closed vocabulary
 // authorized by ADR-0138. 1.1.0 adds the generated playerspec-<field>-<value>
-// IDs (ADR-0246). It is diagnostic/CI metadata only; runtime negotiation is
+// IDs (ADR-0246); 1.2.0 adds playerspec-horizontal-skip-interval-scrubber and
+// playerspec-vertical-queue. It is diagnostic/CI metadata only; runtime negotiation is
 // exclusively set intersection over capability IDs.
-const RenderingCapabilityVocabularyVersion = "1.1.0"
+const RenderingCapabilityVocabularyVersion = "1.2.0"
 
 const (
 	RenderingAccentStyle                = "accent-style"

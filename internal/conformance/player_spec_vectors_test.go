@@ -291,7 +291,37 @@ func TestPlayerSpecRenderGoldenTVLongForm(t *testing.T) {
 	}
 	if m.ChromeHidden.Left != (playerspec.InputAction{Action: "skip-back", Seconds: 15}) ||
 		m.ChromeHidden.Right != (playerspec.InputAction{Action: "skip-forward", Seconds: 30}) ||
+		m.ChromeHidden.Down.Action != "open-queue" ||
+		m.Scrubber.Left.Action != "scrub-backward" || m.Scrubber.Right.Action != "scrub-forward" ||
 		m.Commands.NextTrack.Action != "next-chapter" {
-		t.Fatalf("tvOS long-form input map = %+v / %+v", m.ChromeHidden, m.Commands)
+		t.Fatalf("tvOS long-form input map = %+v / %+v / %+v", m.ChromeHidden, m.Scrubber, m.Commands)
+	}
+}
+
+// TestPlayerSpecRenderGoldenPodcastScrubberSkips is a hand-written golden,
+// independent of -update: under skip-interval-scrubber the focused scrubber
+// skips 15/30 like the hidden chrome, the stream stays seekable, and video
+// keeps scrubbing (owner decision 2026-12-09).
+func TestPlayerSpecRenderGoldenPodcastScrubberSkips(t *testing.T) {
+	spec := playerspec.Resolve(playerspec.Input{
+		Library: playerspec.LibraryLayer{Pin: &playerspec.LibraryPin{Preset: playerspec.PresetAudioLongForm}},
+	}).Spec
+	spec.Inputs.Horizontal = "skip-interval-scrubber"
+	m := playerspec.Render(spec, playerspec.ClientFacts{Seekable: true})
+	back := playerspec.InputAction{Action: "skip-back", Seconds: 15}
+	forward := playerspec.InputAction{Action: "skip-forward", Seconds: 30}
+	if m.Scrubber.Left != back || m.Scrubber.Right != forward ||
+		m.ChromeHidden.Left != back || m.ChromeHidden.Right != forward ||
+		m.ChromeHidden.Down.Action != "open-queue" ||
+		m.Commands.Rewind != back || m.Commands.FastForward != forward || !m.Invariants.ScrubberSeekable {
+		t.Fatalf("podcast input map = %+v / %+v / %+v", m.ChromeHidden, m.Scrubber, m.Commands)
+	}
+	if notSeekable := playerspec.Render(spec, playerspec.ClientFacts{}); notSeekable.Scrubber.Left.Action != "none" {
+		t.Fatalf("unseekable podcast scrubber = %+v", notSeekable.Scrubber)
+	}
+	video := playerspec.Render(playerspec.Resolve(playerspec.Input{Facts: playerspec.Facts{HasVideo: true}}).Spec,
+		playerspec.ClientFacts{HasVideo: true, Seekable: true})
+	if video.Scrubber.Left.Action != "scrub-backward" || video.ChromeHidden.Down.Action != "open-sheet" {
+		t.Fatalf("video input map changed = %+v / %+v", video.ChromeHidden, video.Scrubber)
 	}
 }

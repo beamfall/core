@@ -208,6 +208,7 @@ const (
 	actionScrubForward    = "scrub-forward"
 	actionFocusControls   = "focus-controls"
 	actionOpenSheet       = "open-sheet"
+	actionOpenQueue       = "open-queue"
 	actionTogglePlay      = "toggle-play"
 	actionExit            = "exit"
 	actionPreviousItem    = "previous-item"
@@ -231,7 +232,7 @@ func inputMap(spec ResolvedPlayerSpec, f ClientFacts) (DirectionalMap, ScrubberM
 			if f.Seekable {
 				return scrubBack, scrubForward
 			}
-		case "skip-interval":
+		case "skip-interval", "skip-interval-scrubber":
 			if f.Seekable {
 				return back, forward
 			}
@@ -250,11 +251,20 @@ func inputMap(spec ResolvedPlayerSpec, f ClientFacts) (DirectionalMap, ScrubberM
 	var d DirectionalMap
 	d.Left, d.Right = pair(spec.Inputs.Horizontal)
 	d.Up, d.Down = reveal, reveal
-	if spec.Inputs.Vertical == "default" {
+	switch spec.Inputs.Vertical {
+	case "default":
 		d.Up, d.Down = InputAction{Action: actionFocusControls}, InputAction{Action: actionOpenSheet}
+	case "queue":
+		d.Up, d.Down = InputAction{Action: actionFocusControls}, InputAction{Action: actionOpenQueue}
 	}
+	// The focused scrubber scrubs whatever horizontal says (§6.2), except
+	// under skip-interval-scrubber: there Left/Right skip and Select on the
+	// scrubber enters scrub mode, so the stream stays seekable.
 	s := ScrubberMap{Left: InputAction{Action: actionNone}, Right: InputAction{Action: actionNone}}
-	if f.Seekable {
+	switch {
+	case f.Seekable && spec.Inputs.Horizontal == "skip-interval-scrubber":
+		s = ScrubberMap{Left: back, Right: forward}
+	case f.Seekable:
 		s = ScrubberMap{Left: scrubBack, Right: scrubForward}
 	}
 	var c CommandMap

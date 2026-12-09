@@ -23,3 +23,9 @@ declared set.
 
 A client that declares a rendering profile must list every Player Spec ID it
 renders: an omitted ID is filtered out of the spec that client receives.
+
+## 1.2.0: two Player Spec input values
+
+Vocabulary 1.2.0 adds `playerspec-horizontal-skip-interval-scrubber` and
+`playerspec-vertical-queue`, generated from the Player Spec input vocabularies
+that gained those values (ADR-0246 §3.2).

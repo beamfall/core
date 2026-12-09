@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "vocabularyVersion": "1.1.0",
+  "vocabularyVersion": "1.2.0",
   "capabilities": [
     { "id": "accent-style", "source": "Bundle.Accent" },
     { "id": "action-execute", "source": "Bundle.Actions" },
@@ -54,6 +54,7 @@
     { "id": "playerspec-horizontal-item", "source": "PlayerSpec.inputs.horizontal=item" },
     { "id": "playerspec-horizontal-scrub", "source": "PlayerSpec.inputs.horizontal=scrub" },
     { "id": "playerspec-horizontal-skip-interval", "source": "PlayerSpec.inputs.horizontal=skip-interval" },
+    { "id": "playerspec-horizontal-skip-interval-scrubber", "source": "PlayerSpec.inputs.horizontal=skip-interval-scrubber" },
     { "id": "playerspec-marker-auto-skip", "source": "PlayerSpec.markers.*=auto-skip" },
     { "id": "playerspec-marker-offer-next", "source": "PlayerSpec.markers.*=offer-next" },
     { "id": "playerspec-marker-offer-skip", "source": "PlayerSpec.markers.*=offer-skip" },
@@ -86,6 +87,7 @@
     { "id": "playerspec-up-next-container-order", "source": "PlayerSpec.queue.upNext=container-order" },
     { "id": "playerspec-up-next-queue", "source": "PlayerSpec.queue.upNext=queue" },
     { "id": "playerspec-vertical-default", "source": "PlayerSpec.inputs.vertical=default" },
+    { "id": "playerspec-vertical-queue", "source": "PlayerSpec.inputs.vertical=queue" },
     { "id": "section-filter-bar", "source": "Bundle.Layouts[].Sections[].Kind=filter-bar" },
     { "id": "section-grid", "source": "Bundle.Layouts[].Sections[].Kind=grid" },
     { "id": "section-hero", "source": "Bundle.Layouts[].Sections[].Kind=hero" },

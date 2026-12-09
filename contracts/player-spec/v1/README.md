@@ -110,7 +110,15 @@ It enforces these invariants:
 - the visualizer never auto-starts, and it hides under reduce motion;
 - lyrics hide when there are no lyrics, and chapters hide when there are no chapters;
 - a secondary row longer than 8 folds into `more`;
-- on a stream that is not seekable, horizontal input falls back to revealing the chrome.
+- on a stream that is not seekable, horizontal input falls back to revealing the chrome;
+- a seekable stream is seekable through the focused scrubber. The scrubber scrubs on
+  Left/Right whatever `horizontal` says, except under `skip-interval-scrubber`: there
+  Left/Right on the focused scrubber skip by `skip`, and Select on it enters scrub
+  mode, where Left/Right scrub. Rewind and fast-forward skip too.
+
+`vertical: default` sends Down (chrome hidden) to `open-sheet`, the info sheet.
+`vertical: queue` sends it to `open-queue`, the queue / Up Next. Both send Up to
+`focus-controls`.
 
 ## Presets
 
@@ -124,6 +132,11 @@ does not declare the option's capability filters it out.
 - `audio-track`: previous, play/pause and next on screen, Left/Right scrubs, and
   speed, sleep timer, chapters and a playback tab. tvOS had no on-screen
   previous/next for audio.
+- `audio-long-form` (presets 1.2.0): Left/Right skip 15/30 s with the chrome hidden,
+  and Down opens the queue, as the tvOS audio stage did for podcasts and audiobooks.
+  The podcasts plugin's own spec sets `horizontal: skip-interval-scrubber`, so its
+  Left/Right also skip while the scrubber is focused (owner decision 2026-12-09).
+  Audiobooks keep `skip-interval`, so their focused scrubber scrubs.
 - An audiobook with no spec gets `audio-track`, because stream-shape selection looks
   only at video. Its 15/30 s skips need a server that sends `audio-long-form`.
 - Trim silence stays off: only the web viewer's listening stage and a tvOS
@@ -134,6 +147,14 @@ Key & Tempo only when the server sends adjustment ranges for the item, as every
 client did before Player Spec.
 
 ## Versioning
+
+Presets 1.2.0 and rendering-capability vocabulary 1.2.0 add `inputs.horizontal:
+skip-interval-scrubber` and `inputs.vertical: queue` (capability IDs
+`playerspec-horizontal-skip-interval-scrubber` and `playerspec-vertical-queue`), the
+render action `open-queue`, and set `audio-long-form` to `vertical: queue`. A client
+that does not know a new value takes its compiled preset's value for that field
+(§3.4): an older client keeps `skip-interval` and Down opens the sheet.
+
 
 - **Additive changes** bump `presetsVersion`, or the rendering-capability vocabulary
   minor version. Examples: a new preset value, or a new capability ID that old

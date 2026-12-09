@@ -101,9 +101,9 @@ var (
 		ControlSleepTimer, ControlChapters, ControlUpNext, ControlLyrics, ControlVisualizer,
 		ControlFavorite, ControlAudioSubtitles, ControlKeyTempo, ControlInfo, ControlMore,
 	}
-	horizontalValues   = []string{"scrub", "skip-interval", "item", "chapter", None}
+	horizontalValues   = []string{"scrub", "skip-interval", "skip-interval-scrubber", "item", "chapter", None}
 	nextPreviousValues = []string{"item", "chapter", "skip-interval"}
-	verticalValues     = []string{"default", None}
+	verticalValues     = []string{"default", "queue", None}
 	systemSkipValues   = []string{"interval", "track"}
 	tabs               = []string{TabInfo, TabTech, TabChapters, TabItems, TabAudio, TabSubtitles, TabPlayback, TabLyrics, TabQueue}
 	whens              = []string{

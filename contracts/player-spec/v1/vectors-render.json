@@ -46,8 +46,8 @@
           "pluginId": "",
           "specId": "audio-long-form",
           "pluginVersion": "",
-          "presetsVersion": "1.1.0",
-          "digest": "15a5bb22e099eb4077340cfc7009a70a8e034049e04fd489164ab82d3da48557"
+          "presetsVersion": "1.2.0",
+          "digest": "68f8f8d4cd0ab6ab75ebfca73a39db9ade9faf6003fbb249c8256387d9f667eb"
         },
         "stage": "audio",
         "audioStage": {
@@ -75,7 +75,7 @@
         "inputs": {
           "horizontal": "skip-interval",
           "nextPrevious": "chapter",
-          "vertical": "default",
+          "vertical": "queue",
           "systemSkip": "interval"
         },
         "sheet": {
@@ -226,7 +226,7 @@
             "action": "focus-controls"
           },
           "down": {
-            "action": "open-sheet"
+            "action": "open-queue"
           }
         },
         "scrubberFocused": {
@@ -243,6 +243,300 @@
           },
           "previousTrack": {
             "action": "previous-chapter"
+          },
+          "fastForward": {
+            "action": "skip-forward",
+            "seconds": 30
+          },
+          "rewind": {
+            "action": "skip-back",
+            "seconds": 15
+          },
+          "playPause": {
+            "action": "toggle-play"
+          },
+          "exit": {
+            "action": "exit"
+          }
+        },
+        "systemSkip": {
+          "mode": "interval",
+          "back": 15,
+          "forward": 30
+        },
+        "invariants": {
+          "positionShown": true,
+          "scrubberSeekable": true,
+          "exitRebindable": false,
+          "visualizerAutoStart": false,
+          "audioSubtitlesShown": false
+        }
+      }
+    },
+    {
+      "name": "podcast-skip-on-focused-scrubber",
+      "adr": "§6.2 skip-interval-scrubber: Left/Right skip on the focused scrubber, Select enters scrub",
+      "input": {
+        "plugin": {
+          "id": "example.plugin",
+          "version": "1.2.0",
+          "trust": "Trusted",
+          "actionsAllowed": true,
+          "actions": [
+            "refresh",
+            "rate"
+          ],
+          "entityKinds": [
+            "entry",
+            "series"
+          ],
+          "mediaClasses": [
+            "spoken",
+            "music"
+          ],
+          "specs": [
+            {
+              "schemaVersion": 1,
+              "id": "episode",
+              "appliesTo": {
+                "entityKinds": [
+                  "entry"
+                ]
+              },
+              "extends": "audio-long-form",
+              "inputs": {
+                "horizontal": "skip-interval-scrubber"
+              }
+            }
+          ]
+        },
+        "entityKind": "entry",
+        "library": {},
+        "user": {},
+        "policy": {
+          "managed": false,
+          "autoplayAllowed": true
+        },
+        "facts": {
+          "hasVideo": false,
+          "hasChapters": false,
+          "hasMultipleAudio": false,
+          "hasSubtitles": false,
+          "hasAudioDescription": false,
+          "audioDescriptionSelected": false,
+          "hasMultipleVersions": false
+        },
+        "renderingCapabilities": null
+      },
+      "clientFacts": {
+        "hasVideo": false,
+        "hasChapters": false,
+        "hasItems": false,
+        "hasLyrics": false,
+        "hasMultipleAudio": false,
+        "hasSubtitles": false,
+        "hasAudioDescription": false,
+        "hasMultipleVersions": false,
+        "hasNextItem": true,
+        "reduceMotion": false,
+        "seekable": true
+      },
+      "spec": {
+        "schemaVersion": 1,
+        "ref": {
+          "pluginId": "example.plugin",
+          "specId": "episode",
+          "pluginVersion": "1.2.0",
+          "presetsVersion": "1.2.0",
+          "digest": "bf29e64ba3c219b7bd3a56ea99305cb166b48df2c1e908e850a59a520296d2d5"
+        },
+        "stage": "audio",
+        "audioStage": {
+          "artworkSlot": "poster",
+          "subtitleLine": "container"
+        },
+        "transport": {
+          "primary": [
+            "skip-back",
+            "play-pause",
+            "skip-forward"
+          ],
+          "secondary": [
+            "speed",
+            "sleep-timer",
+            "up-next",
+            "more"
+          ]
+        },
+        "skip": {
+          "back": 15,
+          "forward": 30
+        },
+        "inputs": {
+          "horizontal": "skip-interval-scrubber",
+          "nextPrevious": "chapter",
+          "vertical": "queue",
+          "systemSkip": "interval"
+        },
+        "sheet": {
+          "tabs": [
+            {
+              "tab": "info",
+              "when": "always"
+            },
+            {
+              "tab": "playback",
+              "when": "always"
+            }
+          ]
+        },
+        "playbackOptions": {
+          "speed": {
+            "offered": true,
+            "steps": [
+              0.75,
+              1,
+              1.25,
+              1.5,
+              1.75,
+              2
+            ],
+            "default": 1,
+            "remember": "per-container"
+          },
+          "sleep-timer": {
+            "offered": true,
+            "presetsMinutes": [
+              5,
+              15,
+              30,
+              45,
+              60
+            ],
+            "endOfItem": true,
+            "endOfChapter": true
+          },
+          "trim-silence": {
+            "offered": false
+          },
+          "key-tempo": {
+            "offered": false
+          },
+          "quality": {
+            "offered": false
+          },
+          "version": {
+            "offered": false
+          }
+        },
+        "queue": {
+          "upNext": "container-order",
+          "autoplayNext": true,
+          "postPlay": "next-card",
+          "countdownSeconds": 10,
+          "stillWatchingPrompt": false
+        },
+        "markers": {
+          "intro": "offer-skip",
+          "recap": "none",
+          "credits": "none",
+          "ad": "offer-skip"
+        },
+        "more": [
+          "mark-played",
+          "go-to-container"
+        ]
+      },
+      "expect": {
+        "primary": [
+          {
+            "control": "skip-back",
+            "enabled": true
+          },
+          {
+            "control": "play-pause",
+            "enabled": true
+          },
+          {
+            "control": "skip-forward",
+            "enabled": true
+          }
+        ],
+        "secondary": [
+          {
+            "control": "speed",
+            "enabled": true
+          },
+          {
+            "control": "sleep-timer",
+            "enabled": true
+          },
+          {
+            "control": "up-next",
+            "enabled": true
+          },
+          {
+            "control": "more",
+            "enabled": true
+          }
+        ],
+        "foldedControls": [],
+        "moreEntries": [
+          "mark-played",
+          "go-to-container"
+        ],
+        "tabs": [
+          "info",
+          "playback"
+        ],
+        "initialFocus": "play-pause",
+        "focusOrder": [
+          "skip-back",
+          "play-pause",
+          "skip-forward",
+          "speed",
+          "sleep-timer",
+          "up-next",
+          "more"
+        ],
+        "skip": {
+          "back": 15,
+          "forward": 30
+        },
+        "chromeHidden": {
+          "left": {
+            "action": "skip-back",
+            "seconds": 15
+          },
+          "right": {
+            "action": "skip-forward",
+            "seconds": 30
+          },
+          "up": {
+            "action": "focus-controls"
+          },
+          "down": {
+            "action": "open-queue"
+          }
+        },
+        "scrubberFocused": {
+          "left": {
+            "action": "skip-back",
+            "seconds": 15
+          },
+          "right": {
+            "action": "skip-forward",
+            "seconds": 30
+          }
+        },
+        "commands": {
+          "nextTrack": {
+            "action": "skip-forward",
+            "seconds": 30
+          },
+          "previousTrack": {
+            "action": "skip-back",
+            "seconds": 15
           },
           "fastForward": {
             "action": "skip-forward",
@@ -313,7 +607,7 @@
           "pluginId": "",
           "specId": "video",
           "pluginVersion": "",
-          "presetsVersion": "1.1.0",
+          "presetsVersion": "1.2.0",
           "digest": "e4ae0c9a9ee0fe3480c2400c7d277300c0cc579d24af8432c3edb73ce21d0e1e"
         },
         "stage": "video",
@@ -559,7 +853,7 @@
           "pluginId": "",
           "specId": "audio-track",
           "pluginVersion": "",
-          "presetsVersion": "1.1.0",
+          "presetsVersion": "1.2.0",
           "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
         },
         "stage": "audio",
@@ -807,7 +1101,7 @@
           "pluginId": "",
           "specId": "audio-track",
           "pluginVersion": "",
-          "presetsVersion": "1.1.0",
+          "presetsVersion": "1.2.0",
           "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
         },
         "stage": "audio",
@@ -1070,7 +1364,7 @@
           "pluginId": "",
           "specId": "live",
           "pluginVersion": "",
-          "presetsVersion": "1.1.0",
+          "presetsVersion": "1.2.0",
           "digest": "59d1a5507603e7bf7f949fed468f8b6a3dec5a347d049901d6a55be0d3823e26"
         },
         "stage": "video",
@@ -1336,8 +1630,8 @@
           "pluginId": "example.plugin",
           "specId": "wide",
           "pluginVersion": "1.2.0",
-          "presetsVersion": "1.1.0",
-          "digest": "331f56304574d1fa446689f737e16d16c7c2b067bb4afd88420508d4fbee8c6b"
+          "presetsVersion": "1.2.0",
+          "digest": "63dc090dcefaf60c048182eccb3dfabc5928ca8119ae47415f49ed3423696206"
         },
         "stage": "audio",
         "audioStage": {
@@ -1369,7 +1663,7 @@
         "inputs": {
           "horizontal": "skip-interval",
           "nextPrevious": "chapter",
-          "vertical": "default",
+          "vertical": "queue",
           "systemSkip": "interval"
         },
         "sheet": {
@@ -1548,7 +1842,7 @@
             "action": "focus-controls"
           },
           "down": {
-            "action": "open-sheet"
+            "action": "open-queue"
           }
         },
         "scrubberFocused": {
@@ -1639,8 +1933,8 @@
           "pluginId": "",
           "specId": "audio-long-form",
           "pluginVersion": "",
-          "presetsVersion": "1.1.0",
-          "digest": "f0d5d25854e326fe0eb4dca02907b55203546e313f9715bc2ef8262e347a58ba"
+          "presetsVersion": "1.2.0",
+          "digest": "082cccc5cb322dd60b1bdf662cced40fd028eee8dabd12c371a33a702f739f67"
         },
         "stage": "audio",
         "audioStage": {
@@ -1667,7 +1961,7 @@
         "inputs": {
           "horizontal": "skip-interval",
           "nextPrevious": "chapter",
-          "vertical": "default",
+          "vertical": "queue",
           "systemSkip": "interval"
         },
         "sheet": {
@@ -1808,7 +2102,7 @@
             "action": "focus-controls"
           },
           "down": {
-            "action": "open-sheet"
+            "action": "open-queue"
           }
         },
         "scrubberFocused": {
@@ -1931,7 +2225,7 @@
           "pluginId": "example.plugin",
           "specId": "still",
           "pluginVersion": "1.2.0",
-          "presetsVersion": "1.1.0",
+          "presetsVersion": "1.2.0",
           "digest": "f3193d24b6169cbf53b523fc124a29650130b272f7618137e2eba873eab352ee"
         },
         "stage": "video",

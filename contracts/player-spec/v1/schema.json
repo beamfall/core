@@ -74,6 +74,7 @@
           "enum": [
             "scrub",
             "skip-interval",
+            "skip-interval-scrubber",
             "item",
             "chapter",
             "none"
@@ -98,6 +99,7 @@
         "vertical": {
           "enum": [
             "default",
+            "queue",
             "none"
           ],
           "type": "string"
@@ -336,6 +338,7 @@
           "playerspec-horizontal-item",
           "playerspec-horizontal-scrub",
           "playerspec-horizontal-skip-interval",
+          "playerspec-horizontal-skip-interval-scrubber",
           "playerspec-marker-auto-skip",
           "playerspec-marker-offer-next",
           "playerspec-marker-offer-skip",
@@ -367,7 +370,8 @@
           "playerspec-tab-tech",
           "playerspec-up-next-container-order",
           "playerspec-up-next-queue",
-          "playerspec-vertical-default"
+          "playerspec-vertical-default",
+          "playerspec-vertical-queue"
         ],
         "type": "string"
       },

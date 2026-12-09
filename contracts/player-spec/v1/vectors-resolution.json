@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "presetsVersion": "1.1.0",
+  "presetsVersion": "1.2.0",
   "description": "ADR-0246 §4.4 resolution vectors. Inputs are hand-written; expect blocks are core output, regenerated with go test ./internal/conformance -run PlayerSpec -update-player-spec and reviewed by hand.",
   "validation": [
     {
@@ -1056,7 +1056,7 @@
             "pluginId": "",
             "specId": "video",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "e4ae0c9a9ee0fe3480c2400c7d277300c0cc579d24af8432c3edb73ce21d0e1e"
           },
           "stage": "video",
@@ -1197,7 +1197,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
           },
           "stage": "audio",
@@ -1377,8 +1377,8 @@
             "pluginId": "",
             "specId": "audio-long-form",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
-            "digest": "15a5bb22e099eb4077340cfc7009a70a8e034049e04fd489164ab82d3da48557"
+            "presetsVersion": "1.2.0",
+            "digest": "68f8f8d4cd0ab6ab75ebfca73a39db9ade9faf6003fbb249c8256387d9f667eb"
           },
           "stage": "audio",
           "audioStage": {
@@ -1406,7 +1406,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -1554,8 +1554,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
+            "presetsVersion": "1.2.0",
+            "digest": "de8e6ba022f698b7eb68a614d427dce38c966832a3c327d6ec2edbcc26dbe3fa"
           },
           "stage": "audio",
           "audioStage": {
@@ -1583,7 +1583,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -1730,8 +1730,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
+            "presetsVersion": "1.2.0",
+            "digest": "de8e6ba022f698b7eb68a614d427dce38c966832a3c327d6ec2edbcc26dbe3fa"
           },
           "stage": "audio",
           "audioStage": {
@@ -1759,7 +1759,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -1906,7 +1906,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
@@ -2092,7 +2092,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
@@ -2278,7 +2278,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
@@ -2464,8 +2464,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "8aa326112a1ddf55ae966be460100cc927da17acb45d3598e408d40004e58fdd"
+            "presetsVersion": "1.2.0",
+            "digest": "1eabdea0bb2205025b2eeb6fd730e7448a0c301171c3199632d0f6bbb405a1e7"
           },
           "stage": "audio",
           "audioStage": {
@@ -2493,7 +2493,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -2646,7 +2646,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
@@ -2832,8 +2832,8 @@
             "pluginId": "example.plugin",
             "specId": "by-kind-and-class",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "15a5bb22e099eb4077340cfc7009a70a8e034049e04fd489164ab82d3da48557"
+            "presetsVersion": "1.2.0",
+            "digest": "68f8f8d4cd0ab6ab75ebfca73a39db9ade9faf6003fbb249c8256387d9f667eb"
           },
           "stage": "audio",
           "audioStage": {
@@ -2861,7 +2861,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -3017,7 +3017,7 @@
             "pluginId": "example.plugin",
             "specId": "alt",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "bbda9d34f42d60ac515c592cb9ce23e9733f97a1b14b150fa929a2bf20300ea6"
           },
           "stage": "audio",
@@ -3201,8 +3201,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
+            "presetsVersion": "1.2.0",
+            "digest": "de8e6ba022f698b7eb68a614d427dce38c966832a3c327d6ec2edbcc26dbe3fa"
           },
           "stage": "audio",
           "audioStage": {
@@ -3230,7 +3230,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -3390,8 +3390,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "c9a8333851031923ba0735d404f94deeb504eb9c039f46fb18bd43532937a618"
+            "presetsVersion": "1.2.0",
+            "digest": "cfb82784e98fc513fbbf1cffff16c5c577f8c2f71ee180524ffe0ede378ac93f"
           },
           "stage": "audio",
           "audioStage": {
@@ -3419,7 +3419,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -3576,8 +3576,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "64372f0a364a3af17f4aa41611306fae71d15040754f03d65f4105ce65a90e63"
+            "presetsVersion": "1.2.0",
+            "digest": "9b83ceff0e23af6d5f013b28283695ca7d2cc6079a937135f0d5726184a07135"
           },
           "stage": "audio",
           "audioStage": {
@@ -3605,7 +3605,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -3758,8 +3758,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "9a623588b328994cd08ab65658942c7d0bcdd5615077a1e6d20d85a8a89b6090"
+            "presetsVersion": "1.2.0",
+            "digest": "96349b13ef95d22409dabb3aa0d35b5034cb193ceaa37950e3cff79df949a84b"
           },
           "stage": "audio",
           "audioStage": {
@@ -3787,7 +3787,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -3897,7 +3897,7 @@
             "pluginId": "",
             "specId": "video",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "b15fe0186288385be2bb368f3c76b10a0cc26bc439a5760ec32a24015bf56797"
           },
           "stage": "video",
@@ -4079,8 +4079,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
+            "presetsVersion": "1.2.0",
+            "digest": "de8e6ba022f698b7eb68a614d427dce38c966832a3c327d6ec2edbcc26dbe3fa"
           },
           "stage": "audio",
           "audioStage": {
@@ -4108,7 +4108,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -4253,8 +4253,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "036dbfedb2419acce5647fd9fae8927ed9503079dbdcdd36b394a410670a8cd2"
+            "presetsVersion": "1.2.0",
+            "digest": "ee25a5cfe60cc5247bbe9cf89d3f3521ccc2fc1e9b06be73121c2a38dabc25fe"
           },
           "stage": "audio",
           "audioStage": {
@@ -4282,7 +4282,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -4425,8 +4425,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "2f95117451ea6cc5f9f03d58a8c35d8d80652f5b069878c49ca46bde5fd326ca"
+            "presetsVersion": "1.2.0",
+            "digest": "b5872e1e79a48f2cbe0ce7b102c7f939b845ae23bff4ce89602f2ad49c67b55b"
           },
           "stage": "audio",
           "audioStage": {
@@ -4454,7 +4454,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -4596,7 +4596,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "b6cacd00ac1e450eeb6dff38b41a82a80b1e5a456790e4644e771b8d190d3965"
           },
           "stage": "audio",
@@ -4766,7 +4766,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "17f84343f518cf80c9e6a59af186c0dd05e5588dc7b44c434cce253fed6fbc42"
           },
           "stage": "audio",
@@ -4947,7 +4947,7 @@
             "pluginId": "example.plugin",
             "specId": "bare",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "9dc50c78ae8e9ec8bf169364f83b5918ffc9e375c24185d2994b9eb481f3aa03"
           },
           "stage": "video",
@@ -5113,7 +5113,7 @@
             "pluginId": "example.plugin",
             "specId": "edges",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "f095a54dc487e3a61eabd1cdeac91c8f30d6a1580507b959a2d485ff2fcd231f"
           },
           "stage": "audio",
@@ -5293,8 +5293,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "b9aa35be86969e3eda9754ad92d0e911a5409c7daa8f0a5f044bb08e88614c3a"
+            "presetsVersion": "1.2.0",
+            "digest": "bfd84874ef026f22c71b40ace3d2d63a6a3a9353c4e93d518b368a12fde04b56"
           },
           "stage": "audio",
           "audioStage": {
@@ -5322,7 +5322,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -5469,7 +5469,7 @@
             "pluginId": "example.plugin",
             "specId": "skippy",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "4ed6ca7345f4d0310ef1a49cfcce9cbae7037fe2537a55a77e1dfaa1109dc1f8"
           },
           "stage": "video",
@@ -5612,7 +5612,7 @@
             "pluginId": "",
             "specId": "video",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "6c7d17802e9836ecb5dabc7abe41046d2122da3331e17943e86af58923d27b5d"
           },
           "stage": "video",
@@ -5792,8 +5792,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "2c78e841d42957ae08006b05afa4e3d835dee103b5ba168f73be885b40818af5"
+            "presetsVersion": "1.2.0",
+            "digest": "1188276b645be010e4712d66f547dc4f95c1c1ce453271d59f296b7b552ea5da"
           },
           "stage": "audio",
           "audioStage": {
@@ -5820,7 +5820,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -5963,7 +5963,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "3166b8a8836a8e9e214b4b3823f918bfd8b65e193f9dd3fb470a0a5a6670ac49"
           },
           "stage": "audio",
@@ -6140,7 +6140,7 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "c97b6e93577fc32b72b84c5b87aa6d8e7b78bc10d23d98fb414b3b7dab25f85b"
           },
           "stage": "audio",
@@ -6313,7 +6313,7 @@
             "pluginId": "example.plugin",
             "specId": "needs-lyrics",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "43a5352415021b2c906036c7a5573e754ade58e4266f00d19e6404346101486c"
           },
           "stage": "audio",
@@ -6483,8 +6483,8 @@
             "pluginId": "example.plugin",
             "specId": "entry",
             "pluginVersion": "1.2.0",
-            "presetsVersion": "1.1.0",
-            "digest": "79e5e96eb4eb7defb57641fe9ac5a2c3cbb1325b8b717c9904ea4d0f0f6d97bd"
+            "presetsVersion": "1.2.0",
+            "digest": "de8e6ba022f698b7eb68a614d427dce38c966832a3c327d6ec2edbcc26dbe3fa"
           },
           "stage": "audio",
           "audioStage": {
@@ -6512,7 +6512,7 @@
           "inputs": {
             "horizontal": "skip-interval",
             "nextPrevious": "chapter",
-            "vertical": "default",
+            "vertical": "queue",
             "systemSkip": "interval"
           },
           "sheet": {
@@ -6665,7 +6665,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
@@ -6857,7 +6857,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
@@ -7049,7 +7049,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
@@ -7241,7 +7241,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
@@ -7433,7 +7433,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
@@ -7625,7 +7625,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
@@ -7817,7 +7817,7 @@
             "pluginId": "",
             "specId": "audio-track",
             "pluginVersion": "",
-            "presetsVersion": "1.1.0",
+            "presetsVersion": "1.2.0",
             "digest": "12dd6729a94ff4740e4e623dbd573edbe381480ea8620e18b879910edb692fe1"
           },
           "stage": "audio",
