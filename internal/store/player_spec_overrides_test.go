@@ -184,3 +184,50 @@ func TestLibraryPlaybackOverrideRoundTripResetAndCascade(t *testing.T) {
 		t.Fatalf("overrides left after the Library was deleted = %d, %v; want 0", left, err)
 	}
 }
+
+// TestLegacySkipIntervalWriteMirrorsIntoTheVideoStageOverride keeps the
+// pre-ADR-0246 setting working after migration 0164: clients still write
+// playback.skip-interval until they switch to the override, and playback reads
+// only the override, so each write must reach it with the migration's rule.
+func TestLegacySkipIntervalWriteMirrorsIntoTheVideoStageOverride(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	videoStage := func() *PlayerSpecOverride {
+		t.Helper()
+		rows, err := st.PlayerSpecOverrides(ctx, "profile-default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range rows {
+			if rows[i].SpecID == PlayerSpecVideoStageSpecID {
+				return &rows[i]
+			}
+		}
+		return nil
+	}
+	for _, tc := range []struct {
+		value string
+		want  int // 0: no override
+	}{
+		{" 30 ", 30}, {"2", 5}, {"900", 300}, {"99999999999999999999999", 300},
+		{"default", 0}, {"15", 15}, {"0", 0}, {"20", 20}, {"", 0},
+	} {
+		if err := st.SetClientPref(ctx, "profile-default", LegacySkipIntervalPrefKey, tc.value, now); err != nil {
+			t.Fatalf("set %q: %v", tc.value, err)
+		}
+		got := videoStage()
+		switch {
+		case tc.want == 0 && got != nil:
+			t.Fatalf("after %q: override %+v, want none", tc.value, *got)
+		case tc.want != 0 && (got == nil || *got.SkipBack != tc.want || *got.SkipForward != tc.want):
+			t.Fatalf("after %q: override %+v, want %d both ways", tc.value, got, tc.want)
+		}
+	}
+	if err := st.SetClientPref(ctx, "profile-default", "playback.skip-interval.show.abc", "45", now); err != nil {
+		t.Fatal(err)
+	}
+	if got := videoStage(); got != nil {
+		t.Fatalf("a per-show key wrote the video-stage override: %+v", *got)
+	}
+}
