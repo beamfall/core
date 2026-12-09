@@ -616,6 +616,15 @@ var fixtureTableBackfills = map[string]string{
 		FROM subscription_entry
 		ORDER BY subscription_id, media_id
 	`, // 0146_subscription_notifications (CORE-3667)
+	// The migration seeds one random server scope, so the drill can only prove
+	// its shape: the single row must survive this filter unchanged.
+	"catalog.live_source_identity_scope": `
+		SELECT singleton, server_scope
+		FROM live_source_identity_scope
+		WHERE singleton = 1 AND length(server_scope) = 64
+		  AND server_scope NOT GLOB '*[^0-9a-f]*'
+		  AND (SELECT count(*) FROM live_source_identity_scope) = 1
+	`, // 0161_live_source_identity (CORE-245)
 }
 
 // fixtureIdentityBackfills names added columns that their migration fills with
