@@ -13,8 +13,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 
 	"github.com/beamfall/core/internal/libencrypt"
@@ -105,6 +107,7 @@ func bucketKey(backupID string) string { return "backup/" + backupID }
 // decrypts the stream — no server, no Manager, no Beamfall account required.
 type Service struct {
 	bucket BucketClient
+	fresh  *FreshnessConfig // nil: stateless, no rollback detection
 }
 
 // NewService creates a Service backed by the given BucketClient. The Service
@@ -218,7 +221,13 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 		}
 	}()
 
-	putErr := s.bucket.Put(ctx, bucketKey(backupID), pr)
+	var sum hash.Hash
+	var body io.Reader = pr
+	if s.fresh != nil {
+		sum = sha256.New()
+		body = io.TeeReader(pr, sum)
+	}
+	putErr := s.bucket.Put(ctx, bucketKey(backupID), body)
 	// Drain and close the pipe so the goroutine can exit cleanly even if Put failed.
 	pr.CloseWithError(putErr)
 	<-done
@@ -226,7 +235,15 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 	if writeErr != nil {
 		return writeErr
 	}
-	return putErr
+	if putErr != nil {
+		return putErr
+	}
+	if sum != nil {
+		if err := s.recordReceipt(ctx, backupID, hex.EncodeToString(sum.Sum(nil)), int(version), false); err != nil {
+			return fmt.Errorf("backup: record freshness receipt: %w", err)
+		}
+	}
+	return nil
 }
 
 // Restore fetches the ciphertext for backupID, unwraps the ephemeral DEK using
@@ -236,7 +253,23 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 // SecretStore, no library ID, no Beamfall server, account, or subscription alive
 // (ADR-0115 §4: "a user with the ciphertext + the Recovery Key can restore with
 // no Beamfall server, account, subscription, or Hosted Store alive").
+//
+// When the Service has freshness receipts (WithFreshness), Restore is checked:
+// it refuses a stored object that is not the generation the local receipt
+// vouches for, before any plaintext is written. RestoreHistorical bypasses it.
 func (s *Service) Restore(ctx context.Context, key BackupKey, backupID string, dst io.Writer) error {
+	if backupID == "" {
+		return errors.New("backup: backupID is required")
+	}
+	if s.fresh != nil {
+		if err := s.checkFreshness(ctx, backupID); err != nil {
+			return err
+		}
+	}
+	return s.restoreUnchecked(ctx, key, backupID, dst)
+}
+
+func (s *Service) restoreUnchecked(ctx context.Context, key BackupKey, backupID string, dst io.Writer) error {
 	if backupID == "" {
 		return errors.New("backup: backupID is required")
 	}

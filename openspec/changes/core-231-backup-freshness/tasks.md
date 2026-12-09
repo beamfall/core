@@ -1,6 +1,6 @@
-- [ ] Receipt type, HMAC authentication and local store (`internal/backup/freshness.go`)
-- [ ] `Backup*` writes the receipt after a confirmed Put; digest of the stored bytes
-- [ ] `Restore` checked and historical modes; digest check before any plaintext
-- [ ] Adopt operation and missing/tampered receipt errors
-- [ ] CLI flags for historical mode and adopt; docs in the backup operations guide
-- [ ] Tests: rollback v4, legacy replace, tampered receipt, lost state, failed upload, offline
+- [x] Receipt type, HMAC authentication and local store (`internal/backup/freshness.go`)
+- [x] `Backup*` writes the receipt after a confirmed Put; digest of the stored bytes
+- [x] `Restore` checked and historical modes; digest check before any plaintext
+- [x] Adopt operation and missing/tampered receipt errors
+- [ ] CLI flags for historical mode and adopt (follow-up: `backup inspect` works on files, not the bucket service); docs in the backup operations guide
+- [x] Tests: rollback v4, legacy replace, tampered receipt, lost state, failed upload, offline
