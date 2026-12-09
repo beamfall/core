@@ -367,9 +367,12 @@ type InfoResponse struct {
 	// for an item with no video stream or no servable file.
 	SourceVideo *SourceVideo `json:"sourceVideo,omitempty"`
 	// PlayerSpec is the resolved player shape for this play (ADR-0246 §4.3).
-	// It is never null: the resolver falls back to the stream-shape preset.
+	// Core always sends it: the resolver falls back to the stream-shape
+	// preset. It is optional on the wire because a server older than 3.24.0
+	// sends none and the client then uses its compiled preset (ADR-0246);
+	// omitempty marks that and never omits a struct value.
 	// The next block carries none; the next item resolves when it starts.
-	PlayerSpec playerspec.ResolvedPlayerSpec `json:"playerSpec"`
+	PlayerSpec playerspec.ResolvedPlayerSpec `json:"playerSpec,omitempty"`
 	// Next is the ahead-of-time decision for the declared next queue item.
 	// Omitted whenever the next item cannot be served — an item the scope
 	// cannot see is indistinguishable from an unknown ID (Reveal contract).

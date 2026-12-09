@@ -71,3 +71,12 @@ func TestPlaybackInfoCarriesAPlayerSpec(t *testing.T) {
 		t.Fatalf("playerSpec = %+v", resp.PlayerSpec)
 	}
 }
+
+func TestPlayerSpecResolveRequiresAMediaID(t *testing.T) {
+	srv, _ := newStrictTestHDRMedia(t)
+	for _, body := range []string{`{}`, `null`, `{"mediaID":"  "}`} {
+		if rec := postPlayerSpecResolve(t, srv, body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400; body = %s", body, rec.Code, rec.Body)
+		}
+	}
+}

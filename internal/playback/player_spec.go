@@ -46,8 +46,7 @@ func (s *Service) playerSpecInput(ctx context.Context, scope auth.Scope, req Inf
 		return in
 	}
 	in.Facts.HasChapters = s.hasChapters(ctx, scope, main.media.ID)
-	if s.playerSpecs != nil {
-		layers := s.playerSpecs(ctx, scope, main.media)
+	if layers, ok := s.playerSpecLayers(ctx, scope, main.media); ok {
 		in.Plugin = layers.Plugin
 		in.EntityKind = layers.EntityKind
 		in.MediaClass = layers.MediaClass
@@ -72,8 +71,7 @@ func (s *Service) OfflinePlayerSpec(ctx context.Context, scope auth.Scope, media
 			HasChapters: s.hasChapters(ctx, scope, media.ID),
 		},
 	}
-	if s.playerSpecs != nil {
-		layers := s.playerSpecs(ctx, scope, media)
+	if layers, ok := s.playerSpecLayers(ctx, scope, media); ok {
 		in.Plugin, in.EntityKind, in.MediaClass, in.Library = layers.Plugin, layers.EntityKind, layers.MediaClass, layers.Library
 	}
 	return playerspec.OfflineSpec{
@@ -118,21 +116,41 @@ func (s *Service) ResolvePlayerSpec(ctx context.Context, scope auth.Scope, req R
 	case err != nil:
 		return ResolvePlayerSpecResponse{}, err
 	}
+	// A Sealed Library reads as unknown, as playback treats it (ADR-0098).
+	if s.sealed != nil && s.sealed(media.LibraryID) {
+		return ResolvePlayerSpecResponse{PlayerSpec: resolvePlayerSpec(in)}, nil
+	}
 	in.Facts = playerspec.Facts{
 		HasVideo:    media.Class == store.MediaClassVideo,
 		HasChapters: s.hasChapters(ctx, scope, media.ID),
 	}
-	if s.playerSpecs != nil {
-		layers := s.playerSpecs(ctx, scope, media)
+	if layers, ok := s.playerSpecLayers(ctx, scope, media); ok {
 		in.Plugin, in.EntityKind, in.MediaClass = layers.Plugin, layers.EntityKind, layers.MediaClass
 		in.Library, in.User = layers.Library, layers.User
 	}
 	return ResolvePlayerSpecResponse{PlayerSpec: resolvePlayerSpec(in)}, nil
 }
 
+// playerSpecLayers calls the configured source. A panic in it reads as no
+// layers, so composition falls back to the preset and playback never fails
+// on it (ADR-0246 §4.2).
+func (s *Service) playerSpecLayers(ctx context.Context, scope auth.Scope, media store.Media) (layers PlayerSpecLayers, ok bool) {
+	if s.playerSpecs == nil {
+		return PlayerSpecLayers{}, false
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("player spec layer source panicked", "media", string(media.ID), "panic", r)
+			layers, ok = PlayerSpecLayers{}, false
+		}
+	}()
+	return s.playerSpecs(ctx, scope, media), true
+}
+
 func decisionFacts(d decision) playerspec.Facts {
 	f := playerspec.Facts{
-		HasVideo:            d.media.Class == store.MediaClassVideo || d.sourceVideo != nil,
+		// A composed picture delivers video for an audio item.
+		HasVideo:            d.media.Class == store.MediaClassVideo || d.sourceVideo != nil || d.reason == "composed-picture",
 		HasMultipleAudio:    len(d.audioTracks) > 1,
 		HasSubtitles:        len(d.captionTracks) > 0,
 		HasMultipleVersions: len(d.versions) > 1,

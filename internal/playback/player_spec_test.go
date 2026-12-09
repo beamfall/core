@@ -122,3 +122,44 @@ func TestOfflinePlayerSpecOmitsTheUserLayer(t *testing.T) {
 		t.Fatal("offline digest does not match the spec")
 	}
 }
+
+func TestDecisionFactsTreatAComposedPictureAsVideo(t *testing.T) {
+	facts := decisionFacts(decision{media: store.Media{Class: store.MediaClassAudio}, reason: "composed-picture"})
+	if !facts.HasVideo {
+		t.Fatal("a composed picture must resolve the video stage")
+	}
+}
+
+func TestInfoSurvivesAPanickingPlayerSpecSource(t *testing.T) {
+	service, scope := newTestServiceWithMediaFile(t, "session-revealed", "media-alpha")
+	service.SetPlayerSpecSource(func(context.Context, auth.Scope, store.Media) PlayerSpecLayers {
+		panic("source bug")
+	})
+	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: "media-alpha", CapabilityProfile: playerSpecCaps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.PlayerSpec.Ref.PluginID != "" || resp.PlayerSpec.Ref.Digest != playerspec.Digest(resp.PlayerSpec) {
+		t.Fatalf("player spec = %+v, want the preset", resp.PlayerSpec.Ref)
+	}
+}
+
+func TestResolvePlayerSpecReadsASealedLibraryAsUnknown(t *testing.T) {
+	service, scope := newTestServiceWithMediaFile(t, "session-revealed", "media-alpha")
+	resolve := func(mediaID string) playerspec.ResolvedPlayerSpec {
+		t.Helper()
+		resp, err := service.ResolvePlayerSpec(context.Background(), scope, ResolvePlayerSpecRequest{MediaID: mediaID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.PlayerSpec
+	}
+	unknown := resolve("media-unknown")
+	if visible := resolve("media-alpha"); visible.Ref == unknown.Ref {
+		t.Fatalf("precondition: the visible item resolves like an unknown one (%+v)", visible.Ref)
+	}
+	service.SetSealed(func(store.LibraryID) bool { return true })
+	if sealed := resolve("media-alpha"); sealed.Ref != unknown.Ref {
+		t.Fatalf("sealed ref = %+v, want the unknown-item ref %+v", sealed.Ref, unknown.Ref)
+	}
+}

@@ -1470,6 +1470,10 @@ func (s *Server) resolvePlayerSpec(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, r, err)
 		return
 	}
+	if strings.TrimSpace(req.MediaID) == "" {
+		writeError(w, r, http.StatusBadRequest, "mediaID is required")
+		return
+	}
 	if scope.IsPlayerBound() && !scope.WalkUpEnabled && !s.playerCommandedAllowed(r.Context(), scope, store.MediaID(req.MediaID)) {
 		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
 		return

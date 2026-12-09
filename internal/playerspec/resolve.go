@@ -654,9 +654,13 @@ func guarantees(s *ResolvedPlayerSpec, f Facts) {
 		if !slices.Contains(s.Transport.Primary, ControlAudioSubtitles) && !slices.Contains(s.Transport.Secondary, ControlAudioSubtitles) {
 			s.Transport.Secondary = append(s.Transport.Secondary, ControlAudioSubtitles)
 		}
+		// A declared tab keeps its place, but no condition may hide it.
 		for _, tab := range []string{TabAudio, TabSubtitles} {
-			if !slices.ContainsFunc(s.Sheet.Tabs, func(t SheetTab) bool { return t.Tab == tab }) {
+			i := slices.IndexFunc(s.Sheet.Tabs, func(t SheetTab) bool { return t.Tab == tab })
+			if i < 0 {
 				s.Sheet.Tabs = append(s.Sheet.Tabs, SheetTab{Tab: tab, When: WhenAlways})
+			} else {
+				s.Sheet.Tabs[i].When = WhenAlways
 			}
 		}
 	}
