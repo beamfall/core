@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -57,20 +59,76 @@ func (s *Store) SetClientPref(ctx context.Context, profileID ProfileID, key, val
 	} else if !exists {
 		return ValidationError("unknown profile")
 	}
-	if value == "" {
-		_, err := s.catalogW.ExecContext(ctx, `
-			DELETE FROM profile_client_prefs WHERE profile_id = ? AND key = ?
-		`, profileID, key)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := s.catalogW.ExecContext(ctx, `
-		INSERT INTO profile_client_prefs(profile_id, key, value, updated_at_ms)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(profile_id, key) DO UPDATE SET
-			value = excluded.value,
+	defer func() { _ = tx.Rollback() }()
+	if value == "" {
+		_, err = tx.ExecContext(ctx, `
+			DELETE FROM profile_client_prefs WHERE profile_id = ? AND key = ?
+		`, profileID, key)
+	} else {
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO profile_client_prefs(profile_id, key, value, updated_at_ms)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT(profile_id, key) DO UPDATE SET
+				value = excluded.value,
+				updated_at_ms = excluded.updated_at_ms
+		`, profileID, key, value, now.UTC().UnixMilli())
+	}
+	if err != nil {
+		return err
+	}
+	if key == LegacySkipIntervalPrefKey {
+		if err := mirrorLegacySkipInterval(ctx, tx, profileID, value, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// LegacySkipIntervalPrefKey is the pre-ADR-0246 Profile skip interval. Until
+// every client writes the video-stage Player Spec override instead, a write of
+// this preference is mirrored into that override, which is what playback reads.
+const LegacySkipIntervalPrefKey = "playback.skip-interval"
+
+// mirrorLegacySkipInterval applies migration 0164's rule to one write: a
+// positive whole number of seconds, clamped to the §3.3 5-300 s bounds, sets
+// the video-stage override; anything else ("default", blank) clears it.
+func mirrorLegacySkipInterval(ctx context.Context, tx *sql.Tx, profileID ProfileID, value string, now time.Time) error {
+	seconds, ok := legacySkipIntervalSeconds(value)
+	if !ok {
+		_, err := tx.ExecContext(ctx, `
+			DELETE FROM profile_player_spec_override WHERE profile_id = ? AND plugin_id = '' AND spec_id = ?
+		`, profileID, PlayerSpecVideoStageSpecID)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO profile_player_spec_override(
+			profile_id, plugin_id, spec_id, skip_back, skip_forward, updated_at_ms)
+		VALUES (?, '', ?, ?, ?, ?)
+		ON CONFLICT(profile_id, plugin_id, spec_id) DO UPDATE SET
+			skip_back = excluded.skip_back,
+			skip_forward = excluded.skip_forward,
 			updated_at_ms = excluded.updated_at_ms
-	`, profileID, key, value, now.UTC().UnixMilli())
+	`, profileID, PlayerSpecVideoStageSpecID, seconds, seconds, now.UTC().UnixMilli())
 	return err
+}
+
+func legacySkipIntervalSeconds(value string) (int, bool) {
+	value = strings.Trim(value, " ") // SQLite TRIM, as migration 0164 parses it
+	if value == "" || strings.Trim(value, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		n = 300 // all digits but past int: the migration's CAST saturates, then clamps
+	}
+	if n <= 0 {
+		return 0, false
+	}
+	return min(max(n, 5), 300), true
 }
 
 // ClientPrefs returns every preference stored for the Profile, ordered by key.

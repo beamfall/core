@@ -62,6 +62,80 @@ type UserLayer struct {
 	LegacySkipInterval *int `json:"legacySkipInterval,omitempty"`
 }
 
+// SpecKey names the spec a resolution selected, the key Profile overrides are
+// stored under (§4.2 step 3): the plugin and spec id, or an empty PluginID and
+// the preset name for a host preset.
+type SpecKey struct {
+	PluginID string
+	SpecID   string
+}
+
+// Key returns the SpecKey of a resolved spec's ref.
+func (r Ref) Key() SpecKey {
+	return SpecKey{PluginID: r.PluginID, SpecID: r.SpecID}
+}
+
+// Overlay lays o over u field by field: a field o sets wins.
+func (u UserLayer) Overlay(o UserLayer) UserLayer {
+	if o.Skip != nil {
+		u.Skip = o.Skip
+	}
+	if o.SpeedDefault != nil {
+		u.SpeedDefault = o.SpeedDefault
+	}
+	if o.AutoplayNext != nil {
+		u.AutoplayNext = o.AutoplayNext
+	}
+	if o.AutoSkipIntro != nil {
+		u.AutoSkipIntro = o.AutoSkipIntro
+	}
+	if o.LegacySkipInterval != nil {
+		u.LegacySkipInterval = o.LegacySkipInterval
+	}
+	return u
+}
+
+// UserLayerFor is the user layer a resolution that selected key applies: the
+// Profile-wide User with the stored override for that spec laid over it.
+func (in Input) UserLayerFor(key SpecKey) UserLayer {
+	return in.User.Overlay(in.UserOverrides[key])
+}
+
+// effectiveUserSkip is the user skip for a spec of the given stage: the legacy
+// Profile skip interval applies to video-stage specs only, and a direction the
+// Profile set for this spec beats it.
+func effectiveUserSkip(u UserLayer, stage string) *SkipOverride {
+	var skip SkipOverride
+	if u.LegacySkipInterval != nil && stage == StageVideo {
+		legacy := *u.LegacySkipInterval
+		skip = SkipOverride{Back: &legacy, Forward: &legacy}
+	}
+	if u.Skip != nil {
+		if u.Skip.Back != nil {
+			skip.Back = u.Skip.Back
+		}
+		if u.Skip.Forward != nil {
+			skip.Forward = u.Skip.Forward
+		}
+	}
+	if skip.Back == nil && skip.Forward == nil {
+		return nil
+	}
+	return &skip
+}
+
+// ClientUserLayer is the user layer a client lays over a spec resolved
+// without it (§4.3: an offline pack's spec): the override stored for that
+// spec over the Profile-wide layer, with the legacy skip interval folded into
+// Skip for the spec's stage. The client clamps it to the §3.3 bounds and
+// applies the same Profile policy core does.
+func (in Input) ClientUserLayer(spec ResolvedPlayerSpec) UserLayer {
+	u := in.UserLayerFor(spec.Ref.Key())
+	u.Skip = effectiveUserSkip(u, spec.Stage)
+	u.LegacySkipInterval = nil
+	return u
+}
+
 // Policy is the managed-Profile clamp (§4.2 step 5).
 type Policy struct {
 	Managed             bool `json:"managed"`
@@ -87,6 +161,10 @@ type Input struct {
 	MediaClass string       `json:"mediaClass,omitempty"`
 	Library    LibraryLayer `json:"library"`
 	User       UserLayer    `json:"user"`
+	// UserOverrides are the Profile's stored per-spec overrides. The one for
+	// the selected spec is laid over User once step 1 has picked it, so an
+	// override for one spec leaves every other spec alone.
+	UserOverrides map[SpecKey]UserLayer `json:"-"`
 	// OmitUserLayer resolves without the user layer (offline packs).
 	OmitUserLayer bool   `json:"omitUserLayer,omitempty"`
 	Policy        Policy `json:"policy"`
@@ -199,6 +277,9 @@ func (r *resolution) full() error {
 		return err
 	}
 	if !r.in.OmitUserLayer {
+		// Step 1 has picked the spec: lay its stored override over the
+		// Profile-wide layer, so policy below sees the same consent.
+		r.in.User = r.in.UserLayerFor(r.ref.Key())
 		merged = deepMerge(merged, r.userLayer(merged))
 	}
 	spec, err := decodeMerged(merged)
@@ -350,12 +431,8 @@ func (r *resolution) libraryLayer() map[string]any {
 func (r *resolution) userLayer(merged map[string]any) map[string]any {
 	u := r.in.User
 	layer := map[string]any{}
-	switch {
-	case u.Skip != nil:
-		layer["skip"] = skipLayer(u.Skip)
-	case u.LegacySkipInterval != nil && r.stageOf(merged) == StageVideo:
-		n := json.Number(fmt.Sprint(*u.LegacySkipInterval))
-		layer["skip"] = map[string]any{"back": n, "forward": n}
+	if skip := effectiveUserSkip(u, r.stageOf(merged)); skip != nil {
+		layer["skip"] = skipLayer(skip)
 	}
 	if u.SpeedDefault != nil && !math.IsNaN(*u.SpeedDefault) && !math.IsInf(*u.SpeedDefault, 0) {
 		layer["playbackOptions"] = map[string]any{"speed": map[string]any{"default": floatNumber(*u.SpeedDefault)}}

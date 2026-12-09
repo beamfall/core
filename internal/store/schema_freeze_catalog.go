@@ -194,4 +194,8 @@ package store
 // guide pages; no stored row shape changes.
 // Catalog 0163 adds plugin_worker_state for generic Integration Worker state
 // persistence, off catalog entity/media hot paths.
-const schemaFreezeCatalogMigrations = 159
+// CORE-3876 adds 0164_player_spec_overrides, Profile overrides per (profile,
+// plugin, spec) and one Library playback override row, read once per Player
+// Spec resolution by primary key, off the entity-query hot path. It copies a
+// set legacy Profile skip interval into the video-stage override.
+const schemaFreezeCatalogMigrations = 160

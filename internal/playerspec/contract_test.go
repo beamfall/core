@@ -58,6 +58,18 @@ func TestSegmentKindsMatchStore(t *testing.T) {
 	}
 }
 
+// TestOverrideBoundsMatchStore pins the bounds and preset names the store
+// validates Profile and Library overrides against (CORE-3876).
+func TestOverrideBoundsMatchStore(t *testing.T) {
+	if !slices.Equal(presetNames, store.PlayerSpecPresets) {
+		t.Fatalf("presets %v drifted from store.PlayerSpecPresets %v", presetNames, store.PlayerSpecPresets)
+	}
+	if minSkip != store.PlayerSpecMinSkipSeconds || maxSkip != store.PlayerSpecMaxSkipSeconds ||
+		minSpeedDefault != store.PlayerSpecMinSpeedDefault || maxSpeedDefault != store.PlayerSpecMaxSpeedDefault {
+		t.Fatal("§3.3 bounds drifted from the store's override bounds")
+	}
+}
+
 func TestCapabilityIDsAreClosedAndSorted(t *testing.T) {
 	ids := CapabilityIDs()
 	if !slices.IsSorted(ids) || len(slices.Compact(slices.Clone(ids))) != len(ids) {
