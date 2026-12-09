@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/beamfall/core/internal/identify"
@@ -347,6 +348,42 @@ func TestAutoIdentifySkipsPinnedMatch(t *testing.T) {
 	}
 	if len(queue.queued) != 0 {
 		t.Fatalf("pinned match was queued: %#v", queue.queued)
+	}
+}
+
+// pinnedAfterFirstRead is unpinned on the first read and pinned after it: an
+// operator's Fix Match landing while the provider search runs.
+type pinnedAfterFirstRead struct{ reads atomic.Int32 }
+
+func (p *pinnedAfterFirstRead) MatchPinned(context.Context, string) (bool, bool, error) {
+	pinned := p.reads.Add(1) > 1
+	return pinned, pinned, nil
+}
+
+// A Fix Match that pins the file during the search wins: the auto-identify
+// neither applies its own candidate nor queues the item again (CORE-3866).
+func TestAutoIdentifyYieldsToAFixMatchDuringTheSearch(t *testing.T) {
+	t.Parallel()
+	for _, title := range []string{"Blue Harvest", "Something Else"} {
+		engine := &fakeEngine{
+			searchResults: []scrape.Result{{ID: "10", Fields: map[string]any{"title": "Blue Harvest", "year": "1977"}}},
+			lookupResult:  scrape.Result{Fields: map[string]any{"title": "Blue Harvest", "year": "1977"}},
+		}
+		queue := &fakeQueue{}
+		service := identify.NewService(engine, demoBundles(autoScraper()), &fakeStore{})
+		service.RegisterScorer("demo", titleScorer{}, 0.75)
+		service.SetAutoStores(queue, &pinnedAfterFirstRead{})
+		outcome, err := service.AutoIdentify(context.Background(), "media-alpha", "demo", "sha256:alpha",
+			identify.ParsedMedia{Title: title, Class: "movie", Year: 1977})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !outcome.Skipped || outcome.Applied || outcome.Queued {
+			t.Fatalf("%s: outcome = %#v, want Skipped (pinned during search)", title, outcome)
+		}
+		if engine.searchedSpec.ID == "" || engine.lookedUpID != "" || len(queue.queued) != 0 || len(queue.cleared) != 0 {
+			t.Fatalf("%s: searched %q, looked up %q, queued %#v, cleared %#v; want a search and no write", title, engine.searchedSpec.ID, engine.lookedUpID, queue.queued, queue.cleared)
+		}
 	}
 }
 

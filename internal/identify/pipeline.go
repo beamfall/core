@@ -114,14 +114,8 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	// A pinned match is operator/import-authoritative — a rescan leaves it alone
 	// rather than re-identify it. This is the test (c)
 	// invariant: the pin survives rescans.
-	if fingerprint != "" && s.pins != nil {
-		pinned, found, err := s.pins.MatchPinned(ctx, fingerprint)
-		if err != nil {
-			return AutoOutcome{}, err
-		}
-		if found && pinned {
-			return skipped(SkipPinned), nil
-		}
+	if pinned, err := s.matchPinned(ctx, fingerprint); err != nil || pinned {
+		return skipped(SkipPinned), err
 	}
 	bundle, ok := s.bundles.Bundle(plugin.ID(pluginID))
 	if !ok {
@@ -136,8 +130,16 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 		return AutoOutcome{}, err
 	}
 	best, decision, hasBest := s.bestCandidate(pluginID, candidates, parsed)
+	// A Fix Match can land while the provider search runs. It pins the file
+	// under this lock, so check the pin again before writing: the operator's
+	// match is neither overwritten nor sent back to the queue (CORE-3866).
+	unlock := s.writes.lock(mediaID)
+	defer unlock()
+	if pinned, err := s.matchPinned(ctx, fingerprint); err != nil || pinned {
+		return skipped(SkipPinned), err
+	}
 	if hasBest && decision.AutoApply {
-		if err := s.Apply(ctx, mediaID, pluginID, scraper.ID, best.ID); err != nil {
+		if err := s.apply(ctx, mediaID, pluginID, scraper.ID, best.ID, store.MediaMetadata{}); err != nil {
 			return AutoOutcome{}, err
 		}
 		// A successful auto-apply clears any stale queue row from a prior scan.
@@ -162,6 +164,16 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 		return AutoOutcome{}, err
 	}
 	return AutoOutcome{Queued: true, ScraperID: scraper.ID, Decision: decision}, nil
+}
+
+// matchPinned reports whether the file with this content fingerprint carries
+// a match pin. An empty fingerprint or an unwired pin store is never pinned.
+func (s *Service) matchPinned(ctx context.Context, fingerprint string) (bool, error) {
+	if fingerprint == "" || s.pins == nil {
+		return false, nil
+	}
+	pinned, found, err := s.pins.MatchPinned(ctx, fingerprint)
+	return found && pinned, err
 }
 
 const manualScraperID = store.UnmatchedManualScraperID

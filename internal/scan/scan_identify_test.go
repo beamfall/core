@@ -196,6 +196,54 @@ func TestRescanRetryRecoversEmbeddedSearchHints(t *testing.T) {
 	}
 }
 
+// tagTitleParser titles an item from its embedded title tag when the probe
+// has one, as a music parser does, and from the filename otherwise.
+type tagTitleParser struct{}
+
+func (tagTitleParser) Parse(_ string, probe ParseProbe) (ParsedMedia, bool) {
+	if title := probe.Tags["title"]; title != "" {
+		return ParsedMedia{Title: title, Class: "home-video"}, true
+	}
+	return ParsedMedia{Title: "Opening Light", Class: "home-video"}, true
+}
+
+type titleRecordingIdentifier struct{ searchHintIdentifier }
+
+func (i *titleRecordingIdentifier) AutoIdentify(_ context.Context, _ store.MediaID, _, _ string, parsed ParsedMedia) error {
+	i.hints = append(i.hints, parsed.Title)
+	return nil
+}
+
+// A fast-path retry that probes the file again scores the title the probe
+// gives, as the first import did, not the filename-only title (CORE-3866).
+func TestRescanRetryScoresTheProbedTitle(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeScanFile(t, root, "Concert/01 - Opening Light.mov", []byte("concert bytes"))
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Archive", false, "familyarchive", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := poolProbeFunc(func(context.Context, string) (ffmpeg.Probe, error) {
+		return ffmpeg.Probe{HasVideo: true, DurationSeconds: 30, Tags: map[string]string{"title": "Opening Light (Live)", "collection_tag": "Concert"}}, nil
+	})
+	parsers := map[string]FilenameParser{"familyarchive": tagTitleParser{}}
+	for _, wantUnchanged := range []bool{false, true} {
+		identifier := &titleRecordingIdentifier{}
+		result, err := Scan(ctx, st, prober, nil, parsers, nil, identifier, Request{LibraryID: library.ID, Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unchanged := result.FilesAdded == 0 && result.FilesChanged == 0; unchanged != wantUnchanged {
+			t.Fatalf("scan unchanged = %t, want %t", unchanged, wantUnchanged)
+		}
+		if len(identifier.hints) != 1 || identifier.hints[0] != "Opening Light (Live)" {
+			t.Fatalf("scan unchanged = %t, scored titles %q, want [Opening Light (Live)]", wantUnchanged, identifier.hints)
+		}
+	}
+}
+
 // TestRetryUnmatchedRescanRescoresQueuedItems covers CORE-3866: an unchanged
 // file whose last auto-identify attempt left it in the Unmatched queue (here a
 // score from an older scorer) is left alone by a normal rescan, but a rescan

@@ -233,8 +233,10 @@ func (s *scanWalkState) retryAutoIdentify(task *workerTask, mediaID store.MediaI
 				DurationSeconds: task.probe.value.DurationSeconds,
 				Tags:            task.probe.value.Tags,
 			}
+			// Score what the first import scored: the probed parse, with
+			// its tag title and hints, not the filename-only one.
 			if reparsed, ok, _ := s.parseFilename(task.path, probe); ok {
-				parsed.Hints = reparsed.Hints
+				parsed = reparsed
 			}
 		}
 	}
