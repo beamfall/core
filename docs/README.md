@@ -9,6 +9,7 @@ restating it.
 - [Build and run locally](../README.md#build-and-test)
 - [Operations runbook](operations/runbook.md)
 - [Restore](operations/restore.md)
+- [HLS copy-video peak evidence](operations/hls-copy-peak.md)
 - [Deploy](security/runbooks/deploy.md)
 - [First-party build catalog in a Core release](release/first-party-builds.md)
 - [Back up and restore](security/runbooks/backup-restore.md)

@@ -57,7 +57,7 @@ func drainTestWait[T any](t *testing.T, ch <-chan T) T {
 
 func preparedArtifact(ctx context.Context, s *playback.Sessions, library store.LibraryID, src string, copyVideo bool, name string) error {
 	key := playback.SessionKey{SessionID: store.SessionID(library)}
-	artifact, err := s.LiveArtifactShaped(ctx, key, src, 120, 1280, 720, copyVideo, false, playback.LadderCapsFromGrant(streamtoken.Grant{}),
+	artifact, err := s.LiveArtifactShaped(ctx, key, src, 120, 1280, 720, copyVideo, false, playback.LadderCapsFromGrant(streamtoken.Grant{HLSCopyPeakBPS: 5_000_000, HLSCopyPeakAlgorithm: ffmpeg.CopyPeakAlgorithmVersion}),
 		playback.VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, playback.StreamShape{LibraryID: library}, playback.PriorityNormal, name)
 	if artifact != nil {
 		artifact.Release()

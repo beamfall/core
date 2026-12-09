@@ -139,7 +139,7 @@ func assertDrainWaiting(t *testing.T, result <-chan drainResult) {
 }
 
 func drainFile(ctx context.Context, s *Sessions, library store.LibraryID, key SessionKey, source string, copyVideo bool, name string) (string, error) {
-	return s.FilePathShaped(ctx, key, source, 120, 1280, 720, copyVideo, false, ladderCaps{}, VideoSignal{},
+	return s.FilePathShaped(ctx, key, source, 120, 1280, 720, copyVideo, false, copyEvidenceCaps(), VideoSignal{},
 		-1, ffmpeg.AudioProfile{}, nil, StreamShape{LibraryID: library}, PriorityNormal, name)
 }
 
@@ -927,7 +927,7 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 				}
 			}
 			key := SessionKey{SessionID: "EOF drain", MediaID: id}
-			artifact, err := s.LiveArtifactShaped(t.Context(), key, source, 120, 1280, 720, false, false, ladderCaps{},
+			artifact, err := s.LiveArtifactShaped(t.Context(), key, source, 120, 1280, 720, false, false, copyEvidenceCaps(),
 				VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{LibraryID: drainLibraryA}, PriorityNormal, masterPlaylistName)
 			if err != nil {
 				t.Fatal(err)

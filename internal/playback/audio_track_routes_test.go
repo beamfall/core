@@ -140,7 +140,7 @@ func TestComposedPictureFollowsSelectedAudioTrack(t *testing.T) {
 	})
 	index := grant.AudioStreamIndex - 1
 	key := SessionKey{SessionID: "session-default", MediaID: media.ID}
-	if _, err := sessions.FilePathShaped(ctx, key, path, 30, 0, 0, false, false, ladderCaps{}, VideoSignal{}, -1,
+	if _, err := sessions.FilePathShaped(ctx, key, path, 30, 0, 0, false, false, copyEvidenceCaps(), VideoSignal{}, -1,
 		ffmpeg.AudioProfile{}, &index, StreamShape{ComposedPicture: true}, PriorityNormal, ComposedRungID+"/seg00000.m4s"); err != nil {
 		t.Fatal(err)
 	}

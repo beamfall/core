@@ -149,7 +149,7 @@ func (nopReadSeekCloser) Close() error { return nil }
 
 func encryptedFilePath(sessions *Sessions, key SessionKey, secure *EncryptedSource, durationSeconds, burnSubtitleIndex int, composed bool, name string) (string, error) {
 	return sessions.FilePathShaped(context.Background(), key, "", durationSeconds, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, burnSubtitleIndex, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil,
+		copyEvidenceCaps(), VideoSignal{}, burnSubtitleIndex, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil,
 		StreamShape{Encrypted: secure, ComposedPicture: composed}, PriorityNormal, name)
 }
 
@@ -389,7 +389,7 @@ func prepareEncryptedSession(s *Sessions, key SessionKey, source *EncryptedSourc
 		return nil, err
 	}
 	session, scratch, err := binding.prepare(context.Background(), "", 120, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil,
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil,
 		StreamShape{Encrypted: source}, PriorityNormal)
 	if scratch != nil {
 		s.releaseScratch(scratch)

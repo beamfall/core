@@ -198,4 +198,7 @@ package store
 // plugin, spec) and one Library playback override row, read once per Player
 // Spec resolution by primary key, off the entity-query hot path. It copies a
 // set legacy Profile skip interval into the video-stage override.
+// CORE-3878 adds 0165_copy_peak_facts, measured copy-video HLS peak evidence
+// keyed by content fingerprint, read by playback decisions and written by a
+// background scan, off the entity-query hot path.
 const schemaFreezeCatalogMigrations = 160

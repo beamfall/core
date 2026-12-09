@@ -1978,7 +1978,13 @@ func audioProfilesEqual(a, b ffmpeg.AudioProfile) bool {
 func rungsForSession(videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, audio ffmpeg.AudioProfile, adjust ffmpeg.AudioAdjust) []Rung {
 	rungs := rungsForLadderAudio(videoWidth, videoHeight, caps, audio, !adjust.IsZero())
 	if audioCopy {
-		rungs = []Rung{audioCopyRungFor(audio, !adjust.IsZero())}
+		// No usable evidence leaves no rung: setup refuses rather than copy
+		// video under a guessed bandwidth.
+		rung, ok := audioCopyRungFor(audio, !adjust.IsZero(), caps)
+		if !ok {
+			return nil
+		}
+		rungs = []Rung{rung}
 	}
 	// Capacity-degrade: cap to the single lowest rung so
 	// the session advertises one rendition (also honors §8: one rendition per
