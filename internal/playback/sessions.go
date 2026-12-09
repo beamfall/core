@@ -609,6 +609,9 @@ type Sessions struct {
 	scratchPreemptions   uint64
 	scratchReporter      func(ScratchStats, string)
 	scratchObservedBytes uint64
+	// scratchInflightBytes sums each path's latest admitted write, which a
+	// concurrent capacity probe may not yet see on the filesystem.
+	scratchInflightBytes uint64
 
 	// Admission and operations share the session transition lock.
 	admissionClock DrainFence

@@ -50,6 +50,9 @@ type scratchPath struct {
 	// filesystem bytes already reflect it after the write, so only the
 	// unobserved remainder is charged against headroom on later admissions.
 	observedBytes uint64
+	// inflightBytes is the latest admitted write, counted in
+	// Sessions.scratchInflightBytes until the path releases its reservation.
+	inflightBytes uint64
 	// reservationUnit is the peak encode-ahead tranche added when an upload
 	// would exceed the currently admitted retained-byte ceiling.
 	reservationUnit uint64

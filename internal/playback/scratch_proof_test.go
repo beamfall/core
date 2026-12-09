@@ -61,14 +61,8 @@ func TestScratchConcurrentWritesNeverBreachHeadroomOnModelFilesystem(t *testing.
 		})
 	}
 	wg.Wait()
-	// admitScratchWrite counts bytes as observed when it admits them, before
-	// the caller's write reaches the filesystem, so a concurrent probe can see
-	// free space that still includes another session's admitted write. The
-	// overshoot is therefore bounded by one in-flight write per session, not
-	// zero; the issue's "never below headroom" acceptance needs in-flight
-	// accounting (see the follow-up ticket). Pin the bound so it cannot grow.
-	if got, floor := minFree.Load(), headroom-sessions*chunk; got < floor {
-		t.Fatalf("free space fell to %d, below headroom %d minus one in-flight write per session", got, headroom)
+	if got := minFree.Load(); got < headroom {
+		t.Fatalf("free space fell to %d, below headroom %d", got, headroom)
 	}
 	if refused.Load() == 0 {
 		t.Fatal("stress never hit the headroom limit; fixture is too small to prove anything")
