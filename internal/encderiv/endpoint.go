@@ -41,10 +41,15 @@ const (
 // per request and closes it when the response ends.
 type Opener func() (io.ReadSeekCloser, error)
 
-// peerChecker refuses a connection whose peer socket is not owned by this
-// process's user. On Linux it reads the kernel socket tables; elsewhere it
-// accepts (macOS peer verification is a deferred ADR-0235 item).
+// peerChecker refuses a connection whose client socket the server cannot
+// vouch for. On Linux the socket must be owned by this process's user (the
+// kernel socket tables); on macOS it must be held by a process the server
+// spawned (proc_info); elsewhere every loopback peer is accepted.
 type peerChecker func(peer, server netip.AddrPort) error
+
+// defaultPeer is the check a job, capture or live run uses unless it sets
+// its own. A variable so tests whose transcoder runs in-process can widen it.
+var defaultPeer peerChecker = checkPeer
 
 // uploadSink stores the uploads a live run's encoder sends (ADR-0236 D1). The
 // endpoint routes only out/<rung>/<name> for its own rung to it.

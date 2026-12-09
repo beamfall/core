@@ -113,7 +113,7 @@ func (j *Job) normalize() error {
 		j.now = time.Now
 	}
 	if j.peer == nil {
-		j.peer = checkPeer
+		j.peer = defaultPeer
 	}
 	return nil
 }

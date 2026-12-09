@@ -732,7 +732,7 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		cfg.now = time.Now
 	}
 	if cfg.peer == nil {
-		cfg.peer = checkPeer
+		cfg.peer = defaultPeer
 	}
 	if cfg.peerUID == nil {
 		cfg.peerUID = socketPeerUID

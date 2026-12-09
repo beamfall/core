@@ -1770,14 +1770,8 @@ fi
 				t.Fatalf("preparing target has charge %v, endpoint registered %v", got, registered)
 			}
 			endpoint := start.run.live.SourceURL()
-			resp, err := http.Get(endpoint) // #nosec G107 -- endpoint is the test's loopback server.
-			if err != nil {
-				t.Fatal("registered endpoint did not accept source reads")
-			}
-			plainBytes, readErr := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			if readErr != nil || resp.StatusCode != http.StatusOK || string(plainBytes) != "plaintext-source" {
-				t.Fatal("registered endpoint returned the wrong source")
+			if plainBytes, err := readSourceAsChild(endpoint); err != nil || plainBytes != "plaintext-source" {
+				t.Fatalf("registered endpoint returned the wrong source: %q, %v", plainBytes, err)
 			}
 			want := context.Canceled
 			if action == "revoke instance" {
@@ -2822,4 +2816,32 @@ func TestT3DelayedKeyframeCacheHitDoesNotDisplaceReplacementLoad(t *testing.T) {
 	if cached == nil || cached.segmentStart(1) != 4*time.Second {
 		t.Fatalf("newer load failed to cache its grid: %v", cached)
 	}
+}
+
+// sourceReaderEnv makes the test binary a source reader: it fetches the URL
+// and prints the body. The endpoint serves only processes the server could
+// have spawned (on macOS, its descendants), so the test reads the source the
+// way FFmpeg does, from a child process.
+const sourceReaderEnv = "PLAYBACK_TEST_SOURCE_READER_URL"
+
+func readSourceAsHelper(url string) int {
+	resp, err := http.Get(url) // #nosec G107 G704 -- url is the parent test's loopback endpoint.
+	if err != nil {
+		return 2
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return 3
+	}
+	if _, err := io.Copy(os.Stdout, resp.Body); err != nil {
+		return 4
+	}
+	return 0
+}
+
+func readSourceAsChild(url string) (string, error) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$") // #nosec G204 G702 -- the test binary itself.
+	cmd.Env = append(os.Environ(), sourceReaderEnv+"="+url)
+	out, err := cmd.Output()
+	return string(out), err
 }
