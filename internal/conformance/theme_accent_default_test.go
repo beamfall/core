@@ -14,19 +14,19 @@ import (
 // --check mode tools/gate/design-token-drift.mjs runs against the design-system
 // release): the default preset's resolved dark accent, emitted into
 // tokens-preset.css (--theme-dark-accent) and into theme.generated.ts, matching
-// the canonical --beam-500 primitive in tokens.css.
+// the canonical --beam-gold-500 primitive in tokens.css.
 const (
 	designTokensFile        = embeddedWebClientSrcDir + "/styles/tokens.css"
 	designPresetTokensFile  = embeddedWebClientSrcDir + "/styles/tokens-preset.css"
 	generatedThemeFile      = embeddedWebClientSrcDir + "/lib/theme/theme.generated.ts"
 	navOverridePageFile     = embeddedWebClientSrcDir + "/areas/manage/pages/NavOverridePage.tsx"
-	brandAccentPrimitiveVar = "beam-500"
+	brandAccentPrimitiveVar = "beam-gold-500"
 	defaultAccentRoleVar    = "theme-dark-accent"
 )
 
 // TestThemeAccentDefaultMatchesBrandToken fails when core's default theme
 // accent, the web app's default accent and the design-system brand accent
-// (the default preset's dark accent, which is --beam-500) drift apart (CORE-1174).
+// (the default preset's dark accent, which is --beam-gold-500) drift apart (CORE-1174).
 func TestThemeAccentDefaultMatchesBrandToken(t *testing.T) {
 	tokens, err := os.ReadFile(designTokensFile)
 	if err != nil {

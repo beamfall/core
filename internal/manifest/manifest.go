@@ -187,10 +187,10 @@ type EntityFilter struct {
 
 // DefaultAccentColor is the theme accent served when the owner has not set
 // one: the design-system brand accent (the Cinema `--accent`, which resolves to
-// `--beam-500`). It is applied at read time, never written into the stored
+// `--beam-gold-500`). It is applied at read time, never written into the stored
 // override, so an explicit owner choice always wins. A conformance test pins
 // it to internal/web/app/src/styles/tokens.css and the web default.
-const DefaultAccentColor = "#9fd8e5"
+const DefaultAccentColor = "#e6be68"
 
 // Theme contains the small style token set controlled by the platform contract.
 type Theme struct {

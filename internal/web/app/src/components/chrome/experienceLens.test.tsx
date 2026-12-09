@@ -143,7 +143,7 @@ function makeManifest(libraries: LibrarySummary[]): NavigationManifest {
       ),
     ],
     layouts: [{ id: "layout-home", sections: [] }],
-    theme: { accentColor: "#9fd8e5" },
+    theme: { accentColor: "#e6be68" },
   };
 }
 
