@@ -279,7 +279,6 @@ func scanDisk(t *testing.T, needles [][]byte, dirs ...string) (leaks, stages []s
 	return leaks, stages
 }
 
-// fetchSource reads the decrypted source the way FFmpeg would.
 // fetchSource reads the encrypted-derivative endpoint the way FFmpeg does,
 // from a child process: the endpoint serves only processes the server could
 // have spawned (on macOS, its descendants), not the test process itself.

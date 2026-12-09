@@ -2840,8 +2840,15 @@ func readSourceAsHelper(url string) int {
 }
 
 func readSourceAsChild(url string) (string, error) {
-	cmd := exec.Command(os.Args[0], "-test.run=^$") // #nosec G204 G702 -- the test binary itself.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$") // #nosec G204 G702 -- the test binary itself.
 	cmd.Env = append(os.Environ(), sourceReaderEnv+"="+url)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	return string(out), err
+	if err != nil {
+		return "", fmt.Errorf("source read: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
 }

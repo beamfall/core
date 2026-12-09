@@ -41,17 +41,7 @@ type endpointSubtitleRunner struct {
 
 func (r *endpointSubtitleRunner) ExtractSubtitleToPipe(ctx context.Context, in ffmpeg.PipeInput, streamIndex, limit int, stdout io.Writer) error {
 	r.calls.Add(1)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL, nil)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	got, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
+	got, err := readEndpoint(ctx, in.URL)
 	if err != nil {
 		return err
 	}
