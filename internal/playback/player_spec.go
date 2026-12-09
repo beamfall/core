@@ -23,6 +23,11 @@ type PlayerSpecLayers struct {
 	// UserOverrides are the Profile's stored per-spec overrides; the one for
 	// the spec step 1 selects is laid over User.
 	UserOverrides map[playerspec.SpecKey]playerspec.UserLayer
+	// UserManaged reports that the Profile the user layer belongs to is
+	// managed. On a player display that is the originator, not the display's
+	// own Profile, and the managed clamp follows it (ADR-0246 §4.2 step 5,
+	// ADR-0240 D5).
+	UserManaged bool
 }
 
 // PlayerSpecSource supplies the layers for an item. It must not fail: an item
@@ -56,6 +61,7 @@ func (s *Service) playerSpecInput(ctx context.Context, scope auth.Scope, req Inf
 		in.Library = layers.Library
 		in.User = layers.User
 		in.UserOverrides = layers.UserOverrides
+		in.Policy.Managed = in.Policy.Managed || layers.UserManaged
 	}
 	return in
 }
@@ -144,6 +150,7 @@ func (s *Service) ResolvePlayerSpec(ctx context.Context, scope auth.Scope, req R
 	if layers, ok := s.playerSpecLayers(ctx, scope, media); ok {
 		in.Plugin, in.EntityKind, in.MediaClass = layers.Plugin, layers.EntityKind, layers.MediaClass
 		in.Library, in.User, in.UserOverrides = layers.Library, layers.User, layers.UserOverrides
+		in.Policy.Managed = in.Policy.Managed || layers.UserManaged
 	}
 	spec := resolvePlayerSpec(in)
 	if !req.Offline {

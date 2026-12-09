@@ -22,6 +22,7 @@ type playerSpecPluginStore interface {
 	PlayerSpecOverrides(ctx context.Context, profileID store.ProfileID) ([]store.PlayerSpecOverride, error)
 	ClientPrefs(ctx context.Context, profileID store.ProfileID) ([]store.ClientPref, error)
 	ActiveGrantOriginatorForSession(ctx context.Context, sessionID store.SessionID, mediaID store.MediaID, now time.Time) (store.ProfileID, bool)
+	Profile(ctx context.Context, id store.ProfileID) (store.Profile, error)
 }
 
 // autoSkipIntroPref is the Profile-wide "Skip intros" switch (ADR-0048), the
@@ -39,7 +40,11 @@ var newPlayerSpecSource = func(st playerSpecPluginStore, plugins *plugin.Registr
 		if st == nil {
 			return layers
 		}
-		layers.User, layers.UserOverrides = playerSpecUserLayers(ctx, st, playerSpecUserProfile(ctx, st, scope, media))
+		userProfile := playerSpecUserProfile(ctx, st, scope, media)
+		layers.User, layers.UserOverrides = playerSpecUserLayers(ctx, st, userProfile)
+		if userProfile != "" && userProfile != scope.ProfileID {
+			layers.UserManaged = playerSpecProfileManaged(ctx, st, userProfile)
+		}
 		if media.LibraryID == "" {
 			return layers
 		}
@@ -77,6 +82,18 @@ func playerSpecUserProfile(ctx context.Context, st playerSpecPluginStore, scope 
 		return ""
 	}
 	return originator
+}
+
+// playerSpecProfileManaged reports whether a Profile other than the scope's
+// is managed. A read failure counts as managed: the clamp only ever restricts
+// (ADR-0246 §4.2 step 5).
+func playerSpecProfileManaged(ctx context.Context, st playerSpecPluginStore, id store.ProfileID) bool {
+	profile, err := st.Profile(ctx, id)
+	if err != nil {
+		slog.Warn("player spec: originator profile unavailable; applying the managed clamp", "profile", string(id), "err", err)
+		return true
+	}
+	return profile.Kind == store.ProfileManaged
 }
 
 // playerSpecUserLayers reads the Profile's overrides: the All media layer (the

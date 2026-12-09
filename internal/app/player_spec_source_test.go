@@ -268,6 +268,10 @@ func (f fakePlayerSpecStore) ClientPrefs(context.Context, store.ProfileID) ([]st
 	return nil, f.err
 }
 
+func (f fakePlayerSpecStore) Profile(_ context.Context, id store.ProfileID) (store.Profile, error) {
+	return store.Profile{ID: id, Kind: store.ProfileAdult}, f.err
+}
+
 func (f fakePlayerSpecStore) ActiveGrantOriginatorForSession(context.Context, store.SessionID, store.MediaID, time.Time) (store.ProfileID, bool) {
 	return "", false
 }

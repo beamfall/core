@@ -117,7 +117,7 @@ func mirrorLegacySkipInterval(ctx context.Context, tx *sql.Tx, profileID Profile
 }
 
 func legacySkipIntervalSeconds(value string) (int, bool) {
-	value = strings.TrimSpace(value)
+	value = strings.Trim(value, " ") // SQLite TRIM, as migration 0164 parses it
 	if value == "" || strings.Trim(value, "0123456789") != "" {
 		return 0, false
 	}

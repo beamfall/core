@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -119,6 +120,16 @@ type originatorPlayerSpecStore struct {
 	fakePlayerSpecStore
 	originator store.ProfileID
 	asked      *[]store.ProfileID
+	kind       store.ProfileKind
+	profileErr error
+}
+
+func (f originatorPlayerSpecStore) Profile(_ context.Context, id store.ProfileID) (store.Profile, error) {
+	kind := f.kind
+	if kind == "" {
+		kind = store.ProfileAdult
+	}
+	return store.Profile{ID: id, Kind: kind}, f.profileErr
 }
 
 func (f originatorPlayerSpecStore) ActiveGrantOriginatorForSession(context.Context, store.SessionID, store.MediaID, time.Time) (store.ProfileID, bool) {
@@ -145,6 +156,18 @@ func TestPlayerDisplayUsesTheOriginatorsOverrides(t *testing.T) {
 	}
 	if o := layers.UserOverrides[playerspec.SpecKey{SpecID: "video"}]; o.Skip == nil || *o.Skip.Forward != 60 {
 		t.Fatalf("user overrides = %+v, want the originator's", layers.UserOverrides)
+	}
+
+	if layers.UserManaged {
+		t.Fatal("a standard originator marked the user layer managed")
+	}
+	child := originatorPlayerSpecStore{originator: "profile-kid", asked: &asked, kind: store.ProfileManaged}
+	if !newPlayerSpecSource(child, nil)(t.Context(), display, media).UserManaged {
+		t.Fatal("a managed originator on a display must carry the managed clamp")
+	}
+	unreadable := originatorPlayerSpecStore{originator: "profile-kid", asked: &asked, profileErr: errors.New("boom")}
+	if !newPlayerSpecSource(unreadable, nil)(t.Context(), display, media).UserManaged {
+		t.Fatal("an unreadable originator must fail closed to the managed clamp")
 	}
 
 	asked = nil
