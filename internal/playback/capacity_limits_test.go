@@ -3,7 +3,9 @@ package playback
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -98,4 +100,152 @@ func TestProcessCapPreemptsLowerPriorityForForegroundCopy(t *testing.T) {
 	if keys := chargedKeys(sessions); len(keys) != 1 || keys[0] != fg {
 		t.Fatalf("charged keys = %v, want [%v]", keys, fg)
 	}
+}
+
+func TestHundredCopiedVideoRequestsLaunchAtMostProcessCap(t *testing.T) {
+	t.Parallel()
+	tc := &fakeTranscoder{holdChild: true}
+	sessions := newTestSessions(t, tc, t.TempDir(), nil)
+	defer sessions.Close()
+	sessions.SetCapacityLimits(8, 0)
+
+	admitted := 0
+	for i := 0; i < 100; i++ {
+		if _, err := copyFilePath(sessions, copyKey("s"+string(rune('A'+i/26))+string(rune('a'+i%26)))); err == nil {
+			admitted++
+		} else if !errors.Is(err, ErrTranscodeCapacity) {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	if admitted != 8 {
+		t.Fatalf("admitted %d of 100 copied-video requests, want 8", admitted)
+	}
+}
+
+func TestAggregateEgressStaysUnderCeiling(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	if _, err := copyFilePath(sessions, copyKey("probe")); err != nil {
+		t.Fatal(err)
+	}
+	sessions.mu.Lock()
+	var per int64
+	for h := range sessions.charges {
+		per = sessionEgress(h)
+	}
+	sessions.mu.Unlock()
+	budget := per * 5 * 100 / 80 // room for 5 sessions at the ceiling
+	sessions.SetCapacityLimits(0, budget)
+	for i := 0; i < 20; i++ {
+		_, _ = copyFilePath(sessions, copyKey("e"+string(rune('a'+i))))
+	}
+	sessions.mu.Lock()
+	egress, _ := sessions.reservedLocked(nil)
+	sessions.mu.Unlock()
+	if egress > budget/100*egressCeilingPercent {
+		t.Fatalf("reserved egress %d exceeds 80%% of budget %d", egress, budget)
+	}
+}
+
+func TestDirectPlayReservesWithoutProcessSlot(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	sessions.SetCapacityLimits(1, 1_000_000) // 800 kbit/s ceiling
+	sessions.SetStorageReadBudget(10_000_000)
+
+	rel1, ok := sessions.ReserveDirect("d1/m", 500_000)
+	if !ok {
+		t.Fatal("first direct reservation refused")
+	}
+	// Parallel range reads of the same playback share one reservation.
+	rel1b, ok := sessions.ReserveDirect("d1/m", 500_000)
+	if !ok {
+		t.Fatal("same-playback reservation refused")
+	}
+	if _, ok := sessions.ReserveDirect("d2/m", 500_000); ok {
+		t.Fatal("second playback fit past the egress ceiling")
+	}
+	// Direct play took no FFmpeg process: the process cap is still free.
+	if _, err := copyFilePath(sessions, copyKey("c")); err != nil && !errors.Is(err, ErrTranscodeCapacity) {
+		t.Fatal(err)
+	}
+	rel1()
+	if _, ok := sessions.ReserveDirect("d2/m", 500_000); ok {
+		t.Fatal("reservation released while a sibling request is in flight")
+	}
+	rel1b()
+	rel1b() // idempotent
+	rel2, ok := sessions.ReserveDirect("d2/m", 500_000)
+	if !ok {
+		t.Fatal("reservation not released after all requests ended")
+	}
+	rel2()
+}
+
+func TestStorageReadBudgetRefusesDirectPlay(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	sessions.SetStorageReadBudget(1_000_000)
+	if _, ok := sessions.ReserveDirect("a", 700_000); !ok {
+		t.Fatal("first refused")
+	}
+	if _, ok := sessions.ReserveDirect("b", 700_000); ok {
+		t.Fatal("storage read budget not enforced")
+	}
+}
+
+func TestReservationOverheadAndReleaseLatency(t *testing.T) {
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	sessions.SetCapacityLimits(1000, 1<<40)
+	sessions.SetStorageReadBudget(1 << 40)
+	lat := make([]time.Duration, 0, 200)
+	for i := 0; i < 200; i++ {
+		start := time.Now()
+		rel, ok := sessions.ReserveDirect("k"+string(rune(i)), 1000)
+		lat = append(lat, time.Since(start))
+		if !ok {
+			t.Fatal("refused")
+		}
+		rel()
+	}
+	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+	if p95 := lat[len(lat)*95/100]; p95 > 5*time.Millisecond {
+		t.Fatalf("reservation p95 = %v, want < 5ms", p95)
+	}
+	rel, _ := sessions.ReserveDirect("x", 1000)
+	start := time.Now()
+	rel()
+	if d := time.Since(start); d > 250*time.Millisecond {
+		t.Fatalf("release took %v", d)
+	}
+	if n := len(sessions.direct); n != 0 {
+		t.Fatalf("direct reservations leaked: %d", n)
+	}
+}
+
+func TestDeviceRevocationReleasesCapacity(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	sessions.SetCapacityLimits(1, 0)
+	if _, err := copyFilePath(sessions, copyKey("gone")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyFilePath(sessions, copyKey("next")); !errors.Is(err, ErrTranscodeCapacity) {
+		t.Fatalf("want capacity refusal, got %v", err)
+	}
+	sessions.TerminateSession("gone")
+	deadline := time.Now().Add(250 * time.Millisecond)
+	var err error
+	for time.Now().Before(deadline) {
+		if _, err = copyFilePath(sessions, copyKey("next")); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("capacity not released within 250ms of termination: %v", err)
 }

@@ -1,3 +1,6 @@
 - [x] Process cap and egress reservation in admission (`internal/playback/capacity_limits.go`)
 - [x] `--process-cap` and `--egress-budget-kbps` flags, wired in `internal/app`
 - [x] Tests for cap, egress ceiling, degraded bypass and priority preemption
+- [x] Storage read budget (`--storage-read-budget-kbps`) in admission
+- [x] Direct-play reservation in `mediahttp` without a process slot
+- [x] Acceptance tests: 100 requests/8 processes, 80% ceiling, <5 ms p95, release latency, revocation

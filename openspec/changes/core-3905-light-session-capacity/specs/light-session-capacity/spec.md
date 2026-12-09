@@ -20,3 +20,15 @@ and SHALL NOT let reservations exceed 80% of it, except for degraded Watch Party
 
 - **WHEN** one session is live and a second would raise reservations above 80% of the budget
 - **THEN** the second is refused or preempts a lower-priority or idle session
+
+### Requirement: Direct play reserves egress and storage reads
+
+The server SHALL reserve a direct-play stream's average bit rate against the egress and storage
+read budgets for the life of the request, without consuming an FFmpeg process, and SHALL refuse
+with 503 when the budgets cannot hold it.
+
+#### Scenario: Budget exhausted by direct play
+
+- **WHEN** direct-play reservations fill the budget
+- **THEN** another direct-play playback is refused with 503 and Retry-After, and a sibling Range
+  request of an admitted playback is still served

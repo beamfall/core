@@ -944,6 +944,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	hlsSessions.SetGovernor(resourceGovernor)
 	hlsSessions.SetTranscodeCap(cfg.TranscodeCap)
 	hlsSessions.SetCapacityLimits(cfg.ProcessCap, int64(cfg.EgressBudgetKbps)*1000)
+	hlsSessions.SetStorageReadBudget(int64(cfg.StorageReadBudgetKbps) * 1000)
 	hlsSessions.SetScratchBudget(cfg.TranscodeScratchMaxBytes, cfg.TranscodeScratchHeadroomBytes)
 	hlsSessions.SetScratchReporter(func(st playback.ScratchStats, event string) {
 		ctx := context.Background()

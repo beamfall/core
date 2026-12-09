@@ -2048,6 +2048,20 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
+	// Direct play holds no FFmpeg process but still reads the source and fills
+	// the link, so it reserves its average bit rate against the same budgets
+	// (CORE-3905). A Part's rate is not the Media's, so Parts are not reserved.
+	if h.hls != nil && !partRequest && media.DurationSeconds > 0 && media.Class != store.MediaClassImage {
+		bps := info.Size() / int64(media.DurationSeconds) * 8
+		release, ok := h.hls.ReserveDirect(string(grant.SessionID)+"/"+string(mediaID), bps)
+		if !ok {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "playback capacity reached", http.StatusServiceUnavailable)
+			return
+		}
+		defer release()
+	}
+
 	// A still is served without its location and device metadata while the
 	// server setting is on (CORE-3805). A failed read of the setting strips.
 	stripMeta := false

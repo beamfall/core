@@ -646,7 +646,11 @@ type Sessions struct {
 	// unbounded); see capacity_limits.go.
 	processCap      int
 	egressBudgetBPS int64
-	governor        *governor.Governor
+	// storageReadBudgetBPS bounds source reads; direct holds in-flight
+	// direct-play reservations by playback key.
+	storageReadBudgetBPS int64
+	direct               map[string]*directReservation
+	governor             *governor.Governor
 	// composer resolves the picture of a composed-picture session (see
 	// SetPictureComposer); nil refuses such sessions.
 	composer GenerationComposer

@@ -68,6 +68,8 @@ type Config struct {
 	// EgressBudgetKbps is the server's playback egress budget; reservations may
 	// reach 80% of it (0 = unbounded).
 	EgressBudgetKbps int
+	// StorageReadBudgetKbps is the source-storage (NAS) read budget (0 = unbounded).
+	StorageReadBudgetKbps int
 	// TranscodeCapExplicit records that BEAMFALL_TRANSCODE_CAP or
 	// --transcode-cap set TranscodeCap, so it overrides the Console-stored cap.
 	TranscodeCapExplicit bool
@@ -750,6 +752,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.IntVar(&cfg.TranscodeCap, "transcode-cap", cfg.TranscodeCap, "maximum concurrent transcode sessions")
 	fs.IntVar(&cfg.ProcessCap, "process-cap", cfg.ProcessCap, "maximum concurrent FFmpeg playback processes, copied-video and audio-only included (0 = unbounded)")
 	fs.IntVar(&cfg.EgressBudgetKbps, "egress-budget-kbps", cfg.EgressBudgetKbps, "playback egress budget in kbit/s; sessions may reserve 80% of it (0 = unbounded)")
+	fs.IntVar(&cfg.StorageReadBudgetKbps, "storage-read-budget-kbps", cfg.StorageReadBudgetKbps, "source-storage read budget in kbit/s for playback reservations (0 = unbounded)")
 	fs.StringVar(&cfg.TranscodeScratchDir, "transcode-tmp", cfg.TranscodeScratchDir, "existing scratch directory for live HLS transcodes (empty = <data-dir>/transcode)")
 	fs.Uint64Var(&cfg.TranscodeScratchMaxBytes, "transcode-scratch-max-bytes", cfg.TranscodeScratchMaxBytes, "maximum concurrent live-HLS scratch reservations in bytes (0 = free-space headroom only)")
 	fs.Uint64Var(&cfg.TranscodeScratchHeadroomBytes, "transcode-scratch-headroom-bytes", cfg.TranscodeScratchHeadroomBytes, "free scratch bytes live HLS must preserve (0 = max(5 GiB, 10%))")
