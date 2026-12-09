@@ -1106,6 +1106,32 @@ def reap_adopted_children(excluded_pids: frozenset[int] = frozenset()) -> None:
             pass
 
 
+def reap_exited_adopted_children(excluded_pids: frozenset[int]) -> None:
+    """Reap orphans this Linux subreaper adopted that have already exited.
+
+    Runs while the supervised command is still alive: an unreaped adopted
+    zombie keeps its process group signalable, so a supervised coordinator
+    waiting for a cancelled worker's group to empty would wait forever
+    (CORE-3940). Peeks with WNOWAIT so the supervised child's and guardian's
+    exit statuses stay with their own waiters.
+    """
+    if active_subreaper_identity() is None:
+        return
+    while True:
+        try:
+            exited = os.waitid(
+                os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT
+            )
+        except ChildProcessError:
+            return
+        if exited is None or exited.si_pid in excluded_pids:
+            return
+        try:
+            os.waitpid(exited.si_pid, os.WNOHANG)
+        except ChildProcessError:
+            return
+
+
 def process_group_id(pid: int) -> Optional[int]:
     try:
         return os.getpgid(pid)
@@ -1443,6 +1469,7 @@ def main() -> int:
                 signal_owned(
                     session_id, token, signal.SIGKILL, runtime_protected
                 )
+            reap_exited_adopted_children(frozenset({child.pid, guardian.pid}))
             time.sleep(0.05)
     finally:
         reap_adopted_children(frozenset({guardian.pid}))
