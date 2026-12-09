@@ -49,12 +49,25 @@ const (
 //   - a playlist must end with a newline;
 //   - a media upload stays staged, unpublished, until the encoder is seen
 //     to have moved past it: a connection for a later segment confirms
-//     init.mp4 and every earlier segment, and a complete playlist confirms
-//     init.mp4 and every segment it lists. FFmpeg rewrites its playlist
-//     after each segment, the last one included, so a clean run confirms
-//     everything. Finish never publishes a staged upload that is still
-//     unconfirmed, and Revoke and Abort discard them: they are what an
-//     encoder that died mid-file leaves.
+//     init.mp4 and every earlier segment, and a playlist ending with a
+//     newline confirms init.mp4 and every segment it lists (FFmpeg closes
+//     a segment before it lists it, so even a cut playlist lists only whole
+//     segments). FFmpeg rewrites its playlist after each segment, the last
+//     one included, so a clean run confirms everything;
+//   - a playlist stays staged too, because FFmpeg flushes it in 32 KiB
+//     pieces and a cut that falls on a line boundary still ends with a
+//     newline. One whose final line is neither a segment URI nor
+//     #EXT-X-ENDLIST was cut mid-entry and is discarded. Any other is
+//     confirmed by the encoder's next upload of the same playlist or by a
+//     segment it does not yet list, and at Finish only if its final tag is
+//     #EXT-X-ENDLIST, which FFmpeg writes last. A
+//     confirmed playlist is published once every segment it lists has
+//     been, never one listing fewer segments than one already published.
+//
+// Finish never publishes a staged upload that is still unconfirmed, and
+// Revoke and Abort discard them: they are what an encoder that died
+// mid-file leaves. A segment a playlist listed that was never stored fails
+// the run at Finish, so a lost segment is never silent.
 type unixOutput struct {
 	e       *endpoint
 	sink    *liveSink
@@ -74,14 +87,41 @@ type unixOutput struct {
 
 	stageMu     sync.Mutex
 	staged      map[string]stagedMedia
+	playlists   map[string]*playlistSlot
 	initOK      bool
 	through     int // segments up to through are confirmed
+	stored      int // segments up to stored are published
+	storedPast  map[int]bool
+	unstored    map[int]bool // segments a playlist listed, not yet stored
+	arrived     int          // the highest segment whose connection arrived
 	stageClosed bool
 }
 
 type stagedMedia struct {
 	upload  *stagedUpload
 	segment int // -1 for init.mp4
+}
+
+// stagedPlaylist is a playlist upload held until it is confirmed.
+type stagedPlaylist struct {
+	upload   *stagedUpload // nil for live.m3u8, which core discards
+	last     int           // the highest segment it lists, -1 for none
+	segments []int         // every segment it lists
+	endlist  bool          // its final tag is #EXT-X-ENDLIST
+}
+
+func (p *stagedPlaylist) discard() {
+	if p != nil && p.upload != nil {
+		p.upload.discard()
+	}
+}
+
+// playlistSlot holds one playlist name's staged uploads: the newest, not
+// yet confirmed, and the newest confirmed one, waiting for its segments.
+type playlistSlot struct {
+	pending   *stagedPlaylist
+	ready     *stagedPlaylist
+	published int // the highest segment a published copy listed
 }
 
 // startUnixOutput binds ep's Unix socket output and starts receiving.
@@ -91,17 +131,22 @@ func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.
 		return err
 	}
 	o := &unixOutput{
-		e:        ep,
-		sink:     sink,
-		dir:      dir,
-		peerUID:  peerUID,
-		gate:     gate,
-		done:     make(chan struct{}),
-		segments: make(map[int]*net.UnixListener),
-		next:     first,
-		conns:    make(map[*net.UnixConn]struct{}),
-		staged:   make(map[string]stagedMedia),
-		through:  first - 1,
+		e:          ep,
+		sink:       sink,
+		dir:        dir,
+		peerUID:    peerUID,
+		gate:       gate,
+		done:       make(chan struct{}),
+		segments:   make(map[int]*net.UnixListener),
+		next:       first,
+		conns:      make(map[*net.UnixConn]struct{}),
+		staged:     make(map[string]stagedMedia),
+		playlists:  make(map[string]*playlistSlot),
+		through:    first - 1,
+		stored:     first - 1,
+		storedPast: make(map[int]bool),
+		unstored:   make(map[int]bool),
+		arrived:    first - 1,
 	}
 	ep.out = o
 	names := []string{liveInitName, livePlaylistName}
@@ -170,7 +215,12 @@ func (o *unixOutput) bindThroughLocked(last int) error {
 }
 
 // arrive records a verified connection for segment k: the window moves to
-// k, and sockets for segments the encoder has passed over are closed.
+// k, and sockets for segments the encoder has passed over are closed. A
+// passed-over socket with a connection waiting stays open: FFmpeg writes
+// one file at a time, so that connection was made before segment k's, and
+// the socket's own accept handles it and then closes the socket. Since
+// FFmpeg connected to segment k after every earlier one, a passed-over
+// socket with nothing waiting can get no connection that matters.
 func (o *unixOutput) arrive(k int) {
 	o.mu.Lock()
 	if !o.closed && !o.draining {
@@ -180,14 +230,14 @@ func (o *unixOutput) arrive(k int) {
 			return
 		}
 		for i, l := range o.segments {
-			if i <= k-unixSegmentWindow {
+			if i <= k-unixSegmentWindow && !pendingConnection(l) {
 				_ = l.Close()
 				delete(o.segments, i)
 			}
 		}
 	}
 	o.mu.Unlock()
-	o.confirm(true, k-1)
+	o.confirm(true, k-1, k)
 }
 
 // serve accepts on one socket: once for a segment, repeatedly otherwise.
@@ -314,11 +364,12 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 	body := &uploadBody{e: o.e, src: conn, rc: conn, remaining: limit}
 	var err2 error
 	if name == livePlaylistName || name == liveIndexName {
-		// The playlist is read whole (it is small) so that the segments it
-		// lists are published before it is.
+		// The playlist is read whole (it is small) so that it can be held
+		// until it is confirmed and the segments it lists are published.
+		check := &playlistCheck{src: body}
 		var data []byte
-		if data, err2 = io.ReadAll(&playlistCheck{src: body, o: o}); err2 == nil {
-			err2 = o.sink.upload(name, bytes.NewReader(data), o.e.publish)
+		if data, err2 = io.ReadAll(check); err2 == nil {
+			err2 = o.stagePlaylist(name, data, check.segments, check.endlist, check.complete)
 		}
 	} else {
 		err2 = o.stage(name, segment, &boxCheck{src: body, segment: segment >= 0})
@@ -343,6 +394,12 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 // is already confirmed.
 func (o *unixOutput) stage(name string, segment int, check *boxCheck) error {
 	upload, err := o.sink.stage(name, check)
+	if errors.Is(err, errUploadExists) && segment >= 0 {
+		// An earlier run published this segment.
+		o.stageMu.Lock()
+		o.storedLocked(segment)
+		o.stageMu.Unlock()
+	}
 	if err != nil {
 		return err
 	}
@@ -352,14 +409,137 @@ func (o *unixOutput) stage(name string, segment int, check *boxCheck) error {
 		upload.discard()
 		return ErrRevoked
 	}
+	m := stagedMedia{upload: upload, segment: segment}
 	if o.confirmedLocked(segment) {
-		return upload.commit(o.e.publish)
+		return o.commitLocked(m)
 	}
 	if old, ok := o.staged[name]; ok {
 		old.upload.discard()
 	}
-	o.staged[name] = stagedMedia{upload: upload, segment: segment}
+	o.staged[name] = m
 	return nil
+}
+
+// commitLocked publishes a confirmed media upload and then any confirmed
+// playlist that was waiting for it.
+func (o *unixOutput) commitLocked(m stagedMedia) error {
+	if err := m.upload.commit(o.e.publish); err != nil {
+		return err
+	}
+	if m.segment >= 0 {
+		o.storedLocked(m.segment)
+	}
+	return nil
+}
+
+// storedLocked records segment k as published, and publishes the confirmed
+// playlists it completes.
+func (o *unixOutput) storedLocked(k int) {
+	if k <= o.stored {
+		return
+	}
+	delete(o.unstored, k)
+	o.storedPast[k] = true
+	for o.storedPast[o.stored+1] {
+		delete(o.storedPast, o.stored+1)
+		o.stored++
+	}
+	o.publishPlaylistsLocked()
+}
+
+// storedAllLocked reports whether every segment in ks is published.
+func (o *unixOutput) storedAllLocked(ks []int) bool {
+	for _, k := range ks {
+		if k > o.stored && !o.storedPast[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// stagePlaylist holds a playlist upload: index.m3u8 in a staged file,
+// live.m3u8 (which core discards) as what it lists. The upload confirms
+// init.mp4, the segments it lists, and the same playlist's previous upload.
+//
+// FFmpeg ends every playlist it writes with a segment URI or
+// #EXT-X-ENDLIST, so one ending in any other tag was cut mid-entry: it still
+// confirms the whole segments it lists, but it is discarded. A segment past
+// the playlist's last that already arrived confirms it at once: FFmpeg writes
+// the playlist before it opens the next segment, but the two connections are
+// handled concurrently, so the segment's can be seen first.
+func (o *unixOutput) stagePlaylist(name string, data []byte, segments []int, endlist, complete bool) error {
+	last := -1
+	for _, k := range segments {
+		last = max(last, k)
+	}
+	p := &stagedPlaylist{last: last, segments: segments, endlist: endlist}
+	if name == liveIndexName && complete {
+		upload, err := o.sink.stage(name, bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		p.upload = upload
+	}
+	o.stageMu.Lock()
+	defer o.stageMu.Unlock()
+	if o.stageClosed {
+		p.discard()
+		return ErrRevoked
+	}
+	slot := o.playlists[name]
+	if slot == nil {
+		slot = &playlistSlot{published: -1}
+		o.playlists[name] = slot
+	}
+	slot.promote()
+	if complete {
+		slot.pending = p
+		if o.arrived > last {
+			slot.promote()
+		}
+	}
+	for _, k := range segments {
+		if !o.storedAllLocked([]int{k}) {
+			o.unstored[k] = true
+		}
+	}
+	o.confirmLocked(true, last, -1)
+	o.publishPlaylistsLocked()
+	return nil
+}
+
+// promote confirms the slot's pending playlist, which replaces an older
+// confirmed one that is still waiting.
+func (s *playlistSlot) promote() {
+	if s.pending == nil {
+		return
+	}
+	s.ready.discard()
+	s.ready, s.pending = s.pending, nil
+}
+
+// publishPlaylistsLocked publishes each confirmed playlist whose segments
+// are all published. One that lists no segment, or fewer than a copy
+// already published, is discarded instead.
+func (o *unixOutput) publishPlaylistsLocked() {
+	for _, slot := range o.playlists {
+		p := slot.ready
+		if p == nil || !o.storedAllLocked(p.segments) {
+			continue
+		}
+		slot.ready = nil
+		if p.last < 0 || p.last < slot.published {
+			p.discard()
+			continue
+		}
+		slot.published = p.last
+		if p.upload == nil {
+			continue
+		}
+		if err := p.upload.commit(o.e.publish); err != nil {
+			o.e.uploadFailure(failureCause(err))
+		}
+	}
 }
 
 func (o *unixOutput) confirmedLocked(segment int) bool {
@@ -370,23 +550,68 @@ func (o *unixOutput) confirmedLocked(segment int) bool {
 }
 
 // confirm marks init.mp4 (when initOK) and the segments up to through as
-// complete and publishes those already staged.
-func (o *unixOutput) confirm(initOK bool, through int) {
+// complete and publishes those already staged. A connection for segment
+// arrived (-1 for none) also confirms each pending playlist that does not
+// list it: the encoder finished that playlist before moving on.
+func (o *unixOutput) confirm(initOK bool, through, arrived int) {
 	o.stageMu.Lock()
 	defer o.stageMu.Unlock()
 	if o.stageClosed {
 		return
 	}
+	o.confirmLocked(initOK, through, arrived)
+}
+
+func (o *unixOutput) confirmLocked(initOK bool, through, arrived int) {
 	o.initOK = o.initOK || initOK
 	o.through = max(o.through, through)
+	if arrived >= 0 {
+		o.arrived = max(o.arrived, arrived)
+		for _, slot := range o.playlists {
+			if slot.pending != nil && slot.pending.last < arrived {
+				slot.promote()
+			}
+		}
+	}
 	for name, m := range o.staged {
 		if !o.confirmedLocked(m.segment) {
 			continue
 		}
 		delete(o.staged, name)
-		if err := m.upload.commit(o.e.publish); err != nil {
+		if err := o.commitLocked(m); err != nil {
 			o.e.uploadFailure(failureCause(err))
 		}
+	}
+	o.publishPlaylistsLocked()
+}
+
+// finishPlaylists runs once the encoder has exited and every upload it sent
+// is handled: a pending playlist whose final tag is #EXT-X-ENDLIST is
+// confirmed, any other is discarded, and a confirmed playlist that still
+// waits for a segment is discarded. A segment a playlist listed that was
+// never published fails the run.
+func (o *unixOutput) finishPlaylists() {
+	o.stageMu.Lock()
+	if o.stageClosed {
+		o.stageMu.Unlock()
+		return
+	}
+	for _, slot := range o.playlists {
+		if slot.pending != nil && slot.pending.endlist {
+			slot.promote()
+		}
+		slot.pending.discard()
+		slot.pending = nil
+	}
+	o.publishPlaylistsLocked()
+	for _, slot := range o.playlists {
+		slot.ready.discard()
+		slot.ready = nil
+	}
+	lost := len(o.unstored) > 0
+	o.stageMu.Unlock()
+	if lost {
+		o.e.fail(errUploadFailure)
 	}
 }
 
@@ -415,6 +640,7 @@ func (o *unixOutput) drain() {
 	}
 	o.mu.Unlock()
 	o.loops.Wait()
+	o.finishPlaylists()
 }
 
 // abort closes every socket and connection and discards staged uploads.
@@ -439,6 +665,11 @@ func (o *unixOutput) abort() {
 	for name, m := range o.staged {
 		m.upload.discard()
 		delete(o.staged, name)
+	}
+	for _, slot := range o.playlists {
+		slot.pending.discard()
+		slot.ready.discard()
+		slot.pending, slot.ready = nil, nil
 	}
 	o.stageMu.Unlock()
 }
@@ -539,16 +770,18 @@ func (c *boxCheck) scan(b []byte) error {
 }
 
 // playlistCheck passes a playlist upload through, refuses one that does not
-// end with a newline, and, once it is complete, confirms init.mp4 and every
-// segment it lists.
+// end with a newline, and records the segments it lists, whether its final
+// tag is #EXT-X-ENDLIST, and whether its final line is a segment URI or
+// #EXT-X-ENDLIST, as every playlist FFmpeg finishes writing ends.
 type playlistCheck struct {
-	src  io.Reader
-	o    *unixOutput
-	line []byte
-	last byte
-	max  int
-	seen bool
-	err  error
+	src      io.Reader
+	line     []byte
+	last     byte
+	segments []int
+	endlist  bool
+	complete bool
+	seen     bool
+	err      error
 }
 
 func (c *playlistCheck) Read(p []byte) (int, error) {
@@ -566,9 +799,13 @@ func (c *playlistCheck) Read(p []byte) (int, error) {
 			continue
 		}
 		name := strings.TrimSuffix(string(c.line), "\r")
+		if strings.TrimSpace(name) != "" {
+			c.endlist = name == "#EXT-X-ENDLIST"
+			c.complete = c.endlist || !strings.HasPrefix(name, "#")
+		}
 		if liveSegmentName.MatchString(name) {
 			if k, convErr := strconv.Atoi(name[3 : len(name)-4]); convErr == nil {
-				c.max = max(c.max, k+1)
+				c.segments = append(c.segments, k)
 			}
 		}
 		c.line = c.line[:0]
@@ -578,7 +815,6 @@ func (c *playlistCheck) Read(p []byte) (int, error) {
 			c.err = errUploadTruncated
 			return 0, c.err
 		}
-		c.o.confirm(true, c.max-1)
 	}
 	return n, err
 }

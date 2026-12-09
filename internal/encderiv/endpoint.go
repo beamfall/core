@@ -123,6 +123,9 @@ type endpointConfig struct {
 	peer     peerChecker
 	sink     uploadSink
 	rung     string
+	// noListener starts no HTTP server: a live run whose encoder neither
+	// reads the source nor uploads over HTTP needs none.
+	noListener bool
 }
 
 // startEndpoint listens on an ephemeral IPv4 loopback port and serves until
@@ -132,17 +135,21 @@ func startEndpoint(cfg endpointConfig) (*endpoint, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("encderiv: token: %w", err)
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return nil, fmt.Errorf("encderiv: listen: %w", err)
+	var ln net.Listener
+	var server netip.AddrPort
+	if !cfg.noListener {
+		var err error
+		if ln, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
+			return nil, fmt.Errorf("encderiv: listen: %w", err)
+		}
+		tcp, ok := ln.Addr().(*net.TCPAddr)
+		if !ok {
+			_ = ln.Close()
+			return nil, errors.New("encderiv: listener has no TCP address")
+		}
+		server = tcp.AddrPort()
+		server = netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
 	}
-	tcp, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		_ = ln.Close()
-		return nil, errors.New("encderiv: listener has no TCP address")
-	}
-	server := tcp.AddrPort()
-	server = netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
 	now := cfg.now
 	if now == nil {
 		now = time.Now
@@ -166,6 +173,10 @@ func startEndpoint(cfg endpointConfig) (*endpoint, error) {
 		failed:    make(chan struct{}),
 	}
 	clear(raw)
+	if ln == nil {
+		close(e.serveDone)
+		return e, nil
+	}
 	e.srv = &http.Server{
 		Handler:           e,
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -211,7 +222,9 @@ func (e *endpoint) Abort() {
 		e.mu.Lock()
 		e.revoked = true
 		e.mu.Unlock()
-		_ = e.srv.Close()
+		if e.srv != nil {
+			_ = e.srv.Close()
+		}
 		if e.out != nil {
 			e.out.abort()
 		}
@@ -247,9 +260,11 @@ func (e *endpoint) Drain() {
 	if e.out != nil {
 		e.out.drain()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
-	_ = e.srv.Shutdown(ctx)
+	if e.srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		_ = e.srv.Shutdown(ctx)
+	}
 	e.Revoke()
 }
 

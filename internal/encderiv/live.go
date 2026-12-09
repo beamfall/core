@@ -627,9 +627,10 @@ func (k *liveSink) upload(name string, body io.Reader, publish func(func() error
 	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes, k.admit, publish)
 }
 
-// stage stores a media upload (init.mp4 or a segment) without publishing it.
+// stage stores an upload without publishing it: init.mp4, a segment, or
+// (on the Unix socket output) the plaintext index.m3u8.
 func (k *liveSink) stage(name string, body io.Reader) (*stagedUpload, error) {
-	if name == liveInitName && k.session.plaintext {
+	if name == liveIndexName || (name == liveInitName && k.session.plaintext) {
 		return k.session.stageReplace(k.rung+"/"+name, body, &k.uploadedBytes, k.admit)
 	}
 	return k.session.stagePut(k.rung+"/"+name, body, &k.uploadedBytes, k.admit)
@@ -675,6 +676,11 @@ type LiveRunConfig struct {
 	// Open and Size are the plaintext source, as for a Job.
 	Open Opener
 	Size int64
+	// NoSource marks a run whose encoder reads its input itself and only
+	// uploads here: Open and Size are unused, the source route refuses
+	// every request, and with the Unix socket output no loopback HTTP
+	// server is started at all (SourceURL is then empty and Port zero).
+	NoSource bool
 	// TTL and IdleTimeout default to the package defaults. The idle timeout
 	// counts encoder activity only (ADR-0236 D3).
 	TTL         time.Duration
@@ -707,7 +713,7 @@ type LiveRun struct {
 // StartLiveRun opens a run's loopback endpoint.
 func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 	switch {
-	case cfg.Session == nil || cfg.Open == nil:
+	case cfg.Session == nil || (cfg.Open == nil && !cfg.NoSource):
 		return nil, errors.New("encderiv: live run is missing its session or source")
 	case cfg.Size < 0:
 		return nil, errors.New("encderiv: negative source size")
@@ -731,6 +737,9 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 	if cfg.peerUID == nil {
 		cfg.peerUID = socketPeerUID
 	}
+	if cfg.NoSource {
+		cfg.Open, cfg.Size = refuseSource, 0
+	}
 	sink := &liveSink{session: cfg.Session, rung: cfg.Rung, admit: cfg.AdmitUpload}
 	unixOut := unixOutputSupported && !cfg.httpOutput
 	var httpSink uploadSink = sink
@@ -748,6 +757,8 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		peer:     cfg.peer,
 		sink:     httpSink,
 		rung:     cfg.Rung,
+
+		noListener: cfg.NoSource && unixOut,
 	})
 	if err != nil {
 		return nil, err
@@ -762,7 +773,20 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 }
 
 // SourceURL is the plaintext source the encoder reads. It carries the token.
-func (r *LiveRun) SourceURL() string { return r.ep.URL() }
+// It is empty when the run started no HTTP server (see NoSource).
+func (r *LiveRun) SourceURL() string {
+	if r.ep.srv == nil {
+		return ""
+	}
+	return r.ep.URL()
+}
+
+// refuseSource is a NoSource run's opener: the encoder reads its input
+// itself, so a request for the source is not the encoder's and fails the
+// run.
+func refuseSource() (io.ReadSeekCloser, error) {
+	return nil, errors.New("encderiv: live run has no source")
+}
 
 // OutputURL is the base the encoder uploads under: unix:<dir> for the Unix
 // socket output, otherwise an HTTP URL that carries the token.

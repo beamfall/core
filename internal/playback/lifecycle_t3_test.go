@@ -912,7 +912,10 @@ func testFinalUploadReap(t *testing.T, failed bool) {
 	}
 	if unixOutput {
 		if !failed {
-			if _, err := playlist.Write(livePlaylist(22, 29)); err != nil {
+			// It lists only the segments this fake uploaded: a listed
+			// segment the run never received would fail it.
+			final := append(livePlaylist(22, 22), "#EXTINF:4.0,\nseg00029.m4s\n"...)
+			if _, err := playlist.Write(final); err != nil {
 				t.Fatal(err)
 			}
 		}

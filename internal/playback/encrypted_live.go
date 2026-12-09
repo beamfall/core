@@ -3,7 +3,6 @@ package playback
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -145,12 +144,9 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 		first = 0 // StartUploadedHLS numbers its segments from zero
 	}
 	live, err := encderiv.StartLiveRun(encderiv.LiveRunConfig{
-		Session: session.upload,
-		Rung:    rung.ID,
-		Open: func() (io.ReadSeekCloser, error) {
-			return os.Open(session.src) // #nosec G304 -- output-only endpoint; source route is unused
-		},
-		Size:         0,
+		Session:      session.upload,
+		Rung:         rung.ID,
+		NoSource:     true, // FFmpeg reads session.src itself
 		Disabled:     true,
 		StartSegment: first,
 		AdmitUpload: func(bytes int64) error {

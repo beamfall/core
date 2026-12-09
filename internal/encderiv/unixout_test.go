@@ -51,7 +51,42 @@ func startUnixRun(t *testing.T, edit func(*LiveRunConfig)) *unixRunFixture {
 	if !ok {
 		t.Fatalf("output = %q, want a unix: directory", run.OutputURL())
 	}
-	return &unixRunFixture{run: run, session: session, dir: dir}
+	return &unixRunFixture{run: run, session: cfg.Session, dir: dir}
+}
+
+// plainUnixRun is startUnixRun on a plaintext session, whose output takes
+// the unknown-duration index.m3u8.
+func plainUnixRun(t *testing.T) *unixRunFixture {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, testLiveRung), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewPlainLiveSession(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return startUnixRun(t, func(c *LiveRunConfig) { c.Session = session })
+}
+
+// content reads a published plaintext file, "" when there is none.
+func (f *unixRunFixture) content(name string) string {
+	b, err := os.ReadFile(filepath.Join(f.session.Dir(), testLiveRung, name)) // #nosec G304 -- test-owned temporary directory
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// indexStaged reports whether an index.m3u8 upload sits staged.
+func (f *unixRunFixture) indexStaged(t *testing.T) bool {
+	t.Helper()
+	for _, file := range sessionFiles(t, f.session.Dir()) {
+		if strings.HasPrefix(file, testLiveRung+"/."+liveIndexName+"-") {
+			return true
+		}
+	}
+	return false
 }
 
 // send connects to the output socket for name, writes body and closes.
@@ -70,6 +105,10 @@ func (f *unixRunFixture) send(t *testing.T, name string, body []byte) {
 }
 
 func (f *unixRunFixture) published(name string) bool {
+	if f.session.plaintext {
+		_, err := os.Lstat(filepath.Join(f.session.Dir(), testLiveRung, name))
+		return err == nil
+	}
 	lf, err := f.session.Open(testLiveRung + "/" + name)
 	if err != nil {
 		return false
@@ -484,5 +523,230 @@ func TestUnixOutputRefusesOverLimitBody(t *testing.T) {
 	f.run.Revoke()
 	if f.published(liveInitName) || f.staged(t, liveInitName) {
 		t.Fatal("an over-limit upload was kept")
+	}
+}
+
+// TestUnixOutputPublishesPlaylistOnNextSegment: a playlist is held until the
+// encoder moves on to a segment it does not list, which shows it finished
+// writing the playlist.
+func TestUnixOutputPublishesPlaylistOnNextSegment(t *testing.T) {
+	t.Parallel()
+	f := plainUnixRun(t)
+	f.send(t, liveInitName, testInitSegment())
+	f.send(t, "seg00000.m4s", testMediaSegment(0))
+	f.send(t, liveIndexName, testPlaylist(0))
+	waitUntil(t, "index.m3u8 staged", func() bool { return f.indexStaged(t) })
+	f.waitPublished(t, "seg00000.m4s")
+	if f.published(liveIndexName) {
+		t.Fatal("index.m3u8 was published before the encoder moved on")
+	}
+	f.send(t, "seg00001.m4s", testMediaSegment(1))
+	f.waitPublished(t, liveIndexName)
+	if got := f.content(liveIndexName); got != string(testPlaylist(0)) {
+		t.Fatalf("index.m3u8 = %q", got)
+	}
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+// TestUnixOutputDiscardsCutPlaylistAtFinish: an encoder killed while writing
+// its playlist can leave one cut on a line boundary. Cut mid-entry it is
+// discarded at once; cut between entries it has no #EXT-X-ENDLIST at
+// Finish, so it is discarded then. Either way the last good playlist stays.
+func TestUnixOutputDiscardsCutPlaylistAtFinish(t *testing.T) {
+	t.Parallel()
+	full := testPlaylist(1)
+	for name, cut := range map[string][]byte{
+		"mid-entry":     full[:len(full)-len("seg00001.m4s\n")], // ends "#EXTINF:4.0,\n"
+		"between-entry": full,                                   // lists seg00001 but no ENDLIST
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := plainUnixRun(t)
+			f.send(t, liveInitName, testInitSegment())
+			f.send(t, "seg00000.m4s", testMediaSegment(0))
+			f.send(t, liveIndexName, testPlaylist(0))
+			f.send(t, "seg00001.m4s", testMediaSegment(1))
+			f.waitPublished(t, liveIndexName)
+			f.send(t, liveIndexName, cut)
+			f.run.Finish()
+			if got := f.content(liveIndexName); got != string(testPlaylist(0)) {
+				t.Fatalf("index.m3u8 = %q, want the last confirmed playlist", got)
+			}
+			// Only the between-entry cut lists, and so confirms, seg00001.
+			if got, want := f.published("seg00001.m4s"), name == "between-entry"; got != want {
+				t.Fatalf("seg00001 published = %v, want %v", got, want)
+			}
+			if err := f.run.Err(); err != nil {
+				t.Fatalf("run error = %v", err)
+			}
+			f.run.Revoke()
+			if f.indexStaged(t) {
+				t.Fatalf("cut playlist left staged: %v", sessionFiles(t, f.session.Dir()))
+			}
+		})
+	}
+}
+
+// TestUnixOutputPublishesEndlistPlaylistAtFinish: FFmpeg's last playlist
+// ends with #EXT-X-ENDLIST, so Finish publishes it, and the segment it
+// lists, with nothing after them.
+func TestUnixOutputPublishesEndlistPlaylistAtFinish(t *testing.T) {
+	t.Parallel()
+	f := plainUnixRun(t)
+	f.send(t, liveInitName, testInitSegment())
+	f.send(t, "seg00000.m4s", testMediaSegment(0))
+	final := string(testPlaylist(0)) + "#EXT-X-ENDLIST\n"
+	f.send(t, liveIndexName, []byte(final))
+	f.run.Finish()
+	if got := f.content(liveIndexName); got != final {
+		t.Fatalf("index.m3u8 = %q, want the final playlist", got)
+	}
+	if !f.published("seg00000.m4s") {
+		t.Fatal("the final playlist's segment was not published")
+	}
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+// TestUnixOutputPlaylistWaitsForListedSegments: a confirmed playlist is not
+// published while a segment it lists is still being received, and never if
+// that segment fails.
+func TestUnixOutputPlaylistWaitsForListedSegments(t *testing.T) {
+	t.Parallel()
+	for _, completes := range []bool{true, false} {
+		t.Run(fmt.Sprintf("segment completes %v", completes), func(t *testing.T) {
+			t.Parallel()
+			f := plainUnixRun(t)
+			f.send(t, liveInitName, testInitSegment())
+			seg := testMediaSegment(0)
+			conn, err := net.Dial("unix", filepath.Join(f.dir, "seg00000.m4s"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			if _, err := conn.Write(seg[:len(seg)/2]); err != nil {
+				t.Fatal(err)
+			}
+			f.send(t, liveIndexName, testPlaylist(0))
+			waitUntil(t, "index.m3u8 staged", func() bool { return f.indexStaged(t) })
+			// seg00001 confirms the playlist, which lists seg00000.
+			f.send(t, "seg00001.m4s", testMediaSegment(1))
+			waitUntil(t, "seg00001 staged", func() bool { return f.staged(t, "seg00001.m4s") })
+			if f.published(liveIndexName) {
+				t.Fatal("index.m3u8 was published before the segment it lists")
+			}
+			if completes {
+				if _, err := conn.Write(seg[len(seg)/2:]); err != nil {
+					t.Fatal(err)
+				}
+				_ = conn.Close()
+				f.waitPublished(t, liveIndexName)
+				if !f.published("seg00000.m4s") {
+					t.Fatal("index.m3u8 was published without seg00000")
+				}
+				if err := f.run.Err(); err != nil {
+					t.Fatalf("run error = %v", err)
+				}
+				return
+			}
+			_ = conn.Close()
+			if err := f.waitFailed(t); !errors.Is(err, errUploadFailure) {
+				t.Fatalf("run error = %v, want errUploadFailure", err)
+			}
+			f.run.Finish()
+			if f.published(liveIndexName) || f.published("seg00000.m4s") {
+				t.Fatal("a playlist listing a failed segment was published")
+			}
+			f.run.Revoke()
+			if f.indexStaged(t) {
+				t.Fatalf("playlist left staged: %v", sessionFiles(t, f.session.Dir()))
+			}
+		})
+	}
+}
+
+// TestUnixOutputKeepsPassedOverSocketWithPendingConnection: when the window
+// moves past a segment whose connection is still waiting to be accepted,
+// that socket is not closed under it; the segment is received and
+// published.
+func TestUnixOutputKeepsPassedOverSocketWithPendingConnection(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	f := startUnixRun(t, func(c *LiveRunConfig) { c.acceptGate = gate })
+	f.send(t, liveInitName, testInitSegment())
+	f.send(t, "seg00000.m4s", testMediaSegment(0))
+	// Segment unixSegmentWindow arrives while seg00000 still waits.
+	f.run.ep.out.arrive(unixSegmentWindow)
+	close(gate)
+	f.waitPublished(t, "seg00000.m4s")
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+// TestUnixOutputFailsOnListedSegmentMissingAtFinish: a segment a playlist
+// listed that was never received fails the run instead of going missing
+// silently.
+func TestUnixOutputFailsOnListedSegmentMissingAtFinish(t *testing.T) {
+	t.Parallel()
+	f := startUnixRun(t, nil)
+	f.send(t, liveInitName, testInitSegment())
+	f.send(t, livePlaylistName, testPlaylist(0))
+	f.run.Finish()
+	if err := f.run.Err(); !errors.Is(err, errUploadFailure) {
+		t.Fatalf("run error = %v, want errUploadFailure", err)
+	}
+}
+
+// TestLiveRunNoSourceStartsNoHTTPServer: a run whose encoder reads its own
+// input starts no loopback server when its output is the Unix sockets.
+func TestLiveRunNoSourceStartsNoHTTPServer(t *testing.T) {
+	t.Parallel()
+	f := startUnixRun(t, func(c *LiveRunConfig) { c.Open, c.Size, c.NoSource = nil, 0, true })
+	if f.run.SourceURL() != "" || f.run.Port() != 0 || f.run.ep.srv != nil {
+		t.Fatalf("source %q port %d: an HTTP server was started", f.run.SourceURL(), f.run.Port())
+	}
+	f.send(t, liveInitName, testInitSegment())
+	f.send(t, "seg00000.m4s", testMediaSegment(0))
+	f.send(t, livePlaylistName, append(testPlaylist(0), "#EXT-X-ENDLIST\n"...))
+	f.run.Finish()
+	if !f.published("seg00000.m4s") {
+		t.Fatal("seg00000 was not published")
+	}
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+// TestLiveRunNoSourceRefusesSourceOverHTTP: with the HTTP output a NoSource
+// run still serves uploads, and a source request fails the run.
+func TestLiveRunNoSourceRefusesSourceOverHTTP(t *testing.T) {
+	t.Parallel()
+	run, err := StartLiveRun(LiveRunConfig{
+		Session:    newTestLiveSession(t),
+		Rung:       testLiveRung,
+		NoSource:   true,
+		peer:       acceptPeer,
+		httpOutput: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(run.Revoke)
+	resp, err := testClient().Get(run.SourceURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+		t.Fatalf("source status = %d", resp.StatusCode)
+	}
+	select {
+	case <-run.Failed():
+	case <-time.After(10 * time.Second):
+		t.Fatal("a source request on a NoSource run did not fail it")
 	}
 }
