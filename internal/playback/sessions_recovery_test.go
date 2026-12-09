@@ -431,6 +431,19 @@ func TestStoppedInitWaiterStartsItsOwnWhenASeekEndsWithoutInit(t *testing.T) {
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatalf("mkfifo: %v", err)
 	}
+	// The release must not depend on when the segment-20 encoder runs: seg20 is
+	// written before that encoder is exec'd, so the init waiter can attach while
+	// the process is still starting and has not opened the fifo. A one-shot
+	// release (opening and closing a writer) is lost then, since a reader still
+	// to reach or blocked in open() needs a writer present when it runs, and the
+	// encoder never ends (CORE-3846). Holding the fifo open O_RDWR for the whole
+	// test lets the encoder's open return whenever it runs, and the byte written
+	// to release it stays buffered until the encoder reads it.
+	releaseSeg20, err := os.OpenFile(fifo, os.O_RDWR, 0) // #nosec G304 -- fifo is beneath a test-owned temporary directory.
+	if err != nil {
+		t.Fatalf("open fifo: %v", err)
+	}
+	defer releaseSeg20.Close()
 
 	transcoder := &scriptedTranscoder{cmds: make(chan *exec.Cmd, 4)}
 	transcoder.start = func(n int, dir string, startSegment int) []string {
@@ -439,7 +452,7 @@ func TestStoppedInitWaiterStartsItsOwnWhenASeekEndsWithoutInit(t *testing.T) {
 			return []string{"sleep", "60"} // stopped before it writes anything
 		case 1:
 			writeArtifact(t, dir, fmt.Sprintf("seg%05d.m4s", startSegment), mediaSegment())
-			return []string{"cat", fifo} // held alive until init attaches, then ends without init.mp4
+			return []string{"head", "-c", "1", fifo} // held alive until init attaches, then ends without init.mp4
 		default:
 			writeArtifact(t, dir, "init.mp4", []byte("init"))
 			return []string{"sleep", "60"}
@@ -483,11 +496,7 @@ func TestStoppedInitWaiterStartsItsOwnWhenASeekEndsWithoutInit(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	releaseSeg20, err := os.OpenFile(fifo, os.O_WRONLY, 0) // #nosec G304 -- fifo is beneath a test-owned temporary directory.
-	if err != nil {
-		t.Fatalf("open fifo writer: %v", err)
-	}
-	if err := releaseSeg20.Close(); err != nil {
+	if _, err := releaseSeg20.Write([]byte{0}); err != nil {
 		t.Fatalf("release seg20 encoder: %v", err)
 	}
 	if err := <-done; err != nil {
