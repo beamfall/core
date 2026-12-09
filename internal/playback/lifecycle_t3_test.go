@@ -2664,16 +2664,30 @@ exec /bin/sleep 60
 				t.Fatalf("setup = %v, want %v", err, want)
 			}
 			h := b.session
-			s.mu.Lock()
+			// The child writes the marker itself, so it can do so before the
+			// supervisor, back from Start, records the hand-off (CORE-3861).
+			// Wait for the hand-off instead of reading it once.
 			var reaped <-chan struct{}
-			for probe := range h.probes {
-				if probe.handedOff {
-					reaped = probe.done
+			deadline := time.NewTimer(5 * time.Second)
+			defer deadline.Stop()
+			tick := time.NewTicker(time.Millisecond)
+			defer tick.Stop()
+			for reaped == nil {
+				s.mu.Lock()
+				for probe := range h.probes {
+					if probe.handedOff {
+						reaped = probe.done
+					}
 				}
-			}
-			s.mu.Unlock()
-			if reaped == nil {
-				t.Fatal("first-play wait did not leave a handed-off FFprobe child")
+				s.mu.Unlock()
+				if reaped != nil {
+					break
+				}
+				select {
+				case <-tick.C:
+				case <-deadline.C:
+					t.Fatal("first-play wait did not leave a handed-off FFprobe child")
+				}
 			}
 			release()
 			s.mu.Lock()
