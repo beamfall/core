@@ -829,6 +829,89 @@ export interface CreateLibraryResult {
   pluginID: string | null;
 }
 
+/** A library setup field type (ADR-0248); each has one generic renderer. */
+export type LibrarySetupFieldType =
+  | "text"
+  | "url"
+  | "url-list"
+  | "text-list"
+  | "select"
+  | "toggle"
+  | "secret"
+  | "header-list";
+
+/** One declared setup input of a library type (graph.LibrarySetupFieldInfo). */
+export interface LibrarySetupFieldInfo {
+  name: string;
+  /** One of LibrarySetupFieldType; a newer server may send another. */
+  type: string;
+  label: DisplayString;
+  description?: DisplayString | null;
+  required: boolean;
+  /** Never set on a secret field. */
+  default?: string | null;
+  options?: { value: string; label: DisplayString }[] | null;
+  pattern?: string | null;
+  maxLength?: number | null;
+  maxItems?: number | null;
+  /** The plugin importer whose search is offered beside a url-list. */
+  search?: string | null;
+  secret: boolean;
+  advanced: boolean;
+  visibleWhen?: { field: string; equals: string } | null;
+}
+
+/** A library type's setup step (graph.LibrarySetupInfo). */
+export interface LibrarySetupInfo {
+  /** "folder", "feed" or "provider": picks the host's lead sentence. */
+  kind: string;
+  /** Max 0 with Min 0: no folders; Max 0 with Min above 0: no upper bound. */
+  folders: { min: number; max: number };
+  folderLabel?: DisplayString | null;
+  folderHelp?: DisplayString | null;
+  fields: LibrarySetupFieldInfo[] | null;
+}
+
+/** One kind of Library a plugin offers (graph.LibraryTypeInfo, ADR-0248). */
+export interface LibraryTypeInfo {
+  pluginID: string;
+  id: string;
+  displayName: DisplayString;
+  description?: DisplayString | null;
+  /** A name from the Library icon vocabulary (lib/libraryIcons). */
+  icon?: string | null;
+  /** "local" (folders on the server) or "remote". */
+  group?: string | null;
+  familyScope?: string | null;
+  setup: LibrarySetupInfo;
+}
+
+/** The owner's input for one setup field (LibrarySetupValueInput). */
+export interface LibrarySetupValueInput {
+  name: string;
+  value?: string;
+  values?: string[];
+  headers?: { name: string; value: string }[];
+}
+
+/**
+ * One refused setup field, or one item of a list field when index is 0 or
+ * more (-1 is the field as a whole). Never carries a value.
+ */
+export interface LibrarySetupRefusal {
+  field: string;
+  index: number;
+  code: string;
+}
+
+/** createLibrary with a library type: the Library and what it kept but could not apply. */
+export interface CreatedLibraryInfo {
+  id: string;
+  title: string;
+  roots: string[] | null;
+  setupRefused: LibrarySetupRefusal[] | null;
+}
+
 /** A plugin as the manage area selects it (graph.PluginInfo, narrowed). */
 export interface PluginSummary {
   id: string;

@@ -6,7 +6,7 @@
 // Every query/mutation string is copied VERBATIM from internal/web/static/app.js
 // (contract-tested server-side).
 
-import { type GraphQLOptions, graphql } from "@/lib/api";
+import { ApiError, type GraphQLOptions, graphql } from "@/lib/api";
 import type {
   ArtworkCandidate,
   BackupBanner,
@@ -21,6 +21,7 @@ import type {
   BulkEditChangeInfo,
   BulkOpResult,
   CollectionInfo,
+  CreatedLibraryInfo,
   CreateLibraryResult,
   DuplicateCopySet,
   DuplicateGroupInfo,
@@ -43,7 +44,10 @@ import type {
   LibraryPurgeResult,
   LibraryRestrictedResult,
   LibraryRootsResult,
+  LibrarySetupRefusal,
+  LibrarySetupValueInput,
   LibraryShowOnHomeResult,
+  LibraryTypeInfo,
   ManagedPathInfo,
   ManagedTrashInfo,
   MarkerInfo,
@@ -239,6 +243,95 @@ export async function createLibrary(
     roots,
   });
   return data.createLibrary;
+}
+
+const LIBRARY_TYPES_QUERY =
+  "query LibraryTypes { libraryTypes { pluginID id displayName description icon group familyScope setup { kind folders { min max } folderLabel folderHelp fields { name type label description required default options { value label } pattern maxLength maxItems search secret advanced visibleWhen { field equals } } } } }";
+
+/**
+ * LibraryTypes — every kind of Library the visible plugins offer (ADR-0248):
+ * card copy, icon and group for the type picker, and the setup form. The
+ * server leaves out types an App Store host may not offer.
+ */
+export async function fetchLibraryTypes(signal?: AbortSignal): Promise<LibraryTypeInfo[]> {
+  const data = await graphql<{ libraryTypes: LibraryTypeInfo[] | null }>(
+    LIBRARY_TYPES_QUERY,
+    {},
+    signal,
+  );
+  return data.libraryTypes ?? [];
+}
+
+const CREATE_TYPED_LIBRARY_MUTATION =
+  "mutation CreateTypedLibrary($title: String!, $pluginID: String, $familyScope: String, $roots: [String!], $libraryType: String, $setup: [LibrarySetupValueInput!]) { createLibrary(title: $title, pluginID: $pluginID, familyScope: $familyScope, roots: $roots, libraryType: $libraryType, setup: $setup) { id title roots setupRefused { field index code } } }";
+
+export interface TypedLibraryInput {
+  title: string;
+  pluginID: string;
+  libraryType: string;
+  familyScope?: string | null;
+  roots?: string[];
+  setup?: LibrarySetupValueInput[];
+}
+
+/**
+ * CreateLibrary with a library type and its setup values (ADR-0248 D4), in
+ * one call. Input the server refuses before creating anything throws; read
+ * the refused fields with {@link librarySetupRefusals}. Values the new
+ * Library kept but could not apply (a feed that could not be followed) come
+ * back in setupRefused.
+ */
+export async function createTypedLibrary(
+  input: TypedLibraryInput,
+  signal?: AbortSignal,
+): Promise<CreatedLibraryInfo> {
+  const data = await graphql<{ createLibrary: CreatedLibraryInfo }>(
+    CREATE_TYPED_LIBRARY_MUTATION,
+    {
+      title: input.title,
+      pluginID: input.pluginID,
+      familyScope: input.familyScope || undefined,
+      roots: input.roots?.length ? input.roots : undefined,
+      libraryType: input.libraryType,
+      setup: input.setup?.length ? input.setup : undefined,
+    },
+    signal,
+  );
+  return data.createLibrary;
+}
+
+const SETUP_REFUSED_PREFIX = "library setup refused: ";
+const SETUP_REFUSAL_PART = /^([A-Za-z0-9_-]+)(?:\[(\d+)\])?: ([a-z-]+)$/;
+
+/**
+ * The refused setup fields named by a createLibrary error ("library setup
+ * refused: feeds[1]: invalid-url, name: required"), or null when the error is
+ * not a setup refusal. The message carries field names and codes only.
+ */
+export function librarySetupRefusals(error: unknown): LibrarySetupRefusal[] | null {
+  const messages = errorMessages(error);
+  const message = messages.find((text) => text.startsWith(SETUP_REFUSED_PREFIX));
+  if (message === undefined) return null;
+  const refusals: LibrarySetupRefusal[] = [];
+  for (const part of message.slice(SETUP_REFUSED_PREFIX.length).split(", ")) {
+    const match = SETUP_REFUSAL_PART.exec(part.trim());
+    if (!match) continue;
+    refusals.push({
+      field: match[1],
+      index: match[2] === undefined ? -1 : Number(match[2]),
+      code: match[3],
+    });
+  }
+  return refusals;
+}
+
+function errorMessages(error: unknown): string[] {
+  const payload = error instanceof ApiError ? error.payload : undefined;
+  const errors = (payload as { errors?: { message?: unknown }[] } | undefined)?.errors;
+  if (Array.isArray(errors)) {
+    return errors.map((item) => (typeof item?.message === "string" ? item.message : ""));
+  }
+  return error instanceof Error ? error.message.split("; ") : [];
 }
 
 export interface LiveSourceHeaderInput {
