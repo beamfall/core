@@ -77,9 +77,13 @@ export async function auditLayout(
       }
       return null;
     };
-    // True when some scroller holding el (the document included) can still scroll down.
+    // True when some scroller holding el (the document included) can still scroll down. Inside a
+    // fixed or sticky bar only the bar's own scrollers count: the page scrolling under it does
+    // not move it.
     const canScrollDown = (el: Element): boolean => {
-      for (let a = el.parentElement; a; a = a.parentElement) {
+      const bar = barOf(el);
+      const stop = bar ? bar.parentElement : null;
+      for (let a = el.parentElement; a && a !== stop; a = a.parentElement) {
         const oy = a === document.documentElement ? "auto" : getComputedStyle(a).overflowY;
         if ((oy === "auto" || oy === "scroll") && a.scrollTop + a.clientHeight < a.scrollHeight - 1)
           return true;
@@ -231,9 +235,11 @@ export async function auditLayout(
         if (w <= 2 || h <= 2) continue;
         const ox = Math.max(ra.left, rb.left);
         const oy = Math.max(ra.top, rb.top);
-        // Overlap matters only where it hides an action of the bar underneath.
+        // Overlap matters only where it hides an action of the bar underneath that scrolling
+        // cannot reveal; one still hidden at the scroll end is caught as action-covered.
         const hidden = actions.filter((el) => {
-          if (!(a.contains(el) || b.contains(el)) || !visible(el)) return false;
+          if (!(a.contains(el) || b.contains(el)) || !visible(el) || canScrollDown(el))
+            return false;
           const r = el.getBoundingClientRect();
           if (!(r.right > ox && r.left < ox + w && r.bottom > oy && r.top < oy + h)) return false;
           const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
