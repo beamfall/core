@@ -342,7 +342,7 @@ function ActivityEntryRows({
             entry.occurredAt
           )}
         </TableCell>
-        <TableCell className="align-top">
+        <TableCell className="whitespace-normal break-words align-top">
           <span className="block font-medium">{row.sentence}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <StatusBadge>{row.categoryLabel}</StatusBadge>
