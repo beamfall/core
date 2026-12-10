@@ -205,6 +205,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"connectionendpoints": {},
 	"consoleconfig":       {},
 	"controlrenderersession": {
+		{Name: "groupID", Kind: "string", Optional: true},
 		{Name: "command", Kind: "string"},
 		{Name: "commandID", Kind: "string"},
 		{Name: "direction", Kind: "string", Optional: true},
@@ -217,6 +218,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "volume", Kind: "int", Optional: true},
 	},
 	"controlsession": {
+		{Name: "groupID", Kind: "string", Optional: true},
 		{Name: "command", Kind: "string"},
 		{Name: "direction", Kind: "string", Optional: true},
 		{Name: "mediaID", Kind: "string", Optional: true},
@@ -1450,6 +1452,13 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "groupID", Kind: "string"},
 		{Name: "item", Kind: "string"},
 		{Name: "positionMS", Kind: "number", Optional: true},
+		{Name: "slideAction", Kind: "string", Optional: true},
+		{Name: "slideIndex", Kind: "number", Optional: true},
+		{Name: "slideItems", Kind: "object", Optional: true},
+		{Name: "fadeMS", Kind: "number", Optional: true},
+		{Name: "intervalMS", Kind: "number", Optional: true},
+		{Name: "paused", Kind: "boolean", Optional: true},
+		{Name: "queue", Kind: "string", Optional: true},
 	},
 	"trashedlibraries": {},
 	"trashedmarkers": {
