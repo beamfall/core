@@ -406,7 +406,7 @@ test.describe("UI state inventory in-page states", () => {
     await routeOperation(page, "PluginCatalog", { errors: [{ message: "registry unreachable" }] });
     await page.reload();
     await expect(
-      page.getByRole("alert").filter({ hasText: "Plugin catalog operation failed." }),
+      page.getByRole("alert").filter({ hasText: "That plugin action didn't work. Try again." }),
     ).toBeVisible();
     coverUiStates(testInfo, "/console/plugin-store#error:catalog");
   });
