@@ -14,7 +14,7 @@ const suite = process.env.BEAMFALL_WEB_E2E_SUITE ?? "full";
 // The smoke suite runs in about 9.7 minutes on an idle Mac, so a 10 minute
 // budget timed out under gate load and reported the unrun tests as uncovered
 // UI states (CORE-2788). Twenty minutes leaves room for a loaded host.
-// A full responsive sweep (83 views x 9 sizes) runs about 25 minutes idle and much longer beside a gate.
+// A full responsive sweep (83 views x 10 sizes) runs about 25 minutes idle and much longer beside a gate.
 const globalTimeout =
   process.env.BEAMFALL_WEB_E2E_RESPONSIVE === "full"
     ? 120 * 60_000

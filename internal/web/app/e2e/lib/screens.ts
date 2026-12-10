@@ -197,9 +197,15 @@ export async function gotoScreen(page: Page, screen: string): Promise<void> {
       await routeOperation(page, "Media", { data: { media: FIXTURE_IMAGE } });
       await routeOperation(page, "MediaFields", { data: { mediaFields: [] } });
       await page.goto(`/web/view/${FIXTURE_IMAGE.id}`);
-      await expect(
-        page.getByRole("heading", { level: 1, name: FIXTURE_IMAGE.title }),
-      ).toBeVisible();
+      {
+        // The viewer hides its chrome after 3 s without pointer movement, which a slow load
+        // can outlast; a move brings it back.
+        const heading = page.getByRole("heading", { level: 1, name: FIXTURE_IMAGE.title });
+        await expect(heading).toBeAttached();
+        const size = page.viewportSize();
+        if (size) await page.mouse.move(size.width / 2, size.height / 2);
+        await expect(heading).toBeVisible();
+      }
       return;
     case "/slideshow":
       await page.goto("/web/slideshow?source=all-items");

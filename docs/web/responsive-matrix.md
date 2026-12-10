@@ -12,7 +12,7 @@ inventory the sweep picks it up; add a row here in the same change.
 
 | Set | Sizes |
 |---|---|
-| Full (`BEAMFALL_WEB_E2E_RESPONSIVE=full`) | 360, 390, 768, 1024, 1280, 1440 and 1920 wide at 900 tall; 1280×600 (short laptop); 844×390 (landscape phone) |
+| Full (`BEAMFALL_WEB_E2E_RESPONSIVE=full`) | 320, 360, 390, 768, 1024, 1280, 1440 and 1920 wide at 900 tall; 1280×600 (short laptop); 844×390 (landscape phone) |
 | Smoke (`BEAMFALL_WEB_E2E_RESPONSIVE=smoke`, the `make` default) | 390×844, 768×1024, 1440×900 |
 | Live resize (both sets) | one page loaded at 1440, resized to 1280, 1024, 768, 390, then back up to 1440, checked at each step |
 
@@ -44,6 +44,28 @@ node script/web-responsive-sheet.mjs /tmp/shots           # contact sheet of the
 
 The sweep is not part of the smoke gate: the full set is about 1,400 checkpoints. It runs muted
 (`--mute-audio`, like every Chromium project).
+
+## Results
+
+First full run (2026-12-10, 9 sizes, before 320 was added): 83 views, 1,411 checkpoints, 3 failing,
+plus two problems found by reviewing the screenshots. Each has a ticket and a fix:
+
+| Ticket | Problem |
+|---|---|
+| CORE-4056 | Library card titles squeezed to one letter per line on phones (Manage and Console Libraries, Player profiles) |
+| CORE-4057 | Activity rows grew very wide on phones, pushing the details toggle off screen |
+| CORE-4058 | Library health table did not reflow in the Console's narrow column |
+| CORE-4064 | The library sidebar's last links sat under the mini player with no way to scroll them clear |
+
+With all four fixes: 1,411 checkpoints, 0 failing.
+
+Adding 320 wide found three more, each fixed on its own:
+
+| Ticket | Problem at 320 |
+|---|---|
+| CORE-4074 | Console section toolbars and library card actions did not wrap and ran off the right edge |
+| CORE-4075 | Followed-feed episode titles squeezed to one letter per line |
+| CORE-4077 | The image viewer's top bar collapsed the photo title to nothing |
 
 ## Views
 

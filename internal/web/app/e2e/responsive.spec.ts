@@ -30,7 +30,7 @@ const FULL = process.env.BEAMFALL_WEB_E2E_RESPONSIVE === "full";
 const SHOTS = process.env.BEAMFALL_WEB_E2E_RESPONSIVE_SHOTS;
 
 const FULL_SIZES: Size[] = [
-  ...[360, 390, 768, 1024, 1280, 1440, 1920].map((width) => ({ width, height: 900 })),
+  ...[320, 360, 390, 768, 1024, 1280, 1440, 1920].map((width) => ({ width, height: 900 })),
   { width: 1280, height: 600 },
   { width: 844, height: 390 },
 ];
