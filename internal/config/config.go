@@ -1146,17 +1146,8 @@ func loadOrCreateStreamTokenKey(dataDir string) ([]byte, error) {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, "stream-token.key")
-	if data, err := os.ReadFile(path); err == nil {
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			return nil, statErr
-		}
-		if info.Mode().Perm() != 0o600 {
-			return nil, fmt.Errorf("%s must be mode 0600", path)
-		}
-		return decodeKey(string(data))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if key, err := readStreamTokenKey(path); !errors.Is(err, os.ErrNotExist) {
+		return key, err
 	}
 
 	key := make([]byte, 32)
@@ -1164,10 +1155,67 @@ func loadOrCreateStreamTokenKey(dataDir string) ([]byte, error) {
 		return nil, err
 	}
 	encoded := base64.RawStdEncoding.EncodeToString(key) + "\n"
-	if err := os.WriteFile(path, []byte(encoded), 0o600); err != nil {
+	switch err := publishExclusive(path, []byte(encoded)); {
+	case err == nil:
+		return key, nil
+	case errors.Is(err, os.ErrExist):
+		// A concurrent first boot published first: adopt its key, so every
+		// process signs with the one key a restart reads back.
+		return readStreamTokenKey(path)
+	default:
 		return nil, err
 	}
-	return key, nil
+}
+
+func readStreamTokenKey(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Perm() != 0o600 {
+		return nil, fmt.Errorf("%s must be mode 0600", path)
+	}
+	return decodeKey(string(data))
+}
+
+// publishExclusive writes data to a private temporary file, syncs it and
+// hard-links it to path. The link fails with an os.ErrExist error when path
+// already exists, so of several concurrent writers exactly one publishes, and
+// no reader ever sees a partly written file.
+func publishExclusive(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.Remove(tmp.Name())) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Link(tmp.Name(), path); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 // parseRouting parses a "category=library,category2=library2" string into a

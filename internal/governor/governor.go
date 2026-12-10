@@ -74,10 +74,6 @@ type Governor struct {
 	nextGenID   int64
 	workers     int
 	budget      int
-	// jobs tracks the in-flight jobs of heavy governor job classes (currently
-	// inference, ADR-0127 §5) so a capability's disable path can cancel them all
-	// through CancelClass.
-	jobs *jobRegistry
 }
 
 // New creates a Governor with no background-CPU budget cap beyond the
@@ -101,7 +97,6 @@ func NewWithOptions(opts Options) *Governor {
 		workers:     workers,
 		budget:      budget,
 		generations: map[int64]*GenerationLease{},
-		jobs:        newJobRegistry(),
 	}
 }
 
@@ -141,18 +136,14 @@ func (g *Governor) BeginTranscode() *TranscodeLease {
 	for _, lease := range g.generations {
 		preempted = append(preempted, lease)
 	}
-	preemptedJobs := g.jobs.drainAll()
 	g.mu.Unlock()
 	// Cancel outside the lock: cancellation may run context AfterFuncs, and a
 	// preempted generation racing to release itself must never deadlock on g.mu.
 	// Admission is already sealed — activeTranscodes was raised under the lock —
-	// so no generation or heavy job can slip in after this point regardless of
-	// ordering here.
+	// so no generation can slip in after this point regardless of ordering
+	// here.
 	for _, lease := range preempted {
 		lease.cancel(ErrPreempted)
-	}
-	for _, cancel := range preemptedJobs {
-		cancel()
 	}
 	return &TranscodeLease{g: g}
 }
@@ -419,47 +410,4 @@ func (g *Governor) ActiveGeneration() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.activeGeneration
-}
-
-// ClassAllowed reports whether a heavy job of the given class may start now.
-// Heavy classes (inference, ADR-0127 §5) are preemptible: they yield whenever a
-// realtime transcode is active, exactly like background generation.
-func (g *Governor) ClassAllowed(class string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.activeTranscodes == 0
-}
-
-// StartJob registers one in-flight job of the given class and returns a release
-// func the caller MUST invoke when the job finishes. cancel is stored so
-// BeginTranscode and CancelClass can preempt the job (typically a
-// context.CancelFunc); if a realtime transcode is already active, cancel is
-// invoked immediately and a no-op release is returned so no heavy job can slip
-// past preemption via a ClassAllowed/StartJob race.
-func (g *Governor) StartJob(class string, cancel func()) (release func()) {
-	g.mu.Lock()
-	if g.activeTranscodes > 0 {
-		g.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		return func() {}
-	}
-	release = g.jobs.register(class, cancel)
-	g.mu.Unlock()
-	return release
-}
-
-// CancelClass cancels every in-flight job of the given class, returning how many
-// were cancelled. It is the disable-cancels-jobs lifecycle path (ADR-0124
-// decision 3 / ADR-0127 §5): disabling the AI capability calls
-// CancelClass(ClassInference) so no inference job is orphaned past deactivation.
-func (g *Governor) CancelClass(class string) int {
-	return g.jobs.cancelClass(class)
-}
-
-// ActiveJobs reports how many in-flight jobs of the given class are registered
-// — the counter the disable path drains to zero (ADR-0013 §6 observability).
-func (g *Governor) ActiveJobs(class string) int {
-	return g.jobs.activeClass(class)
 }
