@@ -73,7 +73,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The grant names the rendition playbackInfo tuned; a path naming another
 	// would start an encode no decision admitted.
-	if grant.LiveRendition != string(rendition) {
+	if grant.LiveRendition() != string(rendition) {
 		http.NotFound(w, r)
 		return
 	}

@@ -107,8 +107,7 @@ func (s *Service) liveDecision(ctx context.Context, scope auth.Scope, media stor
 		Foreground:              priority == PriorityForeground,
 		ExpiresAt:               expiresAt,
 		Target:                  streamtoken.TargetMediaLive,
-		LiveRendition:           string(rendition),
-	})
+	}.WithLiveRendition(string(rendition)))
 	if err != nil {
 		return decision{}, false, err
 	}

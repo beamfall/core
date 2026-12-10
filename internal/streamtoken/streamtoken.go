@@ -157,7 +157,9 @@ type Grant struct {
 	// request when it names none of them. Omitted means the primary file, which
 	// is also how grants minted before Version selection read.
 	// Meaningful for TargetMediaDirect, TargetMediaHLS, TargetMediaAssets and
-	// TargetMediaSidecar.
+	// TargetMediaSidecar. For TargetMediaLive it carries the tuned rendition
+	// instead; read and set it there through LiveRendition and
+	// WithLiveRendition.
 	FileFingerprint string `json:"fileFingerprint,omitempty"`
 	// Parts records that playbackInfo proved every Part of the negotiated
 	// multi-Part Version direct-plays for this client (CORE-3636). The Part
@@ -165,11 +167,6 @@ type Grant struct {
 	// by FileFingerprint to the Version's primary file; omitted and legacy
 	// grants fail closed. Meaningful only for TargetMediaDirect.
 	Parts bool `json:"parts,omitempty"`
-	// LiveRendition binds a live playlist grant to the rendition playbackInfo
-	// tuned (ADR-0244 D4), so a viewer cannot start a second encode by editing
-	// the path. The live route refuses any other rendition; an empty value
-	// fails closed. Meaningful only for TargetMediaLive.
-	LiveRendition string `json:"liveRendition,omitempty"`
 	// SidecarRawASS carries the effective, quirk-overlay-filtered ASS-rendering
 	// capability from playbackInfo to the sidecar byte route. Raw ASS is served
 	// only when this signed bit is true; omitted and legacy grants fail closed.
@@ -522,4 +519,22 @@ func encode(data []byte) string {
 
 func decode(text string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(text)
+}
+
+// LiveRendition is the rendition a TargetMediaLive grant is bound to
+// (ADR-0244 D4), so a viewer cannot start a second encode by editing the
+// playlist path. The live route refuses any other rendition, and an empty
+// value fails closed. It rides in FileFingerprint, which live grants
+// otherwise leave empty, so the signed token keeps its wire shape.
+func (g Grant) LiveRendition() string {
+	if g.Target != TargetMediaLive {
+		return ""
+	}
+	return g.FileFingerprint
+}
+
+// WithLiveRendition returns g bound to rendition; see LiveRendition.
+func (g Grant) WithLiveRendition(rendition string) Grant {
+	g.FileFingerprint = rendition
+	return g
 }

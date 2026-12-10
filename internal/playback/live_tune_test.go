@@ -72,7 +72,7 @@ func TestInfoTunesLiveSourceAsLiveHLS(t *testing.T) {
 		t.Fatalf("stream = %+v, want the live H.264 playlist", stream)
 	}
 	grant, err := service.tokens.Verify(stream.Token, streamtoken.TargetMediaLive, scope)
-	if err != nil || grant.MediaID != mediaID || grant.SessionID != scope.SessionID || grant.LiveRendition != string(livetune.RenditionH264) {
+	if err != nil || grant.MediaID != mediaID || grant.SessionID != scope.SessionID || grant.LiveRendition() != string(livetune.RenditionH264) {
 		t.Fatalf("live token grant = %+v, %v", grant, err)
 	}
 	if len(tuner.calls) != 1 {
