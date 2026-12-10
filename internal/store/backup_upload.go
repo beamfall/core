@@ -199,10 +199,29 @@ func (s *Store) CreateBackupUpload(ctx context.Context, req BackupUploadCreate, 
 		return BackupUploadSession{}, err
 	}
 
-	s.backupUploadCreateMu.Lock()
-	defer s.backupUploadCreateMu.Unlock()
-	// Take the session lock before s.mu, the order every other session path
-	// uses, so a resumed session cannot deadlock against an in-flight chunk.
+	// A concurrent create can insert the identity between the lookup and
+	// createMu; looking again then resumes the session it made.
+	for attempt := 0; ; attempt++ {
+		session, err := s.createBackupUploadOnce(ctx, req, digest, contentType, now)
+		if !errors.Is(err, errBackupUploadIdentityMoved) {
+			return session, err
+		}
+		if attempt == 2 {
+			return BackupUploadSession{}, ErrBackupUploadOffsetConflict
+		}
+	}
+}
+
+// errBackupUploadIdentityMoved reports that a session for the identity
+// appeared or changed after createBackupUploadOnce looked it up.
+var errBackupUploadIdentityMoved = errors.New("backup upload identity changed during create")
+
+func (s *Store) createBackupUploadOnce(ctx context.Context, req BackupUploadCreate, digest, contentType string, now time.Time) (BackupUploadSession, error) {
+	// Take a resumed session's lock first and createMu second, the order
+	// session lock, createMu, s.mu. Waiting on a session lock (a chunk still
+	// in flight) must never happen under createMu, which would stall every
+	// profile's creates behind one slow client. The identity is checked again
+	// under createMu below.
 	priorID, err := s.backupUploadIdentity(ctx, req.LibraryID, req.ProfileID, digest, req.SizeBytes)
 	if err != nil {
 		return BackupUploadSession{}, err
@@ -211,6 +230,8 @@ func (s *Store) CreateBackupUpload(ctx context.Context, req BackupUploadCreate, 
 		unlock := lockMediaUpload(backupUploadLockKey(priorID))
 		defer unlock()
 	}
+	s.backupUploadCreateMu.Lock()
+	defer s.backupUploadCreateMu.Unlock()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -255,7 +276,7 @@ func (s *Store) CreateBackupUpload(ctx context.Context, req BackupUploadCreate, 
 	}
 
 	if found && existing.ID != priorID {
-		return BackupUploadSession{}, ErrBackupUploadOffsetConflict
+		return BackupUploadSession{}, errBackupUploadIdentityMoved
 	}
 	if found {
 		if existing.Complete {
@@ -521,7 +542,8 @@ func (s *Store) AppendBackupUploadChunk(ctx context.Context, libraryID LibraryID
 	case chunk.Offset != session.CommittedBytes:
 		return session, ErrBackupUploadOffsetConflict
 	}
-	if err := s.backupIngestHasHeadroom(chunk.Length); err != nil {
+	// The spool and the sealed chunk coexist until the spool is removed.
+	if err := s.backupIngestHasHeadroom(2 * chunk.Length); err != nil {
 		return session, err
 	}
 	if err := writeBackupUploadPart(cipher, libraryID, dir, id, chunk, chunkDigest); err != nil {
@@ -637,20 +659,29 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 	if err != nil {
 		return session, err
 	}
+	// Every byte is committed: finish the ingest even if the client hangs up,
+	// so a retried finalize finds a complete session instead of redoing it.
+	work := context.WithoutCancel(ctx)
 	parts, err := listBackupUploadParts(s.backupUploadStageDir(libraryID, id))
 	if err != nil {
 		return session, err
 	}
 	if fin.Inspect != nil {
-		if err := inspectBackupUploadParts(ctx, cipher, libraryID, id, parts, fin.Inspect); err != nil {
-			if discardErr := s.discardBackupUpload(ctx, session); discardErr != nil {
+		if err := inspectBackupUploadParts(work, cipher, libraryID, id, parts, fin.Inspect); err != nil {
+			// Only a content rejection is final. A transient failure (the
+			// library lease, I/O) keeps the bytes so finalize can be retried.
+			var validationErr ValidationError
+			if !errors.As(err, &validationErr) {
+				return session, err
+			}
+			if discardErr := s.discardBackupUpload(work, session); discardErr != nil {
 				return session, errors.Join(err, discardErr)
 			}
 			return session, err
 		}
 	}
-	part := newBackupUploadPartReader(ctx, cipher, libraryID, id, parts)
-	result, ingestErr := s.BackupIngest(ctx, BackupIngestRequest{
+	part := newBackupUploadPartReader(work, cipher, libraryID, id, parts)
+	result, ingestErr := s.BackupIngest(work, BackupIngestRequest{
 		LibraryID:           libraryID,
 		ProfileID:           profileID,
 		Title:               fin.Title,
@@ -663,10 +694,11 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 		Encryptor:           fin.Encryptor,
 		PlainReader:         part,
 		ExpectedFingerprint: session.SHA256,
+		SealDirect:          true,
 	})
 	_ = part.Close()
 	if errors.Is(ingestErr, ErrBackupIngestFingerprintMismatch) {
-		if err := s.discardBackupUpload(ctx, session); err != nil {
+		if err := s.discardBackupUpload(work, session); err != nil {
 			return session, err
 		}
 		return session, ErrBackupUploadDigestMismatch
@@ -679,7 +711,7 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 	if err := s.guardLocked(); err != nil {
 		return session, err
 	}
-	if _, err := s.catalogW.ExecContext(ctx, `UPDATE backup_upload_session
+	if _, err := s.catalogW.ExecContext(work, `UPDATE backup_upload_session
 		SET state = 'complete', media_id = ?, updated_at_ms = ?, expires_at_ms = ?
 		WHERE id = ?`, result.Media.ID, timeToMillis(now), timeToMillis(now.Add(BackupUploadTTL)), id); err != nil {
 		return session, err
@@ -687,7 +719,7 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 	if err := os.RemoveAll(s.backupUploadStageDir(libraryID, id)); err != nil {
 		return session, err
 	}
-	finished, err := s.backupUploadLocked(ctx, libraryID, profileID, id)
+	finished, err := s.backupUploadLocked(work, libraryID, profileID, id)
 	if err != nil {
 		return session, err
 	}

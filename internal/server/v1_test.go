@@ -1676,3 +1676,29 @@ func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
 		t.Fatalf("cancel = %d, want 204: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestV1BackupUploadCreateRejectsImagesTheGateCannotDecode refuses an image
+// type finalize's gate would reject only after every byte was uploaded.
+func TestV1BackupUploadCreateRejectsImagesTheGateCannotDecode(t *testing.T) {
+	srv, fake, key := backupUploadServer(t)
+	for contentType, want := range map[string]int{
+		"image/heic":               http.StatusBadRequest,
+		"image/webp":               http.StatusBadRequest,
+		"IMAGE/HEIF; q=1":          http.StatusBadRequest,
+		"image/jpeg":               http.StatusOK,
+		"image/png; charset=x":     http.StatusOK,
+		"image/gif":                http.StatusOK,
+		"video/quicktime":          http.StatusOK,
+		"application/octet-stream": http.StatusOK,
+	} {
+		fake.create = store.BackupUploadCreate{}
+		body := []byte(`{"sha256":"` + strings.Repeat("a", 64) + `","size":20,"contentType":"` + contentType + `"}`)
+		rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, key, body, nil)
+		if rec.Code != want {
+			t.Fatalf("%q create = %d, want %d: %s", contentType, rec.Code, want, rec.Body.String())
+		}
+		if reached := fake.create.ContentType != ""; reached != (want == http.StatusOK) {
+			t.Fatalf("%q reached the store = %v", contentType, reached)
+		}
+	}
+}

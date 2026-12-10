@@ -12,6 +12,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -1081,6 +1082,10 @@ func (s *Server) v1CreateBackupUpload(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, r, err)
 		return
 	}
+	if !backupImageTypeInspectable(req.ContentType) {
+		writeError(w, r, http.StatusBadRequest, "image type cannot pass the backup image gate; send image/jpeg, image/png or image/gif")
+		return
+	}
 	session, err := s.v1.CreateBackupUpload(r.Context(), store.BackupUploadCreate{
 		LibraryID:   libraryID,
 		ProfileID:   scope.ProfileID,
@@ -1230,6 +1235,23 @@ func (s *Server) v1FinalizeBackupUpload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeBackupUpload(w, http.StatusOK, session)
+}
+
+// backupInspectableImageTypes are the image types inspectBackupImage can
+// decode: the formats registered by this file's image imports. Finalize runs
+// that gate on every image, so any other image type would be rejected only
+// after all of its bytes were uploaded.
+var backupInspectableImageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true}
+
+// backupImageTypeInspectable reports whether a declared content type can pass
+// finalize's image gate. A type that does not parse, or is not an image, is
+// left for the store to judge.
+func backupImageTypeInspectable(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(contentType))
+	if err != nil || !strings.HasPrefix(mediaType, "image/") {
+		return true
+	}
+	return backupInspectableImageTypes[mediaType]
 }
 
 // inspectBackupImage applies backupMedia's hostile-image gate to staged bytes.

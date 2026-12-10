@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -85,33 +86,45 @@ func listBackupUploadParts(dir string) ([]backupUploadPart, error) {
 	return parts, nil
 }
 
-// writeBackupUploadPart seals one chunk as it streams in and keeps it only
-// when it carried exactly its declared bytes and sha256.
+// writeBackupUploadPart spools one chunk as it streams in and keeps it only
+// when it carried exactly its declared bytes and sha256. The network read goes
+// to a lease-free spool; only the verified bytes are sealed under the library
+// key, so a slow client never holds the library lease.
 func writeBackupUploadPart(cipher BackupStagingCipher, libraryID LibraryID, dir, id string, chunk BackupUploadChunk, chunkDigest string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, backupUploadPartName(chunk.Offset, chunk.Length))
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	// The spool's name is not a part name, so listBackupUploadParts removes
+	// one an interrupted write left behind.
 	hash := sha256.New()
 	counter := &byteCounter{}
 	src := io.TeeReader(io.LimitReader(chunk.Body, chunk.Length+1), io.MultiWriter(hash, counter))
-	if err := cipher.EncryptMediaObject(libraryID, src, path, backupUploadPartObjectID(id, chunk.Offset, chunk.Length)); err != nil {
+	spool, err := writeBackupSpool(filepath.Join(dir, ".spool-"+hex.EncodeToString(nonce[:])), src)
+	if err != nil {
+		return err
+	}
+	defer spool.remove()
+	switch {
+	case counter.n != chunk.Length:
+		return ValidationError(fmt.Sprintf("chunk carried %d bytes, range declares %d", counter.n, chunk.Length))
+	case hex.EncodeToString(hash.Sum(nil)) != chunkDigest:
+		return ErrBackupUploadChecksumMismatch
+	}
+	plain, err := spool.open()
+	if err != nil {
+		return err
+	}
+	defer plain.Close()
+	path := filepath.Join(dir, backupUploadPartName(chunk.Offset, chunk.Length))
+	if err := cipher.EncryptMediaObject(libraryID, plain, path, backupUploadPartObjectID(id, chunk.Offset, chunk.Length)); err != nil {
 		_ = os.Remove(path)
 		return err
 	}
-	var err error
-	switch {
-	case counter.n != chunk.Length:
-		err = ValidationError(fmt.Sprintf("chunk carried %d bytes, range declares %d", counter.n, chunk.Length))
-	case hex.EncodeToString(hash.Sum(nil)) != chunkDigest:
-		err = ErrBackupUploadChecksumMismatch
-	default:
-		return nil
-	}
-	if removeErr := os.Remove(path); removeErr != nil {
-		return errors.Join(err, removeErr)
-	}
-	return err
+	return nil
 }
 
 // backupUploadPartReader reassembles staged plaintext by decrypting one chunk

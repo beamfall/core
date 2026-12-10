@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -838,6 +839,107 @@ func TestBackupUploadIsBoundToItsProfileAndRejectsHostileIDs(t *testing.T) {
 		}
 		if err := f.st.CancelBackupUpload(f.ctx, f.library, "profile-default", id); !errors.Is(err, ErrBackupUploadNotFound) {
 			t.Fatalf("cancel(%q) err = %v, want not found", id, err)
+		}
+	}
+}
+
+// TestBackupUploadFinalizeKeepsBytesOnTransientInspectFailure discards a
+// session only when the gate rejects its content; any other inspect failure
+// (the library lease, I/O) leaves the bytes for a retried finalize.
+func TestBackupUploadFinalizeKeepsBytesOnTransientInspectFailure(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := backupUploadBody(3000)
+	session, err := f.create(body, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := f.put(session.ID, 0, body, now); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	finalize := func(inspect func(io.Reader) error) (BackupUploadSession, error) {
+		return f.st.FinalizeBackupUpload(f.ctx, f.library, "profile-default", session.ID, BackupUploadFinalize{
+			Title: "Camera upload", Container: "jpg", Class: MediaClassImage, ModTime: now,
+			Filter: f.filter(), Encryptor: f.cipher, Inspect: inspect,
+		}, now)
+	}
+	transient := fmt.Errorf("%w: lease wait", ErrBackupKeyUnavailable)
+	if _, err := finalize(func(io.Reader) error { return transient }); !errors.Is(err, ErrBackupKeyUnavailable) {
+		t.Fatalf("transient finalize err = %v", err)
+	}
+	got, err := f.st.BackupUpload(f.ctx, f.library, "profile-default", session.ID, now)
+	if err != nil || got.CommittedBytes != int64(len(body)) || got.Complete {
+		t.Fatalf("session after transient failure = %+v, %v", got, err)
+	}
+	if size := f.partSize(session.ID); size != int64(len(body)) {
+		t.Fatalf("staged bytes after transient failure = %d", size)
+	}
+	if _, err := finalize(func(io.Reader) error { return ValidationError("not an image") }); err == nil {
+		t.Fatal("rejected content finalized")
+	}
+	if _, err := f.st.BackupUpload(f.ctx, f.library, "profile-default", session.ID, now); !errors.Is(err, ErrBackupUploadNotFound) {
+		t.Fatalf("session after content rejection err = %v, want not found", err)
+	}
+	if size := f.partSize(session.ID); size != -1 {
+		t.Fatalf("staged bytes after content rejection = %d", size)
+	}
+}
+
+// TestBackupUploadFinalizeSurvivesClientCancel finishes the ingest once
+// every byte is committed, even when the finalize request is cancelled.
+func TestBackupUploadFinalizeSurvivesClientCancel(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := backupUploadBody(2500)
+	session, err := f.create(body, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := f.put(session.ID, 0, body, now); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	// The client hangs up once the bytes are being read for the gate.
+	hangUp := func(r io.Reader) error {
+		cancel()
+		_, err := io.Copy(io.Discard, r)
+		return err
+	}
+	done, err := f.st.FinalizeBackupUpload(ctx, f.library, "profile-default", session.ID, BackupUploadFinalize{
+		Title: "Camera upload", Container: "jpg", Class: MediaClassImage, ModTime: now,
+		Filter: f.filter(), Encryptor: f.cipher, Inspect: hangUp,
+	}, now)
+	if err != nil || !done.Complete || done.MediaID == "" {
+		t.Fatalf("finalize under a cancelled context = %+v, %v", done, err)
+	}
+}
+
+// TestBackupUploadConcurrentCreatesResumeOneSession has parallel creates for
+// one identity agree on a single session rather than conflict.
+func TestBackupUploadConcurrentCreatesResumeOneSession(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := backupUploadBody(1024)
+	const n = 8
+	ids := make([]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			session, err := f.create(body, now)
+			ids[i], errs[i] = session.ID, err
+		}()
+	}
+	wg.Wait()
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatalf("create %d: %v", i, errs[i])
+		}
+		if ids[i] != ids[0] {
+			t.Fatalf("create %d session %q, want %q", i, ids[i], ids[0])
 		}
 	}
 }
