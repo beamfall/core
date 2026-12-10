@@ -391,6 +391,26 @@ test.describe("UI state inventory in-page states", () => {
     test.skip(isMobile(testInfo.project.name), "in-page states run at desktop width");
   });
 
+  test("plugin store empty and error states", async ({ page }, testInfo) => {
+    await routeOperation(page, "PluginCatalog", {
+      data: { pluginCatalog: { stale: false, offlineMode: false, entries: [] } },
+    });
+    await gotoScreen(page, "/console/plugin-store");
+    await expect(page.getByRole("heading", { name: "Plugin store" }).first()).toBeVisible();
+    await expect(
+      page.getByText(/No plugin sources yet|No plugins are available from your sources yet/),
+    ).toBeVisible();
+    coverUiStates(testInfo, "/console/plugin-store#empty:catalog");
+
+    await page.unrouteAll({ behavior: "wait" });
+    await routeOperation(page, "PluginCatalog", { errors: [{ message: "registry unreachable" }] });
+    await page.reload();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "That plugin action didn't work. Try again." }),
+    ).toBeVisible();
+    coverUiStates(testInfo, "/console/plugin-store#error:catalog");
+  });
+
   test("play history filters, empty and error states", async ({ page }, testInfo) => {
     await gotoScreen(page, "/console/history");
     await expect(page.getByRole("heading", { level: 1, name: "Play history" })).toBeVisible();

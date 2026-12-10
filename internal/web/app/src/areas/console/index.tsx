@@ -19,6 +19,7 @@ import {
   ServerCog,
   ShieldCheck,
   Stethoscope,
+  Store,
   TriangleAlert,
   Users,
   Webhook,
@@ -66,6 +67,7 @@ import { UpdateAwareness } from "./sections/Operations";
 import { OperationsControls } from "./sections/OperationsControls";
 import { PlaybackStalls } from "./sections/PlaybackStalls";
 import { PlayHistory } from "./sections/PlayHistory";
+import { PluginStore } from "./sections/PluginStore";
 import { Plugins } from "./sections/Plugins";
 import { MigrationWizard, RemoteAccess } from "./sections/RemoteAccess";
 import { Retention } from "./sections/Retention";
@@ -364,6 +366,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         label: "consoleConfigPlugins",
         icon: Plug,
         element: <Plugins />,
+        placement: "Library/Plugins",
+      },
+      {
+        path: "plugin-store",
+        label: "pluginStoreHeading",
+        icon: Store,
+        element: <PluginStore />,
         placement: "Library/Plugins",
       },
     ],

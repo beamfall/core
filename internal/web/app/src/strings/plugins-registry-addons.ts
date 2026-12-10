@@ -1,5 +1,14 @@
 export const pluginRegistryAddonStrings = {
   en: {
+    pluginStoreHeading: "Plugin store",
+    pluginStoreLead:
+      "Browse and install plugins from your sources, or add a new source by its URL.",
+    pluginStoreOpen: "Get plugins",
+    pluginStoreManageInstalled: "Manage installed plugins",
+    pluginStoreEmpty:
+      "No plugins are available from your sources yet. Press Refresh list to check again.",
+    pluginStoreNoRegistries:
+      "No plugin sources yet. Paste a source URL above and press Fetch keys.",
     pluginCatalogFetchKeys: "Fetch keys",
     pluginCatalogFetchingKeys: "Fetching...",
     pluginCatalogFetchKeysFailed: "Could not fetch signing keys from that registry URL.",
@@ -8,10 +17,9 @@ export const pluginRegistryAddonStrings = {
     pluginCatalogSideloadSelected: "Selected: {name} ({size})",
     pluginCatalogSideloadReadFailed: "Could not read the selected bundle file.",
     pluginCatalogSideloadEmpty: "The selected bundle file is empty.",
-    pluginCatalogApplyNow: "Apply Now (Hot Reload)",
+    pluginCatalogApplyNow: "Apply now",
     pluginCatalogApplying: "Applying...",
-    pluginCatalogHotReloadApplied:
-      "Applied live ({loaded} loaded, {reloaded} reloaded, {unloaded} unloaded).",
+    pluginCatalogHotReloadApplied: "Changes applied.",
     pluginDiagnosticsHeading: "Live Diagnostics & Logs",
     pluginDiagnosticsRefresh: "Refresh diagnostics",
     pluginDiagnosticsEmpty: "No active sandboxed plugins reporting diagnostics.",
@@ -23,8 +31,31 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsHostOps: "Host ops",
     pluginDiagnosticsRecentLogs: "Recent logs",
     pluginDiagnosticsNoLogs: "No recent logs.",
+    pluginStoreHotReloadStarted: "Started: {plugins}",
+    pluginStoreHotReloadRestarted: "Restarted: {plugins}",
+    pluginStoreHotReloadStopped: "Stopped: {plugins}",
+    pluginStoreHotReloadPending: "Some changes still need a server restart.",
+    pluginStoreAddSourceHeading: "Add a source",
+    pluginStoreSourceURLPlaceholder: "Source URL, e.g. https://plugins.example.com",
+    pluginStoreKeysFound:
+      "Signing keys found: {kids}. Check they match the keys the source's owner published, then add the source.",
+    pluginStoreSourceAdvanced: "More options",
+    pluginStoreDeveloperHeading: "Developer options",
+    pluginStoreInstallThirdPartyBody:
+      "{plugin} comes from {source}. Third-party plugins work in the web app and on the server, not in the mobile apps.",
+    pluginStoreRemoveBody:
+      "{plugin} is removed when you press Apply now or when the server next restarts.",
   },
   fr: {
+    pluginStoreHeading: "Boutique de modules",
+    pluginStoreLead:
+      "Parcourez et installez des modules depuis vos sources, ou ajoutez une source par son URL.",
+    pluginStoreOpen: "Obtenir des modules",
+    pluginStoreManageInstalled: "Gérer les modules installés",
+    pluginStoreEmpty:
+      "Aucun module disponible depuis vos sources pour l’instant. Appuyez sur Actualiser la liste pour vérifier.",
+    pluginStoreNoRegistries:
+      "Aucune source de modules. Collez l’URL d’une source ci-dessus et appuyez sur Récupérer les clés.",
     pluginCatalogFetchKeys: "Récupérer les clés",
     pluginCatalogFetchingKeys: "Récupération...",
     pluginCatalogFetchKeysFailed:
@@ -35,10 +66,9 @@ export const pluginRegistryAddonStrings = {
     pluginCatalogSideloadSelected: "Sélectionné : {name} ({size})",
     pluginCatalogSideloadReadFailed: "Impossible de lire le fichier de bundle sélectionné.",
     pluginCatalogSideloadEmpty: "Le fichier de bundle sélectionné est vide.",
-    pluginCatalogApplyNow: "Appliquer maintenant (rechargement à chaud)",
+    pluginCatalogApplyNow: "Appliquer maintenant",
     pluginCatalogApplying: "Application...",
-    pluginCatalogHotReloadApplied:
-      "Appliqué à chaud ({loaded} chargés, {reloaded} rechargés, {unloaded} déchargés).",
+    pluginCatalogHotReloadApplied: "Changements appliqués.",
     pluginDiagnosticsHeading: "Diagnostics et journaux en direct",
     pluginDiagnosticsRefresh: "Actualiser les diagnostics",
     pluginDiagnosticsEmpty: "Aucun module isolé actif ne signale de diagnostics.",
@@ -50,8 +80,32 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsHostOps: "Opérations hôte",
     pluginDiagnosticsRecentLogs: "Journaux récents",
     pluginDiagnosticsNoLogs: "Aucun journal récent.",
+    pluginStoreHotReloadStarted: "Démarrés : {plugins}",
+    pluginStoreHotReloadRestarted: "Redémarrés : {plugins}",
+    pluginStoreHotReloadStopped: "Arrêtés : {plugins}",
+    pluginStoreHotReloadPending:
+      "Certains changements nécessitent encore un redémarrage du serveur.",
+    pluginStoreAddSourceHeading: "Ajouter une source",
+    pluginStoreSourceURLPlaceholder: "URL de la source, ex. https://plugins.example.com",
+    pluginStoreKeysFound:
+      "Clés de signature trouvées : {kids}. Vérifiez qu’elles correspondent à celles publiées par le propriétaire de la source, puis ajoutez-la.",
+    pluginStoreSourceAdvanced: "Plus d’options",
+    pluginStoreDeveloperHeading: "Options développeur",
+    pluginStoreInstallThirdPartyBody:
+      "{plugin} provient de {source}. Les modules tiers fonctionnent dans l’app web et sur le serveur, pas dans les apps mobiles.",
+    pluginStoreRemoveBody:
+      "{plugin} sera supprimé quand vous appuierez sur Appliquer maintenant ou au prochain redémarrage du serveur.",
   },
   de: {
+    pluginStoreHeading: "Plugin-Store",
+    pluginStoreLead:
+      "Plugins aus deinen Quellen durchsuchen und installieren oder eine neue Quelle per URL hinzufügen.",
+    pluginStoreOpen: "Plugins holen",
+    pluginStoreManageInstalled: "Installierte Plugins verwalten",
+    pluginStoreEmpty:
+      "Deine Quellen bieten noch keine Plugins an. Tippe auf Liste aktualisieren, um erneut zu prüfen.",
+    pluginStoreNoRegistries:
+      "Noch keine Plugin-Quellen. Füge oben eine Quell-URL ein und tippe auf Schlüssel abrufen.",
     pluginCatalogFetchKeys: "Schlüssel abrufen",
     pluginCatalogFetchingKeys: "Wird abgerufen...",
     pluginCatalogFetchKeysFailed:
@@ -62,10 +116,9 @@ export const pluginRegistryAddonStrings = {
     pluginCatalogSideloadSelected: "Ausgewählt: {name} ({size})",
     pluginCatalogSideloadReadFailed: "Die ausgewählte Bundle-Datei konnte nicht gelesen werden.",
     pluginCatalogSideloadEmpty: "Die ausgewählte Bundle-Datei ist leer.",
-    pluginCatalogApplyNow: "Jetzt anwenden (Hot Reload)",
+    pluginCatalogApplyNow: "Jetzt anwenden",
     pluginCatalogApplying: "Wird angewendet...",
-    pluginCatalogHotReloadApplied:
-      "Live angewendet ({loaded} geladen, {reloaded} neu geladen, {unloaded} entladen).",
+    pluginCatalogHotReloadApplied: "Änderungen angewendet.",
     pluginDiagnosticsHeading: "Live-Diagnose & Protokolle",
     pluginDiagnosticsRefresh: "Diagnose aktualisieren",
     pluginDiagnosticsEmpty: "Keine aktiven Sandbox-Plugins melden Diagnosedaten.",
@@ -77,8 +130,31 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsHostOps: "Host-Ops",
     pluginDiagnosticsRecentLogs: "Aktuelle Protokolle",
     pluginDiagnosticsNoLogs: "Keine aktuellen Protokolle.",
+    pluginStoreHotReloadStarted: "Gestartet: {plugins}",
+    pluginStoreHotReloadRestarted: "Neu gestartet: {plugins}",
+    pluginStoreHotReloadStopped: "Gestoppt: {plugins}",
+    pluginStoreHotReloadPending: "Einige Änderungen brauchen noch einen Serverneustart.",
+    pluginStoreAddSourceHeading: "Quelle hinzufügen",
+    pluginStoreSourceURLPlaceholder: "Quell-URL, z. B. https://plugins.example.com",
+    pluginStoreKeysFound:
+      "Signaturschlüssel gefunden: {kids}. Prüfe, ob sie mit den vom Betreiber veröffentlichten Schlüsseln übereinstimmen, und füge die Quelle dann hinzu.",
+    pluginStoreSourceAdvanced: "Weitere Optionen",
+    pluginStoreDeveloperHeading: "Entwickleroptionen",
+    pluginStoreInstallThirdPartyBody:
+      "{plugin} stammt von {source}. Drittanbieter-Plugins laufen in der Web-App und auf dem Server, nicht in den mobilen Apps.",
+    pluginStoreRemoveBody:
+      "{plugin} wird entfernt, wenn du auf Jetzt anwenden tippst oder der Server neu startet.",
   },
   es: {
+    pluginStoreHeading: "Tienda de complementos",
+    pluginStoreLead:
+      "Explora e instala complementos de tus fuentes, o añade una fuente nueva por su URL.",
+    pluginStoreOpen: "Obtener complementos",
+    pluginStoreManageInstalled: "Gestionar complementos instalados",
+    pluginStoreEmpty:
+      "Tus fuentes aún no ofrecen complementos. Pulsa Actualizar lista para comprobarlo de nuevo.",
+    pluginStoreNoRegistries:
+      "Aún no hay fuentes de complementos. Pega la URL de una fuente arriba y pulsa Obtener claves.",
     pluginCatalogFetchKeys: "Obtener claves",
     pluginCatalogFetchingKeys: "Obteniendo...",
     pluginCatalogFetchKeysFailed:
@@ -88,10 +164,9 @@ export const pluginRegistryAddonStrings = {
     pluginCatalogSideloadSelected: "Seleccionado: {name} ({size})",
     pluginCatalogSideloadReadFailed: "No se pudo leer el archivo del paquete seleccionado.",
     pluginCatalogSideloadEmpty: "El archivo del paquete seleccionado está vacío.",
-    pluginCatalogApplyNow: "Aplicar ahora (recarga en vivo)",
+    pluginCatalogApplyNow: "Aplicar ahora",
     pluginCatalogApplying: "Aplicando...",
-    pluginCatalogHotReloadApplied:
-      "Aplicado en vivo ({loaded} cargados, {reloaded} recargados, {unloaded} descargados).",
+    pluginCatalogHotReloadApplied: "Cambios aplicados.",
     pluginDiagnosticsHeading: "Diagnósticos y registros en vivo",
     pluginDiagnosticsRefresh: "Actualizar diagnósticos",
     pluginDiagnosticsEmpty: "No hay plugins aislados activos con diagnósticos.",
@@ -103,8 +178,31 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsHostOps: "Ops de host",
     pluginDiagnosticsRecentLogs: "Registros recientes",
     pluginDiagnosticsNoLogs: "Sin registros recientes.",
+    pluginStoreHotReloadStarted: "Iniciados: {plugins}",
+    pluginStoreHotReloadRestarted: "Reiniciados: {plugins}",
+    pluginStoreHotReloadStopped: "Detenidos: {plugins}",
+    pluginStoreHotReloadPending: "Algunos cambios aún necesitan reiniciar el servidor.",
+    pluginStoreAddSourceHeading: "Añadir una fuente",
+    pluginStoreSourceURLPlaceholder: "URL de la fuente, p. ej. https://plugins.example.com",
+    pluginStoreKeysFound:
+      "Claves de firma encontradas: {kids}. Comprueba que coinciden con las que publicó el responsable de la fuente y luego añádela.",
+    pluginStoreSourceAdvanced: "Más opciones",
+    pluginStoreDeveloperHeading: "Opciones de desarrollador",
+    pluginStoreInstallThirdPartyBody:
+      "{plugin} viene de {source}. Los complementos de terceros funcionan en la app web y en el servidor, no en las apps móviles.",
+    pluginStoreRemoveBody:
+      "{plugin} se quitará al pulsar Aplicar ahora o al reiniciar el servidor.",
   },
   pt: {
+    pluginStoreHeading: "Loja de plugins",
+    pluginStoreLead:
+      "Navegue e instale plugins das suas fontes, ou adicione uma fonte nova pela URL.",
+    pluginStoreOpen: "Obter plugins",
+    pluginStoreManageInstalled: "Gerenciar plugins instalados",
+    pluginStoreEmpty:
+      "Suas fontes ainda não oferecem plugins. Toque em Atualizar lista para verificar de novo.",
+    pluginStoreNoRegistries:
+      "Nenhuma fonte de plugins ainda. Cole a URL de uma fonte acima e toque em Obter chaves.",
     pluginCatalogFetchKeys: "Obter chaves",
     pluginCatalogFetchingKeys: "Obtendo...",
     pluginCatalogFetchKeysFailed:
@@ -115,10 +213,9 @@ export const pluginRegistryAddonStrings = {
     pluginCatalogSideloadSelected: "Selecionado: {name} ({size})",
     pluginCatalogSideloadReadFailed: "Não foi possível ler o arquivo de pacote selecionado.",
     pluginCatalogSideloadEmpty: "O arquivo de pacote selecionado está vazio.",
-    pluginCatalogApplyNow: "Aplicar agora (recarga ao vivo)",
+    pluginCatalogApplyNow: "Aplicar agora",
     pluginCatalogApplying: "Aplicando...",
-    pluginCatalogHotReloadApplied:
-      "Aplicado ao vivo ({loaded} carregados, {reloaded} recarregados, {unloaded} descarregados).",
+    pluginCatalogHotReloadApplied: "Alterações aplicadas.",
     pluginDiagnosticsHeading: "Diagnósticos e logs ao vivo",
     pluginDiagnosticsRefresh: "Atualizar diagnósticos",
     pluginDiagnosticsEmpty: "Nenhum plugin isolado ativo relatando diagnósticos.",
@@ -130,5 +227,19 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsHostOps: "Ops do host",
     pluginDiagnosticsRecentLogs: "Logs recentes",
     pluginDiagnosticsNoLogs: "Nenhum log recente.",
+    pluginStoreHotReloadStarted: "Iniciados: {plugins}",
+    pluginStoreHotReloadRestarted: "Reiniciados: {plugins}",
+    pluginStoreHotReloadStopped: "Parados: {plugins}",
+    pluginStoreHotReloadPending: "Algumas alterações ainda precisam de um reinício do servidor.",
+    pluginStoreAddSourceHeading: "Adicionar uma fonte",
+    pluginStoreSourceURLPlaceholder: "URL da fonte, ex. https://plugins.example.com",
+    pluginStoreKeysFound:
+      "Chaves de assinatura encontradas: {kids}. Confira se batem com as publicadas pelo responsável da fonte e depois adicione-a.",
+    pluginStoreSourceAdvanced: "Mais opções",
+    pluginStoreDeveloperHeading: "Opções de desenvolvedor",
+    pluginStoreInstallThirdPartyBody:
+      "{plugin} vem de {source}. Plugins de terceiros funcionam no app web e no servidor, não nos apps móveis.",
+    pluginStoreRemoveBody:
+      "{plugin} será removido quando você tocar em Aplicar agora ou no próximo reinício do servidor.",
   },
 } as const;

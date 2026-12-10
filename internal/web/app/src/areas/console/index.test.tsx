@@ -180,6 +180,7 @@ describe("ConsoleArea App Store host firewall", () => {
     expect(fetchCapabilityStates).not.toHaveBeenCalled();
     expect(screen.queryByText("qbittorrent-panel")).toBeNull();
     expect(screen.queryByRole("link", { name: "Migration" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Plugin store" })).toBeNull();
   });
 
   it("keeps the full Console for direct-distribution macOS hosts", () => {
@@ -187,6 +188,7 @@ describe("ConsoleArea App Store host firewall", () => {
 
     renderConsole("/console/remote");
 
+    expect(screen.getByRole("link", { name: "Plugin store" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Optional features" })).toBeVisible();
     expect(screen.getByText("qbittorrent-panel")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Migration" })).toBeInTheDocument();

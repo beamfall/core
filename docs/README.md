@@ -27,6 +27,7 @@ restating it.
 - [GraphQL and package architecture](architecture/ARCHITECTURE.md)
 - [Plugin SDK and authoring documentation](https://github.com/beamfall/plugin-sdk)
 - [Writing a scraper](plugins/writing-a-scraper.md)
+- [Test plugin registry](plugins/test-plugin-registry.md)
 
 Generated machine-readable API references live beside the API reference as `llms.txt` and
 `llms-full.txt`; human readers should normally start with [`reference.md`](api/reference.md).

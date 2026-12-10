@@ -102,6 +102,7 @@ export const CONSOLE_ROUTES = Object.freeze([
   "logs",
   "libraries",
   "plugins",
+  "plugin-store",
   "access",
   "schedules",
   "remote",
@@ -598,6 +599,11 @@ export const IN_PAGE_STATES = Object.freeze({
     { kind: "select", name: "config-field" },
     { kind: "dialog", name: "action-row-confirm" },
   ],
+  "/console/plugin-store": [
+    { kind: "loading", name: "catalog" },
+    { kind: "error", name: "catalog" },
+    { kind: "empty", name: "catalog" },
+  ],
   "/console/identification": [
     { kind: "loading", name: "page" },
     { kind: "error", name: "page" },
@@ -975,6 +981,7 @@ export const UI_STATE_GAPS = Object.freeze({
   "/console/plugins#select:config-field": NO_CONTROL_DRIVEN,
   "/console/plugins#dialog:action-row-confirm": NO_CONTROL_DRIVEN,
   "/console/plugins@mobile": SHELL_NARROW_OVERFLOW,
+  "/console/plugin-store#loading:catalog": NO_LOADING_FIXTURE,
   "/console/identification#loading:page": NO_LOADING_FIXTURE,
   "/console/identification#error:page": NO_ERROR_FIXTURE,
   "/console/identification#empty:page": NO_EMPTY_FIXTURE,
