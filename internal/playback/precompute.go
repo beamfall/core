@@ -1328,8 +1328,8 @@ func (h PrecomputeEvictJobHandler) Clean(ctx context.Context, cacheRoot string, 
 	}
 	result, err := CleanPrecomputeCache(ctx, h.Store, cacheRoot, policy, h.now())
 	h.Stats.RecordCleanup(result)
-	if h.Logger != nil && (len(result.Evicted) > 0 || result.StagingRemoved > 0 || err != nil) {
-		attrs := []any{"budget_bytes", policy.MaxBytes, "bytes_freed", result.BytesFreed, "staging_removed", result.StagingRemoved}
+	if h.Logger != nil && (len(result.Evicted) > 0 || result.StagingRemoved > 0 || result.UntrackedRemoved > 0 || err != nil) {
+		attrs := []any{"budget_bytes", policy.MaxBytes, "bytes_freed", result.BytesFreed, "staging_removed", result.StagingRemoved, "untracked_removed", result.UntrackedRemoved}
 		for reason, n := range result.Evicted {
 			attrs = append(attrs, "evicted_"+string(reason), n)
 		}

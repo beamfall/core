@@ -79,15 +79,18 @@ type PrecomputeCleanupResult struct {
 	At             time.Time
 	BytesFreed     int64
 	StagingRemoved int
-	Evicted        map[store.PlaybackRenditionEvictReason]int
+	// UntrackedRemoved counts published directories no catalog row
+	// references, such as those of purged Media (CORE-4033).
+	UntrackedRemoved int
+	Evicted          map[store.PlaybackRenditionEvictReason]int
 }
 
 // CleanPrecomputeCache is the periodic self-cleaning pass of the rendition
 // cache: it evicts orphaned, superseded, idle and (by value) over-budget
 // renditions in the catalog first, then removes their bytes, and removes
 // staging directories abandoned by a run that died. A crash between the two
-// steps leaves only unreferenced directories, which the startup residue sweep
-// removes.
+// steps leaves only unreferenced directories, which the next pass removes
+// once they are older than the in-use grace.
 func CleanPrecomputeCache(ctx context.Context, st *store.Store, cacheRoot string, policy PrecomputeCleanupPolicy, now time.Time) (PrecomputeCleanupResult, error) {
 	if st == nil {
 		return PrecomputeCleanupResult{}, errors.New("store is required")
@@ -117,7 +120,84 @@ func CleanPrecomputeCache(ctx context.Context, st *store.Store, cacheRoot string
 	cleanupErr = errors.Join(cleanupErr, err)
 	removed, err := removeStaleStaging(cacheRoot, now.Add(-policy.StagingMaxAge))
 	result.StagingRemoved = removed
+	cleanupErr = errors.Join(cleanupErr, err)
+	untracked, err := removeUntrackedPublished(ctx, st, cacheRoot, now.Add(-policy.InUseGrace))
+	result.UntrackedRemoved = untracked
 	return result, errors.Join(cleanupErr, err)
+}
+
+// removeUntrackedPublished removes published rendition directories no ready
+// row references (CORE-4033). Purging Media cascades its rendition rows away,
+// so no eviction ever names their bytes. It skips the pass while an Encrypted
+// Library is sealed, and keeps anything modified after cutoff, so a
+// generation renamed into place but not yet marked ready is never removed.
+func removeUntrackedPublished(ctx context.Context, st *store.Store, cacheRoot string, cutoff time.Time) (int, error) {
+	publishedRoot := filepath.Join(cacheRoot, ".precompute-published")
+	info, err := os.Lstat(publishedRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !info.IsDir() {
+		return 0, fmt.Errorf("playback rendition published root %s is not a directory", publishedRoot)
+	}
+	paths, complete, err := st.ReadyPlaybackRenditionPathsComplete(ctx)
+	if err != nil || !complete {
+		return 0, err
+	}
+	referenced := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		referenced[filepath.Clean(path)] = true
+	}
+	root, err := os.OpenRoot(publishedRoot)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	mediaDirs, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var cleanupErr error
+	for _, mediaDir := range mediaDirs {
+		if !mediaDir.IsDir() {
+			continue
+		}
+		generations, err := fs.ReadDir(root.FS(), mediaDir.Name())
+		if err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
+			continue
+		}
+		for _, generation := range generations {
+			relative := filepath.Join(mediaDir.Name(), generation.Name())
+			if referenced[filepath.Join(publishedRoot, relative)] {
+				continue
+			}
+			stale, err := modifiedBefore(root.FS(), filepath.ToSlash(relative), cutoff)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+				continue
+			}
+			if !stale {
+				continue
+			}
+			if err := removeRootedEntry(root, relative); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+				continue
+			}
+			removed++
+		}
+		if remaining, err := fs.ReadDir(root.FS(), mediaDir.Name()); err == nil && len(remaining) == 0 {
+			_ = root.Remove(mediaDir.Name())
+		}
+	}
+	return removed, cleanupErr
 }
 
 // DropWatchedPrecomputedRenditions drops the renditions of one Media once it

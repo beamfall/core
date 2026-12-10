@@ -291,3 +291,74 @@ func TestPrecomputeDropWatchedJobDropsOnlyWatchedMedia(t *testing.T) {
 		t.Fatalf("snapshot = %+v, want one watched drop of 100 bytes", snap)
 	}
 }
+
+// TestCleanPrecomputeCacheRemovesUntrackedPublishedBytes pins CORE-4033: a
+// purge cascades the rendition rows away, so the hourly pass removes
+// published directories no ready row references once they are older than the
+// in-use grace, and keeps referenced ones and ones still being published.
+func TestCleanPrecomputeCacheRemovesUntrackedPublishedBytes(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	const fp = "fp-untracked-published"
+	mediaID := importProbedMedia(t, st, fp, "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+		videoStream("hevc", "Main 10", 0, ""),
+	})
+	cacheRoot := t.TempDir()
+	now := time.Now().UTC()
+	old := now.Add(-48 * time.Hour)
+	published := filepath.Join(cacheRoot, ".precompute-published")
+	tracked := filepath.Join(published, "6d65646961", "tracked")
+	purged := filepath.Join(published, "707572676564", "gone")
+	fresh := filepath.Join(published, "6d65646961", "just-renamed")
+	for _, dir := range []string{tracked, purged, fresh} {
+		writeCacheFile(t, dir, "segment")
+	}
+	for _, path := range []string{tracked, filepath.Join(tracked, "segment.m4s"), purged, filepath.Join(purged, "segment.m4s")} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertPlaybackRendition(ctx, store.PlaybackRendition{
+		ID: "untracked-kept", MediaID: mediaID, ContentFingerprint: fp,
+		Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady,
+		RungID: "480p", Codec: "h264", Height: 480, Bandwidth: 1_756_000,
+		Path: tracked, SizeBytes: 100, CreatedAt: now, LastUsedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// While an Encrypted Library is sealed its rows are unreadable, so the
+	// pass removes nothing.
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatalf("SetLibraryBacking encrypted: %v", err)
+	}
+	result, err := CleanPrecomputeCache(ctx, st, cacheRoot, PrecomputeCleanupPolicy{MaxBytes: 1 << 30}, now)
+	if err != nil {
+		t.Fatalf("CleanPrecomputeCache sealed: %v", err)
+	}
+	if result.UntrackedRemoved != 0 {
+		t.Fatalf("sealed: removed %d untracked dirs, want 0", result.UntrackedRemoved)
+	}
+	if _, err := os.Stat(purged); err != nil {
+		t.Fatalf("sealed: purged dir stat err = %v, want kept", err)
+	}
+
+	if err := st.SetLibraryBacking(ctx, "library-local", false, false); err != nil {
+		t.Fatalf("SetLibraryBacking plain: %v", err)
+	}
+	result, err = CleanPrecomputeCache(ctx, st, cacheRoot, PrecomputeCleanupPolicy{MaxBytes: 1 << 30}, now)
+	if err != nil {
+		t.Fatalf("CleanPrecomputeCache: %v", err)
+	}
+	if result.UntrackedRemoved != 1 {
+		t.Fatalf("removed %d untracked dirs, want 1", result.UntrackedRemoved)
+	}
+	if _, err := os.Stat(filepath.Dir(purged)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("purged media dir stat err = %v, want removed", err)
+	}
+	for _, kept := range []string{tracked, fresh} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("%s stat err = %v, want kept", kept, err)
+		}
+	}
+}

@@ -495,6 +495,38 @@ func (s *Store) ReadyPlaybackRenditionPaths(ctx context.Context) ([]string, erro
 	return paths, nil
 }
 
+// ReadyPlaybackRenditionPathsComplete returns the ready rendition paths of
+// every catalog plane, and whether that list covers every Library. It is not
+// complete while an Encrypted Library is sealed: its rows are unreadable, so
+// an unreferenced published directory may still be one of its renditions
+// (CORE-4033).
+func (s *Store) ReadyPlaybackRenditionPathsComplete(ctx context.Context) ([]string, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, false, err
+	}
+	encrypted, err := queryIDs[LibraryID](ctx, s.catalogR, `SELECT id FROM library WHERE encrypted != 0 ORDER BY id`)
+	if err != nil {
+		return nil, false, err
+	}
+	complete := true
+	for _, id := range encrypted {
+		if db := s.encryptedDBs[id]; db == nil || db.state != "unsealed-registered" || db.reader == nil || db.writer == nil {
+			complete = false
+		}
+	}
+	var paths []string
+	for _, plane := range s.playbackRenditionPlanesLocked() {
+		planePaths, err := readyPlaybackRenditionPathsFrom(ctx, plane.reader)
+		if err != nil {
+			return nil, false, err
+		}
+		paths = append(paths, planePaths...)
+	}
+	return paths, complete, nil
+}
+
 func readyPlaybackRenditionPathsFrom(ctx context.Context, reader *sql.DB) ([]string, error) {
 	rows, err := reader.QueryContext(ctx, `SELECT path FROM playback_rendition WHERE status = ?`, PlaybackRenditionReady)
 	if err != nil {

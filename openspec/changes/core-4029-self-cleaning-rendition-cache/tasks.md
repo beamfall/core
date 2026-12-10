@@ -30,3 +30,4 @@
 - [x] 5.3 Staging: refuse symlinks, recursive staleness
 - [x] 5.4 Probe the cache volume; zero budget empties the cache at startup; overflow keeps the cap
 - [x] 5.5 Library precompute Schedules plan against the effective budget (CORE-4063)
+- [x] 5.6 The hourly pass removes published directories no ready row references, such as purged Media's, skipping while an Encrypted Library is sealed (CORE-4033)
