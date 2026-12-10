@@ -657,6 +657,7 @@ func (r *Runner) ScaleImage(ctx context.Context, src string, width int, dst stri
 	if err != nil {
 		return err
 	}
+	still.turns = quarterTurnsFrom(ctx)
 	out, err := reserveOutput(dst)
 	if err != nil {
 		return err
@@ -704,6 +705,9 @@ func (r *Runner) ScaleImage(ctx context.Context, src string, width int, dst stri
 func stillFilters(still stillSource, width int, convert bool) string {
 	var filters []string
 	if f := orientationFilter(still.orientation); f != "" {
+		filters = append(filters, f)
+	}
+	if f := turnFilter(still.turns); f != "" {
 		filters = append(filters, f)
 	}
 	if !convert {

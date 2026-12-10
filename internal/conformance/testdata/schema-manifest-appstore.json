@@ -1500,6 +1500,11 @@
     "tier": "admin"
   },
   {
+    "field": "rotatemedia",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "runeventscompaction",
     "effect": "write",
     "tier": "admin"

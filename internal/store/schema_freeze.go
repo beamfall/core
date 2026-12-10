@@ -177,7 +177,9 @@ package store
 // Encrypted-library 0025 mirrors catalog 0159's live year index in the
 // owning Library plane.
 // Encrypted-library 0026 mirrors catalog 0160's Library-scoped Entity title prefix index.
+// Encrypted-library 0030 (CORE-2991) mirrors catalog 0169's photo orientation
+// override, read by primary key while deriving artwork.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 26
+	schemaFreezeEncryptedLibraryMigrations = 27
 )

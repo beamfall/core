@@ -1,13 +1,16 @@
 package artwork
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"image"
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1546,4 +1549,62 @@ func (p *perPathEmbeddedGrabber) EmbeddedArtwork(_ context.Context, src string, 
 		return nil, nil
 	}
 	return []byte("embedded jpeg"), nil
+}
+
+// turnScaler records the quarter turns each ScaleArtwork call was asked for.
+type turnScaler struct {
+	copyScaler
+	turns []int
+}
+
+func (t *turnScaler) ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error) {
+	t.turns = append(t.turns, ffmpeg.QuarterTurnsFromContext(ctx))
+	return t.copyScaler.ScaleArtwork(ctx, src, width, png)
+}
+
+func TestRotateImageStoresOverrideRebuildsDerivativesAndKeepsOriginal(t *testing.T) {
+	st := storetest.Open(t)
+	id, path := importImageFile(t, st, "photo", "jpg")
+	before, err := os.ReadFile(path) // #nosec G304 -- fixture path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	scaler := &turnScaler{}
+	svc := NewService(st, scaler, t.TempDir())
+	file, err := st.PrimaryMediaFile(t.Context(), id, store.LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeriveImage(t.Context(), id, path, file.ContentFingerprint); err != nil {
+		t.Fatal(err)
+	}
+	total, err := svc.RotateImage(t.Context(), id, 1)
+	if err != nil || total != 1 {
+		t.Fatalf("rotate = %d, %v; want 1", total, err)
+	}
+	if want := []int{0, 0, 0, 1, 1, 1}; !slices.Equal(scaler.turns, want) {
+		t.Fatalf("scale turns = %v, want %v", scaler.turns, want)
+	}
+	// A rescan derives again with the same fingerprint: the override stays and
+	// the current derivatives are not rebuilt.
+	if err := svc.DeriveImage(t.Context(), id, path, file.ContentFingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if len(scaler.turns) != 6 {
+		t.Fatalf("rescan rebuilt derivatives: %v", scaler.turns)
+	}
+	if got, _ := st.MediaOrientationOverride(t.Context(), id); got != 1 {
+		t.Fatalf("override after rescan = %d, want 1", got)
+	}
+	after, err := os.ReadFile(path) // #nosec G304 -- fixture path.
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("original file changed: %v", err)
+	}
+	// Rotating back to upright regenerates once more with no extra turn.
+	if total, err := svc.RotateImage(t.Context(), id, 3); err != nil || total != 0 {
+		t.Fatalf("rotate back = %d, %v", total, err)
+	}
+	if want := []int{0, 0, 0, 1, 1, 1, 0, 0, 0}; !slices.Equal(scaler.turns, want) {
+		t.Fatalf("scale turns = %v, want %v", scaler.turns, want)
+	}
 }

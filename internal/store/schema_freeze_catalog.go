@@ -201,4 +201,6 @@ package store
 // CORE-3878 adds 0165_copy_peak_facts, measured copy-video HLS peak evidence
 // keyed by content fingerprint, read by playback decisions and written by a
 // background scan, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 161
+// CORE-2991 adds 0169_media_orientation_override, one optional row per rotated
+// photo read by primary key while deriving artwork, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 162

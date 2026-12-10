@@ -179,6 +179,7 @@ var originalScopedFields = []string{
 	"unmatchedqueue",     // PIPE-1 (ADR-0003 §4): Unmatched-queue read
 	"dismissunmatched",   // PIPE-1/WEB-5G (ADR-0003 §4): dismiss an Unmatched-queue entry
 	"addmediaexternalid", // PIPE-1/WEB-5G (ADR-0003 §4): attach a manual external ID
+	"rotatemedia",        // CORE-2991: per-Media photo orientation override
 	"navoverride",        // WEB-5J (ADR-0061 §Layout editor): current nav/layout override blob
 	"navoverridehistory", // WEB-5J (ADR-0061 §Layout editor): audit log of prior overrides
 	"setnavoverride",     // WEB-5J (ADR-0061 §Layout editor): apply partial override patch

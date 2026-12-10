@@ -1588,6 +1588,11 @@
       "tier": "admin"
     },
     {
+      "field": "rotatemedia",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "runeventscompaction",
       "effect": "write",
       "tier": "admin"
@@ -61147,6 +61152,344 @@
         {
           "name": "version",
           "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "rotatemedia",
+      "kind": "object",
+      "children": [
+        {
+          "name": "accessRequest",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileID",
+              "kind": "scalar"
+            },
+            {
+              "name": "responder",
+              "kind": "scalar"
+            },
+            {
+              "name": "status",
+              "kind": "scalar"
+            },
+            {
+              "name": "ttlExpiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "verdict",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "artworkSlots",
+          "kind": "map",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "audienceScore",
+          "kind": "scalar",
+          "optional": true,
+          "nullable": true
+        },
+        {
+          "name": "audienceScoreLabel",
+          "kind": "map",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "audienceScoreVotes",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "certification",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "classLabel",
+          "kind": "map",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "credits",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "archetype",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "artworkSlots",
+                "kind": "map",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "attributes",
+                "kind": "map",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "entityID",
+                "kind": "scalar"
+              },
+              {
+                "name": "kind",
+                "kind": "scalar"
+              },
+              {
+                "name": "kindDisplayName",
+                "kind": "map",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "kindPluralDisplayName",
+                "kind": "map",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "relation",
+                "kind": "scalar"
+              },
+              {
+                "name": "title",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "archetype",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "artworkSlots",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "attributes",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "entityID",
+              "kind": "scalar"
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            },
+            {
+              "name": "kindDisplayName",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "kindPluralDisplayName",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "relation",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "durationSeconds",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "favorited",
+          "kind": "scalar"
+        },
+        {
+          "name": "headline",
+          "kind": "map",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "index",
+          "kind": "scalar",
+          "optional": true,
+          "nullable": true
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "live",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "locked",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "mediaClass",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "metadataAttribution",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "providerName",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "text",
+              "kind": "map",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "url",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "placeholderIcon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "playsAlone",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "selectPlays",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "sequence",
+          "kind": "scalar",
+          "optional": true,
+          "nullable": true
+        },
+        {
+          "name": "summary",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "videoHeight",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "videoWidth",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "year",
+          "kind": "scalar",
+          "optional": true
         }
       ]
     },
