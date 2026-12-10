@@ -7,9 +7,9 @@ import (
 )
 
 // libraryEntityCandidates reads the eligible untrashed Entities of one kind
-// as browse candidates. Their other browse keys come from the Media they reach
-// when a sort or filter needs them.
-func libraryEntityCandidates(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, restricted bool) ([]libraryBrowseCandidate, error) {
+// that visible keeps as browse candidates. Their other browse keys come from
+// the Media they reach when a sort or filter needs them.
+func libraryEntityCandidates(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, restricted bool, visible libraryEntityVisibility) ([]libraryBrowseCandidate, error) {
 	statement := `SELECT id, title FROM entity e WHERE library_id = ? AND kind = ? AND trashed_at_ms IS NULL`
 	args := []any{query.LibraryID, query.Kind}
 	if clause, sourceArgs := entityBrowseSourceSQL(query.BrowseSources[query.Kind]); clause != "" {
@@ -17,6 +17,9 @@ func libraryEntityCandidates(ctx context.Context, reader *sql.DB, query LibraryE
 		statement += ` AND ` + clause
 		args = append(args, sourceArgs...)
 	}
+	// #nosec G202 -- the visibility predicate is fixed SQL with bound args.
+	statement += visible.clause
+	args = append(args, visible.args...)
 	rows, err := reader.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
@@ -189,9 +192,7 @@ func (k *libraryEntityKeys) apply(c *libraryBrowseCandidate) {
 // child kind, in either link direction, that is not also a parent kind (the
 // rule libraryEntityLinks counts children by). Visibility is the caller's.
 func libraryEntityReachedMedia(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery) (map[EntityID][]MediaID, error) {
-	children := slices.DeleteFunc(slices.Clone(query.ChildKinds), func(kind string) bool {
-		return slices.Contains(query.ParentKinds, kind)
-	})
+	children := libraryEntityChildOnlyKinds(query)
 	args := []any{query.LibraryID, query.Kind}
 	owners := `SELECT id, id FROM items`
 	if len(children) > 0 {

@@ -190,6 +190,24 @@ func (plan libraryBrowsePlan) parentKinds(kind plugin.EntityKind) []string {
 	return names
 }
 
+// reachKinds maps every declared kind to the child kinds, not also parent
+// kinds, through whose linked Entities an Entity of that kind reaches Media:
+// the rule a listed kind's counts use, so the store judges a restricted
+// caller's visibility the same way for every kind (CORE-3832).
+func (plan libraryBrowsePlan) reachKinds() map[string][]string {
+	reach := map[string][]string{}
+	for _, kind := range plan.declared {
+		parents := plan.parentKinds(kind)
+		children := slices.DeleteFunc(plan.childKinds(kind.Name), func(name string) bool {
+			return slices.Contains(parents, name)
+		})
+		if len(children) > 0 {
+			reach[kind.Name] = children
+		}
+	}
+	return reach
+}
+
 // libraryBundle returns the plugin bundle a Library is bound to; a
 // plugin-less Library has none.
 func (h *Handler) libraryBundle(ctx context.Context, libraryID store.LibraryID) (plugin.Bundle, bool) {
@@ -236,10 +254,11 @@ func (h *Handler) libraryEntities(ctx context.Context, scope auth.Scope, req req
 	}
 	filter := scope.LibraryFilter()
 	sources := h.entityBrowseSources[bundle.ID]
+	reach := plan.reachKinds()
 	// The first read only totals the kinds, so the default kind is the first
 	// one the caller can actually browse.
 	totals, err := h.store.LibraryEntities(ctx, filter, store.LibraryEntitiesQuery{
-		LibraryID: libraryID, Kinds: names, BrowseSources: sources,
+		LibraryID: libraryID, Kinds: names, BrowseSources: sources, ReachKinds: reach,
 	})
 	if err != nil {
 		return LibraryEntitiesResponse{}, err
@@ -287,6 +306,7 @@ func (h *Handler) libraryEntities(ctx context.Context, scope auth.Scope, req req
 		ChildKinds:    childKinds,
 		ParentKinds:   parentKinds,
 		BrowseSources: sources,
+		ReachKinds:    reach,
 		Browse:        browse,
 		Limit:         limit,
 		Offset:        offset,

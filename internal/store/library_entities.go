@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"maps"
 	"slices"
+	"sort"
 )
 
 // maxLibraryEntityParents caps how many parent Entities one listed Entity
@@ -25,6 +28,12 @@ type LibraryEntitiesQuery struct {
 	ParentKinds []string
 	// BrowseSources restricts each named kind to Entities matching any source.
 	BrowseSources map[string][]EntityBrowseSource
+	// ReachKinds names, per kind, the kinds whose linked Entities' Media an
+	// Entity of that kind reaches, for a kind other than the listed one (the
+	// listed kind reaches through ChildKinds that are not ParentKinds). A
+	// restricted caller sees an Entity that reaches Media only while one of
+	// them is visible (CORE-3832); a kind left out reaches only its own Media.
+	ReachKinds map[string][]string
 	// Browse sorts and filters the listed kind the way LibraryBrowse sorts and
 	// filters Media (CORE-2440); its LibraryID, FacetEntityKinds, Limit and
 	// Offset are ignored. The zero value lists in title order, unfiltered.
@@ -66,7 +75,10 @@ type LibraryEntitiesResult struct {
 // browse order and filtered as query.Browse asks, with each kind's total. Visibility is the Library browse's: a
 // Library the filter hides, or a sealed Encrypted Library, lists nothing, and
 // trashed Entities are omitted. Media counts honour the certification
-// ceiling, so a count never includes Media the caller cannot see.
+// ceiling, so a count never includes Media the caller cannot see. Under a
+// ceiling an Entity that reaches Media but none the caller can see is left
+// out of every total, the page, the letters, bylines and child counts
+// (CORE-3832); an Entity that reaches no Media is listed as before.
 func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query LibraryEntitiesQuery) (LibraryEntitiesResult, error) {
 	empty := LibraryEntitiesResult{Totals: map[string]int{}, Items: []LibraryEntity{}, Letters: []LibraryBrowseLetter{}}
 	if query.LibraryID == "" {
@@ -106,6 +118,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	var (
 		found      bool
 		restricted bool
+		pluginID   string
 		reader     = s.catalogR
 		certify    = func() (string, []any) {
 			return certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
@@ -115,6 +128,10 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 		if library.ID != query.LibraryID || !libraryVisible(library, filter) {
 			continue
 		}
+		pluginID = ""
+		if library.PluginID != nil {
+			pluginID = *library.PluginID
+		}
 		if library.Encrypted {
 			// A sealed Encrypted Library has no readable plane: it lists nothing.
 			db := s.encryptedDBs[library.ID]
@@ -122,10 +139,6 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 				continue
 			}
 			reader = db.reader
-			pluginID := ""
-			if library.PluginID != nil {
-				pluginID = *library.PluginID
-			}
 			certify = func() (string, []any) {
 				return planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 			}
@@ -136,8 +149,19 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if !found {
 		return empty, nil
 	}
+	reach := maps.Clone(query.ReachKinds)
+	if reach == nil {
+		reach = map[string][]string{}
+	}
+	if query.Kind != "" {
+		reach[query.Kind] = libraryEntityChildOnlyKinds(query)
+	}
+	// Reached Media all belong to this one Library, so the plane form of the
+	// certification clause applies in both planes.
+	certClause, certArgs := planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	visible := libraryEntityVisibleSQL(query.LibraryID, reach, certClause, certArgs)
 
-	totals, err := libraryEntityTotals(ctx, reader, query)
+	totals, err := libraryEntityTotals(ctx, reader, query, visible)
 	if err != nil {
 		return empty, err
 	}
@@ -145,7 +169,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if query.Kind == "" || (slices.Contains(query.Kinds, query.Kind) && result.Total == 0) {
 		return result, nil
 	}
-	candidates, err := libraryEntityCandidates(ctx, reader, query, restricted)
+	candidates, err := libraryEntityCandidates(ctx, reader, query, restricted, visible)
 	if err != nil {
 		return empty, err
 	}
@@ -174,7 +198,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if len(result.Items) == 0 {
 		return result, nil
 	}
-	children, err := libraryEntityLinks(ctx, reader, query, index, &result)
+	children, err := libraryEntityLinks(ctx, reader, query, visible, index, &result)
 	if err != nil {
 		return empty, err
 	}
@@ -184,8 +208,71 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	return result, nil
 }
 
-// libraryEntityTotals counts the Library's eligible untrashed Entities of each kind.
-func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery) (map[string]int, error) {
+// libraryEntityVisibility is a predicate on an Entity aliased e and its
+// bound args; an empty clause keeps every Entity.
+type libraryEntityVisibility struct {
+	clause string
+	args   []any
+}
+
+// libraryEntityVisibleSQL renders the predicate that keeps an Entity aliased e
+// for a caller whose certification clause for the Library is certClause (on
+// Media aliased m): an Entity that reaches no untrashed Media of the Library
+// stays, and one that does stays only while a reached Media passes certClause,
+// the Media browse's ceiling, AccessGrant and Locked rule. Reached Media are
+// linked from the Entity or from an untrashed Entity of the Library linked to
+// it in either direction whose kind reach lists for the Entity's kind. An
+// empty certClause renders no predicate, so unrestricted reads are unchanged.
+func libraryEntityVisibleSQL(libraryID LibraryID, reach map[string][]string, certClause string, certArgs []any) libraryEntityVisibility {
+	if certClause == "" {
+		return libraryEntityVisibility{}
+	}
+	var pairs []string
+	for kind, children := range reach {
+		for _, child := range children {
+			pairs = append(pairs, kind+"\x1f"+child)
+		}
+	}
+	sort.Strings(pairs)
+	owners := `SELECT e.id`
+	ownerArgs := []any{}
+	if len(pairs) > 0 {
+		encoded, err := json.Marshal(pairs)
+		if err != nil {
+			// A string slice always encodes; reach only the Entity's own Media.
+			encoded = []byte("[]")
+		}
+		for _, side := range [][2]string{{"to_entity_id", "from_entity_id"}, {"from_entity_id", "to_entity_id"}} {
+			owners += `
+				UNION SELECT vc.id FROM entity_relation vl JOIN entity vc ON vc.id = vl.` + side[0] + `
+				WHERE vl.` + side[1] + ` = e.id AND vc.id <> e.id AND vc.library_id = ? AND vc.trashed_at_ms IS NULL
+					AND (e.kind || char(31) || vc.kind) IN (SELECT value FROM json_each(?))`
+			ownerArgs = append(ownerArgs, libraryID, string(encoded))
+		}
+	}
+	reached := `SELECT 1 FROM entity_relation vr CROSS JOIN media m ON m.id = vr.to_media_id
+			WHERE vr.to_media_id IS NOT NULL AND m.trashed_at_ms IS NULL AND m.library_id = ?
+				AND vr.from_entity_id IN (` + owners + `)`
+	reachedArgs := append([]any{libraryID}, ownerArgs...)
+	args := slices.Concat(reachedArgs, reachedArgs, certArgs)
+	return libraryEntityVisibility{
+		clause: `
+		AND (NOT EXISTS (` + reached + `) OR EXISTS (` + reached + certClause + `))`,
+		args: args,
+	}
+}
+
+// libraryEntityChildOnlyKinds is the query's child kinds that are not also
+// parent kinds: the kinds libraryEntityLinks counts as children.
+func libraryEntityChildOnlyKinds(query LibraryEntitiesQuery) []string {
+	return slices.DeleteFunc(slices.Clone(query.ChildKinds), func(kind string) bool {
+		return slices.Contains(query.ParentKinds, kind)
+	})
+}
+
+// libraryEntityTotals counts the Library's eligible untrashed Entities of each
+// kind that visible keeps.
+func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, visible libraryEntityVisibility) (map[string]int, error) {
 	totals := map[string]int{}
 	if len(query.Kinds) == 0 {
 		return totals, nil
@@ -203,10 +290,11 @@ func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntit
 			args = append(args, sourceArgs...)
 		}
 	}
+	args = append(args, visible.args...)
 	// #nosec G202 -- interpolated SQL is built from fixed fragments and placeholders.
 	rows, err := reader.QueryContext(ctx, `
 		SELECT kind, COUNT(*) FROM entity e
-		WHERE library_id = ? AND trashed_at_ms IS NULL AND kind IN (`+sqlPlaceholders(len(query.Kinds))+`)`+eligibility+`
+		WHERE library_id = ? AND trashed_at_ms IS NULL AND kind IN (`+sqlPlaceholders(len(query.Kinds))+`)`+eligibility+visible.clause+`
 		GROUP BY kind
 	`, args...)
 	if err != nil {
@@ -225,10 +313,10 @@ func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntit
 }
 
 // libraryEntityLinks fills each listed Entity's child count and parents from
-// the Entities linked to it in either direction, and returns each listed
-// Entity's child Entity ids for the Media count. Parents keep relation sort
-// order, then title.
-func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, index map[EntityID]int, result *LibraryEntitiesResult) (map[EntityID][]EntityID, error) {
+// the Entities linked to it in either direction that visible keeps, and
+// returns each listed Entity's child Entity ids for the Media count. Parents
+// keep relation sort order, then title.
+func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, visible libraryEntityVisibility, index map[EntityID]int, result *LibraryEntitiesResult) (map[EntityID][]EntityID, error) {
 	children := map[EntityID][]EntityID{}
 	kinds := slices.Concat(query.ParentKinds, query.ChildKinds)
 	if len(kinds) == 0 {
@@ -246,7 +334,8 @@ func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntiti
 	for _, kind := range kinds {
 		args = append(args, kind)
 	}
-	// #nosec G202 -- only generated placeholders are interpolated; ids and kinds are bound args.
+	args = append(args, visible.args...)
+	// #nosec G202 -- only generated placeholders and fixed visibility SQL are interpolated; ids and kinds are bound args.
 	rows, err := reader.QueryContext(ctx, `
 		WITH linked(item_id, other_id, sort_order) AS (
 			SELECT from_entity_id, to_entity_id, sort_order FROM entity_relation
@@ -259,7 +348,7 @@ func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntiti
 		FROM linked
 		JOIN entity e ON e.id = linked.other_id
 		WHERE e.id <> linked.item_id AND e.library_id = ? AND e.trashed_at_ms IS NULL
-			AND e.kind IN (`+sqlPlaceholders(len(kinds))+`)
+			AND e.kind IN (`+sqlPlaceholders(len(kinds))+`)`+visible.clause+`
 		GROUP BY linked.item_id, e.id
 		ORDER BY linked.item_id, (link_order IS NULL), link_order, e.title COLLATE NOCASE, e.id
 	`, args...)
