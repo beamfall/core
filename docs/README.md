@@ -42,6 +42,7 @@ Generated machine-readable API references live beside the API reference as `llms
 - [Domain-language index](../CONTEXT.md)
 - [Glossary](glossary/core-platform-entities.md)
 - [Web app flows and sitemap](web/flows/README.md) (Corvint flow documentation)
+- [Web responsive matrix](web/responsive-matrix.md) (views, sizes and checks of the responsive sweep)
 
 ## Product and interface contracts
 
