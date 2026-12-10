@@ -171,9 +171,11 @@ describe("ADR-0100 web a11y conformance — Viewer (browse)", () => {
 describe("ADR-0100 web a11y conformance — Console (Plugins)", () => {
   it("renders no axe violations with reachable, labelled controls", async () => {
     const { container } = render(
-      <I18nProvider>
-        <Plugins />
-      </I18nProvider>,
+      <MemoryRouter>
+        <I18nProvider>
+          <Plugins />
+        </I18nProvider>
+      </MemoryRouter>,
     );
     await screen.findAllByText("Studio Metadata");
     // Details are collapsed by default (CORE-1115); open them so axe also
