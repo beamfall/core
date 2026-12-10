@@ -12,6 +12,7 @@ coverage.out
 /.cache/
 /.venv-skillopt/
 /.data/
+/.dev-plugin-registry/
 /.env
 *.db
 *.sqlite
