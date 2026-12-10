@@ -1361,8 +1361,8 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	path := filepath.Join(mediaDir, rungID, file)
 
 	var run *encoderRun
-	switch {
-	case file == "index.m3u8":
+	switch file {
+	case "index.m3u8":
 		if session.durationSeconds > 0 {
 			return artifactObservation{path: path}, nil // synthesized at session creation
 		}
@@ -1374,7 +1374,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 		} else if run, err = s.ensureRung(ctx, key, session, rung, 0, path, false); err != nil {
 			return artifactObservation{}, err
 		}
-	case file == initSegmentName:
+	case initSegmentName:
 		if leader != nil && leader != session {
 			s.mu.Lock()
 			run = leader.run
