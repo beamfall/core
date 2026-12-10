@@ -1,0 +1,137 @@
+# Web responsive matrix
+
+Which views of Core's web app (`internal/web/app`) the responsive sweep visits, at which sizes, and
+how each one is reached. The sweep is [`e2e/responsive.spec.ts`](../../internal/web/app/e2e/responsive.spec.ts)
+(CORE-4059); the view list comes from the UI state inventory
+([`e2e/lib/ui-states.mjs`](../../internal/web/app/e2e/lib/ui-states.mjs)) plus the player surfaces it
+has no row for, and the navigation to each one is shared with `ui-states.spec.ts` through
+[`e2e/lib/screens.ts`](../../internal/web/app/e2e/lib/screens.ts). When a route is added to the
+inventory the sweep picks it up; add a row here in the same change.
+
+## Sizes
+
+| Set | Sizes |
+|---|---|
+| Full (`BEAMFALL_WEB_E2E_RESPONSIVE=full`) | 360, 390, 768, 1024, 1280, 1440 and 1920 wide at 900 tall; 1280×600 (short laptop); 844×390 (landscape phone) |
+| Smoke (`BEAMFALL_WEB_E2E_RESPONSIVE=smoke`, the `make` default) | 390×844, 768×1024, 1440×900 |
+| Live resize (both sets) | one page loaded at 1440, resized to 1280, 1024, 768, 390, then back up to 1440, checked at each step |
+
+## Checks at each size
+
+| Check | Fails when |
+|---|---|
+| `doc-overflow`, `main-overflow` | the document or a `main` element is wider than the viewport (`scrollWidth > clientWidth`) |
+| `content-clipped` | an element inside `main` runs past the right edge and an ancestor clips it, outside any horizontal scroller |
+| `action-offscreen` | a visible button, link, tab or field in the first screenful sits partly outside the viewport and is not inside a horizontal scroller (shelves and tab strips scroll by design) |
+| `action-covered` | `elementFromPoint` at the control's centre hits something that is neither the control nor part of it. Content under a fixed bar counts only if it stays there with every scroller at its end (measured a second time, scrolled to the bottom) |
+| `fixed-overlap` | two fixed or sticky bars that are not nested overlap and the overlap hides a control of the one underneath |
+| `text-squeezed` | text is pressed into a column under three characters wide and several lines tall (a flex item with no room) |
+| `dialog-overflow` | an open dialog extends past the viewport |
+| `nav-unreachable` | the shell shows no navigation links, or at phone width the Navigation button does not open a drawer with links that closes on Escape, or (Manage and Console below 768px) the section menu toggle does not open on links |
+| `console-error`, `load-failed` | the page logs an error, or the view could not be reached at that size |
+
+Known breakage is listed in `RESPONSIVE_GAPS` in the spec, keyed by view and check, with the ticket
+that fixes it; delete the entry in the fixing change.
+
+## Running it
+
+```sh
+make web-e2e-responsive                                   # default sizes
+make web-e2e-responsive RESPONSIVE=full                   # every size
+make web-e2e-responsive RESPONSIVE=full SHOTS=/tmp/shots  # plus screenshots and findings.jsonl
+node script/web-responsive-sheet.mjs /tmp/shots           # contact sheet of the findings
+```
+
+The sweep is not part of the smoke gate: the full set is about 1,400 checkpoints. It runs muted
+(`--mute-audio`, like every Chromium project).
+
+## Views
+
+The fixture is what the sweep does to reach the view; "development seed" is the `serve -seed
+development` server `e2e/global-setup.ts` boots, signed in as the console (owner) profile.
+
+| Area | Route | Fixture |
+|---|---|---|
+| Onboarding | `/setup` | `/api/setup` stubbed `{required:true}` (fresh server) |
+| Onboarding | `/enroll` | unenrolled view of the enroll page (console storage state; page renders regardless) |
+| Onboarding | `/promote` | console storage state |
+| Onboarding | `/join/:code` | literal `:code` (unknown-code error state) |
+| Viewer | `/` | development seed |
+| Viewer | `/n/:nodeId` | first seeded library node from the home sidebar |
+| Viewer | `/n/:nodeId/all` | seeded library node |
+| Viewer | `/n/:nodeId/collections` | seeded library node |
+| Viewer | `/n/:nodeId/categories` | seeded library node |
+| Viewer | `/n/:nodeId/feeds` | seeded library node; `FeedSubscriptions` stubbed (one feed) |
+| Viewer | `/n/:nodeId/favorites` | literal `:nodeId` (redirect/empty) |
+| Viewer | `/n/:nodeId/feeds/:subscriptionId` | `FeedSubscriptions` + `SubscriptionEntries` stubbed |
+| Viewer | `/entity/:entityId` | `Entity` + `MediaForEntity` stubbed (category) |
+| Viewer | `/credits/*` | seeded `media-alpha` |
+| Viewer | `/seeall/:sourceId` | first See all on the seeded home |
+| Viewer | `/collections` | development seed |
+| Viewer | `/collections/:libraryId/:collectionId` | `Collections` + `CollectionItems` stubbed |
+| Viewer | `/search` | development seed |
+| Viewer | `/plugin/:pluginID/:surfaceID` | `PluginSurfaces` + `PluginSurfaceQuery` stubbed |
+| Viewer | `/mydata` | development seed |
+| Viewer | `/favorites` | development seed |
+| Viewer | `/history` | development seed |
+| Viewer | `/playlists` | development seed |
+| Viewer | `/playlists/smart/:smartId` | `SmartCollections` + `SmartCollectionItems` stubbed |
+| Viewer | `/playlists/:playlistId` | `Collections` stubbed |
+| Viewer | `/notifications` | development seed |
+| Viewer | `/remote` | development seed |
+| Viewer | `/play-on` | development seed |
+| Viewer | `/profiles` | development seed |
+| Viewer | `/settings` | development seed |
+| Viewer | `/view/*` | `Media` stubbed as an image (photos) |
+| Viewer | `/slideshow` | `?source=all-items` on the seed |
+| Viewer | `/party` | `PartySession` stubbed null (karaoke host start form) |
+| Viewer | `/party/stage/:sessionID` | `PartyScreenRegister`/`PartyStage` stubbed (between songs) |
+| Viewer | `/watch/*` | seeded video `media-alpha` (video player) |
+| Manage | `/manage/libraries` | development seed |
+| Manage | `/manage/operations` | development seed |
+| Manage | `/manage/convert` | development seed |
+| Manage | `/manage/rename` | development seed |
+| Manage | `/manage/upload` | development seed |
+| Manage | `/manage/trash` | development seed |
+| Manage | `/manage/backups` | development seed |
+| Manage | `/manage/subscriptions` | development seed |
+| Manage | `/manage/collections` | development seed |
+| Manage | `/manage/bulk` | development seed |
+| Manage | `/manage/tags` | development seed |
+| Manage | `/manage/curation` | development seed |
+| Manage | `/manage/entities` | development seed |
+| Manage | `/manage/items` | development seed |
+| Manage | `/manage/items/:mediaID` | seeded `media-alpha` |
+| Manage | `/manage/artwork` | development seed |
+| Manage | `/manage/markers` | development seed |
+| Manage | `/manage/field-locks` | development seed |
+| Manage | `/manage/navigation` | development seed |
+| Manage | `/manage/unmatched` | development seed |
+| Manage | `/manage/restrictions` | development seed |
+| Manage | `/manage/profile` | development seed |
+| Console | `/console` | development seed |
+| Console | `/console/operations` | development seed |
+| Console | `/console/sessions` | development seed |
+| Console | `/console/history` | development seed |
+| Console | `/console/stalls` | development seed |
+| Console | `/console/health` | development seed |
+| Console | `/console/activity` | development seed |
+| Console | `/console/logs` | development seed |
+| Console | `/console/libraries` | development seed |
+| Console | `/console/plugins` | development seed |
+| Console | `/console/plugin-store` | development seed |
+| Console | `/console/access` | development seed |
+| Console | `/console/schedules` | development seed |
+| Console | `/console/remote` | development seed |
+| Console | `/console/api` | development seed |
+| Console | `/console/webhooks` | development seed |
+| Console | `/console/jellyfin-compat` | development seed |
+| Console | `/console/backups` | development seed |
+| Console | `/console/retention` | development seed |
+| Console | `/console/identification` | development seed |
+| Console | `/console/migrate` | development seed |
+| Console | `/console/updates` | development seed |
+| Console | `/console/config` | development seed |
+| Viewer | `/media/*` (video detail) | seeded `media-alpha` |
+| Player | `/watch/*` (audio Now Playing, fullscreen) | synthetic album: `routeSyntheticAlbum` (lib/synthetic-audio.ts) |
+| Player | mini player (Now Playing bar over Browse) | synthetic album, Play, then Back |
