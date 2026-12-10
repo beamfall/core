@@ -42,6 +42,11 @@ jobs:
         working-directory: beamfall
         env:
           BEAMFALL_WORKSPACE: ${{ github.workspace }}
+          # The detached checkout holds Core alone: the web, Apple and Android client repos are
+          # not cloned (Apple and Android are private). Missing client repos are reported as SKIP
+          # instead of failing; repos that are present are still checked, release mode still
+          # refuses this waiver, and the local landing gate runs with every sibling.
+          ALLOW_MISSING_NATIVE_REPOS: "1"
         run: script/clean-checkout-canary.sh --repo beamfall
 
   alert-on-failure:
