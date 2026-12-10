@@ -1,4 +1,4 @@
-import { Blocks, Clapperboard, Film, type LucideIcon, Tv } from "lucide-react";
+import { Blocks, Clapperboard, Film, type LucideIcon, RadioTower, Tv } from "lucide-react";
 import { displayString } from "@/lib/display";
 import type { DisplayString, PluginSummary } from "@/lib/graphql/types";
 import { libraryIcon } from "@/lib/libraryIcons";
@@ -81,6 +81,7 @@ const HIDDEN_SCOPES: Readonly<Record<string, readonly string[]>> = { filmtv: ["m
 /** The symbol for a plugin, for lists of plugins and the types they offer. */
 export function pluginIcon(pluginID: string): LucideIcon {
   if (pluginID in SCOPE_PRESETS) return Clapperboard;
+  if (pluginID === "livetv") return RadioTower;
   return libraryIcon(PLUGIN_ICON_NAMES[pluginID]) ?? Blocks;
 }
 
@@ -131,4 +132,159 @@ export function libraryTypeOptions(
 
 function presetFor(pluginID: string, scope: string): ScopePreset | undefined {
   return SCOPE_PRESETS[pluginID]?.find((preset) => preset.value === scope);
+}
+
+// How a new Library of a type is set up (CORE-4015), read from what its plugin
+// already declares, by the rules the server applies: a `live-source` plugin
+// reads a provider's playlist and guide (graph liveSourceRefusesRoots), a
+// plugin with a `subscriptions` importer follows feeds (graph feedLibraries),
+// and anything else reads folders on the server.
+
+export type LibrarySetupKind = "folder" | "feed" | "provider";
+
+/** The importer category that makes a plugin's Libraries follow feeds. */
+export const FEED_IMPORTER_CATEGORY = "subscriptions";
+
+/** The plugins with a feed importer, from the server's importer list. */
+export function feedPluginIDs(
+  importers: readonly { pluginID: string; categories: readonly string[] | null }[],
+): Set<string> {
+  return new Set(
+    importers
+      .filter((importer) => importer.categories?.includes(FEED_IMPORTER_CATEGORY))
+      .map((importer) => importer.pluginID),
+  );
+}
+
+export function librarySetupKind(
+  plugin: PluginSummary | undefined,
+  feedPlugins: ReadonlySet<string>,
+): LibrarySetupKind {
+  if (isLiveSourcePlugin(plugin)) return "provider";
+  if (plugin && feedPlugins.has(plugin.id)) return "feed";
+  return "folder";
+}
+
+// What each first-party type is, in a line, and what to call it when its
+// plugin is not installed. Presentation only: the kind still comes from the
+// plugin once it is installed, and a plugin missing here gets its kind's line.
+interface KnownType {
+  key: string;
+  pluginID: string;
+  label: StringKey;
+  description: StringKey;
+  kind: LibrarySetupKind;
+}
+
+const KNOWN_TYPES: readonly KnownType[] = [
+  {
+    key: "filmtv/films",
+    pluginID: "filmtv",
+    label: "setupTypeFilms",
+    description: "libraryDescFilms",
+    kind: "folder",
+  },
+  {
+    key: "filmtv/tvshows",
+    pluginID: "filmtv",
+    label: "setupTypeTVShows",
+    description: "libraryDescTVShows",
+    kind: "folder",
+  },
+  {
+    key: "music",
+    pluginID: "music",
+    label: "libraryTypeMusic",
+    description: "libraryDescMusic",
+    kind: "folder",
+  },
+  {
+    key: "audiobook",
+    pluginID: "audiobook",
+    label: "libraryTypeAudiobooks",
+    description: "libraryDescAudiobooks",
+    kind: "folder",
+  },
+  {
+    key: "photos",
+    pluginID: "photos",
+    label: "libraryTypePhotos",
+    description: "libraryDescPhotos",
+    kind: "folder",
+  },
+  {
+    key: "familyarchive",
+    pluginID: "familyarchive",
+    label: "libraryTypeArchive",
+    description: "libraryDescArchive",
+    kind: "folder",
+  },
+  {
+    key: "karaoke",
+    pluginID: "karaoke",
+    label: "libraryTypeKaraoke",
+    description: "libraryDescKaraoke",
+    kind: "folder",
+  },
+  {
+    key: "podcasts",
+    pluginID: "podcasts",
+    label: "libraryTypePodcasts",
+    description: "libraryDescPodcasts",
+    kind: "feed",
+  },
+  {
+    key: "livetv",
+    pluginID: "livetv",
+    label: "libraryTypeLiveTV",
+    description: "libraryDescLiveTV",
+    kind: "provider",
+  },
+];
+
+const KIND_DESCRIPTIONS: Record<LibrarySetupKind, StringKey> = {
+  folder: "libraryDescFolder",
+  feed: "libraryDescFeed",
+  provider: "libraryDescProvider",
+};
+
+/** One line on what a type is, for the add-library picker. */
+export function libraryTypeDescription(
+  key: string,
+  kind: LibrarySetupKind,
+  t: (key: StringKey) => string,
+): string {
+  return t(KNOWN_TYPES.find((known) => known.key === key)?.description ?? KIND_DESCRIPTIONS[kind]);
+}
+
+/** A first-party type whose plugin is not installed. */
+export interface MissingLibraryType {
+  key: string;
+  label: string;
+  description: string;
+  kind: LibrarySetupKind;
+  icon: LucideIcon;
+}
+
+/**
+ * The first-party types the given plugins do not offer, to show muted with a
+ * way to install them. Provider types are left out where `hideProviders` (App
+ * Store and Play hosts, ADR-0244 D6).
+ */
+export function missingLibraryTypes(
+  plugins: readonly PluginSummary[],
+  t: (key: StringKey) => string,
+  hideProviders: boolean,
+): MissingLibraryType[] {
+  const installed = new Set(plugins.map((plugin) => plugin.id));
+  return KNOWN_TYPES.filter(
+    (known) => !installed.has(known.pluginID) && !(hideProviders && known.kind === "provider"),
+  ).map((known) => ({
+    key: known.key,
+    label: t(known.label),
+    description: t(known.description),
+    kind: known.kind,
+    icon:
+      presetFor(known.pluginID, known.key.split("/")[1] ?? "")?.icon ?? pluginIcon(known.pluginID),
+  }));
 }
