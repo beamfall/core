@@ -43,6 +43,7 @@ import { useListingRows } from "../components/useListingRows";
 import { useRelationProbe } from "../components/useRelationProbe";
 import { ViewerActions } from "../components/ViewerActions";
 import { artworkBucketURL, artworkSrcSet } from "../lib/artwork";
+import { hasSquareArt } from "../lib/cardArt";
 import {
   childContainerCandidates,
   nextUpChild,
@@ -252,6 +253,15 @@ export function EntityPage() {
   // The listed Media once known to be all audio: what Shuffle plays, and for a
   // container the sign to name its people under the title.
   const isAudio = isAudioListing(fallback ?? NO_ITEMS, listing.rows ?? {});
+  // Listening artwork is square (CORE-2362): an album, artist, playlist or
+  // podcast hero frames its art 1:1, a film or show keeps the 2:3 poster
+  // (CORE-4032). The card that opened the page says so first; else the
+  // Entity's own listing, all audio Media or all square-art containers.
+  const squareArt =
+    hasSquareArt(navPreview ?? undefined) ||
+    !!entity?.audioForm ||
+    isAudio ||
+    (!!fallback && fallback.length > 0 && fallback.every((item) => hasSquareArt(item)));
   // The primary action names the child it plays by its plugin ordinal
   // (CORE-2826); a listening page keeps the plain label.
   const nextUpOrdinalText = nextUp && !isAudio ? nextUpOrdinal(nextUp.item, displayLocale) : "";
@@ -645,7 +655,7 @@ export function EntityPage() {
               {photo && (
                 <div className="bf-entity-poster">
                   <img
-                    className="bf-detail-poster bf-entity-photo"
+                    className={`bf-detail-poster bf-entity-photo${squareArt ? " bf-entity-photo-square" : ""}`}
                     src={artworkBucketURL(photo, "w320")}
                     srcSet={artworkSrcSet(photo, ["w320", "w640"])}
                     sizes="(max-width: 640px) 120px, 200px"

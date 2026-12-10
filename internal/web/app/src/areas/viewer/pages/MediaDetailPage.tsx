@@ -47,7 +47,7 @@ import { useListingRows } from "../components/useListingRows";
 import { ViewerActions } from "../components/ViewerActions";
 import { WatchTogetherButton } from "../components/WatchTogetherButton";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
-import { artFrameClass } from "../lib/cardArt";
+import { artFrameClass, hasSquareArt } from "../lib/cardArt";
 import { timeLeftLabel } from "../lib/cardState";
 import {
   audioPeople,
@@ -427,7 +427,7 @@ export function MediaDetailPage() {
         ) : (
           // Back sits where the loaded stage puts it, so it does not move when the item paints.
           <div className="bf-detail bf-media-detail">
-            <DetailSkeleton label={t("loading")} back={back} />
+            <DetailSkeleton label={t("loading")} back={back} square={hasSquareArt(card)} />
           </div>
         )}
       </AppShell>
@@ -561,7 +561,7 @@ export function MediaDetailPage() {
           <div className="bf-detail-lockup" data-wide={still ? "" : undefined}>
             <DetailPoster
               url={poster}
-              mediaClass={card?.mediaClass}
+              mediaClass={media?.mediaClass ?? card?.mediaClass}
               placeholderIcon={card?.placeholderIcon ?? media?.placeholderIcon}
               wide={!!still}
               edit={
@@ -1104,6 +1104,7 @@ function DetailPoster({
             <PosterPickerDialog
               mediaID={edit.mediaID}
               title={edit.title}
+              square={hasSquareArt({ mediaClass })}
               returnFocus={editRef}
               onChanged={edit.onChanged}
               onClose={() => setPicking(false)}
@@ -1169,12 +1170,24 @@ function OverviewPlaceholder() {
  * backdrop space, poster, title, meta line, overview, actions and item actions,
  * so the stage does not grow when the item paints.
  */
-function DetailSkeleton({ label, back }: { label: string; back?: ReactNode }) {
+function DetailSkeleton({
+  label,
+  back,
+  square = false,
+}: {
+  label: string;
+  back?: ReactNode;
+  /** Listening artwork is square (CORE-4032). */
+  square?: boolean;
+}) {
   return (
     <div className="bf-detail-stage" data-backdrop="">
       {back}
       <div className="bf-detail-lockup" role="status" aria-busy="true" aria-label={label}>
-        <Skeleton aria-hidden className="bf-detail-poster aspect-[2/3]" />
+        <Skeleton
+          aria-hidden
+          className={`bf-detail-poster ${square ? "aspect-square" : "aspect-[2/3]"}`}
+        />
         <div className="bf-detail-copy" aria-hidden>
           <Skeleton className="h-9 w-3/4" />
           <FactsPlaceholder />

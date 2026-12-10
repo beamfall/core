@@ -1182,6 +1182,31 @@ describe("EntityPage listening over a Media-only detail Layout (CORE-2362)", () 
     },
   );
 
+  it("frames an album's cover square, not in the 2:3 poster frame (CORE-4032)", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({ ...record, artworkSlots: { poster: "/a/album" } });
+    const { container } = renderEntity();
+    await act(async () => {});
+    await act(async () => {});
+
+    const photo = container.querySelector(".bf-entity-photo");
+    expect(photo).not.toBeNull();
+    expect(photo).toHaveClass("bf-entity-photo-square");
+  });
+
+  it("frames the cover square as soon as an audio card opens the page (CORE-4032)", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({ ...record, artworkSlots: { poster: "/a/album" } });
+    vi.mocked(fetchMediaForEntity).mockReturnValue(new Promise(() => {}));
+    const { container } = renderEntity(
+      entityLinkState(
+        { id: "e1", title: "Preview", kind: "record", mediaClass: "audio" },
+        identity,
+      ),
+    );
+    await act(async () => {});
+
+    expect(container.querySelector(".bf-entity-photo")).toHaveClass("bf-entity-photo-square");
+  });
+
   it("lists the tracks in order with artist and duration instead of the Layout's rows", async () => {
     renderEntity();
     await act(async () => {});
@@ -1387,6 +1412,19 @@ describe("EntityPage hero (CORE-2441)", () => {
     expect(screen.getByText("Part one")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Parts" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "People" })).toBeInTheDocument();
+  });
+
+  it("keeps a video container's poster in the 2:3 frame (CORE-4032)", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue(show);
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { ...related, id: "m1", kind: "media", mediaClass: "video" },
+    ]);
+    const { container } = renderEntity();
+    await act(async () => {});
+
+    const photo = container.querySelector(".bf-entity-photo");
+    expect(photo).not.toBeNull();
+    expect(photo).not.toHaveClass("bf-entity-photo-square");
   });
 
   it("degrades without a backdrop or overview", async () => {

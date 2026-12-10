@@ -241,6 +241,11 @@
   background: var(--bg-raised);
 }
 
+/* Listening artwork (album, artist, playlist, podcast) is square (CORE-4032). */
+[data-register="viewer"] .bf-entity-photo.bf-entity-photo-square {
+  aspect-ratio: 1 / 1;
+}
+
 /* Hero (CORE-2441): the poster carries the unwatched count; the next-up line
  * leads with an "On deck" eyebrow and names the child once (CORE-2510). */
 [data-register="viewer"] .bf-entity-poster {

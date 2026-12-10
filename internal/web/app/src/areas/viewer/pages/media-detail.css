@@ -914,6 +914,11 @@
     opacity var(--duration-fast) var(--ease-standard);
 }
 
+/* Listening artwork candidates are square (CORE-4032). */
+[data-register="viewer"] .bf-poster-picker-art.bf-poster-picker-art-square {
+  aspect-ratio: 1 / 1;
+}
+
 [data-register="viewer"] .bf-poster-picker-art img {
   width: 100%;
   height: 100%;
