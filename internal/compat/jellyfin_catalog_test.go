@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -771,6 +772,59 @@ func TestIndexCacheCarriesAbsentIDs(t *testing.T) {
 	c.store("k", visible, second, read.Add(time.Second))
 	if !second.isAbsent("a") || second.isAbsent("b") {
 		t.Fatalf("carried absent = a:%v b:%v, want a only", second.isAbsent("a"), second.isAbsent("b"))
+	}
+}
+
+// A miss a fresh read confirmed carries to a replacement another lookup
+// stored between that read and marking the miss (CORE-2818).
+func TestIndexCacheMissCarriesToConcurrentReplacement(t *testing.T) {
+	var c indexCache
+	var visible [sha256.Size]byte
+	read := time.Unix(1_000_000, 0)
+	fresh := &catalogIndex{}
+	c.store("k", visible, fresh, read)
+	replacement := &catalogIndex{}
+	c.store("k", visible, replacement, read.Add(time.Second))
+	c.markAbsent("k", fresh, []string{"gone"})
+	if !fresh.isAbsent("gone") || !replacement.isAbsent("gone") {
+		t.Fatalf("absent = fresh:%v current:%v, want both", fresh.isAbsent("gone"), replacement.isAbsent("gone"))
+	}
+	found := &catalogIndex{byID: map[string]*catalogNode{"here": {id: "here"}}}
+	c.store("k", visible, found, read.Add(2*time.Second))
+	c.markAbsent("k", replacement, []string{"here"})
+	if found.isAbsent("here") {
+		t.Fatal("a miss marked an ID the current index holds absent")
+	}
+}
+
+// However a store and a confirmed miss interleave, the index left current
+// carries the miss.
+func TestIndexCacheMissSurvivesRacingStore(t *testing.T) {
+	var visible [sha256.Size]byte
+	read := time.Unix(1_000_000, 0)
+	for round := range 200 {
+		var c indexCache
+		fresh := &catalogIndex{}
+		c.store("k", visible, fresh, read)
+		replacement := &catalogIndex{}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			c.store("k", visible, replacement, read.Add(time.Second))
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			c.markAbsent("k", fresh, []string{"gone"})
+		}()
+		close(start)
+		wg.Wait()
+		if current := c.recent("k"); current == nil || !current.isAbsent("gone") {
+			t.Fatalf("round %d: the current index lost the confirmed miss", round)
+		}
 	}
 }
 
