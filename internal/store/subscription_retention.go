@@ -21,11 +21,19 @@ func (s *Store) SetFollow(ctx context.Context, profileID ProfileID, subscription
 	if profile.Kind == ProfileManaged {
 		return ValidationError("managed profiles cannot follow subscriptions")
 	}
-	if _, err := s.Subscription(ctx, subscriptionID); err != nil {
+	subscription, err := s.Subscription(ctx, subscriptionID)
+	if err != nil {
 		if errors.Is(err, ErrSubscriptionNotFound) {
 			return ValidationError("subscription not found")
 		}
 		return err
+	}
+	if on && subscription.Encrypted {
+		// A follow row lives in the shared events database, which must never
+		// name an Encrypted Library's Subscription (CORE-3811). Follow
+		// routing stays off for them; retention then never treats an entry
+		// as played by every follower.
+		return ValidationError("subscriptions in an encrypted library cannot be followed")
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()

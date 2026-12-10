@@ -53,3 +53,19 @@ refused, including subscribing, listing, polling state, downloads and removal.
 
 - **WHEN** the Library's plane is sealed and a Subscription read or write targets it
 - **THEN** the request is refused and nothing is written to `catalog.db` or to disk in plaintext
+
+### Requirement: Shared state never names an Encrypted Library Subscription
+
+The shared events database SHALL hold no Encrypted Library Subscription ID. Following such a
+Subscription SHALL be refused, and the background poll walk SHALL advance past it without writing
+its ID into the shared job checkpoint or the server log.
+
+#### Scenario: Follow refused
+
+- **WHEN** a Profile follows an Encrypted Library Subscription
+- **THEN** the request is refused and no `follow` row names the Subscription
+
+#### Scenario: Poll checkpoint stays opaque
+
+- **WHEN** the poll walk polls an Encrypted Library Subscription and yields
+- **THEN** the job checkpoint does not contain the Subscription ID and the next claim resumes after it

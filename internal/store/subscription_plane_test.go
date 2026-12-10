@@ -311,3 +311,34 @@ func TestLegacyEncryptedCatalogSubscriptionIsInvisible(t *testing.T) {
 		t.Fatalf("catalog rows written for the legacy Subscription = %d, %v", leaked, err)
 	}
 }
+
+// TestEncryptedLibrarySubscriptionCannotBeFollowed keeps an Encrypted Library
+// Subscription's ID out of the shared events database: follow rows live
+// there, so following one is refused (CORE-3811).
+func TestEncryptedLibrarySubscriptionCannotBeFollowed(t *testing.T) {
+	ctx := context.Background()
+	st, media := seededEncryptedMedia(t, "follow-refused")
+	defer func() { _ = st.Close() }()
+	now := time.Now().UTC()
+	sub, err := st.AddSubscription(ctx, Subscription{LibraryID: media.LibraryID, FeedURL: planeFeedURL}, now)
+	if err != nil || !sub.Encrypted {
+		t.Fatalf("AddSubscription = %+v, %v; want an encrypted Subscription", sub, err)
+	}
+	var validation ValidationError
+	if err := st.SetFollow(ctx, "profile-default", sub.ID, true, now); !errors.As(err, &validation) {
+		t.Fatalf("SetFollow on an encrypted Subscription = %v, want a ValidationError", err)
+	}
+	if err := st.SetFollow(ctx, "profile-default", sub.ID, false, now); err != nil {
+		t.Fatalf("unfollow of an encrypted Subscription = %v, want nil", err)
+	}
+	if err := st.SetFollowNewEntryRoute(ctx, "profile-default", sub.ID, NewEntryRouteQueueEnd); !errors.Is(err, ErrNotFollowing) {
+		t.Fatalf("SetFollowNewEntryRoute = %v, want ErrNotFollowing", err)
+	}
+	if err := st.SetFollowNotifications(ctx, "profile-default", sub.ID, true); !errors.Is(err, ErrNotFollowing) {
+		t.Fatalf("SetFollowNotifications = %v, want ErrNotFollowing", err)
+	}
+	var rows int
+	if err := st.eventsR.QueryRowContext(ctx, `SELECT COUNT(*) FROM follow WHERE subscription_id = ?`, sub.ID).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("follow rows naming the encrypted Subscription = %d, %v; want 0", rows, err)
+	}
+}

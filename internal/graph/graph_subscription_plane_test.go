@@ -49,6 +49,12 @@ func TestEncryptedLibrarySubscriptionsThroughGraph(t *testing.T) {
 			t.Fatalf("encrypted Subscription listed under the shared Library: %+v", shared)
 		}
 	}
+	follow := postGraphJSON(t, handler, authorizeManager,
+		`mutation Follow($id: String!) { setFollow(subscriptionID: $id, on: true) { id followed } }`,
+		map[string]any{"id": added.ID})
+	if len(follow.Errors) == 0 || follow.Errors[0].Message != "subscriptions in an encrypted library cannot be followed" {
+		t.Fatalf("setFollow on an encrypted Subscription = %+v, want a refusal", follow.Errors)
+	}
 	var removed SubscriptionInfo
 	execGraph(t, handler, authorizeManager,
 		`mutation Remove($id: String!) { removeSubscription(id: $id) { id } }`,
