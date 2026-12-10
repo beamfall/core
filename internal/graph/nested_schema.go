@@ -204,6 +204,7 @@ var resultTypes = map[string]any{
 	"foldertree":             FolderEntryInfo{},
 	"browseserverfolders":    FolderEntryInfo{},
 	"pathpicker":             PathPickerInfo{},
+	"batcheditpreview":       BatchEditDiffInfo{},
 	"bulkeditpreview":        BulkEditChangeInfo{},
 	"organizepreview":        FileChangeInfo{},
 
@@ -330,6 +331,7 @@ var resultTypes = map[string]any{
 	"setmediafieldlock":                  FieldLockInfo{},
 	"editmediametadata":                  MediaMetadataInfo{},
 	"refreshmediametadata":               MediaMetadataInfo{},
+	"batcheditapply":                     BatchEditResultInfo{},
 	"bulkeditapply":                      BatchResultInfo{},
 	"registerimportsource":               registerImportSourceResult{},
 	"importmanagedfile":                  ManagedPathInfo{},

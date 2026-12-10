@@ -110,6 +110,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "targetIDs", Kind: "list"},
 		{Name: "targetType", Kind: "string"},
 	},
+	"batcheditapply": {
+		{Name: "items", Kind: "list"},
+	},
+	"batcheditpreview": {
+		{Name: "items", Kind: "list"},
+	},
 	"bulkeditapply": {
 		{Name: "fields", Kind: "list"},
 		{Name: "mediaIDs", Kind: "list"},

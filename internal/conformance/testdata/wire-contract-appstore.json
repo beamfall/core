@@ -128,6 +128,16 @@
       "tier": "admin"
     },
     {
+      "field": "batcheditapply",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "batcheditpreview",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "batchrenamemanagedpaths",
       "effect": "write",
       "tier": "session"
@@ -4493,6 +4503,62 @@
         },
         {
           "name": "upgradeGate",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "batcheditapply",
+      "kind": "object",
+      "children": [
+        {
+          "name": "error",
+          "kind": "scalar"
+        },
+        {
+          "name": "field",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "ok",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "batcheditpreview",
+      "kind": "object",
+      "children": [
+        {
+          "name": "error",
+          "kind": "scalar"
+        },
+        {
+          "name": "field",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "new",
+          "kind": "scalar"
+        },
+        {
+          "name": "old",
+          "kind": "scalar"
+        },
+        {
+          "name": "title",
           "kind": "scalar"
         }
       ]

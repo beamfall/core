@@ -7811,9 +7811,10 @@ var queryFields = map[string]bool{
 	"stations":        true,
 	"stationgenerate": true,
 	// Manage curation helpers: bounded reads and dry-run previews.
-	"foldertree":      true,
-	"bulkeditpreview": true,
-	"organizepreview": true,
+	"foldertree":       true,
+	"batcheditpreview": true,
+	"bulkeditpreview":  true,
+	"organizepreview":  true,
 	// Setup folder picker: manager-gated, non-Library-scoped server
 	// filesystem browse for the first-run wizard's root field.
 	"browseserverfolders": true,
@@ -7929,6 +7930,7 @@ var mutationFields = map[string]bool{
 	"setmediafieldlock":                  true,
 	"editmediametadata":                  true,
 	"refreshmediametadata":               true,
+	"batcheditapply":                     true,
 	"bulkeditapply":                      true,
 	"registerimportsource":               true, // admin-gated (see adminFields); apple ADR-0003 §3
 	"importmanagedfile":                  true, // admin-gated (see adminFields); apple ADR-0003 §1
