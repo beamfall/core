@@ -37,6 +37,7 @@ const setFeedSettingsMutation = `mutation Set($viewerFollowAllowed: Boolean, $de
   }
 }`
 
+//nolint:gosec // G101: GraphQL variable name, not a credential.
 const setFeedCredentialMutation = `mutation Cred($key: String, $secret: String) {
   setFeedDirectoryCredential(key: $key, secret: $secret) { directoryCredentialConfigured directoryProvider }
 }`
