@@ -41,3 +41,16 @@ commit, inside one window.
 
 If `RELEASE_NIGHTLY_EVIDENCE_DIR` is set to move the records away from
 `.agent-evidence/nightly-last-green/`, set it to the same value for steps 2 to 4.
+
+## Audiobook App Review items (CORE-3145)
+
+Before each Apple store submission:
+
+- The review demo server's audiobook library holds only the public-domain demo titles, built by the
+  private demo-library script with each title's source and licence recorded in the private store pack.
+- The private reviewer notes carry the audiobook section (own-server content, server-only signed
+  offline packs, no sales or store links, no DRM handling).
+- Listing copy for every Apple target is re-checked for third-party audiobook brands, and screenshots
+  show only demo content. The check is recorded in the private store pack's evidence folder.
+- `AudiobookStoreSurfaceTests` in the Apple repo passes: no audiobook provider on the official-plugin
+  allowlist and no provider, store link or DRM extension in client sources.
