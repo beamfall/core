@@ -13,17 +13,24 @@
   color: var(--on-scrim);
 }
 
+/* Wraps on a very narrow phone: the title keeps at least 8rem and the buttons
+   their 40px, moving to a second row instead of squeezing both (CORE-4077). */
 .bf-image-viewer-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 8px 12px;
 }
 
 .bf-image-viewer-title {
-  flex: 1;
+  flex: 1 1 8rem;
   min-width: 0;
   padding: 0 8px;
+}
+
+.bf-image-viewer-button {
+  flex-shrink: 0;
 }
 
 .bf-image-viewer-title h1 {
