@@ -811,7 +811,7 @@ func deriveFFmpegOps() ([]op, error) {
 	}
 	named, ok := runner.Type().(*types.Named)
 	if !ok {
-		return nil, fmt.Errorf("Runner is not a named type")
+		return nil, fmt.Errorf("runner is not a named type")
 	}
 
 	ignored := ignoredMethods(pkg)

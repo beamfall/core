@@ -348,11 +348,12 @@ func inspectEnvelope(key BackupKey, backupID string, src io.Reader, dst io.Write
 		info         = EnvelopeInfo{Version: int(version)}
 		err          error
 	)
-	if version == bbk1VersionV1 {
+	switch version {
+	case bbk1VersionV1:
 		ephemeralDEK, err = libencrypt.AEADUnwrap(key.Bytes(), wrappedDEK)
-	} else if version == bbk1VersionV4 {
+	case bbk1VersionV4:
 		ephemeralDEK, info, err = unsealHybridDEK(key, backupID, wrappedDEK, version)
-	} else {
+	default:
 		ephemeralDEK, info, err = unsealDEK(key, wrappedDEK, version)
 	}
 	if err != nil {
