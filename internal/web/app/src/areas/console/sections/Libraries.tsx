@@ -71,6 +71,7 @@ import type {
   WatcherStatusInfo,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { isLiveSourcePlugin } from "@/lib/libraryTypes";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -82,7 +83,6 @@ import { useAsync } from "../useAsync";
 import { AddLibrary } from "./AddLibrary";
 import { DeletedLibraries, MutationFailure } from "./DeletedLibraries";
 import { RefreshMetadataButton } from "./LibraryRefreshMetadata";
-import { isLiveSourcePlugin } from "./LiveSourceFields";
 import { LiveSourceSettings } from "./LiveSourceSettings";
 import { CARD } from "./libraryStyles";
 import { PhotoMetadataSetting } from "./PhotoMetadataSetting";
@@ -329,8 +329,12 @@ function LibraryCard({
             <span>
               {plugin ? displayString(plugin.displayName, displayLocale) : t("libraryNoKind")}
             </span>
-            <span aria-hidden>·</span>
-            <span>{t("libraryFolderCount", { count: roots.length })}</span>
+            {!live && (
+              <>
+                <span aria-hidden>·</span>
+                <span>{t("libraryFolderCount", { count: roots.length })}</span>
+              </>
+            )}
             {watcher && (
               <>
                 <span aria-hidden>·</span>
@@ -356,27 +360,33 @@ function LibraryCard({
             )}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button asChild size="sm" variant="ghost">
-            <Link to="/manage/unmatched">
-              <SearchCheck className="console-nav-icon" aria-hidden />
-              {t("fixUnmatched")}
-            </Link>
-          </Button>
-          <RescanButton libraryID={library.id} roots={roots} />
-        </div>
+        {/* A live source is read on save and on the guide schedule, not by a
+            folder scan, so its card has nothing to rescan or match. */}
+        {!live && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button asChild size="sm" variant="ghost">
+              <Link to="/manage/unmatched">
+                <SearchCheck className="console-nav-icon" aria-hidden />
+                {t("fixUnmatched")}
+              </Link>
+            </Button>
+            <RescanButton libraryID={library.id} roots={roots} />
+          </div>
+        )}
       </header>
 
-      <div className="px-4 pt-3 empty:hidden">
-        <RescanStatus libraryID={library.id} hasRoots={roots.length > 0} />
-      </div>
+      {!live && (
+        <div className="px-4 pt-3 empty:hidden">
+          <RescanStatus libraryID={library.id} hasRoots={roots.length > 0} />
+        </div>
+      )}
       {/* A library that already has folders opens folded, so a server with many
           libraries lists them in a screen or two (CORE-1123); one still being
           set up, or with a folder the server cannot find, opens on its folders. */}
       <CollapsibleCard
         flush
         level={4}
-        title={t("libraryFoldersAndOptions")}
+        title={t(live ? "librarySourceAndOptions" : "libraryFoldersAndOptions")}
         defaultOpen={
           targeted || (!live && (roots.length === 0 || Object.keys(rootProblems).length > 0))
         }

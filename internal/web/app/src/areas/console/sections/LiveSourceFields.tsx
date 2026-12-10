@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { LiveSourceConfigInput } from "@/lib/graphql";
-import type { PluginSummary } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
@@ -13,13 +12,6 @@ import type { StringKey } from "@/strings";
 // playlist address, an optional guide, optional request headers and an
 // optional group filter. The server stores them as a secret and never sends
 // them back, so the fields always start empty and a save replaces them whole.
-
-export const LIVE_SOURCE_CAPABILITY = "live-source";
-
-/** Whether a plugin's Libraries read a lineup from an address, not folders. */
-export function isLiveSourcePlugin(plugin: PluginSummary | undefined): boolean {
-  return plugin?.capabilities?.includes(LIVE_SOURCE_CAPABILITY) ?? false;
-}
 
 export interface LiveSourceHeaderDraft {
   key: number;

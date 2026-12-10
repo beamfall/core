@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { isLiveSourcePlugin } from "@/lib/libraryTypes";
 import {
   checkLiveSourceDraft,
   emptyLiveSourceDraft,
-  isLiveSourcePlugin,
   type LiveSourceDraft,
   validLiveSourceAddress,
 } from "./LiveSourceFields";

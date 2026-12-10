@@ -32,7 +32,7 @@ import { browseServerFolders, fetchJobs, fetchPlugins, setScraperCredential } fr
 import type { FolderEntryInfo, JobInfo, PluginSummary } from "@/lib/graphql/types";
 import { useI18n } from "@/lib/i18n";
 import { jobProgressDetail, jobStatusLabel } from "@/lib/jobDisplay";
-import { libraryTypeOptions, pluginIcon } from "@/lib/libraryTypes";
+import { isLiveSourcePlugin, libraryTypeOptions, pluginIcon } from "@/lib/libraryTypes";
 import { keyNeeded, type ProviderKey } from "@/lib/providerKeys";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
@@ -393,7 +393,13 @@ export function SetupWizard() {
   // operator enabled. If nothing is enabled, fall back to all types so the step
   // stays usable.
   // The types come from the shared list Console uses too (CORE-1156).
-  const allTypes = libraryTypeOptions(plugins, t, locale);
+  // A live-source plugin reads an address, not a folder, so it has no place in
+  // this folder step; its Library is set up in the Console (CORE-3984).
+  const allTypes = libraryTypeOptions(
+    plugins.filter((plugin) => !isLiveSourcePlugin(plugin)),
+    t,
+    locale,
+  );
   const enabledTypes = allTypes.filter((s) => activePlugins.has(s.pluginID));
   const libraryTypes = enabledTypes.length > 0 ? enabledTypes : allTypes;
   const selectedType = libraryTypes.find((s) => s.key === libraryType);

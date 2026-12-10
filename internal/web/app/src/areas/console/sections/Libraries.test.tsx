@@ -1004,6 +1004,9 @@ describe("Console Libraries live source (CORE-3984)", () => {
     const card = await screen.findByRole("article", { name: "Live TV" });
     expect(await within(card).findByText(/A source is saved/)).toBeInTheDocument();
     expect(within(card).queryByText("Folders")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Rescan library" })).not.toBeInTheDocument();
+    expect(within(card).queryByText(/folder/i)).not.toBeInTheDocument();
+    expect(within(card).getByText("Source and options")).toBeInTheDocument();
     const playlist = within(card).getByLabelText("Playlist address");
     expect(playlist).toHaveValue("");
 

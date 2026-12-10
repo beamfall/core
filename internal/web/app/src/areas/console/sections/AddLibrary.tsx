@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { createLibrary, setLiveSourceConfig } from "@/lib/graphql";
 import type { PluginSummary } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { libraryTypeOptions } from "@/lib/libraryTypes";
+import { isLiveSourcePlugin, libraryTypeOptions } from "@/lib/libraryTypes";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { cn } from "@/lib/utils";
 import { MutationFailure } from "./DeletedLibraries";
@@ -17,7 +17,6 @@ import {
   checkLiveSourceDraft,
   emptyLiveSourceDraft,
   firstLiveSourceProblem,
-  isLiveSourcePlugin,
   type LiveSourceDraft,
   type LiveSourceErrors,
   LiveSourceFields,
