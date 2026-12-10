@@ -156,6 +156,29 @@ const config = defineConfig({
         storageState: join(authDir, "console.json"),
       },
     },
+    // RENDER CATALOG (CORE-0057): every Core Web state of ui-catalog/manifest.json through the
+    // production router, at the two governed viewports. Auth varies per state, so the spec sets
+    // its own storage state; reduced motion keeps the captures still.
+    {
+      name: "catalog-desktop",
+      testMatch: /catalog\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1440, height: 900 },
+        contextOptions: { reducedMotion: "reduce" },
+        colorScheme: "dark",
+      },
+    },
+    {
+      name: "catalog-mobile",
+      testMatch: /catalog\.spec\.ts/,
+      use: {
+        ...devices["Pixel 7"],
+        viewport: { width: 390, height: 844 },
+        contextOptions: { reducedMotion: "reduce" },
+        colorScheme: "dark",
+      },
+    },
     // AUTH MATRIX: role/profile combinations that need multiple storage states
     // in one spec, so the test creates its own contexts.
     {

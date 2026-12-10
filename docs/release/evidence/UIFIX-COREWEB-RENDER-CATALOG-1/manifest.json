@@ -1,0 +1,2594 @@
+[
+  {
+    "id": "web.enroll.signed-out.desktop",
+    "surface": "web",
+    "screen": "enroll",
+    "state": "signed-out",
+    "features": [
+      "pairing-enroll",
+      "session-lifecycle"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "An unenrolled browser sees only the enrollment view: a pairing-code field and device-name field with a submit affordance, and a secondary owner form to sign in with the admin password (CORE-1106). No catalog, Profile, Manage, or Reveal affordance is present \u2014 nothing hints at restricted content. The device secret is never placed in JS-readable space (it rides HttpOnly cookies set by the server).",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.signed-out",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/enroll-signed-out-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.enroll.signed-out.mobile",
+    "surface": "web",
+    "screen": "enroll",
+    "state": "signed-out",
+    "features": [
+      "pairing-enroll",
+      "session-lifecycle"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "An unenrolled browser sees only the enrollment view: a pairing-code field and device-name field with a submit affordance, and a secondary owner form to sign in with the admin password (CORE-1106). No catalog, Profile, Manage, or Reveal affordance is present \u2014 nothing hints at restricted content. The device secret is never placed in JS-readable space (it rides HttpOnly cookies set by the server).",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.signed-out",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/enroll-signed-out-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.enroll.invalid-code.desktop",
+    "surface": "web",
+    "screen": "enroll",
+    "state": "error",
+    "features": [
+      "pairing-enroll"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "Submitting an invalid pairing code surfaces an inline error message in the enroll view and keeps the form available for retry. The error text reveals no server internals and the failure does not enroll the device.",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.invalid-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/enroll-invalid-code-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.enroll.invalid-code.mobile",
+    "surface": "web",
+    "screen": "enroll",
+    "state": "error",
+    "features": [
+      "pairing-enroll"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "Submitting an invalid pairing code surfaces an inline error message in the enroll view and keeps the form available for retry. The error text reveals no server internals and the failure does not enroll the device.",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.invalid-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/enroll-invalid-code-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.populated.desktop",
+    "surface": "web",
+    "screen": "browse",
+    "state": "populated",
+    "features": [
+      "navigation-manifest",
+      "layout-render",
+      "section-sources",
+      "artwork-slots"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "An enrolled adult session (locked) renders the Navigation Manifest as a nav plus the selected Library's Layout Sections, each hydrated from its Source. Sections render in declared order; empty/unknown-kind Sections are silently omitted (never a broken placeholder). Because the session is locked, no restricted Library content, titles, artwork, or counts appear anywhere in the DOM, and a single Reveal affordance is present in the header.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.populated.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "populated",
+    "features": [
+      "navigation-manifest",
+      "layout-render",
+      "section-sources",
+      "artwork-slots"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "An enrolled adult session (locked) renders the Navigation Manifest as a nav plus the selected Library's Layout Sections, each hydrated from its Source. Sections render in declared order; empty/unknown-kind Sections are silently omitted (never a broken placeholder). Because the session is locked, no restricted Library content, titles, artwork, or counts appear anywhere in the DOM, and a single Reveal affordance is present in the header.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.reveal-locked.desktop",
+    "surface": "web",
+    "screen": "browse",
+    "state": "reveal-locked",
+    "features": [
+      "reveal-unlock",
+      "defensive-render",
+      "navigation-manifest"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007",
+      "0014"
+    ],
+    "intent": "LEAK-PROOF CONTRACT: with an adult Profile session locked, the restricted Library ('Archive', IsRestricted) and every restricted Media must be entirely absent from the DOM \u2014 no restricted title, summary, artwork URL, item count, or even a hidden-state placeholder that names them. Scope is re-derived server-side, so restricted content is simply not in the manifest/Sources. A single Reveal affordance (and only that) signals a locked adult session exists.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.reveal-locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-reveal-locked-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.reveal-locked.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "reveal-locked",
+    "features": [
+      "reveal-unlock",
+      "defensive-render",
+      "navigation-manifest"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007",
+      "0014"
+    ],
+    "intent": "LEAK-PROOF CONTRACT: with an adult Profile session locked, the restricted Library ('Archive', IsRestricted) and every restricted Media must be entirely absent from the DOM \u2014 no restricted title, summary, artwork URL, item count, or even a hidden-state placeholder that names them. Scope is re-derived server-side, so restricted content is simply not in the manifest/Sources. A single Reveal affordance (and only that) signals a locked adult session exists.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.reveal-locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-reveal-locked-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.revealed.desktop",
+    "surface": "web",
+    "screen": "browse",
+    "state": "revealed",
+    "features": [
+      "reveal-unlock",
+      "navigation-manifest",
+      "layout-render"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007"
+    ],
+    "intent": "After a successful PIN Reveal the session is visually explicit: the iris/Revealed chip and a Relock control appear in the header, the body carries the revealed keyline, and the Reveal affordance is gone. Restricted Libraries and Media now appear in the nav and Sections. Relock is always one click away.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.revealed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-revealed-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.revealed.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "revealed",
+    "features": [
+      "reveal-unlock",
+      "navigation-manifest",
+      "layout-render"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007"
+    ],
+    "intent": "After a successful PIN Reveal the session is visually explicit: the iris/Revealed chip and a Relock control appear in the header, the body carries the revealed keyline, and the Reveal affordance is gone. Restricted Libraries and Media now appear in the nav and Sections. Relock is always one click away.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.revealed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-revealed-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.managed.desktop",
+    "surface": "web",
+    "screen": "browse",
+    "state": "profile-managed",
+    "features": [
+      "profile-switch",
+      "defensive-render"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007"
+    ],
+    "intent": "A managed Profile session has NO reveal path: no Reveal affordance, chip, or any hint that restricted content exists is present in the DOM (ADR-0004). Only the managed Profile's permitted Libraries render. The header offers profile switching but never a Restrictions control.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.managed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-managed-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.managed.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "profile-managed",
+    "features": [
+      "profile-switch",
+      "defensive-render"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007"
+    ],
+    "intent": "A managed Profile session has NO reveal path: no Reveal affordance, chip, or any hint that restricted content exists is present in the DOM (ADR-0004). Only the managed Profile's permitted Libraries render. The header offers profile switching but never a Restrictions control.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.managed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-managed-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.connection-lost.desktop",
+    "surface": "web",
+    "screen": "browse",
+    "state": "error",
+    "features": [
+      "defensive-render",
+      "navigation-manifest"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "When the manifest/Source fetch fails after a prior good render, a non-destructive connection-lost banner appears while the last good content remains; the app degrades honestly (no fabricated content) and recovers on reconnect. No restricted content leaks via the error path.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.connection-lost",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-connection-lost-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.connection-lost.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "error",
+    "features": [
+      "defensive-render",
+      "navigation-manifest"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "When the manifest/Source fetch fails after a prior good render, a non-destructive connection-lost banner appears while the last good content remains; the app degrades honestly (no fabricated content) and recovers on reconnect. No restricted content leaks via the error path.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.connection-lost",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-connection-lost-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.profile.switcher-open.desktop",
+    "surface": "web",
+    "screen": "profile",
+    "state": "profile-switcher-open",
+    "features": [
+      "profile-switch"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "The Profile switcher lists the session's selectable Profiles as cards. It names Profiles only \u2014 no restricted Library content or counts \u2014 and a cancel affordance returns to browse. Switching re-derives all scope server-side.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#profile.switcher-open",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/profile-switcher-open-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.profile.switcher-open.mobile",
+    "surface": "web",
+    "screen": "profile",
+    "state": "profile-switcher-open",
+    "features": [
+      "profile-switch"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "The Profile switcher lists the session's selectable Profiles as cards. It names Profiles only \u2014 no restricted Library content or counts \u2014 and a cancel affordance returns to browse. Switching re-derives all scope server-side.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#profile.switcher-open",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/profile-switcher-open-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.reveal.pin-entry.desktop",
+    "surface": "web",
+    "screen": "restrictions",
+    "state": "reveal-pin-entry",
+    "features": [
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "The Reveal PIN-entry view shows a masked numeric PIN field and submit/cancel affordances only. It names no restricted content and leaks nothing about what Reveal would expose; the PIN is server-verified (the client never holds the verifier).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/reveal-pin-entry-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.reveal.pin-entry.mobile",
+    "surface": "web",
+    "screen": "restrictions",
+    "state": "reveal-pin-entry",
+    "features": [
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "The Reveal PIN-entry view shows a masked numeric PIN field and submit/cancel affordances only. It names no restricted content and leaks nothing about what Reveal would expose; the PIN is server-verified (the client never holds the verifier).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/reveal-pin-entry-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.reveal.pin-denied.desktop",
+    "surface": "web",
+    "screen": "restrictions",
+    "state": "reveal-throttled",
+    "features": [
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "A wrong PIN surfaces an inline error in the PIN-entry view and keeps the session locked; no restricted content is revealed and the error text discloses nothing about the correct PIN or restricted catalog.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-denied",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/reveal-pin-denied-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.reveal.pin-denied.mobile",
+    "surface": "web",
+    "screen": "restrictions",
+    "state": "reveal-throttled",
+    "features": [
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "A wrong PIN surfaces an inline error in the PIN-entry view and keeps the session locked; no restricted content is revealed and the error text discloses nothing about the correct PIN or restricted catalog.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-denied",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/reveal-pin-denied-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.entity-detail.populated.desktop",
+    "surface": "web",
+    "screen": "entity-detail",
+    "state": "populated",
+    "features": [
+      "entity-detail",
+      "section-sources",
+      "artwork-slots"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "An entity-detail view renders the Entity's display fields, its artwork, and its child Sections (e.g. the Media belonging to it) per the defensive Layout rules. Restricted children obey the same reveal filtering as browse.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#entity-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/entity-detail-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.entity-detail.populated.mobile",
+    "surface": "web",
+    "screen": "entity-detail",
+    "state": "populated",
+    "features": [
+      "entity-detail",
+      "section-sources",
+      "artwork-slots"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "An entity-detail view renders the Entity's display fields, its artwork, and its child Sections (e.g. the Media belonging to it) per the defensive Layout rules. Restricted children obey the same reveal filtering as browse.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#entity-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/entity-detail-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.media-detail.populated.desktop",
+    "surface": "web",
+    "screen": "media-detail",
+    "state": "populated",
+    "features": [
+      "media-detail",
+      "artwork-slots"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "One Media item's detail page: a single stage surface with the item's backdrop behind a scrim, the poster and copy laid on it directly (no nested card), the title, facts row and the only filled accent button (Play/Resume) above the fold, every other action a ghost button. Bookkeeping fields stay in Manage.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#media-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/media-detail-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.media-detail.populated.mobile",
+    "surface": "web",
+    "screen": "media-detail",
+    "state": "populated",
+    "features": [
+      "media-detail",
+      "artwork-slots"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "One Media item's detail page: a single stage surface with the item's backdrop behind a scrim, the poster and copy laid on it directly (no nested card), the title, facts row and the only filled accent button (Play/Resume) above the fold, every other action a ghost button. Bookkeeping fields stay in Manage.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#media-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/media-detail-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.see-all.populated.desktop",
+    "surface": "web",
+    "screen": "see-all",
+    "state": "populated",
+    "features": [
+      "see-all-paging",
+      "section-sources"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "The See-All view renders the full paged item grid for one Section with a load-more affordance; it carries the same reveal filtering as the originating Section and never exposes restricted items the session may not see.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#see-all.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/see-all-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.see-all.populated.mobile",
+    "surface": "web",
+    "screen": "see-all",
+    "state": "populated",
+    "features": [
+      "see-all-paging",
+      "section-sources"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "The See-All view renders the full paged item grid for one Section with a load-more affordance; it carries the same reveal filtering as the originating Section and never exposes restricted items the session may not see.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#see-all.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/see-all-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.search.results.desktop",
+    "surface": "web",
+    "screen": "search",
+    "state": "populated",
+    "features": [
+      "search-keyword"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Keyword search returns reveal-filtered Media matching the query; restricted results never appear for a locked or managed session. An empty query state and a no-results state are distinct and both non-leaking.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.results",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/search-results-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.search.results.mobile",
+    "surface": "web",
+    "screen": "search",
+    "state": "populated",
+    "features": [
+      "search-keyword"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Keyword search returns reveal-filtered Media matching the query; restricted results never appear for a locked or managed session. An empty query state and a no-results state are distinct and both non-leaking.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.results",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/search-results-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.search.empty.desktop",
+    "surface": "web",
+    "screen": "search",
+    "state": "search-empty",
+    "features": [
+      "search-keyword",
+      "defensive-render"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A search yielding no results shows an explicit empty-results state (not a broken/blank page) and reveals nothing about restricted content that might have matched.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/search-empty-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.search.empty.mobile",
+    "surface": "web",
+    "screen": "search",
+    "state": "search-empty",
+    "features": [
+      "search-keyword",
+      "defensive-render"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A search yielding no results shows an explicit empty-results state (not a broken/blank page) and reveals nothing about restricted content that might have matched.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/search-empty-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.manage.libraries.desktop",
+    "surface": "web",
+    "screen": "manage.libraries",
+    "state": "populated",
+    "features": [
+      "entity-manager",
+      "job-management",
+      "trash-review",
+      "api-keys"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A MANAGER-role browser opens the Manage register (the Viewer nav gives way to a Manage crumb plus the visible Device-Role chip \u2014 role is visible state, never a hidden mode). It exposes the Manage sections that exist in the embedded app: Libraries (create + per-Library controls), Jobs, Schedules, Trash, Subscriptions, Pairing codes, and API tokens. This is the Manager surface, distinct from the operator Console. Per the manage-folder-tree mockup (beamfall-design-system/mockups/web-app/manage-folder-tree.html), the per-Library folder picker renders the bounded `folderTree` as flat `.node.depth-N` treeitem rows \u2014 a leading glyph (\u25b8 folder / \u00b7 file), the name, and a right-aligned `.meta` (child count for folders, byte size for files); files read muted. The selected target is a labeled `.selected` readout row carrying the path plus a Folder/File kind chip, not bare text.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/manage-libraries-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.manage.libraries.mobile",
+    "surface": "web",
+    "screen": "manage.libraries",
+    "state": "populated",
+    "features": [
+      "entity-manager",
+      "job-management",
+      "trash-review",
+      "api-keys"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A MANAGER-role browser opens the Manage register (the Viewer nav gives way to a Manage crumb plus the visible Device-Role chip \u2014 role is visible state, never a hidden mode). It exposes the Manage sections that exist in the embedded app: Libraries (create + per-Library controls), Jobs, Schedules, Trash, Subscriptions, Pairing codes, and API tokens. This is the Manager surface, distinct from the operator Console. Per the manage-folder-tree mockup (beamfall-design-system/mockups/web-app/manage-folder-tree.html), the per-Library folder picker renders the bounded `folderTree` as flat `.node.depth-N` treeitem rows \u2014 a leading glyph (\u25b8 folder / \u00b7 file), the name, and a right-aligned `.meta` (child count for folders, byte size for files); files read muted. The selected target is a labeled `.selected` readout row carrying the path plus a Folder/File kind chip, not bare text.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/manage-libraries-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.manage.tags.desktop",
+    "surface": "web",
+    "screen": "manage.tags",
+    "state": "populated",
+    "features": [
+      "tag-manager",
+      "tag-assignment",
+      "trash-review"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0061",
+      "0005"
+    ],
+    "intent": "The Tag manager (mockup mockups/web-app/manage-tags.html) renders four panels for first-class, domain-agnostic Core Tags. The hierarchy panel shows tags as a depth-indented tree, each node trailing an inline assignment-count badge, with a Rename / Move / Delete row-action cluster and a panel-head total-count chip; the panel body carries the create-tag control row (name + parent). The single-assign panel attaches/detaches Tags on one Media/Entity/Marker target, assigned tags shown as removable \u00d7-pills. The bulk panel applies Add/Remove/Replace (a segmented mode selector in the panel head) across many targets, the selected Tags shown as \u00d7-pills with an add-picker. The restore panel lists soft-deleted Tags with per-row Restore (HARD invariant #6 \u2014 delete is recoverable via trash). Every label is domain-agnostic (HARD invariant #1) and every mutation routes through the manager-gated GraphQL; the server is the authority.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.tags",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/manage-tags-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.manage.tags.mobile",
+    "surface": "web",
+    "screen": "manage.tags",
+    "state": "populated",
+    "features": [
+      "tag-manager",
+      "tag-assignment",
+      "trash-review"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0061",
+      "0005"
+    ],
+    "intent": "The Tag manager (mockup mockups/web-app/manage-tags.html) renders four panels for first-class, domain-agnostic Core Tags. The hierarchy panel shows tags as a depth-indented tree, each node trailing an inline assignment-count badge, with a Rename / Move / Delete row-action cluster and a panel-head total-count chip; the panel body carries the create-tag control row (name + parent). The single-assign panel attaches/detaches Tags on one Media/Entity/Marker target, assigned tags shown as removable \u00d7-pills. The bulk panel applies Add/Remove/Replace (a segmented mode selector in the panel head) across many targets, the selected Tags shown as \u00d7-pills with an add-picker. The restore panel lists soft-deleted Tags with per-row Restore (HARD invariant #6 \u2014 delete is recoverable via trash). Every label is domain-agnostic (HARD invariant #1) and every mutation routes through the manager-gated GraphQL; the server is the authority.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.tags",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/manage-tags-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.promote.code-entry.desktop",
+    "surface": "web",
+    "screen": "promote",
+    "state": "admin-session-prompt",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The browser\u2192MANAGER promotion view shows a manager pairing-code field plus submit/cancel. Promotion is deliberate and per-device; redeeming a manager code changes the role server-side (cookies untouched) so a re-init picks up the new role everywhere.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#promote.code-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/promote-code-entry-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.promote.code-entry.mobile",
+    "surface": "web",
+    "screen": "promote",
+    "state": "admin-session-prompt",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The browser\u2192MANAGER promotion view shows a manager pairing-code field plus submit/cancel. Promotion is deliberate and per-device; redeeming a manager code changes the role server-side (cookies untouched) so a re-init picks up the new role everywhere.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#promote.code-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/promote-code-entry-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.locked.desktop",
+    "surface": "web",
+    "screen": "console.locked",
+    "state": "admin-locked",
+    "features": [
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A MANAGER browser sees the Console section inside Manage, but every Console operation stays gated behind the Admin Session: only the admin-password unlock form is present. The API-keys and Activity screens are absent from the DOM until the admin password is verified \u2014 admin is a re-auth tier orthogonal to the manager Device Role (ADR-0007 \u00a74). A managed or non-manager session has no Console section at all.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-locked-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.locked.mobile",
+    "surface": "web",
+    "screen": "console.locked",
+    "state": "admin-locked",
+    "features": [
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A MANAGER browser sees the Console section inside Manage, but every Console operation stays gated behind the Admin Session: only the admin-password unlock form is present. The API-keys and Activity screens are absent from the DOM until the admin password is verified \u2014 admin is a re-auth tier orthogonal to the manager Device Role (ADR-0007 \u00a74). A managed or non-manager session has no Console section at all.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-locked-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.unlocked.desktop",
+    "surface": "web",
+    "screen": "console.unlocked",
+    "state": "admin-active",
+    "features": [
+      "admin-session",
+      "api-keys",
+      "activity-log"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0040",
+      "0012"
+    ],
+    "intent": "After the admin password verifies, the Admin Session is active (visible state, never a hidden mode): the unlock form yields to a Lock-Console affordance and the admin-gated Console screens appear \u2014 scoped API keys (create with the five-scope vocabulary, list metadata only with no secret material, revoke) and the append-only, reveal-filtered Activity log. The full key secret is shown exactly once at creation and never folds back into the list.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.unlocked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-unlocked-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.unlocked.mobile",
+    "surface": "web",
+    "screen": "console.unlocked",
+    "state": "admin-active",
+    "features": [
+      "admin-session",
+      "api-keys",
+      "activity-log"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0040",
+      "0012"
+    ],
+    "intent": "After the admin password verifies, the Admin Session is active (visible state, never a hidden mode): the unlock form yields to a Lock-Console affordance and the admin-gated Console screens appear \u2014 scoped API keys (create with the five-scope vocabulary, list metadata only with no secret material, revoke) and the append-only, reveal-filtered Activity log. The full key secret is shown exactly once at creation and never folds back into the list.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.unlocked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-unlocked-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.transport-overlay.desktop",
+    "surface": "web",
+    "screen": "player",
+    "state": "transport-overlay",
+    "features": [
+      "transport-ui",
+      "playback-info",
+      "canonical-timeline"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010",
+      "0014"
+    ],
+    "intent": "The player view presents the unified custom transport overlay: a scrubber with elapsed/remaining times, play/pause + seek controls, and the audio/subtitle/quality/info menu buttons. The transport is keyboard-operable and chrome is capturable even without a decoded frame.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.transport-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-transport-overlay-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.transport-overlay.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "transport-overlay",
+    "features": [
+      "transport-ui",
+      "playback-info",
+      "canonical-timeline"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010",
+      "0014"
+    ],
+    "intent": "The player view presents the unified custom transport overlay: a scrubber with elapsed/remaining times, play/pause + seek controls, and the audio/subtitle/quality/info menu buttons. The transport is keyboard-operable and chrome is capturable even without a decoded frame.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.transport-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-transport-overlay-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.audio-menu.desktop",
+    "surface": "web",
+    "screen": "player",
+    "state": "audio-menu",
+    "features": [
+      "audio-track-select",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Opening the audio-track menu shows a listbox of available audio tracks with the active one indicated; the menu has correct ARIA (role=listbox, aria-expanded on its button) and is keyboard-navigable.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.audio-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-audio-menu-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.audio-menu.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "audio-menu",
+    "features": [
+      "audio-track-select",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Opening the audio-track menu shows a listbox of available audio tracks with the active one indicated; the menu has correct ARIA (role=listbox, aria-expanded on its button) and is keyboard-navigable.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.audio-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-audio-menu-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.subtitle-menu.desktop",
+    "surface": "web",
+    "screen": "player",
+    "state": "subtitle-menu",
+    "features": [
+      "subtitle-tracks",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The subtitle menu lists available subtitle tracks plus an off option, active track indicated, correct listbox ARIA; a subtitle-style affordance is present where supported.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.subtitle-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-subtitle-menu-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.subtitle-menu.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "subtitle-menu",
+    "features": [
+      "subtitle-tracks",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The subtitle menu lists available subtitle tracks plus an off option, active track indicated, correct listbox ARIA; a subtitle-style affordance is present where supported.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.subtitle-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-subtitle-menu-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.quality-menu.desktop",
+    "surface": "web",
+    "screen": "player",
+    "state": "quality-menu",
+    "features": [
+      "transport-ui",
+      "hls-transcode"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010"
+    ],
+    "intent": "The quality menu lists the honest set of available renditions (Auto plus the ladder the server offers), active one indicated; selecting a manual rendition is reflected without misrepresenting an unavailable quality.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.quality-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-quality-menu-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.quality-menu.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "quality-menu",
+    "features": [
+      "transport-ui",
+      "hls-transcode"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010"
+    ],
+    "intent": "The quality menu lists the honest set of available renditions (Auto plus the ladder the server offers), active one indicated; selecting a manual rendition is reflected without misrepresenting an unavailable quality.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.quality-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-quality-menu-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.info-overlay.desktop",
+    "surface": "web",
+    "screen": "player",
+    "state": "info-overlay",
+    "features": [
+      "transport-ui",
+      "playback-info"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010"
+    ],
+    "intent": "The info overlay (role=dialog) shows the playback route summary \u2014 direct-play vs transcode decision, container/codec, rendition \u2014 honestly reflecting the server's playbackInfo decision, not an aspirational claim.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.info-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-info-overlay-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.info-overlay.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "info-overlay",
+    "features": [
+      "transport-ui",
+      "playback-info"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010"
+    ],
+    "intent": "The info overlay (role=dialog) shows the playback route summary \u2014 direct-play vs transcode decision, container/codec, rendition \u2014 honestly reflecting the server's playbackInfo decision, not an aspirational claim.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.info-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-info-overlay-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.terminal-hidden.desktop",
+    "surface": "web",
+    "screen": "player",
+    "state": "terminal-error",
+    "features": [
+      "playback-info",
+      "reveal-unlock",
+      "stream-token"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007",
+      "0010"
+    ],
+    "intent": "Requesting playback of restricted Media from a locked session yields a reveal-safe terminal state: a generic message with a Back affordance, and NO restricted title, artwork, or detail anywhere \u2014 the terminal state cannot be used to confirm restricted content exists. Stream Tokens join the Reveal contract (bytes are gated identically).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.terminal-hidden",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-terminal-hidden-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.terminal-hidden.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "terminal-error",
+    "features": [
+      "playback-info",
+      "reveal-unlock",
+      "stream-token"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007",
+      "0010"
+    ],
+    "intent": "Requesting playback of restricted Media from a locked session yields a reveal-safe terminal state: a generic message with a Back affordance, and NO restricted title, artwork, or detail anywhere \u2014 the terminal state cannot be used to confirm restricted content exists. Stream Tokens join the Reveal contract (bytes are gated identically).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.terminal-hidden",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-terminal-hidden-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.decoded-frame.desktop",
+    "surface": "web",
+    "screen": "player",
+    "state": "playing",
+    "features": [
+      "direct-play",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0010"
+    ],
+    "intent": "A playing decoded video frame fills the player shell behind the auto-hiding transport chrome; direct-play is used when the client's Capability Profile matches the source.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.decoded-frame",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-decoded-frame-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.decoded-frame.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "playing",
+    "features": [
+      "direct-play",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0010"
+    ],
+    "intent": "A playing decoded video frame fills the player shell behind the auto-hiding transport chrome; direct-play is used when the client's Capability Profile matches the source.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.decoded-frame",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-decoded-frame-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.onboarding-wizard.desktop",
+    "surface": "web",
+    "screen": "console.onboarding",
+    "state": "listed",
+    "features": [
+      "first-run-wizard",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The first-run onboarding wizard (ADR-0007 \u00a74) walks the operator: set admin password \u2192 create first Library \u2192 owner Profile \u2192 plugin activation. Gated by the Admin Session (server admin password), never accepted from an unenrolled client.",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.onboarding-wizard",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-onboarding-wizard-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.onboarding-wizard.mobile",
+    "surface": "web",
+    "screen": "console.onboarding",
+    "state": "listed",
+    "features": [
+      "first-run-wizard",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The first-run onboarding wizard (ADR-0007 \u00a74) walks the operator: set admin password \u2192 create first Library \u2192 owner Profile \u2192 plugin activation. Gated by the Admin Session (server admin password), never accepted from an unenrolled client.",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.onboarding-wizard",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-onboarding-wizard-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.admin-login.desktop",
+    "surface": "web",
+    "screen": "console.admin-login",
+    "state": "admin-login",
+    "features": [
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console operations require a short-lived Admin Session: the operator re-authenticates with the single server admin password (owner-flagged adult Profile). PINs never grant admin; the Admin tier is orthogonal to Device Role.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.admin-login",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-admin-login-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.admin-login.mobile",
+    "surface": "web",
+    "screen": "console.admin-login",
+    "state": "admin-login",
+    "features": [
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console operations require a short-lived Admin Session: the operator re-authenticates with the single server admin password (owner-flagged adult Profile). PINs never grant admin; the Admin tier is orthogonal to Device Role.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.admin-login",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-admin-login-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.libraries.desktop",
+    "surface": "web",
+    "screen": "console.libraries",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "scan-pipeline"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Libraries (ADR-0007 \u00a74): manage roots, plugin binding, the Restrictions flag, and scan triggers/schedules per Library.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-libraries-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.libraries.mobile",
+    "surface": "web",
+    "screen": "console.libraries",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "scan-pipeline"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Libraries (ADR-0007 \u00a74): manage roots, plugin binding, the Restrictions flag, and scan triggers/schedules per Library.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-libraries-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.plugins.desktop",
+    "surface": "web",
+    "screen": "console.plugins",
+    "state": "populated",
+    "features": [
+      "console-config"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0003",
+      "0013"
+    ],
+    "intent": "Console Plugins (ADR-0007 \u00a74 / ADR-0003 / ADR-0013, mockup web-app/console-plugins.html): activate/configure plugins and review each plugin's Core-owned permissions, runtime/declaration status, and server-declared Action Descriptors. Per the mockup, the activation list is a flat `.panel` of `.row` entries (plugin name + Active/Inactive state chip + activation switch), not a data table; each active plugin's detail panel carries its typed non-secret config (`setPluginConfig`), permission rows (high-risk tinted), status rows, and risk-tinted action controls the client never executes itself (high-risk confirm before calling Core back). Secrets stay behind the scraper-credential seam, never in the typed-config surface.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.plugins",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-plugins-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.plugins.mobile",
+    "surface": "web",
+    "screen": "console.plugins",
+    "state": "populated",
+    "features": [
+      "console-config"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0003",
+      "0013"
+    ],
+    "intent": "Console Plugins (ADR-0007 \u00a74 / ADR-0003 / ADR-0013, mockup web-app/console-plugins.html): activate/configure plugins and review each plugin's Core-owned permissions, runtime/declaration status, and server-declared Action Descriptors. Per the mockup, the activation list is a flat `.panel` of `.row` entries (plugin name + Active/Inactive state chip + activation switch), not a data table; each active plugin's detail panel carries its typed non-secret config (`setPluginConfig`), permission rows (high-risk tinted), status rows, and risk-tinted action controls the client never executes itself (high-risk confirm before calling Core back). Secrets stay behind the scraper-credential seam, never in the typed-config surface.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.plugins",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-plugins-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.identification.desktop",
+    "surface": "web",
+    "screen": "console.identification",
+    "state": "listed",
+    "features": [
+      "identify-scrape",
+      "console-config"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Identification (ADR-0007 \u00a74): scraper config/credentials, match thresholds, and identification-run monitoring.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.identification",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-identification-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.identification.mobile",
+    "surface": "web",
+    "screen": "console.identification",
+    "state": "listed",
+    "features": [
+      "identify-scrape",
+      "console-config"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Identification (ADR-0007 \u00a74): scraper config/credentials, match thresholds, and identification-run monitoring.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.identification",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-identification-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.profiles-access.desktop",
+    "surface": "web",
+    "screen": "console.profiles-access",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "field-locks",
+      "access-schedules",
+      "enforced-filters",
+      "api-keys"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0004"
+    ],
+    "intent": "Console Profiles & access (ADR-0007 \u00a74): Profile CRUD, per-Profile Library access and policies (enforced filters, access schedules), device enroll/revoke/promote, pairing codes, and API keys.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.profiles-access",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-profiles-access-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.profiles-access.mobile",
+    "surface": "web",
+    "screen": "console.profiles-access",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "field-locks",
+      "access-schedules",
+      "enforced-filters",
+      "api-keys"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0004"
+    ],
+    "intent": "Console Profiles & access (ADR-0007 \u00a74): Profile CRUD, per-Profile Library access and policies (enforced filters, access schedules), device enroll/revoke/promote, pairing codes, and API keys.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.profiles-access",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-profiles-access-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.layout-editor.desktop",
+    "surface": "web",
+    "screen": "console.layout-editor",
+    "state": "listed",
+    "features": [
+      "layout-render",
+      "console-config"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "Console Layout editor (ADR-0007 \u00a74): per-node Section composition, per-Profile overrides, and theme-token editing.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.layout-editor",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-layout-editor-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.layout-editor.mobile",
+    "surface": "web",
+    "screen": "console.layout-editor",
+    "state": "listed",
+    "features": [
+      "layout-render",
+      "console-config"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "Console Layout editor (ADR-0007 \u00a74): per-node Section composition, per-Profile overrides, and theme-token editing.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.layout-editor",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-layout-editor-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.restrictions.desktop",
+    "surface": "web",
+    "screen": "console.restrictions",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0004"
+    ],
+    "intent": "Console Restrictions (ADR-0007 \u00a74): Library Restrictions designation and the re-lock policy that governs the Reveal contract.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.restrictions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-restrictions-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.restrictions.mobile",
+    "surface": "web",
+    "screen": "console.restrictions",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0004"
+    ],
+    "intent": "Console Restrictions (ADR-0007 \u00a74): Library Restrictions designation and the re-lock policy that governs the Reveal contract.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.restrictions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-restrictions-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-jobs.desktop",
+    "surface": "web",
+    "screen": "console.operations.jobs",
+    "state": "populated",
+    "features": [
+      "job-management",
+      "console-config",
+      "live-sessions"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0013",
+      "0040"
+    ],
+    "intent": "Console Operations \u2014 Jobs (ADR-0007 \u00a74 / ADR-0013 / ADR-0040, mockup web-app/console-jobs-live.html): the live job panel renders a connection indicator driven by the /api/events SSE lifecycle \u2014 a pulsing green dot when live, an amber blink while reconnecting (last-good rows retained, fail-soft), and a manual-refresh fallback only once retries are exhausted (the live path shows no refresh button, honest and never-silent). Jobs render as flat rows (name + progress bar + numeric + status badge), the yielded bar warn-tinted. Update awareness owns the default-off opt-in switch, a Stable/Beta segmented channel toggle, current/latest version rows, the plain-GET disclosure, and the pre-migration backup warning; enabling sends only a public-channel manifest GET (no library/account/identity).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-jobs",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-jobs-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-jobs.mobile",
+    "surface": "web",
+    "screen": "console.operations.jobs",
+    "state": "populated",
+    "features": [
+      "job-management",
+      "console-config",
+      "live-sessions"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0013",
+      "0040"
+    ],
+    "intent": "Console Operations \u2014 Jobs (ADR-0007 \u00a74 / ADR-0013 / ADR-0040, mockup web-app/console-jobs-live.html): the live job panel renders a connection indicator driven by the /api/events SSE lifecycle \u2014 a pulsing green dot when live, an amber blink while reconnecting (last-good rows retained, fail-soft), and a manual-refresh fallback only once retries are exhausted (the live path shows no refresh button, honest and never-silent). Jobs render as flat rows (name + progress bar + numeric + status badge), the yielded bar warn-tinted. Update awareness owns the default-off opt-in switch, a Stable/Beta segmented channel toggle, current/latest version rows, the plain-GET disclosure, and the pre-migration backup warning; enabling sends only a public-channel manifest GET (no library/account/identity).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-jobs",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-jobs-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-live-sessions.desktop",
+    "surface": "web",
+    "screen": "console.operations.live-sessions",
+    "state": "listed",
+    "features": [
+      "live-sessions"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Operations \u2014 live sessions dashboard (ADR-0007 \u00a74/\u00a75): what is now playing per device/Profile, direct-play vs transcode, with kill/message-session controls and live log streaming.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-live-sessions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-live-sessions-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-live-sessions.mobile",
+    "surface": "web",
+    "screen": "console.operations.live-sessions",
+    "state": "listed",
+    "features": [
+      "live-sessions"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Operations \u2014 live sessions dashboard (ADR-0007 \u00a74/\u00a75): what is now playing per device/Profile, direct-play vs transcode, with kill/message-session controls and live log streaming.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-live-sessions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-live-sessions-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-transcode.desktop",
+    "surface": "web",
+    "screen": "console.operations.transcode",
+    "state": "listed",
+    "features": [
+      "transcode-config",
+      "hls-transcode"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Operations \u2014 hardware transcoding config (ADR-0007 \u00a74/\u00a75): select and tune the hardware acceleration the on-the-fly HLS transcode uses.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-transcode",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-transcode-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-transcode.mobile",
+    "surface": "web",
+    "screen": "console.operations.transcode",
+    "state": "listed",
+    "features": [
+      "transcode-config",
+      "hls-transcode"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Operations \u2014 hardware transcoding config (ADR-0007 \u00a74/\u00a75): select and tune the hardware acceleration the on-the-fly HLS transcode uses.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-transcode",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-transcode-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-trash.desktop",
+    "surface": "web",
+    "screen": "console.operations.trash",
+    "state": "listed",
+    "features": [
+      "trash-review"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0005"
+    ],
+    "intent": "Console Operations \u2014 Trash policy + restore browser (ADR-0007 \u00a74): retention-window policy and a browser to restore trashed items (destruction is recoverable by default).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-trash",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-trash-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-trash.mobile",
+    "surface": "web",
+    "screen": "console.operations.trash",
+    "state": "listed",
+    "features": [
+      "trash-review"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0005"
+    ],
+    "intent": "Console Operations \u2014 Trash policy + restore browser (ADR-0007 \u00a74): retention-window policy and a browser to restore trashed items (destruction is recoverable by default).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-trash",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-trash-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.activity.desktop",
+    "surface": "web",
+    "screen": "console.activity",
+    "state": "listed",
+    "features": [
+      "activity-log"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "Console Activity (ADR-0007 \u00a74): the server-backed, reveal-filtered append-only activity log with undo for reversible operations.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.activity",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-activity-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.activity.mobile",
+    "surface": "web",
+    "screen": "console.activity",
+    "state": "listed",
+    "features": [
+      "activity-log"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "Console Activity (ADR-0007 \u00a74): the server-backed, reveal-filtered append-only activity log with undo for reversible operations.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.activity",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-activity-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.mydata.export.desktop",
+    "surface": "web",
+    "screen": "mydata",
+    "state": "export",
+    "features": [
+      "my-data-export"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0036"
+    ],
+    "intent": "My Data export (ADR-0036): the user-facing export trigger that kicks off a server-side export job and reveals a download link when complete. No server, library, or watch-history data is included (HARD invariant #7).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.export",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/mydata-export-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.mydata.export.mobile",
+    "surface": "web",
+    "screen": "mydata",
+    "state": "export",
+    "features": [
+      "my-data-export"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0036"
+    ],
+    "intent": "My Data export (ADR-0036): the user-facing export trigger that kicks off a server-side export job and reveals a download link when complete. No server, library, or watch-history data is included (HARD invariant #7).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.export",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/mydata-export-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.mydata.delete-confirm.desktop",
+    "surface": "web",
+    "screen": "mydata",
+    "state": "delete-confirm",
+    "features": [
+      "my-data-delete"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0036"
+    ],
+    "intent": "The My Data hard-DELETE confirm view presents a disclosure that the operation permanently deletes the user's engagement history (watch progress, bookmarks) and is NOT routed through trash \u2014 it is not recoverable. A deliberate separate confirmation action is required before the server executes the hard DELETE mutation.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.delete-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/mydata-delete-confirm-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.mydata.delete-confirm.mobile",
+    "surface": "web",
+    "screen": "mydata",
+    "state": "delete-confirm",
+    "features": [
+      "my-data-delete"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0036"
+    ],
+    "intent": "The My Data hard-DELETE confirm view presents a disclosure that the operation permanently deletes the user's engagement history (watch progress, bookmarks) and is NOT routed through trash \u2014 it is not recoverable. A deliberate separate confirmation action is required before the server executes the hard DELETE mutation.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.delete-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/mydata-delete-confirm-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.migration-wizard.empty.desktop",
+    "surface": "web",
+    "screen": "migration-wizard",
+    "state": "importer-list",
+    "features": [
+      "migration-wizard"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0013"
+    ],
+    "intent": "Migration Wizard importer list (ADR-0013): the operator selects from available importers (plugins with ImporterSpec). With no importers, an empty state is shown rather than a broken list.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/migration-wizard-empty-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.migration-wizard.empty.mobile",
+    "surface": "web",
+    "screen": "migration-wizard",
+    "state": "importer-list",
+    "features": [
+      "migration-wizard"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0013"
+    ],
+    "intent": "Migration Wizard importer list (ADR-0013): the operator selects from available importers (plugins with ImporterSpec). With no importers, an empty state is shown rather than a broken list.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/migration-wizard-empty-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.migration-wizard.run-confirm.desktop",
+    "surface": "web",
+    "screen": "migration-wizard",
+    "state": "run-confirm",
+    "features": [
+      "migration-wizard"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0013"
+    ],
+    "intent": "Migration Wizard run-confirm (ADR-0013): before launching a migration run the operator sees a summary of the importer scope, the estimated operation, and a confirmation action.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.run-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/migration-wizard-run-confirm-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.migration-wizard.run-confirm.mobile",
+    "surface": "web",
+    "screen": "migration-wizard",
+    "state": "run-confirm",
+    "features": [
+      "migration-wizard"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0013"
+    ],
+    "intent": "Migration Wizard run-confirm (ADR-0013): before launching a migration run the operator sees a summary of the importer scope, the estimated operation, and a confirmation action.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.run-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/migration-wizard-run-confirm-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.viewer-code.desktop",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "viewer-code",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Minting a viewer pairing code (ADR-0007 \u00a73) shows a short-lived, single-use viewer enrollment code under the manager gate. The code is displayed once; no permanent storage or re-display of the secret is possible.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.viewer-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-viewer-code-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.viewer-code.mobile",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "viewer-code",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Minting a viewer pairing code (ADR-0007 \u00a73) shows a short-lived, single-use viewer enrollment code under the manager gate. The code is displayed once; no permanent storage or re-display of the secret is possible.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.viewer-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-viewer-code-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.manager-code.desktop",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "manager-code",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Minting a manager pairing code (ADR-0007 \u00a73) shows a short-lived, single-use manager promotion code under the manager gate. Same single-display-no-relist invariant as the viewer code.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.manager-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-manager-code-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.manager-code.mobile",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "manager-code",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Minting a manager pairing code (ADR-0007 \u00a73) shows a short-lived, single-use manager promotion code under the manager gate. Same single-display-no-relist invariant as the viewer code.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.manager-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-manager-code-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.error.desktop",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "mint-error",
+    "features": [
+      "device-promotion"
+    ],
+    "viewport": {
+      "name": "desktop",
+      "w": 1440,
+      "h": 900
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A pairing-code mint failure shows an inline error state (server rejected the request) and keeps the mint form available for retry; no partial or stale code is displayed.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.error",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-error-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.error.mobile",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "mint-error",
+    "features": [
+      "device-promotion"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A pairing-code mint failure shows an inline error state (server rejected the request) and keeps the mint form available for retry; no partial or stale code is displayed.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.error",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-error-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  }
+]
