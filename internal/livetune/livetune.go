@@ -46,6 +46,9 @@ var (
 	// ErrUnavailable reports that the origin could not be resolved, opened or
 	// encoded. It is deliberately opaque: the cause may name the origin.
 	ErrUnavailable = errors.New("livetune: live source unavailable")
+	// ErrCapacity reports that a new session would exceed the server's
+	// transcode cap, which live sessions share with playback transcodes.
+	ErrCapacity = errors.New("livetune: transcode capacity reached")
 	// ErrNoSession reports a request for a session that is not running.
 	ErrNoSession = errors.New("livetune: no live session")
 	// ErrClosed reports a tune after Close.
@@ -138,6 +141,11 @@ type Options struct {
 	ReadyTimeout time.Duration
 	Now          func() time.Time
 	Logger       *slog.Logger
+	// Capacity reports the transcode slots other encodes hold and the cap
+	// live sessions share with them. A new session is refused with
+	// ErrCapacity when it would not fit; joining one never is. Nil leaves
+	// live sessions uncapped. It must not call back into the Manager.
+	Capacity func() (used, limit int)
 }
 
 // Key identifies one shared session.
@@ -236,6 +244,11 @@ func (m *Manager) Tune(ctx context.Context, t Tune) (Ticket, error) {
 		return Ticket{}, fmt.Errorf("livetune: unknown rendition %q", t.Rendition)
 	}
 	key := Key{MediaID: t.Tuning.MediaID, Rendition: t.Rendition}
+	// Read the shared cap before taking mu: the counter takes its own lock.
+	used, limit := 0, 0
+	if m.opts.Capacity != nil {
+		used, limit = m.opts.Capacity()
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -253,6 +266,11 @@ func (m *Manager) Tune(ctx context.Context, t Tune) (Ticket, error) {
 		m.mu.Unlock()
 		m.opts.Logger.Info("live tune refused: concurrent tune limit", "media_id", t.Tuning.MediaID, "library_id", t.Tuning.LibraryID, "limit", limit)
 		return Ticket{}, &TuneLimitError{LibraryID: t.Tuning.LibraryID, Limit: limit}
+	}
+	if limit > 0 && used+len(m.sessions) >= limit {
+		m.mu.Unlock()
+		m.opts.Logger.Info("live tune refused: transcode capacity", "media_id", t.Tuning.MediaID, "limit", limit)
+		return Ticket{}, ErrCapacity
 	}
 	s := &session{
 		key:       key,

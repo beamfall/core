@@ -3,6 +3,7 @@ package playback
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/livesource"
 	"github.com/beamfall/core/internal/livetune"
+	"github.com/beamfall/core/internal/serverrole"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 )
@@ -70,7 +72,7 @@ func TestInfoTunesLiveSourceAsLiveHLS(t *testing.T) {
 		t.Fatalf("stream = %+v, want the live H.264 playlist", stream)
 	}
 	grant, err := service.tokens.Verify(stream.Token, streamtoken.TargetMediaLive, scope)
-	if err != nil || grant.MediaID != mediaID || grant.SessionID != scope.SessionID {
+	if err != nil || grant.MediaID != mediaID || grant.SessionID != scope.SessionID || grant.LiveRendition != string(livetune.RenditionH264) {
 		t.Fatalf("live token grant = %+v, %v", grant, err)
 	}
 	if len(tuner.calls) != 1 {
@@ -125,5 +127,37 @@ func TestLiveRenditionRemuxesOnlyKnownH264(t *testing.T) {
 	}
 	if got := liveRendition(store.Media{Codec: "h264"}, CapabilityProfile{DirectCodecs: []string{"hevc"}}); got != livetune.RenditionH264 {
 		t.Fatalf("client without h264 = %q, want h264 transcode", got)
+	}
+}
+
+// With both the tuner and the proxy passthrough wired, a Live Source tunes:
+// ADR-0244 D4 has no tee, so the passthrough never sees a live Media.
+func TestInfoPrefersLiveTunerOverProxyPassthrough(t *testing.T) {
+	service, scope := newTestService(t, "session-default")
+	tuner := &fakeLiveTuner{}
+	service.SetLiveTuner(tuner)
+	registrar := &fakeLiveStreamRegistrar{}
+	service.SetLiveStreams(registrar)
+	mediaID, scope := liveTestMedia(t, service, scope)
+	registrar.mediaID = mediaID
+	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: CapabilityProfile{Containers: []string{"mp4"}, DirectCodecs: []string{"h264", "aac"}}})
+	if err != nil || len(resp.Streams) != 1 {
+		t.Fatalf("Info = %+v, %v", resp, err)
+	}
+	if !strings.HasPrefix(resp.Streams[0].URL, livetune.RoutePrefix) || len(tuner.calls) != 1 || len(registrar.calls) != 0 {
+		t.Fatalf("stream = %+v, tunes = %d, passthrough calls = %d; want the live tune route only", resp.Streams[0], len(tuner.calls), len(registrar.calls))
+	}
+}
+
+// An attached node refuses before the tune opens an origin.
+func TestInfoAttachedRoleDoesNotTuneLiveSource(t *testing.T) {
+	service, scope := newTestService(t, "session-default")
+	tuner := &fakeLiveTuner{}
+	service.SetLiveTuner(tuner)
+	mediaID, scope := liveTestMedia(t, service, scope)
+	service.tokens.SetRole(serverrole.Attached)
+	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: CapabilityProfile{Containers: []string{"mp4"}, DirectCodecs: []string{"h264", "aac"}}})
+	if !errors.Is(err, serverrole.ErrAttachedAuthorityRefused) || len(resp.Streams) != 0 || len(tuner.calls) != 0 {
+		t.Fatalf("attached live playback = %+v, %v, tunes = %d", resp, err, len(tuner.calls))
 	}
 }

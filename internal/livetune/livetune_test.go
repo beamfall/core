@@ -388,3 +388,29 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestTranscodeCapRefusesNewSessionsButAdmitsJoins(t *testing.T) {
+	h := newHarness(t)
+	var mu sync.Mutex
+	playbackSlots := 1
+	h.m.opts.Capacity = func() (int, int) { mu.Lock(); defer mu.Unlock(); return playbackSlots, 2 }
+	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m7", "lib", "tuner/7", 0), Rendition: RenditionRemux, Viewer: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	// One playback slot plus one live session fill a cap of two.
+	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m8", "lib", "tuner/8", 0), Rendition: RenditionRemux, Viewer: "b"}); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("over-cap tune err = %v, want ErrCapacity", err)
+	}
+	if got := h.encoder.starts(); got != 1 || h.provider.resolved != 1 {
+		t.Fatalf("a refused tune started %d encodes and %d resolves, want 1 and 1", got, h.provider.resolved)
+	}
+	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m7", "lib", "tuner/7", 0), Rendition: RenditionRemux, Viewer: "b"}); err != nil {
+		t.Fatalf("join at the cap: %v", err)
+	}
+	mu.Lock()
+	playbackSlots = 0
+	mu.Unlock()
+	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m8", "lib", "tuner/8", 0), Rendition: RenditionRemux, Viewer: "b"}); err != nil {
+		t.Fatalf("tune after a playback slot freed: %v", err)
+	}
+}

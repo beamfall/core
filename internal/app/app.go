@@ -1122,7 +1122,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	// Live tune (ADR-0244 D4): one shared FFmpeg session per (source,
 	// rendition), fed from the egress-gated origin over stdin.
-	liveTune, err := newLiveTuner(cfg.DataDir, liveProviders, scrapeEngine, ffmpegRunner, resourceGovernor, logger)
+	liveTune, err := newLiveTuner(cfg.DataDir, liveProviders, scrapeEngine, ffmpegRunner, resourceGovernor, hlsSessions, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -1887,10 +1887,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	srv.SetLiveTune(livetune.NewHandler(liveTune, st, authService, tokenService).ServeHTTP)
 	playbackInfo.SetLiveTuner(liveTune)
 	srv.SetRemoteArtwork(remoteArtwork)
-	playbackInfo.SetLiveStreams(liveStreamRegistrar{
-		providers: liveProviders,
-		tee:       proxyTee,
-	})
+	// Live Sources play through the live tuner (ADR-0244 D4: no tee), so the
+	// proxy passthrough registrar stays unwired.
 	playbackInfo.SetFeedStreams(feedStreamRegistrar{
 		tee:     proxyTee,
 		secrets: secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},

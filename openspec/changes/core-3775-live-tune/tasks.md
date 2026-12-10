@@ -11,3 +11,10 @@
 
 - [x] 2.1 Unit tests with a fake provider, opener and encoder (sharing, limit, grace, origin secrecy)
 - [x] 2.2 io_e2e journey: looping MPEG-TS origin, live playlist, shared second viewer, idle stop
+
+## 3. Review fixes
+
+- [x] 3.1 Live tune owns live Media ahead of the proxy passthrough, which stays unwired (D4: no tee)
+- [x] 3.2 Live sessions and playback transcodes share the transcode cap, both directions
+- [x] 3.3 The `media-live` grant binds the tuned rendition; the route refuses any other
+- [x] 3.4 Attached-node authority is refused before a tune opens an origin

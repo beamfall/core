@@ -21,6 +21,9 @@ const (
 	// ReasonLiveSourceUnavailable reports that a Live Source could not be
 	// tuned: it is gone, hidden from the caller, or its origin failed.
 	ReasonLiveSourceUnavailable = "live-source-unavailable"
+	// ReasonLiveCapacity reports that a new live session would exceed the
+	// server's transcode cap, which live shares with playback transcodes.
+	ReasonLiveCapacity = "transcode-capacity-reached"
 )
 
 // liveGrantTTL bounds a live playlist token. Live has no duration, so the
@@ -71,10 +74,18 @@ func (s *Service) liveDecision(ctx context.Context, scope auth.Scope, media stor
 	if err != nil {
 		return decision{}, false, err
 	}
+	// Refuse attached-node authority before a tune opens an origin: token
+	// issuance would refuse too, but only after the side effect.
+	if err := s.tokens.GuardIssueAuthority(); err != nil {
+		return decision{}, true, err
+	}
 	rendition := liveRendition(media, profile)
 	if _, err := s.liveTuner.Tune(ctx, livetune.Tune{Tuning: tuning, Rendition: rendition, Viewer: string(scope.SessionID)}); err != nil {
 		if errors.Is(err, livetune.ErrTuneLimit) {
 			return unavailable(ReasonLiveTuneLimit)
+		}
+		if errors.Is(err, livetune.ErrCapacity) {
+			return unavailable(ReasonLiveCapacity)
 		}
 		return unavailable(ReasonLiveSourceUnavailable)
 	}
@@ -96,6 +107,7 @@ func (s *Service) liveDecision(ctx context.Context, scope auth.Scope, media stor
 		Foreground:              priority == PriorityForeground,
 		ExpiresAt:               expiresAt,
 		Target:                  streamtoken.TargetMediaLive,
+		LiveRendition:           string(rendition),
 	})
 	if err != nil {
 		return decision{}, false, err

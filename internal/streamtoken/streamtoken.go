@@ -165,6 +165,11 @@ type Grant struct {
 	// by FileFingerprint to the Version's primary file; omitted and legacy
 	// grants fail closed. Meaningful only for TargetMediaDirect.
 	Parts bool `json:"parts,omitempty"`
+	// LiveRendition binds a live playlist grant to the rendition playbackInfo
+	// tuned (ADR-0244 D4), so a viewer cannot start a second encode by editing
+	// the path. The live route refuses any other rendition; an empty value
+	// fails closed. Meaningful only for TargetMediaLive.
+	LiveRendition string `json:"liveRendition,omitempty"`
 	// SidecarRawASS carries the effective, quirk-overlay-filtered ASS-rendering
 	// capability from playbackInfo to the sidecar byte route. Raw ASS is served
 	// only when this signed bit is true; omitted and legacy grants fail closed.

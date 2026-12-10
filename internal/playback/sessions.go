@@ -655,6 +655,10 @@ type Sessions struct {
 	storageReadBudgetBPS int64
 	direct               map[string]*directReservation
 	governor             *governor.Governor
+	// externalTranscodes counts encodes the server runs outside these
+	// sessions that share the transcode cap: live tune sessions (ADR-0244
+	// D4). Nil counts none. Called with mu held, so it must not call back.
+	externalTranscodes func() int
 	// composer resolves the picture of a composed-picture session (see
 	// SetPictureComposer); nil refuses such sessions.
 	composer GenerationComposer
@@ -961,10 +965,36 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	if session, ok := s.sessions[key]; ok && session.holdsTranscodeLocked() {
 		return true
 	}
-	if s.liveCount() < s.cap && s.processFreeLocked() {
+	if s.admittedCount() < s.cap && s.processFreeLocked() {
 		return true
 	}
-	return s.liveCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil
+	return s.admittedCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil
+}
+
+// SetExternalTranscodes counts encodes outside these sessions against the
+// transcode cap (ADR-0244 D4: live tune sessions). count runs under the
+// sessions lock and must not call back into Sessions.
+func (s *Sessions) SetExternalTranscodes(count func() int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.externalTranscodes = count
+}
+
+// TranscodeLoad reports the weighted transcode slots these sessions hold,
+// excluding external encodes, and the cap they share with them.
+func (s *Sessions) TranscodeLoad() (used, limit int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.liveCount(), s.cap
+}
+
+// admittedCount is liveCount plus the external encodes that share the cap.
+// Callers hold mu.
+func (s *Sessions) admittedCount() int {
+	if s.externalTranscodes == nil {
+		return s.liveCount()
+	}
+	return s.liveCount() + s.externalTranscodes()
 }
 
 // liveCount returns the total weighted transcode slot cost across sessions

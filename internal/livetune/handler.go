@@ -71,6 +71,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid stream token", http.StatusUnauthorized)
 		return
 	}
+	// The grant names the rendition playbackInfo tuned; a path naming another
+	// would start an encode no decision admitted.
+	if grant.LiveRendition != string(rendition) {
+		http.NotFound(w, r)
+		return
+	}
 	tuning, err := h.store.LiveSourceTuning(r.Context(), scope.PlaybackFilter(), grant.MediaID)
 	if err != nil {
 		http.Error(w, "live source unavailable", http.StatusNotFound)
@@ -105,6 +111,9 @@ func WriteTuneError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrTuneLimit):
 		w.Header().Set("Retry-After", "30")
 		http.Error(w, "live tune limit reached", http.StatusTooManyRequests)
+	case errors.Is(err, ErrCapacity):
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "server busy", http.StatusServiceUnavailable)
 	case errors.Is(err, ErrUnknownLocator):
 		http.Error(w, "live source unavailable", http.StatusNotFound)
 	default:

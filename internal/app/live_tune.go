@@ -9,6 +9,7 @@ import (
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/governor"
 	"github.com/beamfall/core/internal/livetune"
+	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
@@ -46,13 +47,23 @@ func (o liveOriginOpener) OpenLive(ctx context.Context, origin plugin.LiveOrigin
 // newLiveTuner builds the shared live session manager. Its scratch root
 // lives under the data directory and is cleared at start, since no session
 // survives a restart.
-func newLiveTuner(dataDir string, providers liveGuideProviders, engine *scrape.Engine, runner *ffmpeg.Runner, gov *governor.Governor, logger *slog.Logger) (*livetune.Manager, error) {
-	return livetune.New(livetune.Options{
+//
+// Live sessions share the transcode cap with playback (ADR-0244 D4): a new
+// session counts the playback slots in use, and playback admission counts
+// running live sessions.
+func newLiveTuner(dataDir string, providers liveGuideProviders, engine *scrape.Engine, runner *ffmpeg.Runner, gov *governor.Governor, sessions *playback.Sessions, logger *slog.Logger) (*livetune.Manager, error) {
+	manager, err := livetune.New(livetune.Options{
 		Resolver: liveTuneResolver{providers: providers},
 		Opener:   liveOriginOpener{engine: engine},
 		Encoder:  livetune.FFmpegEncoder(runner),
 		Governor: gov,
 		Root:     filepath.Join(dataDir, "live-sessions"),
 		Logger:   logger,
+		Capacity: sessions.TranscodeLoad,
 	})
+	if err != nil {
+		return nil, err
+	}
+	sessions.SetExternalTranscodes(manager.Sessions)
+	return manager, nil
 }
