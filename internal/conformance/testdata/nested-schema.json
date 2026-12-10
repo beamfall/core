@@ -1978,6 +1978,11 @@
         "kind": "scalar"
       },
       {
+        "name": "expiresAt",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "id",
         "kind": "scalar"
       },
@@ -6793,6 +6798,11 @@
           {
             "name": "createdAt",
             "kind": "scalar"
+          },
+          {
+            "name": "expiresAt",
+            "kind": "scalar",
+            "optional": true
           },
           {
             "name": "id",
@@ -59700,6 +59710,11 @@
       {
         "name": "createdAt",
         "kind": "scalar"
+      },
+      {
+        "name": "expiresAt",
+        "kind": "scalar",
+        "optional": true
       },
       {
         "name": "id",

@@ -3,6 +3,8 @@
 package graph
 
 var suppressedDispatchFields = map[string]bool{
+	"agentcatalog":                 true, // CORE-4044: no agent API in App Store builds
+	"diagnosticsbundle":            true,
 	"capabilitystates":             true,
 	"setcapabilityenabled":         true,
 	"qbittorrentingest":            true,

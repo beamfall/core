@@ -76,6 +76,21 @@ docker inspect --format '{{json .State.Health}}' Beamfall-Core
 curl -fsS http://127.0.0.1:2326/health
 ```
 
+## Agent API access
+
+The agent and diagnostics API is off by default (CORE-4044): only `cli` admin tokens authenticate,
+and `agentCatalog` and `diagnosticsBundle` do not exist. To let an AI agent or the `beamfall mcp`
+bridge use a `diagnostics` or `agent` token, set one line and restart:
+
+```sh
+BEAMFALL_AGENT_ACCESS=agent        # or diagnostics; flag form: --agent-access agent
+```
+
+After an upgrade the server logs one `AGENT ACCESS` warning per token the current setting refuses,
+naming the value that restores it. New agent tokens need `--expires` (at most 90 days). Runtime
+profiles in `diagnosticsBundle` stay off unless `BEAMFALL_AGENT_ALLOW_PROFILES=true`. Details:
+[`../api/agents.md`](../api/agents.md).
+
 ## Push for followed Subscriptions
 
 Set `BEAMFALL_PUSH_REGISTRATION_ENABLED=true` and restart Core after adding the

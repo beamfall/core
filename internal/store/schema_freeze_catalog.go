@@ -216,4 +216,6 @@ package store
 // CORE-3511 adds 0171_identification_erasure_artwork_retry: a revision's actor
 // may be cleared by a Profile erasure, and artwork actions carry retry columns
 // read through a partial due index by the artwork worker only.
-const schemaFreezeCatalogMigrations = 167
+// CORE-4044 adds 0175_api_token_expiry, an expiry column on admin API tokens
+// that VerifyAPIToken enforces.
+const schemaFreezeCatalogMigrations = 168

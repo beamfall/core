@@ -184,6 +184,11 @@ func scopeRefusal(err error) (int, graphError) {
 		refusal.Extensions.Reason = ErrorReasonAccessScheduleEnded
 		return http.StatusForbidden, refusal
 	}
+	if auth.AgentAccessRefused(err) {
+		// The token's secret verified, so naming the setting that refuses its
+		// tier tells the holder nothing new (CORE-4044).
+		return http.StatusForbidden, newGraphError(ErrorCodeForbidden, err.Error())
+	}
 	return invalidSessionRefusal()
 }
 

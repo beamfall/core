@@ -8,17 +8,15 @@ package graph
 // access to the host. Neither adds a route: both live on /api/graphql.
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"runtime"
 	"runtime/debug"
-	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/graphshape"
 	"github.com/beamfall/core/internal/store"
 )
@@ -30,12 +28,13 @@ var processStart = time.Now()
 // agentCatalogGuide is the short orientation every catalog read carries.
 const agentCatalogGuide = `Beamfall GraphQL for agents.
 POST /api/graphql with {"query": "...", "variables": {...}} and "Authorization: Bearer <token>".
-Mint a token offline with the server stopped: beamfall token create --name <n> --access cli|diagnostics|agent.
+Mint a token offline with the server stopped: beamfall token create --name <n> --access cli|diagnostics|agent --expires 30d (an agent token needs --expires, at most 90 days).
 Tiers: cli runs the operator CLI fields; diagnostics also runs every admin read plus jobCancel and jobRetry; agent also runs admin mutations except minting credentials and transferring ownership.
+The server setting BEAMFALL_AGENT_ACCESS (or --agent-access) caps the tiers it accepts: off (the default) accepts only cli tokens and hides agentCatalog and diagnosticsBundle; diagnostics also accepts diagnostics tokens; agent accepts every tier. A token above the cap is refused with a message naming the setting. Each field's tokenTiers lists only the tiers this server accepts.
 A token has no Profile: a Library it creates with createLibrary is granted to the server owner's Profile.
 Each field below lists its kind, whether it needs an Admin Session, the token tiers that may run it, its arguments and its top-level result fields. Each argument reads "name: kind", marked optional when the field runs without it; an empty list means the field takes none. Select result fields in braces, for example: query { jobs { id status } }.
 A refused field answers "admin session required". Every response carries an X-Beamfall-Request-Id header; pass it to serverLogs(requestId: ...) or diagnosticsBundle to find the matching log lines.
-Debug: serverLogs(limit, contains, level, requestId) and diagnosticsBundle(profiles: ["goroutine","heap","allocs","block","mutex","threadcreate"]).`
+Debug: serverLogs(limit, contains, level, requestId) and diagnosticsBundle(limit, contains, level, requestId). diagnosticsBundle(profiles: ["goroutine","heap","allocs","block","mutex","threadcreate"]) also needs the server setting BEAMFALL_AGENT_ALLOW_PROFILES=true (or --agent-allow-profiles).`
 
 // AgentCatalogInfo is the agentCatalog read on the wire.
 type AgentCatalogInfo struct {
@@ -60,7 +59,10 @@ type AgentCatalogField struct {
 
 var tokenTiers = []store.APITokenAccess{store.APITokenAccessCLI, store.APITokenAccessDiagnostics, store.APITokenAccessAgent}
 
-func agentCatalog() AgentCatalogInfo {
+// agentCatalog lists every registered field. A token tier appears on a field
+// only when the server's agent access ceiling admits that tier (CORE-4044), so
+// the catalog never advertises a credential this server would refuse.
+func agentCatalog(access auth.AgentAccess, allowProfiles bool) AgentCatalogInfo {
 	fields := make([]AgentCatalogField, 0, len(fieldHandlerRegistry))
 	for name, handler := range fieldHandlerRegistry {
 		entry := AgentCatalogField{
@@ -77,6 +79,9 @@ func agentCatalog() AgentCatalogInfo {
 			entry.Kind = "mutation"
 		}
 		for _, tier := range tokenTiers {
+			if !access.Permits(tier) {
+				continue
+			}
 			if !entry.AdminSession || tokenTierAllows(tier, name) {
 				entry.TokenTiers = append(entry.TokenTiers, string(tier))
 			}
@@ -84,7 +89,15 @@ func agentCatalog() AgentCatalogInfo {
 		fields = append(fields, entry)
 	}
 	slices.SortFunc(fields, func(a, b AgentCatalogField) int { return strings.Compare(a.Name, b.Name) })
-	return AgentCatalogInfo{Guide: agentCatalogGuide, Fields: fields}
+	guide := agentCatalogGuide + fmt.Sprintf("\nThis server: agent access %s; diagnostics profiles %s.", access, onOff(allowProfiles))
+	return AgentCatalogInfo{Guide: guide, Fields: fields}
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // catalogArgumentsKnown reports whether fieldArgumentRegistry describes field.
@@ -325,6 +338,11 @@ func (h *Handler) diagnosticsBundle(req request) (DiagnosticsBundleInfo, error) 
 			Lines:     h.filteredServerLogs(limit, serverLogFilterFrom(req)),
 		}
 	}
+	if len(requested) > 0 && !h.agentAllowProfiles {
+		// Profiles expose heap contents and goroutine stacks; the operator
+		// opts in separately from agent access (CORE-4044).
+		return DiagnosticsBundleInfo{}, clientError("diagnostics profiles are off on this server; the operator must set BEAMFALL_AGENT_ALLOW_PROFILES=true (or --agent-allow-profiles)")
+	}
 	for _, name := range requested {
 		bundle.Profiles = append(bundle.Profiles, profileText(name))
 	}
@@ -344,44 +362,6 @@ func diagnosticsProfileNames(req request) ([]string, error) {
 		}
 	}
 	return out, nil
-}
-
-func profileText(name string) DiagnosticsProfile {
-	if name == "goroutine" {
-		// Full stacks, the form an agent reads. runtime.Stack fills a fixed
-		// buffer, so a large goroutine count never grows memory past the cap
-		// (pprof's debug=2 path buffers the whole dump first).
-		buf := make([]byte, diagnosticsProfileMaxBytes)
-		n := runtime.Stack(buf, true)
-		return DiagnosticsProfile{Name: name, Text: strings.ToValidUTF8(string(buf[:n]), ""), Truncated: n == len(buf)}
-	}
-	w := &cappedWriter{limit: diagnosticsProfileMaxBytes}
-	if profile := pprof.Lookup(name); profile != nil {
-		_ = profile.WriteTo(w, 1)
-	}
-	return DiagnosticsProfile{Name: name, Text: strings.ToValidUTF8(w.buf.String(), ""), Truncated: w.truncated}
-}
-
-// errProfileCapReached stops a profile write once cappedWriter is full, so the
-// rest of the profile is never formatted or buffered.
-var errProfileCapReached = errors.New("profile size cap reached")
-
-// cappedWriter keeps at most limit bytes and fails the write that would exceed
-// it, bounding the memory a profile read can hold.
-type cappedWriter struct {
-	buf       bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (w *cappedWriter) Write(p []byte) (int, error) {
-	room := w.limit - w.buf.Len()
-	if len(p) <= room {
-		return w.buf.Write(p)
-	}
-	w.buf.Write(p[:max(room, 0)])
-	w.truncated = true
-	return max(room, 0), errProfileCapReached
 }
 
 func buildRevision() string {

@@ -300,6 +300,7 @@
       "children": [
         "access",
         "createdAt",
+        "expiresAt",
         "id",
         "lastUsedAt",
         "name",
@@ -4619,6 +4620,7 @@
       "children": [
         "access",
         "createdAt",
+        "expiresAt",
         "id",
         "lastUsedAt",
         "name",

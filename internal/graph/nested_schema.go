@@ -139,8 +139,6 @@ var resultTypes = map[string]any{
 	"webhookdeliveries":             WebhookDeliveryInfo{},
 	"webhooksettings":               WebhookSettingsInfo{},
 	"serverlogs":                    ServerLogsInfo{},
-	"agentcatalog":                  AgentCatalogInfo{},
-	"diagnosticsbundle":             DiagnosticsBundleInfo{},
 	"stagedrestore":                 StagedRestoreInfo{},
 	"backupkeystatus":               BackupKeyStatusInfo{},
 	"backupstatus":                  BackupStatusInfo{},
@@ -651,11 +649,10 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "scraperID", Kind: "string"},
 		{Name: "sequence", Kind: "string", Optional: true},
 	},
-	"diagnosticsbundle": diagnosticsBundleArguments(),
-	"importstatus":      {{Name: "jobID", Kind: "string"}},
-	"itemstate":         {{Name: "entityID", Kind: "string", Optional: true}, {Name: "mediaID", Kind: "string", Optional: true}},
-	"libraryentities":   libraryEntitiesArguments(),
-	"libraryitems":      libraryItemsFieldArguments(),
+	"importstatus":    {{Name: "jobID", Kind: "string"}},
+	"itemstate":       {{Name: "entityID", Kind: "string", Optional: true}, {Name: "mediaID", Kind: "string", Optional: true}},
+	"libraryentities": libraryEntitiesArguments(),
+	"libraryitems":    libraryItemsFieldArguments(),
 	"livesourcepage": {
 		{Name: "at", Kind: "string", Optional: true},
 		{Name: "cursor", Kind: "string", Optional: true},
@@ -838,12 +835,6 @@ func serverLogsArguments() []NestedArgument {
 		{Name: "limit", Kind: "number", Optional: true},
 		{Name: "requestId", Kind: "string", Optional: true},
 	}
-}
-
-func diagnosticsBundleArguments() []NestedArgument {
-	args := serverLogsArguments()
-	profiles := NestedArgument{Name: "profiles", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string", Enum: diagnosticsProfiles}}
-	return slices.Insert(args, len(args)-1, profiles) // keep names sorted: profiles sorts before requestId
 }
 
 func searchModeArgument() NestedArgument {
