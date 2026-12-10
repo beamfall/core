@@ -79,7 +79,7 @@ func WithScratchReadDir(read func(fs.FS, string) ([]fs.DirEntry, error)) Session
 }
 
 // NewSessions creates the default scratch root on first use.
-func NewSessions(transcoder Transcoder, dataDir string, now func() time.Time) (*Sessions, error) {
+func NewSessions(transcoder Transcoder, dataDir string, now func() time.Time, opts ...SessionsOption) (*Sessions, error) {
 	dir, err := defaultScratchDir(dataDir)
 	if err != nil {
 		return nil, err
@@ -87,7 +87,7 @@ func NewSessions(transcoder Transcoder, dataDir string, now func() time.Time) (*
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return NewSessionsInDir(transcoder, dir, now)
+	return NewSessionsInDir(transcoder, dir, now, opts...)
 }
 
 // ResolveDefaultScratchDir resolves the existing default root without creating it.

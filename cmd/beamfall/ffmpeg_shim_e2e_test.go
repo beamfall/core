@@ -83,7 +83,7 @@ func TestFFmpegShimLivePlaybackWritesSessionRung(t *testing.T) {
 	runner := ffmpeg.New()
 	runner.SetHardeningShim(bin)
 	runner.SetEncodePolicy(ffmpeg.EncodePolicy{SoftwareOnly: true})
-	sessions, err := playback.NewSessions(runner, t.TempDir(), nil)
+	sessions, err := playback.NewSessions(runner, t.TempDir(), nil, playback.WithAmpleScratchSpace())
 	if err != nil {
 		t.Fatal(err)
 	}
