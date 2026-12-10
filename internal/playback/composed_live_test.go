@@ -179,12 +179,12 @@ func TestComposedShapedSessionEncodesOneComposedRung(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "song.mp3")
 	seedScratchFile(t, src)
 	masterPath, err := sessions.FilePathShaped(t.Context(), key, src, 30, 0, 0, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, masterPlaylistName)
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, masterPlaylistName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sessions.FilePathShaped(t.Context(), key, src, 30, 0, 0, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00000.m4s"); err != nil {
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00000.m4s"); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {
@@ -218,7 +218,7 @@ func TestComposedShapedSessionRefusesUnresolvedPicture(t *testing.T) {
 		sessions := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
 		sessions.SetPictureComposer(composer)
 		_, err := sessions.FilePathShaped(context.Background(), SessionKey{SessionID: "s", MediaID: "m"}, fakeSourcePath, 30, 0, 0,
-			false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{ComposedPicture: true}, PriorityNormal, masterPlaylistName)
+			false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{ComposedPicture: true}, PriorityNormal, masterPlaylistName)
 		if err := sessions.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -244,12 +244,12 @@ func TestComposedStartupPrefetchDoesNotRestartEncoder(t *testing.T) {
 	seedScratchFile(t, src)
 
 	masterPath, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, masterPlaylistName)
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, masterPlaylistName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00000.m4s"); err != nil {
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00000.m4s"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -261,7 +261,7 @@ func TestComposedStartupPrefetchDoesNotRestartEncoder(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			_, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
-				ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, segName)
+				copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, segName)
 			done <- err
 		}()
 		time.Sleep(25 * time.Millisecond)
@@ -278,7 +278,7 @@ func TestComposedStartupPrefetchDoesNotRestartEncoder(t *testing.T) {
 
 	// A genuine far seek past encodeSeekLookahead (16s past frontier 8s = seg00013) still restarts.
 	if _, err := sessions.FilePathShaped(t.Context(), key, src, 60, 0, 0, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00013.m4s"); err != nil {
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, ComposedRungID+"/seg00013.m4s"); err != nil {
 		t.Fatal(err)
 	}
 	if got := transcoder.segmentStartsSnapshot(); !slices.Equal(got, []int{0, 13}) {

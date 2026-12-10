@@ -132,7 +132,7 @@ func startTranscode(t *testing.T, sessions *Sessions, key SessionKey, profiles .
 	}
 	src := filepath.Join(t.TempDir(), "media.bin")
 	seedScratchFile(t, src)
-	artifact, err := binding.ArtifactShaped(context.Background(), src, 120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/init.mp4")
+	artifact, err := binding.ArtifactShaped(context.Background(), src, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/init.mp4")
 	if err != nil {
 		t.Fatal(err)
 	}

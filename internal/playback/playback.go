@@ -675,14 +675,15 @@ type Service struct {
 	composedCache  string
 	observed       observations
 
-	decisionLookup decisionLookup
-	liveStreams    LiveStreamRegistrar
-	feedStreams    FeedStreamRegistrar
-	feedEntries    feedEntryLookup
-	feedPreviews   FeedPreviewLookup
-	liveTuner      LiveTuner
-	partDurations  partDurationCache
-	playerSpecs    PlayerSpecSource
+	decisionLookup  decisionLookup
+	liveStreams     LiveStreamRegistrar
+	feedStreams     FeedStreamRegistrar
+	feedEntries     feedEntryLookup
+	feedPreviews    FeedPreviewLookup
+	liveTuner       LiveTuner
+	partDurations   partDurationCache
+	copyPeakScanner CopyPeakScanner
+	playerSpecs     PlayerSpecSource
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -1862,10 +1863,14 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 					overlayApplied: true,
 				}, nil
 			}
+			copyGrant, copyEvidence := grant, false
 			if !barred && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) {
+				copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
+			}
+			if copyEvidence {
 				// Video direct-plays; only audio needs transcode — copy the video and
 				// transcode only the audio, lighter than a re-encode.
-				hls, err = s.degradedAudioCopyChoice(ctx, grant, suffix, hlsAudio, expiresAt)
+				hls, err = s.degradedAudioCopyChoice(ctx, copyGrant, suffix, hlsAudio, expiresAt)
 			} else {
 				if reason := cmp.Or(sourceVideo.fullTranscodeRefusal(ctx), policyRefusal); reason != "" {
 					return decision{media: media, verdict: "unavailable", reason: reason, streams: []StreamChoice{}, timeline: timeline, parts: parts, assets: assets, captionTracks: captionTracks, overlayApplied: true}, nil
@@ -1899,8 +1904,12 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// A non-default audio track the client could otherwise play as-is takes
 	// the same rung: the video is copied and only the picked track re-encoded.
 	audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)
+	copyGrant, copyEvidence := grant, false
 	if !barred && (audioTrackCopy || audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)) {
-		hls, err := s.audioCopyChoice(ctx, grant, suffix, hlsAudio, expiresAt)
+		copyGrant, copyEvidence = s.withCopyPeakEvidence(ctx, grant, media, file, parts)
+	}
+	if copyEvidence {
+		hls, err := s.audioCopyChoice(ctx, copyGrant, suffix, hlsAudio, expiresAt)
 		if err != nil {
 			return decision{}, err
 		}
@@ -2417,7 +2426,10 @@ func (s *Service) audioCopyChoice(ctx context.Context, grant streamtoken.Grant, 
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := audioCopyRungFor(audio, !grantAudioAdjust(grant).IsZero())
+	rung, ok := audioCopyRungFor(audio, !grantAudioAdjust(grant).IsZero(), LadderCapsFromGrant(grant))
+	if !ok {
+		return StreamChoice{}, errNoLegalVideoRung
+	}
 	return StreamChoice{
 		ID:         "audio-copy-" + suffix,
 		Kind:       "hls",
@@ -2475,7 +2487,10 @@ func (s *Service) degradedAudioCopyChoice(ctx context.Context, grant streamtoken
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := audioCopyRungFor(audio, !grantAudioAdjust(grant).IsZero())
+	rung, ok := audioCopyRungFor(audio, !grantAudioAdjust(grant).IsZero(), LadderCapsFromGrant(grant))
+	if !ok {
+		return StreamChoice{}, errNoLegalVideoRung
+	}
 	return StreamChoice{
 		ID:         "audio-copy-" + suffix,
 		Kind:       "hls",
@@ -2755,6 +2770,9 @@ func LadderCapsFromGrant(grant streamtoken.Grant) ladderCaps {
 		HEVC:            grant.HLSHEVC,
 		HEVCMaxHeight:   grant.HLSHEVCMaxHeight,
 		HEVCMaxBitrate:  grant.HLSHEVCMaxBitrate,
+
+		CopyPeakBPS:       grant.HLSCopyPeakBPS,
+		CopyPeakAlgorithm: grant.HLSCopyPeakAlgorithm,
 	}
 }
 

@@ -470,7 +470,7 @@ func TestT3DurationFallbackAppliesTempoOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		seconds := b.ProbedDurationSeconds(t.Context(), "fingerprint", src, true)
-		a, err := b.ArtifactShaped(t.Context(), src, seconds, 0, 0, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, "audio/index.m3u8")
+		a, err := b.ArtifactShaped(t.Context(), src, seconds, 0, 0, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, "audio/index.m3u8")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -519,7 +519,7 @@ func TestT3BoundDurationRejectsReplacementBeforeSetup(t *testing.T) {
 			if err := os.Rename(next, src); err != nil {
 				t.Fatal(err)
 			}
-			_, err = b.ArtifactShaped(t.Context(), src, seconds, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
+			_, err = b.ArtifactShaped(t.Context(), src, seconds, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
 			if !errors.Is(err, errSetupUnavailable) {
 				t.Fatalf("stale duration setup = %v", err)
 			}
@@ -559,7 +559,7 @@ func TestT3ByteAdmissionSharesVerifiedProfileCap(t *testing.T) {
 		if err := b.Attach("library", "profile", load); err != nil {
 			return err
 		}
-		a, err := b.ArtifactShaped(t.Context(), src, 120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, name)
+		a, err := b.ArtifactShaped(t.Context(), src, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, name)
 		if err == nil {
 			a.Release()
 		}
@@ -635,7 +635,7 @@ func TestT3OldSetupCannotAffectItsSuccessor(t *testing.T) {
 			}
 			request := func(name string) (string, error) {
 				return s.FilePathShaped(t.Context(), key, src, 120, 0, 0, false, false,
-					ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{ComposedPicture: true}, PriorityNormal, name)
+					copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{ComposedPicture: true}, PriorityNormal, name)
 			}
 			old := make(chan error, 1)
 			go func() {
@@ -697,7 +697,7 @@ func TestT3ReapTransfersCapacityToItsAssignedStart(t *testing.T) {
 				if err := b.Attach("library", store.ProfileID(key.SessionID), nil); err != nil {
 					return nil, err
 				}
-				return b.ArtifactShaped(ctx, src, 120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, priority, "720p/seg00000.m4s")
+				return b.ArtifactShaped(ctx, src, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, priority, "720p/seg00000.m4s")
 			}
 			segment, err := start(t.Context(), victim, PriorityNormal)
 			if err != nil {
@@ -979,7 +979,7 @@ func testDurationWinnerBeforeShapeCommit(t *testing.T, running bool) {
 	}
 	playlist := func(seconds int) (*LiveArtifact, error) {
 		return binding.ArtifactShaped(t.Context(), src, seconds, 1280, 720, false, false,
-			ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/index.m3u8")
+			copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/index.m3u8")
 	}
 	var existing *LiveArtifact
 	if running {
@@ -1282,7 +1282,7 @@ func testFailedSetupReplacement(t *testing.T, mismatchKind string, intervening b
 		return b
 	}
 	request := func(binding *LiveBinding, seconds int) error {
-		a, err := binding.ArtifactShaped(t.Context(), src, seconds, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
+		a, err := binding.ArtifactShaped(t.Context(), src, seconds, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
 		if err == nil {
 			a.Release()
 		}
@@ -1443,7 +1443,7 @@ func TestT3ProfileLookupFailureRefusesOnlyNewStarts(t *testing.T) {
 		if err := b.Attach("library", "profile", load); err != nil {
 			return err
 		}
-		a, err := b.ArtifactShaped(t.Context(), src, 120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, name)
+		a, err := b.ArtifactShaped(t.Context(), src, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, name)
 		if err == nil {
 			a.Release()
 		}
@@ -1489,7 +1489,7 @@ func TestT3HandoffRechecksBothCapsAtReap(t *testing.T) {
 				if err := b.Attach("library", profile, load); err != nil {
 					return err
 				}
-				a, err := b.ArtifactShaped(t.Context(), fakeSourcePath, 120, 1280, 720, false, false, ladderCaps{},
+				a, err := b.ArtifactShaped(t.Context(), fakeSourcePath, 120, 1280, 720, false, false, copyEvidenceCaps(),
 					VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, priority, "720p/seg00000.m4s")
 				if err == nil {
 					a.Release()
@@ -1729,7 +1729,7 @@ fi
 			source := testEncryptedSource(nil)
 			encrypted := func(ctx context.Context, name string) (*LiveArtifact, error) {
 				return s.LiveArtifactShaped(ctx, target, "", 120, 1280, 720, false, false,
-					ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
+					copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
 					StreamShape{Encrypted: source}, PriorityForeground, name)
 			}
 			playlist, err := encrypted(t.Context(), masterPlaylistName)
@@ -1892,7 +1892,7 @@ func TestT3JoinHoldsOutputThroughPublication(t *testing.T) {
 			}
 			joined := make(chan error, 1)
 			go func() {
-				artifact, err := s.LiveArtifactShaped(t.Context(), key, src, 24, 1280, 720, true, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, audioCopyRungID+"/seg00000.m4s")
+				artifact, err := s.LiveArtifactShaped(t.Context(), key, src, 24, 1280, 720, true, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, audioCopyRungID+"/seg00000.m4s")
 				if err == nil {
 					defer artifact.Release()
 					var file *os.File
@@ -2284,7 +2284,7 @@ func TestT3SetupWaitersKeepIndependentCancellationAndVerification(t *testing.T) 
 			}
 			fetch := func(ctx context.Context, b *LiveBinding, compose bool) error {
 				a, err := b.ArtifactShaped(ctx, src, 120, 1280, 720, false, false,
-					ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
+					copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
 					StreamShape{ComposedPicture: compose}, PriorityNormal, masterPlaylistName)
 				if err == nil {
 					a.Release()
@@ -2361,7 +2361,7 @@ func TestT3OpenReacquiresArtifactAfterSameInstanceSeek(t *testing.T) {
 	seedScratchFile(t, src)
 	key := SessionKey{SessionID: "seek-before-open"}
 	first, err := s.LiveArtifactShaped(t.Context(), key, src, 120, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/seg00000.m4s")
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/seg00000.m4s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2430,7 +2430,7 @@ func testDurationWinnerAcrossCallers(t *testing.T, hlsWins bool) {
 	}
 	playlist := func(seconds int) *LiveArtifact {
 		t.Helper()
-		a, err := bind.ArtifactShaped(ctx, src, seconds, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1,
+		a, err := bind.ArtifactShaped(ctx, src, seconds, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1,
 			ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/index.m3u8")
 		if err != nil {
 			t.Fatal(err)
@@ -2686,7 +2686,7 @@ exec /bin/sleep 60
 			if err := b.Attach("library", "profile", nil); err != nil {
 				t.Fatal(err)
 			}
-			_, err = b.ArtifactShaped(ctx, src, 120, 1280, 720, true, false, ladderCaps{}, VideoSignal{},
+			_, err = b.ArtifactShaped(ctx, src, 120, 1280, 720, true, false, copyEvidenceCaps(), VideoSignal{},
 				-1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
 			if probeWaitErr != nil {
 				t.Fatalf("keyframe child did not start: %v", probeWaitErr)

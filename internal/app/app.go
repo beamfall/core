@@ -832,6 +832,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// through the governor like the other FFmpeg-driven jobs.
 	convertService := convert.NewService(st, convert.NewFFmpegConverter(ffmpegRunner))
 	jobRegistry.Register(convert.JobKind, governedGeneration(resourceGovernor, convert.Handler(convertService)))
+	jobRegistry.Register(copyPeakScanJobKind, governedGeneration(resourceGovernor, copyPeakScanHandler(st, ffmpegRunner, readClock)))
 	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, LabelMapHandler(st, plugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
 	jobRegistry.Register(PluginFileMutationJobKind, pluginFileMutationJobHandler(st, logger))
 	var workerActionRunner atomic.Pointer[integrationActionRunnerHolder]
@@ -912,6 +913,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	tokenService.SetPlaybackGrantResolver(st)
 	playbackInfo := playback.NewService(st, tokenService, readClock)
 	playbackInfo.SetAuth(authService)
+	playbackInfo.SetCopyPeakScanner(copyPeakScanRequester(st, jobWake, logger))
 	playbackInfo.SetResumableAudio(func(ctx context.Context, libraryID store.LibraryID) bool {
 		id, err := st.LibraryPluginID(ctx, libraryID)
 		if err != nil {

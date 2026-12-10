@@ -341,7 +341,7 @@ func TestEvictedSessionCannotObserveEOFInRemovedOutput(t *testing.T) {
 	sessions.sourceStore = f.st
 	key := SessionKey{SessionID: "evicted", MediaID: f.mediaID}
 	artifact, err := sessions.LiveArtifactShaped(t.Context(), key, "", 120, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil,
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil,
 		StreamShape{Encrypted: testEncryptedSource(nil)}, PriorityNormal, masterPlaylistName)
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +383,7 @@ func TestT3EOFInspectionDiscardsLosingStoreCallback(t *testing.T) {
 			s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
 			s.sourceStore = st
 			key := SessionKey{SessionID: "inspection", MediaID: item.ID}
-			a, err := s.LiveArtifactShaped(t.Context(), key, src, 120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
+			a, err := s.LiveArtifactShaped(t.Context(), key, src, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -584,7 +584,7 @@ func TestT3AdjustedEOFPersistsSourceSeconds(t *testing.T) {
 			key := SessionKey{SessionID: "adjusted-eof", MediaID: item.ID}
 			shape := StreamShape{AudioOnly: true, Adjust: ffmpeg.AudioAdjust{Tempo: 1.25}}
 			request := func(name string) (string, error) {
-				return s.FilePathShaped(ctx, key, src, 120, 0, 0, false, false, ladderCaps{}, VideoSignal{}, -1,
+				return s.FilePathShaped(ctx, key, src, 120, 0, 0, false, false, copyEvidenceCaps(), VideoSignal{}, -1,
 					ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name)
 			}
 			path, err := request("init.mp4")
@@ -709,7 +709,7 @@ func TestT3OldEOFPublicationLosesToReplacementGeneration(t *testing.T) {
 			playlist := func(key SessionKey) *LiveArtifact {
 				t.Helper()
 				a, err := s.LiveArtifactShaped(ctx, key, src, 120, 1280, 720, false, false,
-					ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
+					copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
 				if err != nil {
 					t.Fatal(err)
 				}

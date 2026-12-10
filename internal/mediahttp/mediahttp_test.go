@@ -2039,7 +2039,10 @@ func TestHLSMasterFromGrantVerdictNotRungName(t *testing.T) {
 			SessionID: scope.SessionID,
 			ProfileID: scope.ProfileID,
 			AudioCopy: audioCopy,
-			ExpiresAt: now.Add(time.Hour),
+
+			HLSCopyPeakBPS:       5_000_000,
+			HLSCopyPeakAlgorithm: ffmpeg.CopyPeakAlgorithmVersion,
+			ExpiresAt:            now.Add(time.Hour),
 		})
 		if err != nil {
 			t.Fatalf("Issue(audioCopy=%v): %v", audioCopy, err)
@@ -2118,8 +2121,11 @@ func TestHLSSessionRecreatedForModeShapingChange(t *testing.T) {
 			SessionID: scope.SessionID,
 			ProfileID: scope.ProfileID,
 			AudioCopy: audioCopy,
-			Degraded:  degraded,
-			ExpiresAt: now.Add(time.Hour),
+
+			HLSCopyPeakBPS:       5_000_000,
+			HLSCopyPeakAlgorithm: ffmpeg.CopyPeakAlgorithmVersion,
+			Degraded:             degraded,
+			ExpiresAt:            now.Add(time.Hour),
 		})
 		if err != nil {
 			t.Fatalf("Issue(audioCopy=%v, degraded=%v): %v", audioCopy, degraded, err)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 	"github.com/beamfall/core/internal/streamtoken"
@@ -583,8 +584,8 @@ func TestAudioOnlyTranscodeDecision(t *testing.T) {
 	}
 	// The audio-copy rung must drive an -c:v copy ffmpeg rendition — the rung
 	// the decision selects is the one the session builds its Rendition from.
-	rung := audioCopyRung()
-	if !rung.CopyVideo {
+	rung, ok := audioCopyRungFor(ffmpeg.AudioProfile{}, false, ladderCaps{CopyPeakBPS: 5_000_000, CopyPeakAlgorithm: ffmpeg.CopyPeakAlgorithmVersion})
+	if !ok || !rung.CopyVideo {
 		t.Fatal("audioCopyRung must set CopyVideo so the ffmpeg rendition copies the video")
 	}
 }

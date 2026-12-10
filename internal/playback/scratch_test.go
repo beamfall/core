@@ -75,7 +75,7 @@ func (s *Sessions) FilePathPriorityWithBurnSubtitle(ctx context.Context, key Ses
 }
 
 func (s *Sessions) FilePathPriorityWithBurnSubtitleAudio(ctx context.Context, key SessionKey, src string, durationSeconds, videoWidth, videoHeight int, audioCopy, degraded bool, sourceVideo VideoSignal, burnSubtitleIndex int, audioProfile ffmpeg.AudioProfile, priority Priority, name string) (string, error) {
-	return s.FilePathPriorityWithBurnSubtitleAudioLadder(ctx, key, src, durationSeconds, videoWidth, videoHeight, audioCopy, degraded, ladderCaps{}, sourceVideo, burnSubtitleIndex, audioProfile, priority, name)
+	return s.FilePathPriorityWithBurnSubtitleAudioLadder(ctx, key, src, durationSeconds, videoWidth, videoHeight, audioCopy, degraded, copyEvidenceCaps(), sourceVideo, burnSubtitleIndex, audioProfile, priority, name)
 }
 
 func (s *Sessions) FilePathPriorityWithBurnSubtitleAudioLadder(ctx context.Context, key SessionKey, src string, durationSeconds, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, audioProfile ffmpeg.AudioProfile, priority Priority, name string) (string, error) {
@@ -311,7 +311,7 @@ func TestCloseWaitsForOpenArtifactReader(t *testing.T) {
 	s := newTestSessions(t, transcoder, t.TempDir(), nil)
 	s.keyframes.firstPlayWait = 10 * time.Second
 	a, err := s.LiveArtifactShaped(t.Context(), SessionKey{SessionID: "reader"}, fakeSourcePath, 120, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, masterPlaylistName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestCloseWaitsForOpenArtifactReader(t *testing.T) {
 func TestTerminateCutsOffEncryptedReaderBeforeWaitingForRelease(t *testing.T) {
 	s := newTestSessions(t, &fakeEncryptedTranscoder{}, t.TempDir(), nil)
 	key := SessionKey{SessionID: "encrypted-reader"}
-	a, err := s.LiveArtifactShaped(t.Context(), key, "", 120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1,
+	a, err := s.LiveArtifactShaped(t.Context(), key, "", 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1,
 		ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil, StreamShape{Encrypted: testEncryptedSource(nil)}, PriorityNormal, masterPlaylistName)
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +507,7 @@ func TestScratchAllocationSkipsCollisionWithoutServingStaleSegment(t *testing.T)
 	stalePath := filepath.Join(s.dir, fmt.Sprintf("session-%s-1", s.bootNonce), segment)
 	seedScratchFile(t, stalePath)
 	a, err := s.LiveArtifactShaped(t.Context(), SessionKey{SessionID: "first"}, fakeSourcePath, 120, 1280, 720,
-		false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, segment)
+		false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, segment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +590,7 @@ func TestScratchCollisionInspectionDebt(t *testing.T) {
 				}
 
 				a, err := s.LiveArtifactShaped(t.Context(), SessionKey{SessionID: "collision"}, fakeSourcePath,
-					120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{},
+					120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{},
 					nil, StreamShape{LibraryID: "library"}, PriorityNormal, masterPlaylistName)
 				if err != nil {
 					t.Fatal(err)
@@ -772,7 +772,7 @@ func TestScratchSweepRecordsCollisionFailureAsRootDebt(t *testing.T) {
 	}
 	key := SessionKey{SessionID: "collision"}
 	a, err := s.LiveArtifactShaped(t.Context(), key, fakeSourcePath, 120, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{LibraryID: "library"}, PriorityNormal, masterPlaylistName)
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{LibraryID: "library"}, PriorityNormal, masterPlaylistName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +799,7 @@ func TestScratchReaperRetriesDetachedDebtWithSuccessorOrVacantHead(t *testing.T)
 			var millis atomic.Int64
 			s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), func() time.Time { return time.UnixMilli(millis.Load()) })
 			key := SessionKey{SessionID: "same-key"}
-			a, err := s.LiveArtifactShaped(t.Context(), key, fakeSourcePath, 120, 1280, 720, false, false, ladderCaps{},
+			a, err := s.LiveArtifactShaped(t.Context(), key, fakeSourcePath, 120, 1280, 720, false, false, copyEvidenceCaps(),
 				VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{LibraryID: "library"}, PriorityNormal, masterPlaylistName)
 			if err != nil {
 				t.Fatal(err)
@@ -913,7 +913,7 @@ func TestLiveArtifactOpenReportsMissingFile(t *testing.T) {
 				shape.Encrypted = testEncryptedSource(nil)
 			}
 			artifact, err := s.LiveArtifactShaped(t.Context(), SessionKey{SessionID: "missing-artifact"}, fakeSourcePath,
-				120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
+				120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
 				shape, PriorityNormal, masterPlaylistName)
 			if err != nil {
 				t.Fatal(err)
@@ -1224,7 +1224,7 @@ func TestShapeReplacementServesBeforePredecessorReaderReleases(t *testing.T) {
 	defer slow.unblock()
 	key := SessionKey{SessionID: "replace-with-open-reader"}
 	held, err := s.LiveArtifactShaped(t.Context(), key, fakeSourcePath, 120, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/seg00000.m4s")
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, "720p/seg00000.m4s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1287,7 +1287,7 @@ func TestPreemptionServesBeforeVictimReaderReleases(t *testing.T) {
 	defer slow.unblock()
 	const segment = "720p/seg00000.m4s"
 	victim, err := s.LiveArtifactShaped(t.Context(), SessionKey{SessionID: "victim"}, fakeSourcePath, 120, 1280, 720, false, false,
-		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, segment)
+		copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, segment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1302,7 +1302,7 @@ func TestPreemptionServesBeforeVictimReaderReleases(t *testing.T) {
 	started := make(chan error, 1)
 	go func() {
 		next, err := s.LiveArtifactShaped(t.Context(), SessionKey{SessionID: "preemptor"}, fakeSourcePath, 120, 1280, 720, false, false,
-			ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityForeground, segment)
+			copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityForeground, segment)
 		if err == nil {
 			next.Release()
 		}

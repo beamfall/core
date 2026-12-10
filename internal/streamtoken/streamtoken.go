@@ -204,6 +204,13 @@ type Grant struct {
 	HLSHEVC            bool `json:"hlsHEVC,omitempty"`
 	HLSHEVCMaxHeight   int  `json:"hlsHEVCMaxHeight,omitempty"`
 	HLSHEVCMaxBitrate  int  `json:"hlsHEVCMaxBitrate,omitempty"`
+	// HLSCopyPeakBPS and HLSCopyPeakAlgorithm carry the measured copy-video
+	// segment-peak evidence (CORE-3878, #220) that every layer derives the
+	// audio-copy rung from. Raw evidence rides in the grant so playbackInfo,
+	// the byte route and the HTTP master advertise one identical value; an
+	// absent or foreign-version pair means "no evidence" and never copies.
+	HLSCopyPeakBPS       int64 `json:"hlsCopyPeakBps,omitempty"`
+	HLSCopyPeakAlgorithm int   `json:"hlsCopyPeakAlg,omitempty"`
 	// PlaybackRenditionID binds an HLS grant to a precomputed playback
 	// rendition cache object. The byte route still verifies the
 	// normal HLS Stream Token and reveal scope first; this field only selects
