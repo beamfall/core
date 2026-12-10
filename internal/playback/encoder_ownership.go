@@ -437,6 +437,10 @@ reserve:
 	if h.durationSeconds > 0 && h.keyframeTimeline(rung) == nil {
 		segment = h.primed.restartSegment(segment)
 	}
+	// Before the run writes anything: the previous writer has exited and this
+	// run now owns the rung, so the snapshot holds only earlier runs' output.
+	// handoffEncoder publishes run under s.mu after this (CORE-0022).
+	run.preexisting = h.snapshotSegmentsIn(h.dir, rung.ID, segment)
 	// A request abandoning its wait must not kill an encoder that already
 	// serves the session. The run context lifetime belongs to the instance.
 	handoff := func(proc *ffmpeg.HLSProcess) { s.handoffEncoder(key, start, proc, rung, segment) }

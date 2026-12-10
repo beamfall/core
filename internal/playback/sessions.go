@@ -206,6 +206,62 @@ type encoderRun struct {
 	paused      atomic.Bool
 	resumedAt   atomic.Int64 // UnixNano of last Resume(); floors stall check
 	live        *encderiv.LiveRun
+	// preexisting is the rung's segment files from before this run wrote
+	// anything; set once before launch and read-only afterwards (CORE-0022).
+	preexisting *segmentSnapshot
+}
+
+// segmentSnapshot records the segment files a rung directory held when an
+// encoder run started. A backward seek restarts the encoder below segments an
+// earlier run left behind; counting those as the new run's frontier would
+// pause it at once and delay its resume until the playhead starves, so
+// scanFrontier skips files the run's snapshot still matches.
+type segmentSnapshot struct {
+	rung  string
+	files map[int]fs.FileInfo
+}
+
+func (h *hlsSession) snapshotSegmentsIn(root, rung string, base int) *segmentSnapshot {
+	snap := &segmentSnapshot{rung: rung, files: map[int]fs.FileInfo{}}
+	entries, err := h.readRungIn(root, rung)
+	if err != nil {
+		return snap
+	}
+	for _, entry := range entries {
+		match := segmentName.FindStringSubmatch(entry.Name())
+		if match == nil {
+			continue
+		}
+		segment, _ := strconv.Atoi(match[1])
+		if segment < base {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			snap.files[segment] = info
+		}
+	}
+	return snap
+}
+
+// written reports whether info is a segment the run wrote itself: absent from
+// the snapshot, replaced (another inode), or rewritten in place. A nil
+// snapshot counts every file, as before CORE-0022.
+func (p *segmentSnapshot) written(rung string, segment int, info fs.FileInfo) bool {
+	if p == nil || p.rung != rung {
+		return true
+	}
+	old, ok := p.files[segment]
+	if !ok {
+		return true
+	}
+	return !os.SameFile(old, info) || !old.ModTime().Equal(info.ModTime()) || old.Size() != info.Size()
+}
+
+func (r *encoderRun) prior() *segmentSnapshot {
+	if r == nil {
+		return nil
+	}
+	return r.preexisting
 }
 
 func (r *encoderRun) pauseIfIdle() {
@@ -2151,7 +2207,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			}
 			base := session.baseSegment
 			s.mu.Unlock()
-			frontier, scanned := session.scanFrontier(rung.ID, base)
+			frontier, scanned := session.scanFrontier(rung.ID, base, old.prior())
 			ready = s.rungArtifactReady(session, path)
 			s.mu.Lock()
 			if session.state != sessionRunning {
@@ -2343,7 +2399,7 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	req := session.requestedFrontier
 	s.mu.Unlock()
 
-	frontier, scanned := session.scanFrontier(rungID, base)
+	frontier, scanned := session.scanFrontier(rungID, base, run.preexisting)
 	if !scanned || frontier-req < encodeAheadHighWater {
 		return
 	}
@@ -2420,7 +2476,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		s.mu.Unlock()
 		// Filesystem reads stay off-lock, as with ensureRung's frontier scan.
 		rungDir := filepath.Join(ownerDir, rung.ID)
-		frontier, scanned := owner.scanFrontierIn(ownerDir, rung.ID, base)
+		frontier, scanned := owner.scanFrontierIn(ownerDir, rung.ID, base, nil)
 		wroteSegment := owner.segmentWrittenSinceIn(ownerDir, rung.ID, base, started)
 		sourceEnd := -1 // the first segment with no media, when the source ends early
 		if outcome == exitEndOfInput && scanned && owner.durationSeconds > 0 {
@@ -2497,13 +2553,19 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 }
 
 // scanFrontier reads the held rung directory. Callers fold the result back
-// into the session's cached frontier under the manager lock.
-func (h *hlsSession) scanFrontierIn(root, rung string, base int) (int, bool) {
-	frontier := base - 1
+// into the session's cached frontier under the manager lock. A non-nil prior
+// limits the answer to segments the run wrote itself (see segmentSnapshot);
+// the common case costs one lstat, of the highest segment.
+func (h *hlsSession) scanFrontierIn(root, rung string, base int, prior *segmentSnapshot) (int, bool) {
 	entries, err := h.readRungIn(root, rung)
 	if err != nil {
-		return frontier, false
+		return base - 1, false
 	}
+	type candidate struct {
+		segment int
+		entry   os.DirEntry
+	}
+	var candidates []candidate
 	for _, entry := range entries {
 		match := segmentName.FindStringSubmatch(entry.Name())
 		if match == nil {
@@ -2512,16 +2574,28 @@ func (h *hlsSession) scanFrontierIn(root, rung string, base int) (int, bool) {
 		if !entry.Type().IsRegular() {
 			return base - 1, false
 		}
-		segment, _ := strconv.Atoi(match[1])
-		if segment >= base && segment > frontier {
-			frontier = segment
+		if segment, _ := strconv.Atoi(match[1]); segment >= base {
+			candidates = append(candidates, candidate{segment, entry})
 		}
 	}
-	return frontier, true
+	slices.SortFunc(candidates, func(a, b candidate) int { return b.segment - a.segment })
+	for _, c := range candidates {
+		if prior == nil || prior.rung != rung {
+			return c.segment, true
+		}
+		info, err := c.entry.Info()
+		if err != nil {
+			continue // removed since the read; a lower segment may still count
+		}
+		if prior.written(rung, c.segment, info) {
+			return c.segment, true
+		}
+	}
+	return base - 1, true
 }
 
-func (h *hlsSession) scanFrontier(rung string, base int) (int, bool) {
-	return h.scanFrontierIn(h.dir, rung, base)
+func (h *hlsSession) scanFrontier(rung string, base int, prior *segmentSnapshot) (int, bool) {
+	return h.scanFrontierIn(h.dir, rung, base, prior)
 }
 
 const composedSegmentSeconds = 2
