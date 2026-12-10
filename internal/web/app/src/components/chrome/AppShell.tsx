@@ -1,5 +1,21 @@
-import { Bell, LayoutDashboard, Menu } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  Bell,
+  ChevronDown,
+  LayoutDashboard,
+  LibraryBig,
+  type LucideProps,
+  Menu,
+  MonitorPlay,
+} from "lucide-react";
+import {
+  type ComponentType,
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Link, useLocation } from "react-router";
 import { ServerActivity } from "@/components/beamfall/ServerActivity";
 import { Dialog as DialogPrimitive } from "@/components/ui/astryx-primitives";
@@ -15,6 +31,7 @@ import { useRegister } from "@/lib/register";
 import { formatServerBuild, useServerBuild } from "@/lib/serverBuild";
 import { useServerConnectionState } from "@/lib/serverConnection";
 import { useSession } from "@/lib/session";
+import type { StringKey } from "@/strings";
 import { AccountMenu } from "./AccountMenu";
 import { LibrarySidebar, type SidebarGroup, sidebarGroupId } from "./LibrarySidebar";
 import { PhoneTabBar } from "./PhoneTabBar";
@@ -75,6 +92,112 @@ function ServerBuildLabel({ hidden }: { hidden: boolean }) {
     <span className="bf-build-label" role="note" aria-label={details} title={details}>
       <span aria-hidden="true">{label}</span>
     </span>
+  );
+}
+
+// The three Core Web UI areas the header switches between (CORE-0058; the
+// design contract's top bar, console-information-architecture.md §2).
+export type ShellArea = "viewer" | "manage" | "console";
+
+const AREA_ROUTES: {
+  area: ShellArea;
+  to: string;
+  label: StringKey;
+  icon: ComponentType<LucideProps>;
+}[] = [
+  { area: "viewer", to: "/", label: "areaViewer", icon: MonitorPlay },
+  { area: "manage", to: "/manage", label: "manageTitle", icon: LibraryBig },
+  { area: "console", to: "/console", label: "consoleHeading", icon: LayoutDashboard },
+];
+
+/** The area a route belongs to: Manage and Console own their prefixes, the Viewer the rest. */
+export function areaOf(pathname: string): ShellArea {
+  const path = pathname.toLowerCase();
+  if (path === "/manage" || path.startsWith("/manage/")) return "manage";
+  if (path === "/console" || path.startsWith("/console/")) return "console";
+  return "viewer";
+}
+
+// Desktop shows the areas as one row of links beside the brand. A phone folds
+// them behind one button that names the current area: Escape closes it and
+// hands focus back to that button, a press outside or choosing an area closes
+// it, and it is open for one route only. The current area's link carries
+// aria-current, so the active state is announced as well as drawn.
+function AreaSwitch({ areas, phone }: { areas: ShellArea[]; phone: boolean }) {
+  const t = useT();
+  const { pathname } = useLocation();
+  const listId = useId();
+  const navRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const open = phone && openAt === pathname;
+  const current = areaOf(pathname);
+  const routes = AREA_ROUTES.filter((route) => areas.includes(route.area));
+  const currentRoute = routes.find((route) => route.area === current) ?? routes[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpenAt(null);
+      toggleRef.current?.focus();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!navRef.current?.contains(event.target as Node)) setOpenAt(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
+
+  return (
+    <nav
+      ref={navRef}
+      aria-label={t("areaSwitchLabel")}
+      className="bf-area-switch"
+      data-open={open || undefined}
+    >
+      {phone && (
+        <button
+          ref={toggleRef}
+          type="button"
+          className="bf-area-toggle"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpenAt(open ? null : pathname)}
+        >
+          <currentRoute.icon aria-hidden className="size-[18px] flex-none" />
+          <span className="bf-area-toggle-label">{t(currentRoute.label)}</span>
+          <ChevronDown aria-hidden className="bf-area-chevron" />
+        </button>
+      )}
+      {/* Choosing the current area does not change the route when already at
+          its root, so any link press closes the list here. */}
+      <ul
+        id={listId}
+        className="bf-area-list"
+        hidden={phone && !open}
+        onClick={(event) => {
+          if ((event.target as Element).closest("a")) setOpenAt(null);
+        }}
+      >
+        {routes.map((route) => (
+          <li key={route.area}>
+            <Link
+              to={route.to}
+              className="bf-area-link"
+              aria-current={route.area === current ? "true" : undefined}
+            >
+              {phone && <route.icon aria-hidden className="size-[18px] flex-none" />}
+              {t(route.label)}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -152,6 +275,12 @@ export function AppShell({
   // Profile kind is the eligibility the client can see, so the link follows it
   // and an owner on a viewer-role Device still gets a way in.
   const canOpenConsole = session?.profile === "adult";
+  // Manage follows the area's own entry rule (ManageArea): an enrolled
+  // Manager browser on the adult Profile. The switch shows once there is
+  // somewhere other than the Viewer to go.
+  const areas: ShellArea[] = ["viewer"];
+  if (isManager && session?.profile === "adult" && !needsEnroll) areas.push("manage");
+  if (canOpenConsole) areas.push("console");
   // The tab names the page the shell is showing (CORE-2322).
   useHeadingDocumentTitle(MAIN_CONTENT_ID, t("brand"), !revealed);
 
@@ -250,6 +379,7 @@ export function AppShell({
           <span aria-hidden className="bf-wordmark" />
         </Link>
         <ServerBuildLabel hidden={phone} />
+        {areas.length > 1 && <AreaSwitch areas={areas} phone={phone} />}
 
         <div className="bf-actions">
           {actions}
@@ -259,17 +389,6 @@ export function AppShell({
             </Badge>
           )}
           {!phone && isManager && <ServerActivity />}
-          {!phone && canOpenConsole && (
-            <Link
-              to="/console"
-              className={
-                "bf-icon-button" + (location.pathname.startsWith("/console") ? " is-active" : "")
-              }
-            >
-              <LayoutDashboard aria-hidden className="size-[18px]" />
-              <span className="bf-icon-label">{t("consoleHeading")}</span>
-            </Link>
-          )}
           {register === "viewer" && session && !needsEnroll && (
             <ActionTooltip label={t("notifications")} side="bottom">
               <Link

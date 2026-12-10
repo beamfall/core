@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -254,6 +254,20 @@ describe("Manage navigation", { timeout: 20_000 }, () => {
       expect(paths.every((path) => path.length <= longestRouteLength)).toBe(true);
       view.unmount();
     }
+  });
+
+  // CORE-0058: the rail announces where the manager is, on every route.
+  it.each(MANAGE_NAV)("marks only %s as the current page at its route", async (label, path) => {
+    render(manageRouter(path, []));
+    const nav = await screen.findByRole("navigation", { name: "Manage" });
+    expect(await within(nav).findByRole("link", { name: label })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const current = within(nav)
+      .getAllByRole("link")
+      .filter((link) => link.hasAttribute("aria-current"));
+    expect(current).toHaveLength(1);
   });
 
   it("renders one h1 naming the current route (CORE-0089)", async () => {
