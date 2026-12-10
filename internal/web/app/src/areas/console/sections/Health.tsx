@@ -1,5 +1,5 @@
 import { ArrowLeft, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import {
   DataTable,
@@ -32,6 +32,9 @@ import { useAsync } from "../useAsync";
 // a Library's plugin, so an absent key means "not applicable", never zero.
 // `bulkNeeds` names the dimension whose presence the bulk action needs: rescans
 // retry the automatic scrape, which exists exactly when scrape-failure applies.
+// Broken and duplicate apply to every Library, so they come first; the scraper
+// dimensions follow side by side so a Library without them gets one spanning
+// note (CORE-4061).
 interface HealthDimension {
   dimKey: string;
   countKey: string;
@@ -46,6 +49,23 @@ interface HealthDimension {
 
 const DIMENSIONS: HealthDimension[] = [
   {
+    dimKey: "broken",
+    countKey: "broken",
+    label: "healthBroken",
+    summaryBulkField: "bulkTrashBroken",
+    selectedBulkField: "bulkTrashBroken",
+    bulkLabel: "bulkTrashBroken",
+    confirmKey: "confirmBulkTrashBroken",
+  },
+  {
+    dimKey: "duplicate",
+    countKey: "duplicate",
+    label: "healthDuplicate",
+    selectedBulkField: "bulkMergeDuplicates",
+    bulkLabel: "bulkMergeDuplicates",
+    confirmKey: "confirmBulkMergeDuplicates",
+  },
+  {
     dimKey: "unmatched",
     countKey: "unmatched",
     label: "healthUnmatched",
@@ -54,15 +74,6 @@ const DIMENSIONS: HealthDimension[] = [
     bulkLabel: "bulkRescanUnmatched",
     bulkNeeds: "scrape-failure",
     bulkNeedsReason: "healthRescanNeedsAutoIdentify",
-  },
-  {
-    dimKey: "broken",
-    countKey: "broken",
-    label: "healthBroken",
-    summaryBulkField: "bulkTrashBroken",
-    selectedBulkField: "bulkTrashBroken",
-    bulkLabel: "bulkTrashBroken",
-    confirmKey: "confirmBulkTrashBroken",
   },
   {
     dimKey: "scrape-failure",
@@ -81,19 +92,29 @@ const DIMENSIONS: HealthDimension[] = [
     bulkLabel: "bulkFetchMissingArtwork",
   },
   {
-    dimKey: "duplicate",
-    countKey: "duplicate",
-    label: "healthDuplicate",
-    selectedBulkField: "bulkMergeDuplicates",
-    bulkLabel: "bulkMergeDuplicates",
-    confirmKey: "confirmBulkMergeDuplicates",
-  },
-  {
     dimKey: "no-scraper",
     countKey: "no-scraper",
     label: "healthNoScraper",
   },
 ];
+
+// The dimensions that need a plugin scraper, adjacent in DIMENSIONS. When none
+// applies, the row shows one note across their columns instead of a cell each.
+const SCRAPER_DIMENSIONS = ["unmatched", "scrape-failure", "missing-artwork"];
+
+function noScraperDimensions(counts: LibraryHealthInfo["counts"]): boolean {
+  return SCRAPER_DIMENSIONS.every((key) => counts[key] === undefined);
+}
+
+// hasLoneNotApplicable reports a not-applicable dimension the spanning note
+// does not cover, which renders as a dash.
+function hasLoneNotApplicable(counts: LibraryHealthInfo["counts"]): boolean {
+  const spanned = noScraperDimensions(counts);
+  return DIMENSIONS.some(
+    (dim) =>
+      counts[dim.countKey] === undefined && !(spanned && SCRAPER_DIMENSIONS.includes(dim.countKey)),
+  );
+}
 
 // aggregateCounts sums each dimension over the Libraries it applies to. A
 // dimension no Library reports stays absent, so the aggregate shows it as not
@@ -123,9 +144,62 @@ function bulkBlockedReason(
   return undefined;
 }
 
+// A lone not-applicable cell: a quiet dash, announced as "Not applicable" and
+// explained once by the legend under the table.
 function NotApplicableCell() {
   const t = useT();
-  return <span className="text-muted-foreground">{t("healthNotApplicable")}</span>;
+  return (
+    <span className="text-muted-foreground" title={t("healthNotApplicable")}>
+      <span aria-hidden>—</span>
+      <span className="sr-only">{t("healthNotApplicable")}</span>
+    </span>
+  );
+}
+
+// HealthRowCells renders one row's dimension cells. Not-applicable cells carry
+// is-not-applicable so phones can leave them out of the stacked card.
+function HealthRowCells({
+  counts,
+  note,
+  renderCount,
+}: {
+  counts: LibraryHealthInfo["counts"];
+  note: StringKey;
+  renderCount: (dim: HealthDimension, count: number) => ReactNode;
+}) {
+  const t = useT();
+  const spanScraper = noScraperDimensions(counts);
+  return DIMENSIONS.map((dim) => {
+    if (spanScraper && SCRAPER_DIMENSIONS.includes(dim.countKey)) {
+      if (dim.countKey !== SCRAPER_DIMENSIONS[0]) return null;
+      return (
+        <TableCell
+          key={dim.countKey}
+          colSpan={SCRAPER_DIMENSIONS.length}
+          className="console-health-note text-dense font-normal text-muted-foreground"
+        >
+          {t(note)}
+        </TableCell>
+      );
+    }
+    const count = counts[dim.countKey];
+    if (count === undefined) {
+      return (
+        <TableCell
+          key={dim.countKey}
+          className="console-num is-not-applicable"
+          data-label={t(dim.label)}
+        >
+          <NotApplicableCell />
+        </TableCell>
+      );
+    }
+    return (
+      <TableCell key={dim.countKey} className="console-num" data-label={t(dim.label)}>
+        {renderCount(dim, count)}
+      </TableCell>
+    );
+  });
 }
 
 // A count cell: zero is muted, any positive count is an amber StatusChip (a
@@ -420,6 +494,10 @@ export function Health() {
     await refresh();
   }
 
+  const aggregate = aggregateCounts(rows);
+  // The legend explains the dash, so it shows only when a dash does.
+  const showLegend = [aggregate, ...rows.map((row) => row.counts)].some(hasLoneNotApplicable);
+
   const columns = [
     { key: "library", label: t("library") },
     ...DIMENSIONS.map((dim) => ({
@@ -465,87 +543,78 @@ export function Health() {
           <DataTable columns={columns}>
             <TableRow className="is-aggregate">
               <TableCell>{t("libraryHealthAggregate")}</TableCell>
-              {(() => {
-                const agg = aggregateCounts(rows);
-                return DIMENSIONS.map((dim) => (
-                  <TableCell key={dim.countKey} className="console-num" data-label={t(dim.label)}>
-                    {agg[dim.countKey] === undefined ? (
-                      <NotApplicableCell />
-                    ) : (
-                      <CountCell count={agg[dim.countKey]} />
+              <HealthRowCells
+                counts={aggregate}
+                note="healthNoPluginChecksAny"
+                renderCount={(_dim, count) => <CountCell count={count} />}
+              />
+            </TableRow>
+            {rows.map((row) => {
+              const spanScraper = noScraperDimensions(row.counts);
+              return (
+                <TableRow key={row.libraryID}>
+                  <TableCell className="font-medium">
+                    {row.title}
+                    {/* The spanning note already says no plugin identifies it. */}
+                    {row.counts["no-scraper"] !== undefined && !spanScraper && (
+                      <span className="block text-dense font-normal text-muted-foreground">
+                        {t("healthNoPluginIdentifies")}
+                      </span>
                     )}
                   </TableCell>
-                ));
-              })()}
-            </TableRow>
-            {rows.map((row) => (
-              <TableRow key={row.libraryID}>
-                <TableCell className="font-medium">
-                  {row.title}
-                  {row.counts["no-scraper"] !== undefined && (
-                    <span className="block text-dense font-normal text-muted-foreground">
-                      {t("healthNoPluginIdentifies")}
-                    </span>
-                  )}
-                </TableCell>
-                {DIMENSIONS.map((dim) => {
-                  const raw = row.counts[dim.countKey];
-                  if (raw === undefined) {
-                    return (
-                      <TableCell
-                        key={dim.countKey}
-                        className="console-num"
-                        data-label={t(dim.label)}
-                      >
-                        <NotApplicableCell />
-                      </TableCell>
-                    );
-                  }
-                  const count = raw;
-                  const blocked = bulkBlockedReason(row.counts, dim);
-                  return (
-                    <TableCell key={dim.countKey} className="console-num" data-label={t(dim.label)}>
-                      <div className="console-health-cell flex flex-wrap items-center justify-end gap-2">
-                        <CountCell
-                          count={count}
-                          label={t(dim.label)}
-                          onClick={count > 0 ? () => openDrill(row, dim) : undefined}
-                        />
-                        {dim.dimKey === "unmatched" && count > 0 && (
-                          <Button asChild size="sm" variant="outline">
-                            <Link to="/manage/unmatched">{t("unmatchedFixMatch")}</Link>
-                          </Button>
-                        )}
-                        {dim.summaryBulkField &&
-                          dim.bulkLabel &&
-                          count > 0 &&
-                          (dim.confirmKey ? (
-                            <ConfirmButton
-                              size="sm"
-                              variant="outline"
-                              label={t(dim.bulkLabel)}
-                              confirm={dim.confirmKey}
-                              onConfirm={() => runBulk(dim.summaryBulkField!, row.libraryID)}
-                            />
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={Boolean(blocked)}
-                              title={blocked ? t(blocked) : undefined}
-                              aria-description={blocked ? t(blocked) : undefined}
-                              onClick={() => void runBulk(dim.summaryBulkField!, row.libraryID)}
-                            >
-                              {t(dim.bulkLabel)}
+                  <HealthRowCells
+                    counts={row.counts}
+                    note="healthNoPluginChecks"
+                    renderCount={(dim, count) => {
+                      const blocked = bulkBlockedReason(row.counts, dim);
+                      return (
+                        <div className="console-health-cell flex flex-wrap items-center justify-end gap-2">
+                          <CountCell
+                            count={count}
+                            label={t(dim.label)}
+                            onClick={count > 0 ? () => openDrill(row, dim) : undefined}
+                          />
+                          {dim.dimKey === "unmatched" && count > 0 && (
+                            <Button asChild size="sm" variant="outline">
+                              <Link to="/manage/unmatched">{t("unmatchedFixMatch")}</Link>
                             </Button>
-                          ))}
-                      </div>
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
-            ))}
+                          )}
+                          {dim.summaryBulkField &&
+                            dim.bulkLabel &&
+                            count > 0 &&
+                            (dim.confirmKey ? (
+                              <ConfirmButton
+                                size="sm"
+                                variant="outline"
+                                label={t(dim.bulkLabel)}
+                                confirm={dim.confirmKey}
+                                onConfirm={() => runBulk(dim.summaryBulkField!, row.libraryID)}
+                              />
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={Boolean(blocked)}
+                                title={blocked ? t(blocked) : undefined}
+                                aria-description={blocked ? t(blocked) : undefined}
+                                onClick={() => void runBulk(dim.summaryBulkField!, row.libraryID)}
+                              >
+                                {t(dim.bulkLabel)}
+                              </Button>
+                            ))}
+                        </div>
+                      );
+                    }}
+                  />
+                </TableRow>
+              );
+            })}
           </DataTable>
+          {showLegend && (
+            <p className="console-health-legend mt-2 text-dense text-muted-foreground">
+              <span aria-hidden>—</span> {t("healthNotApplicableLegend")}
+            </p>
+          )}
         </div>
       )}
     </Section>

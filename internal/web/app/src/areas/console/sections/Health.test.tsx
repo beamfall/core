@@ -35,23 +35,34 @@ async function libraryRow(title: string): Promise<HTMLElement> {
 
 // CORE-2340, CORE-2383: counts follow the Library's plugin. The server omits a
 // dimension that does not apply; the dashboard shows it as not applicable and
-// offers no remediation for it.
+// offers no remediation for it. CORE-4061: a Library with none of the scraper
+// dimensions gets one spanning note; any other not-applicable cell is a dash
+// announced as "Not applicable".
 describe("Console Library health dimensions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("shows absent dimensions as not applicable and names a Library no plugin identifies", async () => {
+  it("spans one note across the scraper dimensions of a Library no plugin identifies", async () => {
     renderHealth([
       {
         libraryID: "library-plain",
         title: "Home videos",
-        counts: { broken: 0, duplicate: 0, "no-scraper": 3 },
+        counts: { broken: 1, duplicate: 0, "no-scraper": 3 },
       },
     ]);
     const row = await libraryRow("Home videos");
-    expect(within(row).getByText("No plugin identifies this library")).toBeInTheDocument();
-    expect(within(row).getAllByText("Not applicable")).toHaveLength(3);
+    const note = within(row).getByText(
+      "No plugin identifies this library, so these checks do not apply",
+    );
+    expect(note.closest("td")).toHaveAttribute("colspan", "3");
+    expect(within(row).getAllByRole("cell")).toHaveLength(5);
+    expect(within(row).queryByText("No plugin identifies this library")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Not applicable")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Not applicable:/)).not.toBeInTheDocument();
+    // The real counts and their remediation stay.
+    expect(within(row).getByRole("button", { name: "Broken: 1" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Trash broken" })).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "No scraper: 3" })).toBeInTheDocument();
     expect(within(row).queryByRole("link", { name: "Fix match" })).not.toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Rescan unmatched" })).not.toBeInTheDocument();
@@ -79,7 +90,14 @@ describe("Console Library health dimensions", () => {
     ]);
     const row = await libraryRow("Films");
     expect(within(row).queryByText("No plugin identifies this library")).not.toBeInTheDocument();
-    expect(within(row).queryByText("Not applicable")).toBeInTheDocument();
+    // No scraper does not apply: a dash with an accessible label, and one legend.
+    const dash = within(row).getByText("Not applicable");
+    expect(dash).toHaveClass("sr-only");
+    expect(dash.closest("td")).toHaveClass("is-not-applicable");
+    expect(within(row).getAllByText("—")).toHaveLength(1);
+    expect(
+      screen.getByText("Not applicable: the library's plugin does not run this check"),
+    ).toBeInTheDocument();
     expect(within(row).getByRole("link", { name: "Fix match" })).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Rescan unmatched" })).toBeEnabled();
     expect(within(row).getByRole("button", { name: "Rescrape failures" })).toBeEnabled();
@@ -115,7 +133,10 @@ describe("Console Library health dimensions", () => {
       },
     ]);
     const aggregate = await libraryRow("All libraries");
-    expect(within(aggregate).getAllByText("Not applicable")).toHaveLength(3);
+    expect(
+      within(aggregate).getByText("No plugin identifies any library, so these checks do not apply"),
+    ).toBeInTheDocument();
+    expect(within(aggregate).queryByText("Not applicable")).not.toBeInTheDocument();
     expect(within(aggregate).getByText("3")).toBeInTheDocument();
     expect(within(aggregate).getByText("4")).toBeInTheDocument();
   });
