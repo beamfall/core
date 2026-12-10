@@ -168,3 +168,50 @@ func TestGenerationIsNotReaped(t *testing.T) {
 	}
 	held.Release()
 }
+
+// TestSlotFreedHookFiresOnlyWhenJobsWait: a released or reaped slot wakes the
+// host when keyed jobs wait for it, so the slot is not left idle until the
+// host's next poll, and stays quiet when nobody waits (CORE-4040).
+func TestSlotFreedHookFiresOnlyWhenJobsWait(t *testing.T) {
+	freed := 0
+	g, clock := newFakeGovernor(Options{BackgroundCPUBudget: 1, OnSlotFreed: func() { freed++ }})
+	ctx := context.Background()
+
+	alone, _ := g.BeginSweepFor(ctx, "a")
+	alone.Release()
+	if freed != 0 {
+		t.Fatalf("hook fired %d times with no waiter", freed)
+	}
+
+	held, _ := g.BeginSweepFor(ctx, "a")
+	if _, refusal := g.BeginSweepFor(ctx, "b"); refusal != RefusedBudget {
+		t.Fatalf("waiter refusal = %q", refusal)
+	}
+	held.Release()
+	held.Release()
+	if freed != 1 {
+		t.Fatalf("hook fired %d times after release with a waiter, want 1", freed)
+	}
+
+	// A reap frees the slot too. "a" was refused before "c", so "c" stays
+	// refused and the hook tells the host to retry "a".
+	next, _ := g.BeginSweepFor(ctx, "b")
+	if _, refusal := g.BeginSweepFor(ctx, "a"); refusal != RefusedBudget {
+		t.Fatalf("a refusal = %q", refusal)
+	}
+	clock.advance(DefaultMaxSweepHold - time.Minute)
+	if _, refusal := g.BeginSweepFor(ctx, "a"); refusal != RefusedBudget {
+		t.Fatalf("a retry refusal = %q", refusal)
+	}
+	clock.advance(90 * time.Second)
+	if _, refusal := g.BeginSweepFor(ctx, "c"); refusal != RefusedTurn {
+		t.Fatalf("c refusal after reap = %q, want %q", refusal, RefusedTurn)
+	}
+	if freed != 2 {
+		t.Fatalf("hook fired %d times after reap, want 2", freed)
+	}
+	next.Release()
+	if freed != 2 {
+		t.Fatalf("release of a reaped lease fired the hook")
+	}
+}

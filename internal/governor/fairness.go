@@ -94,6 +94,9 @@ func (g *Governor) beginBudgeted(parent context.Context, key string, sweep bool)
 	for _, l := range reaped {
 		l.cancel(ErrHoldExpired)
 	}
+	if len(reaped) > 0 && refusal != Admitted {
+		g.slotFreed()
+	}
 	return lease, refusal
 }
 

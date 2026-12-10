@@ -63,6 +63,11 @@ type Options struct {
 	// Now is the clock for admission fairness and hold bounds; nil means
 	// time.Now. Tests inject a fake clock.
 	Now func() time.Time
+	// OnSlotFreed, when set, is called outside the governor's lock whenever a
+	// budget slot frees up while keyed jobs wait for one, so the host can wake
+	// its job claimers instead of leaving the slot idle until its next poll
+	// (CORE-4040). It must not block.
+	OnSlotFreed func()
 }
 
 // Governor tracks realtime transcode activity and meters background generation
@@ -98,6 +103,8 @@ type Governor struct {
 	maxHold time.Duration
 	now     func() time.Time
 	reaped  int
+	// onSlotFreed is Options.OnSlotFreed.
+	onSlotFreed func()
 	// jobs tracks the in-flight jobs of heavy governor job classes (currently
 	// inference, ADR-0127 §5) so a capability's disable path can cancel them all
 	// through CancelClass.
@@ -137,6 +144,7 @@ func NewWithOptions(opts Options) *Governor {
 		waiters:     map[string]waiter{},
 		maxHold:     maxHold,
 		now:         now,
+		onSlotFreed: opts.OnSlotFreed,
 		jobs:        newJobRegistry(),
 	}
 }
@@ -385,12 +393,14 @@ func (l *GenerationLease) Context() context.Context {
 func (l *GenerationLease) Release() {
 	l.release.Do(func() {
 		l.g.mu.Lock()
+		freed := false
 		if _, ok := l.g.generations[l.id]; ok {
 			delete(l.g.generations, l.id)
 			if l.budgeted {
 				if l.g.activeGeneration--; l.g.activeGeneration < 0 {
 					l.g.activeGeneration = 0
 				}
+				freed = len(l.g.waiters) > 0
 			}
 			if l.scan {
 				if l.g.activeScans--; l.g.activeScans < 0 {
@@ -400,7 +410,17 @@ func (l *GenerationLease) Release() {
 		}
 		l.g.mu.Unlock()
 		l.cancel(nil)
+		if freed {
+			l.g.slotFreed()
+		}
 	})
+}
+
+// slotFreed runs the OnSlotFreed hook, if any. Call it without g.mu held.
+func (g *Governor) slotFreed() {
+	if g.onSlotFreed != nil {
+		g.onSlotFreed()
+	}
 }
 
 // GenerationAllowed reports whether background generation may run now:

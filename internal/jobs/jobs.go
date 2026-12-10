@@ -51,12 +51,16 @@ type Result struct {
 	// and why ("playback", "scan" or "background"); empty for a yield that is
 	// not a wait, such as a batch checkpoint (CORE-4040).
 	WaitReason string
+	// WaitingSince is when that wait began; zero means now. A job refused
+	// again carries its earlier start forward, while one preempted mid-run
+	// starts a new wait.
+	WaitingSince time.Time
 }
 
 // waitYielder is the optional store method that records why a yielded job is
 // waiting. A Store without it yields through YieldJob and keeps no reason.
 type waitYielder interface {
-	YieldJobWaiting(context.Context, store.JobID, string, []byte, time.Time, time.Time, string) error
+	YieldJobWaiting(context.Context, store.JobID, string, []byte, time.Time, time.Time, string, time.Time) error
 }
 
 type Registry struct {
@@ -214,7 +218,7 @@ func (r *Registry) RunOne(ctx context.Context, classes []store.JobClass, now tim
 			r.logger.InfoContext(ctx, "job yielded", "id", job.ID, "kind", job.Kind)
 		}
 		if waiting, ok := r.store.(waitYielder); ok {
-			return job, waiting.YieldJobWaiting(bookCtx, job.ID, job.LeaseOwner, result.Checkpoint, runAfter, finishedAt, result.WaitReason)
+			return job, waiting.YieldJobWaiting(bookCtx, job.ID, job.LeaseOwner, result.Checkpoint, runAfter, finishedAt, result.WaitReason, result.WaitingSince)
 		}
 		return job, r.store.YieldJob(bookCtx, job.ID, job.LeaseOwner, result.Checkpoint, runAfter, finishedAt)
 	}

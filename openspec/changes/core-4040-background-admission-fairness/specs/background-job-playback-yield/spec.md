@@ -4,7 +4,9 @@
 
 Governed background jobs SHALL be admitted in the order they were first refused. A job that releases
 a background slot SHALL NOT take it again while an older job is waiting for it. A waiting job not
-seen again within two minutes SHALL stop counting as waiting.
+seen again within two minutes SHALL stop counting as waiting. When a background slot frees up while
+jobs wait for it, the server SHALL retry those jobs promptly rather than at its next periodic poll;
+a job refused only for a spent budget or another job's turn SHALL retry within seconds.
 
 #### Scenario: Incumbent yields at a batch boundary
 
@@ -33,7 +35,8 @@ reaped.
 
 A job yield SHALL be counted separately from attempts. Reported attempts SHALL exclude yields. A
 yield caused by refused admission or preemption SHALL record why the job waits (playback, scan or
-background) and the time it first started waiting; a plain yield or an outcome SHALL clear it.
+background) and the time its current wait started. A job preempted after it was admitted SHALL
+start a new wait. A plain yield, an outcome or resuming after a restart SHALL clear the wait.
 
 #### Scenario: Job refused admission repeatedly
 

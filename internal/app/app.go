@@ -629,6 +629,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	resourceGovernor := governor.NewWithOptions(governor.Options{
 		GenerationWorkers:   consoleConfig.BackgroundWorkers,
 		BackgroundCPUBudget: cfg.BackgroundCPUBudget,
+		// A freed slot wakes the claimers at once and again once a waiter
+		// refused just now becomes runnable, so the slot does not sit idle
+		// until the claim safety tick (CORE-4040).
+		OnSlotFreed: func() {
+			jobWake.notify()
+			time.AfterFunc(admissionRetryDelay+250*time.Millisecond, jobWake.notify)
+		},
 	})
 	observabilityController := observability.New(observability.DefaultRingSize)
 	if err := observabilityController.SetEnabled(ctx, consoleConfig.ObservabilityEnabled); err != nil {
@@ -2056,6 +2063,20 @@ func recordScanMetrics(ctx context.Context, controller *observability.Controller
 // the transcode clears.
 const generationRetryDelay = 30 * time.Second
 
+// admissionRetryDelay is how far out a job refused only because the budget is
+// spent or another job is owed the slot re-queues. It is short because a freed
+// slot wakes the claimers (governor.Options.OnSlotFreed); with no wake the
+// claim safety tick still bounds retries at jobClaimSafetyInterval (CORE-4040).
+const admissionRetryDelay = 5 * time.Second
+
+// refusalRetryDelay is the re-queue delay for a refused admission.
+func refusalRetryDelay(refusal governor.Refusal) time.Duration {
+	if refusal == governor.RefusedBudget || refusal == governor.RefusedTurn {
+		return admissionRetryDelay
+	}
+	return generationRetryDelay
+}
+
 // governedGeneration wraps a background generation handler in the resource
 // governor's transcode-preemption + background-CPU budget. It
 // takes a generation lease before running: no lease means a realtime transcode
@@ -2159,15 +2180,19 @@ func yieldsToPlayback(begin func(context.Context, string) (*governor.GenerationL
 		if refusal != governor.Admitted {
 			now := time.Now().UTC()
 			reason := jobWaitReason(refusal)
-			if logger != nil && refusals.due(job.ID, refusal, now) {
-				waitingSince := job.WaitingSince
-				if waitingSince.IsZero() {
-					waitingSince = now
-				}
-				logger.Info("background job waiting for admission", "job", string(job.ID), "kind", string(job.Kind),
-					"refusal", string(refusal), "waitingSince", waitingSince.Format(time.RFC3339), "retryAfter", generationRetryDelay.String())
+			retry := refusalRetryDelay(refusal)
+			// A job refused again keeps the start of its current wait. The
+			// stored start is cleared whenever the job stops waiting: a
+			// batch yield, a finish, or resume after a restart (CORE-4040).
+			waitingSince := job.WaitingSince
+			if waitingSince.IsZero() {
+				waitingSince = now
 			}
-			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: now.Add(generationRetryDelay), WaitReason: reason}, jobs.ErrYielded
+			if logger != nil && refusals.due(job.ID, refusal, now) {
+				logger.Info("background job waiting for admission", "job", string(job.ID), "kind", string(job.Kind),
+					"refusal", string(refusal), "waitingSince", waitingSince.Format(time.RFC3339), "retryAfter", retry.String())
+			}
+			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: now.Add(retry), WaitReason: reason, WaitingSince: waitingSince}, jobs.ErrYielded
 		}
 		refusals.forget(job.ID)
 		defer lease.Release()

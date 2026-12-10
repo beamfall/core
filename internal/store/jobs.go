@@ -390,14 +390,14 @@ func (s *Store) UpdateJobCheckpoint(ctx context.Context, id JobID, leaseOwner st
 // normalizeJSON turns an empty slice into "{}". A handler that means to record
 // progress passes its checkpoint explicitly and it upserts as always.
 func (s *Store) YieldJob(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, runAfter time.Time, now time.Time) error {
-	return s.YieldJobWaiting(ctx, id, leaseOwner, checkpoint, runAfter, now, "")
+	return s.YieldJobWaiting(ctx, id, leaseOwner, checkpoint, runAfter, now, "", time.Time{})
 }
 
 // YieldJobWaiting is YieldJob for a job that yields because the governor
 // refused or withdrew its admission. A non-empty waitReason records why it is
-// waiting and, on the first such yield in a row, since when; an empty one
-// clears both. Every yield raises the job's yield count (CORE-4040).
-func (s *Store) YieldJobWaiting(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, runAfter time.Time, now time.Time, waitReason string) error {
+// waiting and since when (waitingSince, or now when zero); an empty one clears
+// both. Every yield raises the job's yield count (CORE-4040).
+func (s *Store) YieldJobWaiting(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, runAfter time.Time, now time.Time, waitReason string, waitingSince time.Time) error {
 	if id == "" {
 		return errors.New("job ID is required")
 	}
@@ -412,12 +412,16 @@ func (s *Store) YieldJobWaiting(ctx context.Context, id JobID, leaseOwner string
 	}
 	runAfter = normalizeTime(runAfter)
 	now = normalizeTime(now)
+	if waitingSince.IsZero() {
+		waitingSince = now
+	}
+	waitingSince = normalizeTime(waitingSince)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	return s.yieldJobSQL(ctx, id, leaseOwner, checkpoint, hasCheckpoint, runAfter, now, strings.TrimSpace(waitReason))
+	return s.yieldJobSQL(ctx, id, leaseOwner, checkpoint, hasCheckpoint, runAfter, now, strings.TrimSpace(waitReason), waitingSince)
 }
 
 func (s *Store) CompleteJob(ctx context.Context, id JobID, leaseOwner string, now time.Time) error {
@@ -1063,7 +1067,7 @@ func (s *Store) updateJobCheckpointSQL(ctx context.Context, id JobID, leaseOwner
 	return s.commitOutboxTx(tx)
 }
 
-func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, hasCheckpoint bool, runAfter time.Time, now time.Time, waitReason string) error {
+func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, hasCheckpoint bool, runAfter time.Time, now time.Time, waitReason string, waitingSince time.Time) error {
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1077,10 +1081,10 @@ func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, ch
 		SET status = ?, available_at_ms = ?, lease_owner = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?,
 		    yield_count = yield_count + 1,
 		    wait_reason = ?,
-		    waiting_since_ms = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(waiting_since_ms, ?) END
+		    waiting_since_ms = CASE WHEN ? IS NULL THEN NULL ELSE ? END
 		WHERE id = ?`+jobLiveLeaseClause,
 		JobStatusYielded, timeToMillis(runAfter), timeToMillis(now),
-		nullableString(waitReason), nullableString(waitReason), timeToMillis(now),
+		nullableString(waitReason), nullableString(waitReason), timeToMillis(waitingSince),
 		id, leaseOwner, timeToMillis(leaseNow()))
 	if err := jobMutationResult(result, err, ErrJobLeaseLost); err != nil {
 		return err
@@ -1222,7 +1226,8 @@ func (s *Store) yieldRunningJobsSQL(ctx context.Context, predicate string, now t
 		return 0, nil
 	}
 	result, err := tx.ExecContext(ctx, `
-		UPDATE job SET status = ?, lease_owner = NULL, lease_expires_at_ms = NULL, available_at_ms = ?, updated_at_ms = ?
+		UPDATE job SET status = ?, lease_owner = NULL, lease_expires_at_ms = NULL, available_at_ms = ?, updated_at_ms = ?,
+		    wait_reason = NULL, waiting_since_ms = NULL
 		WHERE status = 'running' AND `+predicate, JobStatusYielded, timeToMillis(now), timeToMillis(now))
 	if err != nil {
 		return 0, err

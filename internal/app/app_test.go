@@ -4613,6 +4613,11 @@ func TestGovernedRefusalRecordsWaitReasonAndLogsOnce(t *testing.T) {
 	if !errors.Is(err, jobs.ErrYielded) || result.WaitReason != jobWaitBackground {
 		t.Fatalf("budget refusal = %v reason %q, want background", err, result.WaitReason)
 	}
+	// Budget contention retries soon, since a freed slot wakes the claimers;
+	// playback refusals keep the longer delay.
+	if wait := time.Until(result.RunAfter); wait > admissionRetryDelay || wait < admissionRetryDelay-time.Second {
+		t.Fatalf("budget refusal retries in %v, want about %v", wait, admissionRetryDelay)
+	}
 	held.Release()
 	if _, err := handler(context.Background(), store.Job{ID: "job-sweep", Kind: "asset-catch-up"}); err != nil {
 		t.Fatalf("admission after contention cleared: %v", err)
