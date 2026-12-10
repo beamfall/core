@@ -1243,6 +1243,13 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   overflow: visible;
 }
 
+/* A held frame can still be larger than the window just shrank to. Unclipped, it widened the
+   whole document, which then scrolled sideways (CORE-4038). The player stage is the viewport's
+   box, so clipping there hides only pixels the viewport edge already hid (CORE-2655). */
+.bf-player-stage:has(.bf-audio-stage) {
+  overflow: clip;
+}
+
 /* With the stage not clipping, a backdrop box 64px past it would be scrollable overflow, which a
    clip-path does not take away (Codex round 30). The slot's black covers the backdrop for as
    long as the canvas exists, so the blur needs no room to spill. */
