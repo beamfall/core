@@ -1691,10 +1691,10 @@ func TestScanFrontierReadsHighestSegmentOffLock(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := h.scanFrontier("rung", 5); got != 4 {
+	if got, _ := h.scanFrontier("rung", 5, nil); got != 4 {
 		t.Fatalf("empty dir frontier = %d, want 4 (base-1)", got)
 	}
-	if got, _ := h.scanFrontier("missing", 5); got != 4 {
+	if got, _ := h.scanFrontier("missing", 5, nil); got != 4 {
 		t.Fatalf("missing dir frontier = %d, want 4 (base-1)", got)
 	}
 	for _, seg := range []int{3, 5, 6, 7} { // seg3 is below base, ignored
@@ -1706,7 +1706,7 @@ func TestScanFrontierReadsHighestSegmentOffLock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "init.mp4"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err) // non-segment file must not be counted
 	}
-	if got, _ := h.scanFrontier("rung", 5); got != 7 {
+	if got, _ := h.scanFrontier("rung", 5, nil); got != 7 {
 		t.Fatalf("frontier = %d, want 7 (highest at/above base)", got)
 	}
 }
