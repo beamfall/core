@@ -6,6 +6,8 @@ export const pluginRegistryAddonStrings = {
     pluginStoreOpen: "Get plugins",
     pluginStoreManageInstalled: "Manage installed plugins",
     pluginStoreEmpty: "No plugins are available from your registries yet.",
+    pluginStoreNoRegistries:
+      "No plugin registries are set up yet. Add one above, or sideload a bundle below.",
     pluginCatalogFetchKeys: "Fetch keys",
     pluginCatalogFetchingKeys: "Fetching...",
     pluginCatalogFetchKeysFailed: "Could not fetch signing keys from that registry URL.",
@@ -37,6 +39,8 @@ export const pluginRegistryAddonStrings = {
     pluginStoreOpen: "Obtenir des modules",
     pluginStoreManageInstalled: "Gérer les modules installés",
     pluginStoreEmpty: "Aucun module n’est encore disponible dans vos registres.",
+    pluginStoreNoRegistries:
+      "Aucun registre de modules n’est encore configuré. Ajoutez-en un ci-dessus ou chargez un paquet ci-dessous.",
     pluginCatalogFetchKeys: "Récupérer les clés",
     pluginCatalogFetchingKeys: "Récupération...",
     pluginCatalogFetchKeysFailed:
@@ -70,6 +74,8 @@ export const pluginRegistryAddonStrings = {
     pluginStoreOpen: "Plugins holen",
     pluginStoreManageInstalled: "Installierte Plugins verwalten",
     pluginStoreEmpty: "In Ihren Registern sind noch keine Plugins verfügbar.",
+    pluginStoreNoRegistries:
+      "Es ist noch kein Plugin-Register eingerichtet. Fügen Sie oben eines hinzu oder laden Sie unten ein Paket.",
     pluginCatalogFetchKeys: "Schlüssel abrufen",
     pluginCatalogFetchingKeys: "Wird abgerufen...",
     pluginCatalogFetchKeysFailed:
@@ -103,6 +109,8 @@ export const pluginRegistryAddonStrings = {
     pluginStoreOpen: "Obtener complementos",
     pluginStoreManageInstalled: "Gestionar complementos instalados",
     pluginStoreEmpty: "Aún no hay complementos disponibles en tus registros.",
+    pluginStoreNoRegistries:
+      "Aún no hay registros de complementos configurados. Añade uno arriba o carga un paquete abajo.",
     pluginCatalogFetchKeys: "Obtener claves",
     pluginCatalogFetchingKeys: "Obteniendo...",
     pluginCatalogFetchKeysFailed:
@@ -135,6 +143,8 @@ export const pluginRegistryAddonStrings = {
     pluginStoreOpen: "Obter plugins",
     pluginStoreManageInstalled: "Gerenciar plugins instalados",
     pluginStoreEmpty: "Ainda não há plugins disponíveis nos seus registros.",
+    pluginStoreNoRegistries:
+      "Ainda não há registros de plugins configurados. Adicione um acima ou carregue um pacote abaixo.",
     pluginCatalogFetchKeys: "Obter chaves",
     pluginCatalogFetchingKeys: "Obtendo...",
     pluginCatalogFetchKeysFailed:

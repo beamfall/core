@@ -2101,13 +2101,44 @@ describe("Dynamic addon system controls", () => {
 });
 
 describe("Plugin store page (CORE-3966)", () => {
+  it("says the registries are empty when a registry is set up but lists nothing", async () => {
+    vi.mocked(fetchPluginRegistries).mockResolvedValue({
+      offlineMode: false,
+      pendingRestart: false,
+      historyCount: 0,
+      registries: [
+        {
+          id: "test",
+          name: "Test registry",
+          baseURL: "http://127.0.0.1:8099",
+          publicKeys: [{ kid: "k1", publicKey: "abc" }],
+          allowThirdParty: true,
+          enabled: true,
+        },
+      ],
+    });
+    vi.mocked(fetchPluginCatalog).mockResolvedValue({
+      stale: false,
+      offlineMode: false,
+      entries: [],
+    });
+
+    renderStore();
+
+    expect(
+      await screen.findByText("No plugins are available from your registries yet."),
+    ).toBeVisible();
+  });
+
   it("shows the catalog, an empty state and a link back to installed plugins", async () => {
     renderStore();
 
     expect(await screen.findByRole("heading", { name: "Plugin store" })).toBeVisible();
     expect(await screen.findByText("Plugin registries & addons")).toBeVisible();
     expect(
-      await screen.findByText("No plugins are available from your registries yet."),
+      await screen.findByText(
+        "No plugin registries are set up yet. Add one above, or sideload a bundle below.",
+      ),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Manage installed plugins" })).toHaveAttribute(
       "href",

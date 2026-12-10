@@ -2636,7 +2636,11 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
           {loading ? (
             <p className="console-control-help">{t("pluginCatalogLoading")}</p>
           ) : entries.length === 0 ? (
-            !actionFailed && <p className="console-control-help">{t("pluginStoreEmpty")}</p>
+            !actionFailed && (
+              <p className="console-control-help">
+                {t(registries.length === 0 ? "pluginStoreNoRegistries" : "pluginStoreEmpty")}
+              </p>
+            )
           ) : (
             <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
               {entries.map((entry) => (

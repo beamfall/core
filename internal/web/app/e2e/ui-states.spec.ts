@@ -398,7 +398,9 @@ test.describe("UI state inventory in-page states", () => {
     await gotoScreen(page, "/console/plugin-store");
     await expect(page.getByRole("heading", { name: "Plugin store" }).first()).toBeVisible();
     await expect(
-      page.getByText("No plugins are available from your registries yet."),
+      page.getByText(
+        /No plugin registries are set up yet|No plugins are available from your registries yet/,
+      ),
     ).toBeVisible();
     coverUiStates(testInfo, "/console/plugin-store#empty:catalog");
 
