@@ -170,8 +170,8 @@ describe("SignInSecurity", () => {
     await switchToStrict("wrong");
     await submitStrict();
     expect(await screen.findByRole("alert", {}, LOADED)).toHaveTextContent("Too many attempts.");
-    // The refusal moves focus to the alert on the next frame; typing before
-    // that frame lands loses keystrokes to the alert under load.
+    // The refusal moves focus to the alert after commit; typing before that
+    // lands loses keystrokes to the alert under load.
     await vi.waitFor(() => expect(screen.getByRole("alert")).toHaveFocus(), LOADED);
 
     await userEvent.type(screen.getByLabelText("Admin password"), "again");
