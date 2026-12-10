@@ -73,7 +73,7 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         self.write(self.plugin, "README.md",
                    "App Store or Google Play clients never show a Library bound to this plugin.\n")
         self.write(self.apple, "Sources/BeamfallAppStorePolicy/OfficialPluginRegistry.swift",
-                   'let allowedIDs: Set<String> = ["filmtv"]\n'
+                   'let deniedIDs: Set<String> = ["adult", "livetv"]\n'
                    'func isAllowed(pluginID: String?) {}\nfunc filter(_ document: Doc) {}\n')
         self.write(self.android, "kit/src/main/kotlin/com/beamfall/kit/StoreSurfacePolicy.kt",
                    'val blockedSensitivities = setOf("adult", "acquisition-adjacent")\n'
@@ -237,8 +237,8 @@ class LiveTVStorePolicyTest(unittest.TestCase):
 
     def test_apple_allowlist_drift_fails(self) -> None:
         path = self.apple / "Sources/BeamfallAppStorePolicy/OfficialPluginRegistry.swift"
-        path.write_text(path.read_text().replace('"filmtv"', '"filmtv", "livetv"'))
-        with self.assertRaisesRegex(POLICY.PolicyError, "Apple App Store allowlist"):
+        path.write_text(path.read_text().replace(', "livetv"', ""))
+        with self.assertRaisesRegex(POLICY.PolicyError, "Apple App Store filter"):
             self.audit()
 
     def test_android_filter_drift_fails(self) -> None:
