@@ -5,7 +5,7 @@ source or use a locally built container. See the [install index](README.md) for 
 
 ## Prerequisites
 
-For a native build, install Git, the Go version in [go.mod](../../../go.mod) (currently 1.27.4),
+For a native build, install Git, the Go version in [go.mod](../../../go.mod) (currently 1.27.5),
 Node.js and npm, and FFmpeg with ffprobe. Both media tools must be on the server's `PATH`.
 Use local disk for server state. For containers, install Docker Engine and Docker Compose;
 the image supplies FFmpeg and the build toolchains.

@@ -5,7 +5,7 @@ source; native macOS builds work. See the [install index](README.md) for release
 
 ## Prerequisites
 
-Install Git, the Go version in [go.mod](../../../go.mod) (currently 1.27.4), and Node.js with npm.
+Install Git, the Go version in [go.mod](../../../go.mod) (currently 1.27.5), and Node.js with npm.
 FFmpeg and ffprobe must be on the server's `PATH`. With Homebrew, install the
 [FFmpeg formula](https://formulae.brew.sh/formula/ffmpeg):
 
