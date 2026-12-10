@@ -9,4 +9,4 @@
 
 - [x] Vitest for guide math, tune seam, graph reads, lineup, guide and player.
 - [x] Align the tune seam with the CORE-3775 playback-info reasons (`live-tune-limit`, `live-source-unavailable`).
-- [ ] Playwright spec against a fixture server once CORE-3775 lands.
+- [x] Playwright spec against a fixture server (`e2e/live-tv.viewer.spec.ts`, viewer project).
