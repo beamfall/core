@@ -1,0 +1,10 @@
+{
+  "schema": "beamfall.contract-artifact-signature/v1",
+  "boundary": "offline-pack-wrap-vectors",
+  "artifact": "internal/conformance/testdata/offlinepack-wrap/v1.0.0/vectors.json",
+  "version": "1.0.0",
+  "artifactSHA256": "3a6a9508bc544fbbde5ec444e9d57f8251a0a96714ca9bb13fc36b399c954554",
+  "algorithm": "ed25519",
+  "keyId": "ed25519:21fe31dfa154a261",
+  "signature": "7YAiWUxZX+JtX469H4bMbxditLPbMfn/nZbX8OOqH5bgCB3+O2YqFBTGpBO+0efJDSX8TUVdhbvgIk+W7kNVBw=="
+}

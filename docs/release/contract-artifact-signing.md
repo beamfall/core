@@ -79,5 +79,17 @@ Consumers vendor the key id and public key once, out of band, and pass them to
 `artifactsign.VerifyPublication` as the trusted key, which rejects a registry whose key changed.
 Record each run (command, head, key id, exit code, UTC) under `docs/release/evidence/`.
 
+The in-tree gate cannot stop a writer who removes the row's key and the envelope together: the
+tree is its own trust root. The consumer constants are the anti-downgrade. `beamfall-apple`
+(`OfflinePackWrapSignatureTests`) and `beamfall-android` (`OfflinePackWrapSignatureTest`) carry a
+`RELEASE_SIGNING_KEY` constant, empty until first publication. While it is empty they fail if a
+vendored or live-core envelope appears; once it is set they require the vendored envelope and
+verify it with that key, so a later core tree without a signature, or signed by another key, no
+longer passes. Both verify `testdata/crosslang/offline-pack-wrap-vectors.rfc8032-test1.sig.json`
+(the published RFC 8032 TEST 1 key, public test data) to prove they agree with this verifier.
+
+After first publication, in each consumer: set the constant to the row's `releaseSigning` block and
+vendor `vectors.json.sig.json` beside the vendored corpus, byte-identically.
+
 New producer artifacts, such as the ADR-0157 V-series grant vectors once Core publishes them as a
 single-file registry artifact, join by the same steps.
