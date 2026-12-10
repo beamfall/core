@@ -1,0 +1,34 @@
+{
+  "adr": "ADR-0247",
+  "transport": "clientPrefs / setClientPref",
+  "defaultRule": "An absent, empty or unknown value means the style's default. Values are exact lowercase strings: no trimming or case folding.",
+  "styles": [
+    {
+      "key": "viewer.home.style",
+      "values": ["marquee", "gallery", "ledger"],
+      "default": "marquee"
+    },
+    {
+      "key": "viewer.detail.style",
+      "values": ["stage", "folio", "brief"],
+      "default": "stage"
+    }
+  ],
+  "resolveCases": [
+    { "name": "home absent", "key": "viewer.home.style", "stored": null, "want": "marquee" },
+    { "name": "home empty", "key": "viewer.home.style", "stored": "", "want": "marquee" },
+    { "name": "home marquee", "key": "viewer.home.style", "stored": "marquee", "want": "marquee" },
+    { "name": "home gallery", "key": "viewer.home.style", "stored": "gallery", "want": "gallery" },
+    { "name": "home ledger", "key": "viewer.home.style", "stored": "ledger", "want": "ledger" },
+    { "name": "home uppercase is unknown", "key": "viewer.home.style", "stored": "Gallery", "want": "marquee" },
+    { "name": "home padded is unknown", "key": "viewer.home.style", "stored": " ledger", "want": "marquee" },
+    { "name": "home detail value is unknown", "key": "viewer.home.style", "stored": "folio", "want": "marquee" },
+    { "name": "detail absent", "key": "viewer.detail.style", "stored": null, "want": "stage" },
+    { "name": "detail empty", "key": "viewer.detail.style", "stored": "", "want": "stage" },
+    { "name": "detail stage", "key": "viewer.detail.style", "stored": "stage", "want": "stage" },
+    { "name": "detail folio", "key": "viewer.detail.style", "stored": "folio", "want": "folio" },
+    { "name": "detail brief", "key": "viewer.detail.style", "stored": "brief", "want": "brief" },
+    { "name": "detail unknown", "key": "viewer.detail.style", "stored": "cinema", "want": "stage" },
+    { "name": "detail home value is unknown", "key": "viewer.detail.style", "stored": "gallery", "want": "stage" }
+  ]
+}
