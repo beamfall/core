@@ -39,8 +39,8 @@ export const START_WAIT_SECONDS = 2;
 /**
  * Small render-quantum slack added when scheduling an immediate start from
  * `context.currentTime`: without it, main-to-audio-thread latency on a busy CPU
- * can move the audio clock past `at`, clamping track 1 one quantum later while
- * `segment.start` keeps `at` and making track 2 overlap its tail.
+ * can move the audio clock past `at` and start track 1 late. Each segment's
+ * stop at `at + duration` keeps such a late start from overlapping track 2.
  */
 export const START_LOOKAHEAD_SECONDS = 0.02;
 /** How long before the element's end a join from the element is scheduled. */
@@ -353,6 +353,11 @@ function schedule(
   node.buffer = buffer;
   node.connect(bridge.output);
   node.start(at, trim.offset, trim.duration);
+  // The end is held to the context clock as well (CORE-2586). A start that
+  // reaches the audio thread after `at` plays from then on, late; the next
+  // track is chained at `at + duration` and would sound over its tail. Stopped
+  // there, a late start loses its last few samples instead.
+  node.stop(at + trim.duration);
   const segment: Segment = {
     mediaID,
     node,

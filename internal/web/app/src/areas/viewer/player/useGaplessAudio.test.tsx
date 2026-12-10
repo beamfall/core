@@ -86,7 +86,10 @@ interface FakeSource {
   buffer: AudioBuffer | null;
   disconnect: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
-  stop: ReturnType<typeof vi.fn>;
+  /** Stopped now: a cancel or a silence. */
+  stopped: ReturnType<typeof vi.fn>;
+  /** The context time its end was scheduled for. */
+  end: ReturnType<typeof vi.fn>;
   onended: (() => void) | null;
 }
 
@@ -134,12 +137,19 @@ class FakeAudioContext {
     return source;
   });
   createBufferSource = vi.fn(() => {
-    const source: FakeSource & { connect: ReturnType<typeof vi.fn> } = {
+    const stopped = vi.fn();
+    const end = vi.fn();
+    const source: FakeSource & {
+      connect: ReturnType<typeof vi.fn>;
+      stop: (when?: number) => void;
+    } = {
       buffer: null,
       connect: vi.fn(),
       disconnect: vi.fn(),
       start: vi.fn(),
-      stop: vi.fn(),
+      stopped,
+      end,
+      stop: (when?: number) => (when === undefined ? stopped() : end(when)),
       onended: null,
     };
     sources.push(source);
@@ -316,7 +326,7 @@ describe("useGaplessAudio", () => {
     const hook = render(element);
     await vi.waitFor(() => expect(sources).toHaveLength(1));
     hook.rerender({ mediaID: "m1", next: nextItem("m2"), waitForAdvance: true });
-    expect(sources[0].stop).toHaveBeenCalledOnce();
+    expect(sources[0].stopped).toHaveBeenCalledOnce();
     expect(sources[0].disconnect).toHaveBeenCalledOnce();
     element.dispatchEvent(new Event("timeupdate"));
     expect(sources).toHaveLength(1);
@@ -361,6 +371,10 @@ describe("useGaplessAudio", () => {
       element.dispatchEvent(new Event("timeupdate"));
     });
     expect(sources[1].start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS + 2, 0, 2);
+    // Each end is held to the clock where the next starts, so a start the
+    // audio thread takes late cannot sound over the next track (CORE-2586).
+    expect(sources[0].end.mock.calls[0][0]).toBe(sources[1].start.mock.calls[0][0]);
+    expect(sources[1].end.mock.calls[0][0]).toBeCloseTo(5 + START_LOOKAHEAD_SECONDS + 4, 9);
   });
 
   it("stops the decoded track on pause and starts it again where the element resumes", async () => {
@@ -370,7 +384,7 @@ describe("useGaplessAudio", () => {
     play();
     await vi.waitFor(() => expect(sources).toHaveLength(1));
     pause();
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     expect(element.muted).toBe(true);
     element.currentTime = 1.25;
     play();
@@ -390,7 +404,7 @@ describe("useGaplessAudio", () => {
       element.currentTime = 0.5;
       element.dispatchEvent(new Event("seeking"));
     });
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     act(() => {
       element.dispatchEvent(new Event("seeked"));
     });
@@ -453,7 +467,7 @@ describe("useGaplessAudio", () => {
     const hook = render(playing());
     await vi.waitFor(() => expect(sources).toHaveLength(1));
     hook.rerender({ mediaID: "m1", next: nextItem("m3") });
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     expect(sources[0].disconnect).toHaveBeenCalled();
     // The replacement is decoded and joined in its place.
     await vi.waitFor(() => expect(sources).toHaveLength(2));
@@ -465,7 +479,7 @@ describe("useGaplessAudio", () => {
     const hook = render(element);
     await vi.waitFor(() => expect(sources).toHaveLength(1));
     act(() => skipJoin(element, "m1"));
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     // The outgoing track plays on until the skip lands: it schedules no join
     // again, even when the successor's stream changes under it.
     act(() => {
@@ -513,7 +527,7 @@ describe("useGaplessAudio", () => {
     expect(element.muted).toBe(true);
     // A Watch Party leads: the player stops following the queue.
     hook.rerender({ mediaID: "m1", next: nextItem("m2"), enabled: false });
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     expect(element.muted).toBe(false);
   });
 
@@ -524,7 +538,7 @@ describe("useGaplessAudio", () => {
     act(() => {
       element.dispatchEvent(new Event("waiting"));
     });
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     // Playing again 0.5 s from the end, at context time 6.
     contexts[0].currentTime = 6;
     act(() => {
@@ -614,7 +628,7 @@ describe("useGaplessAudio", () => {
     act(() => setListenerMuted(element, false));
     expect(output.value).toBe(1);
     expect(element.muted).toBe(true);
-    expect(sources[0].stop).not.toHaveBeenCalled();
+    expect(sources[0].stopped).not.toHaveBeenCalled();
   });
 
   it("hands the sound back when something else unmutes the held element", async () => {
@@ -628,7 +642,7 @@ describe("useGaplessAudio", () => {
       element.muted = false;
       element.dispatchEvent(new Event("volumechange"));
     });
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     expect(element.muted).toBe(false);
   });
 
@@ -664,7 +678,7 @@ describe("useGaplessAudio", () => {
     tick(7.6, 0, "timeupdate");
     expect(element.currentTime).toBeCloseTo(1.8, 9);
     expect(element.muted).toBe(true);
-    expect(sources[0].stop).not.toHaveBeenCalled();
+    expect(sources[0].stopped).not.toHaveBeenCalled();
   });
 
   it("reports the decoded track's position as the time heard, not the shadowing element's", async () => {
@@ -698,7 +712,7 @@ describe("useGaplessAudio", () => {
     await vi.waitFor(() => expect(sources).toHaveLength(2));
     const [at] = sources[0].start.mock.calls[0];
     expect(sources[1].start).toHaveBeenCalledWith(at + 2, 0, 2);
-    expect(sources[0].stop).not.toHaveBeenCalled();
+    expect(sources[0].stopped).not.toHaveBeenCalled();
   });
 
   it("hands the sound back to the element when the listener pauses", async () => {
@@ -711,7 +725,7 @@ describe("useGaplessAudio", () => {
     act(() => {
       element.dispatchEvent(new Event("pause"));
     });
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
     expect(element.muted).toBe(false);
   });
 
@@ -719,7 +733,7 @@ describe("useGaplessAudio", () => {
     const hook = render(playing());
     await vi.waitFor(() => expect(sources).toHaveLength(1));
     hook.rerender({ mediaID: "m9", next: nextItem("m10") });
-    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].stopped).toHaveBeenCalled();
   });
 
   it("leaves a next track over the cap to the element advance, unfetched", async () => {
