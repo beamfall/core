@@ -25,6 +25,7 @@ import (
 	"github.com/beamfall/core/internal/conductor"
 	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/governor"
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/ingest"
 	"github.com/beamfall/core/internal/integrationhost"
@@ -226,18 +227,26 @@ type SourceItemArtwork struct {
 // Target names the Library a job works on; it is filled only when the session
 // may see that Library's operational detail (see jobNeedsRedaction).
 type JobInfo struct {
-	ID         string          `json:"id"`
-	Kind       string          `json:"kind"`
-	Class      string          `json:"class"`
-	Status     string          `json:"status"`
-	Progress   JobProgressInfo `json:"progress"`
-	Attempts   int             `json:"attempts"`
-	CreatedAt  string          `json:"createdAt,omitempty"`
-	UpdatedAt  string          `json:"updatedAt,omitempty"`
-	StartedAt  string          `json:"startedAt,omitempty"`
-	FinishedAt string          `json:"finishedAt,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Target     *JobTargetInfo  `json:"target,omitempty"`
+	ID       string          `json:"id"`
+	Kind     string          `json:"kind"`
+	Class    string          `json:"class"`
+	Status   string          `json:"status"`
+	Progress JobProgressInfo `json:"progress"`
+	Attempts int             `json:"attempts"`
+	// Yields counts runs that handed back their checkpoint (admission
+	// refused, preempted, or a batch boundary); Attempts excludes them
+	// (CORE-4040).
+	Yields int `json:"yields"`
+	// WaitReason and WaitingSince are set while a yielded job waits for
+	// admission: "playback", "scan" or "background" (CORE-4040).
+	WaitReason   string         `json:"waitReason,omitempty"`
+	WaitingSince string         `json:"waitingSince,omitempty"`
+	CreatedAt    string         `json:"createdAt,omitempty"`
+	UpdatedAt    string         `json:"updatedAt,omitempty"`
+	StartedAt    string         `json:"startedAt,omitempty"`
+	FinishedAt   string         `json:"finishedAt,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Target       *JobTargetInfo `json:"target,omitempty"`
 }
 
 // JobTargetInfo is what a Library-scoped job works on: the Library, the folder
@@ -281,6 +290,30 @@ type OperationsGovernorInfo struct {
 	GenerationAllowed             bool `json:"generationAllowed"`
 	LowPowerMode                  bool `json:"lowPowerMode"`
 	TranscodePreemptingBackground bool `json:"transcodePreemptingBackground"`
+	// ActiveScans, Reaped, Leases and Waiters are a read-only view of
+	// governor admission: who holds a slot, who waits and why, oldest first
+	// (CORE-4040).
+	ActiveScans int                  `json:"activeScans"`
+	Reaped      int                  `json:"reaped"`
+	Leases      []GovernorLeaseInfo  `json:"leases"`
+	Waiters     []GovernorWaiterInfo `json:"waiters"`
+}
+
+// GovernorLeaseInfo is one held governor slot: the job key (empty for an
+// unkeyed holder), its kind (generation, sweep, scan or preemptible) and when
+// it was taken.
+type GovernorLeaseInfo struct {
+	Key   string `json:"key"`
+	Kind  string `json:"kind"`
+	Since string `json:"since"`
+}
+
+// GovernorWaiterInfo is one job refused admission: its key, the latest
+// refusal reason (playback, scan, budget or turn) and its first refusal.
+type GovernorWaiterInfo struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
+	Since  string `json:"since"`
 }
 
 // ArtworkLocator reports stored-artwork presence and a cache-busting version
@@ -410,6 +443,12 @@ type GovernorStatusProvider interface {
 	ActiveTranscodes() int
 	ActiveGeneration() int
 	GenerationAllowed() bool
+}
+
+// governorSnapshotter is the optional admission view a governor offers for
+// operationsGovernor's leases and waiters (CORE-4040).
+type governorSnapshotter interface {
+	Snapshot() governor.Snapshot
 }
 
 // Options carries optional production wiring for NewHandler. Nil interface
@@ -2683,7 +2722,23 @@ func (h *Handler) operationsGovernor(ctx context.Context) (OperationsGovernorInf
 	activeGeneration := h.governor.ActiveGeneration()
 	workers := h.governor.GenerationWorkers()
 	budget := h.governor.BackgroundCPUBudget()
+	var snap governor.Snapshot
+	if snapshotter, ok := h.governor.(governorSnapshotter); ok {
+		snap = snapshotter.Snapshot()
+	}
+	leases := make([]GovernorLeaseInfo, 0, len(snap.Leases))
+	for _, lease := range snap.Leases {
+		leases = append(leases, GovernorLeaseInfo{Key: lease.Key, Kind: lease.Kind, Since: formatOptionalTime(lease.Since)})
+	}
+	waiters := make([]GovernorWaiterInfo, 0, len(snap.Waiters))
+	for _, waiter := range snap.Waiters {
+		waiters = append(waiters, GovernorWaiterInfo{Key: waiter.Key, Reason: string(waiter.Reason), Since: formatOptionalTime(waiter.Since)})
+	}
 	return OperationsGovernorInfo{
+		ActiveScans:                   snap.ActiveScans,
+		Reaped:                        snap.Reaped,
+		Leases:                        leases,
+		Waiters:                       waiters,
 		Available:                     true,
 		GenerationWorkers:             workers,
 		BackgroundCPUBudget:           budget,
@@ -7384,12 +7439,17 @@ func (h *Handler) jobInfoWithTitles(ctx context.Context, scope auth.Scope, job s
 		Class:      string(job.Class),
 		Status:     string(job.Status),
 		Progress:   jobProgressInfo(job.Progress),
-		Attempts:   job.Attempts,
+		Attempts:   max(job.Attempts-job.Yields, 0),
+		Yields:     job.Yields,
 		CreatedAt:  formatOptionalTime(job.CreatedAt),
 		UpdatedAt:  formatOptionalTime(job.UpdatedAt),
 		StartedAt:  formatOptionalTime(job.StartedAt),
 		FinishedAt: formatOptionalTime(job.FinishedAt),
 		Error:      job.Error,
+	}
+	if job.Status == store.JobStatusYielded && job.WaitReason != "" {
+		info.WaitReason = job.WaitReason
+		info.WaitingSince = formatOptionalTime(job.WaitingSince)
 	}
 	if h.jobNeedsRedaction(ctx, scope, job) {
 		if info.Error != "" {

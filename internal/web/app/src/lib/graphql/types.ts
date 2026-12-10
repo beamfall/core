@@ -863,6 +863,11 @@ export interface JobInfo {
   status: string;
   progress: JobProgressInfo;
   attempts?: number;
+  /** Runs that handed back a checkpoint; attempts excludes them (CORE-4040). */
+  yields?: number;
+  /** Why a yielded job waits: playback, scan or background (CORE-4040). */
+  waitReason?: string;
+  waitingSince?: string;
   createdAt?: string;
   updatedAt?: string;
   startedAt?: string;

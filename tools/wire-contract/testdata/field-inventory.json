@@ -693,7 +693,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -1706,7 +1709,10 @@
         "status",
         "target",
         "unmatchedRecords",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -1841,7 +1847,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -1860,7 +1869,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -1891,7 +1903,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -1910,7 +1925,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -2633,13 +2651,17 @@
       "tier": "admin",
       "children": [
         "activeGeneration",
+        "activeScans",
         "activeTranscodes",
         "available",
         "backgroundCPUBudget",
         "generationAllowed",
         "generationWorkers",
+        "leases",
         "lowPowerMode",
-        "transcodePreemptingBackground"
+        "reaped",
+        "transcodePreemptingBackground",
+        "waiters"
       ]
     },
     {
@@ -3913,7 +3935,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -4601,7 +4626,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -4620,7 +4648,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -4639,7 +4670,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {
@@ -4758,7 +4792,10 @@
         "startedAt",
         "status",
         "target",
-        "updatedAt"
+        "updatedAt",
+        "waitReason",
+        "waitingSince",
+        "yields"
       ]
     },
     {

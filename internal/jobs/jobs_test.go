@@ -64,6 +64,32 @@ func TestRegistryRunOneYieldsCheckpoint(t *testing.T) {
 	}
 }
 
+// TestRegistryRunOneRecordsWaitReason: a handler refused governor admission
+// yields with a wait reason, which the store records with the yield count so
+// the job does not read as a real attempt (CORE-4040).
+func TestRegistryRunOneRecordsWaitReason(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	now := time.Unix(100, 0).UTC()
+	if _, err := st.EnqueueJob(ctx, store.Job{ID: "job-wait", Kind: "scan", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewRegistry(st, "worker")
+	registry.Register("scan", func(context.Context, store.Job) (Result, error) {
+		return Result{RunAfter: now.Add(30 * time.Second), WaitReason: "playback"}, ErrYielded
+	})
+	if _, err := registry.RunOne(ctx, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.Job(ctx, "job-wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != store.JobStatusYielded || job.WaitReason != "playback" || job.Yields != 1 || job.Attempts-job.Yields != 0 {
+		t.Fatalf("job = status %q reason %q attempts %d yields %d", job.Status, job.WaitReason, job.Attempts, job.Yields)
+	}
+}
+
 func TestRegistryRunOneFailsOnHandlerError(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)

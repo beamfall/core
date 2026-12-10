@@ -3503,6 +3503,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -13610,6 +13624,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -14407,6 +14435,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -14507,6 +14549,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -14634,6 +14690,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -14734,6 +14804,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -27728,6 +27812,10 @@
         "kind": "scalar"
       },
       {
+        "name": "activeScans",
+        "kind": "scalar"
+      },
+      {
         "name": "activeTranscodes",
         "kind": "scalar"
       },
@@ -27748,12 +27836,88 @@
         "kind": "scalar"
       },
       {
+        "name": "leases",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "key",
+              "kind": "scalar"
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            },
+            {
+              "name": "since",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "key",
+            "kind": "scalar"
+          },
+          {
+            "name": "kind",
+            "kind": "scalar"
+          },
+          {
+            "name": "since",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
         "name": "lowPowerMode",
+        "kind": "scalar"
+      },
+      {
+        "name": "reaped",
         "kind": "scalar"
       },
       {
         "name": "transcodePreemptingBackground",
         "kind": "scalar"
+      },
+      {
+        "name": "waiters",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "key",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            },
+            {
+              "name": "since",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "key",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          },
+          {
+            "name": "since",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },
@@ -55180,6 +55344,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -58942,6 +59120,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -59042,6 +59234,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -59142,6 +59348,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },
@@ -60946,6 +61166,20 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      },
+      {
+        "name": "waitReason",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "waitingSince",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "yields",
+        "kind": "scalar"
       }
     ]
   },

@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { formatRelativeTime, formatUtcTime } from "@/lib/activityDisplay";
+import { formatLocalTime, formatRelativeTime, formatUtcTime } from "@/lib/activityDisplay";
 import { Advanced } from "@/lib/advancedSettings";
 import { ApiError } from "@/lib/api";
 import {
@@ -388,6 +388,21 @@ function formatJobDuration(seconds: number, t: ReturnType<typeof useT>): string 
   return t("jobDurationHours", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }
 
+function jobWaitKey(
+  reason: string | undefined,
+): "jobWaitingPlayback" | "jobWaitingScan" | "jobWaitingBackground" | null {
+  switch (reason) {
+    case "playback":
+      return "jobWaitingPlayback";
+    case "scan":
+      return "jobWaitingScan";
+    case "background":
+      return "jobWaitingBackground";
+    default:
+      return null;
+  }
+}
+
 // Times are elapsed since the first claim, including waits and yields, not
 // active run time (CORE-2572). Paused jobs keep their paused note (CORE-2352).
 function jobWhen(job: JobInfo, now: number, locale: string, t: ReturnType<typeof useT>): string {
@@ -403,6 +418,13 @@ function jobWhen(job: JobInfo, now: number, locale: string, t: ReturnType<typeof
     parts.push(t(key, { when }));
   }
   if (job.status === "yielded") {
+    // A job refused admission says why it waits and since when (CORE-4040).
+    const waitKey = jobWaitKey(job.waitReason);
+    const waiting = Date.parse(job.waitingSince ?? "");
+    if (waitKey && !Number.isNaN(waiting)) {
+      const when = formatLocalTime(new Date(waiting), locale);
+      return [t(waitKey, { when }), ...(attempts > 1 ? [t("jobAttempt", { attempts })] : [])].join(" · ");
+    }
     parts.push(t("jobPausedNote"));
     if (attempts > 1) parts.push(t("jobAttempt", { attempts }));
     return parts.join(" · ");

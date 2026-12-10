@@ -134,6 +134,15 @@ type Job struct {
 	StartedAt       time.Time
 	FinishedAt      time.Time
 	CanceledAt      time.Time
+	// Yields counts the claims that ended in a yield rather than an outcome
+	// (CORE-4040). Attempts counts every claim, because it is also the lease
+	// fencing generation; Attempts minus Yields is the number of real tries.
+	Yields int
+	// WaitReason says why a yielded job is waiting for governor admission
+	// (playback, scan or background), empty when it is not waiting, and
+	// WaitingSince when that wait began.
+	WaitReason   string
+	WaitingSince time.Time
 }
 
 type JobStatsRow struct {
@@ -381,6 +390,14 @@ func (s *Store) UpdateJobCheckpoint(ctx context.Context, id JobID, leaseOwner st
 // normalizeJSON turns an empty slice into "{}". A handler that means to record
 // progress passes its checkpoint explicitly and it upserts as always.
 func (s *Store) YieldJob(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, runAfter time.Time, now time.Time) error {
+	return s.YieldJobWaiting(ctx, id, leaseOwner, checkpoint, runAfter, now, "")
+}
+
+// YieldJobWaiting is YieldJob for a job that yields because the governor
+// refused or withdrew its admission. A non-empty waitReason records why it is
+// waiting and, on the first such yield in a row, since when; an empty one
+// clears both. Every yield raises the job's yield count (CORE-4040).
+func (s *Store) YieldJobWaiting(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, runAfter time.Time, now time.Time, waitReason string) error {
 	if id == "" {
 		return errors.New("job ID is required")
 	}
@@ -400,7 +417,7 @@ func (s *Store) YieldJob(ctx context.Context, id JobID, leaseOwner string, check
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	return s.yieldJobSQL(ctx, id, leaseOwner, checkpoint, hasCheckpoint, runAfter, now)
+	return s.yieldJobSQL(ctx, id, leaseOwner, checkpoint, hasCheckpoint, runAfter, now, strings.TrimSpace(waitReason))
 }
 
 func (s *Store) CompleteJob(ctx context.Context, id JobID, leaseOwner string, now time.Time) error {
@@ -659,6 +676,8 @@ func scanJob(scanner interface {
 	var finished sql.NullInt64
 	var leaseExpires sql.NullInt64
 	var canceled sql.NullInt64
+	var waitReason sql.NullString
+	var waitingSince sql.NullInt64
 	var runAfter int64
 	var created int64
 	var updated int64
@@ -686,8 +705,15 @@ func scanJob(scanner interface {
 		&started,
 		&finished,
 		&canceled,
+		&job.Yields,
+		&waitReason,
+		&waitingSince,
 	); err != nil {
 		return Job{}, err
+	}
+	if waitReason.Valid && waitingSince.Valid {
+		job.WaitReason = waitReason.String
+		job.WaitingSince = millisToTime(waitingSince.Int64)
 	}
 	if dedupe.Valid {
 		job.DedupeKey = dedupe.String
@@ -732,7 +758,8 @@ const jobColumns = `
   COALESCE(c.checkpoint_json, '{}'), COALESCE(c.version, 0),
   j.attempt_count, j.available_at_ms, j.lease_owner, j.lease_expires_at_ms,
   j.last_error, j.progress_current, j.progress_total, j.progress_unit, j.progress_message,
-  j.created_at_ms, j.updated_at_ms, j.started_at_ms, j.finished_at_ms, j.cancel_requested_at_ms
+  j.created_at_ms, j.updated_at_ms, j.started_at_ms, j.finished_at_ms, j.cancel_requested_at_ms,
+  j.yield_count, j.wait_reason, j.waiting_since_ms
 `
 
 func (s *Store) enqueueJobSQL(ctx context.Context, job Job) (Job, error) {
@@ -1036,7 +1063,7 @@ func (s *Store) updateJobCheckpointSQL(ctx context.Context, id JobID, leaseOwner
 	return s.commitOutboxTx(tx)
 }
 
-func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, hasCheckpoint bool, runAfter time.Time, now time.Time) error {
+func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, checkpoint []byte, hasCheckpoint bool, runAfter time.Time, now time.Time, waitReason string) error {
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1047,9 +1074,14 @@ func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, ch
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE job
-		SET status = ?, available_at_ms = ?, lease_owner = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?
+		SET status = ?, available_at_ms = ?, lease_owner = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?,
+		    yield_count = yield_count + 1,
+		    wait_reason = ?,
+		    waiting_since_ms = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(waiting_since_ms, ?) END
 		WHERE id = ?`+jobLiveLeaseClause,
-		JobStatusYielded, timeToMillis(runAfter), timeToMillis(now), id, leaseOwner, timeToMillis(leaseNow()))
+		JobStatusYielded, timeToMillis(runAfter), timeToMillis(now),
+		nullableString(waitReason), nullableString(waitReason), timeToMillis(now),
+		id, leaseOwner, timeToMillis(leaseNow()))
 	if err := jobMutationResult(result, err, ErrJobLeaseLost); err != nil {
 		return err
 	}
@@ -1105,7 +1137,8 @@ func (s *Store) finishJobSQL(ctx context.Context, id JobID, leaseOwner string, s
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE job
-		SET status = ?, lease_owner = NULL, lease_expires_at_ms = NULL, last_error = ?, updated_at_ms = ?, finished_at_ms = ?
+		SET status = ?, lease_owner = NULL, lease_expires_at_ms = NULL, last_error = ?, updated_at_ms = ?, finished_at_ms = ?,
+		    wait_reason = NULL, waiting_since_ms = NULL
 		WHERE id = ?`+jobLiveLeaseClause,
 		status, nullableString(message), timeToMillis(now), finishedAt, id, leaseOwner, timeToMillis(leaseNow()))
 	if err := jobMutationResult(result, err, ErrJobLeaseLost); err != nil {

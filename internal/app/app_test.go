@@ -4375,7 +4375,7 @@ func TestGovernedGenerationYieldsOnTranscodePreemption(t *testing.T) {
 	g := governor.New()
 	started := make(chan struct{})
 	checkpoint := []byte(`{"cursor":"preempted"}`)
-	handler := governedGeneration(g, func(ctx context.Context, _ store.Job) (jobs.Result, error) {
+	handler := governedGeneration(g, nil, func(ctx context.Context, _ store.Job) (jobs.Result, error) {
 		close(started)
 		<-ctx.Done() // block until the transcode preempts this generation
 		return jobs.Result{Checkpoint: checkpoint}, ctx.Err()
@@ -4473,7 +4473,7 @@ func TestGovernedGenerationThrottleYieldsWithoutRunning(t *testing.T) {
 	g.BeginTranscode() // a transcode already holds the CPU
 
 	ran := false
-	handler := governedGeneration(g, func(context.Context, store.Job) (jobs.Result, error) {
+	handler := governedGeneration(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
 		ran = true
 		return jobs.Result{}, nil
 	})
@@ -4498,7 +4498,7 @@ func TestGovernedGenerationThrottleYieldsWithoutRunning(t *testing.T) {
 func TestGovernedGenerationCompletesWhenUnpreempted(t *testing.T) {
 	g := governor.New()
 	want := jobs.Result{Checkpoint: []byte(`{"cursor":"done"}`)}
-	handler := governedGeneration(g, func(context.Context, store.Job) (jobs.Result, error) {
+	handler := governedGeneration(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
 		return want, nil
 	})
 	result, err := handler(context.Background(), store.Job{ID: "gen-3"})
@@ -4514,7 +4514,7 @@ func TestGovernedGenerationCompletesWhenUnpreempted(t *testing.T) {
 
 	// An unrelated handler error still surfaces as a failure, not a yield.
 	boom := errors.New("boom")
-	failHandler := governedGeneration(g, func(context.Context, store.Job) (jobs.Result, error) {
+	failHandler := governedGeneration(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
 		return jobs.Result{}, boom
 	})
 	if _, err := failHandler(context.Background(), store.Job{ID: "gen-4"}); !errors.Is(err, boom) {
@@ -4582,5 +4582,39 @@ func TestSubtitleSidecarGuardMapsOversizeRejection(t *testing.T) {
 	err := (subtitleSidecarGuard{}).CheckSize("srt", subtitleingest.MaxTextBytes+1)
 	if !errors.Is(err, jobs.ErrSubtitleSidecarTooLarge) {
 		t.Fatalf("CheckSize error = %v, want ErrSubtitleSidecarTooLarge", err)
+	}
+}
+
+// TestGovernedRefusalRecordsWaitReasonAndLogsOnce covers CORE-4040: a refused
+// admission yields with the reason the job waits, and repeated refusals for
+// the same job and reason log one line, not one per retry.
+func TestGovernedRefusalRecordsWaitReasonAndLogsOnce(t *testing.T) {
+	g := governor.New()
+	tx := g.BeginTranscode()
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	handler := governedSweep(g, logger, func(context.Context, store.Job) (jobs.Result, error) {
+		return jobs.Result{}, nil
+	})
+	for range 3 {
+		result, err := handler(context.Background(), store.Job{ID: "job-sweep", Kind: "asset-catch-up"})
+		if !errors.Is(err, jobs.ErrYielded) || result.WaitReason != jobWaitPlayback {
+			t.Fatalf("refusal = %v reason %q, want ErrYielded waiting for playback", err, result.WaitReason)
+		}
+	}
+	if got := strings.Count(buf.String(), "background job waiting for admission"); got != 1 {
+		t.Fatalf("refusal log lines = %d, want 1:\n%s", got, buf.String())
+	}
+	tx.Release()
+
+	// Budget contention reads as waiting behind other background work.
+	held, _ := g.BeginGeneration(context.Background())
+	result, err := handler(context.Background(), store.Job{ID: "job-sweep", Kind: "asset-catch-up"})
+	if !errors.Is(err, jobs.ErrYielded) || result.WaitReason != jobWaitBackground {
+		t.Fatalf("budget refusal = %v reason %q, want background", err, result.WaitReason)
+	}
+	held.Release()
+	if _, err := handler(context.Background(), store.Job{ID: "job-sweep", Kind: "asset-catch-up"}); err != nil {
+		t.Fatalf("admission after contention cleared: %v", err)
 	}
 }

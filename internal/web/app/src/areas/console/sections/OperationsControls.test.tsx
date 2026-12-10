@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetRescansForTest } from "@/components/beamfall/LibraryRescan";
+import { formatLocalTime } from "@/lib/activityDisplay";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import { ApiError } from "@/lib/api";
 import {
@@ -678,6 +679,29 @@ describe("OperationsControls", () => {
     );
     expect(row.textContent).not.toContain("since first start");
     expect(row.textContent).not.toContain("Yielded");
+  });
+
+  it("says why a yielded job waits and since when, without counting yields as attempts (CORE-4040)", async () => {
+    const since = new Date(Date.now() - 14 * 60 * 60_000);
+    vi.mocked(fetchConsoleJobs).mockResolvedValue([
+      job({
+        status: "yielded",
+        attempts: 1,
+        yields: 298,
+        waitReason: "playback",
+        waitingSince: since.toISOString(),
+        startedAt: since.toISOString(),
+      }),
+    ]);
+    const { container } = renderPanel();
+    await waitFor(() => expect(container.querySelectorAll(".console-job-row").length).toBe(1));
+
+    const when = container.querySelector(".console-job-row .console-job-when") as HTMLElement;
+    expect(when).toHaveTextContent(
+      `Waiting: paused for playback since ${formatLocalTime(since, "en")}`,
+    );
+    expect(when.textContent).not.toContain("attempt");
+    expect(when.textContent).not.toContain("since first start");
   });
 
   it("lays every job row out as head, progress, when, then folder (CORE-2352)", async () => {

@@ -831,9 +831,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// store. Generation-class, so an interactive transcode/playback preempts it
 	// through the governor like the other FFmpeg-driven jobs.
 	convertService := convert.NewService(st, convert.NewFFmpegConverter(ffmpegRunner))
-	jobRegistry.Register(convert.JobKind, governedGeneration(resourceGovernor, convert.Handler(convertService)))
-	jobRegistry.Register(copyPeakScanJobKind, governedGeneration(resourceGovernor, copyPeakScanHandler(st, ffmpegRunner, readClock)))
-	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, LabelMapHandler(st, plugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
+	jobRegistry.Register(convert.JobKind, governedGeneration(resourceGovernor, logger, convert.Handler(convertService)))
+	jobRegistry.Register(copyPeakScanJobKind, governedGeneration(resourceGovernor, logger, copyPeakScanHandler(st, ffmpegRunner, readClock)))
+	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, logger, LabelMapHandler(st, plugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
 	jobRegistry.Register(PluginFileMutationJobKind, pluginFileMutationJobHandler(st, logger))
 	var workerActionRunner atomic.Pointer[integrationActionRunnerHolder]
 	jobRegistry.RegisterPrefix("plugin:", pluginWorkerJobHandler(st, func() integrationhost.ActionRunner {
@@ -853,7 +853,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		Admission: precomputeAdmission,
 		Now:       time.Now,
 	}
-	jobRegistry.Register(playback.PrecomputeJobKind, governedGeneration(resourceGovernor, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+	jobRegistry.Register(playback.PrecomputeJobKind, governedGeneration(resourceGovernor, logger, func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		err := precomputeHandler.Handle(ctx, job)
 		if errors.Is(err, playback.ErrPrecomputeAdmission) {
 			return jobs.Result{RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
@@ -2065,14 +2065,14 @@ const generationRetryDelay = 30 * time.Second
 // mid-run the context is cancelled with governor.ErrPreempted and the job yields
 // with its checkpoint preserved — a durable, resumable yield, never a failure.
 // Any unrelated error or cancellation keeps its normal semantics.
-func governedGeneration(g *governor.Governor, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginGeneration, nil, handler)
+func governedGeneration(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
+	return yieldsToPlayback(g.BeginGenerationFor, logger, handler)
 }
 
 // governedSweep wraps a generation sweep so both realtime playback and library
 // scans can preempt it, preserving its checkpoint for a later retry (CORE-2571).
 func governedSweep(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginSweep, logger, handler)
+	return yieldsToPlayback(g.BeginSweepFor, logger, handler)
 }
 
 // scanYieldsToPlayback lets realtime transcodes preempt a library scan
@@ -2080,18 +2080,96 @@ func governedSweep(g *governor.Governor, logger *slog.Logger, handler jobs.Handl
 // they finish (CORE-2571). Scans take no background-CPU budget slot and resume
 // from their checkpoints after playback ends.
 func scanYieldsToPlayback(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginScan, logger, handler)
+	return yieldsToPlayback(g.BeginScanFor, logger, handler)
 }
 
-// yieldsToPlayback is the shared preemption wrapper. Refused admission re-queues
-// without running. Playback or scan preemption yields with the latest checkpoint
-// and a bounded retry delay. A non-nil logger records each mid-run yield.
-func yieldsToPlayback(begin func(context.Context) (*governor.GenerationLease, bool), logger *slog.Logger, handler jobs.Handler) jobs.Handler {
-	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
-		lease, ok := begin(ctx)
-		if !ok {
-			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
+// Job wait reasons recorded on a yielded job and shown in Console (CORE-4040).
+const (
+	jobWaitPlayback   = "playback"
+	jobWaitScan       = "scan"
+	jobWaitBackground = "background"
+)
+
+// refusalLogInterval bounds how often one job's refused admission is logged:
+// a refused job retries every generationRetryDelay, and logging each retry
+// buried the one line an operator needed (CORE-4040).
+const refusalLogInterval = 10 * time.Minute
+
+// jobWaitReason maps a governor refusal to the reason a waiting job records.
+func jobWaitReason(refusal governor.Refusal) string {
+	switch refusal {
+	case governor.RefusedPlayback:
+		return jobWaitPlayback
+	case governor.RefusedScan:
+		return jobWaitScan
+	default:
+		return jobWaitBackground
+	}
+}
+
+// refusalLog rate-limits refused-admission log lines per job.
+type refusalLog struct {
+	mu     sync.Mutex
+	logged map[store.JobID]refusalLogEntry
+}
+
+type refusalLogEntry struct {
+	at     time.Time
+	reason governor.Refusal
+}
+
+// due reports whether a refusal for id should be logged now: the first one,
+// one whose reason changed, or one refusalLogInterval after the last line.
+func (l *refusalLog) due(id store.JobID, reason governor.Refusal, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.logged == nil {
+		l.logged = map[store.JobID]refusalLogEntry{}
+	}
+	for key, entry := range l.logged {
+		if now.Sub(entry.at) > 2*refusalLogInterval {
+			delete(l.logged, key)
 		}
+	}
+	last, ok := l.logged[id]
+	if ok && last.reason == reason && now.Sub(last.at) < refusalLogInterval {
+		return false
+	}
+	l.logged[id] = refusalLogEntry{at: now, reason: reason}
+	return true
+}
+
+func (l *refusalLog) forget(id store.JobID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.logged, id)
+}
+
+// yieldsToPlayback is the shared preemption wrapper. Admission is keyed by job
+// ID, so the governor serves waiting jobs in the order they were first refused
+// rather than letting a job that just released its slot take it straight back
+// (CORE-4040). Refused admission re-queues without running and records why the
+// job waits; a non-nil logger logs each refusal at most once per
+// refusalLogInterval per job. Playback, scan or hold-bound preemption yields
+// with the latest checkpoint, a bounded retry delay and a wait reason.
+func yieldsToPlayback(begin func(context.Context, string) (*governor.GenerationLease, governor.Refusal), logger *slog.Logger, handler jobs.Handler) jobs.Handler {
+	refusals := &refusalLog{}
+	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		lease, refusal := begin(ctx, string(job.ID))
+		if refusal != governor.Admitted {
+			now := time.Now().UTC()
+			reason := jobWaitReason(refusal)
+			if logger != nil && refusals.due(job.ID, refusal, now) {
+				waitingSince := job.WaitingSince
+				if waitingSince.IsZero() {
+					waitingSince = now
+				}
+				logger.Info("background job waiting for admission", "job", string(job.ID), "kind", string(job.Kind),
+					"refusal", string(refusal), "waitingSince", waitingSince.Format(time.RFC3339), "retryAfter", generationRetryDelay.String())
+			}
+			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: now.Add(generationRetryDelay), WaitReason: reason}, jobs.ErrYielded
+		}
+		refusals.forget(job.ID)
 		defer lease.Release()
 		result, err := handler(lease.Context(), job)
 		if cause := context.Cause(lease.Context()); governor.Yielded(cause) {
@@ -2099,14 +2177,17 @@ func yieldsToPlayback(begin func(context.Context) (*governor.GenerationLease, bo
 			if checkpoint == nil {
 				checkpoint = job.Checkpoint
 			}
+			message, reason := "background job yielded to live playback", jobWaitPlayback
+			switch {
+			case errors.Is(cause, governor.ErrScanPriority):
+				message, reason = "background sweep yielded to a library scan", jobWaitScan
+			case errors.Is(cause, governor.ErrHoldExpired):
+				message, reason = "background sweep held its slot too long and yielded to waiting work", jobWaitBackground
+			}
 			if logger != nil {
-				message := "background job yielded to live playback"
-				if errors.Is(cause, governor.ErrScanPriority) {
-					message = "background sweep yielded to a library scan"
-				}
 				logger.Info(message, "job", string(job.ID), "kind", string(job.Kind), "retryAfter", generationRetryDelay.String())
 			}
-			return jobs.Result{Checkpoint: checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
+			return jobs.Result{Checkpoint: checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay), WaitReason: reason}, jobs.ErrYielded
 		}
 		return result, err
 	}

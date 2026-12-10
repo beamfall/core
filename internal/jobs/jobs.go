@@ -47,6 +47,16 @@ type prefixHandler struct {
 type Result struct {
 	Checkpoint []byte
 	RunAfter   time.Time
+	// WaitReason, on a yield, says the job is waiting for governor admission
+	// and why ("playback", "scan" or "background"); empty for a yield that is
+	// not a wait, such as a batch checkpoint (CORE-4040).
+	WaitReason string
+}
+
+// waitYielder is the optional store method that records why a yielded job is
+// waiting. A Store without it yields through YieldJob and keeps no reason.
+type waitYielder interface {
+	YieldJobWaiting(context.Context, store.JobID, string, []byte, time.Time, time.Time, string) error
 }
 
 type Registry struct {
@@ -196,7 +206,16 @@ func (r *Registry) RunOne(ctx context.Context, classes []store.JobClass, now tim
 		if runAfter.IsZero() {
 			runAfter = now
 		}
-		r.logger.InfoContext(ctx, "job yielded", "id", job.ID, "kind", job.Kind)
+		if result.WaitReason != "" {
+			// A refused admission repeats every retry delay; the governed
+			// wrapper logs the refusal itself, rate-limited (CORE-4040).
+			r.logger.DebugContext(ctx, "job waiting", "id", job.ID, "kind", job.Kind, "reason", result.WaitReason)
+		} else {
+			r.logger.InfoContext(ctx, "job yielded", "id", job.ID, "kind", job.Kind)
+		}
+		if waiting, ok := r.store.(waitYielder); ok {
+			return job, waiting.YieldJobWaiting(bookCtx, job.ID, job.LeaseOwner, result.Checkpoint, runAfter, finishedAt, result.WaitReason)
+		}
 		return job, r.store.YieldJob(bookCtx, job.ID, job.LeaseOwner, result.Checkpoint, runAfter, finishedAt)
 	}
 	if err != nil {

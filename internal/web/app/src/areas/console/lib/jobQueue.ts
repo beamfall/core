@@ -6,7 +6,7 @@ import type { JobInfo } from "@/lib/graphql/types";
 // started or finished and how long it ran. The read is the same jobs field
 // (Admin Session, ADR-0013), only with more of graph.JobInfo selected.
 const CONSOLE_JOBS_QUERY =
-  "query ConsoleJobs { jobs { id kind class status error attempts createdAt updatedAt startedAt finishedAt progress { current total unit message } target { libraryID libraryTitle root backfill } } }";
+  "query ConsoleJobs { jobs { id kind class status error attempts yields waitReason waitingSince createdAt updatedAt startedAt finishedAt progress { current total unit message } target { libraryID libraryTitle root backfill } } }";
 
 export async function fetchConsoleJobs(signal?: AbortSignal): Promise<JobInfo[]> {
   const data = await graphql<{ jobs: JobInfo[] | null }>(CONSOLE_JOBS_QUERY, {}, signal);
