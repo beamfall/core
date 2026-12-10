@@ -167,6 +167,12 @@ type rootState struct {
 	// rearmAgain records an overflow that arrived during a recovery walk, which
 	// may have lost a Create the walk already passed; the walk repeats once.
 	rearmAgain bool
+	// work counts this root's goroutines that can still act on it: the event
+	// loop, an overflow recovery walk, a backoff restart and a debounced scan
+	// enqueue. Each joins under mu only while the root is open, and close sets
+	// closed under mu before it waits, so once close returns nothing of this
+	// root runs and no scan for it can be enqueued (CORE-0699).
+	work sync.WaitGroup
 }
 
 // NewService creates a watcher service. A nil logger defaults to slog.Default().
@@ -449,11 +455,15 @@ func (s *rootState) start() error {
 	s.degraded = false
 	recovered := s.warned
 	s.warned = false
+	s.work.Add(1)
 	s.mu.Unlock()
 	if recovered {
 		s.logger.Info("live watch restored", "library", string(s.key.libraryID), "root", s.key.root)
 	}
-	go s.run(backend)
+	go func() {
+		defer s.work.Done()
+		s.run(backend)
+	}()
 	return nil
 }
 
@@ -483,7 +493,9 @@ func (s *rootState) retryStart() {
 		s.mu.Unlock()
 		return
 	}
+	s.work.Add(1)
 	s.mu.Unlock()
+	defer s.work.Done()
 	s.startOrRetry()
 }
 
@@ -555,6 +567,7 @@ func (s *rootState) recoverOverflow() {
 		return
 	}
 	s.rearming = true
+	s.work.Add(1)
 	// A long copy overflows the queue again and again; each overflow is
 	// recovered, but only one per warnEvery is worth a line.
 	now := time.Now()
@@ -566,6 +579,7 @@ func (s *rootState) recoverOverflow() {
 	s.mu.Unlock()
 	s.logger.Log(s.ctx, level, "live watch event queue overflowed; rescanning root", "library", string(s.key.libraryID), "root", s.key.root)
 	go func() {
+		defer s.work.Done()
 		for {
 			// A directory removed and recreated while events were lost keeps
 			// its old path in watched although the kernel released its
@@ -665,7 +679,9 @@ func (s *rootState) fire() {
 	enqueue := s.enqueue
 	key := s.key
 	ctx := s.ctx
+	s.work.Add(1)
 	s.mu.Unlock()
+	defer s.work.Done()
 	if enqueue != nil {
 		enqueue(ctx, key.libraryID, key.root)
 	}
@@ -746,11 +762,15 @@ func (s *rootState) close() error {
 	s.backend = nil
 	s.watched = map[string]struct{}{}
 	s.mu.Unlock()
+	// Cancel first: an enqueue in flight sees a done context and an event loop
+	// or registration walk returns, so the join below is prompt.
 	s.cancel()
-	if backend == nil {
-		return nil
+	var err error
+	if backend != nil {
+		err = backend.Close()
 	}
-	return backend.Close()
+	s.work.Wait()
+	return err
 }
 
 // addTree walks root and arms a native watch on each directory not already
