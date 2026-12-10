@@ -181,8 +181,8 @@ func parseTokenExpiry(value string, now time.Time) (time.Time, error) {
 	}
 	if days, ok := strings.CutSuffix(value, "d"); ok {
 		n, err := strconv.Atoi(days)
-		if err != nil || n <= 0 || n > 3660 {
-			return time.Time{}, fmt.Errorf("--expires %q: days must be a whole number from 1 to 3660", value)
+		if err != nil || n <= 0 || n > 3650 {
+			return time.Time{}, fmt.Errorf("--expires %q: days must be a whole number from 1 to 3650", value)
 		}
 		return now.Add(time.Duration(n) * 24 * time.Hour), nil
 	}
