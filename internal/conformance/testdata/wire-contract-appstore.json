@@ -82315,6 +82315,431 @@
         }
       },
       {
+        "operationID": "createBackupUpload",
+        "method": "POST",
+        "pattern": "/v1/backups/{libraryID}/uploads",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "getBackupUpload",
+        "method": "GET",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "putBackupUploadChunk",
+        "method": "PUT",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/octet-stream",
+          "shape": {
+            "type": "bytes"
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "finalizeBackupUpload",
+        "method": "POST",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "title",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "fileName",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "class",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "container",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "codec",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              }
+            ]
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "cancelBackupUpload",
+        "method": "DELETE",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json"
+      },
+      {
         "operationID": "subscribeEvents",
         "method": "GET",
         "pattern": "/v1/events",

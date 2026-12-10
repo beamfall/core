@@ -437,7 +437,7 @@ func (s *Store) sweepBackupIngestPlainScratch() error {
 		// parent path: legacy plaintext scratch and ciphertext staged uploads.
 		plain, _ := filepath.Match(backupIngestPlainTempPattern, entry.Name())
 		staged, _ := filepath.Match(".backup-upload-*"+backupIngestStagedSuffix, entry.Name())
-		if entry.IsDir() || !(plain || staged) {
+		if entry.IsDir() || (!plain && !staged) {
 			continue
 		}
 		if err := wipeAndRemove(filepath.Join(dir, entry.Name())); err != nil {

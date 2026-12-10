@@ -10,7 +10,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -413,49 +416,203 @@ func TestBackupUploadCapsOpenSessionsPerProfile(t *testing.T) {
 	}
 }
 
-func TestBackupUploadAssetAbove64MiBResumesAcrossReopen(t *testing.T) {
-	if testing.Short() {
-		t.Skip("stages 65 MiB")
-	}
+// TestBackupUploadAssetAbove64MiBStreamsAndResumesAcrossReopen sends an
+// original larger than the one-shot 64 MiB limit through a reopen, generating
+// its bytes on the fly and sealing them with a streaming cipher, and holds the
+// whole round trip (stage, finalize, ingest, read back) to a heap growth well
+// under the asset's size: no layer buffers the original in memory.
+func TestBackupUploadAssetAbove64MiBStreamsAndResumesAcrossReopen(t *testing.T) {
 	f := openBackupUploadFixture(t, 0)
 	now := time.Now().UTC()
-	body := backupUploadBody(65<<20 + 3)
-	session, err := f.create(body, now)
+	const size = int64(65<<20 + 3)
+	const chunk = int64(16 << 20)
+	cipher := streamingBackupCipher{}
+	digestHash := sha256.New()
+	if _, err := io.Copy(digestHash, &backupPatternReader{end: size}); err != nil {
+		t.Fatal(err)
+	}
+	digest := hex.EncodeToString(digestHash.Sum(nil))
+	session, err := f.st.CreateBackupUpload(f.ctx, BackupUploadCreate{
+		LibraryID: f.library, ProfileID: "profile-default", SHA256: digest,
+		SizeBytes: size, ContentType: "video/quicktime", Filter: f.filter(),
+	}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const chunk = 16 << 20
-	offset := int64(0)
-	for ; offset < 2*chunk; offset += chunk {
-		if _, err := f.put(session.ID, offset, body[offset:offset+chunk], now); err != nil {
+	put := func(offset int64) int64 {
+		t.Helper()
+		end := min(offset+chunk, size)
+		chunkHash := sha256.New()
+		if _, err := io.Copy(chunkHash, &backupPatternReader{off: offset, end: end}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.AppendBackupUploadChunk(f.ctx, f.library, "profile-default", session.ID, BackupUploadChunk{
+			Encryptor: cipher, Offset: offset, Length: end - offset, Total: size,
+			SHA256: hex.EncodeToString(chunkHash.Sum(nil)), Body: &backupPatternReader{off: offset, end: end},
+		}, now); err != nil {
 			t.Fatalf("chunk at %d: %v", offset, err)
 		}
+		return end
+	}
+
+	peak := watchHeapGrowth(t)
+	offset := int64(0)
+	for offset < 2*chunk {
+		offset = put(offset)
 	}
 	f.reopen()
 	resumed, err := f.st.BackupUpload(f.ctx, f.library, "profile-default", session.ID, now)
 	if err != nil || resumed.CommittedBytes != offset {
 		t.Fatalf("resumed = %+v, %v; want offset %d", resumed, err, offset)
 	}
-	for offset < int64(len(body)) {
-		end := min(offset+chunk, int64(len(body)))
-		if _, err := f.put(session.ID, offset, body[offset:end], now); err != nil {
-			t.Fatalf("chunk at %d: %v", offset, err)
-		}
-		offset = end
+	for offset < size {
+		offset = put(offset)
 	}
-	done, err := f.finalize(session.ID, now)
+	done, err := f.st.FinalizeBackupUpload(f.ctx, f.library, "profile-default", session.ID, BackupUploadFinalize{
+		Title: "Long video", Container: "mov", Codec: "h264", Class: MediaClassVideo, ModTime: now,
+		Filter: f.filter(), Encryptor: cipher,
+	}, now)
 	if err != nil || !done.Complete || done.MediaID == "" {
 		t.Fatalf("finalize = %+v, %v", done, err)
 	}
-	plain, err := f.cipher.OpenMediaObject(f.ctx, f.library, f.st.backupIngestCiphertextPath(f.library, hexSHA256(body)), "sha256:"+hexSHA256(body))
+	plain, err := cipher.OpenMediaObject(f.ctx, f.library, f.st.backupIngestCiphertextPath(f.library, digest), "sha256:"+digest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer plain.Close()
-	got, err := io.ReadAll(plain)
-	if err != nil || !bytes.Equal(got, body) {
-		t.Fatalf("media object round trip = %d bytes, %v; want the uploaded %d", len(got), err, len(body))
+	roundTrip := sha256.New()
+	n, err := io.Copy(roundTrip, plain)
+	_ = plain.Close()
+	if err != nil || n != size || hex.EncodeToString(roundTrip.Sum(nil)) != digest {
+		t.Fatalf("media object round trip = %d bytes, %v; want the uploaded %d", n, err, size)
 	}
+	if grown := peak(); grown >= 32<<20 {
+		t.Fatalf("heap grew %d MiB while moving a %d MiB original; it was buffered", grown>>20, size>>20)
+	}
+}
+
+// watchHeapGrowth samples the live heap until the returned func is called and
+// reports the largest growth over the starting heap.
+func watchHeapGrowth(t *testing.T) func() uint64 {
+	t.Helper()
+	runtime.GC()
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	base := stats.HeapAlloc
+	var peak atomic.Uint64
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		var sample runtime.MemStats
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				runtime.ReadMemStats(&sample)
+				if sample.HeapAlloc > base && sample.HeapAlloc-base > peak.Load() {
+					peak.Store(sample.HeapAlloc - base)
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	finish := func() uint64 {
+		once.Do(func() { close(stop); <-done })
+		return peak.Load()
+	}
+	t.Cleanup(func() { finish() })
+	return finish
+}
+
+// backupPatternReader yields backupUploadBody's byte pattern for [off, end)
+// without materializing it.
+type backupPatternReader struct{ off, end int64 }
+
+func (r *backupPatternReader) Read(p []byte) (int, error) {
+	if r.off >= r.end {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.end-r.off))
+	for i := range n {
+		at := r.off + int64(i)
+		p[i] = byte((at*31 + at/7) & 0xff)
+	}
+	r.off += int64(n)
+	return n, nil
+}
+
+// streamingBackupCipher is wrappingEncryptedLibraryDBCipher's media-object
+// format written and read as a stream, so a memory bound measures the store
+// rather than the test cipher.
+type streamingBackupCipher struct {
+	wrappingEncryptedLibraryDBCipher
+}
+
+func (streamingBackupCipher) EncryptFile(libraryID, plaintextPath, ciphertextPath string) error {
+	src, err := os.Open(plaintextPath) // #nosec G304 -- test reads a file under its own t.TempDir()
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if err := os.MkdirAll(filepath.Dir(ciphertextPath), 0o700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(ciphertextPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- test path
+	if err != nil {
+		return err
+	}
+	if _, err := out.Write(wrappingEncryptedLibraryPrefix); err != nil {
+		_ = out.Close()
+		return err
+	}
+	_, err = io.Copy(out, src)
+	return errors.Join(err, out.Close())
+}
+
+func (streamingBackupCipher) EncryptMediaObject(libraryID LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error {
+	if err := os.MkdirAll(filepath.Dir(ciphertextPath), 0o700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(ciphertextPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- test path
+	if err != nil {
+		return err
+	}
+	if _, err := out.Write(testMediaObjectHeader(libraryID, immutableObjectID)); err != nil {
+		_ = out.Close()
+		return err
+	}
+	_, err = io.Copy(out, maskingReader{src})
+	return errors.Join(err, out.Close())
+}
+
+func (streamingBackupCipher) OpenMediaObject(_ context.Context, libraryID LibraryID, ciphertextPath, immutableObjectID string) (io.ReadCloser, error) {
+	file, err := os.Open(ciphertextPath) // #nosec G304 -- test reads a file under its own t.TempDir()
+	if err != nil {
+		return nil, err
+	}
+	header := testMediaObjectHeader(libraryID, immutableObjectID)
+	got := make([]byte, len(header))
+	if _, err := io.ReadFull(file, got); err != nil || !bytes.Equal(got, header) {
+		_ = file.Close()
+		return nil, errors.New("test cipher: object identity mismatch")
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{maskingReader{file}, file}, nil
+}
+
+type maskingReader struct{ src io.Reader }
+
+func (r maskingReader) Read(p []byte) (int, error) {
+	n, err := r.src.Read(p)
+	for i := range p[:n] {
+		p[i] ^= 0xa5
+	}
+	return n, err
 }
 
 // scanningBackupCipher checks the staging tree for plaintext at the moment

@@ -204,4 +204,4 @@ package store
 // CORE-0087 adds 0166_backup_upload_session, the resumable camera-backup
 // upload cursor read only by the v1 backup upload routes and the sweep, off
 // the entity-query hot path.
-const schemaFreezeCatalogMigrations = 166
+const schemaFreezeCatalogMigrations = 162
