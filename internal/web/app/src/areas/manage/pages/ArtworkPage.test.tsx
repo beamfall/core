@@ -41,7 +41,8 @@ describe("ArtworkPage", () => {
       </I18nProvider>,
     );
     await user.type(screen.getByLabelText("Media ID"), "media-1{Enter}");
-    await user.click(screen.getByRole("button", { name: "Load" }));
+    // Picking loads at once; there is no separate Load button (CORE-4062).
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
 
     expect(await screen.findAllByRole("button", { name: /Pin/ })).toHaveLength(3);
     expect(screen.queryByRole("grid")).not.toBeInTheDocument();

@@ -12,7 +12,6 @@ export const metadataManagementStrings = {
     fieldLocksLead:
       "Choose which source wins for each field. A locked field keeps its value through rescans.",
     fieldLocksMediaLabel: "Media ID",
-    fieldLocksLoad: "Load",
     fieldLocksEmpty: "Enter a media ID to view its field locks.",
     fieldLocksUnavailable: "Could not load field locks.",
     fieldLockLocked: "Locked",
@@ -54,7 +53,6 @@ export const metadataManagementStrings = {
     fieldLocksLead:
       "Choisissez la source qui l’emporte pour chaque champ. Un champ verrouillé conserve sa valeur lors des réanalyses.",
     fieldLocksMediaLabel: "Identifiant du média",
-    fieldLocksLoad: "Charger",
     fieldLocksEmpty: "Saisissez un identifiant de média pour voir ses verrous de champs.",
     fieldLocksUnavailable: "Impossible de charger les verrous de champs.",
     fieldLockLocked: "Verrouillé",
@@ -96,7 +94,6 @@ export const metadataManagementStrings = {
     fieldLocksLead:
       "Lege fest, welche Quelle bei jedem Feld Vorrang hat. Ein gesperrtes Feld behält seinen Wert bei erneuten Scans.",
     fieldLocksMediaLabel: "Medien-ID",
-    fieldLocksLoad: "Laden",
     fieldLocksEmpty: "Geben Sie eine Medien-ID ein, um ihre Feldsperren anzuzeigen.",
     fieldLocksUnavailable: "Feldsperren konnten nicht geladen werden.",
     fieldLockLocked: "Gesperrt",
@@ -138,7 +135,6 @@ export const metadataManagementStrings = {
     fieldLocksLead:
       "Elige qué origen prevalece en cada campo. Un campo bloqueado conserva su valor en los reanálisis.",
     fieldLocksMediaLabel: "ID de medio",
-    fieldLocksLoad: "Cargar",
     fieldLocksEmpty: "Introduce un ID de medio para ver sus bloqueos de campos.",
     fieldLocksUnavailable: "No se pudieron cargar los bloqueos de campos.",
     fieldLockLocked: "Bloqueado",
@@ -180,7 +176,6 @@ export const metadataManagementStrings = {
     fieldLocksLead:
       "Escolha qual origem prevalece em cada campo. Um campo bloqueado mantém seu valor nas novas verificações.",
     fieldLocksMediaLabel: "ID da mídia",
-    fieldLocksLoad: "Carregar",
     fieldLocksEmpty: "Insira um ID de mídia para ver seus bloqueios de campo.",
     fieldLocksUnavailable: "Não foi possível carregar os bloqueios de campo.",
     fieldLockLocked: "Bloqueado",

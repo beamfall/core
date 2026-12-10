@@ -1,5 +1,5 @@
 import { ExternalLink, Pencil, X } from "lucide-react";
-import { type Ref, useEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { artworkBucketURL, artworkSlotURL } from "@/areas/viewer/lib/artwork";
 import { artFrameClass } from "@/areas/viewer/lib/cardArt";
@@ -20,7 +20,10 @@ import { cn } from "@/lib/utils";
 // EntityPicker (CORE-2915) replaces the raw ID fields in Manage and Console:
 // a manager searches by title and picks a row, or pastes an ID they already
 // have. Search runs on the existing searchResult field, so the picker only
-// offers what the caller's Library scope already lets them see.
+// offers what the caller's Library scope already lets them see. Typing searches
+// live and a pick hands the ID to the page at once, so callers need no separate
+// Load action; helper text under the input says so and names the ID kind
+// (CORE-4062).
 
 /** Which rows the picker offers: Media rows, Entity rows (containers), or both. */
 export type EntityPickerKind = "media" | "entity" | "any";
@@ -94,6 +97,19 @@ function useEntitySearch(term: string, kind: EntityPickerKind): SearchState {
   return state;
 }
 
+const HELP_KEYS = {
+  single: {
+    media: "entityPickerHelpMedia",
+    entity: "entityPickerHelpEntity",
+    any: "entityPickerHelpAny",
+  },
+  multiple: {
+    media: "entityPickerHelpMediaMulti",
+    entity: "entityPickerHelpEntityMulti",
+    any: "entityPickerHelpAnyMulti",
+  },
+} as const;
+
 function optionKey(option: Option): string {
   return option.type === "item" ? `item:${option.item.id}` : `raw:${option.ids.join(",")}`;
 }
@@ -150,6 +166,7 @@ function EntitySearchBox({
   const [query, setQuery] = useState("");
   const search = useEntitySearch(query, kind);
   const anchorRef = useRef<HTMLDivElement>(null);
+  const helpID = useId();
 
   const options = useMemo<Option[]>(() => {
     const rows: Option[] =
@@ -187,16 +204,22 @@ function EntitySearchBox({
       }}
       disabled={disabled}
     >
-      <div ref={anchorRef} className={cn("w-72 max-w-full", className)}>
-        <Combobox.Input
-          ref={inputRef}
-          id={id}
-          aria-label={ariaLabel}
-          placeholder={t("entityPickerPlaceholder")}
-          autoComplete="off"
-          spellCheck={false}
-          className="border-input flex h-10 w-full min-w-0 rounded-md border bg-[var(--control-bg)] px-3 py-1 text-base placeholder:text-muted-foreground hover:border-[var(--border-strong)] focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
-        />
+      <div className={cn("w-72 max-w-full", className)}>
+        <div ref={anchorRef}>
+          <Combobox.Input
+            ref={inputRef}
+            id={id}
+            aria-label={ariaLabel}
+            aria-describedby={helpID}
+            placeholder={t("entityPickerPlaceholder")}
+            autoComplete="off"
+            spellCheck={false}
+            className="border-input flex h-10 w-full min-w-0 rounded-md border bg-[var(--control-bg)] px-3 py-1 text-base placeholder:text-muted-foreground hover:border-[var(--border-strong)] focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+          />
+        </div>
+        <p id={helpID} className="mt-1 text-xs text-[var(--text-secondary)]">
+          {t(HELP_KEYS[multiple ? "multiple" : "single"][kind])}
+        </p>
       </div>
       <Combobox.Portal>
         <Combobox.Positioner
