@@ -197,6 +197,9 @@ func TestSetLiveSourceConfigValidation(t *testing.T) {
 		{"fragment", live.ID, "https://a.example/x.m3u#" + liveTestSecretWord, nil, "playlistURL must be"},
 		{"credential query", live.ID, "https://a.example/x.m3u?apiKey=" + liveTestSecretWord, nil, "playlistURL must be"},
 		{"token query", live.ID, "https://a.example/x.m3u?access_token=" + liveTestSecretWord, nil, "playlistURL must be"},
+		{"joined token query", live.ID, "https://a.example/x.m3u?apitoken=" + liveTestSecretWord, nil, "playlistURL must be"},
+		{"short password query", live.ID, "https://a.example/x.m3u?pwd=" + liveTestSecretWord, nil, "playlistURL must be"},
+		{"control character value", live.ID, "https://a.example/x.m3u", map[string]any{"headers": []map[string]string{{"name": "X-Token", "value": liveTestSecretWord + "\x01"}}}, "headers has an empty, too long or multi-line value"},
 		{"routing header", live.ID, "https://a.example/x.m3u", map[string]any{"headers": []map[string]string{{"name": "Host", "value": liveTestSecretWord}}}, "headers has an invalid header name"},
 		{"proxy header", live.ID, "https://a.example/x.m3u", map[string]any{"headers": []map[string]string{{"name": "Proxy-Authorization", "value": liveTestSecretWord}}}, "headers has an invalid header name"},
 		{"guide scheme", live.ID, "https://a.example/x.m3u", map[string]any{"guideURL": "ftp://g.example/" + liveTestSecretWord}, "guideURL must be"},
@@ -267,4 +270,10 @@ func TestLiveSourceLibraryTakesNoRoots(t *testing.T) {
 	// Clearing roots stays allowed.
 	var cleared LibraryInfo
 	execGraph(t, h, authorizeManager, setRoots, map[string]any{"libraryID": created.ID, "roots": []string{}}, "setLibraryRoots", &cleared)
+}
+
+func TestAgentTokensCannotReplaceALiveSource(t *testing.T) {
+	if !agentTokenDenied["setlivesourceconfig"] {
+		t.Fatal("setLiveSourceConfig must stay Admin Session only: it overwrites credentials that cannot be read back")
+	}
 }

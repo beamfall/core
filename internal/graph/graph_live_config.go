@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
@@ -89,10 +91,24 @@ func (h *Handler) liveSourceLibrary(ctx context.Context, scope auth.Scope, req r
 // pluginDeclaresLiveSource reports whether pluginID names an active bundle
 // declaring the live-source feature.
 func (h *Handler) pluginDeclaresLiveSource(pluginID string) bool {
-	if pluginID == "" || h.plugins == nil || h.pluginSuppressed(plugin.ID(pluginID)) {
+	if pluginID == "" || h.pluginSuppressed(plugin.ID(pluginID)) {
 		return false
 	}
-	bundle, ok := h.plugins.Bundle(plugin.ID(pluginID))
+	return bundleDeclaresLiveSource(h.plugins, pluginID)
+}
+
+// liveSourceRefusesRoots reports whether a Library of pluginID must have no
+// roots. It reads every shipped bundle, active or not, so deactivating the
+// plugin cannot open a window to give its Libraries folders.
+func (h *Handler) liveSourceRefusesRoots(pluginID string) bool {
+	return pluginID != "" && bundleDeclaresLiveSource(h.consolePlugins(), pluginID)
+}
+
+func bundleDeclaresLiveSource(registry *plugin.Registry, pluginID string) bool {
+	if registry == nil {
+		return false
+	}
+	bundle, ok := registry.Bundle(plugin.ID(pluginID))
 	return ok && slices.Contains(bundle.FeatureEligibility, plugin.FeatureLiveSource)
 }
 
@@ -240,13 +256,15 @@ func sensitiveQueryKey(key string) bool {
 	flush()
 	for _, w := range words {
 		switch w {
-		case "auth", "authorization", "credential", "credentials", "key", "pass", "password", "secret", "signature", "token":
+		case "auth", "authorization", "key", "pass", "pwd", "sig":
 			return true
 		}
 	}
-	switch strings.Join(words, "") {
-	case "apikey", "accesskey", "authkey", "xapikey":
-		return true
+	joined := strings.Join(words, "")
+	for _, part := range []string{"token", "secret", "password", "passwd", "credential", "signature", "sessionid", "apikey", "accesskey", "authkey"} {
+		if strings.Contains(joined, part) {
+			return true
+		}
 	}
 	return false
 }
@@ -295,7 +313,7 @@ func parseLiveSourceHeaders(req request) ([]LiveSourceHeader, error) {
 		if !validHeaderName(name) || routingHeader(name) {
 			return nil, clientError("headers has an invalid header name")
 		}
-		if value == "" || len(value) > maxLiveSourceHeaderValueBytes || strings.ContainsAny(value, "\r\n\x00") {
+		if value == "" || len(value) > maxLiveSourceHeaderValueBytes || !httpguts.ValidHeaderFieldValue(value) {
 			return nil, clientError("headers has an empty, too long or multi-line value")
 		}
 		for _, existing := range headers {

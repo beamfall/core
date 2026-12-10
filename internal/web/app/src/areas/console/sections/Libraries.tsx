@@ -714,7 +714,16 @@ export function Libraries() {
           pluginsState={
             plugins.failed ? "failed" : plugins.loading && !plugins.data ? "loading" : "ready"
           }
-          onCancel={empty ? undefined : () => setAdding(false)}
+          onCancel={
+            empty
+              ? undefined
+              : () => {
+                  setAdding(false);
+                  // A live Library whose source failed to save already exists;
+                  // list it so its card can finish the setup.
+                  void refreshLibraries();
+                }
+          }
           onCreated={async (library) => {
             setAdding(false);
             announce({

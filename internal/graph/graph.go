@@ -3385,7 +3385,7 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	}
 	// A live-source Library reads its lineup from an owner-entered address,
 	// not from server folders (ADR-0244 D6), so it never takes roots.
-	if pluginID != "" && len(roots) > 0 && h.pluginDeclaresLiveSource(pluginID) {
+	if len(roots) > 0 && h.liveSourceRefusesRoots(pluginID) {
 		return LibraryInfo{}, clientError("a live source library has no folders")
 	}
 	// A family scope is only meaningful against a plugin that declares it:
@@ -3550,7 +3550,7 @@ func (h *Handler) setLibraryRoots(ctx context.Context, scope auth.Scope, req req
 		if err != nil {
 			return LibraryInfo{}, err
 		}
-		if h.pluginDeclaresLiveSource(pluginID) {
+		if h.liveSourceRefusesRoots(pluginID) {
 			return LibraryInfo{}, clientError("a live source library has no folders")
 		}
 	}

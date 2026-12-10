@@ -289,9 +289,12 @@ var diagnosticsTokenMutations = map[string]bool{
 // or confirming the backup key (CORE-2032), and opening the Jellyfin-compatible
 // route group or letting a Profile sign in through it (CORE-2683). These stay
 // Admin Session only, so a token can never mint another credential, read the
-// backup key, or widen who may sign in from the network.
+// backup key, or widen who may sign in from the network. Replacing a live
+// source (CORE-3984) is held here too: it overwrites stored provider
+// credentials that cannot be read back, and points egress at a new origin.
 var agentTokenDenied = map[string]bool{
 	"createapitoken":               true,
+	"setlivesourceconfig":          true,
 	"createapikey":                 true,
 	"registerimportsource":         true,
 	"transferprofileowner":         true,

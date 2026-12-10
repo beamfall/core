@@ -38,6 +38,10 @@ describe("live source checks (CORE-3984)", () => {
       "https://lineup.example/list.m3u#frag",
       "https://lineup.example/list.m3u?apiKey=x",
       "https://lineup.example/list.m3u?access_token=x",
+      "https://lineup.example/list.m3u?apitoken=x",
+      "https://lineup.example/list.m3u?pwd=x",
+      "https://lineup.example/my list.m3u",
+      "https://lineup.example/list.m3u?a=1;b=2",
     ]) {
       expect(validLiveSourceAddress(bad), bad).toBe(false);
     }
@@ -60,6 +64,8 @@ describe("live source checks (CORE-3984)", () => {
       [{ key: 1, name: "X-Forwarded-For", value: "x" }],
       [{ key: 1, name: "X-Token", value: "" }],
       [{ key: 1, name: "X-Token", value: "a\r\nInjected: 1" }],
+      [{ key: 1, name: "X-Token", value: "   " }],
+      [{ key: 1, name: "X-Token", value: "a\u0001b" }],
       [
         { key: 1, name: "X-Token", value: "1" },
         { key: 2, name: "x-token", value: "2" },
