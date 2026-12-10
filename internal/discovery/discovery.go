@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/brutella/dnssd"
 )
@@ -21,7 +22,18 @@ const (
 	// use of the server key pin.
 	serverIDDomain = "beamfall-discovery-server-id/v1\x00"
 	serverIDBytes  = 16
+
+	// stopBound caps how long Stop waits for the mDNS responder to retire.
+	// brutella/dnssd holds its responder lock across a multicast probe write
+	// that ignores cancellation, so deregistration can otherwise stall
+	// shutdown for ~30s on a host with a slow interface (CORE-2160).
+	stopBound = 2 * time.Second
 )
+
+// ErrStopTimedOut reports that the mDNS responder did not retire within the
+// stop bound. Stop returns anyway: the responder goroutine is abandoned and
+// the goodbye announcement may not have been sent.
+var ErrStopTimedOut = errors.New("discovery: mDNS responder outlasted the stop bound")
 
 // Record is the per-server data carried in the TXT record next to the fixed
 // "version" and "path=/" entries.
@@ -51,18 +63,19 @@ type registerFunc func(instance, service, domain string, port int, text []string
 
 // Advertiser owns one mDNS/DNS-SD registration.
 type Advertiser struct {
-	mu       sync.Mutex
-	register registerFunc
-	server   registration
+	mu        sync.Mutex
+	register  registerFunc
+	server    registration
+	stopBound time.Duration
 }
 
 // New returns an advertiser that uses github.com/brutella/dnssd.
 func New() *Advertiser {
-	return &Advertiser{register: registerDNSSD}
+	return newWithRegister(registerDNSSD)
 }
 
 func newWithRegister(register registerFunc) *Advertiser {
-	return &Advertiser{register: register}
+	return &Advertiser{register: register, stopBound: stopBound}
 }
 
 // Start advertises the Beamfall HTTP endpoint. Calling Start while already
@@ -95,15 +108,32 @@ func (a *Advertiser) Start(name string, port int, rec Record) error {
 	return nil
 }
 
-// Stop deregisters the service. It is safe to call more than once.
-func (a *Advertiser) Stop() {
+// Stop deregisters the service within the stop bound and reports
+// ErrStopTimedOut if the registration did not retire in time. It is safe to
+// call more than once.
+func (a *Advertiser) Stop() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.server == nil {
-		return
+		return nil
 	}
-	a.server.Shutdown()
+	server := a.server
 	a.server = nil
+	// The shutdown runs on its own goroutine so the bound is enforceable: a
+	// responder blocked in a socket write cannot be interrupted.
+	retired := make(chan struct{})
+	go func() {
+		defer close(retired)
+		server.Shutdown()
+	}()
+	timer := time.NewTimer(a.stopBound)
+	defer timer.Stop()
+	select {
+	case <-retired:
+		return nil
+	case <-timer.C:
+		return ErrStopTimedOut
+	}
 }
 
 // txtRecords never carries setup state: advertising that a server is

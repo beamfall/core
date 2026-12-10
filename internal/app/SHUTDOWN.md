@@ -19,6 +19,7 @@ outlives cancellation.
 | Jobs, playback, webhook, scrobble, integration workers | `App.Run` via `jobsCtx` | `cancelJobs`, then a bounded join of the worker group |
 | Watcher, playback sessions, archive root | `App` | `checkpointRuntimeState`, while the store is still open |
 | Store | `App` | `store.Close`, last |
+| LAN mDNS advertisement | `App.Run` | `discovery.Advertiser.Stop`, deferred, bounded by `discovery.stopBound` |
 
 `App.Run` is fenced to one owner: it binds the listener, closes the address
 latch, and closes the store, so a second `Run` is refused rather than allowed to
@@ -52,6 +53,10 @@ into a process that never exits and never releases its port:
 - `workerJoinBound` caps the worker join. Past it, `errWorkerJoinTimedOut` is
   reported and phases 5 and 6 still run — the durable checkpoint and the store
   close are what an operator loses when shutdown stalls.
+- `discovery.stopBound` caps mDNS deregistration. `brutella/dnssd` holds its
+  responder lock across a multicast probe write that ignores cancellation, so
+  an unbounded wait cost ~30s per stop on a wildcard bind (CORE-2160). Past the
+  bound the responder goroutine is abandoned and a warning is logged.
 - `nodehostd.handshakeTimeout` caps a single node connection exchange, and
   `nodehostd.Server.Shutdown` does not wait it out: it closes every live
   connection first, then joins.

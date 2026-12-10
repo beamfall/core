@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 var testRecord = Record{Scheme: "http", ServerID: "0123456789abcdef0123456789abcdef"}
@@ -42,10 +43,45 @@ func TestAdvertiserLifecycleIsIdempotent(t *testing.T) {
 		t.Fatalf("register calls = %d, want 1", calls)
 	}
 
-	advertiser.Stop()
-	advertiser.Stop()
+	if err := advertiser.Stop(); err != nil {
+		t.Fatalf("Stop returned error: %v", err)
+	}
+	if err := advertiser.Stop(); err != nil {
+		t.Fatalf("second Stop returned error: %v", err)
+	}
 	if fake.shutdowns != 1 {
 		t.Fatalf("shutdowns = %d, want 1", fake.shutdowns)
+	}
+}
+
+// TestAdvertiserStopIsBounded pins CORE-2160: a responder that never retires
+// (brutella/dnssd blocked in a multicast write while holding its lock) must not
+// hold server shutdown hostage.
+func TestAdvertiserStopIsBounded(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	stuck := &blockingRegistration{release: release}
+	advertiser := newWithRegister(func(string, string, string, int, []string) (registration, error) {
+		return stuck, nil
+	})
+	advertiser.stopBound = 50 * time.Millisecond
+	if err := advertiser.Start("Beamfall", 8800, testRecord); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+
+	returned := make(chan error, 1)
+	go func() { returned <- advertiser.Stop() }()
+	select {
+	case err := <-returned:
+		if !errors.Is(err, ErrStopTimedOut) {
+			t.Fatalf("Stop error = %v, want ErrStopTimedOut", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return within its bound while the registration was stuck")
+	}
+	// The abandoned registration is forgotten: a later Stop is a no-op.
+	if err := advertiser.Stop(); err != nil {
+		t.Fatalf("Stop after timeout returned error: %v", err)
 	}
 }
 
@@ -109,4 +145,12 @@ type fakeRegistration struct {
 
 func (f *fakeRegistration) Shutdown() {
 	f.shutdowns++
+}
+
+type blockingRegistration struct {
+	release <-chan struct{}
+}
+
+func (b *blockingRegistration) Shutdown() {
+	<-b.release
 }
