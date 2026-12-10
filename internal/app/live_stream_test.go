@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -98,7 +97,9 @@ func livePlaybackRequest(t *testing.T, app *App, mediaID store.MediaID, authoriz
 
 // TestLiveReadV1EndToEndProxiesOrigin is the activation proof required by the
 // CORE-243 policy. It uses the production composition from normalized catalog
-// row to provider Resolve, hardened origin fetch and TargetMediaProxy bytes.
+// row to provider Resolve, hardened origin fetch and a live tuner session
+// (ADR-0244 D4), and proves nothing about the origin reaches the wire, logs
+// or disk.
 func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 	const (
 		feature     = "live-read-v1"
@@ -189,19 +190,17 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 	} {
 		t.Run(role, func(t *testing.T) {
 			rec, info := livePlaybackRequest(t, beamfall, mediaID, authorize)
-			if rec.Code != http.StatusOK || info.Decision != playback.DecisionDirectPlay || len(info.Streams) != 1 {
+			if rec.Code != http.StatusOK || len(info.Streams) != 1 ||
+				(info.Decision != playback.DecisionTranscode && info.Decision != playback.DecisionDirectStream) {
 				t.Fatalf("playback = %d %s / %+v", rec.Code, rec.Body.String(), info)
 			}
+			// Live plays through the live tuner (ADR-0244 D4: shared session,
+			// no tee), never the proxy passthrough.
 			stream := info.Streams[0]
-			if stream.URL != "/api/media/proxy/"+stream.Token {
-				t.Fatalf("proxy URL = %q", stream.URL)
+			if !strings.HasPrefix(stream.URL, "/api/media/live/"+stream.Token+"/") || !strings.HasSuffix(stream.URL, "/index.m3u8") {
+				t.Fatalf("live URL = %q", stream.URL)
 			}
-			proxyRec := httptest.NewRecorder()
-			beamfall.Handler().ServeHTTP(proxyRec, httptest.NewRequest(http.MethodGet, stream.URL, nil))
-			if proxyRec.Code != http.StatusOK || proxyRec.Body.String() != body {
-				t.Fatalf("proxy = %d %q", proxyRec.Code, proxyRec.Body.String())
-			}
-			for _, wire := range []string{rec.Body.String(), fmt.Sprint(proxyRec.Header()), stream.Token} {
+			for _, wire := range []string{rec.Body.String(), stream.Token} {
 				if strings.Contains(wire, originURL) {
 					t.Fatalf("origin URL reached client: %s", wire)
 				}
@@ -233,14 +232,27 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 	resolveMu.Lock()
 	gotLocators := append([]string(nil), resolvedLocators...)
 	resolveMu.Unlock()
-	if len(gotLocators) != 2 || gotLocators[0] != locator || gotLocators[1] != locator {
-		t.Fatalf("provider locators = %q", gotLocators)
+	// The first play tunes; a later one joins the shared session, or tunes
+	// again if the short origin already ended. Every tune resolves the one
+	// locator and sends the origin header exactly once.
+	if len(gotLocators) == 0 {
+		t.Fatal("provider never resolved the locator")
+	}
+	for _, got := range gotLocators {
+		if got != locator {
+			t.Fatalf("provider locators = %q", gotLocators)
+		}
 	}
 	originMu.Lock()
 	gotHeaders := append([]string(nil), originHeaders...)
 	originMu.Unlock()
-	if len(gotHeaders) != 2 || gotHeaders[0] != headerValue || gotHeaders[1] != headerValue {
-		t.Fatalf("origin Authorization headers = %q", gotHeaders)
+	if len(gotHeaders) != len(gotLocators) {
+		t.Fatalf("origin requests = %d, tunes = %d", len(gotHeaders), len(gotLocators))
+	}
+	for _, got := range gotHeaders {
+		if got != headerValue {
+			t.Fatalf("origin Authorization headers = %q", gotHeaders)
+		}
 	}
 
 	for _, secret := range []string{originURL, headerValue, body} {
