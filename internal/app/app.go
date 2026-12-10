@@ -1169,6 +1169,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		enqueueSonicSweep(ctx, st, logger, jobWake)
 	}
 	precomputeSchedules := newLibraryPrecomputeSchedules(st, precomputeCacheRoot, cfg.PlaybackCacheBudgetBytes)
+	precomputeSchedules.setEffectiveBudget(precomputeBudget.Effective)
 	if err := precomputeSchedules.registerAll(ctx, scheduleService); err != nil {
 		logger.Warn("library precompute schedules unavailable", "error", err)
 	}
