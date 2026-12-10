@@ -734,3 +734,49 @@ func TestMediaIsLive(t *testing.T) {
 		t.Fatalf("MediaIsLive(missing) = %v, %v", live, err)
 	}
 }
+
+func TestLiveSourceTuningCarriesTheProviderLimit(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
+	ingestLive(t, st, liveTestHiddenLibrary, liveTestLineup(), nil)
+	id := storedLiveSourceID(t, st, liveTestLibrary, "k10")
+	tuning, err := st.LiveSourceTuning(ctx, allLibraries, id)
+	if err != nil {
+		t.Fatalf("LiveSourceTuning: %v", err)
+	}
+	if tuning != (LiveTuning{MediaID: id, LibraryID: liveTestLibrary, Locator: "tuner-a/10", MaxTunes: 2}) {
+		t.Fatalf("tuning = %+v", tuning)
+	}
+	if tuning, err := st.LiveSourceTuning(ctx, allLibraries, storedLiveSourceID(t, st, liveTestLibrary, "k2")); err != nil || tuning.MaxTunes != 0 {
+		t.Fatalf("unlimited source = %+v, %v", tuning, err)
+	}
+	hidden := storedLiveSourceID(t, st, liveTestHiddenLibrary, "k10")
+	if _, err := st.LiveSourceTuning(ctx, LibraryFilter{AllowedIDs: []LibraryID{liveTestLibrary}}, hidden); !errors.Is(err, ErrLiveSourceNotFound) {
+		t.Fatalf("hidden source err = %v, want ErrLiveSourceNotFound", err)
+	}
+	if _, err := st.LiveSourceTuning(ctx, allLibraries, "media-missing"); !errors.Is(err, ErrLiveSourceNotFound) {
+		t.Fatalf("missing source err = %v, want ErrLiveSourceNotFound", err)
+	}
+}
+
+func TestLivePlayIsExcludedFromResumeAndContinueWatching(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
+	id := storedLiveSourceID(t, st, liveTestLibrary, "k2")
+	report := PlaybackProgress{ProfileID: "profile-default", MediaID: id, PositionSeconds: 1800, DurationSeconds: 2000}
+	if err := st.UpsertPlaybackProgress(ctx, report, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatalf("UpsertPlaybackProgress: %v", err)
+	}
+	if err := st.UpsertPlaybackProgress(ctx, report, true, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatalf("UpsertPlaybackProgress(finished): %v", err)
+	}
+	got, ok, err := st.PlaybackProgressFor(ctx, "profile-default", id)
+	if err != nil || !ok {
+		t.Fatalf("PlaybackProgressFor = %v, %v", ok, err)
+	}
+	if got.PositionSeconds != 0 || got.Watched || got.DurationSeconds != 0 {
+		t.Fatalf("live progress = %+v, want no resume position and never watched", got)
+	}
+}

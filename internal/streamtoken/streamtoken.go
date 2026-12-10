@@ -62,11 +62,17 @@ const (
 	// so a restricted stream requires the verifying session to currently hold
 	// reveal.
 	TargetMediaProxy Target = "media-proxy"
+	// TargetMediaLive authorizes the playlist and segments of a tuned Live
+	// Source (ADR-0244 D4): the server opens the origin, encodes a sliding
+	// window and serves it under this token, so the origin URL never reaches
+	// the client. The grant scopes the same (device, Profile, reveal, media,
+	// expiry) tuple as the other media targets.
+	TargetMediaLive Target = "media-live"
 )
 
 func validTarget(target Target) bool {
 	switch target {
-	case TargetMediaDirect, TargetMediaHLS, TargetMediaAssets, TargetMediaSubtitle, TargetMediaSidecar, TargetArtworkCandidate, TargetMediaProxy:
+	case TargetMediaDirect, TargetMediaHLS, TargetMediaAssets, TargetMediaSubtitle, TargetMediaSidecar, TargetArtworkCandidate, TargetMediaProxy, TargetMediaLive:
 		return true
 	default:
 		return false
@@ -151,7 +157,9 @@ type Grant struct {
 	// request when it names none of them. Omitted means the primary file, which
 	// is also how grants minted before Version selection read.
 	// Meaningful for TargetMediaDirect, TargetMediaHLS, TargetMediaAssets and
-	// TargetMediaSidecar.
+	// TargetMediaSidecar. For TargetMediaLive it carries the tuned rendition
+	// instead; read and set it there through LiveRendition and
+	// WithLiveRendition.
 	FileFingerprint string `json:"fileFingerprint,omitempty"`
 	// Parts records that playbackInfo proved every Part of the negotiated
 	// multi-Part Version direct-plays for this client (CORE-3636). The Part
@@ -518,4 +526,22 @@ func encode(data []byte) string {
 
 func decode(text string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(text)
+}
+
+// LiveRendition is the rendition a TargetMediaLive grant is bound to
+// (ADR-0244 D4), so a viewer cannot start a second encode by editing the
+// playlist path. The live route refuses any other rendition, and an empty
+// value fails closed. It rides in FileFingerprint, which live grants
+// otherwise leave empty, so the signed token keeps its wire shape.
+func (g Grant) LiveRendition() string {
+	if g.Target != TargetMediaLive {
+		return ""
+	}
+	return g.FileFingerprint
+}
+
+// WithLiveRendition returns g bound to rendition; see LiveRendition.
+func (g Grant) WithLiveRendition(rendition string) Grant {
+	g.FileFingerprint = rendition
+	return g
 }

@@ -264,6 +264,20 @@ func (s *Store) newPlaybackProgressEventLocked(ctx context.Context, progress Pla
 	if progress.PlayCount < 0 {
 		return playbackProjectionEvent{}, ValidationError("play count must not be negative")
 	}
+	// A Live Source play is live-context engagement (ADR-0244 D4): it keeps
+	// its history row but never a resume position, a watched mark or a
+	// Continue Watching entry. There is no playhead to come back to.
+	live, err := s.mediaIsLiveLocked(ctx, progress.MediaID)
+	if err != nil {
+		return playbackProjectionEvent{}, err
+	}
+	if live {
+		progress.ChannelContext = true
+		progress.DurationSeconds = 0
+		finished = false
+		noResume := false
+		policy.Override = &noResume
+	}
 	threshold := watchedThreshold
 	if policy.Class == MediaClassAudio {
 		threshold = playedThreshold

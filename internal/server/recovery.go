@@ -70,6 +70,7 @@ var tokenRoutePrefixes = []string{
 	"/api/media/sidecar/",
 	"/api/media/artwork-candidate/",
 	"/api/media/proxy/",
+	"/api/media/live/",
 	"/api/pack/manifest/",
 	"/api/pack/content/",
 	"/api/pack/key/",

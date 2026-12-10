@@ -566,3 +566,14 @@ func TestVerifyAuthenticatedRejectsForeignProof(t *testing.T) {
 		t.Fatal("VerifyAuthenticated accepted a zero proof")
 	}
 }
+
+func TestLiveRenditionReadsOnlyLiveGrants(t *testing.T) {
+	live := Grant{Target: TargetMediaLive}.WithLiveRendition("h264")
+	if got := live.LiveRendition(); got != "h264" {
+		t.Fatalf("live rendition = %q", got)
+	}
+	hls := Grant{Target: TargetMediaHLS, FileFingerprint: "h264"}
+	if got := hls.LiveRendition(); got != "" {
+		t.Fatalf("non-live grant rendition = %q, want empty", got)
+	}
+}

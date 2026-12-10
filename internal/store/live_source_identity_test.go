@@ -483,8 +483,10 @@ func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing
 	if _, err := st.RollbackLiveSourceIdentityRotation(t.Context()); !errors.Is(err, ErrLiveSourceIdentityRotationState) {
 		t.Fatalf("post-retirement rollback error = %v", err)
 	}
+	// A live play keeps its row under the same ID but no resume position
+	// (ADR-0244 D4, CORE-3775); the row surviving is the identity check.
 	stored, ok, err := st.PlaybackProgressFor(t.Context(), "profile-default", two)
-	if err != nil || !ok || stored.PositionSeconds != progress.PositionSeconds {
+	if err != nil || !ok || stored.MediaID != progress.MediaID || stored.PositionSeconds != 0 {
 		t.Fatalf("progress after lifecycle = %+v ok=%v err=%v", stored, ok, err)
 	}
 	for table, query := range map[string]string{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,4 +249,29 @@ func TestDeviceRevocationReleasesCapacity(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("capacity not released within 250ms of termination: %v", err)
+}
+
+// Live tune sessions share the transcode cap (ADR-0244 D4): with the cap
+// held by external encodes, a new transcode is refused, and it is admitted
+// once they stop.
+func TestExternalTranscodesShareTheCap(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	sessions.SetTranscodeCap(1)
+	var external atomic.Int32
+	external.Store(1)
+	sessions.SetExternalTranscodes(func() int { return int(external.Load()) })
+
+	key := SessionKey{SessionID: "session-a", MediaID: "media-alpha"}
+	if _, err := filePath720(sessions, key, "720p/seg00000.m4s"); !errors.Is(err, ErrTranscodeCapacity) {
+		t.Fatalf("transcode with the cap held by live = %v, want ErrTranscodeCapacity", err)
+	}
+	external.Store(0)
+	if _, err := filePath720(sessions, key, "720p/seg00000.m4s"); err != nil {
+		t.Fatalf("transcode after live stopped: %v", err)
+	}
+	if used, limit := sessions.TranscodeLoad(); used != 1 || limit != 1 {
+		t.Fatalf("TranscodeLoad = %d/%d, want 1/1", used, limit)
+	}
 }

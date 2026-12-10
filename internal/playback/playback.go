@@ -680,6 +680,7 @@ type Service struct {
 	feedStreams     FeedStreamRegistrar
 	feedEntries     feedEntryLookup
 	feedPreviews    FeedPreviewLookup
+	liveTuner       LiveTuner
 	partDurations   partDurationCache
 	copyPeakScanner CopyPeakScanner
 	playerSpecs     PlayerSpecSource
@@ -1384,9 +1385,15 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		files = playableFiles(files)
 	}
 	if err != nil || len(files) == 0 {
-		// A visible file-less Live Source resolves its opaque locator and origin
-		// only now, then plays through the authenticated server proxy. The
-		// provider and origin never enter this decision's wire shape.
+		// A Live Source tunes a shared server-proxied live HLS stream
+		// (ADR-0244 D4). It runs first: when the tuner is wired it owns every
+		// live Media, and the proxy passthrough below is reached only without it.
+		if live, ok, liveErr := s.liveDecision(ctx, scope, media, suffix, timeline, profile, priority, ov); liveErr != nil || ok {
+			return live, liveErr
+		}
+		// Without a tuner, a visible file-less Live Source resolves its opaque
+		// locator and origin only now, then plays through the authenticated
+		// server proxy. The provider and origin never enter the wire shape.
 		if live, ok, liveErr := s.liveStreamDecision(ctx, scope, media, suffix, timeline, profile, priority, ov); liveErr != nil || ok {
 			return live, liveErr
 		}

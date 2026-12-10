@@ -127,6 +127,7 @@ func tokenByteGETPath(r *http.Request) bool {
 		strings.HasPrefix(path, "/api/media/subtitle/") ||
 		strings.HasPrefix(path, "/api/media/sidecar/") ||
 		strings.HasPrefix(path, "/api/media/proxy/") ||
+		strings.HasPrefix(path, "/api/media/live/") ||
 		strings.HasPrefix(path, "/api/pack/manifest/") ||
 		strings.HasPrefix(path, "/api/pack/content/") ||
 		strings.HasPrefix(path, "/api/pack/status/")

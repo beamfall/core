@@ -150,6 +150,7 @@ var exactRouteClasses = map[string]AccessClass{
 	"POST /api/media/subtitle-search":   AccessPrivateUI,
 	"POST /api/media/subtitle-download": AccessPrivateUI,
 	"GET /api/media/proxy/":             AccessPrivateUI,
+	"GET /api/media/live/":              AccessPrivateUI,
 	"GET /api/pack/authority":           AccessPrivateUI,
 	"GET /api/pack/manifest/":           AccessPrivateUI,
 	"GET /api/pack/content/":            AccessPrivateUI,
