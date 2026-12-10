@@ -2545,7 +2545,11 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		if err != nil {
 			a.logger.Warn("discovery advertise failed", "error", err)
 		} else {
-			defer advertiser.Stop()
+			defer func() {
+				if err := advertiser.Stop(); err != nil {
+					a.logger.Warn("discovery stop abandoned", "error", err)
+				}
+			}()
 		}
 	}
 	// TLS-mux the bound port: one listener serves cleartext HTTP for the
