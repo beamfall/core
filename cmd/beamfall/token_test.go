@@ -6,12 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store"
 )
 
 // TestTokenCreateAccessTier (CORE-2095): `token create --access` mints the
 // named tier offline and refuses an unknown tier before touching the store.
 func TestTokenCreateAccessTier(t *testing.T) {
+	if !auth.AgentAPICompiled {
+		t.Skip("agent API compiled out; TestTokenCreateRefusesElevatedTierWithoutAgentAPI covers this build")
+	}
 	dir := t.TempDir()
 	t.Setenv("BEAMFALL_DATA_DIR", dir)
 	ctx := context.Background()
@@ -54,7 +58,7 @@ func TestParseTokenExpiry(t *testing.T) {
 			t.Fatalf("parseTokenExpiry(%q) = %v, %v; want %v", value, got, err, want)
 		}
 	}
-	for _, value := range []string{"0d", "-1d", "xd", "-5h", "tomorrow", "3661d", "200000d"} {
+	for _, value := range []string{"0d", "-1d", "xd", "-5h", "tomorrow", "3651d", "200000d"} {
 		if _, err := parseTokenExpiry(value, now); err == nil {
 			t.Fatalf("parseTokenExpiry(%q) succeeded, want an error", value)
 		}
@@ -64,6 +68,9 @@ func TestParseTokenExpiry(t *testing.T) {
 // TestTokenCreateAgentNeedsExpiry (CORE-4044): an agent token needs --expires
 // within 90 days; the store refuses a longer one.
 func TestTokenCreateAgentNeedsExpiry(t *testing.T) {
+	if !auth.AgentAPICompiled {
+		t.Skip("agent API compiled out; TestTokenCreateRefusesElevatedTierWithoutAgentAPI covers this build")
+	}
 	t.Setenv("BEAMFALL_DATA_DIR", t.TempDir())
 	ctx := context.Background()
 	if err := tokenCreate(ctx, []string{"--name", "a", "--access", "agent"}, &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "--expires is required") {
@@ -78,5 +85,18 @@ func TestTokenCreateAgentNeedsExpiry(t *testing.T) {
 	}
 	if !strings.HasPrefix(strings.TrimSpace(out.String()), "bft_") {
 		t.Fatalf("agent token output = %q", out.String())
+	}
+}
+
+func TestTokenCreateRefusesElevatedTierWithoutAgentAPI(t *testing.T) {
+	if auth.AgentAPICompiled {
+		t.Skip("agent API compiled in")
+	}
+	t.Setenv("BEAMFALL_DATA_DIR", t.TempDir())
+	for _, access := range []string{"diagnostics", "agent"} {
+		err := tokenCreate(context.Background(), []string{"--name", "x", "--access", access, "--expires", "30d"}, &strings.Builder{})
+		if err == nil || !strings.Contains(err.Error(), "only cli tokens") {
+			t.Fatalf("--access %s error = %v", access, err)
+		}
 	}
 }
