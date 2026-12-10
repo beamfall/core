@@ -97,6 +97,7 @@ func (p *linuxProbe) memory() (used, total uint64, ok bool) {
 // cgroup v2, when it has a limit.
 func cgroupMemoryRoom() (uint64, bool) {
 	read := func(name string) (uint64, bool) {
+		//nolint:gosec // G304: name is a fixed memory.max/memory.current literal under /sys/fs/cgroup.
 		data, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", name))
 		if err != nil {
 			return 0, false
