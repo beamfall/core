@@ -241,6 +241,64 @@ export async function createLibrary(
   return data.createLibrary;
 }
 
+export interface LiveSourceHeaderInput {
+  name: string;
+  value: string;
+}
+
+export interface LiveSourceConfigInput {
+  playlistURL: string;
+  guideURL?: string;
+  headers?: LiveSourceHeaderInput[];
+  groups?: string[];
+}
+
+export interface LiveSourceConfigStatus {
+  libraryID: string;
+  configured: boolean;
+}
+
+const SET_LIVE_SOURCE_CONFIG_MUTATION =
+  "mutation SetLiveSourceConfig($libraryID: String!, $playlistURL: String!, $guideURL: String, $headers: [LiveSourceHeaderInput!], $groups: [String!]) { setLiveSourceConfig(libraryID: $libraryID, playlistURL: $playlistURL, guideURL: $guideURL, headers: $headers, groups: $groups) { libraryID configured } }";
+
+/**
+ * SetLiveSourceConfig — replaces where a live-source Library reads its lineup
+ * (CORE-3984). Manager only; the server stores it as a secret and never sends
+ * the values back.
+ */
+export async function setLiveSourceConfig(
+  libraryID: string,
+  config: LiveSourceConfigInput,
+): Promise<LiveSourceConfigStatus> {
+  const data = await graphql<{ setLiveSourceConfig: LiveSourceConfigStatus }>(
+    SET_LIVE_SOURCE_CONFIG_MUTATION,
+    {
+      libraryID,
+      playlistURL: config.playlistURL,
+      guideURL: config.guideURL || undefined,
+      headers: config.headers?.length ? config.headers : undefined,
+      groups: config.groups?.length ? config.groups : undefined,
+    },
+  );
+  return data.setLiveSourceConfig;
+}
+
+const LIVE_SOURCE_CONFIG_QUERY =
+  "query LiveSourceConfig($libraryID: String!) { liveSourceConfig(libraryID: $libraryID) { libraryID configured } }";
+
+/** LiveSourceConfig — whether a live-source Library has its source saved. */
+export async function fetchLiveSourceConfig(
+  libraryID: string,
+  signal?: AbortSignal,
+): Promise<LiveSourceConfigStatus> {
+  const data = await graphql<{ liveSourceConfig: LiveSourceConfigStatus }>(
+    LIVE_SOURCE_CONFIG_QUERY,
+    { libraryID },
+    signal,
+  );
+  return data.liveSourceConfig;
+}
+
 const TRASHED_LIBRARIES_QUERY =
   "query TrashedLibraries { trashedLibraries { id title trashedAt mediaCount purgeable purgeAfter } }";
 
@@ -325,7 +383,7 @@ export async function setSkipDetectionEnabled(
 
 // --- Plugins --------------------------------------------------------------
 
-const PLUGINS_QUERY = "query Plugins { plugins { id displayName } }";
+const PLUGINS_QUERY = "query Plugins { plugins { id displayName capabilities } }";
 
 /** Plugins — installed plugins for Library binding (id + display label). */
 export async function fetchPlugins(signal?: AbortSignal): Promise<PluginSummary[]> {

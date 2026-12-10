@@ -81,6 +81,8 @@ import { useAsync } from "../useAsync";
 import { AddLibrary } from "./AddLibrary";
 import { DeletedLibraries, MutationFailure } from "./DeletedLibraries";
 import { RefreshMetadataButton } from "./LibraryRefreshMetadata";
+import { isLiveSourcePlugin } from "./LiveSourceFields";
+import { LiveSourceSettings } from "./LiveSourceSettings";
 import { CARD } from "./libraryStyles";
 import { PhotoMetadataSetting } from "./PhotoMetadataSetting";
 
@@ -183,6 +185,8 @@ function LibraryCard({
   const rescanPhase = useRescanState(library.id).phase;
   const scanBusy = rescanPhase === "starting" || rescanPhase === "scanning";
   const plugin = plugins.find((p) => p.id === library.pluginID);
+  // A live-source Library reads an address, not folders (CORE-3984).
+  const live = isLiveSourcePlugin(plugin);
   const HeaderIcon = useLibraryIconSymbol(library);
   // Each folder is checked on the server so a missing or unreadable one is
   // marked on the card instead of looking healthy (CORE-1606).
@@ -369,88 +373,94 @@ function LibraryCard({
         flush
         level={4}
         title={t("libraryFoldersAndOptions")}
-        defaultOpen={targeted || roots.length === 0 || Object.keys(rootProblems).length > 0}
+        defaultOpen={
+          targeted || (!live && (roots.length === 0 || Object.keys(rootProblems).length > 0))
+        }
       >
         <div className="space-y-4 px-4 pb-4">
           <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            <section aria-labelledby={foldersID} className="space-y-2">
-              <h4 id={foldersID} className="m-0 text-sm font-semibold text-foreground">
-                {t("libraryFolders")}
-              </h4>
-              {roots.length > 0 && (
-                <ul className="m-0 flex list-none flex-col p-0">
-                  {roots.map((root) => (
-                    <li
-                      key={root}
-                      className="flex min-w-0 items-center gap-3 border-b border-[var(--border-subtle)] py-2 last:border-b-0"
-                    >
-                      <Folder aria-hidden className="size-4 shrink-0 text-primary" />
-                      <span className="min-w-0 flex-1" title={root}>
-                        <span className="block truncate text-sm font-medium">
-                          {lastSegment(root)}
-                        </span>
-                        <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                          {root}
-                        </span>
-                        {rootProblems[root] && (
-                          <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            <StatusChip tone="red">
-                              {t(ROOT_PROBLEM_LABEL[rootProblems[root]])}
-                            </StatusChip>
-                            {t("libraryRootFixHint")}
-                          </span>
-                        )}
-                      </span>
-                      <ConfirmButton
-                        variant="ghost"
-                        size="sm"
-                        confirm="confirmRemoveFolder"
-                        actionLabel={t("remove")}
-                        disabled={savingRoots}
-                        onConfirm={async () => {
-                          await saveRoots(roots.filter((item) => item !== root));
-                        }}
-                        label={
-                          <>
-                            <X aria-hidden className="size-4" />
-                            <span className="sr-only">{t("removeFolder", { path: root })}</span>
-                          </>
-                        }
+            {live ? (
+              <LiveSourceSettings libraryID={library.id} />
+            ) : (
+              <section aria-labelledby={foldersID} className="space-y-2">
+                <h4 id={foldersID} className="m-0 text-sm font-semibold text-foreground">
+                  {t("libraryFolders")}
+                </h4>
+                {roots.length > 0 && (
+                  <ul className="m-0 flex list-none flex-col p-0">
+                    {roots.map((root) => (
+                      <li
+                        key={root}
+                        className="flex min-w-0 items-center gap-3 border-b border-[var(--border-subtle)] py-2 last:border-b-0"
                       >
-                        <span className="block break-all font-mono text-xs">{root}</span>
-                      </ConfirmButton>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <form onSubmit={addRoot}>
-                <PathPickerField
-                  id={`roots-${library.id}`}
-                  label={<span className="sr-only">{t("addFolderPath")}</span>}
-                  role="libraryRoot"
-                  value={newRoot}
-                  libraryID={library.id}
-                  placeholder={t("addFolderPath")}
-                  onChange={setNewRoot}
-                  inputClassName="min-w-0 flex-1 basis-48"
-                  selectLabel={t("pathPickerAddThis")}
-                  selectDisabled={savingRoots}
-                  onSelect={addRootPath}
-                  actions={
-                    <Button
-                      type="submit"
-                      size="sm"
-                      variant="outline"
-                      disabled={savingRoots || !newRoot.trim()}
-                    >
-                      <FolderPlus className="console-nav-icon" aria-hidden />
-                      {t("addFolder")}
-                    </Button>
-                  }
-                />
-              </form>
-              <ErrorLine message={rootsError} />
-            </section>
+                        <Folder aria-hidden className="size-4 shrink-0 text-primary" />
+                        <span className="min-w-0 flex-1" title={root}>
+                          <span className="block truncate text-sm font-medium">
+                            {lastSegment(root)}
+                          </span>
+                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                            {root}
+                          </span>
+                          {rootProblems[root] && (
+                            <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <StatusChip tone="red">
+                                {t(ROOT_PROBLEM_LABEL[rootProblems[root]])}
+                              </StatusChip>
+                              {t("libraryRootFixHint")}
+                            </span>
+                          )}
+                        </span>
+                        <ConfirmButton
+                          variant="ghost"
+                          size="sm"
+                          confirm="confirmRemoveFolder"
+                          actionLabel={t("remove")}
+                          disabled={savingRoots}
+                          onConfirm={async () => {
+                            await saveRoots(roots.filter((item) => item !== root));
+                          }}
+                          label={
+                            <>
+                              <X aria-hidden className="size-4" />
+                              <span className="sr-only">{t("removeFolder", { path: root })}</span>
+                            </>
+                          }
+                        >
+                          <span className="block break-all font-mono text-xs">{root}</span>
+                        </ConfirmButton>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <form onSubmit={addRoot}>
+                  <PathPickerField
+                    id={`roots-${library.id}`}
+                    label={<span className="sr-only">{t("addFolderPath")}</span>}
+                    role="libraryRoot"
+                    value={newRoot}
+                    libraryID={library.id}
+                    placeholder={t("addFolderPath")}
+                    onChange={setNewRoot}
+                    inputClassName="min-w-0 flex-1 basis-48"
+                    selectLabel={t("pathPickerAddThis")}
+                    selectDisabled={savingRoots}
+                    onSelect={addRootPath}
+                    actions={
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="outline"
+                        disabled={savingRoots || !newRoot.trim()}
+                      >
+                        <FolderPlus className="console-nav-icon" aria-hidden />
+                        {t("addFolder")}
+                      </Button>
+                    }
+                  />
+                </form>
+                <ErrorLine message={rootsError} />
+              </section>
+            )}
 
             <section aria-labelledby={`options-${library.id}`} className="space-y-1">
               <h4
@@ -545,7 +555,7 @@ function LibraryCard({
 // delete button, a deleted library's Restore) is gone by the time the server
 // answers, so this line says what happened and takes focus.
 type LibraryNotice =
-  | { kind: "created" | "deleted" | "restored"; id: string; title: string }
+  | { kind: "created" | "deleted" | "restored"; id: string; title: string; live?: boolean }
   | { kind: "purged"; id: string; title: string; mediaRemoved: number };
 
 // Libraries (ADR-0003): the manageable Library list with create + per-Library
@@ -637,7 +647,7 @@ export function Libraries() {
       : notice.kind === "restored"
         ? t("libraryRestored", { library: notice.title })
         : notice.kind === "created"
-          ? t("libraryCreated", { library: notice.title })
+          ? t(notice.live ? "libraryCreatedLive" : "libraryCreated", { library: notice.title })
           : t("libraryDeleted", { library: notice.title });
 
   const pluginList = plugins.data ?? [];
@@ -687,7 +697,12 @@ export function Libraries() {
           onCancel={empty ? undefined : () => setAdding(false)}
           onCreated={async (library) => {
             setAdding(false);
-            announce({ kind: "created", id: library.id, title: library.title });
+            announce({
+              kind: "created",
+              id: library.id,
+              title: library.title,
+              live: library.live,
+            });
             // Like the first library in setup, a new library starts scanning
             // its folders at once; its card shows the scan's progress.
             void startRescan(library.id, library.roots);

@@ -215,14 +215,25 @@ func errorCode(err error) ErrorCode {
 // clientErrorCodes pins the client error messages no rule below classifies,
 // or that a rule would classify wrongly. A message here wins over every rule.
 var clientErrorCodes = map[string]ErrorCode{
-	"scraper declares no child listing":                ErrorCodeInvalid,
-	"at most 500 events per call":                      ErrorCodeInvalid,
-	"events must be a list":                            ErrorCodeInvalid,
-	"each event must be an object":                     ErrorCodeInvalid,
-	"no such level":                                    ErrorCodeInvalid,
-	"parentKey is forbidden at level 1":                ErrorCodeInvalid,
-	"parentKey was not returned by the previous level": ErrorCodeInvalid,
-	"parent row has no valid ordinal for this level":   ErrorCodeInvalid,
+	// CORE-3984 live-source settings. Messages name the field, never its value.
+	"a live source library has no folders":                          ErrorCodeInvalid,
+	"this library does not take a live source":                      ErrorCodeInvalid,
+	"live source configuration could not be read":                   ErrorCodeInternal,
+	"live source configuration could not be saved":                  ErrorCodeInternal,
+	"groups has too many entries":                                   ErrorCodeInvalid,
+	"groups has an entry that is too long or contains a line break": ErrorCodeInvalid,
+	"headers has too many entries":                                  ErrorCodeInvalid,
+	"headers has an invalid header name":                            ErrorCodeInvalid,
+	"headers has an empty, too long or multi-line value":            ErrorCodeInvalid,
+	"headers names a header more than once":                         ErrorCodeInvalid,
+	"scraper declares no child listing":                             ErrorCodeInvalid,
+	"at most 500 events per call":                                   ErrorCodeInvalid,
+	"events must be a list":                                         ErrorCodeInvalid,
+	"each event must be an object":                                  ErrorCodeInvalid,
+	"no such level":                                                 ErrorCodeInvalid,
+	"parentKey is forbidden at level 1":                             ErrorCodeInvalid,
+	"parentKey was not returned by the previous level":              ErrorCodeInvalid,
+	"parent row has no valid ordinal for this level":                ErrorCodeInvalid,
 	// §6 denial-of-existence: content the caller cannot see answers exactly
 	// as content that does not exist.
 	"cannot host a party for content you cannot see":                   ErrorCodeNotFound,

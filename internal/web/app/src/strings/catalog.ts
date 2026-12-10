@@ -25,6 +25,7 @@ import { libraryMetadataRefreshStrings } from "./library-metadata-refresh";
 import { libraryOperationsStrings } from "./library-operations";
 import { libraryPivotStrings } from "./library-pivots";
 import { libraryTrashStrings } from "./library-trash";
+import { liveSourceSetupStrings } from "./live-source-setup";
 import { managedFileStrings } from "./managed-files";
 import { managedFileLibrariesStrings } from "./managed-files-libraries";
 import { managedFileOptionsStrings } from "./managed-files-options";
@@ -107,6 +108,7 @@ export const en = {
   ...playerSurfaceStrings.en,
   ...managedFileStrings.en,
   ...managedFileLibrariesStrings.en,
+  ...liveSourceSetupStrings.en,
   ...libraryMetadataRefreshStrings.en,
   ...managedFileOptionsStrings.en,
   ...backupRetentionStrings.en,
@@ -198,6 +200,7 @@ export const fr = {
   ...playerSurfaceStrings.fr,
   ...managedFileStrings.fr,
   ...managedFileLibrariesStrings.fr,
+  ...liveSourceSetupStrings.fr,
   ...libraryMetadataRefreshStrings.fr,
   ...managedFileOptionsStrings.fr,
   ...backupRetentionStrings.fr,
@@ -289,6 +292,7 @@ export const de = {
   ...playerSurfaceStrings.de,
   ...managedFileStrings.de,
   ...managedFileLibrariesStrings.de,
+  ...liveSourceSetupStrings.de,
   ...libraryMetadataRefreshStrings.de,
   ...managedFileOptionsStrings.de,
   ...backupRetentionStrings.de,
@@ -380,6 +384,7 @@ export const es = {
   ...playerSurfaceStrings.es,
   ...managedFileStrings.es,
   ...managedFileLibrariesStrings.es,
+  ...liveSourceSetupStrings.es,
   ...libraryMetadataRefreshStrings.es,
   ...managedFileOptionsStrings.es,
   ...backupRetentionStrings.es,
@@ -471,6 +476,7 @@ export const pt = {
   ...playerSurfaceStrings.pt,
   ...managedFileStrings.pt,
   ...managedFileLibrariesStrings.pt,
+  ...liveSourceSetupStrings.pt,
   ...libraryMetadataRefreshStrings.pt,
   ...managedFileOptionsStrings.pt,
   ...backupRetentionStrings.pt,

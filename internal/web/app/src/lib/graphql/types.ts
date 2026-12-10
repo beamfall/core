@@ -833,6 +833,8 @@ export interface CreateLibraryResult {
 export interface PluginSummary {
   id: string;
   displayName: DisplayString;
+  /** Bundle capability names, e.g. "live-source". */
+  capabilities?: string[] | null;
 }
 
 /** Viewer-readable plugin metadata for deriving experience modes without plugin IDs. */

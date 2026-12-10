@@ -470,6 +470,7 @@ type Options struct {
 	TranscodeRuntime            TranscodeRuntime
 	QBittorrentIngest           QBittorrentIngestProvider
 	QBittorrentIngestConfigurer QBittorrentIngestConfigurer
+	LiveSourceConfigs           LiveSourceConfigStore
 	IntegrationLifecycle        IntegrationLifecycle
 	IntegrationActionRunner     integrationhost.ActionRunner
 	RemoteAccess                RemoteAccessProvider
@@ -602,6 +603,9 @@ type Handler struct {
 	// (the default) means the build cannot edit ingest config — the mutation
 	// reports it unavailable rather than silently dropping the write.
 	qbittorrentConfigurer QBittorrentIngestConfigurer
+	// liveSourceConfigs stores live Library source locators in the secret
+	// store (ADR-0244 D6); nil means this build cannot edit them.
+	liveSourceConfigs LiveSourceConfigStore
 	// jellyfinCompat stores and applies the compatibility settings
 	// (CORE-2683); nil means the build cannot edit them.
 	jellyfinCompat JellyfinCompatController
@@ -1081,6 +1085,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.watcherProvider = o.WatcherStatus
 	h.qbittorrentIngest = o.QBittorrentIngest
 	h.qbittorrentConfigurer = o.QBittorrentIngestConfigurer
+	h.liveSourceConfigs = o.LiveSourceConfigs
 	h.integrationLifecycle = o.IntegrationLifecycle
 	h.integrationActionRunner = o.IntegrationActionRunner
 	h.remoteAccess = o.RemoteAccess
@@ -3378,6 +3383,11 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	if !hasRoots {
 		roots = nil
 	}
+	// A live-source Library reads its lineup from an owner-entered address,
+	// not from server folders (ADR-0244 D6), so it never takes roots.
+	if pluginID != "" && len(roots) > 0 && h.pluginDeclaresLiveSource(pluginID) {
+		return LibraryInfo{}, clientError("a live source library has no folders")
+	}
 	// A family scope is only meaningful against a plugin that declares it:
 	// reject a scope on an unbound Library, or one the bound
 	// plugin doesn't offer. An empty scope is always accepted (unset).
@@ -3534,6 +3544,15 @@ func (h *Handler) setLibraryRoots(ctx context.Context, scope auth.Scope, req req
 	}
 	if !ok {
 		return LibraryInfo{}, clientError("roots is required")
+	}
+	if len(roots) > 0 {
+		pluginID, err := h.store.LibraryPluginID(ctx, store.LibraryID(libraryID))
+		if err != nil {
+			return LibraryInfo{}, err
+		}
+		if h.pluginDeclaresLiveSource(pluginID) {
+			return LibraryInfo{}, clientError("a live source library has no folders")
+		}
 	}
 	saved, err := h.store.LibraryRoots(ctx, store.LibraryID(libraryID))
 	if err != nil {
@@ -8369,6 +8388,7 @@ func init() {
 	// unknown top-level fields — not advertised, not reachable (invariant 8).
 	registerCapabilityControlFields()
 	registerQBittorrentFields()
+	registerLiveSourceConfigFields()
 	registerJellyfinCompatFields()
 	for name := range queryFields {
 		scopedFields[name] = true

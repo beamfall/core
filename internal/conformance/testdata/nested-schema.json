@@ -17717,6 +17717,20 @@
     ]
   },
   {
+    "field": "livesourceconfig",
+    "kind": "object",
+    "children": [
+      {
+        "name": "configured",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "livesourcepage",
     "kind": "object",
     "arguments": [
@@ -67283,6 +67297,20 @@
       },
       {
         "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "setlivesourceconfig",
+    "kind": "object",
+    "children": [
+      {
+        "name": "configured",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
         "kind": "scalar"
       }
     ]

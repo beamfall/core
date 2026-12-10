@@ -15,6 +15,7 @@ import {
   fetchFolderTree,
   fetchJobs,
   fetchLibraries,
+  fetchLiveSourceConfig,
   fetchPathPicker,
   fetchPlugins,
   fetchSkipDetectionEnabled,
@@ -23,6 +24,7 @@ import {
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
+  setLiveSourceConfig,
   setScraperCredential,
 } from "@/lib/graphql";
 import type {
@@ -54,6 +56,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchFolderTree: vi.fn(),
   fetchJobs: vi.fn(),
   fetchLibraries: vi.fn(),
+  fetchLiveSourceConfig: vi.fn(),
   fetchPathPicker: vi.fn(),
   fetchPlugins: vi.fn(),
   fetchSkipDetectionEnabled: vi.fn(),
@@ -67,6 +70,7 @@ vi.mock("@/lib/graphql", () => ({
   setLibraryShowOnHome: vi.fn(),
   setLibraryRestricted: vi.fn(),
   setLibraryRoots: vi.fn(),
+  setLiveSourceConfig: vi.fn(),
   setScraperCredential: vi.fn(),
   setSkipDetectionEnabled: vi.fn(),
   validateScraperCredential: vi.fn(),
@@ -853,6 +857,141 @@ describe("Console Libraries add (CORE-1156)", () => {
       "href",
       "/console/plugins",
     );
+  });
+});
+
+// CORE-3984: a live-source plugin's Library is set up from a playlist
+// address, not a server folder, and its saved source is never shown again.
+describe("Console Libraries live source (CORE-3984)", () => {
+  const PLUGINS = [
+    { id: "filmtv", displayName: "Film & TV", capabilities: [] },
+    { id: "livetv", displayName: "Live TV", capabilities: ["live-source"] },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetRescansForTest();
+    setManifestRefresher(vi.fn());
+    vi.mocked(fetchLibraries).mockResolvedValue([]);
+    vi.mocked(fetchPlugins).mockResolvedValue(PLUGINS);
+    vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchJobs).mockResolvedValue([]);
+    vi.mocked(createLibrary).mockResolvedValue({
+      id: "lib-live",
+      title: "Live TV",
+      pluginID: "livetv",
+    });
+    vi.mocked(setLiveSourceConfig).mockResolvedValue({ libraryID: "lib-live", configured: true });
+    vi.mocked(fetchLiveSourceConfig).mockResolvedValue({
+      libraryID: "lib-live",
+      configured: false,
+    });
+  });
+
+  afterEach(() => setManifestRefresher());
+
+  function renderLibraries() {
+    return render(
+      <MemoryRouter>
+        <I18nProvider>
+          <Libraries />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("asks for a playlist instead of a folder and creates the library with no folders", async () => {
+    const user = userEvent.setup();
+    renderLibraries();
+    await user.click(await screen.findByRole("radio", { name: /^Live TV/ }));
+    expect(screen.queryByLabelText("Folder")).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Playlist address"), "http://127.0.0.1:8099/lineup.m3u");
+    await user.type(
+      screen.getByLabelText("Guide address (optional)"),
+      "http://127.0.0.1:8099/guide.xml",
+    );
+    await user.click(screen.getByRole("button", { name: "Add a header" }));
+    await user.type(screen.getByLabelText("Header 1 name"), "X-Token");
+    await user.type(screen.getByLabelText("Header 1 value"), "s3cret");
+    expect(screen.getByLabelText("Header 1 value")).toHaveAttribute("type", "password");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() =>
+      expect(setLiveSourceConfig).toHaveBeenCalledWith("lib-live", {
+        playlistURL: "http://127.0.0.1:8099/lineup.m3u",
+        guideURL: "http://127.0.0.1:8099/guide.xml",
+        headers: [{ name: "X-Token", value: "s3cret" }],
+        groups: [],
+      }),
+    );
+    expect(createLibrary).toHaveBeenCalledWith("Live TV", "livetv", undefined);
+    expect(scanLibrary).not.toHaveBeenCalled();
+    expect(await screen.findByText("Added Live TV. Reading its channels now.")).toHaveFocus();
+  });
+
+  it("sends nothing for a file address", async () => {
+    const user = userEvent.setup();
+    renderLibraries();
+    await user.click(await screen.findByRole("radio", { name: /^Live TV/ }));
+    await user.type(screen.getByLabelText("Playlist address"), "file:///etc/passwd");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    expect(screen.getByLabelText("Playlist address")).toHaveFocus();
+    expect(screen.getByLabelText("Playlist address")).toHaveAttribute("aria-invalid", "true");
+    expect(createLibrary).not.toHaveBeenCalled();
+    expect(setLiveSourceConfig).not.toHaveBeenCalled();
+  });
+
+  it("retries only the source save when it failed after the library was created", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLiveSourceConfig).mockRejectedValueOnce(new Error("secret store unavailable"));
+    renderLibraries();
+    await user.click(await screen.findByRole("radio", { name: /^Live TV/ }));
+    await user.type(screen.getByLabelText("Playlist address"), "https://lineup.example/list.m3u");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await waitFor(() => expect(setLiveSourceConfig).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+    await waitFor(() => expect(setLiveSourceConfig).toHaveBeenCalledTimes(2));
+    expect(createLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces a saved source from the library card without showing it", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-live",
+        title: "Live TV",
+        pluginID: "livetv",
+        roots: [],
+        previewClips: true,
+        restricted: false,
+      },
+    ]);
+    vi.mocked(fetchLiveSourceConfig).mockResolvedValue({ libraryID: "lib-live", configured: true });
+    renderLibraries();
+    const card = await screen.findByRole("article", { name: "Live TV" });
+    expect(await within(card).findByText(/A source is saved/)).toBeInTheDocument();
+    expect(within(card).queryByText("Folders")).not.toBeInTheDocument();
+    const playlist = within(card).getByLabelText("Playlist address");
+    expect(playlist).toHaveValue("");
+
+    await user.type(playlist, "https://lineup.example/new.m3u");
+    await user.click(within(card).getByRole("button", { name: "Save source" }));
+
+    await waitFor(() =>
+      expect(setLiveSourceConfig).toHaveBeenCalledWith("lib-live", {
+        playlistURL: "https://lineup.example/new.m3u",
+        guideURL: "",
+        headers: [],
+        groups: [],
+      }),
+    );
+    expect(
+      await within(card).findByText("Source saved. Reading channels now."),
+    ).toBeInTheDocument();
+    expect(playlist).toHaveValue("");
   });
 });
 

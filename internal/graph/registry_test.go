@@ -271,7 +271,9 @@ var originalScopedFields = []string{
 	"qualitypolicy",
 	"qbittorrentingest",
 	"setqbittorrentingest", // FEAT-10 (ADR-0020 §6): runtime ingest reconfigure
-	"jellyfincompat",       // CORE-2683 (ADR-0171 §2.2-§2.4): compatibility Console settings
+	"livesourceconfig",
+	"setlivesourceconfig", // CORE-3984: owner-entered live-source settings
+	"jellyfincompat",      // CORE-2683 (ADR-0171 §2.2-§2.4): compatibility Console settings
 	"setjellyfincompat",
 	"setprofileintegrationsignin",
 	"jellyfincompatkeys", // CORE-2725 (ADR-0171 §2.4): durable integration keys
