@@ -93,7 +93,9 @@ export function fieldVisible(
   const controller = fields.find((other) => other.name === condition.field);
   if (!controller) return false;
   if (!fieldVisible(controller, fields, draft, new Set([...seen, field.name]))) return false;
-  return (draft[controller.name]?.value ?? "") === condition.equals;
+  // An empty value reads as the declared default, as the server reads it.
+  const value = draft[controller.name]?.value ?? "";
+  return (value === "" ? (controller.default ?? "") : value) === condition.equals;
 }
 
 /** An http(s) address with a host and no spaces, as the server checks it. */

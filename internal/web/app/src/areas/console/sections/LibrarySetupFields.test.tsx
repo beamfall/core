@@ -108,7 +108,7 @@ describe("LibrarySetupFields (CORE-4028)", () => {
     renderFields([field("token", "secret", { label: "API key", default: "leaked" })]);
     const box = screen.getByLabelText("API key");
     expect(box).toHaveAttribute("type", "password");
-    expect(box).toHaveAttribute("autocomplete", "new-password");
+    expect(box).toHaveAttribute("autocomplete", "off");
     expect(box).toHaveValue("");
   });
 
@@ -159,6 +159,21 @@ describe("LibrarySetupFields (CORE-4028)", () => {
     expect(values()).toEqual([{ name: "tags", values: ["news", "sport"] }]);
     await user.click(screen.getByRole("button", { name: "Remove news" }));
     expect(values()).toEqual([{ name: "tags", values: ["sport"] }]);
+  });
+
+  it("types a secret url list blind, never searches it and never shows an entry back", async () => {
+    const user = userEvent.setup();
+    const { values } = renderFields([
+      field("private", "url-list", { label: "Private feeds", secret: true, search: "podcasts" }),
+    ]);
+    const box = screen.getByLabelText("Private feeds");
+    expect(box).toHaveAttribute("type", "password");
+    expect(box).toHaveAttribute("autocomplete", "off");
+    await user.type(box, "https://feeds.example/token-123{Enter}");
+    expect(values()).toEqual([{ name: "private", values: ["https://feeds.example/token-123"] }]);
+    expect(screen.queryByText(/token-123/)).not.toBeInTheDocument();
+    expect(screen.getByText("Hidden address 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
   });
 
   it("refuses a non-web address in a url list on the box, keeping focus there", async () => {
@@ -214,7 +229,7 @@ describe("LibrarySetupFields (CORE-4028)", () => {
     await user.type(screen.getByLabelText("Header 1 name"), "X-Token");
     const value = screen.getByLabelText("Header 1 value");
     expect(value).toHaveAttribute("type", "password");
-    expect(value).toHaveAttribute("autocomplete", "new-password");
+    expect(value).toHaveAttribute("autocomplete", "off");
     await user.type(value, "s3cret");
     expect(values()).toEqual([
       { name: "headers", headers: [{ name: "X-Token", value: "s3cret" }] },

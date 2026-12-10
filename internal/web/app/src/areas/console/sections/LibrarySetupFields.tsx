@@ -209,7 +209,8 @@ function TextField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
         inputMode={field.type === "url" ? "url" : undefined}
         value={entry.value}
         disabled={disabled}
-        autoComplete={secret ? "new-password" : "off"}
+        autoComplete="off"
+        {...(secret ? NO_PASSWORD_MANAGER : {})}
         spellCheck={false}
         required={field.required}
         maxLength={field.maxLength || undefined}
@@ -304,6 +305,9 @@ function ToggleField({ idPrefix, field, entry, problems, disabled, onChange }: F
   );
 }
 
+/** Secret values are tokens, not account passwords: keep password managers from offering to fill or save them. */
+const NO_PASSWORD_MANAGER = { "data-1p-ignore": "", "data-lpignore": "true" } as const;
+
 type SearchState =
   | { state: "idle" }
   | { state: "busy"; query: string }
@@ -326,7 +330,9 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
   const problem = fieldProblem(problems);
   const limit = maxItems(field);
   const full = entry.items.length >= limit;
-  const searchable = field.type === "url-list" && Boolean(field.search);
+  const secret = isSecretField(field);
+  // A secret list is typed masked, never searched, and never shown back.
+  const searchable = !secret && field.type === "url-list" && Boolean(field.search);
   const text = entry.value.trim();
   const searchMode = searchable && text !== "" && !looksLikeAddress(text);
   const [search, setSearch] = useState<SearchState>({ state: "idle" });
@@ -400,10 +406,11 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
       <div className="flex gap-2">
         <Input
           id={id}
+          type={secret ? "password" : "text"}
           value={entry.value}
           autoComplete="off"
           spellCheck={false}
-          inputMode={field.type === "url-list" && !searchable ? "url" : undefined}
+          inputMode={field.type === "url-list" && !searchable && !secret ? "url" : undefined}
           placeholder={searchable ? t("librarySetupSearchPlaceholder") : undefined}
           disabled={full}
           aria-describedby={
@@ -419,6 +426,7 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
           }
           onKeyDown={onKeyDown}
           className="min-w-0 flex-1"
+          {...(secret ? { ...NO_PASSWORD_MANAGER, "data-secret": "" } : {})}
         />
         <Button
           type="button"
@@ -503,7 +511,9 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
           {entry.items.map((item, index) => {
             const itemProblem = problems.find((p) => p.index === index);
             const itemErrorID = `${setupFieldID(idPrefix, field.name, index)}-error`;
-            const shownLabel = item.label || item.value;
+            const shownLabel = secret
+              ? t("librarySetupSecretItem", { number: index + 1 })
+              : item.label || item.value;
             return (
               <li
                 key={item.value}
@@ -515,7 +525,10 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
                 )}
               >
                 <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 break-all text-sm" title={item.value}>
+                  <span
+                    className="min-w-0 flex-1 break-all text-sm"
+                    title={secret ? undefined : item.value}
+                  >
                     {shownLabel}
                   </span>
                   <Button
@@ -645,7 +658,8 @@ function HeaderListField({ idPrefix, field, entry, problems, disabled, onChange 
               <Input
                 type="password"
                 value={row.value}
-                autoComplete="new-password"
+                autoComplete="off"
+                {...NO_PASSWORD_MANAGER}
                 spellCheck={false}
                 aria-label={t("liveSourceHeaderValue", { number })}
                 aria-describedby={rowProblem ? rowErrorID : undefined}

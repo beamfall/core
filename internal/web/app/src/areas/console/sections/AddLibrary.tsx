@@ -30,6 +30,7 @@ import {
   checkSetupDraft,
   commitPendingItems,
   FOLDERS_FIELD,
+  fieldVisible,
   initialSetupDraft,
   problemsFromRefusals,
   type SetupDraft,
@@ -293,14 +294,17 @@ export function AddLibrary({
         setFailure(err instanceof Error ? err.message : "");
         return;
       }
-      showRefusals(refusals, err instanceof Error ? err.message : "");
+      showRefusals(refusals, err instanceof Error ? err.message : "", committed.draft);
     } finally {
       setBusy(false);
     }
   }
 
-  function showRefusals(refusals: LibrarySetupRefusal[], message: string) {
-    const known = new Set(fields.map((field) => field.name));
+  function showRefusals(refusals: LibrarySetupRefusal[], message: string, sent: SetupDraft) {
+    // Only fields the form shows can hold a refusal; the rest go to the failure line.
+    const known = new Set(
+      fields.filter((field) => fieldVisible(field, fields, sent)).map((field) => field.name),
+    );
     const onFields = refusals.filter((refusal) => known.has(refusal.field));
     const onFolders = refusals.find((refusal) => refusal.field === FOLDERS_FIELD);
     const found = problemsFromRefusals(onFields);
@@ -600,10 +604,15 @@ export function AddLibrary({
           <Button
             type="button"
             disabled={busy}
-            onClick={() => {
+            onClick={async () => {
               const state = partial;
-              setPartial(null);
-              void finish(state.choice, state.library, state.library.roots ?? []);
+              setBusy(true);
+              try {
+                await finish(state.choice, state.library, state.library.roots ?? []);
+                setPartial(null);
+              } finally {
+                setBusy(false);
+              }
             }}
           >
             <Check className="console-nav-icon" aria-hidden />
