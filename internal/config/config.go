@@ -1168,7 +1168,7 @@ func loadOrCreateStreamTokenKey(dataDir string) ([]byte, error) {
 }
 
 func readStreamTokenKey(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path is <DataDir>/stream-token.key, built by loadOrCreateStreamTokenKey.
 	if err != nil {
 		return nil, err
 	}
@@ -1211,7 +1211,7 @@ func publishExclusive(path string, data []byte) (err error) {
 }
 
 func syncDir(dir string) error {
-	d, err := os.Open(dir)
+	d, err := os.Open(dir) //nolint:gosec // G304: dir is the operator-configured data directory.
 	if err != nil {
 		return err
 	}
