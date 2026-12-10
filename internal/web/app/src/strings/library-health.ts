@@ -14,6 +14,9 @@ export const libraryHealthStrings = {
     healthNoScraper: "No scraper",
     healthNotApplicable: "Not applicable",
     healthNoPluginIdentifies: "No plugin identifies this library",
+    healthNoPluginChecks: "No plugin identifies this library, so these checks do not apply",
+    healthNoPluginChecksAny: "No plugin identifies any library, so these checks do not apply",
+    healthNotApplicableLegend: "Not applicable: the library's plugin does not run this check",
     healthRescanNeedsAutoIdentify: "Rescans need a plugin that identifies automatically",
     bulkRescanUnmatched: "Rescan unmatched",
     bulkTrashBroken: "Trash broken",
@@ -49,6 +52,12 @@ export const libraryHealthStrings = {
     healthNoScraper: "Sans scraper",
     healthNotApplicable: "Non applicable",
     healthNoPluginIdentifies: "Aucun plugin n'identifie cette bibliothèque",
+    healthNoPluginChecks:
+      "Aucun plugin n'identifie cette bibliothèque : ces vérifications ne s'appliquent pas",
+    healthNoPluginChecksAny:
+      "Aucun plugin n'identifie de bibliothèque : ces vérifications ne s'appliquent pas",
+    healthNotApplicableLegend:
+      "Non applicable : le plugin de la bibliothèque n'effectue pas cette vérification",
     healthRescanNeedsAutoIdentify:
       "Les nouvelles analyses exigent un plugin qui identifie automatiquement",
     bulkRescanUnmatched: "Réanalyser les non appariés",
@@ -85,6 +94,12 @@ export const libraryHealthStrings = {
     healthNoScraper: "Kein Scraper",
     healthNotApplicable: "Nicht zutreffend",
     healthNoPluginIdentifies: "Kein Plugin identifiziert diese Bibliothek",
+    healthNoPluginChecks:
+      "Kein Plugin identifiziert diese Bibliothek, daher entfallen diese Prüfungen",
+    healthNoPluginChecksAny:
+      "Kein Plugin identifiziert eine Bibliothek, daher entfallen diese Prüfungen",
+    healthNotApplicableLegend:
+      "Nicht zutreffend: Das Plugin der Bibliothek führt diese Prüfung nicht aus",
     healthRescanNeedsAutoIdentify:
       "Erneute Scans brauchen ein Plugin, das automatisch identifiziert",
     bulkRescanUnmatched: "Nicht zugeordnete neu scannen",
@@ -121,6 +136,11 @@ export const libraryHealthStrings = {
     healthNoScraper: "Sin scraper",
     healthNotApplicable: "No aplica",
     healthNoPluginIdentifies: "Ningún plugin identifica esta biblioteca",
+    healthNoPluginChecks:
+      "Ningún plugin identifica esta biblioteca, así que estas comprobaciones no aplican",
+    healthNoPluginChecksAny:
+      "Ningún plugin identifica ninguna biblioteca, así que estas comprobaciones no aplican",
+    healthNotApplicableLegend: "No aplica: el plugin de la biblioteca no realiza esta comprobación",
     healthRescanNeedsAutoIdentify:
       "Los reescaneos necesitan un plugin que identifique automáticamente",
     bulkRescanUnmatched: "Reanalizar sin coincidencia",
@@ -157,6 +177,11 @@ export const libraryHealthStrings = {
     healthNoScraper: "Sem scraper",
     healthNotApplicable: "Não se aplica",
     healthNoPluginIdentifies: "Nenhum plugin identifica esta biblioteca",
+    healthNoPluginChecks:
+      "Nenhum plugin identifica esta biblioteca, então estas verificações não se aplicam",
+    healthNoPluginChecksAny:
+      "Nenhum plugin identifica nenhuma biblioteca, então estas verificações não se aplicam",
+    healthNotApplicableLegend: "Não se aplica: o plugin da biblioteca não faz esta verificação",
     healthRescanNeedsAutoIdentify:
       "Novas verificações exigem um plugin que identifique automaticamente",
     bulkRescanUnmatched: "Reescanear sem correspondência",
