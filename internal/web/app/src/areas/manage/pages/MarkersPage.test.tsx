@@ -82,7 +82,6 @@ function renderPage() {
 
 async function loadMedia(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText("Media ID"), "media-7f3a{Enter}");
-  await user.click(screen.getByRole("button", { name: "Load" }));
   await screen.findByDisplayValue("Opening titles");
 }
 

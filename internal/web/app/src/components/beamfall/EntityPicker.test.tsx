@@ -114,6 +114,45 @@ describe("EntityPicker", () => {
     expect(screen.getByRole("combobox", { name: "Item" })).toBeInTheDocument();
   });
 
+  it("ties helper text naming the ID kind to the input", () => {
+    wrap(<Single onChange={vi.fn()} />);
+    const input = screen.getByRole("combobox", { name: "Item" });
+    expect(input).toHaveAttribute("placeholder", "Search by title");
+    expect(input).toHaveAccessibleDescription("Pick a match, or paste a media ID and press Enter.");
+    cleanup();
+    wrap(<Single onChange={vi.fn()} kind="entity" />);
+    expect(screen.getByRole("combobox")).toHaveAccessibleDescription(
+      "Pick a match, or paste an entity ID and press Enter.",
+    );
+  });
+
+  it("searches as the manager types and hands the page a pick without a separate action", async () => {
+    respond([mediaRow]);
+    const onChange = vi.fn();
+    wrap(<Single onChange={onChange} />);
+    await userEvent.type(screen.getByRole("combobox"), "harb");
+    expect(await screen.findByRole("option", { name: /Harbor Lights/ })).toBeInTheDocument();
+    expect(tracked()).toHaveBeenCalledWith("harb", "keyword", expect.anything(), {
+      offset: 0,
+      limit: 16,
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledWith("m-1");
+  });
+
+  it("takes a pasted ID with Enter before the search answers", async () => {
+    tracked().mockReturnValue(new Promise(() => {}));
+    const onChange = vi.fn();
+    wrap(<Single onChange={onChange} />);
+    const input = screen.getByRole("combobox");
+    await userEvent.click(input);
+    await userEvent.paste("0f6c2a9e-media");
+    await screen.findByRole("option", { name: "Use this ID: 0f6c2a9e-media" });
+    await userEvent.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledWith("0f6c2a9e-media");
+  });
+
   it("searches by title and picks a Media row, then links to open and edit it", async () => {
     respond([mediaRow, entityRow]);
     const onChange = vi.fn();
@@ -223,6 +262,9 @@ describe("EntityMultiPicker", () => {
     const onChange = vi.fn();
     wrap(<Multi onChange={onChange} />);
     const input = screen.getByRole("combobox", { name: "Items" });
+    expect(input).toHaveAccessibleDescription(
+      "Pick each match to add it, or paste a list of media IDs.",
+    );
     await userEvent.type(input, "harbor");
     await userEvent.click(await screen.findByRole("option", { name: /Harbor Lights/ }));
     expect(onChange).toHaveBeenLastCalledWith(["m-1"]);

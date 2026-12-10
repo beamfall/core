@@ -152,7 +152,6 @@ export function MarkersPage() {
     setLoading(false);
   };
 
-  const onLoad = () => void load(mediaInput);
   const reload = useCallback(() => void load(mediaID), [load, mediaID]);
 
   const onCreate = async () => {
@@ -211,14 +210,6 @@ export function MarkersPage() {
               }}
             />
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!mediaInput.trim() || loading}
-            onClick={onLoad}
-          >
-            {t("markersLoad")}
-          </Button>
           <Button type="button" onClick={onCreate} disabled={!mediaID || creating}>
             {creating ? t("loading") : t("markersNew")}
           </Button>

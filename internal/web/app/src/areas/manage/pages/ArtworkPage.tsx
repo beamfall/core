@@ -74,32 +74,22 @@ export function ArtworkPage() {
   return (
     <ManageSection>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="space-y-1">
-            <Label htmlFor="artwork-media">{t("fieldLocksMediaLabel")}</Label>
-            <EntityPicker
-              id="artwork-media"
-              value={mediaID}
-              onChange={(id) => {
-                setMediaID(id);
-                if (id) void onLoad(id);
-                else {
-                  loadSeq.current++;
-                  setLoadedID("");
-                  setSlots({});
-                  setError("");
-                }
-              }}
-            />
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void onLoad()}
-            disabled={!mediaID.trim()}
-          >
-            {t("fieldLocksLoad")}
-          </Button>
+        <div className="space-y-1">
+          <Label htmlFor="artwork-media">{t("fieldLocksMediaLabel")}</Label>
+          <EntityPicker
+            id="artwork-media"
+            value={mediaID}
+            onChange={(id) => {
+              setMediaID(id);
+              if (id) void onLoad(id);
+              else {
+                loadSeq.current++;
+                setLoadedID("");
+                setSlots({});
+                setError("");
+              }
+            }}
+          />
         </div>
         {loadedID && (
           <Button asChild variant="outline" size="sm">
