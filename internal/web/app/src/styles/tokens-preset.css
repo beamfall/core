@@ -1,6 +1,6 @@
 /* GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).
  *
- * Source: beamfall-design-system token release 1.2.0 and its preset catalog.
+ * Source: beamfall-design-system token release 1.3.0 and its preset catalog.
  * Default preset's resolved roles for both schemes. src/styles/theme.css maps the
  * --theme-<scheme>-* values onto the role names; the run-time theme seam
  * (src/lib/theme/runtime.ts) overrides them inline.

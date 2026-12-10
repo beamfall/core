@@ -1,5 +1,5 @@
 // GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).
-// Resolved from beamfall-design-system token release 1.2.0 and its preset catalog.
+// Resolved from beamfall-design-system token release 1.3.0 and its preset catalog.
 import type { HexPalette, ThemeScheme } from "./resolver";
 
 export interface GeneratedThemePreset {
@@ -9,7 +9,7 @@ export interface GeneratedThemePreset {
   light: HexPalette;
 }
 
-export const THEME_TOKEN_RELEASE = "1.2.0";
+export const THEME_TOKEN_RELEASE = "1.3.0";
 
 export const THEME_DEFAULT_PRESET = "beamfall";
 

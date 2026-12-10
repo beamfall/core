@@ -1,6 +1,6 @@
 /* GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).
  *
- * Source: beamfall-design-system token release 1.2.0
+ * Source: beamfall-design-system token release 1.3.0
  * (tokens/releases/<release>/beamfall-tokens.css). The default preset's resolved roles for
  * both schemes live in src/styles/tokens-preset.css; src/styles/theme.css maps them onto the
  * role names, and the run-time theme seam (src/lib/theme/runtime.ts) overrides them inline.
@@ -54,6 +54,9 @@
   --motion-reveal: 420ms;
   /* easing */
   --ease-settle: cubic-bezier(.2, .7, .2, 1);
+  /* effect geometry */
+  --effect-focus-ring-width: 3px;
+  --effect-panel-blur: 28px;
   /* type */
   --font-apple: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   --font-android: 'Roboto', 'Noto Sans', system-ui, sans-serif;
@@ -98,6 +101,9 @@
   --artwork-scrim-bottom-short: linear-gradient(0deg, var(--bg-root) 0%, transparent 60%);
   --artwork-scrim-lead-copy: linear-gradient(90deg, var(--bg-root) 0%, color-mix(in srgb, var(--bg-root) 86%, transparent) 58%, transparent 100%);
   --artwork-scrim-bottom-retained: linear-gradient(0deg, var(--bg-root) 3%, color-mix(in srgb, var(--bg-root) 85%, transparent) 65%, color-mix(in srgb, var(--bg-root) 25%, transparent) 100%);
+  --artwork-scrim-hero-lead: linear-gradient(90deg, color-mix(in srgb, var(--bg-root) 72%, transparent) 0%, color-mix(in srgb, var(--bg-root) 40%, transparent) 38%, transparent 62%);
+  --translucent-panel-fill: color-mix(in srgb, var(--night-950) 80%, transparent);
+  --translucent-beam-glow: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .theme-workbench {
@@ -127,6 +133,9 @@
   --artwork-scrim-bottom-short: linear-gradient(0deg, var(--bg-root) 0%, transparent 60%);
   --artwork-scrim-lead-copy: linear-gradient(90deg, var(--bg-root) 0%, color-mix(in srgb, var(--bg-root) 86%, transparent) 58%, transparent 100%);
   --artwork-scrim-bottom-retained: linear-gradient(0deg, var(--bg-root) 3%, color-mix(in srgb, var(--bg-root) 85%, transparent) 65%, color-mix(in srgb, var(--bg-root) 25%, transparent) 100%);
+  --artwork-scrim-hero-lead: linear-gradient(90deg, color-mix(in srgb, var(--bg-root) 72%, transparent) 0%, color-mix(in srgb, var(--bg-root) 40%, transparent) 38%, transparent 62%);
+  --translucent-panel-fill: color-mix(in srgb, var(--night-950) 80%, transparent);
+  --translucent-beam-glow: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .theme-workbench.dark {
@@ -154,4 +163,7 @@
   --artwork-scrim-bottom-short: linear-gradient(0deg, var(--bg-root) 0%, transparent 60%);
   --artwork-scrim-lead-copy: linear-gradient(90deg, var(--bg-root) 0%, color-mix(in srgb, var(--bg-root) 86%, transparent) 58%, transparent 100%);
   --artwork-scrim-bottom-retained: linear-gradient(0deg, var(--bg-root) 3%, color-mix(in srgb, var(--bg-root) 85%, transparent) 65%, color-mix(in srgb, var(--bg-root) 25%, transparent) 100%);
+  --artwork-scrim-hero-lead: linear-gradient(90deg, color-mix(in srgb, var(--bg-root) 72%, transparent) 0%, color-mix(in srgb, var(--bg-root) 40%, transparent) 38%, transparent 62%);
+  --translucent-panel-fill: color-mix(in srgb, var(--night-950) 80%, transparent);
+  --translucent-beam-glow: color-mix(in srgb, var(--accent) 12%, transparent);
 }
