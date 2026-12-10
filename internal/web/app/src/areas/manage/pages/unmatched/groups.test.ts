@@ -63,6 +63,19 @@ describe("parseFolderName", () => {
   });
 });
 
+describe("parseFolderName keeps words that belong to the name", () => {
+  it("keeps a bracketed word that is not a country or edition code (CORE-4050)", () => {
+    expect(parseFolderName("Dogs Behaving (Very) Badly")).toMatchObject({
+      title: "Dogs Behaving (Very) Badly",
+      qualifier: undefined,
+    });
+    expect(parseFolderName("The Traitors (UK)")).toMatchObject({
+      title: "The Traitors",
+      qualifier: "UK",
+    });
+  });
+});
+
 describe("folderHint", () => {
   it("skips numbered subfolders up to the folder that names the entry", () => {
     expect(folderHint("/data/lib/The Outsider (2020)/Disc 01/part.mkv")).toMatchObject({

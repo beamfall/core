@@ -36,7 +36,7 @@ export function groupProblem(
         return t("unmatchedWhyUnknown");
     }
   })();
-  if (hint?.qualifier) {
+  if (hint?.qualifier && !titleHasWord(group.candidateTitle, hint.qualifier)) {
     return { why, hint: t("unmatchedHintQualifier", { qualifier: hint.qualifier }) };
   }
   if (group.reason === "ambiguous") {
@@ -45,4 +45,13 @@ export function groupProblem(
     if (name) return { why, hint: t("unmatchedHintAddYear", { example: `${name} (YYYY)` }) };
   }
   return { why, hint: "" };
+}
+
+/**
+ * titleHasWord reports whether title contains word, a letters-only qualifier
+ * code, as a whole word, case ignored.
+ */
+function titleHasWord(title: string | undefined, word: string): boolean {
+  if (!title) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${word}($|[^\\p{L}\\p{N}])`, "iu").test(title);
 }
