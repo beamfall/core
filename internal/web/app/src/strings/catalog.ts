@@ -4,6 +4,7 @@ import { activityMediaStrings } from "./activity-media";
 import { activityPageStrings } from "./activity-page";
 import { activityPluginStrings } from "./activity-plugins";
 import { activitySecurityStrings } from "./activity-security";
+import { addLibraryKindsStrings } from "./add-library-kinds";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
 import { backupKeyStrings } from "./backup-key";
@@ -109,6 +110,7 @@ export const en = {
   ...managedFileStrings.en,
   ...managedFileLibrariesStrings.en,
   ...liveSourceSetupStrings.en,
+  ...addLibraryKindsStrings.en,
   ...libraryMetadataRefreshStrings.en,
   ...managedFileOptionsStrings.en,
   ...backupRetentionStrings.en,
@@ -201,6 +203,7 @@ export const fr = {
   ...managedFileStrings.fr,
   ...managedFileLibrariesStrings.fr,
   ...liveSourceSetupStrings.fr,
+  ...addLibraryKindsStrings.fr,
   ...libraryMetadataRefreshStrings.fr,
   ...managedFileOptionsStrings.fr,
   ...backupRetentionStrings.fr,
@@ -293,6 +296,7 @@ export const de = {
   ...managedFileStrings.de,
   ...managedFileLibrariesStrings.de,
   ...liveSourceSetupStrings.de,
+  ...addLibraryKindsStrings.de,
   ...libraryMetadataRefreshStrings.de,
   ...managedFileOptionsStrings.de,
   ...backupRetentionStrings.de,
@@ -385,6 +389,7 @@ export const es = {
   ...managedFileStrings.es,
   ...managedFileLibrariesStrings.es,
   ...liveSourceSetupStrings.es,
+  ...addLibraryKindsStrings.es,
   ...libraryMetadataRefreshStrings.es,
   ...managedFileOptionsStrings.es,
   ...backupRetentionStrings.es,
@@ -477,6 +482,7 @@ export const pt = {
   ...managedFileStrings.pt,
   ...managedFileLibrariesStrings.pt,
   ...liveSourceSetupStrings.pt,
+  ...addLibraryKindsStrings.pt,
   ...libraryMetadataRefreshStrings.pt,
   ...managedFileOptionsStrings.pt,
   ...backupRetentionStrings.pt,
