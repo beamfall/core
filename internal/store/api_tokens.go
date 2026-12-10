@@ -33,12 +33,12 @@ type APIToken struct {
 // set (CORE-4044).
 const MaxAgentTokenLifetime = 90 * 24 * time.Hour
 
-// validateAPITokenExpiry applies the mint-time expiry rule: an agent token
-// needs an expiry no more than MaxAgentTokenLifetime ahead; any set expiry
-// must be in the future.
 // maxAPITokenLifetimeYears caps the expiry of any tier.
 const maxAPITokenLifetimeYears = 10
 
+// validateAPITokenExpiry applies the mint-time expiry rule: an agent token
+// needs an expiry no more than MaxAgentTokenLifetime ahead; any set expiry
+// must be in the future and at most maxAPITokenLifetimeYears ahead.
 func validateAPITokenExpiry(access APITokenAccess, expiresAt, now time.Time) error {
 	if expiresAt.IsZero() {
 		if access == APITokenAccessAgent {
