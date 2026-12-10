@@ -43,6 +43,26 @@ export type LiveSourceErrors = Partial<Record<LiveSourceField, StringKey>>;
 
 // RFC 9110 token characters.
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+// Headers that steer the connection rather than identify the caller; the
+// server's fetcher owns them and refuses them too.
+const ROUTING_HEADER =
+  /^(?:connection|content-length|forwarded|host|keep-alive|te|trailer|transfer-encoding|upgrade|proxy-.*|x-forwarded-.*)$/i;
+const SENSITIVE_WORD =
+  /^(?:auth|authorization|credential|credentials|key|pass|password|secret|signature|token)$/;
+
+// A query key naming a credential ("token", "api_key", "accessKey"): those
+// belong in a header, which stays secret, not in an address.
+function sensitiveQueryKey(key: string): boolean {
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return (
+    words.some((word) => SENSITIVE_WORD.test(word)) ||
+    /^(?:apikey|accesskey|authkey|xapikey)$/.test(words.join(""))
+  );
+}
 
 /** An http(s) address with a host and no user name or password, as the server requires. */
 export function validLiveSourceAddress(raw: string): boolean {
@@ -56,7 +76,9 @@ export function validLiveSourceAddress(raw: string): boolean {
     (url.protocol === "http:" || url.protocol === "https:") &&
     url.hostname !== "" &&
     url.username === "" &&
-    url.password === ""
+    url.password === "" &&
+    !raw.includes("#") &&
+    ![...url.searchParams.keys()].some(sensitiveQueryKey)
   );
 }
 
@@ -76,7 +98,11 @@ export function checkLiveSourceDraft(
   const names = headers.map((header) => header.name.toLowerCase());
   if (
     headers.some(
-      (header) => !HEADER_NAME.test(header.name) || !header.value || /[\r\n\0]/.test(header.value),
+      (header) =>
+        !HEADER_NAME.test(header.name) ||
+        ROUTING_HEADER.test(header.name) ||
+        !header.value ||
+        /[\r\n\0]/.test(header.value),
     ) ||
     new Set(names).size !== names.length
   ) {

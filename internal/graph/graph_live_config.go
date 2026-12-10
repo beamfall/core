@@ -183,17 +183,83 @@ func parseLiveSourceConfig(req request) (LiveSourceConfig, error) {
 }
 
 // validLiveSourceURL accepts only absolute http and https addresses with a
-// host and no embedded user info: credentials belong in headers, where they
-// stay in the secret store and out of any address a fetcher might log.
+// host, no embedded user info, no fragment and no credential-looking query
+// key: credentials belong in headers, where they stay in the secret store and
+// out of any address a fetcher might log.
 func validLiveSourceURL(raw string) bool {
 	if len(raw) > maxLiveSourceURLBytes || strings.ContainsAny(raw, " \t\r\n\x00") {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Hostname() == "" {
+	if err != nil || u.User != nil || u.Hostname() == "" || u.Fragment != "" || strings.Contains(raw, "#") {
 		return false
 	}
-	return u.Scheme == "http" || u.Scheme == "https"
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return false
+	}
+	for key := range query {
+		if sensitiveQueryKey(key) {
+			return false
+		}
+	}
+	return true
+}
+
+// sensitiveQueryKey reports a query key that names a credential, such as
+// "token", "api_key" or "accessKey".
+func sensitiveQueryKey(key string) bool {
+	var words []string
+	var word strings.Builder
+	flush := func() {
+		if word.Len() > 0 {
+			words = append(words, word.String())
+			word.Reset()
+		}
+	}
+	prevLower := false
+	for _, r := range key {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			if prevLower {
+				flush()
+			}
+			word.WriteRune(r + ('a' - 'A'))
+			prevLower = false
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			word.WriteRune(r)
+			prevLower = true
+		default:
+			flush()
+			prevLower = false
+		}
+	}
+	flush()
+	for _, w := range words {
+		switch w {
+		case "auth", "authorization", "credential", "credentials", "key", "pass", "password", "secret", "signature", "token":
+			return true
+		}
+	}
+	switch strings.Join(words, "") {
+	case "apikey", "accesskey", "authkey", "xapikey":
+		return true
+	}
+	return false
+}
+
+// routingHeader reports a header that steers the connection itself rather
+// than identifying the caller; the fetcher owns those.
+func routingHeader(name string) bool {
+	lower := strings.ToLower(name)
+	switch lower {
+	case "connection", "content-length", "forwarded", "host", "te", "trailer", "transfer-encoding", "upgrade", "keep-alive":
+		return true
+	}
+	return strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-forwarded-")
 }
 
 // parseLiveSourceHeaders reads the headers variable: a list of {name, value}
@@ -226,7 +292,7 @@ func parseLiveSourceHeaders(req request) ([]LiveSourceHeader, error) {
 		if name == "" && value == "" {
 			continue
 		}
-		if !validHeaderName(name) {
+		if !validHeaderName(name) || routingHeader(name) {
 			return nil, clientError("headers has an invalid header name")
 		}
 		if value == "" || len(value) > maxLiveSourceHeaderValueBytes || strings.ContainsAny(value, "\r\n\x00") {

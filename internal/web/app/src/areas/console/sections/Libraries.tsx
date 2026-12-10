@@ -47,6 +47,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Advanced } from "@/lib/advancedSettings";
+import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { displayString } from "@/lib/display";
 import {
   fetchFolderTree,
@@ -185,8 +186,11 @@ function LibraryCard({
   const rescanPhase = useRescanState(library.id).phase;
   const scanBusy = rescanPhase === "starting" || rescanPhase === "scanning";
   const plugin = plugins.find((p) => p.id === library.pluginID);
-  // A live-source Library reads an address, not folders (CORE-3984).
+  // A live-source Library reads an address, not folders (CORE-3984). Its
+  // source is entered only on the core Console, never inside a store host
+  // (ADR-0244 D6), so a store host shows neither the folders nor the source.
   const live = isLiveSourcePlugin(plugin);
+  const liveSourceEntry = live && !isBeamfallAppStoreHost();
   const HeaderIcon = useLibraryIconSymbol(library);
   // Each folder is checked on the server so a missing or unreadable one is
   // marked on the card instead of looking healthy (CORE-1606).
@@ -380,7 +384,7 @@ function LibraryCard({
         <div className="space-y-4 px-4 pb-4">
           <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             {live ? (
-              <LiveSourceSettings libraryID={library.id} />
+              liveSourceEntry && <LiveSourceSettings libraryID={library.id} />
             ) : (
               <section aria-labelledby={foldersID} className="space-y-2">
                 <h4 id={foldersID} className="m-0 text-sm font-semibold text-foreground">
@@ -690,7 +694,13 @@ export function Libraries() {
 
       {(adding || empty) && (
         <AddLibrary
-          plugins={pluginList}
+          // A store host cannot set up a live source (ADR-0244 D6), so it is
+          // not offered a live-source type it could not finish.
+          plugins={
+            isBeamfallAppStoreHost()
+              ? pluginList.filter((plugin) => !isLiveSourcePlugin(plugin))
+              : pluginList
+          }
           pluginsState={
             plugins.failed ? "failed" : plugins.loading && !plugins.data ? "loading" : "ready"
           }

@@ -957,6 +957,36 @@ describe("Console Libraries live source (CORE-3984)", () => {
     expect(createLibrary).toHaveBeenCalledTimes(1);
   });
 
+  it("offers no live source inside a store host (ADR-0244 D6)", async () => {
+    window.beamfallHost = {
+      kind: "apple-manager",
+      platform: "ipad",
+      clientClass: "ipad-manager-app-store",
+    };
+    try {
+      vi.mocked(fetchLibraries).mockResolvedValue([
+        {
+          id: "lib-live",
+          title: "Live TV",
+          pluginID: "livetv",
+          roots: [],
+          previewClips: true,
+          restricted: false,
+        },
+      ]);
+      renderLibraries();
+      const card = await screen.findByRole("article", { name: "Live TV" });
+      expect(within(card).queryByLabelText("Playlist address")).not.toBeInTheDocument();
+      expect(within(card).queryByText("Folders")).not.toBeInTheDocument();
+      expect(fetchLiveSourceConfig).not.toHaveBeenCalled();
+      await userEvent.setup().click(screen.getByRole("button", { name: "Add a library" }));
+      await screen.findByRole("radio", { name: /^Films/ });
+      expect(screen.queryByRole("radio", { name: /^Live TV/ })).not.toBeInTheDocument();
+    } finally {
+      delete window.beamfallHost;
+    }
+  });
+
   it("replaces a saved source from the library card without showing it", async () => {
     const user = userEvent.setup();
     vi.mocked(fetchLibraries).mockResolvedValue([

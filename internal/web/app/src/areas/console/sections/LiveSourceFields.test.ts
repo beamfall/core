@@ -26,12 +26,18 @@ describe("live source checks (CORE-3984)", () => {
   it("accepts only http and https addresses without credentials", () => {
     expect(validLiveSourceAddress("http://lineup.example/list.m3u")).toBe(true);
     expect(validLiveSourceAddress("https://lineup.example/list.m3u")).toBe(true);
+    expect(validLiveSourceAddress("https://lineup.example/list.m3u?group=news&keyword=x")).toBe(
+      true,
+    );
     for (const bad of [
       "file:///etc/passwd",
       "ftp://lineup.example/list.m3u",
       "javascript:alert(1)",
       "https://user:pass@lineup.example/list.m3u",
       "not an address",
+      "https://lineup.example/list.m3u#frag",
+      "https://lineup.example/list.m3u?apiKey=x",
+      "https://lineup.example/list.m3u?access_token=x",
     ]) {
       expect(validLiveSourceAddress(bad), bad).toBe(false);
     }
@@ -50,6 +56,8 @@ describe("live source checks (CORE-3984)", () => {
     const base = { playlistURL: "https://lineup.example/list.m3u" };
     for (const headers of [
       [{ key: 1, name: "Bad Name", value: "x" }],
+      [{ key: 1, name: "Host", value: "x" }],
+      [{ key: 1, name: "X-Forwarded-For", value: "x" }],
       [{ key: 1, name: "X-Token", value: "" }],
       [{ key: 1, name: "X-Token", value: "a\r\nInjected: 1" }],
       [
