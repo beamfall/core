@@ -1140,7 +1140,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     const token = screen.getByLabelText("Access token");
     expect(token).toHaveValue("");
     expect(token).toHaveAttribute("type", "password");
-    expect(token).toHaveAttribute("autocomplete", "new-password");
+    expect(token).toHaveAttribute("autocomplete", "off");
 
     await user.type(screen.getByLabelText("Playlist address"), "https://lineup.example/list");
     await user.type(token, "tok3n");

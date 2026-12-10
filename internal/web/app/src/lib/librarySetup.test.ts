@@ -68,6 +68,20 @@ describe("library setup drafts (CORE-4028)", () => {
     expect(fieldVisible(loopA, [loopA, loopB], {})).toBe(false);
   });
 
+  it("reads a blank controlling field as its declared default, as the server does", () => {
+    const mode = field("mode", "select", {
+      default: "b",
+      options: [
+        { value: "a", label: "A" },
+        { value: "b", label: "B" },
+      ],
+    });
+    const forB = field("forB", "text", { visibleWhen: { field: "mode", equals: "b" } });
+    const blank = { mode: { value: "", items: [], headers: [] } };
+    expect(fieldVisible(forB, [mode, forB], blank)).toBe(true);
+    expect(fieldVisible(forB, [mode, forB], { mode: { ...blank.mode, value: "a" } })).toBe(false);
+  });
+
   it("refuses list entries the server would refuse", () => {
     const feeds = field("feeds", "url-list", { maxItems: 1 });
     expect(listItemProblem(feeds, [], "ftp://x.example/f")).toBe("invalid-url");
