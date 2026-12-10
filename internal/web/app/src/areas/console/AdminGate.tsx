@@ -18,7 +18,6 @@ import {
   SurfaceHeading,
 } from "@/components/beamfall/surface";
 import { ErrorState } from "@/components/beamfall/workbench";
-import { Button } from "@/components/ui/button";
 import {
   endAdminSession,
   fetchAdminSession,
@@ -259,10 +258,11 @@ export function AdminGate({
     return (
       <PageShell embedded>
         <GlassCard>
-          <ErrorState message="couldNotReachServer" />
-          <Button type="button" variant="outline" onClick={readSession}>
-            {t("jobRetryAction")}
-          </Button>
+          <ErrorState
+            message="couldNotReachServer"
+            onRetry={() => void readSession()}
+            retryLabel="jobRetryAction"
+          />
         </GlassCard>
       </PageShell>
     );

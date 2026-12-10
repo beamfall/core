@@ -595,9 +595,9 @@ export async function graphql<T = unknown>(
  * (including a non-200) resolves to `false` so a normal enrolled server never
  * gets stuck routed at the wizard.
  */
-export async function fetchSetupRequired(): Promise<boolean> {
+export async function fetchSetupRequired(signal?: AbortSignal): Promise<boolean> {
   try {
-    const data = await getJSON<{ required?: boolean }>("/api/setup");
+    const data = await getJSON<{ required?: boolean }>("/api/setup", signal);
     return data.required === true;
   } catch {
     return false;
