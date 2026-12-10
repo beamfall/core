@@ -5,7 +5,6 @@ package hostmetrics
 import (
 	"bufio"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -93,24 +92,8 @@ func (p *linuxProbe) memory() (used, total uint64, ok bool) {
 	return total - available, total, true
 }
 
-// cgroupMemoryRoom reports memory.max minus memory.current of the process's
-// cgroup v2, when it has a limit.
+// cgroupMemoryRoom reports the tightest memory limit minus usage across the
+// process's cgroup and its ancestors, when any of them has a limit.
 func cgroupMemoryRoom() (uint64, bool) {
-	read := func(name string) (uint64, bool) {
-		data, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", name))
-		if err != nil {
-			return 0, false
-		}
-		v, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
-		return v, err == nil
-	}
-	limit, ok := read("memory.max") // "max" when unlimited fails to parse
-	if !ok {
-		return 0, false
-	}
-	current, ok := read("memory.current")
-	if !ok || current >= limit {
-		return 0, ok
-	}
-	return limit - current, true
+	return cgroupMemoryRoomAt("/proc/self/cgroup", "/sys/fs/cgroup")
 }
