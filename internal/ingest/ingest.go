@@ -321,11 +321,13 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			return published, err
 		}
 		if p.containers != nil {
+			// Best-effort like PublishContainer: an error is logged and also
+			// drops the validators so the next poll refetches the feed.
 			missing, err := p.containers.ContainerMissing(ctx, subscription)
 			if err != nil {
-				return published, err
+				p.logger.Warn("container existence check failed", "subscription", subscription.ID, "error", err)
 			}
-			if missing {
+			if missing || err != nil {
 				etag, lastModified = "", ""
 			}
 		}
