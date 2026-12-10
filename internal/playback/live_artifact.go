@@ -128,6 +128,7 @@ func (a *LiveArtifact) resolve(retry bool) (artifactObservation, error) {
 func openLiveClaim[T io.Closer](a *LiveArtifact, open func(string) (T, error)) (T, error) {
 	claim := artifactObservation{path: a.path, version: a.version}
 	var zero T
+	refreshed := false
 	for {
 		err := a.validateVersion(claim.version, false)
 		if err == nil {
@@ -141,6 +142,14 @@ func openLiveClaim[T io.Closer](a *LiveArtifact, open func(string) (T, error)) (
 			} else if a.ctx != nil && errors.Is(err, fs.ErrNotExist) && a.evictedFromMemory(claim.path) {
 				// Released from segment memory after it was resolved:
 				// resolving again restarts the encoder there (CORE-4034).
+				// The restart is a new encode, so it gets a fresh deadline
+				// one resolve budget long, even when the open runs past the
+				// first one; a single refresh per open keeps it bounded
+				// (CORE-4090).
+				if !refreshed {
+					refreshed = true
+					a.deadline = time.Now().Add(a.budget)
+				}
 				err = ErrArtifactChanged
 			} else {
 				if errors.Is(err, fs.ErrNotExist) {
