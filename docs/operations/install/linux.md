@@ -126,7 +126,9 @@ are byte counts; `0` keeps the derived/default behavior.
 Live HLS media segments are held in memory by default when enough is available
 (`BEAMFALL_TRANSCODE_SEGMENT_STORE=auto`, flag `--transcode-segment-store`). The server keeps
 a short rewind window per session, releases older segments, and caps one session at 384 MiB and
-all sessions at `min(2 GiB, 1/4 of available memory)`, respecting a container memory limit.
+all sessions at `min(2 GiB, 1/8 of available memory)`, respecting a container memory limit.
+The Go heap of a full store reaches about 2.5 times its cap before the garbage collector runs,
+so this keeps it within about a third of available memory; budget the same when you set the cap.
 Playlists and init segments stay in scratch. A session that would pass a cap writes the rest
 of its segments to scratch, and the server logs a warning when that happens. The startup log
 says which store was chosen and why. Set `memory` or `disk` to force a store, and
