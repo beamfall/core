@@ -3,7 +3,15 @@
 // airing. Arrow keys walk the grid with one roving tab stop; Enter opens a
 // slot's details, and a slot airing now tunes its source.
 import { ChevronLeft, ChevronRight, Lock, X } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import {
@@ -184,7 +192,7 @@ export function LiveGuideGrid({
             ref={gridRef}
             className={nowAt === null ? "bf-live-guide" : "bf-live-guide has-now"}
             aria-busy={loading}
-            style={nowAt === null ? undefined : { "--live-now": nowAt }}
+            style={nowAt === null ? undefined : ({ "--live-now": nowAt } as CSSProperties)}
           >
             <div className="bf-live-guide-head" aria-hidden>
               <span className="bf-live-guide-corner" />
