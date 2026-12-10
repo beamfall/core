@@ -146,7 +146,7 @@ func (s *Sessions) attachSharedGroupLocked(h *hlsSession, rung Rung, requested i
 			return h
 		}
 		if g.leader != nil && g.leader.state == sessionRunning && g.leader.currentRung == rung.ID {
-			if requested < 0 || (requested >= g.leader.baseSegment && (requested <= g.leader.frontier || g.leader.proc != nil || g.leader.start != nil)) {
+			if requested < 0 || (requested >= g.leader.baseSegment && requested >= g.leader.evictedBelow[rung.ID] && (requested <= g.leader.frontier || g.leader.proc != nil || g.leader.start != nil)) {
 				return g.leader
 			}
 		}
@@ -165,7 +165,9 @@ func (s *Sessions) attachSharedGroupLocked(h *hlsSession, rung Rung, requested i
 	if g.leader.currentRung != rung.ID || (g.leader.proc == nil && g.leader.start == nil) {
 		return nil
 	}
-	if requested >= 0 && requested < g.leader.baseSegment {
+	if requested >= 0 && (requested < g.leader.baseSegment || requested < g.leader.evictedBelow[rung.ID]) {
+		// The leader no longer holds segments below its eviction mark
+		// (CORE-4030).
 		return nil
 	}
 	g.leases[h] = struct{}{}
@@ -234,7 +236,7 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 // and capacity charge from outgoing leader oldL to surviving follower newL so
 // revoking or closing oldL does not interrupt surviving viewers. Callers hold s.mu.
 func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSession) {
-	oldDir, oldScratch, oldUpload := newL.dir, newL.scratch, newL.upload
+	oldDir, oldScratch, oldUpload, oldMem, oldEvicted := newL.dir, newL.scratch, newL.upload, newL.segMem, newL.evictedBelow
 	leaderDir := oldL.dir
 	newL.dirMu.Lock()
 	newL.dir = leaderDir
@@ -242,6 +244,7 @@ func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSess
 	newL.dirMu.Unlock()
 	newL.scratch = oldL.scratch
 	newL.upload = oldL.upload
+	newL.segMem, newL.evictedBelow = oldL.segMem, oldL.evictedBelow
 	newL.proc = oldL.proc
 	newL.run = oldL.run
 	newL.start = oldL.start
@@ -272,6 +275,7 @@ func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSess
 	oldL.dirMu.Unlock()
 	oldL.scratch = oldScratch
 	oldL.upload = oldUpload
+	oldL.segMem, oldL.evictedBelow = oldMem, oldEvicted
 	oldL.proc = nil
 	oldL.run = nil
 	oldL.start = nil

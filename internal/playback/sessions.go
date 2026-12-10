@@ -438,6 +438,11 @@ type hlsSession struct {
 	watcher        *sessionWatcher
 	sharedGroup    *sharedGroup
 	sharedDir      string
+	// segMem is the segment memory this plaintext session's media segments
+	// are held in, or nil. evictedBelow is, per rung, the segment below which
+	// they were released behind the playhead; guarded by the manager lock.
+	segMem       *encderiv.SegmentMemory
+	evictedBelow map[string]int
 	// run is the generation of the current or most recent process (proc).
 	run *encoderRun
 	// lastCrashed records that the most recent process exit was a crash, so
@@ -601,7 +606,8 @@ type Sessions struct {
 	mkdirDir             func(string, fs.FileMode) error
 	statSource           func(string) (os.FileInfo, error)
 	lstatScratch         func(string) (fs.FileInfo, error)
-	join                 func(*os.File, func(string) (*os.File, error), []string) error
+	join                 func(io.Writer, func(string) (io.ReadCloser, error), []string) error
+	segmentMemory        *encderiv.SegmentMemory // SetSegmentMemory
 	scratchSpaceProbe    scratchSpaceProbe
 	scratchMaxBytes      uint64
 	scratchHeadroomBytes uint64
@@ -1361,8 +1367,8 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	path := filepath.Join(mediaDir, rungID, file)
 
 	var run *encoderRun
-	switch {
-	case file == "index.m3u8":
+	switch file {
+	case "index.m3u8":
 		if session.durationSeconds > 0 {
 			return artifactObservation{path: path}, nil // synthesized at session creation
 		}
@@ -1374,7 +1380,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 		} else if run, err = s.ensureRung(ctx, key, session, rung, 0, path, false); err != nil {
 			return artifactObservation{}, err
 		}
-	case file == initSegmentName:
+	case initSegmentName:
 		if leader != nil && leader != session {
 			s.mu.Lock()
 			run = leader.run
@@ -1399,7 +1405,11 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration) (artifactObservation, error) {
 	first, end := session.encoderSegments(rung, segment)
 	if end-first == 1 {
-		return s.encoderSegment(ctx, key, session, rung, first, budget)
+		artifact, err := s.encoderSegment(ctx, key, session, rung, first, budget)
+		if err == nil {
+			s.evictBehind(session, rung, segment)
+		}
+		return artifact, err
 	}
 	joined := filepath.Join(session.dir, rung.ID, fmt.Sprintf("joined%05d.m4s", segment))
 	if artifact, ready := s.readyArtifact(session, joined); ready {
@@ -1423,11 +1433,13 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 		parts = append(parts, artifact.path)
 	}
 	if len(parts) == 1 {
+		s.evictBehind(session, rung, segment)
 		return firstArtifact, nil
 	}
 	if err := s.joinArtifact(ctx, session, joined, parts, firstArtifact.version); err != nil {
 		return artifactObservation{}, err
 	}
+	s.evictBehind(session, rung, segment)
 	firstArtifact.path = joined
 	return firstArtifact, nil
 }
@@ -1890,6 +1902,11 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		session.upload = session.live
 	} else {
 		session.upload, err = encderiv.NewPlainLiveSession(dir)
+		if err == nil && s.segmentMemory != nil {
+			if err = session.upload.UseMemory(s.segmentMemory); err == nil {
+				session.segMem = s.segmentMemory
+			}
+		}
 	}
 	if err == nil {
 		write := session.writePlaylist
@@ -2184,6 +2201,10 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		} else {
 			session.requestedFrontier = segment
 		}
+		if mark, ok := session.evictedBelow[rung.ID]; ok && segment < mark {
+			// The new run produces the released segments again from here.
+			session.evictedBelow[rung.ID] = segment
+		}
 		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		run := &encoderRun{session: session, ctx: runCtx, cancel: cancel, reaped: make(chan struct{}), exited: make(chan struct{})}
 		start := &encoderStart{ctx: ctx, session: session, run: run, done: make(chan struct{})}
@@ -2362,7 +2383,7 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 }
 
 func (s *hlsSession) withinSeekLookaheadLocked(rung Rung, base, segment int) bool {
-	if segment < base {
+	if segment < base || segment < s.evictedBelow[rung.ID] {
 		return false
 	}
 	if segment <= s.frontier+seekLookaheadSegments {
@@ -2963,4 +2984,63 @@ func (s *Sessions) extractBurnSubtitle(ctx context.Context, src, dir string, ind
 		}
 	}
 	return file, fontsDir, nil
+}
+
+// memoryRewindSegments is how many playlist segments behind the newest one
+// requested stay in segment memory, so a short rewind is served without
+// restarting the encoder (CORE-4030).
+const memoryRewindSegments = 8
+
+var joinedSegmentName = regexp.MustCompile(`^joined(\d{5}|[1-9]\d{5,8})\.m4s$`)
+
+// evictBehind releases rung's memory-held segments more than the rewind window
+// behind playlist segment segment, which was just served. A session sharing
+// its encoder keeps them: its followers may be behind. A later request below
+// the mark restarts the encoder (withinSeekLookaheadLocked).
+func (s *Sessions) evictBehind(h *hlsSession, rung Rung, segment int) {
+	if h.segMem == nil {
+		return
+	}
+	keep := segment - memoryRewindSegments
+	if keep <= 0 {
+		return
+	}
+	first, _ := h.encoderSegments(rung, keep)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if h.sharedGroup != nil || h.state != sessionRunning || first <= h.evictedBelow[rung.ID] {
+		return
+	}
+	if h.evictedBelow == nil {
+		h.evictedBelow = make(map[string]int)
+	}
+	h.evictedBelow[rung.ID] = first
+	h.segMem.EvictIf(filepath.Join(h.mediaDir(), rung.ID), func(name string) bool {
+		if match := segmentName.FindStringSubmatch(name); match != nil {
+			n, _ := strconv.Atoi(match[1])
+			return n < first
+		}
+		if match := joinedSegmentName.FindStringSubmatch(name); match != nil {
+			n, _ := strconv.Atoi(match[1])
+			return n < keep
+		}
+		return false
+	})
+}
+
+// SetSegmentMemory makes new plaintext live sessions hold their media segments
+// in m instead of the scratch directory. nil keeps them on disk. Call it before
+// serving.
+func (s *Sessions) SetSegmentMemory(m *encderiv.SegmentMemory) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.segmentMemory = m
+}
+
+// SegmentMemoryStats reports segment memory use; zero when it is off.
+func (s *Sessions) SegmentMemoryStats() encderiv.SegmentMemoryStats {
+	s.mu.Lock()
+	m := s.segmentMemory
+	s.mu.Unlock()
+	return m.Stats()
 }

@@ -429,7 +429,7 @@ func TestCloseWaitsForFragmentJoin(t *testing.T) {
 		}
 	}
 	entered, release := scratchLatch(t)
-	s.join = func(dst *os.File, open func(string) (*os.File, error), parts []string) error {
+	s.join = func(dst io.Writer, open func(string) (io.ReadCloser, error), parts []string) error {
 		if err := joinFragments(dst, open, parts); err != nil {
 			return err
 		}

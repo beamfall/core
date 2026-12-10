@@ -258,6 +258,51 @@ func TestLoadTranscodeScratchBudget(t *testing.T) {
 	}
 }
 
+func TestLoadTranscodeSegmentStore(t *testing.T) {
+	t.Parallel()
+	noEnv := func(string) (string, bool) { return "", false }
+	cfg, err := Load(nil, noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TranscodeSegmentStore != "auto" || cfg.TranscodeMemoryMaxBytes != 0 {
+		t.Fatalf("default segment store = %q/%d, want auto/0", cfg.TranscodeSegmentStore, cfg.TranscodeMemoryMaxBytes)
+	}
+	cfg, err = Load([]string{"--transcode-segment-store", " Memory ", "--transcode-memory-max-bytes", "536870912"}, noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TranscodeSegmentStore != "memory" || cfg.TranscodeMemoryMaxBytes != 536870912 {
+		t.Fatalf("flag segment store = %q/%d", cfg.TranscodeSegmentStore, cfg.TranscodeMemoryMaxBytes)
+	}
+	cfg, err = Load(nil, func(key string) (string, bool) {
+		switch key {
+		case "BEAMFALL_TRANSCODE_SEGMENT_STORE":
+			return "disk", true
+		case "BEAMFALL_TRANSCODE_MEMORY_MAX_BYTES":
+			return "1048576", true
+		}
+		return "", false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TranscodeSegmentStore != "disk" || cfg.TranscodeMemoryMaxBytes != 1048576 {
+		t.Fatalf("env segment store = %q/%d", cfg.TranscodeSegmentStore, cfg.TranscodeMemoryMaxBytes)
+	}
+	if _, err := Load([]string{"--transcode-segment-store", "tmpfs"}, noEnv); err == nil {
+		t.Fatal("unknown segment store was accepted")
+	}
+	if _, err := Load(nil, func(key string) (string, bool) {
+		if key == "BEAMFALL_TRANSCODE_MEMORY_MAX_BYTES" {
+			return "lots", true
+		}
+		return "", false
+	}); err == nil {
+		t.Fatal("invalid memory cap environment value was accepted")
+	}
+}
+
 func TestLoadDefaultsTranscodeScratchDirUnderDataDir(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg, err := Load([]string{"--data-dir", dataDir}, func(string) (string, bool) { return "", false })

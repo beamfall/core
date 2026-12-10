@@ -86,6 +86,14 @@ type Config struct {
 	// TranscodeScratchHeadroomBytes is the free space live HLS must preserve.
 	// Zero derives max(5 GiB, 10% of the scratch filesystem).
 	TranscodeScratchHeadroomBytes uint64
+	// TranscodeSegmentStore is where live HLS media segments are held: "memory"
+	// (bounded in-process store with disk fallback), "disk" (the scratch
+	// directory) or "auto" (memory when enough is available at startup).
+	// Empty normalizes to "auto" (CORE-4030).
+	TranscodeSegmentStore string
+	// TranscodeMemoryMaxBytes caps the in-process segment store. Zero derives
+	// min(2 GiB, a quarter of available memory) at startup.
+	TranscodeMemoryMaxBytes uint64
 	// LogLevel controls the server's operator-facing slog threshold.
 	LogLevel slog.Level
 	// GenerationWorkers is the background generation worker-pool size and
@@ -573,6 +581,16 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		}
 		cfg.TranscodeScratchHeadroomBytes = headroom
 	}
+	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_SEGMENT_STORE"); ok && value != "" {
+		cfg.TranscodeSegmentStore = value
+	}
+	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_MEMORY_MAX_BYTES"); ok && value != "" {
+		limit, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_TRANSCODE_MEMORY_MAX_BYTES %q: must be a non-negative integer", value)
+		}
+		cfg.TranscodeMemoryMaxBytes = limit
+	}
 	if value, ok := lookupEnv("BEAMFALL_LOG_LEVEL"); ok && value != "" {
 		level, err := ParseLogLevel(value)
 		if err != nil {
@@ -756,6 +774,8 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.StringVar(&cfg.TranscodeScratchDir, "transcode-tmp", cfg.TranscodeScratchDir, "existing scratch directory for live HLS transcodes (empty = <data-dir>/transcode)")
 	fs.Uint64Var(&cfg.TranscodeScratchMaxBytes, "transcode-scratch-max-bytes", cfg.TranscodeScratchMaxBytes, "maximum concurrent live-HLS scratch reservations in bytes (0 = free-space headroom only)")
 	fs.Uint64Var(&cfg.TranscodeScratchHeadroomBytes, "transcode-scratch-headroom-bytes", cfg.TranscodeScratchHeadroomBytes, "free scratch bytes live HLS must preserve (0 = max(5 GiB, 10%))")
+	fs.StringVar(&cfg.TranscodeSegmentStore, "transcode-segment-store", cfg.TranscodeSegmentStore, "where live HLS segments are held: auto, memory or disk (auto = memory when enough is available)")
+	fs.Uint64Var(&cfg.TranscodeMemoryMaxBytes, "transcode-memory-max-bytes", cfg.TranscodeMemoryMaxBytes, "maximum bytes of live HLS segments held in memory (0 = min(2 GiB, 1/4 of available memory))")
 	fs.TextVar(&cfg.LogLevel, "log-level", &cfg.LogLevel, "operator log level: debug, info, warn, or error")
 	fs.IntVar(&cfg.GenerationWorkers, "generation-workers", cfg.GenerationWorkers, "background generation worker-pool size (low-power default 1)")
 	fs.IntVar(&cfg.BackgroundCPUBudget, "background-cpu-budget", cfg.BackgroundCPUBudget, "concurrent background generation slot budget (low-power default 1)")
@@ -970,6 +990,13 @@ func validate(cfg Config) (Config, error) {
 	cfg.DataDir = absDataDir
 	if cfg.TranscodeCap < 1 {
 		return Config{}, errors.New("transcode-cap must be at least 1")
+	}
+	switch cfg.TranscodeSegmentStore = strings.ToLower(strings.TrimSpace(cfg.TranscodeSegmentStore)); cfg.TranscodeSegmentStore {
+	case "":
+		cfg.TranscodeSegmentStore = "auto"
+	case "auto", "memory", "disk":
+	default:
+		return Config{}, fmt.Errorf("invalid transcode-segment-store %q: must be auto, memory or disk", cfg.TranscodeSegmentStore)
 	}
 	cfg.TranscodeScratchDir = strings.TrimSpace(cfg.TranscodeScratchDir)
 	if cfg.TranscodeScratchDir != "" {

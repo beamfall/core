@@ -1882,7 +1882,7 @@ func TestT3JoinHoldsOutputThroughPublication(t *testing.T) {
 			}
 			entered, release := scratchLatch(t)
 			defer release.open()
-			s.join = func(dst *os.File, open func(string) (*os.File, error), parts []string) error {
+			s.join = func(dst io.Writer, open func(string) (io.ReadCloser, error), parts []string) error {
 				if err := joinFragments(dst, open, parts); err != nil {
 					return err
 				}
@@ -1895,7 +1895,7 @@ func TestT3JoinHoldsOutputThroughPublication(t *testing.T) {
 				artifact, err := s.LiveArtifactShaped(t.Context(), key, src, 24, 1280, 720, true, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, audioCopyRungID+"/seg00000.m4s")
 				if err == nil {
 					defer artifact.Release()
-					var file *os.File
+					var file ArtifactFile
 					file, _, err = artifact.OpenPlain()
 					if file != nil {
 						err = errors.Join(err, file.Close())

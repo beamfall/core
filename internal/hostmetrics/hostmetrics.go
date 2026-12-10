@@ -213,3 +213,19 @@ func tickPercent(prevBusy, prevTotal, busy, total uint64) (float64, bool) {
 	}
 	return 100 * float64(busy-prevBusy) / float64(total-prevTotal), true
 }
+
+// AvailableMemory reports how much memory the server can still use: the
+// host's available memory, lowered to the room left under a Linux cgroup v2
+// memory limit when the server runs in one (a container). ok is false when the
+// host cannot be read.
+func AvailableMemory() (available uint64, ok bool) {
+	used, total, ok := newProbe().memory()
+	if !ok {
+		return 0, false
+	}
+	available = total - used
+	if room, limited := cgroupMemoryRoom(); limited && room < available {
+		available = room
+	}
+	return available, true
+}
