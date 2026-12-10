@@ -203,4 +203,4 @@ package store
 // background scan, off the entity-query hot path.
 // CORE-2988 adds 0166_collection_share, read shares of a private Collection to
 // Profiles and shared screens, read only by Collection visibility checks.
-const schemaFreezeCatalogMigrations = 166
+const schemaFreezeCatalogMigrations = 162
