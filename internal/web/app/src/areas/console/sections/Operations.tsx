@@ -170,7 +170,8 @@ function BackupUpdateGate({
           </li>
         ))}
       </ol>
-      <p className="m-0">
+      {/* The chip text is a full sentence: let it wrap instead of clipping at narrow widths. */}
+      <p className="m-0 [&_.status-chip]:items-start! [&_.status-chip]:whitespace-normal! [&_.status-chip-dot]:mt-[5px]! [&_.status-chip-dot]:shrink-0!">
         <StatusChip tone={tone}>
           {gate.clear
             ? t("updateBackupGateClear", {
