@@ -34,6 +34,7 @@ import (
 // knows why it queued.
 type UnmatchedItemInfo struct {
 	MediaID        string  `json:"mediaID"`
+	LibraryID      string  `json:"libraryID,omitempty"`
 	Title          string  `json:"title"`
 	PluginID       string  `json:"pluginID"`
 	ScraperID      string  `json:"scraperID"`
@@ -86,6 +87,7 @@ func (h *Handler) unmatchedQueue(ctx context.Context, scope auth.Scope, req requ
 	for _, item := range items {
 		info := UnmatchedItemInfo{
 			MediaID:        string(item.MediaID),
+			LibraryID:      string(item.LibraryID),
 			Title:          item.Title,
 			PluginID:       item.PluginID,
 			ScraperID:      item.ScraperID,

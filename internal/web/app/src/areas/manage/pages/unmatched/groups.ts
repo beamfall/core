@@ -1,4 +1,7 @@
-import type { UnmatchedItemInfo } from "@/lib/graphql/types";
+import type { FixMatchCandidateInfo, UnmatchedItemInfo } from "@/lib/graphql/types";
+
+/** The scraper id the queue records for a source with no catalog to search. */
+export const MANUAL_SCRAPER_ID = "manual";
 
 /**
  * An UnmatchedGroup is every queued row that failed the same way against the
@@ -20,14 +23,110 @@ export interface UnmatchedGroup {
   items: UnmatchedItemInfo[];
 }
 
-/** groupKey is the identity rows must share to be fixed together. */
+// An episode marker ("S01E02", "s1 e2e3", "1x02") and anything after it.
+const EPISODE_MARKER = /(?:^|[\s-])(?:s\d{1,2}\s*e\d{1,3}(?:\s*e\d{1,3})*|\d{1,2}x\d{1,3})\b.*$/i;
+// A trailing part or episode word with its number ("Part 3", "Episode 4", "Ep. 5").
+const TRAILING_PART = /(?:^|[\s-])(?:part|pt|episode|ep|chapter|e)\.?\s*\d{1,3}$/i;
+// A trailing bare number ("Show - 05", "Show 7"). Four-digit years stay.
+const TRAILING_NUMBER = /(?:^|\s|-)\d{1,3}$/;
+
+/**
+ * seriesTitle is the title a file shares with its siblings: the episode or
+ * part marker and the separators around it are removed, and the rest is
+ * case-folded. It returns "" when nothing but a marker is left.
+ */
+export function seriesTitle(title: string): string {
+  const spaced = title.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
+  const stripped = spaced
+    .replace(EPISODE_MARKER, "")
+    .replace(TRAILING_PART, "")
+    .replace(TRAILING_NUMBER, "");
+  return stripped
+    .replace(/^[\s\-–—:,]+|[\s\-–—:,]+$/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * groupKey is the identity rows must share to be fixed together. Rows with no
+ * guess at all group by their series-like title, so the files of one folder
+ * stay together.
+ */
 export function groupKey(item: UnmatchedItemInfo): string {
+  const series = item.candidateID || item.candidateTitle ? "" : seriesTitle(item.title);
   const guess = item.candidateID
     ? `id:${item.candidateID}`
     : item.candidateTitle
       ? `title:${item.candidateTitle}`
-      : `media:${item.mediaID}`;
+      : series
+        ? `series:${series}`
+        : `media:${item.mediaID}`;
   return `${item.pluginID}\u0000${item.scraperID}\u0000${guess}`;
+}
+
+/** The panel's latest catalog search for one group. */
+export interface GroupSearchResult {
+  results: readonly FixMatchCandidateInfo[];
+  /** The id of the result the search ranks first ("" when there is none). */
+  topID: string;
+}
+
+/**
+ * groupBestCandidate is the one best candidate of a group, shared by the row,
+ * the panel, Enter and bulk "Match best": the pipeline's candidate when the
+ * group has one (enriched by a search result with the same id), otherwise the
+ * top result of the panel's search. A source with no catalog has none.
+ */
+export function groupBestCandidate(
+  group: UnmatchedGroup,
+  search?: GroupSearchResult | null,
+): FixMatchCandidateInfo | undefined {
+  if (group.scraperID === MANUAL_SCRAPER_ID) return undefined;
+  const results = search?.results ?? [];
+  if (group.candidateID) {
+    const found = results.find((candidate) => candidate.id === group.candidateID);
+    return {
+      id: group.candidateID,
+      title: group.candidateTitle || group.candidateID,
+      pluginID: group.pluginID,
+      scraperID: group.scraperID,
+      confidence: group.confidence,
+      threshold: group.threshold,
+      scored: group.reason !== "unscored",
+      reason: group.reason,
+      year: found?.year,
+      summary: found?.summary,
+      artwork: found?.artwork,
+    };
+  }
+  return results.find((candidate) => candidate.id === search?.topID) ?? results[0];
+}
+
+/** What a match writes: the candidate's identity and the title the summary names. */
+export interface MatchCandidateTarget {
+  pluginID: string;
+  scraperID: string;
+  candidateID: string;
+  title: string;
+  year?: number;
+}
+
+export function toMatchTarget(
+  group: UnmatchedGroup,
+  candidate: FixMatchCandidateInfo,
+): MatchCandidateTarget {
+  return {
+    pluginID: candidate.pluginID || group.pluginID,
+    scraperID: candidate.scraperID || group.scraperID,
+    candidateID: candidate.id,
+    title: candidate.title,
+    year: candidate.year,
+  };
+}
+
+/** candidateLabel is a candidate's title with its year, as summaries and dialogs name it. */
+export function candidateLabel(candidate: { title: string; year?: number }): string {
+  return candidate.year ? `${candidate.title} (${candidate.year})` : candidate.title;
 }
 
 /**
@@ -133,6 +232,149 @@ export function folderHint(path: string | undefined): FolderHint | undefined {
   const folder = folders[i];
   if (!folder) return undefined;
   return parseFolderName(folder);
+}
+
+export type ReasonFilter = "all" | "near" | "none" | "ambiguous";
+export type SortOrder = "most-files" | "closest" | "lowest-score" | "name";
+
+/** filterByLibrary keeps rows of libraryID; rows with no library show only under all libraries. */
+export function filterByLibrary(
+  items: readonly UnmatchedItemInfo[],
+  libraryID: string,
+): UnmatchedItemInfo[] {
+  if (!libraryID) return [...items];
+  return items.filter((item) => item.libraryID === libraryID);
+}
+
+/** groupDisplayTitle returns the row title: folder name first, else first item title. */
+export function groupDisplayTitle(group: UnmatchedGroup, hint?: FolderHint): string {
+  return hint?.folder || group.items[0]?.title || group.candidateTitle || group.key;
+}
+
+/** isJustUnderThreshold is true when a below-threshold group is within 0.15 of its threshold. */
+export function isJustUnderThreshold(group: UnmatchedGroup): boolean {
+  return (
+    group.reason === "below-threshold" &&
+    group.threshold > 0 &&
+    group.confidence >= group.threshold - 0.15 - 1e-9
+  );
+}
+
+export function matchesSearch(
+  group: UnmatchedGroup,
+  paths: Record<string, string>,
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const hint = folderHint(paths[group.items[0]?.mediaID ?? ""]);
+  if (hint?.folder.toLowerCase().includes(q)) return true;
+  if (hint?.title.toLowerCase().includes(q)) return true;
+  if (group.candidateTitle.toLowerCase().includes(q)) return true;
+  return group.items.some((item) => item.title.toLowerCase().includes(q));
+}
+
+export function matchesReasonFilter(group: UnmatchedGroup, filter: ReasonFilter): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "near":
+      return isJustUnderThreshold(group);
+    case "none":
+      return group.reason === "no-candidates";
+    case "ambiguous":
+      return group.reason === "ambiguous";
+  }
+}
+
+export function countReasons(groups: readonly UnmatchedGroup[]): {
+  all: number;
+  near: number;
+  none: number;
+  ambiguous: number;
+  /**
+   * The threshold the "just under" groups share, or undefined when they do
+   * not all share one. With no such group it is the first below-threshold
+   * group's, else the first known threshold, else 75%.
+   */
+  nearThreshold: number | undefined;
+} {
+  let near = 0;
+  let none = 0;
+  let ambiguous = 0;
+  const nearThresholds = new Set<number>();
+  let belowThreshold: number | undefined;
+  for (const group of groups) {
+    if (isJustUnderThreshold(group)) {
+      near++;
+      nearThresholds.add(group.threshold);
+    } else if (
+      group.reason === "below-threshold" &&
+      belowThreshold === undefined &&
+      group.threshold > 0
+    ) {
+      belowThreshold = group.threshold;
+    }
+    if (group.reason === "no-candidates") none++;
+    if (group.reason === "ambiguous") ambiguous++;
+  }
+  const fallbackThreshold = groups.find((g) => g.threshold > 0)?.threshold ?? 0.75;
+  const nearThreshold =
+    near > 0
+      ? nearThresholds.size === 1
+        ? [...nearThresholds][0]
+        : undefined
+      : (belowThreshold ?? fallbackThreshold);
+  return { all: groups.length, near, none, ambiguous, nearThreshold };
+}
+
+function hasScore(group: UnmatchedGroup): boolean {
+  return group.reason !== "no-candidates" && group.reason !== "unscored";
+}
+
+export function sortGroups(
+  groups: readonly UnmatchedGroup[],
+  paths: Record<string, string>,
+  sort: SortOrder,
+): UnmatchedGroup[] {
+  return groups
+    .map((group, index) => ({ group, index }))
+    .sort((a, b) => {
+      switch (sort) {
+        case "most-files":
+          return b.group.items.length - a.group.items.length || a.index - b.index;
+        case "closest": {
+          const aScored = hasScore(a.group);
+          const bScored = hasScore(b.group);
+          if (aScored !== bScored) return aScored ? -1 : 1;
+          const diff =
+            Math.abs(a.group.confidence - a.group.threshold) -
+            Math.abs(b.group.confidence - b.group.threshold);
+          if (Math.abs(diff) > 1e-9) return diff;
+          return b.group.items.length - a.group.items.length || a.index - b.index;
+        }
+        case "lowest-score": {
+          const aScored = hasScore(a.group);
+          const bScored = hasScore(b.group);
+          if (aScored !== bScored) return aScored ? -1 : 1;
+          const diff = a.group.confidence - b.group.confidence;
+          if (Math.abs(diff) > 1e-9) return diff;
+          return b.group.items.length - a.group.items.length || a.index - b.index;
+        }
+        case "name": {
+          const aTitle = groupDisplayTitle(
+            a.group,
+            folderHint(paths[a.group.items[0]?.mediaID ?? ""]),
+          );
+          const bTitle = groupDisplayTitle(
+            b.group,
+            folderHint(paths[b.group.items[0]?.mediaID ?? ""]),
+          );
+          return aTitle.localeCompare(bTitle) || a.index - b.index;
+        }
+      }
+    })
+    .map(({ group }) => group);
 }
 
 /** parseFolderName splits one folder name into title, year and qualifier. */

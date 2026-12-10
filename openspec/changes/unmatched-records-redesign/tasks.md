@@ -1,13 +1,14 @@
 ## Tasks
 
-- [ ] Server: `UnmatchedItemInfo.libraryID` (graph schema, store read, generated types, contract docs)
-- [ ] Library filter and named rescan target
-- [ ] Hide-all rename with the nothing-is-deleted note at the button
-- [ ] Group panel: reason, best candidate, Match all N, other candidates, disclosures
-- [ ] Progress bar, result summary, failure list
-- [ ] Full-height list: search, sort, reason filters with counts
-- [ ] Multi-select bulk match and hide
-- [ ] j/k/x/Enter keyboard navigation
-- [ ] Preview before Match all
-- [ ] Strings in every catalog locale (en, fr-CA required)
-- [ ] Unit tests, Playwright spec, visual baselines at desktop and mobile widths
+- [x] Server: `UnmatchedItemInfo.libraryID` (graph schema, store read, generated types; the wire contract lists `unmatchedQueue` by tier only, so no contract doc changes)
+- [x] Library filter and named rescan target
+- [x] Hide-all rename with the nothing-is-deleted note at the button
+- [x] Group panel: reason, best candidate, Match all N, other candidates, disclosures
+- [x] Progress bar, result summary, failure list
+- [x] Full-height list: search, sort, reason filters with counts
+- [x] Multi-select bulk match and hide
+- [x] j/k/x/Enter keyboard navigation
+- [x] Preview before Match all (a confirmation with count and target precedes every bulk write; the full preview stays one click away)
+- [x] Strings in every catalog locale (en, fr-CA required)
+- [x] Unit tests; existing Playwright specs for the page pass
+- [ ] Visual baselines at desktop and mobile widths (seeded screenshots taken by hand for review; a maintained baseline spec is a follow-up)

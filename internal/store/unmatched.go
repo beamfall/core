@@ -16,6 +16,7 @@ import (
 // generic (invariant #1) — the plugin id carries the species, never a domain word.
 type UnmatchedItem struct {
 	MediaID        MediaID
+	LibraryID      LibraryID
 	Title          string
 	PluginID       string
 	ScraperID      string
@@ -214,7 +215,7 @@ func unmatchedItemsFrom(ctx context.Context, reader *sql.DB, visibleLibraries []
 	args = append(args, limit, offset)
 	//nolint:gosec // G202: only generated placeholders and the fixed certification fragment are interpolated; values are bound args.
 	rows, err := reader.QueryContext(ctx, `
-		SELECT q.media_id, m.title, q.plugin_id, q.scraper_id, q.confidence, q.threshold,
+		SELECT q.media_id, m.library_id, m.title, q.plugin_id, q.scraper_id, q.confidence, q.threshold,
 		       q.candidate_id, q.candidate_title, q.queued_at_ms
 		FROM unmatched_queue q
 		JOIN media m ON m.id = q.media_id
@@ -233,7 +234,7 @@ func unmatchedItemsFrom(ctx context.Context, reader *sql.DB, visibleLibraries []
 			item     UnmatchedItem
 			queuedMS int64
 		)
-		if err := rows.Scan(&item.MediaID, &item.Title, &item.PluginID, &item.ScraperID,
+		if err := rows.Scan(&item.MediaID, &item.LibraryID, &item.Title, &item.PluginID, &item.ScraperID,
 			&item.Confidence, &item.Threshold, &item.CandidateID, &item.CandidateTitle,
 			&queuedMS); err != nil {
 			return nil, err

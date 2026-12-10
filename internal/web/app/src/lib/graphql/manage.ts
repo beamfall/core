@@ -1854,7 +1854,7 @@ export async function fetchImportStatus(jobID: string, signal?: AbortSignal): Pr
 }
 
 const UNMATCHED_QUEUE_QUERY =
-  "query UnmatchedQueue($limit: Int, $offset: Int) { unmatchedQueue(limit: $limit, offset: $offset) { mediaID title pluginID scraperID confidence threshold candidateID candidateTitle queuedAt failureReason } }";
+  "query UnmatchedQueue($limit: Int, $offset: Int) { unmatchedQueue(limit: $limit, offset: $offset) { mediaID libraryID title pluginID scraperID confidence threshold candidateID candidateTitle queuedAt failureReason } }";
 
 /** The server's unmatchedQueue page cap and offset ceiling. */
 const UNMATCHED_PAGE = 200;
@@ -2031,16 +2031,20 @@ const FIX_MATCH_CANDIDATES_QUERY =
  * FixMatchCandidates — candidates scored against the operator's query, best
  * first. A year fills the scraper's year slot and scores with it (CORE-2910).
  */
-export async function fixMatchCandidates(vars: {
-  mediaID: string;
-  pluginID: string;
-  scraperID: string;
-  query: string;
-  year?: number;
-}): Promise<FixMatchCandidateInfo[]> {
+export async function fixMatchCandidates(
+  vars: {
+    mediaID: string;
+    pluginID: string;
+    scraperID: string;
+    query: string;
+    year?: number;
+  },
+  signal?: AbortSignal,
+): Promise<FixMatchCandidateInfo[]> {
   const data = await graphql<{ fixMatchCandidates: FixMatchCandidateInfo[] | null }>(
     FIX_MATCH_CANDIDATES_QUERY,
     vars,
+    signal,
   );
   return data.fixMatchCandidates ?? [];
 }

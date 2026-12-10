@@ -2248,6 +2248,7 @@ export interface ImporterInfo {
 /** An unmatched scan/import record (graph.UnmatchedItemInfo, ADR-0003 §4). */
 export interface UnmatchedItemInfo {
   mediaID: string;
+  libraryID?: string;
   title: string;
   pluginID: string;
   scraperID: string;

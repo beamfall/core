@@ -58,7 +58,7 @@ func TestUnmatchedQueueRoundTrip(t *testing.T) {
 		t.Fatalf("UnmatchedItems = %d rows, want 1", len(items))
 	}
 	got := items[0]
-	if got.MediaID != media.ID || got.PluginID != "filmtv" || got.ScraperID != "tmdb-movie" {
+	if got.MediaID != media.ID || got.LibraryID != "library-local" || got.PluginID != "filmtv" || got.ScraperID != "tmdb-movie" {
 		t.Fatalf("queued row = %#v", got)
 	}
 	if got.Title != "unmatched" {

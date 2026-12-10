@@ -404,14 +404,17 @@ func TestUnmatchedQueueReportsFailureReasonTaxonomy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unmatchedQueue: %v", err)
 		}
-		got := ""
+		var gotItem UnmatchedItemInfo
 		for _, item := range items {
 			if item.MediaID == string(media.ID) {
-				got = item.FailureReason
+				gotItem = item
 			}
 		}
-		if got != row.want {
-			t.Fatalf("failureReason for %s = %q, want %q", row.path, got, row.want)
+		if gotItem.FailureReason != row.want {
+			t.Fatalf("failureReason for %s = %q, want %q", row.path, gotItem.FailureReason, row.want)
+		}
+		if gotItem.LibraryID != "library-local" {
+			t.Fatalf("libraryID for %s = %q, want library-local", row.path, gotItem.LibraryID)
 		}
 	}
 }
