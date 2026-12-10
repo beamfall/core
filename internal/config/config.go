@@ -1186,13 +1186,15 @@ func readStreamTokenKey(path string) ([]byte, error) {
 // hard-links it to path. The link fails with an os.ErrExist error when path
 // already exists, so of several concurrent writers exactly one publishes, and
 // no reader ever sees a partly written file.
-func publishExclusive(path string, data []byte) (err error) {
+func publishExclusive(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.Remove(tmp.Name())) }()
+	// Once linked, the key is published; a stray temp name left by a failed
+	// cleanup is harmless and must not fail the boot that published it.
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
