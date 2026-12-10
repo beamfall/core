@@ -86292,6 +86292,20 @@
           }
         },
         {
+          "name": "hlsCopyPeakBps",
+          "shape": {
+            "type": "integer",
+            "optional": true
+          }
+        },
+        {
+          "name": "hlsCopyPeakAlg",
+          "shape": {
+            "type": "integer",
+            "optional": true
+          }
+        },
+        {
           "name": "playbackRenditionID",
           "shape": {
             "type": "string",

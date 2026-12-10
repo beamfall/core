@@ -318,7 +318,7 @@ func TestSessionRenditionCarriesAudioStreamIndex(t *testing.T) {
 	if _, err := sessions.FilePathPriorityWithBurnSubtitleAudioLadderMap(
 		context.Background(),
 		SessionKey{SessionID: "session-default", MediaID: "media-alpha"},
-		fakeSourcePath, 120, 1280, 720, false, false, ladderCaps{}, VideoSignal{}, -1,
+		fakeSourcePath, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1,
 		ffmpeg.AudioProfile{}, &selected, PriorityNormal, "720p/seg00000.m4s",
 	); err != nil {
 		t.Fatalf("seg0: %v", err)

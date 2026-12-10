@@ -104,7 +104,7 @@ func TestTranscodedGaplessTailSegmentIsServed(t *testing.T) {
 	shape := StreamShape{AudioOnly: true, AudioSource: streams[0]}
 	fetch := func(name string) string {
 		t.Helper()
-		path, err := sessions.FilePathShaped(context.Background(), key, source, 4, 0, 0, false, false, ladderCaps{}, VideoSignal{}, -1, aac, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name)
+		path, err := sessions.FilePathShaped(context.Background(), key, source, 4, 0, 0, false, false, copyEvidenceCaps(), VideoSignal{}, -1, aac, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -182,7 +182,7 @@ func TestResumedPrimedEncodeServesTheTailSegment(t *testing.T) {
 	key := SessionKey{SessionID: "session-gapless-resume", MediaID: "media-piece"}
 	shape := StreamShape{AudioOnly: true, AudioSource: streams[0]}
 	for _, name := range []string{"index.m3u8", "seg00001.m4s", "seg00002.m4s"} {
-		if _, err := sessions.FilePathShaped(context.Background(), key, source, 7, 0, 0, false, false, ladderCaps{}, VideoSignal{}, -1, aac, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name); err != nil {
+		if _, err := sessions.FilePathShaped(context.Background(), key, source, 7, 0, 0, false, false, copyEvidenceCaps(), VideoSignal{}, -1, aac, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -191,7 +191,7 @@ func TestResumedPrimedEncodeServesTheTailSegment(t *testing.T) {
 	// start earlier rather than seek past the end and write nothing.
 	tailKey := SessionKey{SessionID: "session-gapless-tail-first", MediaID: "media-piece"}
 	for _, name := range []string{"index.m3u8", "seg00002.m4s"} {
-		if _, err := sessions.FilePathShaped(context.Background(), tailKey, source, 7, 0, 0, false, false, ladderCaps{}, VideoSignal{}, -1, aac, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name); err != nil {
+		if _, err := sessions.FilePathShaped(context.Background(), tailKey, source, 7, 0, 0, false, false, copyEvidenceCaps(), VideoSignal{}, -1, aac, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name); err != nil {
 			t.Fatalf("tail first %s: %v", name, err)
 		}
 	}

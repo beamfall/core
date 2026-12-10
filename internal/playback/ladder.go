@@ -56,6 +56,10 @@ type ladderCaps struct {
 	HEVC            bool
 	HEVCMaxHeight   int
 	HEVCMaxBitrate  int
+	// CopyPeakBPS/CopyPeakAlgorithm are the measured copy-video segment peak
+	// (bits/s) and the analyzer version that produced it; zero means unmeasured.
+	CopyPeakBPS       int64
+	CopyPeakAlgorithm int
 }
 
 // sourceRungID names the single rung offered when the source dimensions are
@@ -85,22 +89,22 @@ func audioOnlyRung(bandwidth int) Rung {
 	return Rung{ID: audioOnlyRungID, AudioOnly: true, Bandwidth: bandwidth}
 }
 
-// audioCopyRung is the single rung for the audio-only-transcode decision: it
-// copies the source video (no Height/VideoKbps cap) and transcodes only the
-// audio. Bandwidth advertises the source video rate ceiling plus the AAC
-// allowance; with no per-stream source bitrate recorded, the top ladder rung's
-// ceiling stands in as an honest upper bound.
-func audioCopyRung() Rung {
-	return audioCopyRungFor(ffmpeg.AudioProfile{}, false)
+// audioCopyRungFor builds the copy-video rung from measured evidence: the
+// segment peak of the copied video plus the configured audio budget, saturating
+// at MaxInt. It reports false when evidence is absent, non-positive or from
+// another analyzer version, so a caller can never advertise a guess.
+func audioCopyRungFor(audio ffmpeg.AudioProfile, adjusted bool, caps ladderCaps) (Rung, bool) {
+	if caps.CopyPeakBPS <= 0 || caps.CopyPeakAlgorithm != ffmpeg.CopyPeakAlgorithmVersion {
+		return Rung{}, false
+	}
+	return Rung{ID: audioCopyRungID, CopyVideo: true, Bandwidth: saturatingBandwidth(caps.CopyPeakBPS, encodedAudioMuxBudget(audio, adjusted))}, true
 }
 
-func audioCopyRungFor(audio ffmpeg.AudioProfile, adjusted bool) Rung {
-	top := h264LadderRungs[0]
-	return Rung{
-		ID:        audioCopyRungID,
-		CopyVideo: true,
-		Bandwidth: bandwidthForAudio(top.VideoKbps, audio, adjusted),
+func saturatingBandwidth(videoBPS int64, audioBudget int) int {
+	if audioBudget < 0 || videoBPS > int64(math.MaxInt)-int64(audioBudget) {
+		return math.MaxInt
 	}
+	return int(videoBPS) + audioBudget
 }
 
 const (
