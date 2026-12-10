@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -297,8 +298,15 @@ func (h *Handler) planLibrarySetup(scope auth.Scope, pluginID string, bundle plu
 			consumed[name] = true
 		}
 	case spec.Setup.Kind == sdk.LibrarySetupFeed:
+		// Without a configured media folder a folderless feed Library could
+		// never follow anything; refuse it before anything is created.
+		if len(roots) == 0 && h.libraryMediaDir == "" {
+			refusals = append(refusals, sdk.LibrarySetupRefusal{Field: sdk.SetupFieldFolders, Index: -1, Code: sdk.SetupRefusalFoldersMin})
+		}
 		for _, field := range spec.Setup.Fields {
-			if field.Type != sdk.SetupFieldURLList {
+			// A secret address would land in the catalogue as a plain feed
+			// URL, so it stays unconsumed and is refused below.
+			if field.Type != sdk.SetupFieldURLList || field.IsSecret() {
 				continue
 			}
 			consumed[field.Name] = true
@@ -443,14 +451,19 @@ func (h *Handler) assignLibraryMediaFolder(ctx context.Context, id store.Library
 		return clientError("library folder could not be created")
 	}
 	dir := filepath.Join(h.libraryMediaDir, name)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return clientError("library folder could not be created")
-	}
 	roots := []string{dir}
 	if err := h.store.CheckLibraryRootsOverlap(ctx, id, nil, roots); err != nil {
 		return localizeLibraryRootError(err)
 	}
+	_, statErr := os.Stat(dir)
+	created := errors.Is(statErr, fs.ErrNotExist)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return clientError("library folder could not be created")
+	}
 	if err := h.store.SetLibraryRoots(ctx, id, roots); err != nil {
+		if created {
+			_ = os.Remove(dir) // empty only; a folder we did not make is left alone
+		}
 		return clientError("library folder could not be created")
 	}
 	return nil
