@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -115,5 +117,75 @@ func TestEncryptedSubscriptionPollDownloadsCiphertext(t *testing.T) {
 	// A second poll downloads nothing again.
 	if _, err := poller.pollSubscription(ctx, sub); err != nil || feeds.hits("one.mp3") != 1 {
 		t.Fatalf("second poll = %v, enclosure hits %d", err, feeds.hits("one.mp3"))
+	}
+}
+
+// TestEncryptedSubscriptionIDStaysOutOfPollCheckpoint proves the poll walk
+// over Encrypted Library Subscriptions advances without ever writing their
+// IDs into the shared job checkpoint (CORE-3811).
+func TestEncryptedSubscriptionIDStaysOutOfPollCheckpoint(t *testing.T) {
+	ctx := t.Context()
+	feeds := newFeedServer(t)
+	dataDir := storetest.MigratedDataDir(t)
+	st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	const libraryID store.LibraryID = "library-local"
+	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+		t.Fatalf("SetLibraryBacking: %v", err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, passthroughDBCipher{}); err != nil {
+		t.Fatalf("UnsealEncryptedLibraryDB: %v", err)
+	}
+	feeds.setFeed(feeds.item("g1", "One", "one.mp3"))
+	var ids []store.SubscriptionID
+	for _, suffix := range []string{"?a", "?b"} {
+		sub, err := st.AddSubscription(ctx, store.Subscription{LibraryID: libraryID, FeedURL: feeds.server.URL + "/feed.xml" + suffix}, time.Now().UTC())
+		if err != nil || !sub.Encrypted {
+			t.Fatalf("AddSubscription = %+v, %v; want an encrypted Subscription", sub, err)
+		}
+		ids = append(ids, sub.ID)
+	}
+	if _, err := st.RequestAllSubscriptionsRefresh(ctx, store.LibraryFilter{AllLibraries: true}, time.Now().UTC(), 0); err != nil {
+		t.Fatal(err)
+	}
+	handler := Handler(NewPoller(st, scrape.New(scrape.WithInsecureLoopback())))
+	newJob, err := NewPollJob(time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := st.EnqueueJob(ctx, newJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.ClaimNextJob(ctx, "test-worker", nil, time.Now().UTC())
+	if err != nil || job.ID != created.ID {
+		t.Fatalf("ClaimNextJob = %s, %v; want the poll job %s", job.ID, err, created.ID)
+	}
+	for i := 0; ; i++ {
+		if i > 10 {
+			t.Fatal("poll walk did not finish after 10 claims")
+		}
+		result, err := handler(ctx, job)
+		for _, id := range ids {
+			if bytes.Contains(result.Checkpoint, []byte(id)) {
+				t.Fatalf("checkpoint %s carries encrypted Subscription ID %s", result.Checkpoint, id)
+			}
+		}
+		if !errors.Is(err, jobs.ErrYielded) {
+			if err != nil {
+				t.Fatalf("poll handler: %v", err)
+			}
+			break
+		}
+		job.Checkpoint = result.Checkpoint
+	}
+	feeds.mu.Lock()
+	hits := feeds.feedHits
+	feeds.mu.Unlock()
+	if hits != len(ids) {
+		t.Fatalf("feed hits = %d, want each encrypted Subscription polled once (%d)", hits, len(ids))
 	}
 }

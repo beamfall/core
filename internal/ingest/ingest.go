@@ -154,10 +154,14 @@ type pollPayload struct {
 }
 
 type pollCheckpoint struct {
-	Version    int    `json:"version"`
-	LastID     string `json:"last_id,omitempty"`
-	Downloaded int    `json:"downloaded"`
-	Failed     int    `json:"failed"`
+	Version int    `json:"version"`
+	LastID  string `json:"last_id,omitempty"`
+	// PrivatePolled counts the Encrypted Library Subscriptions after LastID
+	// this walk already polled. Their IDs never enter the shared job
+	// checkpoint (CORE-3811), so the walk resumes past them by count.
+	PrivatePolled int `json:"private_polled,omitempty"`
+	Downloaded    int `json:"downloaded"`
+	Failed        int `json:"failed"`
 }
 
 // NewPollJob builds the deduped background job that polls every Subscription.
@@ -193,9 +197,16 @@ func Handler(p *Poller) jobs.Handler {
 			return jobs.Result{}, err
 		}
 		remaining := false
+		privateSeen := 0
 		for _, subscription := range subscriptions {
 			if checkpoint.LastID != "" && string(subscription.ID) <= checkpoint.LastID {
 				continue
+			}
+			if subscription.Encrypted {
+				privateSeen++
+				if privateSeen <= checkpoint.PrivatePolled {
+					continue
+				}
 			}
 			if ctx.Err() != nil {
 				break
@@ -207,9 +218,18 @@ func Handler(p *Poller) jobs.Handler {
 			checkpoint.Downloaded += downloaded
 			if err != nil {
 				checkpoint.Failed++
-				p.logger.WarnContext(ctx, "subscription poll failed", "subscription", string(subscription.ID))
+				if subscription.Encrypted {
+					p.logger.WarnContext(ctx, "subscription poll failed", "library_encrypted", true)
+				} else {
+					p.logger.WarnContext(ctx, "subscription poll failed", "subscription", string(subscription.ID))
+				}
 			}
-			checkpoint.LastID = string(subscription.ID)
+			if subscription.Encrypted {
+				checkpoint.PrivatePolled = privateSeen
+			} else {
+				checkpoint.LastID = string(subscription.ID)
+				checkpoint.PrivatePolled = 0
+			}
 			remaining = true
 			break // one Subscription per claim keeps runs short and preemptible
 		}

@@ -210,6 +210,10 @@ func (p *Poller) PollSubscriptionNow(ctx context.Context, id store.SubscriptionI
 	background := context.WithoutCancel(ctx)
 	p.background.Go(func() {
 		if _, err := p.pollGuarded(background, id); err != nil {
+			if subscription.Encrypted {
+				p.logger.WarnContext(background, "subscription poll failed", "library_encrypted", true)
+				return
+			}
 			p.logger.WarnContext(background, "subscription poll failed", "subscription", string(id))
 		}
 	})
