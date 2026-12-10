@@ -21,12 +21,15 @@ import { artworkBucketURL } from "../lib/artwork";
 export function PosterPickerDialog({
   mediaID,
   title,
+  square = false,
   returnFocus,
   onClose,
   onChanged,
 }: {
   mediaID: string;
   title: string;
+  /** Frame candidates 1:1, for listening artwork (CORE-4032). */
+  square?: boolean;
   /** The control that opened the dialog; focus goes back to it on close. */
   returnFocus: RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -120,7 +123,9 @@ export function PosterPickerDialog({
                     }
                     onClick={() => void choose(candidate)}
                   >
-                    <span className="bf-poster-picker-art">
+                    <span
+                      className={`bf-poster-picker-art${square ? " bf-poster-picker-art-square" : ""}`}
+                    >
                       {isRelativePreviewURL(candidate.previewURL) ? (
                         <img
                           src={artworkBucketURL(candidate.previewURL, "w320")}
