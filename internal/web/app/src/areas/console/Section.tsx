@@ -45,7 +45,9 @@ export function Section({
           <h2 className="text-[20px] font-semibold leading-7">{t(heading)}</h2>
           {lead && <p className="max-w-[68ch] text-sm text-muted-foreground">{t(lead)}</p>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        {/* Shrinkable and wrapping, so a narrow column wraps the buttons instead of
+            pushing them off the right edge (CORE-4074). */}
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {children}
     </section>
