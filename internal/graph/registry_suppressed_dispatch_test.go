@@ -1,4 +1,4 @@
-//go:build !beamfall_appstore
+//go:build !beamfall_appstore && !beamfall_noagent
 
 package graph
 

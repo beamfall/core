@@ -125,6 +125,15 @@ type Config struct {
 	// purges. Changing it requires a restart (v1 — no live toggle).
 	TrashEnabled bool
 
+	// AgentAccess caps the admin API token tiers the server accepts
+	// (CORE-4044): "off" (the default) accepts cli tokens only and hides the
+	// agent fields; "diagnostics" also accepts diagnostics tokens; "agent"
+	// accepts every tier. Set only by configuration, never through the API.
+	AgentAccess string
+	// AgentAllowProfiles lets diagnosticsBundle carry runtime profiles
+	// (CORE-4044). Off by default.
+	AgentAllowProfiles bool
+
 	// StallDiagnosis configures in-memory playback stall sampling (CORE-3842):
 	// on by default, every 15 seconds, kept for 6 hours, never sent off the
 	// server.
@@ -417,6 +426,7 @@ func Default() Config {
 		PlaybackCacheBudgetBytes: DefaultPlaybackCacheBudgetBytes,
 		EventsRetentionDays:      180,
 		TrashEnabled:             true,
+		AgentAccess:              "off",
 		StallDiagnosis: StallDiagnosisConfig{
 			Enabled:   true,
 			Interval:  15 * time.Second,
@@ -622,6 +632,16 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		}
 		cfg.TrashEnabled = enabled
 	}
+	if value, ok := lookupEnv("BEAMFALL_AGENT_ACCESS"); ok && value != "" {
+		cfg.AgentAccess = value
+	}
+	if value, ok := lookupEnv("BEAMFALL_AGENT_ALLOW_PROFILES"); ok && value != "" {
+		allow, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_AGENT_ALLOW_PROFILES: %w", err)
+		}
+		cfg.AgentAllowProfiles = allow
+	}
 	if err := parseStallDiagnosis(&cfg.StallDiagnosis, lookupEnv); err != nil {
 		return Config{}, err
 	}
@@ -763,6 +783,8 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.Int64Var(&cfg.PlaybackCacheBudgetBytes, "playback-cache-budget-bytes", cfg.PlaybackCacheBudgetBytes, "disk budget for the precomputed playback rendition cache in bytes (default 20 GiB; 0 disables the cache, ADR-0057)")
 	fs.Int64Var(&cfg.HotSegmentCacheBytes, "hot-segment-cache-bytes", cfg.HotSegmentCacheBytes, "RAM budget for the hot HLS segment fan-out cache in bytes (0 keeps segments disk-served, ADR-0057)")
 	fs.BoolVar(&cfg.TrashEnabled, "trash-enabled", cfg.TrashEnabled, "server-side trash (disabling skips autonomous deletion; restart required)")
+	fs.StringVar(&cfg.AgentAccess, "agent-access", cfg.AgentAccess, "admin API token tiers the server accepts: off (cli tokens only; default), diagnostics or agent (CORE-4044)")
+	fs.BoolVar(&cfg.AgentAllowProfiles, "agent-allow-profiles", cfg.AgentAllowProfiles, "let diagnosticsBundle carry runtime profiles (heap, goroutine stacks); off by default")
 	fs.BoolVar(&cfg.PushRegistrationEnabled, "push-registration-enabled", cfg.PushRegistrationEnabled, "accept device push tokens and enable configured push transports (ADR-0039)")
 	fs.BoolVar(&cfg.JellyfinCompat.Enabled, "jellyfin-compat-enabled", cfg.JellyfinCompat.Enabled, "enable the local Jellyfin API compatibility route group")
 	var jellyfinCompatCIDRsFlag string
@@ -950,6 +972,14 @@ func validSubtitleProviderSlug(id string) bool {
 }
 
 func validate(cfg Config) (Config, error) {
+	switch access := strings.ToLower(strings.TrimSpace(cfg.AgentAccess)); access {
+	case "", "off":
+		cfg.AgentAccess = "off"
+	case "diagnostics", "agent":
+		cfg.AgentAccess = access
+	default:
+		return Config{}, fmt.Errorf("invalid agent access %q: use off, diagnostics or agent (BEAMFALL_AGENT_ACCESS or --agent-access)", cfg.AgentAccess)
+	}
 	if cfg.Addr == "" {
 		return Config{}, errors.New("addr is required")
 	}

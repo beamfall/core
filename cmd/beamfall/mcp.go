@@ -105,8 +105,13 @@ const mcpHelp = `Usage: beamfall mcp [--server URL] [--token TOKEN]
 
 Run a Model Context Protocol server over stdio that proxies agent tool calls
 (catalog, graphql, logs, bundle, health) to a running Beamfall server.
---server defaults to BEAMFALL_SERVER, --token to BEAMFALL_TOKEN. Mint a token
-with: beamfall token create --name <name> --access cli|diagnostics|agent
+--server defaults to BEAMFALL_SERVER, --token to BEAMFALL_TOKEN.
+
+The catalog and bundle tools need the server's agent access on
+(BEAMFALL_AGENT_ACCESS=diagnostics or agent; the default, off, refuses them)
+and a diagnostics or agent token. Mint one with:
+  beamfall token create --name <name> --access diagnostics
+  beamfall token create --name <name> --access agent --expires 30d
 `
 
 func mcpCommand(ctx context.Context, args []string, stdout io.Writer) error {

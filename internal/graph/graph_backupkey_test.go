@@ -110,8 +110,9 @@ func TestBackupKeyRevealRefusesEveryTokenTier(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	handler.SetBackupKeyEscrow(&fakeBackupKeyEscrow{escrowID: "escrow-a", expiresAt: time.Now().Add(24 * time.Hour)})
+	allowAgentAccess(t, handler)
 	for _, access := range []store.APITokenAccess{store.APITokenAccessCLI, store.APITokenAccessDiagnostics, store.APITokenAccessAgent} {
-		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, time.Now().UTC())
+		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, testTokenExpiry(), time.Now().UTC())
 		if err != nil {
 			t.Fatal(err)
 		}

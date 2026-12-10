@@ -44,7 +44,7 @@ cat > "$OUT/llms.txt" <<EOF
 
 ## Operator agents
 
-- [Agent guide](agents.md): token tiers, the agentCatalog query, serverLogs filters, diagnosticsBundle and the beamfall mcp server on the private /api/graphql surface (not the /v1 contract)
+- [Agent guide](agents.md): the agent access setting (off by default), token tiers and expiry, the agentCatalog query, serverLogs filters, diagnosticsBundle and the beamfall mcp server on the private /api/graphql surface (not the /v1 contract)
 EOF
 
 {

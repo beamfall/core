@@ -24,6 +24,40 @@ type APIToken struct {
 	// Access is the token's tier (CORE-2095); it bounds which admin GraphQL
 	// fields the token may run without an Admin Session.
 	Access APITokenAccess
+	// ExpiresAt is when the token stops verifying (CORE-4044); zero means it
+	// never expires. Agent tokens always carry one.
+	ExpiresAt time.Time
+}
+
+// MaxAgentTokenLifetime bounds how far ahead an agent token's expiry may be
+// set (CORE-4044).
+const MaxAgentTokenLifetime = 90 * 24 * time.Hour
+
+// validateAPITokenExpiry applies the mint-time expiry rule: an agent token
+// needs an expiry no more than MaxAgentTokenLifetime ahead; any set expiry
+// must be in the future.
+// maxAPITokenLifetimeYears caps the expiry of any tier.
+const maxAPITokenLifetimeYears = 10
+
+func validateAPITokenExpiry(access APITokenAccess, expiresAt, now time.Time) error {
+	if expiresAt.IsZero() {
+		if access == APITokenAccessAgent {
+			return ValidationError("an agent token needs an expiry of at most 90 days")
+		}
+		return nil
+	}
+	if !expiresAt.After(now) {
+		return ValidationError("token expiry must be in the future")
+	}
+	// Bound every expiry so the millisecond column cannot overflow (UnixNano
+	// wraps after 2262); ten years is far past any sane admin credential.
+	if expiresAt.After(now.AddDate(maxAPITokenLifetimeYears, 0, 0)) {
+		return ValidationError("token expiry must be at most 10 years ahead")
+	}
+	if access == APITokenAccessAgent && expiresAt.Sub(now) > MaxAgentTokenLifetime {
+		return ValidationError("an agent token expiry must be at most 90 days ahead")
+	}
+	return nil
 }
 
 // APITokenAccess is the closed set of admin API token tiers.
@@ -62,14 +96,19 @@ var errInvalidAPIToken = errors.New("invalid API token")
 // random bytes of secret. The returned string is the only time the secret
 // leaves the store; callers must never log it.
 func (s *Store) CreateAPIToken(ctx context.Context, name string, now time.Time) (APIToken, string, error) {
-	return s.CreateAPITokenWithAccess(ctx, name, APITokenAccessCLI, now)
+	return s.CreateAPITokenWithAccess(ctx, name, APITokenAccessCLI, time.Time{}, now)
 }
 
-// CreateAPITokenWithAccess mints a token of the given tier. Only the offline
-// `beamfall token create` path passes an elevated tier.
-func (s *Store) CreateAPITokenWithAccess(ctx context.Context, name string, access APITokenAccess, now time.Time) (APIToken, string, error) {
+// CreateAPITokenWithAccess mints a token of the given tier that stops
+// verifying at expiresAt (zero: never). Only the offline `beamfall token
+// create` path passes an elevated tier; an agent token must expire within
+// MaxAgentTokenLifetime (CORE-4044).
+func (s *Store) CreateAPITokenWithAccess(ctx context.Context, name string, access APITokenAccess, expiresAt, now time.Time) (APIToken, string, error) {
 	access, err := ParseAPITokenAccess(string(access))
 	if err != nil {
+		return APIToken{}, "", err
+	}
+	if err := validateAPITokenExpiry(access, expiresAt, now); err != nil {
 		return APIToken{}, "", err
 	}
 	name = strings.TrimSpace(name)
@@ -92,12 +131,12 @@ func (s *Store) CreateAPITokenWithAccess(ctx context.Context, name string, acces
 		return APIToken{}, "", err
 	}
 	if _, err := s.catalogW.ExecContext(ctx, `
-		INSERT INTO api_token(id, name, secret_hash, created_at_ms, access)
-		VALUES (?, ?, ?, ?, ?)`,
-		id, name, hashAPITokenSecret(secret), timeToMillis(now), string(access)); err != nil {
+		INSERT INTO api_token(id, name, secret_hash, created_at_ms, access, expires_at_ms)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		id, name, hashAPITokenSecret(secret), timeToMillis(now), string(access), timeToMillis(expiresAt)); err != nil {
 		return APIToken{}, "", err
 	}
-	return APIToken{ID: id, Name: name, CreatedAt: now, Access: access}, apiTokenPrefix + id + "_" + secret, nil
+	return APIToken{ID: id, Name: name, CreatedAt: now, Access: access, ExpiresAt: expiresAt}, apiTokenPrefix + id + "_" + secret, nil
 }
 
 // APITokens lists every token row, newest first — list metadata only, no
@@ -109,7 +148,7 @@ func (s *Store) APITokens(ctx context.Context) ([]APIToken, error) {
 		return nil, err
 	}
 	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT id, name, created_at_ms, last_used_at_ms, revoked, access
+		SELECT id, name, created_at_ms, last_used_at_ms, revoked, access, expires_at_ms
 		FROM api_token ORDER BY created_at_ms DESC, id`)
 	if err != nil {
 		return nil, err
@@ -143,8 +182,8 @@ func (s *Store) RevokeAPIToken(ctx context.Context, id string) error {
 
 // VerifyAPIToken resolves a presented token string. Every failure returns
 // the same generic error — malformed, unknown, wrong secret, and revoked are
-// indistinguishable to the caller (no oracle). A successful verify stamps
-// last_used_at.
+// indistinguishable to the caller (no oracle), and so is expired (CORE-4044).
+// A successful verify stamps last_used_at.
 func (s *Store) VerifyAPIToken(ctx context.Context, token string, now time.Time) (APIToken, error) {
 	id, secret, ok := parseAPIToken(token)
 	if !ok {
@@ -157,8 +196,9 @@ func (s *Store) VerifyAPIToken(ctx context.Context, token string, now time.Time)
 	}
 	var storedHash string
 	var revoked int
-	row := s.catalogR.QueryRowContext(ctx, `SELECT secret_hash, revoked FROM api_token WHERE id = ?`, id)
-	if err := row.Scan(&storedHash, &revoked); err != nil {
+	var expiresAtMs int64
+	row := s.catalogR.QueryRowContext(ctx, `SELECT secret_hash, revoked, expires_at_ms FROM api_token WHERE id = ?`, id)
+	if err := row.Scan(&storedHash, &revoked, &expiresAtMs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// Compare against a dummy anyway so unknown ids cost the same
 			// as wrong secrets.
@@ -173,11 +213,14 @@ func (s *Store) VerifyAPIToken(ctx context.Context, token string, now time.Time)
 	if revoked != 0 {
 		return APIToken{}, errInvalidAPIToken
 	}
+	if expiresAtMs > 0 && timeToMillis(now) >= expiresAtMs {
+		return APIToken{}, errInvalidAPIToken
+	}
 	if _, err := s.catalogW.ExecContext(ctx, `UPDATE api_token SET last_used_at_ms = ? WHERE id = ?`, timeToMillis(now), id); err != nil {
 		return APIToken{}, err
 	}
 	token2, err := scanAPIToken(s.catalogR.QueryRowContext(ctx, `
-		SELECT id, name, created_at_ms, last_used_at_ms, revoked, access FROM api_token WHERE id = ?`, id))
+		SELECT id, name, created_at_ms, last_used_at_ms, revoked, access, expires_at_ms FROM api_token WHERE id = ?`, id))
 	if err != nil {
 		return APIToken{}, err
 	}
@@ -217,10 +260,10 @@ func hashAPITokenSecret(secret string) string {
 
 func scanAPIToken(scanner interface{ Scan(dest ...any) error }) (APIToken, error) {
 	var token APIToken
-	var createdAt, lastUsedAt int64
+	var createdAt, lastUsedAt, expiresAt int64
 	var revoked int
 	var access string
-	if err := scanner.Scan(&token.ID, &token.Name, &createdAt, &lastUsedAt, &revoked, &access); err != nil {
+	if err := scanner.Scan(&token.ID, &token.Name, &createdAt, &lastUsedAt, &revoked, &access, &expiresAt); err != nil {
 		return APIToken{}, err
 	}
 	token.CreatedAt = millisToTime(createdAt)
@@ -229,5 +272,8 @@ func scanAPIToken(scanner interface{ Scan(dest ...any) error }) (APIToken, error
 	}
 	token.Revoked = revoked != 0
 	token.Access = APITokenAccess(access)
+	if expiresAt > 0 {
+		token.ExpiresAt = millisToTime(expiresAt)
+	}
 	return token, nil
 }

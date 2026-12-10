@@ -935,6 +935,7 @@ func sortedKeys(m map[string]bool) []string {
 // because the request resolves instead of being refused.
 func TestConsoleFieldsRequireAdminSession(t *testing.T) {
 	handler := newTestHandler(t)
+	exposeAgentFields(handler)
 	for field := range adminFields {
 		// A bare top-level selection is enough to route the field into its
 		// dispatch group; the Admin Session guard fires before the resolver, so
@@ -962,6 +963,7 @@ func TestAdminAPITokenPassesOnlyCLIOps(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := newTestHandlerWithStore(st)
+	exposeAgentFields(handler)
 	authorize := func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+token) }
 
 	wantOps := []string{"apitokens", "backup", "libraries", "refreshlibrarymetadata", "revokeapitoken", "runjob", "scanlibrary"}
@@ -1036,8 +1038,9 @@ func TestAdminAPITokenCLIOpsEndToEnd(t *testing.T) {
 func TestAPITokenTiersBoundConsoleFields(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
+	allowAgentAccess(t, handler)
 	for _, access := range []store.APITokenAccess{store.APITokenAccessDiagnostics, store.APITokenAccessAgent} {
-		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, time.Now().UTC())
+		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, testTokenExpiry(), time.Now().UTC())
 		if err != nil {
 			t.Fatal(err)
 		}

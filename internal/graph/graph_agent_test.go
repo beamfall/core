@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/logtail"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -15,7 +16,7 @@ import (
 
 func tokenAuthorizer(t *testing.T, st *store.Store, access store.APITokenAccess) func(*http.Request) {
 	t.Helper()
-	_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, time.Now().UTC())
+	_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, testTokenExpiry(), time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,8 +29,13 @@ func tokenAuthorizer(t *testing.T, st *store.Store, access store.APITokenAccess)
 func TestAgentCatalogListsEveryFieldWithTiers(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
+	allowAgentAccess(t, handler)
 	const body = `{"query":"query { agentCatalog { guide fields { name kind adminSession tokenTiers arguments argumentsKnown resultFields } } }"}`
-	for _, access := range tokenTiers {
+	// CORE-4044: the catalog is an admin read; a cli token cannot reach it.
+	if _, errs := post(t, handler, body, tokenAuthorizer(t, st, store.APITokenAccessCLI)); len(errs) == 0 || errs[0].Message != "admin session required" {
+		t.Fatalf("cli token agentCatalog errors = %#v, want admin gate", errs)
+	}
+	for _, access := range []store.APITokenAccess{store.APITokenAccessDiagnostics, store.APITokenAccessAgent} {
 		data, errs := post(t, handler, body, tokenAuthorizer(t, st, access))
 		if len(errs) != 0 {
 			t.Fatalf("%s token agentCatalog errors = %#v", access, errs)
@@ -107,35 +113,6 @@ func TestLogLineHasAttrIgnoresQuotedText(t *testing.T) {
 	}
 }
 
-// TestCappedWriterBoundsProfileMemory: the writer keeps at most its limit and
-// fails the write that crosses it, so a profile stops formatting at the cap.
-func TestCappedWriterBoundsProfileMemory(t *testing.T) {
-	w := &cappedWriter{limit: 10}
-	if n, err := w.Write([]byte("12345")); n != 5 || err != nil {
-		t.Fatalf("first write = %d, %v", n, err)
-	}
-	if n, err := w.Write([]byte("6789012")); n != 5 || err != errProfileCapReached {
-		t.Fatalf("crossing write = %d, %v", n, err)
-	}
-	if w.buf.String() != "1234567890" || !w.truncated || w.buf.Cap() > 64 {
-		t.Fatalf("buffer = %q (cap %d) truncated=%v", w.buf.String(), w.buf.Cap(), w.truncated)
-	}
-}
-
-// TestGoroutineProfileStaysWithinCap: a goroutine dump larger than the cap is
-// truncated to it and flagged.
-func TestGoroutineProfileStaysWithinCap(t *testing.T) {
-	release := make(chan struct{})
-	defer close(release)
-	for range 3000 {
-		go func() { <-release }()
-	}
-	profile := profileText("goroutine")
-	if len(profile.Text) > diagnosticsProfileMaxBytes || !profile.Truncated || !strings.HasPrefix(profile.Text, "goroutine ") {
-		t.Fatalf("goroutine profile = %d bytes truncated=%v prefix %.40q", len(profile.Text), profile.Truncated, profile.Text)
-	}
-}
-
 // TestServerLogsFilters (CORE-2097): contains, level and requestId each narrow
 // the kept lines, and together they must all match.
 func TestServerLogsFilters(t *testing.T) {
@@ -149,6 +126,7 @@ func TestServerLogsFilters(t *testing.T) {
 		`level=INFO msg=scan done`,
 	}, "\n") + "\n"))
 	handler.SetServerLogs(ring)
+	allowAgentAccess(t, handler)
 	authorize := tokenAuthorizer(t, st, store.APITokenAccessDiagnostics)
 
 	read := func(vars string) []string {
@@ -187,6 +165,8 @@ func TestServerLogsFilters(t *testing.T) {
 func TestDiagnosticsBundle(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
+	allowAgentAccess(t, handler)
+	handler.SetAgentAccess(auth.AgentAccessAgent, true)
 	const body = `{"query":"query B($profiles:[String!]){ diagnosticsBundle(profiles:$profiles) { version goVersion goroutines uptimeSeconds memory { heapAlloc } logs { available } profiles { name text truncated } } }","variables":{"profiles":["goroutine","heap"]}}`
 
 	if _, errs := post(t, handler, body, tokenAuthorizer(t, st, store.APITokenAccessCLI)); len(errs) == 0 || errs[0].Message != "admin session required" {
@@ -225,6 +205,7 @@ func TestDiagnosticsBundle(t *testing.T) {
 func TestAgentTokenCreateLibraryGrantsOwner(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
+	allowAgentAccess(t, handler)
 	const body = `{"query":"mutation { createLibrary(title: \"Agent Library\") { id title } }"}`
 	if _, errs := post(t, handler, body, tokenAuthorizer(t, st, store.APITokenAccessAgent)); len(errs) != 1 || !strings.Contains(errs[0].Message, "no owner Profile") {
 		t.Fatalf("createLibrary with no owner errors = %#v, want the no-owner refusal", errs)

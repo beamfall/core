@@ -24,7 +24,12 @@ type AuditActor struct {
 	DeviceID      string
 	ProfileID     string
 	APITokenID    string
-	APIKeyID      string
+	// APITokenName and APITokenAccess attribute a token-authenticated
+	// operation to the operator-given token name and its tier (CORE-4044).
+	// Never the token secret.
+	APITokenName   string
+	APITokenAccess string
+	APIKeyID       string
 }
 
 type AuditRecord struct {
@@ -86,6 +91,8 @@ func (l *AuditLogger) RecordAudit(ctx context.Context, record AuditRecord) error
 			slog.String("device_id", record.Actor.DeviceID),
 			slog.String("profile_id", record.Actor.ProfileID),
 			slog.String("api_token_id", record.Actor.APITokenID),
+			slog.String("api_token_name", record.Actor.APITokenName),
+			slog.String("api_token_access", record.Actor.APITokenAccess),
 			slog.String("api_key_id", record.Actor.APIKeyID),
 		),
 	)
