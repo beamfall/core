@@ -81,6 +81,42 @@ type eventStreamState struct {
 	recheck   time.Duration
 	fallback  time.Duration
 	resolve   func(context.Context, *http.Request) (auth.Scope, error)
+	shutdown  chan struct{}
+	closed    bool
+}
+
+func (e *eventStreamState) shutdownChan() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.shutdown == nil {
+		e.shutdown = make(chan struct{})
+	}
+	return e.shutdown
+}
+
+func (e *eventStreamState) close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	e.closed = true
+	if e.shutdown == nil {
+		e.shutdown = make(chan struct{})
+	}
+	close(e.shutdown)
+}
+
+// CloseEventStreams signals every active /api/events and /v1/events SSE stream
+// to exit immediately. Register this with http.Server.RegisterOnShutdown so
+// long-lived idle event streams do not hold Shutdown until the forced-close
+// bound, while normal in-flight HTTP requests still drain gracefully.
+//
+// The close is permanent: once called, this Server refuses new event streams
+// for the rest of its life. That matches App.Run, which cannot be called twice
+// on one App, so there is no restart path that would need streams again.
+func (s *Server) CloseEventStreams() {
+	s.eventStreams.close()
 }
 
 // acquire reserves a stream slot for key, reporting false when key already
@@ -254,6 +290,14 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 		return
 	}
 
+	shutdownCh := s.eventStreams.shutdownChan()
+	select {
+	case <-shutdownCh:
+		writeError(w, r, http.StatusServiceUnavailable, "server shutting down")
+		return
+	default:
+	}
+
 	key := eventStreamKey(scope)
 	if !s.eventStreams.acquire(key, eventStreamsPerPrincipal) {
 		writeError(w, r, http.StatusTooManyRequests, "too many open event streams for this session")
@@ -272,7 +316,15 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 	flusher.Flush()
 
 	cursor := resumeCursor(r)
-	ctx := r.Context()
+	ctx, cancelStream := context.WithCancel(r.Context())
+	defer cancelStream()
+	go func() {
+		select {
+		case <-shutdownCh:
+			cancelStream()
+		case <-ctx.Done():
+		}
+	}()
 	keepalive := s.eventKeepalive()
 	recheck := s.eventScopeRecheck()
 	fallback := s.eventFallbackPoll()
