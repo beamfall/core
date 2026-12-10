@@ -172,6 +172,23 @@ test.describe("console", () => {
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
+  test("on a phone the session controls fold to one row above the section title", async ({
+    page,
+  }) => {
+    // CORE-4060: at 390x844 each section title starts in the top quarter of the
+    // screen, and the advanced switch and Lock Console stay one tap away.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const route of ["libraries", "health", "activity"]) {
+      await gotoConsole(page, route);
+      await expect(page.getByRole("switch", { name: "Show advanced settings" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Lock Console" })).toBeVisible();
+      const title = page.locator(".console-content").getByRole("heading", { level: 2 }).first();
+      await expect(title).toBeVisible();
+      const box = await title.boundingBox();
+      expect(box?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(844 / 4);
+    }
+  });
+
   test("a failed admin-session read shows a retryable error, not the lock form", async ({
     page,
   }) => {
