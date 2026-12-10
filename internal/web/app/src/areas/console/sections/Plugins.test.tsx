@@ -1421,7 +1421,11 @@ describe("Dynamic addon system controls", () => {
 
     renderStore();
     expect(await screen.findByText("tmdb-addon")).toBeVisible();
-    expect(screen.getByText("Staged plugin changes apply on next server restart.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Some plugin changes are waiting. Press Apply now, or they apply when the server next restarts.",
+      ),
+    ).toBeVisible();
 
     await user.click(screen.getByRole("switch", { name: "Offline mode" }));
     await waitFor(() => expect(setPluginRegistries).toHaveBeenCalledWith({ offlineMode: true }));
@@ -1434,26 +1438,29 @@ describe("Dynamic addon system controls", () => {
       }),
     );
 
-    await user.type(screen.getByLabelText("Bundle JSON or base64"), "eyJpZCI6ImRlbW8ifQ==");
+    await user.type(
+      screen.getByLabelText("Or paste bundle JSON or base64"),
+      "eyJpZCI6ImRlbW8ifQ==",
+    );
     await user.type(screen.getByLabelText("Signature envelope (optional)"), "eyJzaWciOiJhIn0=");
-    await user.click(screen.getByRole("button", { name: "Sideload" }));
+    await user.click(screen.getByRole("button", { name: "Install file" }));
     let dialog = await screen.findByRole("alertdialog");
     expect(
-      within(dialog).getByRole("heading", { name: "Stage this sideloaded plugin bundle?" }),
+      within(dialog).getByRole("heading", { name: "Install this plugin file?" }),
     ).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Sideload" }));
+    await user.click(within(dialog).getByRole("button", { name: "Install file" }));
     await waitFor(() =>
       expect(sideloadPlugin).toHaveBeenCalledWith("eyJpZCI6ImRlbW8ifQ==", true, "eyJzaWciOiJhIn0="),
     );
 
-    await user.click(screen.getByRole("button", { name: "Stage remove" }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
     dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "Stage remove" }));
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(removeInstalledPlugin).toHaveBeenCalledWith("existing-addon", true));
 
-    await user.click(screen.getByRole("button", { name: "Rollback (2)" }));
+    await user.click(screen.getByRole("button", { name: "Undo last change (2)" }));
     dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "Rollback (2)" }));
+    await user.click(within(dialog).getByRole("button", { name: "Undo last change (2)" }));
     await waitFor(() => expect(rollbackPlugin).toHaveBeenCalledWith(true));
   });
 
@@ -1502,19 +1509,22 @@ describe("Dynamic addon system controls", () => {
     expect(await screen.findByText("community-comics")).toBeVisible();
     expect(
       screen.getByText(
-        "Non-official servers and community addons run on server/web; mobile apps support signed official plugins only.",
+        "Third-party plugins work in the web app and on the server. The mobile apps run official plugins only.",
       ),
     ).toBeVisible();
-    expect(screen.getAllByText("Non-official").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Third-party").length).toBeGreaterThanOrEqual(2);
 
-    await user.type(screen.getByLabelText("Registry ID"), "homebrew");
-    await user.type(screen.getByLabelText("Registry name"), "Homebrew");
-    await user.type(screen.getByLabelText("Registry base URL"), "https://hb.example.org");
-    await user.type(screen.getByLabelText("Public key (KID=KEY)"), "k2=pub2");
-    await user.type(screen.getByLabelText("Author keys (KID=KEY, optional)"), "a1=apub1");
-    await user.click(screen.getByLabelText("Allow third-party plugins"));
-    await user.click(screen.getByLabelText("Allow unsigned addons"));
-    await user.click(screen.getByRole("button", { name: "Add registry" }));
+    // Name and ID fields appear once a source URL is entered.
+    expect(screen.queryByLabelText("Short name (ID)")).toBeNull();
+    await user.type(screen.getByLabelText("Source URL"), "https://hb.example.org");
+    await user.type(screen.getByLabelText("Short name (ID)"), "homebrew");
+    await user.type(screen.getByLabelText("Display name"), "Homebrew");
+    await user.click(screen.getByText("More options"));
+    await user.type(screen.getByLabelText("Signing keys (one KID=KEY per line)"), "k2=pub2");
+    await user.type(screen.getByLabelText("Developer keys (KID=KEY, optional)"), "a1=apub1");
+    await user.click(screen.getByLabelText("Allow plugins from other developers"));
+    await user.click(screen.getByLabelText("Allow unsigned plugins"));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
     await waitFor(() =>
       expect(setPluginRegistries).toHaveBeenCalledWith({
         registries: expect.arrayContaining([
@@ -1533,7 +1543,7 @@ describe("Dynamic addon system controls", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       within(dialog).getByRole("heading", {
-        name: "Stage this addon from a non-official server? It will run on server/web only (not mobile apps).",
+        name: "Install a third-party plugin?",
       }),
     ).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Install" }));
@@ -1763,7 +1773,7 @@ describe("Dynamic addon system controls", () => {
     const fetchButton = await screen.findByRole("button", { name: "Fetch keys" });
     expect(fetchButton).toBeDisabled();
 
-    const urlInput = screen.getByLabelText("Registry base URL");
+    const urlInput = screen.getByLabelText("Source URL");
     await user.type(urlInput, "https://registry.example.org");
     expect(fetchButton).toBeEnabled();
 
@@ -1782,10 +1792,18 @@ describe("Dynamic addon system controls", () => {
     await waitFor(() =>
       expect(fetchPluginRegistryKeys).toHaveBeenCalledWith("https://registry.example.org"),
     );
-    expect(screen.getByLabelText("Public key (KID=KEY)")).toHaveValue("k1=pub1\nk2=pub2");
+    expect(screen.getByLabelText("Signing keys (one KID=KEY per line)")).toHaveValue(
+      "k1=pub1\nk2=pub2",
+    );
 
-    await user.type(screen.getByLabelText("Registry ID"), "community");
-    await user.click(screen.getByRole("button", { name: "Add registry" }));
+    // Fetch keys shows what it found and pre-fills the names from the URL.
+    expect(screen.getByRole("status")).toHaveTextContent("Signing keys found: k1, k2.");
+    expect(screen.getByLabelText("Display name")).toHaveValue("registry.example.org");
+    const idInput = screen.getByLabelText("Short name (ID)");
+    expect(idInput).toHaveValue("registry-example-org");
+    await user.clear(idInput);
+    await user.type(idInput, "community");
+    await user.click(screen.getByRole("button", { name: "Add source" }));
     await waitFor(() =>
       expect(setPluginRegistries).toHaveBeenCalledWith({
         registries: [
@@ -1807,6 +1825,8 @@ describe("Dynamic addon system controls", () => {
     renderStore();
 
     const fileInput = await screen.findByLabelText("Choose .bfp or JSON file");
+    // Installing from a file is a developer option, folded away by default.
+    await user.click(screen.getByText("Developer options"));
     expect(fileInput).toHaveAttribute("accept", ".bfp,.json,application/zip,application/json");
 
     // Binary .bfp archive larger than a 32 KiB chunk to verify stack-safe base64 encoding.
@@ -1815,16 +1835,16 @@ describe("Dynamic addon system controls", () => {
     const bfpFile = new File([zipBytes], "addon.bfp", { type: "application/zip" });
     await user.upload(fileInput, bfpFile);
 
-    const artifactInput = screen.getByLabelText("Bundle JSON or base64");
+    const artifactInput = screen.getByLabelText("Or paste bundle JSON or base64");
     await waitFor(() =>
       expect((artifactInput as HTMLInputElement).value.startsWith("UEsDBBQA")).toBe(true),
     );
     expect((artifactInput as HTMLInputElement).value).toHaveLength(53_336);
     expect(screen.getByText("Selected: addon.bfp (39.1 KB)")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Sideload" }));
+    await user.click(screen.getByRole("button", { name: "Install file" }));
     const dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "Sideload" }));
+    await user.click(within(dialog).getByRole("button", { name: "Install file" }));
     await waitFor(() =>
       expect(sideloadPlugin).toHaveBeenCalledWith(
         expect.stringMatching(/^UEsDBBQA/),
@@ -1970,7 +1990,7 @@ describe("Dynamic addon system controls", () => {
     renderStore();
 
     const fileInput = await screen.findByLabelText("Choose .bfp or JSON file");
-    const artifactInput = screen.getByLabelText("Bundle JSON or base64");
+    const artifactInput = screen.getByLabelText("Or paste bundle JSON or base64");
 
     const emptyBfp = new File([], "empty.bfp", { type: "application/zip" });
     await user.upload(fileInput, emptyBfp);
@@ -1979,7 +1999,7 @@ describe("Dynamic addon system controls", () => {
       "The selected bundle file is empty.",
     );
     expect(artifactInput).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Sideload" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Install file" })).toBeDisabled();
     expect(sideloadPlugin).not.toHaveBeenCalled();
 
     const badUtf8 = new File([new Uint8Array([0xff, 0xfe, 0x7b])], "bad.json", {
@@ -2025,16 +2045,22 @@ describe("Dynamic addon system controls", () => {
     renderStore();
 
     expect(
-      await screen.findByText("Staged plugin changes apply on next server restart."),
+      await screen.findByText(
+        "Some plugin changes are waiting. Press Apply now, or they apply when the server next restarts.",
+      ),
     ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Apply Now (Hot Reload)" }));
+    await user.click(screen.getByRole("button", { name: "Apply now" }));
 
     await waitFor(() => expect(applyStagedPlugins).toHaveBeenCalledTimes(1));
-    expect(
-      await screen.findByText("Applied live (1 loaded, 1 reloaded, 0 unloaded)."),
-    ).toBeVisible();
+    expect(await screen.findByText("Changes applied.")).toBeVisible();
+    expect(screen.getByText("Started: hello-wasm")).toBeVisible();
+    expect(screen.getByText("Restarted: updater")).toBeVisible();
     await waitFor(() =>
-      expect(screen.queryByText("Staged plugin changes apply on next server restart.")).toBeNull(),
+      expect(
+        screen.queryByText(
+          "Some plugin changes are waiting. Press Apply now, or they apply when the server next restarts.",
+        ),
+      ).toBeNull(),
     );
   });
 
@@ -2126,18 +2152,22 @@ describe("Plugin store page (CORE-3966)", () => {
     renderStore();
 
     expect(
-      await screen.findByText("No plugins are available from your registries yet."),
+      await screen.findByText(
+        "No plugins are available from your sources yet. Press Refresh list to check again.",
+      ),
     ).toBeVisible();
+    // A source with nothing cached is fetched on first load, not left empty until Refresh.
+    expect(fetchPluginCatalog).toHaveBeenCalledWith({ refresh: true }, expect.anything());
   });
 
   it("shows the catalog, an empty state and a link back to installed plugins", async () => {
     renderStore();
 
     expect(await screen.findByRole("heading", { name: "Plugin store" })).toBeVisible();
-    expect(await screen.findByText("Plugin registries & addons")).toBeVisible();
+    expect(await screen.findByText("Plugin sources")).toBeVisible();
     expect(
       await screen.findByText(
-        "No plugin registries are set up yet. Add one above, or sideload a bundle below.",
+        "No plugin sources yet. Paste a source URL above and press Fetch keys.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Manage installed plugins" })).toHaveAttribute(
@@ -2209,7 +2239,7 @@ describe("Plugins App Store host firewall", () => {
     expect(screen.queryByText("Spoofed Podcasts")).toBeNull();
     expect(screen.queryByText("Adult")).toBeNull();
     expect(screen.queryByText("qBittorrent")).toBeNull();
-    expect(screen.queryByText("Plugin registries & addons")).toBeNull();
+    expect(screen.queryByText("Plugin sources")).toBeNull();
     expect(screen.queryByText("Live Diagnostics & Logs")).toBeNull();
     expect(screen.queryByRole("link", { name: "Get plugins" })).toBeNull();
     expect(fetchPluginRegistries).not.toHaveBeenCalled();
@@ -2243,7 +2273,7 @@ describe("Plugins App Store host firewall", () => {
       "href",
       "/console/plugin-store",
     );
-    expect(screen.queryByText("Plugin registries & addons")).toBeNull();
+    expect(screen.queryByText("Plugin sources")).toBeNull();
     expect(await screen.findByText("Live Diagnostics & Logs")).toBeVisible();
   });
 
@@ -2265,7 +2295,7 @@ describe("Plugins App Store host firewall", () => {
     );
 
     expect(await screen.findByText("Console home")).toBeVisible();
-    expect(screen.queryByText("Plugin registries & addons")).toBeNull();
+    expect(screen.queryByText("Plugin sources")).toBeNull();
     expect(fetchPluginRegistries).not.toHaveBeenCalled();
     expect(fetchPluginCatalog).not.toHaveBeenCalled();
   });

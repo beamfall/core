@@ -2183,6 +2183,26 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return parts.join("");
 }
 
+// registryHostLabel returns the host[:port] of a source URL, or "" when it does
+// not parse; Fetch keys uses it to pre-fill the display name.
+function registryHostLabel(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+// registryIDFromHost turns a host into a short source ID such as
+// "plugins-example-com".
+function registryIDFromHost(host: string): string {
+  return host
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
 // Browse and install from registries, manage registries, offline mode,
 // sideloads and rollbacks. Rendered by the Plugin store page (PluginStore.tsx).
 export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void }) {
@@ -2209,19 +2229,24 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
   const [sideloadFileError, setSideloadFileError] = useState<"empty" | "read" | null>(null);
   const sideloadInputRef = useRef<HTMLInputElement | null>(null);
 
-  async function loadAll(refreshCatalog: boolean, signal?: AbortSignal) {
+  async function loadAll(
+    refreshCatalog: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ regs: PluginRegistryConfigInfo; cat: PluginCatalogResultInfo } | null> {
     setLoading(true);
     try {
       const [regs, cat] = await Promise.all([
         fetchPluginRegistries(signal),
         fetchPluginCatalog({ refresh: refreshCatalog }, signal),
       ]);
-      if (signal?.aborted) return;
+      if (signal?.aborted) return null;
       setRegistryConfig(regs);
       setCatalog(cat);
       setActionFailed(false);
+      return { regs, cat };
     } catch {
       if (!signal?.aborted) setActionFailed(true);
+      return null;
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -2229,7 +2254,19 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadAll(false, controller.signal);
+    void (async () => {
+      const first = await loadAll(false, controller.signal);
+      // A source with nothing cached yet (just added, or never refreshed) would
+      // otherwise show an empty store until Refresh is pressed: fetch it now.
+      if (
+        first &&
+        !first.regs.offlineMode &&
+        (first.regs.registries ?? []).length > 0 &&
+        (first.cat.entries ?? []).length === 0
+      ) {
+        await loadAll(true, controller.signal);
+      }
+    })();
     return () => controller.abort();
   }, []);
 
@@ -2282,6 +2319,11 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
         return;
       }
       setNewKey(keys.map((k) => `${k.kid}=${k.publicKey}`).join("\n"));
+      const host = registryHostLabel(url);
+      if (host) {
+        if (!newID.trim()) setNewID(registryIDFromHost(host));
+        if (!newName.trim()) setNewName(host);
+      }
     } catch {
       setFetchKeysError(t("pluginCatalogFetchKeysFailed"));
     } finally {
@@ -2431,6 +2473,11 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
   const registries = registryConfig?.registries ?? [];
   const entries = catalog?.entries ?? [];
   const historyCount = registryConfig?.historyCount ?? 0;
+  const registryNames = new Map(registries.map((r) => [r.id, r.name || r.id]));
+  const fetchedKIDs = newKey
+    .split("\n")
+    .map((line) => line.split("=")[0]?.trim() ?? "")
+    .filter((kid) => kid.length > 0);
 
   return (
     <section className={`${CARD} p-4`} aria-label={t("pluginCatalogHeading")}>
@@ -2450,11 +2497,23 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
               role="status"
               className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
             >
-              {t("pluginCatalogHotReloadApplied", {
-                loaded: (hotReloadNotice.loaded ?? []).length,
-                reloaded: (hotReloadNotice.reloaded ?? []).length,
-                unloaded: (hotReloadNotice.unloaded ?? []).length,
-              })}
+              <p className="m-0 font-medium">{t("pluginCatalogHotReloadApplied")}</p>
+              {(
+                [
+                  ["pluginStoreHotReloadStarted", hotReloadNotice.loaded],
+                  ["pluginStoreHotReloadRestarted", hotReloadNotice.reloaded],
+                  ["pluginStoreHotReloadStopped", hotReloadNotice.unloaded],
+                ] as const
+              ).map(([key, ids]) =>
+                (ids ?? []).length > 0 ? (
+                  <p key={key} className="m-0 text-muted-foreground">
+                    {t(key, { plugins: (ids ?? []).join(", ") })}
+                  </p>
+                ) : null,
+              )}
+              {hotReloadNotice.pendingRestart && (
+                <p className="m-0 text-muted-foreground">{t("pluginStoreHotReloadPending")}</p>
+              )}
             </div>
           )}
           {catalog?.stale && (
@@ -2547,23 +2606,12 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
             </div>
           )}
 
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Input
-              aria-label={t("pluginCatalogRegistryID")}
-              placeholder={t("pluginCatalogRegistryID")}
-              value={newID}
-              onChange={(e) => setNewID(e.target.value)}
-            />
-            <Input
-              aria-label={t("pluginCatalogRegistryName")}
-              placeholder={t("pluginCatalogRegistryName")}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
+          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
+            <div className="console-control-label">{t("pluginStoreAddSourceHeading")}</div>
             <div className="flex gap-2">
               <Input
                 aria-label={t("pluginCatalogRegistryURL")}
-                placeholder={t("pluginCatalogRegistryURL")}
+                placeholder={t("pluginStoreSourceURLPlaceholder")}
                 value={newURL}
                 onChange={(e) => {
                   setNewURL(e.target.value);
@@ -2582,29 +2630,62 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                 {t(fetchingKeys ? "pluginCatalogFetchingKeys" : "pluginCatalogFetchKeys")}
               </Button>
             </div>
-            <Textarea
-              aria-label={t("pluginCatalogRegistryKey")}
-              placeholder={t("pluginCatalogRegistryKey")}
-              value={newKey}
-              rows={1}
-              className="min-h-10"
-              onChange={(e) => setNewKey(e.target.value)}
-            />
-            <Input
-              aria-label={t("pluginCatalogAuthorKey")}
-              placeholder={t("pluginCatalogAuthorKey")}
-              value={newAuthorKey}
-              onChange={(e) => setNewAuthorKey(e.target.value)}
-              className="sm:col-span-2"
-            />
             {fetchKeysError && (
-              <p role="alert" className="m-0 text-xs text-[var(--state-danger)] sm:col-span-2">
+              <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
                 {fetchKeysError}
               </p>
             )}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-4">
+            {fetchedKIDs.length > 0 && (
+              <p role="status" className="m-0 text-xs text-muted-foreground">
+                {t("pluginStoreKeysFound", { kids: fetchedKIDs.join(", ") })}
+              </p>
+            )}
+            {newURL.trim().length > 0 && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Input
+                  aria-label={t("pluginCatalogRegistryName")}
+                  placeholder={t("pluginCatalogRegistryName")}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                />
+                <Input
+                  aria-label={t("pluginCatalogRegistryID")}
+                  placeholder={t("pluginCatalogRegistryID")}
+                  value={newID}
+                  onChange={(e) => setNewID(e.target.value)}
+                />
+              </div>
+            )}
+            <details className="text-xs">
+              <summary className="cursor-pointer font-medium text-muted-foreground">
+                {t("pluginStoreSourceAdvanced")}
+              </summary>
+              <div className="mt-2 grid gap-2">
+                <Textarea
+                  aria-label={t("pluginCatalogRegistryKey")}
+                  placeholder={t("pluginCatalogRegistryKey")}
+                  value={newKey}
+                  rows={2}
+                  className="min-h-10"
+                  onChange={(e) => setNewKey(e.target.value)}
+                />
+                <Input
+                  aria-label={t("pluginCatalogAuthorKey")}
+                  placeholder={t("pluginCatalogAuthorKey")}
+                  value={newAuthorKey}
+                  onChange={(e) => setNewAuthorKey(e.target.value)}
+                />
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={newAllowUnsigned}
+                    onChange={(e) => setNewAllowUnsigned(e.target.checked)}
+                  />
+                  <span>{t("pluginCatalogAllowUnsigned")}</span>
+                </label>
+              </div>
+            </details>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-1.5 text-xs">
                 <input
                   type="checkbox"
@@ -2613,24 +2694,16 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                 />
                 <span>{t("pluginCatalogAllowThirdParty")}</span>
               </label>
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={newAllowUnsigned}
-                  onChange={(e) => setNewAllowUnsigned(e.target.checked)}
-                />
-                <span>{t("pluginCatalogAllowUnsigned")}</span>
-              </label>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || !newID.trim() || !newURL.trim()}
+                onClick={() => void addRegistry()}
+              >
+                {t("pluginCatalogAddRegistry")}
+              </Button>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy || !newID.trim() || !newURL.trim()}
-              onClick={() => void addRegistry()}
-            >
-              {t("pluginCatalogAddRegistry")}
-            </Button>
           </div>
 
           {loading ? (
@@ -2673,7 +2746,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                       )}
                     </div>
                     <div className="text-muted-foreground">
-                      {entry.registryID} · {entry.license}
+                      {registryNames.get(entry.registryID) ?? entry.registryID} · {entry.license}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -2686,6 +2759,7 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                           label={t("pluginCatalogInstall")}
                           confirm="pluginCatalogInstallUnsignedConfirm"
                           disabled={busy}
+                          actionLabel={t("pluginCatalogInstall")}
                           onConfirm={() =>
                             runCatalogMutation(() =>
                               installPluginFromCatalog(entry.pluginID, {
@@ -2695,7 +2769,12 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                               }),
                             )
                           }
-                        />
+                        >
+                          {t("pluginStoreInstallThirdPartyBody", {
+                            plugin: entry.pluginID,
+                            source: registryNames.get(entry.registryID) ?? entry.registryID,
+                          })}
+                        </ConfirmButton>
                       ) : (
                         <Button
                           type="button"
@@ -2717,7 +2796,9 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
                         onConfirm={() =>
                           runCatalogMutation(() => removeInstalledPlugin(entry.pluginID, true))
                         }
-                      />
+                      >
+                        {t("pluginStoreRemoveBody", { plugin: entry.pluginID })}
+                      </ConfirmButton>
                     )}
                   </div>
                 </div>
@@ -2725,81 +2806,86 @@ export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void 
             </div>
           )}
 
-          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-            <div className="console-control-label">{t("pluginCatalogSideloadHeading")}</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={sideloadInputRef}
-                type="file"
-                accept=".bfp,.json,application/zip,application/json"
-                className="sr-only"
-                tabIndex={-1}
-                aria-label={t("pluginCatalogSideloadFile")}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  void handleSideloadFile(file);
-                }}
-              />
-              <Button
-                type="button"
+          <details className="border-t border-[var(--border-subtle)] pt-3">
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+              {t("pluginStoreDeveloperHeading")}
+            </summary>
+            <div className="mt-2 space-y-2">
+              <div className="console-control-label">{t("pluginCatalogSideloadHeading")}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={sideloadInputRef}
+                  type="file"
+                  accept=".bfp,.json,application/zip,application/json"
+                  className="sr-only"
+                  tabIndex={-1}
+                  aria-label={t("pluginCatalogSideloadFile")}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    void handleSideloadFile(file);
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => sideloadInputRef.current?.click()}
+                >
+                  {t("pluginCatalogSideloadFile")}
+                </Button>
+                {sideloadFile && (
+                  <span className="text-xs text-muted-foreground">
+                    {t("pluginCatalogSideloadSelected", {
+                      name: sideloadFile.name,
+                      size: formatBytes(sideloadFile.size),
+                    })}
+                  </span>
+                )}
+                {sideloadFileError && (
+                  <span role="alert" className="text-xs text-[var(--state-danger)]">
+                    {t(
+                      sideloadFileError === "empty"
+                        ? "pluginCatalogSideloadEmpty"
+                        : "pluginCatalogSideloadReadFailed",
+                    )}
+                  </span>
+                )}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Input
+                  aria-label={t("pluginCatalogSideloadArtifact")}
+                  placeholder={t("pluginCatalogSideloadArtifact")}
+                  value={artifact}
+                  onChange={(e) => {
+                    setArtifact(e.target.value);
+                    setSideloadFile(null);
+                    setSideloadFileError(null);
+                  }}
+                />
+                <Input
+                  aria-label={t("pluginCatalogSideloadEnvelope")}
+                  placeholder={t("pluginCatalogSideloadEnvelope")}
+                  value={envelope}
+                  onChange={(e) => setEnvelope(e.target.value)}
+                />
+              </div>
+              <ConfirmButton
                 size="sm"
                 variant="outline"
-                disabled={busy}
-                onClick={() => sideloadInputRef.current?.click()}
-              >
-                {t("pluginCatalogSideloadFile")}
-              </Button>
-              {sideloadFile && (
-                <span className="text-xs text-muted-foreground">
-                  {t("pluginCatalogSideloadSelected", {
-                    name: sideloadFile.name,
-                    size: formatBytes(sideloadFile.size),
-                  })}
-                </span>
-              )}
-              {sideloadFileError && (
-                <span role="alert" className="text-xs text-[var(--state-danger)]">
-                  {t(
-                    sideloadFileError === "empty"
-                      ? "pluginCatalogSideloadEmpty"
-                      : "pluginCatalogSideloadReadFailed",
-                  )}
-                </span>
-              )}
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Input
-                aria-label={t("pluginCatalogSideloadArtifact")}
-                placeholder={t("pluginCatalogSideloadArtifact")}
-                value={artifact}
-                onChange={(e) => {
-                  setArtifact(e.target.value);
-                  setSideloadFile(null);
-                  setSideloadFileError(null);
-                }}
-              />
-              <Input
-                aria-label={t("pluginCatalogSideloadEnvelope")}
-                placeholder={t("pluginCatalogSideloadEnvelope")}
-                value={envelope}
-                onChange={(e) => setEnvelope(e.target.value)}
+                label={t("pluginCatalogSideloadAction")}
+                confirm="pluginCatalogSideloadConfirm"
+                disabled={busy || !artifact.trim()}
+                onConfirm={() =>
+                  runCatalogMutation(
+                    () => sideloadPlugin(artifact.trim(), true, envelope.trim() || undefined),
+                    true,
+                  )
+                }
               />
             </div>
-            <ConfirmButton
-              size="sm"
-              variant="outline"
-              label={t("pluginCatalogSideloadAction")}
-              confirm="pluginCatalogSideloadConfirm"
-              disabled={busy || !artifact.trim()}
-              onConfirm={() =>
-                runCatalogMutation(
-                  () => sideloadPlugin(artifact.trim(), true, envelope.trim() || undefined),
-                  true,
-                )
-              }
-            />
-          </div>
+          </details>
 
           {actionFailed && (
             <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
