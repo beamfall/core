@@ -23,6 +23,7 @@ const maxItemArtworkPerPoll = 40
 // satisfies it.
 type containerStore interface {
 	LibraryPluginID(ctx context.Context, id store.LibraryID) (string, error)
+	Entity(ctx context.Context, id store.EntityID, filter store.LibraryFilter) (store.Entity, error)
 	UpsertEntity(ctx context.Context, entity store.Entity) error
 	UpsertHydratedEntityRelation(ctx context.Context, relation store.EntityRelation) error
 	SubscriptionEntries(ctx context.Context, id store.SubscriptionID) ([]store.SubscriptionEntry, error)
@@ -72,6 +73,30 @@ func feedContainerKind(bundle plugin.Bundle) (kind plugin.EntityKind, relation s
 
 func containerEntityID(library store.LibraryID, kind string, id store.SubscriptionID) store.EntityID {
 	return identify.SubscriptionContainerID(library, kind, id)
+}
+
+func (p *subscriptionContainers) ContainerMissing(ctx context.Context, subscription store.Subscription) (bool, error) {
+	pluginID, err := p.store.LibraryPluginID(ctx, subscription.LibraryID)
+	if err != nil || pluginID == "" {
+		return false, err
+	}
+	bundle, ok := p.bundles.Bundle(plugin.ID(pluginID))
+	if !ok {
+		return false, nil
+	}
+	kind, _, ok := feedContainerKind(bundle)
+	if !ok {
+		return false, nil
+	}
+	id := containerEntityID(subscription.LibraryID, kind.Name, subscription.ID)
+	_, err = p.store.Entity(ctx, id, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err == nil {
+		return false, nil
+	}
+	if store.IsEntityNotFound(err) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (p *subscriptionContainers) PublishContainer(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, _ []scrape.FeedEntry) error {

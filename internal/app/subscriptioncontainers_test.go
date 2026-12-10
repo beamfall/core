@@ -11,6 +11,7 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 type fakeShowStore struct {
@@ -21,6 +22,14 @@ type fakeShowStore struct {
 
 func (f *fakeShowStore) LibraryPluginID(context.Context, store.LibraryID) (string, error) {
 	return "test.feeds", nil
+}
+func (f *fakeShowStore) Entity(_ context.Context, id store.EntityID, _ store.LibraryFilter) (store.Entity, error) {
+	for _, entity := range f.entities {
+		if entity.ID == id {
+			return entity, nil
+		}
+	}
+	return store.Entity{}, store.ErrEntityNotFound
 }
 func (f *fakeShowStore) UpsertEntity(_ context.Context, e store.Entity) error {
 	f.entities = append(f.entities, e)
@@ -145,5 +154,58 @@ func TestPublishContainerRetriesItemArtworkInsteadOfKeepingFallback(t *testing.T
 	}
 	if art.posters["m-own"] == "" {
 		t.Fatal("item poster not retried")
+	}
+}
+
+func TestContainerMissing(t *testing.T) {
+	ctx := context.Background()
+	st := &fakeShowStore{}
+	p := newSubscriptionContainers(st, fakeBundles{feedBundle()}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := store.Subscription{ID: "sub-1", LibraryID: "lib-1"}
+
+	missing, err := p.ContainerMissing(ctx, sub)
+	if err != nil || !missing {
+		t.Fatalf("before PublishContainer: missing=%t, err=%v, want true, nil", missing, err)
+	}
+
+	if err := p.PublishContainer(ctx, sub, scrape.FeedDocument{Title: "Tower"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	missing, err = p.ContainerMissing(ctx, sub)
+	if err != nil || missing {
+		t.Fatalf("after PublishContainer: missing=%t, err=%v, want false, nil", missing, err)
+	}
+
+	noContainer := newSubscriptionContainers(&fakeShowStore{}, fakeBundles{plugin.Bundle{}}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	missing, err = noContainer.ContainerMissing(ctx, sub)
+	if err != nil || missing {
+		t.Fatalf("plugin without container kind: missing=%t, err=%v, want false, nil", missing, err)
+	}
+
+	// Real store check including a restricted Library (Revealed filter).
+	realStore := storetest.Open(t)
+	lib, err := realStore.CreateLibrary(ctx, "Restricted Feed Library", true, "test.feeds", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realSub, err := realStore.AddSubscription(ctx, store.Subscription{
+		LibraryID: lib.ID,
+		FeedURL:   "https://example.com/feed.xml",
+		Root:      t.TempDir(),
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realPublisher := newSubscriptionContainers(realStore, fakeBundles{feedBundle()}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	missing, err = realPublisher.ContainerMissing(ctx, realSub)
+	if err != nil || !missing {
+		t.Fatalf("real store before PublishContainer: missing=%t, err=%v, want true, nil", missing, err)
+	}
+	if err := realPublisher.PublishContainer(ctx, realSub, scrape.FeedDocument{Title: "Tower"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	missing, err = realPublisher.ContainerMissing(ctx, realSub)
+	if err != nil || missing {
+		t.Fatalf("real store after PublishContainer: missing=%t, err=%v, want false, nil", missing, err)
 	}
 }

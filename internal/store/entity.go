@@ -67,6 +67,10 @@ type Entity struct {
 
 var errVisibleEntityNotFound = errors.New("entity not found")
 
+// ErrEntityNotFound is returned when an Entity does not exist, is in trash,
+// or is not visible under the caller's LibraryFilter.
+var ErrEntityNotFound = errVisibleEntityNotFound
+
 // IsEntityNotFound reports whether err is the error Entity returns for an
 // Entity that does not exist, is in trash or is not visible under the filter.
 func IsEntityNotFound(err error) bool {
