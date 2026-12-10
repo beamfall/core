@@ -9727,7 +9727,17 @@
           "optional": true
         },
         {
+          "name": "hybridDevicePublicKey",
+          "kind": "string",
+          "optional": true
+        },
+        {
           "name": "manifestParts",
+          "kind": "boolean",
+          "optional": true
+        },
+        {
+          "name": "manifestPlayerSpec",
           "kind": "boolean",
           "optional": true
         },
@@ -9748,6 +9758,11 @@
         {
           "name": "targetRef",
           "kind": "string"
+        },
+        {
+          "name": "wrapSuite",
+          "kind": "string",
+          "optional": true
         }
       ],
       "children": [
