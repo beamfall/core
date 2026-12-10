@@ -212,10 +212,10 @@ def check_plugin(root: Path) -> None:
 
 def check_apple(root: Path) -> None:
     registry = read(root / "Sources/BeamfallAppStorePolicy/OfficialPluginRegistry.swift")
-    allowed_match = re.search(r"allowedIDs:\s*Set<String>\s*=\s*\[(.*?)\]", registry, re.DOTALL)
-    require(allowed_match is not None, "Apple official-plugin allowlist is unrecognizable")
-    require("livetv" not in quoted_values(allowed_match.group(1)),
-            "Apple App Store allowlist admits plugin ID livetv")
+    denied_match = re.search(r"deniedIDs:\s*Set<String>\s*=\s*\[(.*?)\]", registry, re.DOTALL)
+    require(denied_match is not None, "Apple official-plugin deny list is unrecognizable")
+    require("livetv" in quoted_values(denied_match.group(1)),
+            "Apple App Store filter no longer denies plugin ID livetv")
     require("isAllowed(pluginID:" in registry and "filter(_ document:" in registry,
             "Apple App Store manifest filtering is missing")
 
