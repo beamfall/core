@@ -1,0 +1,15 @@
+## 1. Read
+
+- [ ] 1.1 `libraryTypes` read with synthesised fallback, suppression and store-host filtering
+
+## 2. Create
+
+- [ ] 2.1 `createLibrary` accepts `libraryType` and `setup`, validated before anything is stored
+- [ ] 2.2 Provider setup writes live-source secrets; values never echoed
+- [ ] 2.3 Feed setup follows each address and reports refused ones by index
+- [ ] 2.4 Feed library with no folder gets a server-managed folder (CORE-4017)
+
+## 3. Contract
+
+- [ ] 3.1 Schema, API docs and contract registry minor bump
+- [ ] 3.2 Archive after landing
