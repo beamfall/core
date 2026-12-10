@@ -975,11 +975,10 @@ func TestApprovedExtensionLiftsScheduleBlock(t *testing.T) {
 
 	// Session-scoping: a DIFFERENT managed session of the same Profile is NOT
 	// lifted by this grant. Enroll a second session for profile-managed.
-	if err := st.SetSessionProfile(ctx, "session-revoked", "profile-managed"); err == nil {
-		// session-revoked is on a revoked device, so it would fail for device reasons
-		// before the schedule check — instead assert via the store grant directly:
-		// the grant is for session-managed only.
-	}
+	// session-revoked is on a revoked device, so enrolling it may fail for device
+	// reasons before the schedule check; assert via the store grant directly
+	// instead: the grant is for session-managed only.
+	_ = st.SetSessionProfile(ctx, "session-revoked", "profile-managed")
 	granted, err := st.ActiveExtensionGrant(ctx, "profile-managed", "session-other", at)
 	if err != nil {
 		t.Fatal(err)

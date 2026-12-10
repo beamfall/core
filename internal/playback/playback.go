@@ -3286,7 +3286,7 @@ func videoPlayable(media store.Media, file store.MediaFile, streams []store.Medi
 			return false
 		}
 		if format := hdrFormat(video); len(profile.HDRFormats) > 0 && format != "" &&
-			!(asBaseLayer && isDolbyVisionFormat(format)) &&
+			(!asBaseLayer || !isDolbyVisionFormat(format)) &&
 			!slices.Contains(profile.HDRFormats, format) {
 			return false
 		}

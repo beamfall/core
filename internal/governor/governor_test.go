@@ -86,8 +86,10 @@ func TestGenerationThrottlesUnderBudget(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		g.ReleaseGeneration()
 	}
-	if !g.AcquireGeneration() || !g.AcquireGeneration() {
-		t.Fatal("budget slots unavailable after release underflow")
+	for range 2 {
+		if !g.AcquireGeneration() {
+			t.Fatal("budget slots unavailable after release underflow")
+		}
 	}
 	if g.AcquireGeneration() {
 		t.Fatal("budget exceeded after release underflow")

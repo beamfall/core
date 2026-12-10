@@ -650,9 +650,8 @@ func (s *rootState) trigger() {
 		s.timer = time.AfterFunc(s.debounce, s.fire)
 		return
 	}
-	if !s.timer.Stop() {
-		// Timer callbacks may already be running; Reset arms the next quiet period.
-	}
+	// Timer callbacks may already be running; Reset arms the next quiet period.
+	s.timer.Stop()
 	s.timer.Reset(s.debounce)
 }
 

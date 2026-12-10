@@ -52,10 +52,9 @@ func scan(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return nil
 	}
-	if enqueue {
-		// Historical flag retained for compatibility. Scan requests now always
-		// enqueue through the running server to preserve the single-writer rule.
-	}
+	// The enqueue flag is retained for compatibility only: scan requests always
+	// enqueue through the running server to preserve the single-writer rule.
+	_ = enqueue
 	var resp struct {
 		ScanLibrary cliJobInfo `json:"scanLibrary"`
 	}
