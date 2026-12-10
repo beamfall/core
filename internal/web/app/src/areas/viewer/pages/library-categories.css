@@ -155,10 +155,10 @@
  * categoryTone, CATEGORY_TONES = 7), mixed with the Library accent so the
  * page stays one family, and the name set large in the theme's text colour. */
 [data-register="viewer"] .bf-category-card[data-tone="0"] {
-  --bf-category-tone: var(--amber-500);
+  --bf-category-tone: var(--orange-500);
 }
 [data-register="viewer"] .bf-category-card[data-tone="1"] {
-  --bf-category-tone: var(--beam-500);
+  --bf-category-tone: var(--beam-gold-500);
 }
 [data-register="viewer"] .bf-category-card[data-tone="2"] {
   --bf-category-tone: var(--green-500);
@@ -173,7 +173,7 @@
   --bf-category-tone: var(--red-500);
 }
 [data-register="viewer"] .bf-category-card[data-tone="6"] {
-  --bf-category-tone: var(--brand-cyan-500);
+  --bf-category-tone: var(--beam-gold-300);
 }
 
 [data-register="viewer"] .bf-category-card[data-fill="tint"] {

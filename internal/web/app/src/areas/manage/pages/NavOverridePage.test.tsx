@@ -46,7 +46,7 @@ const manifest = {
       ],
     },
   ],
-  theme: { accentColor: "#9fd8e5" },
+  theme: { accentColor: "#e6be68" },
 } as unknown as NavigationManifest;
 
 const emptyOverride: NavOverrideInfo = {
@@ -148,7 +148,7 @@ describe("NavOverridePage", () => {
     expect(screen.getByText(/apply to everyone on this server/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Help: Accent color" })).toBeInTheDocument();
     const picker = screen.getByLabelText("Pick accent color");
-    expect(picker).toHaveValue("#9fd8e5");
+    expect(picker).toHaveValue("#e6be68");
     fireEvent.change(picker, { target: { value: "#7a3cf0" } });
     expect(screen.getByLabelText("Accent color")).toHaveValue("#7a3cf0");
     await user.click(screen.getByRole("button", { name: "Apply" }));
@@ -162,7 +162,7 @@ describe("NavOverridePage", () => {
 
     const accent = screen.getByLabelText("Accent color");
     expect(accent).toHaveValue("");
-    expect(accent).toHaveAttribute("placeholder", "#9fd8e5");
+    expect(accent).toHaveAttribute("placeholder", "#e6be68");
   });
 
   it("keeps an explicitly chosen accent, even the retired default", async () => {

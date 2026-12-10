@@ -118,7 +118,7 @@ const sessionState = {
     libraries,
     navigation,
     layouts: [homeLayout],
-    theme: { accentColor: "#9fd8e5" },
+    theme: { accentColor: "#e6be68" },
   } as NavigationManifest,
   session: {
     profileID: "p1",

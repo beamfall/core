@@ -1,6 +1,6 @@
 /* GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).
  *
- * Source: beamfall-design-system token release 1.1.0
+ * Source: beamfall-design-system token release 1.2.0
  * (tokens/releases/<release>/beamfall-tokens.css). The default preset's resolved roles for
  * both schemes live in src/styles/tokens-preset.css; src/styles/theme.css maps them onto the
  * role names, and the run-time theme seam (src/lib/theme/runtime.ts) overrides them inline.
@@ -18,15 +18,15 @@
   --paper-50: #f3f7f9;
   --paper-100: #e7eff3;
   --paper-200: #d6e3e9;
-  --brand-cyan-300: #9fd8e5;
-  --brand-cyan-500: #4ba6be;
-  --brand-cyan-700: #176a80;
-  --beam-500: #9fd8e5;
+  --beam-gold-300: #f0dcad;
+  --beam-gold-500: #e6be68;
+  --beam-gold-600: #b1832c;
+  --beam-gold-700: #806118;
   --green-500: #52bc7f;
   --cyan-500: #6f8fc9;
   --remote-blue-500: #6f8fc9;
   --iris-500: #bd81c5;
-  --amber-500: #e0b34a;
+  --orange-500: #f2943c;
   --red-500: #d96e63;
   /* radius */
   --radius-control: 6px;
@@ -82,14 +82,14 @@
   --line-soft: rgba(255, 255, 255, .10);
   --text: #eef6f8;
   --text-muted: #9bb0ba;
-  --accent: var(--beam-500);
+  --accent: var(--beam-gold-500);
   --accent-ink: var(--night-950);
   --state-direct: var(--green-500);
   --state-remote: var(--remote-blue-500);
   --state-restricted: var(--iris-500);
-  --state-warning: var(--amber-500);
+  --state-warning: var(--orange-500);
   --state-danger: var(--red-500);
-  --focus-ring: rgba(159, 216, 229, .92);
+  --focus-ring: rgba(230, 190, 104, .92);
   --shadow-card: 0 10px 24px rgba(0, 0, 0, .28);
   --shadow-window: 0 24px 60px rgba(0, 0, 0, .40);
   --artwork-scrim-lead-long: linear-gradient(90deg, var(--bg-root) 0%, color-mix(in srgb, var(--bg-root) 90%, transparent) 30%, color-mix(in srgb, var(--bg-root) 45%, transparent) 56%, transparent 80%);
@@ -110,15 +110,15 @@
   --border-strong: #657f8b;
   --text: #162128;
   --text-muted: #52656f;
-  --accent: var(--brand-cyan-500);
+  --accent: var(--beam-gold-600);
   --accent-ink: var(--night-950);
-  --accent-on-light: var(--brand-cyan-700);
+  --accent-on-light: var(--beam-gold-700);
   --state-direct: #267d4f;
   --state-remote: #3f619e;
   --state-restricted: #8f5a97;
-  --state-warning: #92670f;
+  --state-warning: #a85a19;
   --state-danger: #b8453a;
-  --focus-ring: rgba(23, 106, 128, .82);
+  --focus-ring: rgba(128, 97, 24, .82);
   --shadow-card: 0 6px 18px rgba(20, 46, 58, .10);
   --shadow-window: 0 24px 60px rgba(20, 46, 58, .16);
   --artwork-scrim-lead-long: linear-gradient(90deg, var(--bg-root) 0%, color-mix(in srgb, var(--bg-root) 90%, transparent) 30%, color-mix(in srgb, var(--bg-root) 45%, transparent) 56%, transparent 80%);
@@ -138,14 +138,14 @@
   --line-soft: rgba(255, 255, 255, .10);
   --text: #eef6f8;
   --text-muted: #9bb0ba;
-  --accent: var(--beam-500);
+  --accent: var(--beam-gold-500);
   --accent-ink: var(--night-950);
   --state-direct: var(--green-500);
   --state-remote: var(--remote-blue-500);
   --state-restricted: var(--iris-500);
-  --state-warning: var(--amber-500);
+  --state-warning: var(--orange-500);
   --state-danger: var(--red-500);
-  --focus-ring: rgba(159, 216, 229, .92);
+  --focus-ring: rgba(230, 190, 104, .92);
   --shadow-card: 0 10px 24px rgba(0, 0, 0, .28);
   --shadow-window: 0 24px 60px rgba(0, 0, 0, .40);
   --artwork-scrim-lead-long: linear-gradient(90deg, var(--bg-root) 0%, color-mix(in srgb, var(--bg-root) 90%, transparent) 30%, color-mix(in srgb, var(--bg-root) 45%, transparent) 56%, transparent 80%);

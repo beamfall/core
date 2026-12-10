@@ -55,10 +55,10 @@
 }
 
 .bf-avatar[data-tone="0"] {
-  --avatar-tone: var(--amber-500);
+  --avatar-tone: var(--orange-500);
 }
 .bf-avatar[data-tone="1"] {
-  --avatar-tone: var(--beam-500);
+  --avatar-tone: var(--beam-gold-500);
 }
 .bf-avatar[data-tone="2"] {
   --avatar-tone: var(--green-500);
@@ -73,7 +73,7 @@
   --avatar-tone: var(--red-500);
 }
 .bf-avatar[data-tone="6"] {
-  --avatar-tone: var(--brand-cyan-500);
+  --avatar-tone: var(--beam-gold-300);
 }
 .bf-avatar[data-tone="7"] {
   --avatar-tone: var(--theme-dark-text-muted);

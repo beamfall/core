@@ -34,7 +34,7 @@ export const settingsHelpManage2Strings = {
       "Hide or reorder the sections of one layout. Pick the layout first; other layouts are not changed.",
     manageNavAccentPicker: "Pick accent color",
     manageNavAccentHelp:
-      "The highlight color for buttons, links and selections. Type a hex code such as #9fd8e5 or use the color picker, then Apply. Use default restores the standard color.",
+      "The highlight color for buttons, links and selections. Type a hex code such as #e6be68 or use the color picker, then Apply. Use default restores the standard color.",
     manageNavEveryoneNote:
       "Changes on this page apply to everyone on this server, on every device.",
     manageLibPreviewClipsHelp:
@@ -78,7 +78,7 @@ export const settingsHelpManage2Strings = {
       "Masquez ou réordonnez les sections d'une disposition. Choisissez d'abord la disposition ; les autres ne sont pas modifiées.",
     manageNavAccentPicker: "Choisir la couleur d'accent",
     manageNavAccentHelp:
-      "La couleur de mise en avant des boutons, liens et sélections. Saisissez un code hexadécimal comme #9fd8e5 ou utilisez le sélecteur de couleur, puis Appliquer. Utiliser la valeur par défaut rétablit la couleur standard.",
+      "La couleur de mise en avant des boutons, liens et sélections. Saisissez un code hexadécimal comme #e6be68 ou utilisez le sélecteur de couleur, puis Appliquer. Utiliser la valeur par défaut rétablit la couleur standard.",
     manageNavEveryoneNote:
       "Les modifications de cette page s'appliquent à tous les utilisateurs de ce serveur, sur tous les appareils.",
     manageLibPreviewClipsHelp:
@@ -123,7 +123,7 @@ export const settingsHelpManage2Strings = {
       "Blenden Sie die Bereiche eines Layouts aus oder ordnen Sie sie neu. Wählen Sie zuerst das Layout; andere Layouts bleiben unverändert.",
     manageNavAccentPicker: "Akzentfarbe wählen",
     manageNavAccentHelp:
-      "Die Hervorhebungsfarbe für Schaltflächen, Links und Auswahlen. Geben Sie einen Hex-Code wie #9fd8e5 ein oder nutzen Sie die Farbauswahl, dann Anwenden. Standard verwenden stellt die übliche Farbe wieder her.",
+      "Die Hervorhebungsfarbe für Schaltflächen, Links und Auswahlen. Geben Sie einen Hex-Code wie #e6be68 ein oder nutzen Sie die Farbauswahl, dann Anwenden. Standard verwenden stellt die übliche Farbe wieder her.",
     manageNavEveryoneNote:
       "Änderungen auf dieser Seite gelten für alle auf diesem Server, auf jedem Gerät.",
     manageLibPreviewClipsHelp:
@@ -167,7 +167,7 @@ export const settingsHelpManage2Strings = {
       "Oculta o reordena las secciones de un diseño. Elige primero el diseño; los demás no cambian.",
     manageNavAccentPicker: "Elegir color de acento",
     manageNavAccentHelp:
-      "El color de resalte de botones, enlaces y selecciones. Escribe un código hexadecimal como #9fd8e5 o usa el selector de color y luego Aplicar. Usar valor predeterminado restaura el color estándar.",
+      "El color de resalte de botones, enlaces y selecciones. Escribe un código hexadecimal como #e6be68 o usa el selector de color y luego Aplicar. Usar valor predeterminado restaura el color estándar.",
     manageNavEveryoneNote:
       "Los cambios de esta página se aplican a todos en este servidor, en todos los dispositivos.",
     manageLibPreviewClipsHelp:
@@ -211,7 +211,7 @@ export const settingsHelpManage2Strings = {
       "Oculte ou reordene as secções de um esquema. Escolha primeiro o esquema; os outros não são alterados.",
     manageNavAccentPicker: "Escolher cor de destaque",
     manageNavAccentHelp:
-      "A cor de destaque de botões, ligações e seleções. Escreva um código hexadecimal como #9fd8e5 ou use o seletor de cor e depois Aplicar. Usar padrão repõe a cor normal.",
+      "A cor de destaque de botões, ligações e seleções. Escreva um código hexadecimal como #e6be68 ou use o seletor de cor e depois Aplicar. Usar padrão repõe a cor normal.",
     manageNavEveryoneNote:
       "As alterações nesta página aplicam-se a todos neste servidor, em todos os dispositivos.",
     manageLibPreviewClipsHelp:
