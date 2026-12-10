@@ -49,3 +49,23 @@ func TestStartHLSKeyframeSegmentsJourney(t *testing.T) {
 	}
 	requireNonEmptyFile(t, segs[0])
 }
+
+// io:ffmpeg-probe-copy-peak
+func TestProbeCopyPeakJourney(t *testing.T) {
+	r := newRunner(t)
+	src := fixtures(t).Path("av_basic")
+
+	peak, err := r.ProbeCopyPeak(ctx(t), src)
+	if err != nil {
+		t.Fatalf("ProbeCopyPeak(%s): %v", src, err)
+	}
+	if peak.Algorithm != ffmpeg.CopyPeakAlgorithmVersion {
+		t.Fatalf("ProbeCopyPeak(%s): algorithm %d, want %d", src, peak.Algorithm, ffmpeg.CopyPeakAlgorithmVersion)
+	}
+	if peak.Segments == 0 || peak.Duration <= 0 {
+		t.Fatalf("ProbeCopyPeak(%s): segments %d duration %v, want both > 0", src, peak.Segments, peak.Duration)
+	}
+	if peak.PeakBitsPerSecond <= 0 || peak.AverageBitsPerSecond <= 0 {
+		t.Fatalf("ProbeCopyPeak(%s): peak %d average %d, want both > 0", src, peak.PeakBitsPerSecond, peak.AverageBitsPerSecond)
+	}
+}
