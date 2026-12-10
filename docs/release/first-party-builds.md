@@ -52,6 +52,15 @@ pipeline ships, plus, if it owns one, the rollback floor of its own surface. It 
 3. Publish it with the release as `first-party-build.<surface>.json` (one file per pipeline, or
    per surface where a pipeline ships several).
 
+## Checking real client records against Core
+
+`script/first-party-builds-real-check.sh APPLE_CHECKOUT ANDROID_CHECKOUT` (clean checkouts) runs both
+client identity scripts for every shipped surface, assembles the records, validates the result and
+runs `TestRealClientBuildRecordsEnrollAndPassTheHandshake`, which enrolls each build with the
+`clientContract` and `distributionClass` the kits send and requires a servable handshake. The
+distribution class is claimed on `/api/enroll`, not on the pairing code; an App Store build that does
+not claim it enrolls as `direct` and is refused (`enrollment-not-entitled`).
+
 ## Assembling the Core release manifest
 
 For a Core release, collect the record files of every client release that ships with it into one

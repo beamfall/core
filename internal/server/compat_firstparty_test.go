@@ -195,6 +195,14 @@ func (d enrolledFirstPartyDevice) authorize(req *http.Request) {
 // presenting contract at enrollment when it is non-nil.
 func enrollFirstPartyDevice(t *testing.T, srv *Server, role capabilities.EnrollmentRole, contract *capabilities.ClientContract) enrolledFirstPartyDevice {
 	t.Helper()
+	return enrollFirstPartyDeviceIn(t, srv, role, "", contract)
+}
+
+// enrollFirstPartyDeviceIn is enrollFirstPartyDevice with the distribution
+// class the client claims on /api/enroll ("" claims none), as the native kits
+// do from their stamped BEAMFALL_CLIENT_DISTRIBUTION.
+func enrollFirstPartyDeviceIn(t *testing.T, srv *Server, role capabilities.EnrollmentRole, class string, contract *capabilities.ClientContract) enrolledFirstPartyDevice {
+	t.Helper()
 	codeReq := newJSONRequest(http.MethodPost, "/api/pairing-codes", strings.NewReader(fmt.Sprintf(`{"deviceRole":%q}`, role)))
 	authorizeManager(codeReq)
 	codeRec := compatServe(srv, codeReq)
@@ -206,7 +214,7 @@ func enrollFirstPartyDevice(t *testing.T, srv *Server, role capabilities.Enrollm
 		t.Fatal(err)
 	}
 	body, err := json.Marshal(enrollDeviceRequest{
-		EnrollRequest:  pairing.EnrollRequest{Code: code.Code, DeviceName: "Shipped " + string(role)},
+		EnrollRequest:  pairing.EnrollRequest{Code: code.Code, DeviceName: "Shipped " + string(role), DistributionClass: class},
 		ClientContract: contract,
 	})
 	if err != nil {
