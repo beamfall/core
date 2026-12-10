@@ -1,0 +1,8 @@
+- [ ] encderiv: bounded segment memory store, memory staging for plaintext segment uploads, disk spill on cap
+- [ ] hostmetrics: available-memory probe including the Linux cgroup limit
+- [ ] config: `--transcode-segment-store`, `--transcode-memory-max-bytes` and their environment variables
+- [ ] playback: memory-aware artifact reads, eviction behind the playhead, restart on an evicted segment, teardown release
+- [ ] app: resolve `auto` at startup and log the choice
+- [ ] Tests: eviction, caps and disk fallback, seek outside the window, concurrent sessions, no leaks on session end
+- [ ] Measure disk bytes written per session before and after
+- [ ] Docs: operations note on the store and the tmpfs alternative; ADR-0249 draft
