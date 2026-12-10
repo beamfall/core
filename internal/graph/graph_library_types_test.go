@@ -57,6 +57,7 @@ func typesTestBundles() []plugin.Bundle {
 					Fields: []sdk.LibrarySetupField{
 						{Name: "feeds", Type: sdk.SetupFieldURLList, Label: plugin.L("Feed addresses")},
 						{Name: "token", Type: sdk.SetupFieldSecret, Label: plugin.L("Token"), Advanced: true},
+						{Name: "private", Type: sdk.SetupFieldURLList, Label: plugin.L("Private feeds"), Secret: true, Advanced: true},
 					},
 				},
 			}},
@@ -135,7 +136,7 @@ func TestLibraryTypesListsDeclaredAndFallbackTypes(t *testing.T) {
 		t.Fatalf("fallback type = %+v", plain)
 	}
 	feed := byPlugin[typesFeedPluginID]
-	if feed.ID != "relays" || feed.Setup.Kind != sdk.LibrarySetupFeed || feed.Setup.Folders.Max != 1 || len(feed.Setup.Fields) != 2 {
+	if feed.ID != "relays" || feed.Setup.Kind != sdk.LibrarySetupFeed || feed.Setup.Folders.Max != 1 || len(feed.Setup.Fields) != 3 {
 		t.Fatalf("declared type = %+v", feed)
 	}
 	if token := feed.Setup.Fields[1]; !token.Secret || token.Default != "" || !token.Advanced {
@@ -176,9 +177,11 @@ func TestCreateLibraryTypeRefusals(t *testing.T) {
 		{"setup without type", map[string]any{"pluginID": typesFeedPluginID, "setup": []map[string]any{{"name": "feeds", "values": []string{"https://a.example/f.xml"}}}}, "setup requires a libraryType"},
 		{"type without plugin", map[string]any{"libraryType": "relays"}, "libraryType requires a plugin-bound library"},
 		{"bad shape", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "setup": []any{"feeds"}}, "setup must be a list of {name, value, values, headers}"},
-		{"invalid url", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "setup": []map[string]any{{"name": "feeds", "values": []string{"https://ok.example/f.xml", "ftp://" + typesSecretWord}}}}, "library setup refused: feeds[1]: invalid-url"},
-		{"unknown field", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "setup": []map[string]any{{"name": typesSecretWord, "value": typesSecretWord}}}, "library setup refused: unknown[0]: unknown-field"},
-		{"secret without consumer", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "setup": []map[string]any{{"name": "token", "value": typesSecretWord}}}, "library setup refused: token: rejected"},
+		{"invalid url", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "roots": []string{"/media/a"}, "setup": []map[string]any{{"name": "feeds", "values": []string{"https://ok.example/f.xml", "ftp://" + typesSecretWord}}}}, "library setup refused: feeds[1]: invalid-url"},
+		{"unknown field", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "roots": []string{"/media/a"}, "setup": []map[string]any{{"name": typesSecretWord, "value": typesSecretWord}}}, "library setup refused: unknown[0]: unknown-field"},
+		{"secret without consumer", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "roots": []string{"/media/a"}, "setup": []map[string]any{{"name": "token", "value": typesSecretWord}}}, "library setup refused: token: rejected"},
+		{"secret feed address", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "roots": []string{"/media/a"}, "setup": []map[string]any{{"name": "private", "values": []string{"https://p.example/f.xml?k=" + typesSecretWord}}}}, "library setup refused: private: rejected"},
+		{"feed without folder or media dir", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "setup": []map[string]any{{"name": "feeds", "values": []string{"https://a.example/f.xml"}}}}, "library setup refused: folders: folders-min"},
 		{"too many folders", map[string]any{"pluginID": typesFeedPluginID, "libraryType": "relays", "roots": []string{"/media/a", "/media/b"}}, "library setup refused: folders: folders-max"},
 	}
 	for _, tc := range cases {
@@ -254,32 +257,6 @@ func TestCreateFeedLibraryGetsServerFolderAndReportsFailedFollows(t *testing.T) 
 	}
 	if len(subscriptions) != 2 {
 		t.Fatalf("subscriptions = %d, want 2", len(subscriptions))
-	}
-}
-
-func TestCreateFeedLibraryWithoutMediaDirStaysRootless(t *testing.T) {
-	st := storetest.Open(t)
-	openManagerAdminSession(t, st)
-	h := newLibraryTypesTestHandler(t, st)
-	h.SetFeedProber(&addressProber{})
-	h.SetSubscriptionPoller(&recordingPoller{})
-
-	var created struct {
-		ID           string                    `json:"id"`
-		Roots        []string                  `json:"roots"`
-		SetupRefused []LibrarySetupRefusalInfo `json:"setupRefused"`
-	}
-	execGraph(t, h, authorizeManager, createTypedLibrary, map[string]any{
-		"title":       "Shows",
-		"pluginID":    typesFeedPluginID,
-		"libraryType": "relays",
-		"setup":       []map[string]any{{"name": "feeds", "values": []string{"https://up.example/a.xml"}}},
-	}, "createLibrary", &created)
-	if created.ID == "" || len(created.Roots) != 0 {
-		t.Fatalf("created = %+v", created)
-	}
-	if len(created.SetupRefused) != 1 || created.SetupRefused[0].Field != "feeds" || created.SetupRefused[0].Index != 0 {
-		t.Fatalf("setupRefused = %+v", created.SetupRefused)
 	}
 }
 
