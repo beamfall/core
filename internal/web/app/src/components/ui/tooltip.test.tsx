@@ -13,8 +13,7 @@ afterEach(cleanup);
 const SLOW = { timeout: 5000 };
 
 describe("ActionTooltip", () => {
-  it("shows on hover and focus, keeps aria-hidden on popup, and dismisses on Escape", async () => {
-    const user = userEvent.setup();
+  function renderPlayButton() {
     render(
       <TooltipProvider>
         <ActionTooltip label="Play episode">
@@ -24,19 +23,32 @@ describe("ActionTooltip", () => {
         </ActionTooltip>
       </TooltipProvider>,
     );
+    return screen.getByRole("button", { name: "Play episode" });
+  }
 
-    const btn = screen.getByRole("button", { name: "Play episode" });
+  it("shows on hover, keeps aria-hidden on popup, and dismisses on Escape", async () => {
+    const user = userEvent.setup();
+    const btn = renderPlayButton();
+
     await user.hover(btn);
     const popup = await screen.findByText("Play episode", undefined, SLOW);
     expect(popup).toHaveAttribute("aria-hidden", "true");
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByText("Play episode")).toBeNull(), SLOW);
-    await user.unhover(btn);
+  });
+
+  // Focus gets its own render: a pointer leave arms the provider's 80ms close
+  // timer, which closes a tooltip that focus opens inside that window. Testing
+  // focus after unhover in the same render raced that timer (CORE-3971).
+  it("shows on keyboard focus with aria-hidden on popup", async () => {
+    const user = userEvent.setup();
+    const btn = renderPlayButton();
 
     await user.tab();
     expect(btn).toHaveFocus();
-    expect(await screen.findByText("Play episode", undefined, SLOW)).toBeInTheDocument();
+    const popup = await screen.findByText("Play episode", undefined, SLOW);
+    expect(popup).toHaveAttribute("aria-hidden", "true");
   });
 
   it("suppresses the tooltip when disabled is true", async () => {
