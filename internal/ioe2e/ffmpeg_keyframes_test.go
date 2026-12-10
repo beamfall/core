@@ -30,6 +30,26 @@ func TestProbeKeyframesJourney(t *testing.T) {
 	}
 }
 
+// io:ffmpeg-probe-copy-peak
+func TestProbeCopyPeakJourney(t *testing.T) {
+	r := newRunner(t)
+	src := fixtures(t).Path("av_basic")
+
+	peak, err := r.ProbeCopyPeak(ctx(t), src)
+	if err != nil {
+		t.Fatalf("ProbeCopyPeak(%s): %v", src, err)
+	}
+	if peak.Segments <= 0 {
+		t.Fatalf("ProbeCopyPeak(%s): %d segments, want > 0", src, peak.Segments)
+	}
+	if peak.AverageBitsPerSecond <= 0 {
+		t.Fatalf("ProbeCopyPeak(%s): average %d bit/s, want > 0", src, peak.AverageBitsPerSecond)
+	}
+	if peak.PeakBitsPerSecond < peak.AverageBitsPerSecond {
+		t.Fatalf("ProbeCopyPeak(%s): peak %d below average %d", src, peak.PeakBitsPerSecond, peak.AverageBitsPerSecond)
+	}
+}
+
 // io:ffmpeg-start-hls-keyframe-segments
 func TestStartHLSKeyframeSegmentsJourney(t *testing.T) {
 	r := newRunner(t)
