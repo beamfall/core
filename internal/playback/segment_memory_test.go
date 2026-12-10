@@ -268,3 +268,32 @@ func TestSegmentMemoryPublishWakesWaiter(t *testing.T) {
 		t.Fatalf("segment published at 200ms was served after %s: woken by the safety poll", elapsed)
 	}
 }
+
+// A segment resolved from memory and evicted by a request far ahead before it
+// is opened must re-resolve and restart the encoder there, not 404 (CORE-4034).
+func TestSegmentMemoryEvictedBetweenResolveAndOpenRestarts(t *testing.T) {
+	t.Parallel()
+	sessions, transcoder, _ := newMemorySessions(t, 1<<20, 1<<20, 30)
+	key := SessionKey{SessionID: "session-default", MediaID: "media-alpha"}
+	for segment := range 20 {
+		openSegment(t, sessions, key, segment)
+	}
+	const resolved = 12
+	name := fmt.Sprintf("720p/seg%05d.m4s", resolved)
+	artifact, err := sessions.LiveArtifactShaped(context.Background(), key, fakeSourcePath, 120, 1280, 720, false, false, copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, name)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	defer artifact.Release()
+	// Serving a segment past the rewind window releases the resolved one.
+	openSegment(t, sessions, key, resolved+memoryRewindSegments+1)
+	file, _, err := artifact.OpenPlain()
+	if err != nil {
+		t.Fatalf("open %s after eviction: %v", name, err)
+	}
+	_ = file.Close()
+	starts := transcoder.segmentStartsSnapshot()
+	if len(starts) != 2 || starts[1] != resolved {
+		t.Fatalf("segmentStarts = %v, want a restart at %d", starts, resolved)
+	}
+}

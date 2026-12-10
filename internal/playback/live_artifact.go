@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,6 +138,10 @@ func openLiveClaim[T io.Closer](a *LiveArtifact, open func(string) (T, error)) (
 					_ = file.Close()
 				}
 				err = valid
+			} else if a.ctx != nil && errors.Is(err, fs.ErrNotExist) && a.evictedFromMemory(claim.path) {
+				// Released from segment memory after it was resolved:
+				// resolving again restarts the encoder there (CORE-4034).
+				err = ErrArtifactChanged
 			} else {
 				if errors.Is(err, fs.ErrNotExist) {
 					err = errors.Join(ErrNotFound, err)
@@ -152,6 +157,34 @@ func openLiveClaim[T io.Closer](a *LiveArtifact, open func(string) (T, error)) (
 			return zero, err
 		}
 	}
+}
+
+// evictedFromMemory reports whether path names a media segment that
+// evictBehind has released from segment memory. Encoder segments are checked
+// against the eviction mark directly, joined segments by their first part.
+func (a *LiveArtifact) evictedFromMemory(path string) bool {
+	h := a.session
+	if h.segMem == nil {
+		return false
+	}
+	rung, ok := h.rung(filepath.Base(filepath.Dir(path)))
+	if !ok {
+		return false
+	}
+	var segment int
+	name := filepath.Base(path)
+	if match := segmentName.FindStringSubmatch(name); match != nil {
+		segment, _ = strconv.Atoi(match[1])
+	} else if match := joinedSegmentName.FindStringSubmatch(name); match != nil {
+		n, _ := strconv.Atoi(match[1])
+		segment, _ = h.encoderSegments(rung, n)
+	} else {
+		return false
+	}
+	a.manager.mu.Lock()
+	defer a.manager.mu.Unlock()
+	mark, ok := h.evictedBelow[rung.ID]
+	return ok && segment < mark
 }
 
 // ArtifactFile reads one plain live artifact: a scratch file, or a segment
