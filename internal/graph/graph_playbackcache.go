@@ -31,8 +31,37 @@ type PlaybackCacheController interface {
 	// EvictOverBudget runs an immediate disk-budget eviction pass, returning how
 	// many cache objects were evicted.
 	EvictOverBudget(ctx context.Context) (int, error)
-	// BudgetBytes reports the configured disk budget the eviction governs.
+	// BudgetBytes reports the effective disk budget the eviction governs.
 	BudgetBytes() int64
+}
+
+// PlaybackCacheStatsSource is the optional part of a PlaybackCacheController
+// that reports the self-cleaning cache's counters (CORE-4029).
+type PlaybackCacheStatsSource interface {
+	CacheStats() PlaybackCacheStats
+}
+
+// PlaybackCacheStats is the in-memory cache activity since the server started:
+// configured cap, lookups that found or missed a precomputed rendition, and
+// the self-cleaning passes.
+type PlaybackCacheStats struct {
+	ConfiguredBudgetBytes int64
+	BudgetExplicit        bool
+	Hits                  int64
+	Misses                int64
+	Sweeps                int64
+	TotalBytesFreed       int64
+	LastSweepAt           string
+	LastSweepBytesFreed   int64
+	LastSweepStaging      int
+	LastSweepEvicted      []PlaybackCacheEvictCount
+}
+
+// PlaybackCacheEvictCount is how many renditions one cleanup pass evicted
+// for one reason (media-gone, source-gone, superseded, idle, budget).
+type PlaybackCacheEvictCount struct {
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
 }
 
 // PlaybackCacheInfo is the cache-health snapshot on the wire (ADR-0057
@@ -46,6 +75,20 @@ type PlaybackCacheInfo struct {
 	Evicted     int   `json:"evicted"`
 	ReadyBytes  int64 `json:"readyBytes"`
 	BudgetBytes int64 `json:"budgetBytes"`
+	// Self-cleaning cache activity (CORE-4029). BudgetBytes above is the
+	// effective budget; ConfiguredBudgetBytes is the operator cap it is
+	// derived from. Counters are in memory and restart at zero with the
+	// server. LastSweepAt is RFC 3339, empty before the first pass.
+	ConfiguredBudgetBytes int64                     `json:"configuredBudgetBytes"`
+	BudgetExplicit        bool                      `json:"budgetExplicit"`
+	Hits                  int64                     `json:"hits"`
+	Misses                int64                     `json:"misses"`
+	Sweeps                int64                     `json:"sweeps"`
+	TotalBytesFreed       int64                     `json:"totalBytesFreed"`
+	LastSweepAt           string                    `json:"lastSweepAt"`
+	LastSweepBytesFreed   int64                     `json:"lastSweepBytesFreed"`
+	LastSweepStaging      int                       `json:"lastSweepStagingRemoved"`
+	LastSweepEvicted      []PlaybackCacheEvictCount `json:"lastSweepEvicted"`
 }
 
 // PlaybackCacheOpResult reports the outcome of a cache mutation: how many cache
@@ -76,6 +119,21 @@ func (h *Handler) playbackRenditionCache(ctx context.Context) (PlaybackCacheInfo
 	if h.playbackCache != nil {
 		info.Configured = true
 		info.BudgetBytes = h.playbackCache.BudgetBytes()
+		info.ConfiguredBudgetBytes = info.BudgetBytes
+		if source, ok := h.playbackCache.(PlaybackCacheStatsSource); ok {
+			stats := source.CacheStats()
+			info.ConfiguredBudgetBytes = stats.ConfiguredBudgetBytes
+			info.BudgetExplicit = stats.BudgetExplicit
+			info.Hits, info.Misses = stats.Hits, stats.Misses
+			info.Sweeps, info.TotalBytesFreed = stats.Sweeps, stats.TotalBytesFreed
+			info.LastSweepAt = stats.LastSweepAt
+			info.LastSweepBytesFreed = stats.LastSweepBytesFreed
+			info.LastSweepStaging = stats.LastSweepStaging
+			info.LastSweepEvicted = stats.LastSweepEvicted
+		}
+	}
+	if info.LastSweepEvicted == nil {
+		info.LastSweepEvicted = []PlaybackCacheEvictCount{}
 	}
 	return info, nil
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -22,11 +23,15 @@ import (
 )
 
 const (
-	PrecomputeJobKind                store.JobKind = "playback.precompute"
-	PrecomputeEvictJobKind           store.JobKind = "playback.precompute.evict"
-	precomputeEvictDedupeKey                       = "playback-precompute-evict"
-	maxPrecomputeInitBytes                         = 16 << 20
-	maxPrecomputeCiphertextInitBytes               = maxPrecomputeInitBytes + (1 << 20)
+	PrecomputeJobKind        store.JobKind = "playback.precompute"
+	PrecomputeEvictJobKind   store.JobKind = "playback.precompute.evict"
+	precomputeEvictDedupeKey               = "playback-precompute-evict"
+	// PrecomputeDropWatchedJobKind drops one watched Media's renditions
+	// (CORE-4029); its dedupe key is per Media.
+	PrecomputeDropWatchedJobKind      store.JobKind = "playback.precompute.drop-watched"
+	precomputeDropWatchedDedupePrefix               = "playback-precompute-drop-watched:"
+	maxPrecomputeInitBytes                          = 16 << 20
+	maxPrecomputeCiphertextInitBytes                = maxPrecomputeInitBytes + (1 << 20)
 )
 
 var (
@@ -130,11 +135,14 @@ func NewPrecomputeResourceGovernor(budget int64) *PrecomputeResourceGovernor {
 }
 
 func (g *PrecomputeResourceGovernor) Reserve(estimateBytes int64, readyBytes func() (int64, error)) (*PrecomputeReservation, error) {
-	if g == nil || g.budget <= 0 || estimateBytes <= 0 || readyBytes == nil {
+	if g == nil || estimateBytes <= 0 || readyBytes == nil {
 		return nil, ErrPrecomputeAdmission
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.budget <= 0 {
+		return nil, ErrPrecomputeAdmission
+	}
 	ready, err := readyBytes()
 	if err != nil {
 		return nil, err
@@ -160,6 +168,28 @@ func (r *PrecomputeReservation) Release() {
 	})
 }
 
+// SetBudget replaces the admission budget, for the adaptive budget that
+// follows free disk on the cache volume (CORE-4029). Reservations already
+// admitted keep running; only new admissions see the new budget.
+func (g *PrecomputeResourceGovernor) SetBudget(budget int64) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.budget = max(budget, 0)
+	g.mu.Unlock()
+}
+
+// Budget is the current admission budget.
+func (g *PrecomputeResourceGovernor) Budget() int64 {
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.budget
+}
+
 func (g *PrecomputeResourceGovernor) reservedBytes() int64 {
 	if g == nil {
 		return 0
@@ -169,9 +199,18 @@ func (g *PrecomputeResourceGovernor) reservedBytes() int64 {
 	return g.reserved
 }
 
+// PrecomputeEvictJobHandler runs the cache's self-cleaning pass
+// (CleanPrecomputeCache) for each eviction job. Budget, when set, supplies the
+// effective budget at run time in place of the payload's, so the adaptive
+// budget applies to scheduled jobs queued before free disk changed; it runs
+// first so the pass sees the budget it publishes. Stats keeps the result.
 type PrecomputeEvictJobHandler struct {
-	Store *store.Store
-	Now   func() time.Time
+	Store  *store.Store
+	Now    func() time.Time
+	Budget func(context.Context) int64
+	Policy PrecomputeCleanupPolicy
+	Stats  *PrecomputeCacheStats
+	Logger *slog.Logger
 }
 
 func RequestPrecomputeRendition(ctx context.Context, st *store.Store, req PrecomputeRequest, now time.Time) (store.Job, error) {
@@ -512,6 +551,40 @@ func RequestPrecomputeEviction(ctx context.Context, st *store.Store, cacheRoot s
 		Payload:   payload,
 		CreatedAt: now,
 		RunAfter:  now,
+	})
+}
+
+// PrecomputeDropWatchedPayload names the Media whose renditions to drop.
+type PrecomputeDropWatchedPayload struct {
+	CacheRoot string        `json:"cache_root"`
+	MediaID   store.MediaID `json:"media_id"`
+}
+
+// RequestPrecomputeDropWatched queues the drop of a Media's renditions after
+// it turned watched, delayed so the finishing play winds down first. Queuing
+// it twice for one Media keeps one job.
+func RequestPrecomputeDropWatched(ctx context.Context, st *store.Store, cacheRoot string, mediaID store.MediaID, now time.Time) (store.Job, error) {
+	if st == nil {
+		return store.Job{}, errors.New("store is required")
+	}
+	if strings.TrimSpace(cacheRoot) == "" {
+		return store.Job{}, errors.New("cache root is required")
+	}
+	if mediaID == "" {
+		return store.Job{}, errors.New("media ID is required")
+	}
+	payload, err := json.Marshal(PrecomputeDropWatchedPayload{CacheRoot: cacheRoot, MediaID: mediaID})
+	if err != nil {
+		return store.Job{}, err
+	}
+	now = normalizePrecomputeTime(now)
+	return st.EnqueueJob(ctx, store.Job{
+		Kind:      PrecomputeDropWatchedJobKind,
+		Class:     store.JobClassBackground,
+		DedupeKey: precomputeDropWatchedDedupePrefix + string(mediaID),
+		Payload:   payload,
+		CreatedAt: now,
+		RunAfter:  now.Add(DefaultPrecomputeWatchedDelay),
 	})
 }
 
@@ -1220,8 +1293,52 @@ func (h PrecomputeEvictJobHandler) Handle(ctx context.Context, job store.Job) er
 	if err := json.Unmarshal(job.Payload, &payload); err != nil {
 		return fmt.Errorf("precompute eviction payload: %w", err)
 	}
-	_, err := EvictPrecomputedRenditionsOverBudget(ctx, h.Store, payload.CacheRoot, payload.MaxBytes, h.now())
+	_, err := h.Clean(ctx, payload.CacheRoot, payload.MaxBytes)
 	return err
+}
+
+// HandleDropWatched runs one PrecomputeDropWatchedJobKind job.
+func (h PrecomputeEvictJobHandler) HandleDropWatched(ctx context.Context, job store.Job) error {
+	if h.Store == nil {
+		return errors.New("store is required")
+	}
+	var payload PrecomputeDropWatchedPayload
+	if err := json.Unmarshal(job.Payload, &payload); err != nil {
+		return fmt.Errorf("precompute drop-watched payload: %w", err)
+	}
+	result, err := DropWatchedPrecomputedRenditions(ctx, h.Store, payload.CacheRoot, payload.MediaID, h.now())
+	h.Stats.RecordWatchedDrop(result)
+	if h.Logger != nil && (len(result.Evicted) > 0 || err != nil) {
+		attrs := []any{"media_id", payload.MediaID, "bytes_freed", result.BytesFreed}
+		if err != nil {
+			attrs = append(attrs, "error", err)
+		}
+		h.Logger.InfoContext(ctx, "playback renditions of watched media dropped", attrs...)
+	}
+	return err
+}
+
+// Clean runs one self-cleaning pass now, outside the job queue: the server
+// calls it at startup once the residue sweep has run.
+func (h PrecomputeEvictJobHandler) Clean(ctx context.Context, cacheRoot string, maxBytes int64) (PrecomputeCleanupResult, error) {
+	policy := h.Policy
+	policy.MaxBytes = maxBytes
+	if h.Budget != nil {
+		policy.MaxBytes = h.Budget(ctx)
+	}
+	result, err := CleanPrecomputeCache(ctx, h.Store, cacheRoot, policy, h.now())
+	h.Stats.RecordCleanup(result)
+	if h.Logger != nil && (len(result.Evicted) > 0 || result.StagingRemoved > 0 || err != nil) {
+		attrs := []any{"budget_bytes", policy.MaxBytes, "bytes_freed", result.BytesFreed, "staging_removed", result.StagingRemoved}
+		for reason, n := range result.Evicted {
+			attrs = append(attrs, "evicted_"+string(reason), n)
+		}
+		if err != nil {
+			attrs = append(attrs, "error", err)
+		}
+		h.Logger.InfoContext(ctx, "playback rendition cache cleaned", attrs...)
+	}
+	return result, err
 }
 
 func (h PrecomputeEvictJobHandler) now() time.Time {
@@ -1243,33 +1360,8 @@ func EvictPrecomputedRenditionsOverBudget(ctx context.Context, st *store.Store, 
 	// The store can commit some evictions before a later one fails. Remove
 	// the committed artifacts even when the rest of the eviction must retry.
 	evicted, cleanupErr := st.EvictPlaybackRenditionsOverBudget(ctx, maxBytes, now)
-	var root *os.Root
-	if len(evicted) != 0 {
-		var openErr error
-		root, openErr = os.OpenRoot(cacheRoot)
-		if openErr == nil {
-			defer root.Close()
-		} else if !errors.Is(openErr, os.ErrNotExist) {
-			cleanupErr = errors.Join(cleanupErr, openErr)
-		}
-	}
-	for _, rendition := range evicted {
-		if err := validateKnownRungID(rendition.RungID, rendition.Height); err != nil {
-			cleanupErr = errors.Join(cleanupErr, err)
-			continue
-		}
-		relative, ok := precomputeCacheRelativePath(cacheRoot, rendition.Path)
-		if !ok {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("playback rendition %s path outside cache root", rendition.ID))
-			continue
-		}
-		if root != nil {
-			if err := removeRootedEntry(root, relative); err != nil {
-				cleanupErr = errors.Join(cleanupErr, err)
-			}
-		}
-	}
-	return evicted, cleanupErr
+	_, err := removeEvictedRenditions(cacheRoot, evicted)
+	return evicted, errors.Join(cleanupErr, err)
 }
 
 // precomputeCacheRelativePath translates a catalog path for rooted operations.

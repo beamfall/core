@@ -673,6 +673,7 @@ type Service struct {
 	quirks         QuirkDB
 	composer       PictureComposer
 	composedCache  string
+	cacheStats     *PrecomputeCacheStats
 	observed       observations
 
 	decisionLookup  decisionLookup
@@ -1703,6 +1704,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	if composed, live, ok, err := s.composedChoice(ctx, scope, grant, suffix, media, file, profile, hlsAudio, expiresAt, ov, transcodeRefusal, audio.overridesDefault()); err != nil {
 		return decision{}, err
 	} else if ok {
+		s.cacheStats.RecordLookup(!live)
 		verdict := DecisionPrecomputedRendition
 		if live {
 			verdict = DecisionTranscode
@@ -1812,7 +1814,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	if grant.BurnSubtitleIndex == 0 && !audio.overridesDefault() {
 		if cached, ok, err := s.cachedRenditionChoice(ctx, scope, grant, suffix, media.ID, file.ContentFingerprint, profile, sourceVideo, sourceHasAudio, hlsAudio, expiresAt, ov); err != nil {
 			return decision{}, err
-		} else if ok {
+		} else if s.cacheStats.RecordLookup(ok); ok {
 			reason := "cached-rendition"
 			// The cache is consulted before the video-copy rung, so only a
 			// direct play the ceiling refused would have beaten it.

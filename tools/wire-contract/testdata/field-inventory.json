@@ -3252,12 +3252,22 @@
       "tier": "admin",
       "children": [
         "budgetBytes",
+        "budgetExplicit",
         "configured",
+        "configuredBudgetBytes",
         "evicted",
         "failed",
         "generating",
+        "hits",
+        "lastSweepAt",
+        "lastSweepBytesFreed",
+        "lastSweepEvicted",
+        "lastSweepStagingRemoved",
+        "misses",
         "ready",
-        "readyBytes"
+        "readyBytes",
+        "sweeps",
+        "totalBytesFreed"
       ]
     },
     {

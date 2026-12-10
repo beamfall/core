@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -847,6 +848,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// budget eviction sweeps. Disk-backed under DataDir, never a Library Version.
 	precomputeCacheRoot := filepath.Join(cfg.DataDir, "playback-cache")
 	precomputeAdmission := playback.NewPrecomputeResourceGovernor(cfg.PlaybackCacheBudgetBytes)
+	// The effective budget follows free disk on the cache volume (CORE-4029);
+	// each cleanup pass recomputes it and hands it to admission.
+	precomputeBudget := &playbackCacheBudget{
+		store:      st,
+		probeDir:   precomputeCacheRoot,
+		configured: cfg.PlaybackCacheBudgetBytes,
+		explicit:   cfg.PlaybackCacheBudgetExplicit,
+		governor:   precomputeAdmission,
+		freeBytes:  freeBytesOnFS,
+		logger:     logger,
+	}
+	precomputeStats := playback.NewPrecomputeCacheStats()
 	precomputeHandler := playback.PrecomputeJobHandler{
 		Store:     st,
 		Generator: playback.FFmpegPrecomputeGenerator{Runner: ffmpegRunner, Composer: composers.generationComposer()},
@@ -860,9 +873,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 		return jobs.Result{}, err
 	}))
-	precomputeEvictHandler := playback.PrecomputeEvictJobHandler{Store: st, Now: time.Now}
+	precomputeEvictHandler := playback.PrecomputeEvictJobHandler{
+		Store:  st,
+		Now:    time.Now,
+		Budget: precomputeBudget.Effective,
+		Stats:  precomputeStats,
+		Logger: logger,
+	}
 	jobRegistry.Register(playback.PrecomputeEvictJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		return jobs.Result{}, precomputeEvictHandler.Handle(ctx, job)
+	})
+	jobRegistry.Register(playback.PrecomputeDropWatchedJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		return jobs.Result{}, precomputeEvictHandler.HandleDropWatched(ctx, job)
 	})
 	// Composed-picture sweep (ADR-0057 §2 Schedule trigger): enqueues the
 	// missing composed rendition of each Media whose plugin describes a picture.
@@ -881,6 +903,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if _, err := playback.SweepPrecomputeResidue(ctx, st, precomputeCacheRoot); err != nil {
 		_ = st.Close()
 		return nil, err
+	}
+	// Self-clean once at startup (CORE-4029) so a cache left over budget,
+	// orphaned or full of superseded renditions shrinks before the first
+	// hourly pass. A zero budget disables the cache, so the pass empties
+	// what an earlier run left. A failure is logged, not fatal: the cache is
+	// disposable.
+	if _, err := precomputeEvictHandler.Clean(ctx, precomputeCacheRoot, cfg.PlaybackCacheBudgetBytes); err != nil {
+		logger.Warn("playback rendition cache startup cleanup failed", "error", err)
 	}
 	if _, err := jobRegistry.Resume(ctx, time.Now()); err != nil {
 		_ = st.Close()
@@ -968,6 +998,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// ComposedPicture names, and a live play queues the precomputed rendition
 	// (only with a cache budget; with none, admission refuses every render).
 	hlsSessions.SetPictureComposer(composers.generationComposer())
+	playbackInfo.SetPrecomputeCacheStats(precomputeStats)
 	if cfg.PlaybackCacheBudgetBytes > 0 {
 		playbackInfo.SetComposedCacheRoot(precomputeCacheRoot)
 	}
@@ -1360,6 +1391,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			store:     st,
 			cacheRoot: precomputeCacheRoot,
 			budget:    cfg.PlaybackCacheBudgetBytes,
+			explicit:  cfg.PlaybackCacheBudgetExplicit,
+			effective: precomputeBudget.Effective,
+			evictor:   precomputeEvictHandler,
+			stats:     precomputeStats,
 			now:       time.Now,
 			wake:      jobWake,
 			composer:  composers.playbackComposer(),
@@ -1837,7 +1872,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			inventory: inventory,
 		})
 	}
-	var watchedObservers []graph.WatchedObserver
+	// CORE-4029: a watched Media's precomputed renditions are dropped in
+	// the background once no Profile still has it in progress or next up.
+	watchedObservers := []graph.WatchedObserver{precomputeWatchedObserver{store: st, cacheRoot: precomputeCacheRoot, logger: logger}}
 	if scrobbleDispatcher != nil {
 		watchedObservers = append(watchedObservers, scrobbleWatchedObserver{dispatcher: scrobbleDispatcher, targets: newScrobbleTargetResolver(st, plugins)})
 		// MUSIC-7 (ADR-0098 area 7): the read-only status source (dead-letter +
@@ -4001,6 +4038,12 @@ type playbackCacheController struct {
 	store     *store.Store
 	cacheRoot string
 	budget    int64
+	explicit  bool
+	// effective, when set, is the adaptive budget; evictor runs the
+	// self-cleaning pass and stats holds its counters (CORE-4029).
+	effective func(context.Context) int64
+	evictor   playback.PrecomputeEvictJobHandler
+	stats     *playback.PrecomputeCacheStats
 	now       func() time.Time
 	wake      *jobWake
 	// composer, when set, lets a picture-less Media precompute as its
@@ -4027,12 +4070,53 @@ func (c playbackCacheController) PrecomputeMedia(ctx context.Context, mediaID st
 	return len(jobs), err
 }
 
+// EvictOverBudget runs the full self-cleaning pass now, with the effective
+// budget (CORE-4029).
 func (c playbackCacheController) EvictOverBudget(ctx context.Context) (int, error) {
-	evicted, err := playback.EvictPrecomputedRenditionsOverBudget(ctx, c.store, c.cacheRoot, c.budget, c.clock())
-	return len(evicted), err
+	if c.evictor.Store == nil {
+		evicted, err := playback.EvictPrecomputedRenditionsOverBudget(ctx, c.store, c.cacheRoot, c.BudgetBytes(), c.clock())
+		return len(evicted), err
+	}
+	result, err := c.evictor.Clean(ctx, c.cacheRoot, c.budget)
+	n := 0
+	for _, count := range result.Evicted {
+		n += count
+	}
+	return n, err
 }
 
-func (c playbackCacheController) BudgetBytes() int64 { return c.budget }
+// BudgetBytes is the effective budget: the configured cap, shrunk to the
+// cache volume's free disk unless the operator set it explicitly.
+func (c playbackCacheController) BudgetBytes() int64 {
+	if c.effective != nil {
+		return c.effective(context.Background())
+	}
+	return c.budget
+}
+
+// CacheStats reports the configured cap and the in-memory hit and cleanup
+// counters for the Console.
+func (c playbackCacheController) CacheStats() graph.PlaybackCacheStats {
+	snap := c.stats.Snapshot()
+	stats := graph.PlaybackCacheStats{
+		ConfiguredBudgetBytes: c.budget,
+		BudgetExplicit:        c.explicit,
+		Hits:                  snap.Hits,
+		Misses:                snap.Misses,
+		Sweeps:                snap.Sweeps,
+		TotalBytesFreed:       snap.TotalBytesFreed,
+		LastSweepBytesFreed:   snap.LastSweep.BytesFreed,
+		LastSweepStaging:      snap.LastSweep.StagingRemoved,
+	}
+	if !snap.LastSweep.At.IsZero() {
+		stats.LastSweepAt = snap.LastSweep.At.UTC().Format(time.RFC3339)
+	}
+	for reason, count := range snap.LastSweep.Evicted {
+		stats.LastSweepEvicted = append(stats.LastSweepEvicted, graph.PlaybackCacheEvictCount{Reason: string(reason), Count: count})
+	}
+	sort.Slice(stats.LastSweepEvicted, func(i, j int) bool { return stats.LastSweepEvicted[i].Reason < stats.LastSweepEvicted[j].Reason })
+	return stats
+}
 
 func (c playbackCacheController) clock() time.Time {
 	if c.now != nil {
@@ -4400,6 +4484,27 @@ func (s scrobbleLinkSource) LibraryEligible(ctx context.Context, libraryID strin
 // immediately, so the playback path never waits on a third-party service.
 // targets selects the event's TargetHint from the Library plugin's declared
 // ScrobbleTargetSpec; an unresolved hint stays empty and the dispatcher skips.
+// precomputeWatchedObserver queues the drop of a watched Media's
+// precomputed renditions (CORE-4029). It only enqueues a job, so it does not
+// hold up the playback report that marked the Media watched.
+type precomputeWatchedObserver struct {
+	store     *store.Store
+	cacheRoot string
+	logger    *slog.Logger
+}
+
+func (o precomputeWatchedObserver) Watched(t graph.WatchedTransition) {
+	ctx, cancel := context.WithTimeout(context.Background(), precomputeWatchedEnqueueTimeout)
+	defer cancel()
+	if _, err := playback.RequestPrecomputeDropWatched(ctx, o.store, o.cacheRoot, t.MediaID, time.Now()); err != nil && o.logger != nil {
+		o.logger.Warn("queue drop of watched media renditions failed", "media_id", t.MediaID, "error", err)
+	}
+}
+
+// precomputeWatchedEnqueueTimeout bounds the enqueue; a miss is caught by
+// the hourly cleanup pass.
+const precomputeWatchedEnqueueTimeout = 2 * time.Second
+
 type scrobbleWatchedObserver struct {
 	dispatcher *scrobble.Dispatcher
 	targets    *scrobbleTargetResolver

@@ -650,11 +650,12 @@ func addPlaybackRenditionCacheStats(ctx context.Context, reader *sql.DB, stats *
 	return rows.Err()
 }
 
-// EvictPlaybackRenditionsOverBudget evicts the least recently used ready
-// renditions, across the shared catalog and every Unsealed Encrypted Library
-// DB, until the ready bytes fit maxBytes. A row is reported only when its own
-// plane accepted the eviction, so a row republished or failed meanwhile is never
-// handed to the caller for deletion.
+// EvictPlaybackRenditionsOverBudget evicts ready renditions, across the
+// shared catalog and every Unsealed Encrypted Library DB, until the ready bytes
+// fit maxBytes: finished Media first, Media in progress or next up last, least
+// recently used first within each class (CORE-4029). A row is reported only
+// when its own plane accepted the eviction, so a row republished or failed
+// meanwhile is never handed to the caller for deletion.
 func (s *Store) EvictPlaybackRenditionsOverBudget(ctx context.Context, maxBytes int64, now time.Time) ([]PlaybackRendition, error) {
 	if maxBytes < 0 {
 		return nil, errors.New("playback rendition budget must be non-negative")
@@ -664,71 +665,16 @@ func (s *Store) EvictPlaybackRenditionsOverBudget(ctx context.Context, maxBytes 
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	type candidate struct {
-		rendition PlaybackRendition
-		writer    *sql.DB
+	candidates, err := s.renditionCandidatesLocked(ctx, now.UTC())
+	if err != nil {
+		return nil, err
 	}
-	var candidates []candidate
-	var total int64
-	for _, plane := range s.playbackRenditionPlanesLocked() {
-		rows, err := plane.reader.QueryContext(ctx, `
-			SELECT id, media_id, content_fingerprint, kind, status, rung_id, codec,
-			       height, bandwidth, path, size_bytes, created_at_ms, last_used_at_ms
-			FROM playback_rendition
-			WHERE status = ?
-		`, PlaybackRenditionReady)
-		if err != nil {
-			return nil, err
-		}
-		ready, err := scanPlaybackRenditions(rows)
-		_ = rows.Close()
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range ready {
-			total += r.SizeBytes
-			candidates = append(candidates, candidate{rendition: r, writer: plane.writer})
-		}
+	evicted, err := s.evictCandidatesOverBudgetLocked(ctx, candidates, nil, maxBytes, now.UTC())
+	out := make([]PlaybackRendition, 0, len(evicted))
+	for _, e := range evicted {
+		out = append(out, e.PlaybackRendition)
 	}
-	if total <= maxBytes {
-		return nil, nil
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		a, b := candidates[i].rendition, candidates[j].rendition
-		if !a.LastUsedAt.Equal(b.LastUsedAt) {
-			return a.LastUsedAt.Before(b.LastUsedAt)
-		}
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		return a.ID < b.ID
-	})
-	var evicted []PlaybackRendition
-	for _, c := range candidates {
-		if total <= maxBytes {
-			break
-		}
-		r := c.rendition
-		result, err := c.writer.ExecContext(ctx, `
-			UPDATE playback_rendition SET status = ?, last_used_at_ms = ?
-			WHERE id = ? AND status = ? AND created_at_ms = ?
-		`, PlaybackRenditionEvicted, timeToMillis(now.UTC()), r.ID, PlaybackRenditionReady, timeToMillis(r.CreatedAt))
-		if err != nil {
-			return evicted, err
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return evicted, err
-		}
-		if changed != 1 {
-			continue
-		}
-		total -= r.SizeBytes
-		r.Status = PlaybackRenditionEvicted
-		r.LastUsedAt = now.UTC()
-		evicted = append(evicted, r)
-	}
-	return evicted, nil
+	return out, err
 }
 
 // playbackRenditionPlanesLocked lists every plane that can hold rendition rows:
