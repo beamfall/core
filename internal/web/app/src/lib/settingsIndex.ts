@@ -564,6 +564,9 @@ export const APP_STORE_FIREWALL_PATHS = new Set([
   "migrate",
   // Names Jellyfin and the automation tools that use it (CORE-2683).
   "jellyfin-compat",
+  // Registries, sideloads and third-party installs (CORE-3966); the build
+  // admits only the official allowlist.
+  "plugin-store",
 ]);
 
 export type SearchablePage = {
@@ -590,6 +593,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["logs", "serverLogsHeading"],
       ["libraries", "libraries"],
       ["plugins", "consoleConfigPlugins"],
+      ["plugin-store", "pluginStoreHeading"],
       ["access", "consoleAccessGroup"],
       ["schedules", "navParentalControls"],
       ["remote", "remoteAccessHeading"],

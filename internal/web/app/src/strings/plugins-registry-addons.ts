@@ -1,5 +1,11 @@
 export const pluginRegistryAddonStrings = {
   en: {
+    pluginStoreHeading: "Plugin store",
+    pluginStoreLead:
+      "Browse and install plugins from your registries, add registries, work offline, sideload a bundle or roll back an install.",
+    pluginStoreOpen: "Get plugins",
+    pluginStoreManageInstalled: "Manage installed plugins",
+    pluginStoreEmpty: "No plugins are available from your registries yet.",
     pluginCatalogFetchKeys: "Fetch keys",
     pluginCatalogFetchingKeys: "Fetching...",
     pluginCatalogFetchKeysFailed: "Could not fetch signing keys from that registry URL.",
@@ -25,6 +31,12 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsNoLogs: "No recent logs.",
   },
   fr: {
+    pluginStoreHeading: "Boutique de modules",
+    pluginStoreLead:
+      "Parcourez et installez des modules depuis vos registres, ajoutez des registres, travaillez hors ligne, chargez un paquet manuellement ou annulez une installation.",
+    pluginStoreOpen: "Obtenir des modules",
+    pluginStoreManageInstalled: "Gérer les modules installés",
+    pluginStoreEmpty: "Aucun module n’est encore disponible dans vos registres.",
     pluginCatalogFetchKeys: "Récupérer les clés",
     pluginCatalogFetchingKeys: "Récupération...",
     pluginCatalogFetchKeysFailed:
@@ -52,6 +64,12 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsNoLogs: "Aucun journal récent.",
   },
   de: {
+    pluginStoreHeading: "Plugin-Store",
+    pluginStoreLead:
+      "Plugins aus Ihren Registern durchsuchen und installieren, Register hinzufügen, offline arbeiten, ein Paket manuell laden oder eine Installation zurücksetzen.",
+    pluginStoreOpen: "Plugins holen",
+    pluginStoreManageInstalled: "Installierte Plugins verwalten",
+    pluginStoreEmpty: "In Ihren Registern sind noch keine Plugins verfügbar.",
     pluginCatalogFetchKeys: "Schlüssel abrufen",
     pluginCatalogFetchingKeys: "Wird abgerufen...",
     pluginCatalogFetchKeysFailed:
@@ -79,6 +97,12 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsNoLogs: "Keine aktuellen Protokolle.",
   },
   es: {
+    pluginStoreHeading: "Tienda de complementos",
+    pluginStoreLead:
+      "Explora e instala complementos desde tus registros, añade registros, trabaja sin conexión, carga un paquete manualmente o revierte una instalación.",
+    pluginStoreOpen: "Obtener complementos",
+    pluginStoreManageInstalled: "Gestionar complementos instalados",
+    pluginStoreEmpty: "Aún no hay complementos disponibles en tus registros.",
     pluginCatalogFetchKeys: "Obtener claves",
     pluginCatalogFetchingKeys: "Obteniendo...",
     pluginCatalogFetchKeysFailed:
@@ -105,6 +129,12 @@ export const pluginRegistryAddonStrings = {
     pluginDiagnosticsNoLogs: "Sin registros recientes.",
   },
   pt: {
+    pluginStoreHeading: "Loja de plugins",
+    pluginStoreLead:
+      "Procure e instale plugins dos seus registros, adicione registros, trabalhe offline, carregue um pacote manualmente ou reverta uma instalação.",
+    pluginStoreOpen: "Obter plugins",
+    pluginStoreManageInstalled: "Gerenciar plugins instalados",
+    pluginStoreEmpty: "Ainda não há plugins disponíveis nos seus registros.",
     pluginCatalogFetchKeys: "Obter chaves",
     pluginCatalogFetchingKeys: "Obtendo...",
     pluginCatalogFetchKeysFailed:

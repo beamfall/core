@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import { graphql } from "@/lib/api";
@@ -28,6 +29,7 @@ import {
 import type { ConsoleConfigInfo, PluginActivationInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { setAdminEpochSignal } from "../adminEpoch";
+import { PluginStore } from "./PluginStore";
 import { bytesToBase64, Plugins } from "./Plugins";
 
 vi.mock("@/lib/graphql", () => ({
@@ -272,9 +274,21 @@ afterEach(() => {
 
 function renderPanel() {
   return render(
-    <I18nProvider>
-      <Plugins />
-    </I18nProvider>,
+    <MemoryRouter>
+      <I18nProvider>
+        <Plugins />
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+}
+
+function renderStore() {
+  return render(
+    <MemoryRouter>
+      <I18nProvider>
+        <PluginStore appStoreHost={false} />
+      </I18nProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -559,7 +573,7 @@ describe("Plugins", () => {
     // Status row state (the server-provided state string, rendered as-is).
     expect(screen.getByText("degraded")).toBeVisible();
     // Action descriptors with risk labels.
-    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeVisible();
+    expect(screen.getByText("Refresh catalog")).toBeVisible();
     expect(screen.getByText("Purge cached metadata")).toBeVisible();
     expect(screen.getByText("High")).toBeVisible();
   });
@@ -874,7 +888,7 @@ describe("Plugins", () => {
     const user = userEvent.setup();
     renderPanel();
     await openDetails();
-    await screen.findByRole("button", { name: "Refresh catalog" });
+    await screen.findByText("Refresh catalog");
 
     // The info-risk action runs without a confirm dialog (first "Run" button).
     await user.click(screen.getAllByRole("button", { name: "Run" })[0]);
@@ -965,7 +979,7 @@ describe("Plugins in the Normal view (CORE-1117)", () => {
     ).not.toBeInTheDocument();
 
     act(() => setAdvancedSettings(true));
-    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeVisible();
+    expect(screen.getByText("Refresh catalog")).toBeVisible();
     expect(screen.getByRole("button", { name: "Uninstall (purge data)" })).toBeVisible();
   });
 
@@ -1405,7 +1419,7 @@ describe("Dynamic addon system controls", () => {
       ],
     });
 
-    renderPanel();
+    renderStore();
     expect(await screen.findByText("tmdb-addon")).toBeVisible();
     expect(screen.getByText("Staged plugin changes apply on next server restart.")).toBeVisible();
 
@@ -1484,7 +1498,7 @@ describe("Dynamic addon system controls", () => {
       ],
     });
 
-    renderPanel();
+    renderStore();
     expect(await screen.findByText("community-comics")).toBeVisible();
     expect(
       screen.getByText(
@@ -1744,7 +1758,7 @@ describe("Dynamic addon system controls", () => {
 
   it("discovers registry signing keys via Fetch keys (TOFU) and reports errors inline", async () => {
     const user = userEvent.setup();
-    renderPanel();
+    renderStore();
 
     const fetchButton = await screen.findByRole("button", { name: "Fetch keys" });
     expect(fetchButton).toBeDisabled();
@@ -1790,7 +1804,7 @@ describe("Dynamic addon system controls", () => {
 
   it("reads .bfp ZIP archives as base64 and .json files as UTF-8 text in Sideload", async () => {
     const user = userEvent.setup();
-    renderPanel();
+    renderStore();
 
     const fileInput = await screen.findByLabelText("Choose .bfp or JSON file");
     expect(fileInput).toHaveAttribute("accept", ".bfp,.json,application/zip,application/json");
@@ -1953,7 +1967,7 @@ describe("Dynamic addon system controls", () => {
 
   it("rejects empty .bfp uploads, rejects invalid UTF-8 bundles, and encodes multi-MB .bfp buffers safely", async () => {
     const user = userEvent.setup();
-    renderPanel();
+    renderStore();
 
     const fileInput = await screen.findByLabelText("Choose .bfp or JSON file");
     const artifactInput = screen.getByLabelText("Bundle JSON or base64");
@@ -2008,13 +2022,11 @@ describe("Dynamic addon system controls", () => {
       pendingRestart: false,
     });
 
-    renderPanel();
+    renderStore();
 
     expect(
       await screen.findByText("Staged plugin changes apply on next server restart."),
     ).toBeVisible();
-    const callsBefore = vi.mocked(pluginDiagnostics).mock.calls.length;
-
     await user.click(screen.getByRole("button", { name: "Apply Now (Hot Reload)" }));
 
     await waitFor(() => expect(applyStagedPlugins).toHaveBeenCalledTimes(1));
@@ -2023,9 +2035,6 @@ describe("Dynamic addon system controls", () => {
     ).toBeVisible();
     await waitFor(() =>
       expect(screen.queryByText("Staged plugin changes apply on next server restart.")).toBeNull(),
-    );
-    await waitFor(() =>
-      expect(vi.mocked(pluginDiagnostics).mock.calls.length).toBeGreaterThan(callsBefore),
     );
   });
 
@@ -2088,6 +2097,23 @@ describe("Dynamic addon system controls", () => {
     expect(
       await within(section).findByText("No active sandboxed plugins reporting diagnostics."),
     ).toBeVisible();
+  });
+});
+
+describe("Plugin store page (CORE-3966)", () => {
+  it("shows the catalog, an empty state and a link back to installed plugins", async () => {
+    renderStore();
+
+    expect(await screen.findByRole("heading", { name: "Plugin store" })).toBeVisible();
+    expect(await screen.findByText("Plugin registries & addons")).toBeVisible();
+    expect(
+      await screen.findByText("No plugins are available from your registries yet."),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Manage installed plugins" })).toHaveAttribute(
+      "href",
+      "/console/plugins",
+    );
+    expect(screen.queryByText("Live Diagnostics & Logs")).toBeNull();
   });
 });
 
@@ -2154,6 +2180,7 @@ describe("Plugins App Store host firewall", () => {
     expect(screen.queryByText("qBittorrent")).toBeNull();
     expect(screen.queryByText("Plugin registries & addons")).toBeNull();
     expect(screen.queryByText("Live Diagnostics & Logs")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Get plugins" })).toBeNull();
     expect(fetchPluginRegistries).not.toHaveBeenCalled();
     expect(fetchPluginCatalog).not.toHaveBeenCalled();
     expect(pluginDiagnostics).not.toHaveBeenCalled();
@@ -2180,6 +2207,35 @@ describe("Plugins App Store host firewall", () => {
     renderPanel();
 
     expect(await screen.findByText("Studio Metadata")).toBeVisible();
-    expect(await screen.findByText("Plugin registries & addons")).toBeVisible();
+    // The catalog lives on its own page now (CORE-3966); diagnostics stay under Advanced.
+    expect(screen.getByRole("link", { name: "Get plugins" })).toHaveAttribute(
+      "href",
+      "/console/plugin-store",
+    );
+    expect(screen.queryByText("Plugin registries & addons")).toBeNull();
+    expect(await screen.findByText("Live Diagnostics & Logs")).toBeVisible();
+  });
+
+  it("never renders the plugin store on an App Store host (CORE-3966)", async () => {
+    window.beamfallHost = {
+      kind: "apple-manager",
+      platform: "ipad",
+      clientClass: "ipad-manager-app-store",
+    };
+    render(
+      <MemoryRouter initialEntries={["/console/plugin-store"]}>
+        <I18nProvider>
+          <Routes>
+            <Route path="/console/plugin-store" element={<PluginStore />} />
+            <Route path="/console" element={<p>Console home</p>} />
+          </Routes>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Console home")).toBeVisible();
+    expect(screen.queryByText("Plugin registries & addons")).toBeNull();
+    expect(fetchPluginRegistries).not.toHaveBeenCalled();
+    expect(fetchPluginCatalog).not.toHaveBeenCalled();
   });
 });

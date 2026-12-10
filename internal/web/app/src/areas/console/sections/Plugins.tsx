@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 import {
   EmptyState,
   ErrorState,
@@ -245,7 +246,6 @@ export function Plugins({
     pluginID: string;
     count: number;
   } | null>(null);
-  const [diagnosticsVersion, setDiagnosticsVersion] = useState(0);
   const rawPlugins = data?.plugins ?? [];
   useEffect(() => {
     previousPlugins.current = rawPlugins;
@@ -324,7 +324,17 @@ export function Plugins({
   }
 
   return (
-    <Section heading="consoleConfigPlugins">
+    <Section
+      heading="consoleConfigPlugins"
+      actions={
+        // The store is its own page (CORE-3966); an App Store build has neither.
+        !suppressAddonSurfaces && (
+          <Button asChild size="sm" variant="outline">
+            <Link to="/console/plugin-store">{t("pluginStoreOpen")}</Link>
+          </Button>
+        )
+      }
+    >
       {uninstallNotice && (
         <div
           role="status"
@@ -389,13 +399,7 @@ export function Plugins({
       )}
       {!suppressAddonSurfaces && (
         <Advanced>
-          <PluginAddonCatalogPanel
-            onChanged={() => {
-              void refresh();
-              setDiagnosticsVersion((v) => v + 1);
-            }}
-          />
-          <PluginDiagnosticsPanel refreshKey={diagnosticsVersion} />
+          <PluginDiagnosticsPanel />
         </Advanced>
       )}
     </Section>
@@ -2179,7 +2183,9 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return parts.join("");
 }
 
-function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
+// Browse and install from registries, manage registries, offline mode,
+// sideloads and rollbacks. Rendered by the Plugin store page (PluginStore.tsx).
+export function PluginAddonCatalogPanel({ onChanged }: { onChanged?: () => void }) {
   const t = useT();
   const [registryConfig, setRegistryConfig] = useState<PluginRegistryConfigInfo | null>(null);
   const [catalog, setCatalog] = useState<PluginCatalogResultInfo | null>(null);
@@ -2241,7 +2247,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
         if (sideloadInputRef.current) sideloadInputRef.current.value = "";
       }
       await loadAll(false);
-      onChanged();
+      onChanged?.();
     } catch {
       setActionFailed(true);
       throw new Error("plugin catalog operation failed");
@@ -2396,7 +2402,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
         ...(confirm !== undefined ? { confirm } : {}),
       });
       await loadAll(false);
-      onChanged();
+      onChanged?.();
     } catch {
       setActionFailed(true);
     } finally {
@@ -2413,7 +2419,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
       const result = await applyStagedPlugins();
       setHotReloadNotice(result);
       await loadAll(false);
-      onChanged();
+      onChanged?.();
     } catch {
       setActionFailed(true);
     } finally {
@@ -2629,90 +2635,90 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
 
           {loading ? (
             <p className="console-control-help">{t("pluginCatalogLoading")}</p>
+          ) : entries.length === 0 ? (
+            !actionFailed && <p className="console-control-help">{t("pluginStoreEmpty")}</p>
           ) : (
-            entries.length > 0 && (
-              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                {entries.map((entry) => (
-                  <div
-                    key={`${entry.registryID}:${entry.pluginID}:${entry.version}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{entry.pluginID}</span>
-                        <span className="text-muted-foreground">{entry.version}</span>
-                        {entry.official !== undefined && (
-                          <StatusChip tone={entry.official ? "green" : "amber"}>
-                            {t(
-                              entry.official
-                                ? "pluginCatalogOfficialBadge"
-                                : "pluginCatalogCommunityBadge",
-                            )}
-                          </StatusChip>
-                        )}
-                        {entry.installed && (
-                          <StatusChip tone="green">
-                            {t("pluginCatalogInstalled", {
-                              version: entry.installedVersion || entry.version,
-                            })}
-                          </StatusChip>
-                        )}
-                        {entry.staged && (
-                          <StatusChip tone="amber">{t("pluginCatalogStaged")}</StatusChip>
-                        )}
-                      </div>
-                      <div className="text-muted-foreground">
-                        {entry.registryID} · {entry.license}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {!entry.installed &&
-                        !entry.staged &&
-                        (entry.official === false ? (
-                          <ConfirmButton
-                            size="sm"
-                            variant="outline"
-                            label={t("pluginCatalogInstall")}
-                            confirm="pluginCatalogInstallUnsignedConfirm"
-                            disabled={busy}
-                            onConfirm={() =>
-                              runCatalogMutation(() =>
-                                installPluginFromCatalog(entry.pluginID, {
-                                  registryID: entry.registryID,
-                                  version: entry.version,
-                                  confirm: true,
-                                }),
-                              )
-                            }
-                          />
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => void installEntry(entry)}
-                          >
-                            {t("pluginCatalogInstall")}
-                          </Button>
-                        ))}
-                      {(entry.installed || entry.staged) && (
-                        <ConfirmButton
-                          size="sm"
-                          variant="destructive"
-                          label={t("pluginCatalogRemoveDynamic")}
-                          confirm="pluginCatalogRemoveConfirm"
-                          disabled={busy}
-                          onConfirm={() =>
-                            runCatalogMutation(() => removeInstalledPlugin(entry.pluginID, true))
-                          }
-                        />
+            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+              {entries.map((entry) => (
+                <div
+                  key={`${entry.registryID}:${entry.pluginID}:${entry.version}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{entry.pluginID}</span>
+                      <span className="text-muted-foreground">{entry.version}</span>
+                      {entry.official !== undefined && (
+                        <StatusChip tone={entry.official ? "green" : "amber"}>
+                          {t(
+                            entry.official
+                              ? "pluginCatalogOfficialBadge"
+                              : "pluginCatalogCommunityBadge",
+                          )}
+                        </StatusChip>
+                      )}
+                      {entry.installed && (
+                        <StatusChip tone="green">
+                          {t("pluginCatalogInstalled", {
+                            version: entry.installedVersion || entry.version,
+                          })}
+                        </StatusChip>
+                      )}
+                      {entry.staged && (
+                        <StatusChip tone="amber">{t("pluginCatalogStaged")}</StatusChip>
                       )}
                     </div>
+                    <div className="text-muted-foreground">
+                      {entry.registryID} · {entry.license}
+                    </div>
                   </div>
-                ))}
-              </div>
-            )
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!entry.installed &&
+                      !entry.staged &&
+                      (entry.official === false ? (
+                        <ConfirmButton
+                          size="sm"
+                          variant="outline"
+                          label={t("pluginCatalogInstall")}
+                          confirm="pluginCatalogInstallUnsignedConfirm"
+                          disabled={busy}
+                          onConfirm={() =>
+                            runCatalogMutation(() =>
+                              installPluginFromCatalog(entry.pluginID, {
+                                registryID: entry.registryID,
+                                version: entry.version,
+                                confirm: true,
+                              }),
+                            )
+                          }
+                        />
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void installEntry(entry)}
+                        >
+                          {t("pluginCatalogInstall")}
+                        </Button>
+                      ))}
+                    {(entry.installed || entry.staged) && (
+                      <ConfirmButton
+                        size="sm"
+                        variant="destructive"
+                        label={t("pluginCatalogRemoveDynamic")}
+                        confirm="pluginCatalogRemoveConfirm"
+                        disabled={busy}
+                        onConfirm={() =>
+                          runCatalogMutation(() => removeInstalledPlugin(entry.pluginID, true))
+                        }
+                      />
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
 
           <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
@@ -2821,7 +2827,7 @@ function formatLatencyMS(value: number): string {
   return `${value.toFixed(value >= 10 ? 0 : 1)} ms`;
 }
 
-function PluginDiagnosticsPanel({ refreshKey }: { refreshKey: number }) {
+function PluginDiagnosticsPanel() {
   const t = useT();
   const [items, setItems] = useState<PluginDiagnosticsInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2849,7 +2855,7 @@ function PluginDiagnosticsPanel({ refreshKey }: { refreshKey: number }) {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [refreshKey]);
+  }, []);
 
   return (
     <section className={`${CARD} p-4`} aria-label={t("pluginDiagnosticsHeading")}>
