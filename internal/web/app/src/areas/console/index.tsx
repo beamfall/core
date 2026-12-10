@@ -24,7 +24,7 @@ import {
   Users,
   Webhook,
 } from "lucide-react";
-import { type ComponentType, type ReactElement, useEffect } from "react";
+import { type ComponentType, type ReactElement, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import {
   fetchLibraryRootProblems,
@@ -48,6 +48,7 @@ import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 import { BackupExportPage } from "../manage/pages/BackupExportPage";
 import { AdminGate } from "./AdminGate";
+import { AdminSessionBadge, type AdminSessionState } from "./AdminSessionBadge";
 import { fetchConsoleJobs, redactJobLogPayload, unresolvedFailedJobs } from "./lib/jobQueue";
 import { healthAttention, libraryFoldersLink } from "./lib/overviewAttention";
 import { PairingRequestsProvider } from "./lib/pairingRequests";
@@ -603,6 +604,8 @@ export function ConsoleArea() {
       : location.pathname === `/console/${item.path}`,
   )?.label;
 
+  const [adminSession, setAdminSession] = useState<AdminSessionState | null>(null);
+
   useEffect(() => setRegister("manage"), [setRegister]);
 
   if (loading) {
@@ -622,11 +625,17 @@ export function ConsoleArea() {
   }
 
   return (
-    <AppShell>
+    <AppShell
+      actions={
+        adminSession ? (
+          <AdminSessionBadge key={adminSession.expiresAt} {...adminSession} />
+        ) : undefined
+      }
+    >
       <div className="console-area">
         {/* The route's one h1 (also while the AdminGate is locked); each Section title is an h2. */}
         <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>
-        <AdminGate>
+        <AdminGate onSessionChange={setAdminSession}>
           {(lock) => (
             <PairingRequestsProvider>
               <div className="console-layout">

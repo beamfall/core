@@ -27,6 +27,7 @@ import {
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
+import type { AdminSessionState } from "./AdminSessionBadge";
 import { setAdminEpochSignal } from "./adminEpoch";
 import { LOCK_REASON_LEAD, LOCK_REASON_TITLE, type LockReason, lockReason } from "./lib/lockReason";
 
@@ -52,12 +53,16 @@ export interface AdminGateCopy {
 export function AdminGate({
   children,
   copy,
+  onSessionChange,
 }: {
   /** The unlocked surface; a function receives the lock action so the area
    * can place the session status inside its own layout. */
   children: ReactNode | ((lock: () => void) => ReactNode);
   /** Replaces the Console wording; the unlock flow itself is unchanged. */
   copy?: AdminGateCopy;
+  /** Told the unlocked Admin Session (with its expiry, when known), or null
+   * whenever the gate is not unlocked, so the area can show it in the top bar. */
+  onSessionChange?: (session: AdminSessionState | null) => void;
 }) {
   const t = useT();
   const { session } = useSession();
@@ -254,6 +259,25 @@ export function AdminGate({
     }
   }
 
+  // The client-derivable lock reason: a non-adult Profile, an absent session, a
+  // switched Profile, or a lapsed window. null = legitimately unlocked.
+  const reason: LockReason | null = lockReason({
+    profileKind,
+    adminActive: active === true,
+    boundProfileID,
+    currentProfileID,
+    expiresAt,
+  });
+  const unlocked = !readFailed && active === true && reason === null;
+  const unlockedExpiry = unlocked ? expiresAt : undefined;
+
+  // Layout effect: the top bar drops the session in the same commit that
+  // relocks the Console, never a frame later.
+  useLayoutEffect(() => {
+    onSessionChange?.(unlocked ? { expiresAt: unlockedExpiry } : null);
+  }, [onSessionChange, unlocked, unlockedExpiry]);
+  useLayoutEffect(() => () => onSessionChange?.(null), [onSessionChange]);
+
   if (readFailed) {
     return (
       <PageShell embedded>
@@ -271,16 +295,6 @@ export function AdminGate({
   if (active === null) {
     return <p className="text-sm text-muted-foreground">{t("loading")}</p>;
   }
-
-  // The client-derivable lock reason: a non-adult Profile, an absent session, a
-  // switched Profile, or a lapsed window. null = legitimately unlocked.
-  const reason: LockReason | null = lockReason({
-    profileKind,
-    adminActive: active,
-    boundProfileID,
-    currentProfileID,
-    expiresAt,
-  });
 
   if (reason) {
     return (

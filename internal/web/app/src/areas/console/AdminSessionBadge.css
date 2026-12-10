@@ -1,0 +1,55 @@
+/* --- Admin Session in the top bar (Console IA: Console chrome, shown with its
+ * expiry). A quiet pill; it turns to the warning state in the last minutes. --- */
+
+.console-admin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.console-admin-badge-icon {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  color: var(--state-success, var(--state-direct));
+}
+
+.console-admin-badge-name {
+  color: var(--text-primary);
+}
+
+/* A floor wide enough for the longest English countdown ("120 seconds left"),
+ * so the badge holds its size while it counts instead of shifting each tick. */
+.console-admin-badge-time {
+  min-width: 16ch;
+}
+
+.console-admin-badge.is-expiring {
+  border-color: var(--state-warning);
+  color: var(--state-warning);
+}
+
+.console-admin-badge.is-expiring .console-admin-badge-icon {
+  color: var(--state-warning);
+}
+
+/* Phone widths keep the remaining time and drop the name; the shield, the
+ * title and the screen-reader text still say what it is. */
+@media (max-width: 640px) {
+  .console-admin-badge {
+    padding: 0 8px;
+  }
+  .console-admin-badge-name {
+    display: none;
+  }
+}
