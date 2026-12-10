@@ -11,4 +11,4 @@
 - [x] Preview before Match all (a confirmation with count and target precedes every bulk write; the full preview stays one click away)
 - [x] Strings in every catalog locale (en, fr-CA required)
 - [x] Unit tests; existing Playwright specs for the page pass
-- [ ] Visual baselines at desktop and mobile widths (seeded screenshots taken by hand for review; a maintained baseline spec is a follow-up)
+- [x] Visual baselines at desktop and mobile widths (`e2e/unmatched-records.console.spec.ts` against a seeded queue; goldens under `e2e/goldens/console/`)
