@@ -103,6 +103,7 @@ type Server struct {
 	sourceOfferURL      string
 	ffmpegSourceDir     string
 	proxyTee            http.HandlerFunc
+	liveTune            http.HandlerFunc
 	remoteArtwork       RemoteArtworkServer
 	packAuthority       http.HandlerFunc
 	packManifest        http.HandlerFunc
@@ -445,6 +446,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	// serves media bytes, so it joins the ContentBytes Reveal class like Direct.
 	// Always mounted; an unwired proxy-tee service degrades to 503 (proxyStream).
 	s.handle(http.MethodGet, "/api/media/proxy/", reveal.ContentBytes, s.proxyStream)
+	s.handle(http.MethodGet, "/api/media/live/", reveal.ContentBytes, s.liveStream)
 	// Offline Pack manifest + server-delivered key material (ADR-0098 area 6):
 	// Pack-subject Stream Token routes. They serve pack bytes/material, so they
 	// join the ContentBytes Reveal class. Always mounted; an unwired offlinepack
@@ -918,6 +920,23 @@ func (s *Server) proxyStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.proxyTee(w, r)
+}
+
+// SetLiveTune wires the live tune stream handler (ADR-0244 D4). The
+// /api/media/live/ route is always mounted and degrades to 503 until this is
+// set, like the proxy-tee route.
+func (s *Server) SetLiveTune(h http.HandlerFunc) {
+	s.liveTune = h
+}
+
+// liveStream dispatches the Stream-Token-gated live HLS route.
+func (s *Server) liveStream(w http.ResponseWriter, r *http.Request) {
+	w = mediahttp.MarkStreamTokenResponseNonStorable(w)
+	if s.liveTune == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "live tune unavailable")
+		return
+	}
+	s.liveTune(w, r)
 }
 
 // SetPackHandlers wires the Offline Pack authority and artifact-serving

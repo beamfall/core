@@ -647,33 +647,55 @@ func (s *Store) liveSourcesLocked(ctx context.Context, filter LibraryFilter, lib
 // is a playback, so the caller's certification ceiling applies as at the byte
 // gate whatever filter.PlaybackGate says: a locked Live Source is refused.
 func (s *Store) LiveSourceLocator(ctx context.Context, filter LibraryFilter, mediaID MediaID) (string, error) {
+	tuning, err := s.LiveSourceTuning(ctx, filter, mediaID)
+	if err != nil {
+		return "", err
+	}
+	return tuning.Locator, nil
+}
+
+// LiveTuning is what a tune needs to know about one Live Source: its Library,
+// its opaque locator and the provider's limit on concurrent tunes across that
+// Library (0 means no limit). It carries no origin URL; the plugin resolves
+// the locator to one at tune time (ADR-0244 D4).
+type LiveTuning struct {
+	MediaID   MediaID
+	LibraryID LibraryID
+	Locator   string
+	MaxTunes  int
+}
+
+// LiveSourceTuning reads a Live Source's tuning facts under the caller's
+// library visibility and certification ceiling, exactly like
+// LiveSourceLocator. A hidden, trashed or unknown Live Source reads as
+// ErrLiveSourceNotFound.
+func (s *Store) LiveSourceTuning(ctx context.Context, filter LibraryFilter, mediaID MediaID) (LiveTuning, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return "", err
+		return LiveTuning{}, err
 	}
 	certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
 	args := append([]any{mediaID}, certArgs...)
-	var libraryID LibraryID
-	var locator string
+	tuning := LiveTuning{MediaID: mediaID}
 	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
 	err := s.catalogR.QueryRowContext(ctx, `
-		SELECT ls.library_id, ls.locator FROM live_source ls JOIN media m ON m.id = ls.media_id
-		WHERE ls.media_id = ? AND m.trashed_at_ms IS NULL`+certClause, args...).Scan(&libraryID, &locator)
+		SELECT ls.library_id, ls.locator, ls.max_tunes FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.media_id = ? AND m.trashed_at_ms IS NULL`+certClause, args...).Scan(&tuning.LibraryID, &tuning.Locator, &tuning.MaxTunes)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrLiveSourceNotFound
+		return LiveTuning{}, ErrLiveSourceNotFound
 	}
 	if err != nil {
-		return "", err
+		return LiveTuning{}, err
 	}
-	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
+	visible, err := s.libraryVisibleLocked(ctx, tuning.LibraryID, filter)
 	if err != nil {
-		return "", err
+		return LiveTuning{}, err
 	}
 	if !visible {
-		return "", ErrLiveSourceNotFound
+		return LiveTuning{}, ErrLiveSourceNotFound
 	}
-	return locator, nil
+	return tuning, nil
 }
 
 // ScheduleSlots returns a live Library's Schedule Slots that overlap
@@ -1032,6 +1054,11 @@ func (s *Store) MediaIsLive(ctx context.Context, id MediaID) (bool, error) {
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
+	return s.mediaIsLiveLocked(ctx, id)
+}
+
+// mediaIsLiveLocked is MediaIsLive for a caller that holds s.mu.
+func (s *Store) mediaIsLiveLocked(ctx context.Context, id MediaID) (bool, error) {
 	var live bool
 	err := s.catalogR.QueryRowContext(ctx, "SELECT live FROM media WHERE id = ?", id).Scan(&live)
 	if errors.Is(err, sql.ErrNoRows) {

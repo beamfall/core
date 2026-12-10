@@ -41,6 +41,8 @@ type (
 	MatchScorer          = sdk.MatchScorer
 	LiveSourceProvider   = sdk.LiveSourceProvider
 	LiveSource           = sdk.LiveSource
+	LiveOrigin           = sdk.LiveOrigin
+	OriginHeader         = sdk.OriginHeader
 	ScheduleSlot         = sdk.ScheduleSlot
 	ScheduleWindow       = sdk.ScheduleWindow
 	LiveOrigin           = sdk.LiveOrigin
@@ -121,3 +123,11 @@ func LocalFileScraperKind(kind string) bool { return sdk.LocalFileScraperKind(ki
 func ClassifyMediaFieldKey(key string, mediaFields map[string]string) (MediaFieldRoute, error) {
 	return sdk.ClassifyMediaFieldKey(key, mediaFields)
 }
+
+// Live Source tune errors (ADR-0244 D4): Resolve returns ErrUnknownLocator
+// for a locator the provider no longer recognizes, and LiveOrigin.Validate
+// wraps ErrInvalidLiveOrigin.
+var (
+	ErrUnknownLocator    = sdk.ErrUnknownLocator
+	ErrInvalidLiveOrigin = sdk.ErrInvalidLiveOrigin
+)

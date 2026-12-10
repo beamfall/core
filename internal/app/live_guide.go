@@ -36,6 +36,16 @@ func (p liveGuideProviders) factory(pluginID string) (LiveSourceProviderFactory,
 }
 
 func (p liveGuideProviders) resolve(ctx context.Context, libraryID store.LibraryID) (liveguide.Provider, error) {
+	provider, err := p.provider(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	return sdkLiveProvider{provider: provider}, nil
+}
+
+// provider returns the SDK provider serving a live Library, or
+// liveguide.ErrNoProvider when no active live-source plugin serves it.
+func (p liveGuideProviders) provider(ctx context.Context, libraryID store.LibraryID) (plugin.LiveSourceProvider, error) {
 	pluginID, err := p.st.LibraryPluginID(ctx, libraryID)
 	if err != nil {
 		return nil, err
@@ -51,7 +61,7 @@ func (p liveGuideProviders) resolve(ctx context.Context, libraryID store.Library
 	if provider == nil {
 		return nil, liveguide.ErrNoProvider
 	}
-	return sdkLiveProvider{provider: provider}, nil
+	return provider, nil
 }
 
 // scheduleSpec is the declared guide refresh schedule: every

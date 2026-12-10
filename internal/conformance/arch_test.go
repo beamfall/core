@@ -84,7 +84,8 @@ var archWhitelist = map[string][]string{
 	"migrate":           {"store", "jobs"},                                // Migration Wizard import job handler + match chain (ADR-0037)
 	"identify":          {"store", "artwork", "scrape", "plugin", "jobs"}, // jobs: the Library-wide metadata refresh handler (CORE-1136)
 	"ingest":            {"store", "jobs", "scan", "scrape"},
-	"playback":          {"store", "auth", "ffmpeg", "governor", "streamtoken", "encderiv", "playerspec"},
+	"playback":          {"store", "auth", "ffmpeg", "governor", "streamtoken", "encderiv", "playerspec", "livetune"},
+	"livetune":          {"store", "auth", "ffmpeg", "governor", "streamtoken", "plugin"}, // ADR-0244 D4 live tune sessions (CORE-3775): origin via consumer-side Resolver/Opener seams adapted by app to the plugin and scrape SSRF gate
 	"mediahttp":         {"store", "artwork", "genassets", "photometa", "playback", "streamtoken", "auth"},
 	"proxytee":          {"store", "auth", "scrape", "streamtoken"},                 // ADR-0052 §2.1: Stream-Token'd proxy-tee stream + provisional→archived promotion; origin fetch through scrape's SSRF gate
 	"offlinepack":       {"store", "auth", "streamtoken", "encderiv", "playerspec"}, // ADR-0098 area 6: generic, domain-agnostic Offline Pack substrate — pack rows, Pack-subject Stream Token grants, target validation, manifest building + http.HandlerFunc serving with revoke/relock/seal byte denial. Music target resolvers live in the Music plugin, registered via a core adapter; never here.

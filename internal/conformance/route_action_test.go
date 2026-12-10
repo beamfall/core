@@ -46,6 +46,7 @@ var routeActionStatefulGETs = []string{
 	"GET /api/media/hls/",    // Stream-Token-gated HLS delivery (ADR-0010)
 	"GET /api/media/direct/", // Stream-Token-gated direct-play delivery (ADR-0010)
 	"GET /api/media/proxy/",  // Stream-Token-gated proxy-tee stream + promote (ADR-0052)
+	"GET /api/media/live/",   // Stream-Token-gated live HLS session (ADR-0244)
 	"GET /api/events",        // Reveal-filtered long-lived SSE session (ADR-0040)
 }
 

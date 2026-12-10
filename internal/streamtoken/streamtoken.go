@@ -62,11 +62,17 @@ const (
 	// so a restricted stream requires the verifying session to currently hold
 	// reveal.
 	TargetMediaProxy Target = "media-proxy"
+	// TargetMediaLive authorizes the playlist and segments of a tuned Live
+	// Source (ADR-0244 D4): the server opens the origin, encodes a sliding
+	// window and serves it under this token, so the origin URL never reaches
+	// the client. The grant scopes the same (device, Profile, reveal, media,
+	// expiry) tuple as the other media targets.
+	TargetMediaLive Target = "media-live"
 )
 
 func validTarget(target Target) bool {
 	switch target {
-	case TargetMediaDirect, TargetMediaHLS, TargetMediaAssets, TargetMediaSubtitle, TargetMediaSidecar, TargetArtworkCandidate, TargetMediaProxy:
+	case TargetMediaDirect, TargetMediaHLS, TargetMediaAssets, TargetMediaSubtitle, TargetMediaSidecar, TargetArtworkCandidate, TargetMediaProxy, TargetMediaLive:
 		return true
 	default:
 		return false
