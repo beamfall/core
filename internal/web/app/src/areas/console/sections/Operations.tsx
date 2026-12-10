@@ -17,7 +17,7 @@ import {
   setConsoleConfig,
   type UpdateCheckState,
 } from "@/lib/graphql";
-import type { BackupStatusInfo } from "@/lib/graphql/types";
+import type { BackupStatusInfo, UpdateStatusInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 import { Section } from "../Section";
@@ -47,7 +47,26 @@ function updateStateDisplay(state: string | undefined) {
   return UPDATE_STATE_DISPLAY[state as UpdateCheckState] ?? UPDATE_STATE_DISPLAY.unavailable;
 }
 
-type GateStepState = "done" | "pending" | "blocked";
+export type GateStepState = "done" | "pending" | "blocked" | "unknown";
+
+export type UpdateBoundaryMetadata = Partial<
+  Pick<UpdateStatusInfo, "currentVersion" | "latestVersion" | "updateAvailable">
+> & {
+  /**
+   * Optional migration-boundary signal from release/update metadata. Current
+   * server `updateStatus` carries no migration metadata, so absence or
+   * unrecognized values fail closed to "unknown" rather than claiming a
+   * boundary was detected.
+   */
+  migrationBoundary?: "detected" | "unknown" | boolean | null;
+};
+
+const GATE_STEP_STATE_DISPLAY: Record<GateStepState, { tone: StatusTone; label: StringKey }> = {
+  done: { tone: "green", label: "updateBackupGateStateDone" },
+  pending: { tone: "amber", label: "updateBackupGateStatePending" },
+  blocked: { tone: "red", label: "updateBackupGateStateBlocked" },
+  unknown: { tone: "amber", label: "updateBackupGateStateUnknown" },
+};
 
 /**
  * The backup gate a Core update passes (CORE-0778 BKUP-14, ADR-0192 §6), to
@@ -56,10 +75,18 @@ type GateStepState = "done" | "pending" | "blocked";
  * (the default) warns and permits; the opt-in hard policy blocks the install
  * step. A status that cannot be read is treated as not clear.
  */
-export function backupGateState(status: BackupStatusInfo | null): {
+export function backupGateState(
+  status: BackupStatusInfo | null,
+  update?: UpdateBoundaryMetadata | null,
+): {
   policy: "soft" | "hard";
   clear: boolean;
-  steps: { backup: GateStepState; verify: GateStepState; install: GateStepState };
+  steps: {
+    boundary: GateStepState;
+    backup: GateStepState;
+    verify: GateStepState;
+    install: GateStepState;
+  };
 } {
   const policy = status?.upgradeGate === "hard" ? "hard" : "soft";
   // The gate clears only on a recorded integrity pass that no later failure
@@ -68,10 +95,13 @@ export function backupGateState(status: BackupStatusInfo | null): {
   const clear = status?.updateGateClear === true;
   const backedUp = clear || (Boolean(status?.lastSuccess) && !status?.backupFailedBanner);
   const verified = clear;
+  const boundaryKnown =
+    update?.migrationBoundary === true || update?.migrationBoundary === "detected";
   return {
     policy,
     clear,
     steps: {
+      boundary: boundaryKnown ? "done" : "unknown",
       backup: backedUp ? "done" : "pending",
       verify: verified ? "done" : "pending",
       install: !clear && policy === "hard" ? "blocked" : "pending",
@@ -79,8 +109,9 @@ export function backupGateState(status: BackupStatusInfo | null): {
   };
 }
 
-function BackupUpdateGate({
+export function BackupUpdateGate({
   backup,
+  update,
 }: {
   backup: {
     data: BackupStatusInfo | null;
@@ -88,6 +119,7 @@ function BackupUpdateGate({
     failed: boolean;
     refresh: () => Promise<void>;
   };
+  update?: UpdateBoundaryMetadata | null;
 }) {
   const t = useT();
   const [latchedFailure, setLatchedFailure] = useState(false);
@@ -132,10 +164,14 @@ function BackupUpdateGate({
     );
   }
   if (!backup.data) return null;
-  const gate = backupGateState(backup.data);
+  const gate = backupGateState(backup.data, update);
   const verifiedAt = backup.data.lastIntegrityPass?.at || backup.data.lastSuccess?.at || "";
+  const boundaryLabel: StringKey =
+    gate.steps.boundary === "done"
+      ? "updateBackupGateStepBoundary"
+      : "updateBackupGateStepBoundaryUnknown";
   const steps: [string, StringKey, GateStepState][] = [
-    ["boundary", "updateBackupGateStepBoundary", "done"],
+    ["boundary", boundaryLabel, gate.steps.boundary],
     ["backup", "updateBackupGateStepBackup", gate.steps.backup],
     ["verify", "updateBackupGateStepVerify", gate.steps.verify],
     ["install", "updateBackupGateStepInstall", gate.steps.install],
@@ -150,11 +186,18 @@ function BackupUpdateGate({
     >
       <p className="m-0 font-semibold">{t("updateBackupGateHeading")}</p>
       <ol className="m-0 space-y-1 pl-5">
-        {steps.map(([id, label, state]) => (
-          <li key={id} data-gate-step={id} data-gate-step-state={state}>
-            {t(label)}
-          </li>
-        ))}
+        {steps.map(([id, label, state]) => {
+          const stateDisplay = GATE_STEP_STATE_DISPLAY[state];
+          return (
+            <li key={id} data-gate-step={id} data-gate-step-state={state}>
+              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>{t(label)}</span>
+                <span className="sr-only">: </span>
+                <StatusChip tone={stateDisplay.tone}>{t(stateDisplay.label)}</StatusChip>
+              </span>
+            </li>
+          );
+        })}
       </ol>
       <p className="m-0">
         <StatusChip tone={tone}>
@@ -385,7 +428,7 @@ export function UpdateAwareness() {
                   currentVersion={availableUpdate.currentVersion}
                   latestVersion={availableUpdate.latestVersion}
                 />
-                <BackupUpdateGate backup={backup} />
+                <BackupUpdateGate backup={backup} update={availableUpdate} />
               </>
             )}
             {checkFailed && (

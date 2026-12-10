@@ -11,7 +11,7 @@ import {
 } from "@/lib/graphql";
 import type { BackupStatusInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { backupGateState, UpdateAwareness } from "./Operations";
+import { BackupUpdateGate, backupGateState, UpdateAwareness } from "./Operations";
 
 // jsdom has no ResizeObserver; the Radix Switch (via react-use-size) needs one.
 class ResizeObserverStub {
@@ -274,8 +274,53 @@ describe("update backup gate (CORE-0778)", () => {
     expect(gate).toHaveAttribute("data-backup-gate-clear", "false");
     expect(gate).toHaveTextContent("No verified Backup Set is on record.");
     expect(gate).toHaveTextContent("Gate policy: warn, then permit (soft).");
-    const install = gate.querySelector('[data-gate-step="install"]');
+
+    const boundary = gate.querySelector('[data-gate-step="boundary"]') as HTMLElement;
+    expect(boundary).toHaveAttribute("data-gate-step-state", "unknown");
+    expect(boundary).toHaveTextContent("Migration impact unknown");
+    expect(within(boundary).getByText("Unknown")).toBeVisible();
+    expect(gate).not.toHaveTextContent("Boundary detected");
+
+    const backupStep = gate.querySelector('[data-gate-step="backup"]') as HTMLElement;
+    expect(backupStep).toHaveAttribute("data-gate-step-state", "pending");
+    expect(within(backupStep).getByText("Pending")).toBeVisible();
+
+    const verify = gate.querySelector('[data-gate-step="verify"]') as HTMLElement;
+    expect(verify).toHaveAttribute("data-gate-step-state", "pending");
+    expect(within(verify).getByText("Pending")).toBeVisible();
+
+    const install = gate.querySelector('[data-gate-step="install"]') as HTMLElement;
     expect(install).toHaveAttribute("data-gate-step-state", "pending");
+    expect(within(install).getByText("Pending")).toBeVisible();
+  });
+
+  it("renders Boundary detected with Done state only when release metadata confirms a boundary", () => {
+    render(
+      <I18nProvider>
+        <BackupUpdateGate
+          backup={{ data: VERIFIED_BACKUP, loading: false, failed: false, refresh: vi.fn() }}
+          update={{ ...updateStatus, migrationBoundary: "detected" }}
+        />
+      </I18nProvider>,
+    );
+    const gate = screen.getByRole("region", { name: "Backup before update" });
+
+    const boundary = gate.querySelector('[data-gate-step="boundary"]') as HTMLElement;
+    expect(boundary).toHaveAttribute("data-gate-step-state", "done");
+    expect(boundary).toHaveTextContent("Boundary detected");
+    expect(within(boundary).getByText("Done")).toBeVisible();
+
+    const backupStep = gate.querySelector('[data-gate-step="backup"]') as HTMLElement;
+    expect(backupStep).toHaveAttribute("data-gate-step-state", "done");
+    expect(within(backupStep).getByText("Done")).toBeVisible();
+
+    const verify = gate.querySelector('[data-gate-step="verify"]') as HTMLElement;
+    expect(verify).toHaveAttribute("data-gate-step-state", "done");
+    expect(within(verify).getByText("Done")).toBeVisible();
+
+    const install = gate.querySelector('[data-gate-step="install"]') as HTMLElement;
+    expect(install).toHaveAttribute("data-gate-step-state", "pending");
+    expect(within(install).getByText("Pending")).toBeVisible();
   });
 
   it("blocks the install step under the opt-in hard policy while a failure banner is open", async () => {
@@ -290,22 +335,56 @@ describe("update backup gate (CORE-0778)", () => {
     const gate = await screen.findByRole("region", { name: "Backup before update" });
     expect(gate).toHaveAttribute("data-backup-gate", "hard");
     expect(gate).toHaveTextContent("Updates are blocked until a valid Backup Set exists");
-    expect(gate.querySelector('[data-gate-step="backup"]')).toHaveAttribute(
-      "data-gate-step-state",
-      "done",
+
+    const boundary = gate.querySelector('[data-gate-step="boundary"]') as HTMLElement;
+    expect(boundary).toHaveAttribute("data-gate-step-state", "unknown");
+    expect(within(boundary).getByText("Migration impact unknown")).toBeVisible();
+    expect(within(boundary).getByText("Unknown")).toBeVisible();
+
+    const backupStep = gate.querySelector('[data-gate-step="backup"]') as HTMLElement;
+    expect(backupStep).toHaveAttribute("data-gate-step-state", "done");
+    expect(within(backupStep).getByText("Done")).toBeVisible();
+
+    const verify = gate.querySelector('[data-gate-step="verify"]') as HTMLElement;
+    expect(verify).toHaveAttribute("data-gate-step-state", "pending");
+    expect(within(verify).getByText("Pending")).toBeVisible();
+
+    const install = gate.querySelector('[data-gate-step="install"]') as HTMLElement;
+    expect(install).toHaveAttribute("data-gate-step-state", "blocked");
+    expect(within(install).getByText("Blocked")).toBeVisible();
+  });
+
+  it("renders localized step state text in non-English locales", () => {
+    render(
+      <I18nProvider initialLocale="fr">
+        <BackupUpdateGate
+          backup={{
+            data: { ...NO_BACKUP, upgradeGate: "hard" },
+            loading: false,
+            failed: false,
+            refresh: vi.fn(),
+          }}
+          update={updateStatus}
+        />
+      </I18nProvider>,
     );
-    expect(gate.querySelector('[data-gate-step="verify"]')).toHaveAttribute(
-      "data-gate-step-state",
-      "pending",
-    );
-    expect(gate.querySelector('[data-gate-step="install"]')).toHaveAttribute(
-      "data-gate-step-state",
-      "blocked",
-    );
+    const gate = screen.getByRole("region", { name: "Sauvegarde avant la mise à jour" });
+    const boundary = gate.querySelector('[data-gate-step="boundary"]') as HTMLElement;
+    expect(within(boundary).getByText("Impact de la migration inconnu")).toBeVisible();
+    expect(within(boundary).getByText("Inconnu")).toBeVisible();
+    const install = gate.querySelector('[data-gate-step="install"]') as HTMLElement;
+    expect(within(install).getByText("Bloqué")).toBeVisible();
   });
 
   it("clears with a verified backup and treats an unreadable status as not clear", () => {
     expect(backupGateState(VERIFIED_BACKUP).clear).toBe(true);
+    expect(backupGateState(VERIFIED_BACKUP).steps.boundary).toBe("unknown");
+    expect(backupGateState(VERIFIED_BACKUP, { migrationBoundary: "detected" }).steps.boundary).toBe(
+      "done",
+    );
+    expect(backupGateState(VERIFIED_BACKUP, { migrationBoundary: true }).steps.boundary).toBe(
+      "done",
+    );
     expect(backupGateState({ ...VERIFIED_BACKUP, upgradeGate: "hard" }).steps.install).toBe(
       "pending",
     );
