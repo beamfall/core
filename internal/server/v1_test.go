@@ -1455,9 +1455,13 @@ func backupUploadRequest(t *testing.T, srv *Server, method, path, key string, bo
 	return rec
 }
 
-const (
-	backupUploadsPath = "/v1/backups/library-local/uploads"
-	backupUploadPath  = backupUploadsPath + "/" + testBackupUploadID
+// The backup upload paths expand the route patterns, so the conformance
+// route-coverage scan sees these behavior tests against each pattern.
+var (
+	backupUploadPathFor      = strings.NewReplacer("{libraryID}", "library-local", "{uploadID}", testBackupUploadID)
+	backupUploadsPath        = backupUploadPathFor.Replace("/v1/backups/{libraryID}/uploads")
+	backupUploadPath         = backupUploadPathFor.Replace("/v1/backups/{libraryID}/uploads/{uploadID}")
+	backupUploadFinalizePath = backupUploadPathFor.Replace("/v1/backups/{libraryID}/uploads/{uploadID}/finalize")
 )
 
 func TestV1BackupUploadRequiresProfileBoundBackupScope(t *testing.T) {
@@ -1630,7 +1634,7 @@ func TestV1BackupUploadErrorMapping(t *testing.T) {
 			case "put":
 				rec = backupUploadRequest(t, srv, http.MethodPut, backupUploadPath, key, []byte("hello"), map[string]string{"Upload-Offset": "9", "Upload-Chunk-SHA256": sha})
 			case "finalize":
-				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadPath+"/finalize", key, finalizeBody, nil)
+				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, key, finalizeBody, nil)
 			case "create":
 				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, key, []byte(`{"sha256":"`+sha+`","size":20,"contentType":"video/mp4"}`), nil)
 			case "cancel":
@@ -1652,7 +1656,7 @@ func TestV1BackupUploadErrorMapping(t *testing.T) {
 func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
 	srv, fake, key := backupUploadServer(t)
 	fake.session.ContentType = "image/jpeg"
-	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadPath+"/finalize", key, []byte(`{"fileName":"IMG_0001.jpg"}`), nil)
+	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, key, []byte(`{"fileName":"IMG_0001.jpg"}`), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("finalize = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -1665,7 +1669,7 @@ func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
 	}
 
 	fake.session.ContentType = "video/mp4"
-	if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadPath+"/finalize", key, []byte(`{"fileName":"clip.mp4"}`), nil); rec.Code != http.StatusOK {
+	if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, key, []byte(`{"fileName":"clip.mp4"}`), nil); rec.Code != http.StatusOK {
 		t.Fatalf("video finalize = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	if fake.fin.Inspect != nil {
