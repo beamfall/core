@@ -251,9 +251,8 @@ func TestIdleSessionStopsAfterGraceAndFreesTheTuner(t *testing.T) {
 	if _, running := h.m.Viewers(ticket.Key); running {
 		t.Fatal("idle session still running after the grace period")
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("session directory survived the stop: %v", err)
-	}
+	// reap releases the tuner lease before it removes the directory, so wait for the removal.
+	waitFor(t, func() bool { _, err := os.Stat(dir); return os.IsNotExist(err) })
 	rec = httptest.NewRecorder()
 	if err := h.m.Serve(rec, httptest.NewRequest(http.MethodGet, "/x", nil), ticket.Key, "a", ffmpeg.LivePlaylistName); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("serve after stop = %v, want ErrNoSession", err)
