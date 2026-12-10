@@ -22,6 +22,9 @@ import (
 type memoryTranscoder struct {
 	fakeTranscoder
 	mem *encderiv.SegmentMemory
+	// layDelay, when set, lays the media segments that long after the
+	// encoder starts, as a real encoder would.
+	layDelay time.Duration
 }
 
 func (f *memoryTranscoder) StartHLSSegments(ctx context.Context, src, dir string, startSegment, _ int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
@@ -32,16 +35,24 @@ func (f *memoryTranscoder) StartHLSSegments(ctx context.Context, src, dir string
 	if err := os.WriteFile(filepath.Join(dir, "init.mp4"), []byte("init"), 0o600); err != nil {
 		return nil, err
 	}
-	for i := startSegment; i < startSegment+max(f.segmentsToLay, 1); i++ {
-		held, err := f.mem.Put(filepath.Dir(dir), filepath.Join(dir, fmt.Sprintf("seg%05d.m4s", i)), []byte("m4s"))
-		if err != nil {
-			return nil, err
-		}
-		if !held { // capped: the sink spills to disk
-			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("seg%05d.m4s", i)), []byte("m4s"), 0o600); err != nil {
-				return nil, err
+	lay := func() error {
+		for i := startSegment; i < startSegment+max(f.segmentsToLay, 1); i++ {
+			held, err := f.mem.Put(filepath.Dir(dir), filepath.Join(dir, fmt.Sprintf("seg%05d.m4s", i)), []byte("m4s"))
+			if err != nil {
+				return err
+			}
+			if !held { // capped: the sink spills to disk
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("seg%05d.m4s", i)), []byte("m4s"), 0o600); err != nil {
+					return err
+				}
 			}
 		}
+		return nil
+	}
+	if f.layDelay > 0 {
+		time.AfterFunc(f.layDelay, func() { _ = lay() })
+	} else if err := lay(); err != nil {
+		return nil, err
 	}
 	return f.child(ctx)
 }
@@ -207,5 +218,53 @@ func TestSegmentMemoryLimitResolvesStoreSetting(t *testing.T) {
 		if got != tc.want || reason == "" {
 			t.Errorf("%s: SegmentMemoryLimit = %d (%q), want %d", tc.name, got, reason, tc.want)
 		}
+	}
+}
+
+// Every encoder start registers a shared group, so a session with a profile
+// leads a group of one. It must still release behind the playhead, and stop
+// once a follower joins.
+func TestSegmentMemorySoloSharedLeaderEvicts(t *testing.T) {
+	t.Parallel()
+	sessions, _, mem := newMemorySessions(t, 1<<20, 1<<20, 40)
+	key := SessionKey{SessionID: "session-default", MediaID: "media-alpha"}
+	openSegment(t, sessions, key, 0)
+	sessions.mu.Lock()
+	leader := sessions.sessions[key]
+	group := &sharedGroup{leader: leader, leases: map[*hlsSession]struct{}{leader: {}}}
+	leader.sharedGroup = group
+	sessions.mu.Unlock()
+	for segment := 1; segment < 20; segment++ {
+		openSegment(t, sessions, key, segment)
+	}
+	if st := mem.Stats(); st.Evicted != uint64(19-memoryRewindSegments) {
+		t.Fatalf("solo leader evicted %d segments, want %d: %+v", st.Evicted, 19-memoryRewindSegments, st)
+	}
+	sessions.mu.Lock()
+	group.leases[&hlsSession{}] = struct{}{}
+	sessions.mu.Unlock()
+	before := mem.Stats().Evicted
+	for segment := 20; segment < 30; segment++ {
+		openSegment(t, sessions, key, segment)
+	}
+	if st := mem.Stats(); st.Evicted != before {
+		t.Fatalf("leader with a follower evicted: %d -> %d", before, st.Evicted)
+	}
+	sessions.mu.Lock()
+	leader.sharedGroup = nil
+	sessions.mu.Unlock()
+}
+
+// A segment published to memory writes no file, so the waiter must wake on the
+// store's publish signal rather than the one-second safety poll.
+func TestSegmentMemoryPublishWakesWaiter(t *testing.T) {
+	t.Parallel()
+	sessions, transcoder, _ := newMemorySessions(t, 1<<20, 1<<20, 1)
+	transcoder.layDelay = 200 * time.Millisecond
+	key := SessionKey{SessionID: "session-default", MediaID: "media-alpha"}
+	started := time.Now()
+	openSegment(t, sessions, key, 0)
+	if elapsed := time.Since(started); elapsed >= safetyPollInterval {
+		t.Fatalf("segment published at 200ms was served after %s: woken by the safety poll", elapsed)
 	}
 }

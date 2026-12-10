@@ -33,6 +33,8 @@ type SegmentMemory struct {
 	pending  map[string]struct{}
 	sessions map[string]*memSession
 	stats    SegmentMemoryStats
+	// changed is closed and replaced when a segment is published.
+	changed chan struct{}
 }
 
 // SegmentMemoryStats is a point-in-time view of a SegmentMemory.
@@ -278,6 +280,22 @@ func (m *SegmentMemory) publishLocked(owner *memSession, path string, data []byt
 	m.files[path] = &memSegment{owner: owner, data: data, mod: m.now()}
 	m.stats.Stored++
 	m.stats.StoredBytes += int64(len(data))
+	if m.changed != nil {
+		close(m.changed)
+		m.changed = nil
+	}
+}
+
+// WaitChan returns a channel closed when the next segment is published. A
+// segment held here writes no file, so waiters for one select on this as
+// well as on file events (CORE-4030).
+func (m *SegmentMemory) WaitChan() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.changed == nil {
+		m.changed = make(chan struct{})
+	}
+	return m.changed
 }
 
 // noteSpillLocked counts an upload sent to disk and logs the first one of

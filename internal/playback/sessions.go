@@ -439,7 +439,7 @@ type hlsSession struct {
 	sharedGroup    *sharedGroup
 	sharedDir      string
 	// segMem is the segment memory this plaintext session's media segments
-	// are held in, or nil. evictedBelow is, per rung, the segment below which
+	// are held in, or nil; set at creation and never changed. evictedBelow is, per rung, the segment below which
 	// they were released behind the playhead; guarded by the manager lock.
 	segMem       *encderiv.SegmentMemory
 	evictedBelow map[string]int
@@ -1515,7 +1515,11 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		if session.live != nil {
 			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.scratch.cutoff, readyFn)
 		} else {
-			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.scratch.cutoff, readyFn)
+			var commits func() <-chan struct{}
+			if session.segMem != nil {
+				commits = session.segMem.WaitChan
+			}
+			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.scratch.cutoff, readyFn, commits)
 		}
 		if run != nil {
 			run.waiting.Add(-1)
@@ -3008,7 +3012,13 @@ func (s *Sessions) evictBehind(h *hlsSession, rung Rung, segment int) {
 	first, _ := h.encoderSegments(rung, keep)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if h.sharedGroup != nil || h.state != sessionRunning || first <= h.evictedBelow[rung.ID] {
+	// A shared leader keeps its segments while a follower may still need
+	// them; every encoder start registers a group, so a leader alone in its
+	// group evicts as a solo session does.
+	if g := h.sharedGroup; g != nil && (g.leader != h || len(g.leases) > 1) {
+		return
+	}
+	if h.state != sessionRunning || first <= h.evictedBelow[rung.ID] {
 		return
 	}
 	if h.evictedBelow == nil {
