@@ -276,6 +276,11 @@ describe("update backup gate (CORE-0778)", () => {
     expect(gate).toHaveTextContent("Gate policy: warn, then permit (soft).");
     const install = gate.querySelector('[data-gate-step="install"]');
     expect(install).toHaveAttribute("data-gate-step-state", "pending");
+    expect(install).toHaveTextContent("Install update: Pending");
+    const boundary = gate.querySelector('[data-gate-step="boundary"]');
+    expect(boundary).toHaveAttribute("data-gate-step-state", "unknown");
+    expect(boundary).toHaveTextContent("Migration boundary not verified: Unknown");
+    expect(gate).not.toHaveTextContent("Boundary detected");
   });
 
   it("blocks the install step under the opt-in hard policy while a failure banner is open", async () => {
