@@ -67,6 +67,22 @@ Adding 320 wide found three more, each fixed on its own:
 | CORE-4075 | Followed-feed episode titles squeezed to one letter per line |
 | CORE-4077 | The image viewer's top bar collapsed the photo title to nothing |
 
+With all seven fixes, a full run at 320 wide: 83 views, 747 checkpoints, 0 failing.
+
+### Before and after
+
+Each fix at the size where its problem shows, before the fix and with all seven fixes applied.
+
+| Ticket | View | Before | After |
+|---|---|---|---|
+| CORE-4056 | /manage/libraries, 390 wide | <img src="responsive-fixes/core-4056-before.png" width="240" alt="CORE-4056 before"> | <img src="responsive-fixes/core-4056-after.png" width="240" alt="CORE-4056 after"> |
+| CORE-4057 | /console/activity, 390 wide | <img src="responsive-fixes/core-4057-before.png" width="240" alt="CORE-4057 before"> | <img src="responsive-fixes/core-4057-after.png" width="240" alt="CORE-4057 after"> |
+| CORE-4058 | /console/health, 844x390 | <img src="responsive-fixes/core-4058-before.png" width="240" alt="CORE-4058 before"> | <img src="responsive-fixes/core-4058-after.png" width="240" alt="CORE-4058 after"> |
+| CORE-4064 | Mini player, 844x390, sidebar scrolled to its end | <img src="responsive-fixes/core-4064-before.png" width="240" alt="CORE-4064 before"> | <img src="responsive-fixes/core-4064-after.png" width="240" alt="CORE-4064 after"> |
+| CORE-4074 | /console/libraries, 320 wide | <img src="responsive-fixes/core-4074-before.png" width="240" alt="CORE-4074 before"> | <img src="responsive-fixes/core-4074-after.png" width="240" alt="CORE-4074 after"> |
+| CORE-4075 | Followed-feed detail, 320 wide | <img src="responsive-fixes/core-4075-before.png" width="240" alt="CORE-4075 before"> | <img src="responsive-fixes/core-4075-after.png" width="240" alt="CORE-4075 after"> |
+| CORE-4077 | /view/*, 320 wide, controls showing | <img src="responsive-fixes/core-4077-before.png" width="240" alt="CORE-4077 before"> | <img src="responsive-fixes/core-4077-after.png" width="240" alt="CORE-4077 after"> |
+
 ## Views
 
 The fixture is what the sweep does to reach the view; "development seed" is the `serve -seed
