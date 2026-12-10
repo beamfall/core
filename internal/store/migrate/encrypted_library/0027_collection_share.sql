@@ -1,4 +1,4 @@
--- CORE-2988: mirrors catalog 0159 in the owning Library plane: read shares of
+-- CORE-2988: mirrors catalog 0166 in the owning Library plane: read shares of
 -- a private Collection to household Profiles and to shared (ambient) screens.
 CREATE TABLE IF NOT EXISTS collection_share (
   collection_id      TEXT    NOT NULL REFERENCES collection(id) ON DELETE CASCADE,

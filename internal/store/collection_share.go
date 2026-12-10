@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Grantee kinds of a collection_share row (catalog 0159, CORE-2988).
+// Grantee kinds of a collection_share row (catalog 0166, CORE-2988).
 const (
 	collectionShareProfile = "profile"
 	collectionShareAmbient = "ambient"
