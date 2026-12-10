@@ -84,12 +84,16 @@ type Poller struct {
 	documents DocumentPublisher
 }
 
-// ContainerPublisher turns a polled feed into its container container Entity and
+// ContainerPublisher turns a polled feed into its container Entity and
 // artwork (CORE-3524). It is best-effort: an error (including an incomplete
 // artwork pass) is logged and the poller drops the feed validators so the next
-// poll refetches the full feed and retries.
+// poll refetches the full feed and retries. ContainerMissing reports whether
+// the Subscription's plugin declares a container kind whose container Entity
+// does not exist yet, so a 304 drops feed validators and the next poll
+// refetches and publishes it (CORE-3555).
 type ContainerPublisher interface {
 	PublishContainer(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, entries []scrape.FeedEntry) error
+	ContainerMissing(ctx context.Context, subscription store.Subscription) (bool, error)
 }
 
 // SetContainerPublisher wires the container publisher. Call before polling starts.
@@ -315,6 +319,15 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 		next, nextState, err := nextFor(nil)
 		if err != nil {
 			return published, err
+		}
+		if p.containers != nil {
+			missing, err := p.containers.ContainerMissing(ctx, subscription)
+			if err != nil {
+				return published, err
+			}
+			if missing {
+				etag, lastModified = "", ""
+			}
 		}
 		return published, p.store.RecordSubscriptionPollSuccessWithState(ctx, subscription, etag, lastModified, nextState, now, next)
 	}
