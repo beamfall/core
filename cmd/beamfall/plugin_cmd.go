@@ -63,31 +63,31 @@ func pluginCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	if stdout == nil {
 		stdout = io.Discard
 	}
-	if len(args) == 0 || helpArg(args[:1]) {
+	if len(args) == 0 || helpArg(args[:1]) { // #nosec G602 -- args length checked above
 		_, err := fmt.Fprint(stdout, pluginHelp)
 		return err
 	}
-	switch args[0] {
+	switch args[0] { // #nosec G602 -- args length checked above
 	case "list":
-		return pluginListCommand(args[1:], stdout)
+		return pluginListCommand(args[1:], stdout) // #nosec G602 -- args length checked above
 	case "registry":
-		return pluginRegistryCommand(ctx, args[1:], stdout)
+		return pluginRegistryCommand(ctx, args[1:], stdout) // #nosec G602 -- args length checked above
 	case "search":
-		return pluginSearchCommand(ctx, args[1:], stdout)
+		return pluginSearchCommand(ctx, args[1:], stdout) // #nosec G602 -- args length checked above
 	case "install":
-		return pluginInstallCommand(ctx, args[1:], stdout)
+		return pluginInstallCommand(ctx, args[1:], stdout) // #nosec G602 -- args length checked above
 	case "sideload":
-		return pluginSideloadCommand(args[1:], stdout)
+		return pluginSideloadCommand(args[1:], stdout) // #nosec G602 -- args length checked above
 	case "remove":
-		return pluginRemoveCommand(args[1:], stdout)
+		return pluginRemoveCommand(args[1:], stdout) // #nosec G602 -- args length checked above
 	case "rollback":
-		return pluginRollbackCommand(args[1:], stdout)
+		return pluginRollbackCommand(args[1:], stdout) // #nosec G602 -- args length checked above
 	case "pack":
-		return pluginPackCommand(args[1:], stdout)
+		return pluginPackCommand(args[1:], stdout) // #nosec G602 -- args length checked above
 	case "export-builtin":
-		return pluginExportBuiltinCommand(args[1:], stdout)
+		return pluginExportBuiltinCommand(args[1:], stdout) // #nosec G602 -- args length checked above
 	default:
-		return fmt.Errorf("unknown plugin subcommand %q\n\n%s", args[0], pluginHelp)
+		return fmt.Errorf("unknown plugin subcommand %q\n\n%s", args[0], pluginHelp) // #nosec G602 -- args length checked above
 	}
 }
 
@@ -176,18 +176,18 @@ func pluginListCommand(args []string, stdout io.Writer) error {
 }
 
 func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer) error {
-	if len(args) == 0 || helpArg(args[:1]) {
+	if len(args) == 0 || helpArg(args[:1]) { // #nosec G602 -- args length checked above
 		_, err := fmt.Fprint(stdout, pluginRegistryHelp)
 		return err
 	}
-	switch args[0] {
+	switch args[0] { // #nosec G602 -- args length checked above
 	case "list":
 		fs := commandFlagSet("beamfall plugin registry list", stdout)
 		dataDir := defaultPluginDataDir()
 		asJSON := false
 		fs.StringVar(&dataDir, "data-dir", dataDir, "data directory")
 		fs.BoolVar(&asJSON, "json", false, "output JSON")
-		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped {
+		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped { // #nosec G602 -- args length checked above
 			return err
 		}
 		mgr, err := openCLIAddonManager(dataDir)
@@ -244,7 +244,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 		fs.BoolVar(&allowUnsigned, "allow-unsigned", false, "admit unsigned bundles matching the verified catalog from this registry")
 		fs.BoolVar(&fetchKeys, "fetch-keys", false, "fetch registry public keys from <url>/keys.json")
 		fs.BoolVar(&disabled, "disabled", false, "add registry in disabled state")
-		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped {
+		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped { // #nosec G602 -- args length checked above
 			return err
 		}
 		mgr, err := openCLIAddonManager(dataDir)
@@ -309,7 +309,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 		var id string
 		fs.StringVar(&dataDir, "data-dir", dataDir, "data directory")
 		fs.StringVar(&id, "id", "", "registry identifier to remove")
-		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped {
+		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped { // #nosec G602 -- args length checked above
 			return err
 		}
 		if id == "" && fs.NArg() == 1 {
@@ -352,7 +352,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 		enable := true
 		fs.StringVar(&dataDir, "data-dir", dataDir, "data directory")
 		fs.BoolVar(&enable, "enabled", true, "enable or disable offline mode")
-		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped {
+		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped { // #nosec G602 -- args length checked above
 			return err
 		}
 		if fs.NArg() == 1 {
@@ -384,7 +384,7 @@ func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer)
 		return err
 
 	default:
-		return fmt.Errorf("unknown registry subcommand %q\n\n%s", args[0], pluginRegistryHelp)
+		return fmt.Errorf("unknown registry subcommand %q\n\n%s", args[0], pluginRegistryHelp) // #nosec G602 -- args length checked above
 	}
 }
 

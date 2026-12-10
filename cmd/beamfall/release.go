@@ -37,9 +37,9 @@ func releaseCommand(_ context.Context, args []string, stdout io.Writer) error {
 	case "verify":
 		return releaseVerify(args[1:], stdout)
 	case "build-catalog":
-		return releaseBuildCatalog(args[1:], stdout)
+		return releaseBuildCatalog(args[1:], stdout) // #nosec G602 -- args length checked above
 	default:
-		return fmt.Errorf("unknown release subcommand %q (want attest|verify|build-catalog)", args[0])
+		return fmt.Errorf("unknown release subcommand %q (want attest|verify|build-catalog)", args[0]) // #nosec G602 -- args length checked above
 	}
 }
 

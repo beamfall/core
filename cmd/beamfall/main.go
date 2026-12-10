@@ -131,13 +131,13 @@ func libraryCommand(ctx context.Context, args []string, stdout io.Writer) error 
 	if len(args) == 0 {
 		return fmt.Errorf("library subcommand is required\n\n%s", libraryHelp)
 	}
-	if args[0] != "list" {
-		return fmt.Errorf("unknown library subcommand %q", args[0])
+	if args[0] != "list" { // #nosec G602 -- args length checked above
+		return fmt.Errorf("unknown library subcommand %q", args[0]) // #nosec G602 -- args length checked above
 	}
 	var opts cliHTTPOptions
 	fs := commandFlagSet("beamfall library list", stdout)
 	addHTTPFlags(fs, &opts)
-	if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped {
+	if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped { // #nosec G602 -- args length checked above
 		return err
 	}
 	if fs.NArg() != 0 {
