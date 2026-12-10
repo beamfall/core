@@ -91,7 +91,7 @@ function PlayerProfileRow({
     <li className="console-card-pad space-y-4" data-player-profile-id={profile.id}>
       <div className="flex flex-wrap items-center gap-3">
         <ProfileAvatar profile={profile} size="md" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_12rem]">
           <p className="m-0 font-medium">{profile.name}</p>
           <p className="m-0 text-sm text-muted-foreground">{t("consoleProfilesKindPlayer")}</p>
         </div>

@@ -475,7 +475,7 @@ function LibraryRow({
   return (
     <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
       <header className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_12rem]">
           <h3 className="break-words text-[15px] font-semibold">{library.title}</h3>
           <p className="text-xs text-muted-foreground">
             {t("libraryFolderCount", { count: savedRoots.length })}

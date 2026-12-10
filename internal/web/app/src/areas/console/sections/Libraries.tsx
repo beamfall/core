@@ -321,7 +321,7 @@ function LibraryCard({
     <article aria-labelledby={`library-${library.id}`} className={CARD}>
       <header className="flex flex-wrap items-start gap-3 border-b border-[var(--border-subtle)] p-4">
         <HeaderIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-[1_1_12rem] space-y-1">
           <h3 id={`library-${library.id}`} className="m-0 text-base font-semibold leading-tight">
             {library.title}
           </h3>
