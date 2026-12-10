@@ -110,6 +110,18 @@ describe("SetupWizard folder picker", () => {
     vi.clearAllMocks();
   });
 
+  it("leaves live-source plugins out of the folder step (CORE-3984)", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      { id: "music", displayName: "Music", active: true },
+      { id: "livetv", displayName: "Live TV", active: true, capabilities: ["live-source"] },
+    ]);
+    renderSetupWizard();
+
+    await screen.findByRole("heading", { name: "Create your first Library" });
+    expect(await screen.findByRole("radio", { name: /Music/ })).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Live TV/ })).not.toBeInTheDocument();
+  });
+
   it("fills the root path from the server folder picker", async () => {
     const user = userEvent.setup();
     renderSetupWizard();

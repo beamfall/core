@@ -790,6 +790,11 @@
     "tier": "admin"
   },
   {
+    "field": "livesourceconfig",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "livesourcepage",
     "effect": "read",
     "tier": "session"
@@ -1811,6 +1816,11 @@
   },
   {
     "field": "setlibraryshowonhome",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "setlivesourceconfig",
     "effect": "write",
     "tier": "admin"
   },

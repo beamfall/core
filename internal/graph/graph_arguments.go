@@ -557,6 +557,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"liveschedulepage": fieldArguments["liveschedulepage"],
 	"livesessions":     {},
+	"livesourceconfig": {
+		{Name: "libraryID", Kind: "string"},
+	},
 	"livesources": {
 		{Name: "at", Kind: "string", Optional: true},
 		{Name: "libraryID", Kind: "string"},
@@ -1266,6 +1269,13 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"setprofileintegrationsignin": {
 		{Name: "enabled", Kind: "boolean"},
 		{Name: "profileID", Kind: "string"},
+	},
+	"setlivesourceconfig": {
+		{Name: "groups", Kind: "list", Optional: true},
+		{Name: "guideURL", Kind: "string", Optional: true},
+		{Name: "headers", Kind: "list", Optional: true},
+		{Name: "libraryID", Kind: "string"},
+		{Name: "playlistURL", Kind: "string"},
 	},
 	"setqbittorrentingest": {
 		{Name: "password", Kind: "string", Optional: true},

@@ -793,6 +793,11 @@
       "tier": "admin"
     },
     {
+      "field": "livesourceconfig",
+      "effect": "read",
+      "tier": "admin"
+    },
+    {
       "field": "livesourcepage",
       "effect": "read",
       "tier": "session"
@@ -1814,6 +1819,11 @@
     },
     {
       "field": "setlibraryshowonhome",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
+      "field": "setlivesourceconfig",
       "effect": "write",
       "tier": "admin"
     },
@@ -20007,6 +20017,20 @@
         },
         {
           "name": "transcoding",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "livesourceconfig",
+      "kind": "object",
+      "children": [
+        {
+          "name": "configured",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
           "kind": "scalar"
         }
       ]
@@ -69583,6 +69607,20 @@
       ]
     },
     {
+      "field": "setlivesourceconfig",
+      "kind": "object",
+      "children": [
+        {
+          "name": "configured",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "setmediafieldlock",
       "kind": "object",
       "children": [
@@ -85472,6 +85510,10 @@
         "effect": "read"
       },
       {
+        "field": "livesourceconfig",
+        "effect": "read"
+      },
+      {
         "field": "metadataexport",
         "effect": "read"
       },
@@ -85737,6 +85779,10 @@
       },
       {
         "field": "setlibraryshowonhome",
+        "effect": "write"
+      },
+      {
+        "field": "setlivesourceconfig",
         "effect": "write"
       },
       {

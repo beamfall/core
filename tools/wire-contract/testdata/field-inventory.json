@@ -2124,6 +2124,15 @@
       ]
     },
     {
+      "field": "livesourceconfig",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "configured",
+        "libraryID"
+      ]
+    },
+    {
       "field": "livesourcepage",
       "effect": "read",
       "tier": "session",
@@ -5321,6 +5330,15 @@
         "roots",
         "showOnHome",
         "title"
+      ]
+    },
+    {
+      "field": "setlivesourceconfig",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "configured",
+        "libraryID"
       ]
     },
     {

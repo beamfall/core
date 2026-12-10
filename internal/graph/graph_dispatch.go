@@ -289,9 +289,12 @@ var diagnosticsTokenMutations = map[string]bool{
 // or confirming the backup key (CORE-2032), and opening the Jellyfin-compatible
 // route group or letting a Profile sign in through it (CORE-2683). These stay
 // Admin Session only, so a token can never mint another credential, read the
-// backup key, or widen who may sign in from the network.
+// backup key, or widen who may sign in from the network. Replacing a live
+// source (CORE-3984) is held here too: it overwrites stored provider
+// credentials that cannot be read back, and points egress at a new origin.
 var agentTokenDenied = map[string]bool{
 	"createapitoken":               true,
+	"setlivesourceconfig":          true,
 	"createapikey":                 true,
 	"registerimportsource":         true,
 	"transferprofileowner":         true,
@@ -527,6 +530,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	166: dispatchFieldBlock166,
 	167: dispatchFieldBlock167,
 	168: dispatchFieldBlock168,
+	169: dispatchFieldBlock169,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -537,6 +541,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"pluginsurfaces":                      newFieldHandler("pluginSurfaces", "pluginSurfaces", fieldRead, roleSession, 168),
 	"pluginsurfacequery":                  newFieldHandler("pluginSurfaceQuery", "pluginSurfaceQuery", fieldRead, roleSession, 168),
 	"invokepluginsurfaceaction":           newFieldHandler("invokePluginSurfaceAction", "invokePluginSurfaceAction", fieldMutation, roleSession, 168),
+	"livesourceconfig":                    newFieldHandler("liveSourceConfig", "liveSourceConfig", fieldRead, roleSession|roleAdmin, 169),
+	"setlivesourceconfig":                 newFieldHandler("setLiveSourceConfig", "setLiveSourceConfig", fieldMutation, roleSession|roleAdmin, 169),
 
 	"acceptpendingaitag":                 newFieldHandler("acceptPendingAITag", "acceptPendingAITag", fieldMutation, roleSession|roleAdmin, 77),
 	"acceptwatchparty":                   newFieldHandler("acceptWatchParty", "acceptWatchParty", fieldMutation, roleSession, 138),
@@ -5406,6 +5412,28 @@ func dispatchFieldBlock168(dispatch *fieldDispatchContext) response {
 	if fields["invokepluginsurfaceaction"] {
 		result, err := h.invokePluginSurfaceAction(ctx, scope, req)
 		if resp := resolveField(dispatch, "invokepluginsurfaceaction", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock169 resolves the manager-Console live source configuration
+// (ADR-0244 D6, resolver in graph_live_config.go). The mutation takes source
+// locators and header credentials inbound and hands them to the secret store;
+// neither field ever returns them.
+func dispatchFieldBlock169(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["setlivesourceconfig"] {
+		result, err := h.setLiveSourceConfig(ctx, scope, req)
+		if resp := resolveField(dispatch, "setlivesourceconfig", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["livesourceconfig"] {
+		result, err := h.liveSourceConfig(ctx, scope, req)
+		if resp := resolveField(dispatch, "livesourceconfig", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

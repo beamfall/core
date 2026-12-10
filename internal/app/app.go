@@ -1540,6 +1540,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			secrets:  secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
 		}
 	}
+	graphOptions.LiveSourceConfigs = liveSourceConfigStore{
+		secrets: secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
+		guide:   liveProviders,
+		wake:    jobWake,
+		logger:  logger,
+	}
 	st.SetMuteParentRelations(func() []store.MuteTreeEdge {
 		// Hiding a container follows both hierarchies a plugin declares: a
 		// same-Kind parent and a container roll-up parent of another Kind.

@@ -4,6 +4,16 @@ import type { DisplayString, PluginSummary } from "@/lib/graphql/types";
 import { libraryIcon } from "@/lib/libraryIcons";
 import type { StringKey } from "@/strings";
 
+export const LIVE_SOURCE_CAPABILITY = "live-source";
+
+/**
+ * Whether a plugin's Libraries read a lineup from an address, not folders
+ * (CORE-3984, ADR-0244 D6).
+ */
+export function isLiveSourcePlugin(plugin: PluginSummary | undefined): boolean {
+  return plugin?.capabilities?.includes(LIVE_SOURCE_CAPABILITY) ?? false;
+}
+
 // The media types a new Library can be (CORE-1156). One list for every surface
 // that creates a Library (first-run setup, Console > Libraries), built from the
 // plugins the server reports: one type per plugin, labelled with the plugin's

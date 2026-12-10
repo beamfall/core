@@ -6,19 +6,33 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { createLibrary } from "@/lib/graphql";
+import { createLibrary, setLiveSourceConfig } from "@/lib/graphql";
 import type { PluginSummary } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { libraryTypeOptions } from "@/lib/libraryTypes";
+import { isLiveSourcePlugin, libraryTypeOptions } from "@/lib/libraryTypes";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { cn } from "@/lib/utils";
 import { MutationFailure } from "./DeletedLibraries";
+import {
+  checkLiveSourceDraft,
+  emptyLiveSourceDraft,
+  firstLiveSourceProblem,
+  type LiveSourceDraft,
+  type LiveSourceErrors,
+  LiveSourceFields,
+  liveSourceFieldID,
+} from "./LiveSourceFields";
 import { CARD } from "./libraryStyles";
 
 // Add a library (CORE-1156): what kind of media first, then a name and the
 // folders, created together in one createLibrary call. The server creates the
 // library and its folders as one write, so a refused folder leaves nothing
 // half-made and the form keeps what the owner typed.
+//
+// A live-source plugin (CORE-3984) takes no folders: the form asks where its
+// lineup is instead, creates the library without roots, then saves the source
+// with setLiveSourceConfig. If that save is refused the library already
+// exists, so a second submit only retries the save.
 
 interface FolderField {
   key: number;
@@ -33,7 +47,12 @@ export function AddLibrary({
 }: {
   plugins: PluginSummary[];
   pluginsState: "loading" | "failed" | "ready";
-  onCreated: (library: { id: string; title: string; roots: string[] }) => Promise<void>;
+  onCreated: (library: {
+    id: string;
+    title: string;
+    roots: string[];
+    live?: boolean;
+  }) => Promise<void>;
   onCancel?: () => void;
 }) {
   const t = useT();
@@ -50,8 +69,13 @@ export function AddLibrary({
   // null: the server has not refused. Otherwise its reason, which may be empty.
   const [failure, setFailure] = useState<string | null>(null);
   const typeGroupRef = useRef<HTMLFieldSetElement>(null);
+  const [liveDraft, setLiveDraft] = useState<LiveSourceDraft>(emptyLiveSourceDraft);
+  const [liveErrors, setLiveErrors] = useState<LiveSourceErrors>({});
+  // A live library whose source save was refused: retry only the save.
+  const createdLive = useRef<{ id: string; title: string; key: string } | null>(null);
 
   const selected = options.find((option) => option.key === typeKey);
+  const live = isLiveSourcePlugin(plugins.find((plugin) => plugin.id === selected?.pluginID));
   const folderID = (index: number) => `${ids}-folder-${index}`;
 
   function setFolderPath(key: number, path: string) {
@@ -73,13 +97,17 @@ export function AddLibrary({
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    const roots = [...new Set(folders.map((item) => item.path.trim()).filter(Boolean))];
     setTypeError(!selected);
-    setFolderError(roots.length === 0);
     if (!selected) {
       typeGroupRef.current?.querySelector<HTMLInputElement>("input[type=radio]")?.focus();
       return;
     }
+    if (live) {
+      await submitLive(selected);
+      return;
+    }
+    const roots = [...new Set(folders.map((item) => item.path.trim()).filter(Boolean))];
+    setFolderError(roots.length === 0);
     if (roots.length === 0) {
       document.getElementById(folderID(0))?.focus();
       return;
@@ -96,6 +124,45 @@ export function AddLibrary({
       );
       requestManifestRefresh();
       await onCreated({ id: created.id, title: created.title || name, roots });
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : "");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitLive(type: NonNullable<typeof selected>) {
+    const checked = checkLiveSourceDraft(liveDraft);
+    if (checked.errors) {
+      setLiveErrors(checked.errors);
+      const field = firstLiveSourceProblem(checked.errors);
+      if (field) document.getElementById(liveSourceFieldID(`${ids}-live`, field))?.focus();
+      return;
+    }
+    setLiveErrors({});
+    const name = title.trim() || type.label;
+    setBusy(true);
+    setFailure(null);
+    try {
+      let library = createdLive.current?.key === type.key ? createdLive.current : null;
+      if (!library) {
+        const created = await createLibrary(name, type.pluginID, type.familyScope ?? undefined);
+        library = {
+          id: created.id,
+          title: created.title || name,
+          key: type.key,
+        };
+        createdLive.current = library;
+        requestManifestRefresh();
+      }
+      await setLiveSourceConfig(library.id, checked.config);
+      createdLive.current = null;
+      await onCreated({
+        id: library.id,
+        title: library.title,
+        roots: [],
+        live: true,
+      });
     } catch (err) {
       setFailure(err instanceof Error ? err.message : "");
     } finally {
@@ -216,54 +283,71 @@ export function AddLibrary({
         )}
       </div>
 
-      <div className="space-y-2">
-        {folders.map((folder, index) => (
-          <div key={folder.key} className="flex items-end gap-2">
-            <PathPickerField
-              id={folderID(index)}
-              label={
-                folders.length > 1
-                  ? t("libraryFolderNumbered", { number: index + 1 })
-                  : t("libraryFolder")
-              }
-              role="libraryRoot"
-              value={folder.path}
-              placeholder="/media"
-              disabled={busy}
-              describedBy={index === 0 ? cn(folderHintID, folderError && folderErrorID) : undefined}
-              invalid={index === 0 && folderError}
-              onChange={(path) => setFolderPath(folder.key, path)}
-              className="min-w-0 flex-1"
-              inputClassName="min-w-0 flex-1 font-mono"
-            />
-            {index > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
+      {live ? (
+        <LiveSourceFields
+          idPrefix={`${ids}-live`}
+          draft={liveDraft}
+          errors={liveErrors}
+          disabled={busy}
+          onChange={(next, changed) => {
+            setLiveDraft(next);
+            if (changed !== "groups" && liveErrors[changed]) {
+              setLiveErrors(({ [changed]: _cleared, ...rest }) => rest);
+            }
+          }}
+        />
+      ) : (
+        <div className="space-y-2">
+          {folders.map((folder, index) => (
+            <div key={folder.key} className="flex items-end gap-2">
+              <PathPickerField
+                id={folderID(index)}
+                label={
+                  folders.length > 1
+                    ? t("libraryFolderNumbered", { number: index + 1 })
+                    : t("libraryFolder")
+                }
+                role="libraryRoot"
+                value={folder.path}
+                placeholder="/media"
                 disabled={busy}
-                onClick={() => removeFolderField(folder.key, index)}
-                aria-label={t("removeFolderField", { number: index + 1 })}
-                title={t("removeFolderField", { number: index + 1 })}
-              >
-                <X aria-hidden className="size-4" />
-              </Button>
-            )}
-          </div>
-        ))}
-        <p id={folderHintID} className="m-0 text-xs text-muted-foreground">
-          {t("libraryFolderHint")}
-        </p>
-        {folderError && (
-          <p id={folderErrorID} className="m-0 text-xs text-destructive">
-            {t("libraryFolderRequired")}
+                describedBy={
+                  index === 0 ? cn(folderHintID, folderError && folderErrorID) : undefined
+                }
+                invalid={index === 0 && folderError}
+                onChange={(path) => setFolderPath(folder.key, path)}
+                className="min-w-0 flex-1"
+                inputClassName="min-w-0 flex-1 font-mono"
+              />
+              {index > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => removeFolderField(folder.key, index)}
+                  aria-label={t("removeFolderField", { number: index + 1 })}
+                  title={t("removeFolderField", { number: index + 1 })}
+                >
+                  <X aria-hidden className="size-4" />
+                </Button>
+              )}
+            </div>
+          ))}
+          <p id={folderHintID} className="m-0 text-xs text-muted-foreground">
+            {t("libraryFolderHint")}
           </p>
-        )}
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={addFolderField}>
-          <Plus className="console-nav-icon" aria-hidden />
-          {t("addAnotherFolder")}
-        </Button>
-      </div>
+          {folderError && (
+            <p id={folderErrorID} className="m-0 text-xs text-destructive">
+              {t("libraryFolderRequired")}
+            </p>
+          )}
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={addFolderField}>
+            <Plus className="console-nav-icon" aria-hidden />
+            {t("addAnotherFolder")}
+          </Button>
+        </div>
+      )}
 
       <MutationFailure title={t("couldNotCreateLibrary")} reason={failure} />
 

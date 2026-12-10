@@ -7,6 +7,8 @@ var suppressedDispatchFields = map[string]bool{
 	"setcapabilityenabled":         true,
 	"qbittorrentingest":            true,
 	"setqbittorrentingest":         true,
+	"livesourceconfig":             true,
+	"setlivesourceconfig":          true,
 	"jellyfincompat":               true,
 	"setjellyfincompat":            true,
 	"setprofileintegrationsignin":  true,
