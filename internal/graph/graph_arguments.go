@@ -59,7 +59,6 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "title", Kind: "string", Optional: true},
 	},
 	"adminsession":       {},
-	"agentcatalog":       {},
 	"ambientqueue":       fieldArguments["ambientqueue"],
 	"apikeys":            {},
 	"apitokens":          {},
@@ -362,8 +361,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"deletewebhook": {
 		{Name: "id", Kind: "string"},
 	},
-	"devices":           {},
-	"diagnosticsbundle": fieldArguments["diagnosticsbundle"],
+	"devices": {},
 	"disablescrapercredential": {
 		{Name: "authRef", Kind: "string"},
 	},

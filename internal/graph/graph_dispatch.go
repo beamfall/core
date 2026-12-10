@@ -322,6 +322,13 @@ var sessionOnlyReads = map[string]bool{
 	"playerprofiles": true,
 }
 
+// runtimeAdminFields are declared session tier in the schema manifest but
+// gated like admin fields at dispatch: their handler carries roleAdmin, and an
+// admin API token runs them only when its tier allows (CORE-4044). They are not
+// privileged-audited. Only agentCatalog is here, kept off adminFields so
+// client-core-wire 3.x stays additive.
+var runtimeAdminFields = map[string]bool{}
+
 // adminTokenMayRun reports whether the request authenticated with an admin API
 // token whose tier allows every admin field it selects. Scoped keys and
 // sessions never qualify.
@@ -330,7 +337,7 @@ func adminTokenMayRun(dispatch *fieldDispatchContext) bool {
 		return false
 	}
 	for field, requested := range dispatch.fields {
-		if requested && adminFields[field] && !tokenTierAllows(dispatch.scope.APITokenAccess, field) {
+		if requested && (adminFields[field] || runtimeAdminFields[field]) && !tokenTierAllows(dispatch.scope.APITokenAccess, field) {
 			return false
 		}
 	}
@@ -982,7 +989,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"testwebhook":                        newFieldHandler("testWebhook", "testWebhook", fieldMutation, roleSession|roleAdmin, 150),
 	"setwebhooksettings":                 newFieldHandler("setWebhookSettings", "setWebhookSettings", fieldMutation, roleSession|roleAdmin, 150),
 	"serverlogs":                         newFieldHandler("serverLogs", "serverLogs", fieldRead, roleSession|roleAdmin, 151),
-	"agentcatalog":                       newFieldHandler("agentCatalog", "agentCatalog", fieldRead, roleSession, 153),
+	"agentcatalog":                       newFieldHandler("agentCatalog", "agentCatalog", fieldRead, roleSession|roleAdmin, 153),
 	"diagnosticsbundle":                  newFieldHandler("diagnosticsBundle", "diagnosticsBundle", fieldRead, roleSession|roleAdmin, 153),
 	"stagedrestore":                      newFieldHandler("stagedRestore", "stagedRestore", fieldRead, roleSession|roleAdmin, 152),
 	"inspectbackup":                      newFieldHandler("inspectBackup", "inspectBackup", fieldMutation, roleSession|roleAdmin, 152),
@@ -4926,8 +4933,13 @@ func dispatchFieldBlock153(dispatch *fieldDispatchContext) response {
 	h := dispatch.handler
 	req := dispatch.req
 	fields := dispatch.fields
+	if name, hidden := h.hiddenAgentField(fields); hidden {
+		// ServeHTTP refuses these first; this keeps any other caller of
+		// execute behind the same agent access posture (CORE-4044).
+		return response{Errors: []graphError{newGraphError(ErrorCodeInvalid, "unknown top-level field(s): "+name)}}
+	}
 	if fields["agentcatalog"] {
-		if resp := resolveField(dispatch, "agentcatalog", agentCatalog(), nil); len(resp.Errors) > 0 {
+		if resp := resolveField(dispatch, "agentcatalog", agentCatalog(h.agentAccess, h.agentAllowProfiles), nil); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

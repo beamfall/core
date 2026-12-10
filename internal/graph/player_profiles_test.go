@@ -53,11 +53,12 @@ func TestPlayerProfilesOwnerListing(t *testing.T) {
 func TestPlayerProfilesRefusesAPITokens(t *testing.T) {
 	st := storetest.Open(t)
 	h := newTestHandlerWithStore(st)
+	allowAgentAccess(t, h)
 	if _, err := st.CreateProfile(t.Context(), "Garage TV", store.ProfilePlayer, store.LibraryFilter{AllLibraries: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, access := range []store.APITokenAccess{store.APITokenAccessDiagnostics, store.APITokenAccessAgent} {
-		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, time.Now().UTC())
+		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, testTokenExpiry(), time.Now().UTC())
 		if err != nil {
 			t.Fatal(err)
 		}

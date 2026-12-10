@@ -893,6 +893,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	skipDetection.enqueueBoot(ctx)
 	authService := auth.NewServiceWithClock(st, readClock)
 	authService.SetIntegrationAttemptSecret(cfg.StreamTokenKey)
+	agentAccess, err := configureAgentAccess(ctx, st, authService, cfg, logger)
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	// Certification ceilings: hand auth the activated
 	// plugins' ordered scales so Profile ceilings resolve into read-path
 	// constraints.
@@ -1569,6 +1574,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
+	graphHandler.SetAgentAccess(agentAccess, cfg.AgentAllowProfiles)
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}
