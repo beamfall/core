@@ -229,7 +229,8 @@ func (h *Handler) catalogLibraries(ctx context.Context, scope auth.Scope) ([]cat
 }
 
 // indexCache holds recently built indexes by Library and visibility filter.
-// An index is never changed after it is built, so readers share it.
+// An index's contents never change after it is built, so readers share it;
+// only its absent-ID set grows, under its own lock.
 type indexCache struct {
 	mu      sync.Mutex
 	now     func() time.Time
@@ -515,6 +516,32 @@ func (c *indexCache) store(key string, visible [sha256.Size]byte, index *catalog
 		delete(c.entries, oldest)
 	}
 	c.entries[key] = cachedIndex{read: read, built: c.clock(), visible: visible, index: index}
+}
+
+// markAbsent records any IDs missing from built as absent on built and, if a
+// replacement has since been stored under key, on the current cached entry too.
+// Both store and markAbsent hold c.mu while updating c.entries and calling
+// catalogIndex methods (lock order: indexCache.mu before catalogIndex.mu), so
+// either store runs first and markAbsent updates the replacement directly, or
+// markAbsent runs first and store carries built's absent set to it. Like
+// store's carry-over, catalogIndex.markAbsent skips any ID the replacement
+// read found.
+func (c *indexCache) markAbsent(key string, built *catalogIndex, ids []string) {
+	var missed []string
+	for _, id := range ids {
+		if built.byID[id] == nil {
+			missed = append(missed, id)
+		}
+	}
+	if len(missed) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	built.markAbsent(missed)
+	if cur, ok := c.entries[key]; ok && cur.index != built {
+		cur.index.markAbsent(missed)
+	}
 }
 
 // visibleFingerprint digests every field of the visible items that an index
@@ -860,7 +887,11 @@ func (h *Handler) findNodes(ctx context.Context, filter store.LibraryFilter, lib
 			if index, err = h.freshIndex(ctx, filter, lib); err != nil {
 				return nil, err
 			}
-			index.markAbsent(wanted)
+			key, err := indexKey(filter, lib)
+			if err != nil {
+				return nil, err
+			}
+			h.indexes.markAbsent(key, index, wanted)
 		}
 		for _, id := range wanted {
 			if node := index.byID[id]; node != nil {

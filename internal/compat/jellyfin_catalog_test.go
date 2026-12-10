@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -771,6 +772,140 @@ func TestIndexCacheCarriesAbsentIDs(t *testing.T) {
 	c.store("k", visible, second, read.Add(time.Second))
 	if !second.isAbsent("a") || second.isAbsent("b") {
 		t.Fatalf("carried absent = a:%v b:%v, want a only", second.isAbsent("a"), second.isAbsent("b"))
+	}
+}
+
+// A confirmed miss recorded after a concurrent store replaced the index it
+// read reaches the replacement in the cache, while keeping any ID the
+// replacement read found visible.
+func TestIndexCacheMarkAbsentAcrossReplacement(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	c := indexCache{now: func() time.Time { return now }}
+	var visible [sha256.Size]byte
+
+	// Lookup A finishes freshIndex and gets first.
+	first := &catalogIndex{byID: map[string]*catalogNode{"only-first": {id: "only-first"}}}
+	c.store("k", visible, first, now)
+
+	// Lookup B replaces first with second before A marks its miss.
+	second := &catalogIndex{byID: map[string]*catalogNode{"found-second": {id: "found-second"}}}
+	c.store("k", visible, second, now.Add(time.Millisecond))
+
+	// Lookup A now records its miss against first via the cache.
+	c.markAbsent("k", first, []string{"only-first", "missing", "found-second"})
+
+	if !first.isAbsent("missing") || !first.isAbsent("found-second") || first.isAbsent("only-first") {
+		t.Fatalf("first absent = missing:%v found-second:%v only-first:%v",
+			first.isAbsent("missing"), first.isAbsent("found-second"), first.isAbsent("only-first"))
+	}
+	if !second.isAbsent("missing") {
+		t.Fatal("replacement index dropped the confirmed miss recorded after store")
+	}
+	if second.isAbsent("found-second") {
+		t.Fatal("replacement index marked an ID it found as absent")
+	}
+	if second.isAbsent("only-first") {
+		t.Fatal("replacement index marked an ID absent that first had found")
+	}
+
+	// A second replacement before another late markAbsent also receives it.
+	third := &catalogIndex{byID: map[string]*catalogNode{}}
+	c.store("k", visible, third, now.Add(2*time.Millisecond))
+	c.markAbsent("k", first, []string{"late-missing"})
+	if !third.isAbsent("late-missing") {
+		t.Fatal("second replacement index dropped the late confirmed miss")
+	}
+
+	// Concurrent store and markAbsent calls never drop the miss under -race.
+	for i := range 64 {
+		rc := indexCache{now: func() time.Time { return now }}
+		a := &catalogIndex{byID: map[string]*catalogNode{}}
+		b := &catalogIndex{byID: map[string]*catalogNode{"found": {id: "found"}}}
+		rc.store("k", visible, a, now)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			rc.markAbsent("k", a, []string{"missing", "found"})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			rc.store("k", visible, b, now.Add(time.Millisecond))
+		}()
+		close(start)
+		wg.Wait()
+		cur := rc.recent("k")
+		if cur != b {
+			t.Fatalf("iteration %d: current index was not replacement", i)
+		}
+		if !cur.isAbsent("missing") || cur.isAbsent("found") {
+			t.Fatalf("iteration %d: replacement absent = missing:%v found:%v, want missing only",
+				i, cur.isAbsent("missing"), cur.isAbsent("found"))
+		}
+	}
+}
+
+func TestJellyfinCatalogConcurrentReplacementKeepsAbsentID(t *testing.T) {
+	f := newCatalogFixture(t)
+	ctx := t.Context()
+	now := time.Unix(1_000_000, 0)
+	f.handler.indexes.now = func() time.Time { return now }
+
+	libraries, filter, err := f.handler.catalogLibraries(ctx, auth.Scope{AllLibraries: true})
+	if err != nil || len(libraries) != 1 {
+		t.Fatalf("catalog libraries = %v, %v", libraries, err)
+	}
+	lib := libraries[0]
+	key, err := indexKey(filter, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Lookup A gets a fresh index before sub3 is linked and before it marks absent.
+	first, err := f.handler.freshIndex(ctx, filter, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Before A calls markAbsent, sub3 is linked and lookup B stores a replacement.
+	sub3 := store.EntityID("entity-sub-3")
+	if err := f.st.UpsertEntity(ctx, store.Entity{ID: sub3, LibraryID: f.library, Kind: "subgroup", Title: "Group Part 3"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, relation := range []store.EntityRelation{
+		{FromEntityID: sub3, Name: "member", ToMediaID: f.single, Cardinality: "one"},
+		{FromEntityID: sub3, Name: "member-of", ToEntityID: f.group, Cardinality: "one"},
+	} {
+		if err := f.st.UpsertEntityRelation(ctx, relation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second, err := f.handler.freshIndex(ctx, filter, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first {
+		t.Fatal("second freshIndex unexpectedly reused first")
+	}
+
+	// Now lookup A records its misses against first.
+	f.handler.indexes.markAbsent(key, first, []string{string(f.unmapped), string(sub3)})
+
+	// A repeat lookup of f.unmapped must reuse second without rebuilding.
+	if list := decodeList(t, f.get(t, "Items?ids="+string(f.unmapped), http.StatusOK)); len(list.Items) != 0 {
+		t.Fatalf("unmapped lookup = %v, want empty", itemIDs(list.Items))
+	}
+	if f.handler.indexes.recent(key) != second {
+		t.Fatal("repeat lookup of absent ID rebuilt the replacement index")
+	}
+
+	// sub3 was found by second, so it must still be served.
+	list := decodeList(t, f.get(t, "Items?ids="+string(sub3), http.StatusOK))
+	if got := itemIDs(list.Items); !slices.Equal(got, []string{string(sub3)}) {
+		t.Fatalf("newly linked container lookup = %v, want [%s]", got, sub3)
 	}
 }
 
