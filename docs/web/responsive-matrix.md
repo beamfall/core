@@ -83,6 +83,17 @@ Each fix at the size where its problem shows, before the fix and with all seven 
 | CORE-4075 | Followed-feed detail, 320 wide | <img src="responsive-fixes/core-4075-before.png" width="240" alt="CORE-4075 before"> | <img src="responsive-fixes/core-4075-after.png" width="240" alt="CORE-4075 after"> |
 | CORE-4077 | /view/*, 320 wide, controls showing | <img src="responsive-fixes/core-4077-before.png" width="240" alt="CORE-4077 before"> | <img src="responsive-fixes/core-4077-after.png" width="240" alt="CORE-4077 after"> |
 
+### Design fixes
+
+The sweep also turned up three places where the layout works but reads poorly. Each was filed and
+fixed on its own branch; these shots are before and after that one fix.
+
+| Ticket | View | Change | Before | After |
+|---|---|---|---|---|
+| CORE-4060 | /console/libraries, 390x844 | On phone the session rows fold into one row (advanced switch, Lock Console), so the section title starts at 181px instead of 272px | <img src="responsive-fixes/core-4060-before.png" width="240" alt="CORE-4060 before"> | <img src="responsive-fixes/core-4060-after.png" width="240" alt="CORE-4060 after"> |
+| CORE-4061 | /console/health, 1280x900 | One note replaces the "Not applicable" cells for a library whose plugin runs no checks, so counts and actions stand out | <img src="responsive-fixes/core-4061-before.png" width="400" alt="CORE-4061 before"> | <img src="responsive-fixes/core-4061-after.png" width="400" alt="CORE-4061 after"> |
+| CORE-4062 | /manage/artwork, 390 wide | The picker says "Search by title" with a line on pasting an ID, and the Load button that repeated the pick is gone | <img src="responsive-fixes/core-4062-before.png" width="240" alt="CORE-4062 before"> | <img src="responsive-fixes/core-4062-after.png" width="240" alt="CORE-4062 after"> |
+
 ## Views
 
 The fixture is what the sweep does to reach the view; "development seed" is the `serve -seed
