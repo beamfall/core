@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/beamfall/core/internal/capabilities"
@@ -24,7 +25,7 @@ func TestRealClientBuildRecordsEnrollAndPassTheHandshake(t *testing.T) {
 	if path == "" {
 		t.Skipf("%s not set", realFirstPartyBuildsEnv)
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		t.Fatal(err)
 	}
