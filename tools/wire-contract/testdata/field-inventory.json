@@ -825,6 +825,7 @@
         "previewClips",
         "restricted",
         "roots",
+        "setupRefused",
         "showOnHome",
         "title"
       ]
@@ -2052,6 +2053,21 @@
         "items",
         "letters",
         "total"
+      ]
+    },
+    {
+      "field": "librarytypes",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "description",
+        "displayName",
+        "familyScope",
+        "group",
+        "icon",
+        "id",
+        "pluginID",
+        "setup"
       ]
     },
     {

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	sdk "github.com/beamfall/plugin-sdk"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/beamfall/core/internal/auth"
@@ -162,26 +163,66 @@ func parseLiveSourceConfig(req request) (LiveSourceConfig, error) {
 	if err := v.Err(); err != nil {
 		return LiveSourceConfig{}, err
 	}
-	config := LiveSourceConfig{
-		PlaylistURL: strings.TrimSpace(playlistURL),
-		GuideURL:    strings.TrimSpace(guideURL),
-	}
-	if config.PlaylistURL == "" {
+	// The playlist is checked before the headers are read, as before the
+	// validator was shared with createLibrary.
+	if strings.TrimSpace(playlistURL) == "" {
 		return LiveSourceConfig{}, clientError("playlistURL is required")
-	}
-	if !validLiveSourceURL(config.PlaylistURL) {
-		return LiveSourceConfig{}, clientError("playlistURL must be an http or https address without a user name or password")
-	}
-	if config.GuideURL != "" && !validLiveSourceURL(config.GuideURL) {
-		return LiveSourceConfig{}, clientError("guideURL must be an http or https address without a user name or password")
 	}
 	headers, err := parseLiveSourceHeaders(req)
 	if err != nil {
 		return LiveSourceConfig{}, err
 	}
-	config.Headers = headers
+	config, problem := validateLiveSourceConfig(playlistURL, guideURL, headers, groups)
+	if problem != nil {
+		return LiveSourceConfig{}, problem.err
+	}
+	return config, nil
+}
+
+// liveSourcePart names the part of a live source configuration a problem is
+// about, so createLibrary can refuse the matching setup field.
+type liveSourcePart int
+
+const (
+	liveSourcePlaylist liveSourcePart = iota
+	liveSourceGuide
+	liveSourceHeaders
+	liveSourceGroups
+)
+
+// liveSourceProblem is one refused part: err is the setLiveSourceConfig
+// client error, code the ADR-0248 setup refusal code. Neither quotes a value.
+type liveSourceProblem struct {
+	part liveSourcePart
+	code string
+	err  error
+}
+
+// validateLiveSourceConfig is the one live source validator, shared by
+// setLiveSourceConfig and createLibrary's provider setup (ADR-0248 D5). It
+// trims and checks the addresses, headers and groups and returns the config
+// to store, or the first problem.
+func validateLiveSourceConfig(playlistURL, guideURL string, headers []LiveSourceHeader, groups []string) (LiveSourceConfig, *liveSourceProblem) {
+	config := LiveSourceConfig{
+		PlaylistURL: strings.TrimSpace(playlistURL),
+		GuideURL:    strings.TrimSpace(guideURL),
+	}
+	if config.PlaylistURL == "" {
+		return LiveSourceConfig{}, &liveSourceProblem{liveSourcePlaylist, sdk.SetupRefusalRequired, clientError("playlistURL is required")}
+	}
+	if !validLiveSourceURL(config.PlaylistURL) {
+		return LiveSourceConfig{}, &liveSourceProblem{liveSourcePlaylist, sdk.SetupRefusalInvalidURL, clientError("playlistURL must be an http or https address without a user name or password")}
+	}
+	if config.GuideURL != "" && !validLiveSourceURL(config.GuideURL) {
+		return LiveSourceConfig{}, &liveSourceProblem{liveSourceGuide, sdk.SetupRefusalInvalidURL, clientError("guideURL must be an http or https address without a user name or password")}
+	}
+	validHeaders, problem := validateLiveSourceHeaders(headers)
+	if problem != nil {
+		return LiveSourceConfig{}, problem
+	}
+	config.Headers = validHeaders
 	if len(groups) > maxLiveSourceGroups {
-		return LiveSourceConfig{}, clientError("groups has too many entries")
+		return LiveSourceConfig{}, &liveSourceProblem{liveSourceGroups, sdk.SetupRefusalTooMany, clientError("groups has too many entries")}
 	}
 	for _, group := range groups {
 		group = strings.TrimSpace(group)
@@ -189,7 +230,7 @@ func parseLiveSourceConfig(req request) (LiveSourceConfig, error) {
 			continue
 		}
 		if len(group) > maxLiveSourceGroupBytes || strings.ContainsAny(group, "\r\n\x00") {
-			return LiveSourceConfig{}, clientError("groups has an entry that is too long or contains a line break")
+			return LiveSourceConfig{}, &liveSourceProblem{liveSourceGroups, sdk.SetupRefusalShape, clientError("groups has an entry that is too long or contains a line break")}
 		}
 		if !slices.Contains(config.Groups, group) {
 			config.Groups = append(config.Groups, group)
@@ -281,7 +322,8 @@ func routingHeader(name string) bool {
 }
 
 // parseLiveSourceHeaders reads the headers variable: a list of {name, value}
-// objects. An absent list means no headers.
+// objects. An absent list means no headers. It checks only the shape;
+// validateLiveSourceHeaders checks the entries.
 func parseLiveSourceHeaders(req request) ([]LiveSourceHeader, error) {
 	raw, ok := req.Variables["headers"]
 	if !ok || raw == nil {
@@ -305,25 +347,39 @@ func parseLiveSourceHeaders(req request) ([]LiveSourceHeader, error) {
 		if !nameOK || !valueOK {
 			return nil, clientError("headers must be a list of {name, value}")
 		}
-		name = strings.TrimSpace(name)
-		value = strings.TrimSpace(value)
+		headers = append(headers, LiveSourceHeader{Name: name, Value: value})
+	}
+	return headers, nil
+}
+
+// validateLiveSourceHeaders trims the headers, drops entries with neither a
+// name nor a value and refuses an invalid, routing or repeated name or an
+// empty, oversized or multi-line value.
+func validateLiveSourceHeaders(headers []LiveSourceHeader) ([]LiveSourceHeader, *liveSourceProblem) {
+	if len(headers) > maxLiveSourceHeaders {
+		return nil, &liveSourceProblem{liveSourceHeaders, sdk.SetupRefusalTooMany, clientError("headers has too many entries")}
+	}
+	valid := make([]LiveSourceHeader, 0, len(headers))
+	for _, header := range headers {
+		name := strings.TrimSpace(header.Name)
+		value := strings.TrimSpace(header.Value)
 		if name == "" && value == "" {
 			continue
 		}
 		if !validHeaderName(name) || routingHeader(name) {
-			return nil, clientError("headers has an invalid header name")
+			return nil, &liveSourceProblem{liveSourceHeaders, sdk.SetupRefusalShape, clientError("headers has an invalid header name")}
 		}
 		if value == "" || len(value) > maxLiveSourceHeaderValueBytes || !httpguts.ValidHeaderFieldValue(value) {
-			return nil, clientError("headers has an empty, too long or multi-line value")
+			return nil, &liveSourceProblem{liveSourceHeaders, sdk.SetupRefusalShape, clientError("headers has an empty, too long or multi-line value")}
 		}
-		for _, existing := range headers {
+		for _, existing := range valid {
 			if strings.EqualFold(existing.Name, name) {
-				return nil, clientError("headers names a header more than once")
+				return nil, &liveSourceProblem{liveSourceHeaders, sdk.SetupRefusalDuplicate, clientError("headers names a header more than once")}
 			}
 		}
-		headers = append(headers, LiveSourceHeader{Name: name, Value: value})
+		valid = append(valid, LiveSourceHeader{Name: name, Value: value})
 	}
-	return headers, nil
+	return valid, nil
 }
 
 // validHeaderName accepts an RFC 9110 token.

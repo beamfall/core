@@ -531,6 +531,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	167: dispatchFieldBlock167,
 	168: dispatchFieldBlock168,
 	169: dispatchFieldBlock169,
+	170: dispatchFieldBlock170,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -543,6 +544,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"invokepluginsurfaceaction":           newFieldHandler("invokePluginSurfaceAction", "invokePluginSurfaceAction", fieldMutation, roleSession, 168),
 	"livesourceconfig":                    newFieldHandler("liveSourceConfig", "liveSourceConfig", fieldRead, roleSession|roleAdmin, 169),
 	"setlivesourceconfig":                 newFieldHandler("setLiveSourceConfig", "setLiveSourceConfig", fieldMutation, roleSession|roleAdmin, 169),
+	"librarytypes":                        newFieldHandler("libraryTypes", "", fieldRead, roleSession|roleAdmin, 170),
 
 	"acceptpendingaitag":                 newFieldHandler("acceptPendingAITag", "acceptPendingAITag", fieldMutation, roleSession|roleAdmin, 77),
 	"acceptwatchparty":                   newFieldHandler("acceptWatchParty", "acceptWatchParty", fieldMutation, roleSession, 138),
@@ -5436,6 +5438,16 @@ func dispatchFieldBlock169(dispatch *fieldDispatchContext) response {
 		if resp := resolveField(dispatch, "livesourceconfig", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock170 resolves the plugin-declared library types the Add
+// Library flow offers (ADR-0248 D3, resolver in graph_library_types.go).
+func dispatchFieldBlock170(dispatch *fieldDispatchContext) response {
+	fields := dispatch.fields
+	if fields["librarytypes"] {
+		setField(dispatch, "librarytypes", dispatch.handler.libraryTypes(dispatch.scope))
 	}
 	return response{}
 }

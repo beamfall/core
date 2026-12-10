@@ -220,6 +220,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"this library does not take a live source":                      ErrorCodeInvalid,
 	"live source configuration could not be read":                   ErrorCodeInternal,
 	"live source configuration could not be saved":                  ErrorCodeInternal,
+	"library folder could not be created":                           ErrorCodeInternal,
 	"groups has too many entries":                                   ErrorCodeInvalid,
 	"groups has an entry that is too long or contains a line break": ErrorCodeInvalid,
 	"headers has too many entries":                                  ErrorCodeInvalid,
@@ -468,6 +469,7 @@ var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeConflict, prefix: "plugin does not support this server's plugin SDK: "},
 	// A feed probe failure carries only its failure class (CORE-2953).
 	{code: ErrorCodeInvalid, prefix: "feed could not be read: "},
+	{code: ErrorCodeInvalid, prefix: "library setup refused: "},
 	{code: ErrorCodeInvalid, suffix: " required"},
 	{code: ErrorCodeInvalid, contains: " is required "},
 	{code: ErrorCodeInvalid, contains: " are required "},

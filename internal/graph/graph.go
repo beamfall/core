@@ -606,6 +606,9 @@ type Handler struct {
 	// liveSourceConfigs stores live Library source locators in the secret
 	// store (ADR-0244 D6); nil means this build cannot edit them.
 	liveSourceConfigs LiveSourceConfigStore
+	// libraryMediaDir holds the server folders of feed Libraries created
+	// without folders (CORE-4017); empty leaves them without folders.
+	libraryMediaDir string
 	// jellyfinCompat stores and applies the compatibility settings
 	// (CORE-2683); nil means the build cannot edit them.
 	jellyfinCompat JellyfinCompatController
@@ -3353,20 +3356,23 @@ type LibraryInfo struct {
 // owner's Profile when the caller is a token with no Profile.
 // A restricted Library may only be created by a revealed session — otherwise
 // its existence would leak into the unrevealed world that just created it.
-func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req request) (LibraryInfo, error) {
+// With libraryType it creates a plugin-declared library type and applies its
+// setup input (ADR-0248): the input is validated before anything is created.
+func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req request) (CreatedLibraryInfo, error) {
 	title := stringVar(req, "title")
 	restricted := boolVar(req, "restricted")
 	pluginID := trimmedVariable(req, "pluginID")
 	familyScope := trimmedVariable(req, "familyScope")
+	libraryType := trimmedVariable(req, "libraryType")
 	var bundle plugin.Bundle
 	var hasBundle bool
 	if pluginID != "" {
 		if h.plugins == nil || h.pluginSuppressed(plugin.ID(pluginID)) {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		bundle, hasBundle = h.plugins.Bundle(plugin.ID(pluginID))
 		if !hasBundle {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		if bundle.LibraryDefaults.Restricted {
 			restricted = true
@@ -3375,43 +3381,52 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	v := newVars(req)
 	roots, hasRoots := v.StringList("roots", "roots")
 	if err := v.Err(); err != nil {
-		return LibraryInfo{}, err
+		return CreatedLibraryInfo{}, err
 	}
 	if restricted && !scope.Revealed {
-		return LibraryInfo{}, clientError("reveal required to create a restricted library")
+		return CreatedLibraryInfo{}, clientError("reveal required to create a restricted library")
 	}
 	if !hasRoots {
 		roots = nil
 	}
+	var setup *librarySetupPlan
+	if libraryType != "" || req.Variables["setup"] != nil {
+		plan, err := h.planLibrarySetup(scope, pluginID, bundle, hasBundle, libraryType, familyScope, roots, req)
+		if err != nil {
+			return CreatedLibraryInfo{}, err
+		}
+		setup = plan
+		familyScope = plan.familyScope
+	}
 	// A live-source Library reads its lineup from an owner-entered address,
 	// not from server folders (ADR-0244 D6), so it never takes roots.
 	if len(roots) > 0 && h.liveSourceRefusesRoots(pluginID) {
-		return LibraryInfo{}, clientError("a live source library has no folders")
+		return CreatedLibraryInfo{}, clientError("a live source library has no folders")
 	}
 	// A family scope is only meaningful against a plugin that declares it:
 	// reject a scope on an unbound Library, or one the bound
 	// plugin doesn't offer. An empty scope is always accepted (unset).
 	if familyScope != "" {
 		if pluginID == "" {
-			return LibraryInfo{}, clientError("family scope requires a plugin-bound library")
+			return CreatedLibraryInfo{}, clientError("family scope requires a plugin-bound library")
 		}
 		if h.plugins == nil {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		if !hasBundle {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		if !bundle.FamilyScopeValid(familyScope) {
-			return LibraryInfo{}, clientError("unknown family scope")
+			return CreatedLibraryInfo{}, clientError("unknown family scope")
 		}
 	}
 	// Refuse a folder the server cannot use before anything is created, so a
 	// bad path leaves no half-made Library behind (CORE-1598).
 	if err := store.CheckLibraryRoots(roots); err != nil {
-		return LibraryInfo{}, localizeLibraryRootError(err)
+		return CreatedLibraryInfo{}, localizeLibraryRootError(err)
 	}
 	if err := h.store.CheckLibraryRootsOverlap(ctx, "", nil, roots); err != nil {
-		return LibraryInfo{}, localizeLibraryRootError(err)
+		return CreatedLibraryInfo{}, localizeLibraryRootError(err)
 	}
 	var library store.Library
 	var err error
@@ -3420,24 +3435,37 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 		// the server owner's Profile (CORE-2921).
 		library, err = h.store.CreateOwnerLibraryWithRoots(ctx, title, restricted, pluginID, roots, familyScope)
 		if errors.Is(err, store.ErrNoOwnerProfile) {
-			return LibraryInfo{}, clientError("no owner Profile is designated to grant the library to")
+			return CreatedLibraryInfo{}, clientError("no owner Profile is designated to grant the library to")
 		}
 	} else {
 		library, err = h.store.CreateLibraryWithRoots(ctx, title, restricted, pluginID, scope.ProfileID, roots, familyScope)
 	}
 	if err != nil {
-		return LibraryInfo{}, err
+		return CreatedLibraryInfo{}, err
+	}
+	if setup != nil {
+		if err := h.applyLibrarySetupBeforeAnnounce(ctx, scope, library, pluginID, setup, roots); err != nil {
+			return CreatedLibraryInfo{}, err
+		}
 	}
 	normalizedRoots, err := h.store.LibraryRoots(ctx, library.ID)
 	if err != nil {
-		return LibraryInfo{}, err
+		return CreatedLibraryInfo{}, err
 	}
 	if h.libraryObserver != nil {
 		h.libraryObserver.LibraryCreated(ctx, library.ID, normalizedRoots)
 	}
+	var refused []LibrarySetupRefusalInfo
+	if setup != nil {
+		refused = h.followLibrarySetupFeeds(ctx, scope, library.ID, setup)
+	}
 	// Echo the server-truth binding (not the request value) so clients
 	// never have to guess what was stored.
-	return h.libraryInfo(ctx, library)
+	info, err := h.libraryInfo(ctx, library)
+	if err != nil {
+		return CreatedLibraryInfo{}, err
+	}
+	return CreatedLibraryInfo{LibraryInfo: info, SetupRefused: refused}, nil
 }
 
 // deleteLibrary soft-deletes a Library (master #42). The Library is
@@ -7694,6 +7722,7 @@ var queryFields = map[string]bool{
 	"tags":                   true,
 	"tagassignments":         true,
 	"libraries":              true,
+	"librarytypes":           true, // ADR-0248: plugin-declared library types for Add Library
 	"qualitypolicy":          true,
 	"encryptedlibrarystatus": true, // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
 	"accessschedule":         true,
@@ -8161,6 +8190,7 @@ var adminFields = map[string]bool{
 	// Libraries (§4)
 	"createlibrary":          true,
 	"libraries":              true,
+	"librarytypes":           true,
 	"setlibraryroots":        true,
 	"setlibrarypreviewclips": true,
 	"setlibraryshowonhome":   true,

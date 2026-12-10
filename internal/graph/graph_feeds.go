@@ -158,8 +158,8 @@ func downloadPolicyVariables(req request, required bool) (store.SubscriptionPoli
 
 // confirmEverything refuses the everything policy unless the caller confirmed
 // it, quoting the catalogue size so the client can display it.
-func confirmEverything(req request, policy store.SubscriptionPolicy, catalogBytes int64) error {
-	if policy.Policy != store.DownloadPolicyEverything || boolVar(req, "confirmEverything") {
+func confirmEverything(confirmed bool, policy store.SubscriptionPolicy, catalogBytes int64) error {
+	if policy.Policy != store.DownloadPolicyEverything || confirmed {
 		return nil
 	}
 	return clientError("confirmEverything must be true to download everything: about " + strconv.FormatInt(catalogBytes, 10) + " bytes")
@@ -184,19 +184,36 @@ func (h *Handler) followFeed(ctx context.Context, scope auth.Scope, req request)
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}
+	subscription, err := h.followFeedAddress(ctx, scope, library, feedURL, policy, boolVar(req, "confirmEverything"))
+	if err != nil {
+		return SubscriptionInfo{}, err
+	}
+	info, err := h.subscriptionInfo(ctx, scope, subscription)
+	if err != nil {
+		return SubscriptionInfo{}, err
+	}
+	return viewerSafeSubscription(scope, info), nil
+}
+
+// followFeedAddress follows feedURL into library for the caller's Profile:
+// it probes the feed, finds or creates the Subscription (a new one takes
+// policy) and marks it followed. The caller has checked canFollowFeeds, the
+// address and that library is visible. createLibrary reuses it for a feed
+// Library's setup addresses (ADR-0248).
+func (h *Handler) followFeedAddress(ctx context.Context, scope auth.Scope, library store.LibraryID, feedURL string, policy store.SubscriptionPolicy, confirmed bool) (store.Subscription, error) {
 	if h.feedProber == nil {
-		return SubscriptionInfo{}, clientError("feed probing unavailable")
+		return store.Subscription{}, clientError("feed probing unavailable")
 	}
 	probe, err := h.feedProber.ProbeFeed(ctx, feedURL)
 	if err != nil {
-		return SubscriptionInfo{}, clientError("feed could not be read: " + string(h.classifyFeedError(err)))
+		return store.Subscription{}, clientError("feed could not be read: " + string(h.classifyFeedError(err)))
 	}
-	if err := confirmEverything(req, policy, probe.CatalogBytes); err != nil {
-		return SubscriptionInfo{}, err
+	if err := confirmEverything(confirmed, policy, probe.CatalogBytes); err != nil {
+		return store.Subscription{}, err
 	}
 	root, err := h.followRoot(ctx, library, probe.Title)
 	if err != nil {
-		return SubscriptionInfo{}, err
+		return store.Subscription{}, err
 	}
 	now := time.Now().UTC()
 	subscription, created, err := h.store.GetOrCreateSubscription(ctx, store.Subscription{
@@ -208,28 +225,24 @@ func (h *Handler) followFeed(ctx context.Context, scope auth.Scope, req request)
 	if err != nil {
 		var validation store.ValidationError
 		if errors.As(err, &validation) {
-			return SubscriptionInfo{}, clientError("unknown library")
+			return store.Subscription{}, clientError("unknown library")
 		}
-		return SubscriptionInfo{}, err
+		return store.Subscription{}, err
 	}
 	// The policy applies only to a new Subscription: following an existing
 	// one must not change a policy the manager set.
 	if created {
 		if err := h.catalogue().SetSubscriptionDownloadPolicy(ctx, subscription.ID, policy); err != nil {
-			return SubscriptionInfo{}, err
+			return store.Subscription{}, err
 		}
 	}
 	if err := h.store.SetFollow(ctx, scope.ProfileID, subscription.ID, true, now); err != nil {
-		return SubscriptionInfo{}, err
+		return store.Subscription{}, err
 	}
 	if created {
 		h.pollSubscription(ctx, subscription.ID)
 	}
-	info, err := h.subscriptionInfo(ctx, scope, subscription)
-	if err != nil {
-		return SubscriptionInfo{}, err
-	}
-	return viewerSafeSubscription(scope, info), nil
+	return subscription, nil
 }
 
 func (h *Handler) classifyFeedError(err error) store.FeedErrorClass {
@@ -416,7 +429,7 @@ func (h *Handler) setSubscriptionDownloadPolicy(ctx context.Context, scope auth.
 		if err != nil {
 			return SubscriptionInfo{}, err
 		}
-		return SubscriptionInfo{}, confirmEverything(req, policy, current.CatalogBytes)
+		return SubscriptionInfo{}, confirmEverything(boolVar(req, "confirmEverything"), policy, current.CatalogBytes)
 	}
 	if err := h.catalogue().SetSubscriptionDownloadPolicy(ctx, subscription.ID, policy); err != nil {
 		if errors.Is(err, store.ErrSubscriptionNotFound) {
