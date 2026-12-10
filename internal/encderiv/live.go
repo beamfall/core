@@ -86,6 +86,11 @@ type LiveSession struct {
 
 	notifyMu sync.Mutex
 	notifyCh chan struct{}
+
+	// memory, when set, holds this plaintext session's media segments instead
+	// of the session directory (CORE-4030); mem is the session's share of it.
+	memory *SegmentMemory
+	mem    *memSession
 }
 
 // NewPlainLiveSession creates the same confined, atomic upload store without
@@ -275,6 +280,9 @@ func (s *LiveSession) stagePut(rel string, body io.Reader, runBytes *int64, admi
 	if _, err := s.resolve(rel); err != nil {
 		return nil, err
 	}
+	if s.memoryEligible(rel) {
+		return s.stageMemory(rel, body, runBytes, admit)
+	}
 	root, err := os.OpenRoot(s.dir)
 	if err != nil {
 		return nil, err
@@ -355,6 +363,9 @@ type stagedUpload struct {
 	session    *LiveSession
 	root       *os.Root
 	part, path string
+	// mem is set for a segment staged in segment memory (possibly spilled to
+	// disk); root, part and path are then unused.
+	mem *memUpload
 }
 
 // commit publishes the upload through publish, under the session's publish
@@ -364,20 +375,32 @@ func (u *stagedUpload) commit(publish func(func() error) error) error {
 	err := ErrLiveSessionClosed
 	if !s.isCutoff() {
 		s.publish.Lock()
-		err = publish(func() error { return u.root.Rename(u.part, u.path) })
+		if u.mem != nil {
+			err = publish(u.mem.commit)
+		} else {
+			err = publish(func() error { return u.root.Rename(u.part, u.path) })
+		}
 		s.publish.Unlock()
 	}
 	if err != nil {
 		u.discard()
 		return err
 	}
-	_ = u.root.Close()
+	if u.mem != nil {
+		u.mem.close()
+	} else {
+		_ = u.root.Close()
+	}
 	s.notify()
 	return nil
 }
 
 // discard removes the upload unpublished.
 func (u *stagedUpload) discard() {
+	if u.mem != nil {
+		u.mem.discard()
+		return
+	}
 	_ = u.root.Remove(u.part)
 	_ = u.root.Close()
 }

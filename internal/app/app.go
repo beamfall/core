@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand"
 	"net"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/decodeverify"
 	"github.com/beamfall/core/internal/discovery"
+	"github.com/beamfall/core/internal/encderiv"
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/genassets"
 	"github.com/beamfall/core/internal/governor"
@@ -953,6 +955,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	hlsSessions.SetCapacityLimits(cfg.ProcessCap, int64(cfg.EgressBudgetKbps)*1000)
 	hlsSessions.SetStorageReadBudget(int64(cfg.StorageReadBudgetKbps) * 1000)
 	hlsSessions.SetScratchBudget(cfg.TranscodeScratchMaxBytes, cfg.TranscodeScratchHeadroomBytes)
+	available, availableKnown := hostmetrics.AvailableMemory()
+	if limit, why := playback.SegmentMemoryLimit(cfg.TranscodeSegmentStore, cfg.TranscodeMemoryMaxBytes, available, availableKnown); limit > 0 {
+		hlsSessions.SetSegmentMemory(encderiv.NewSegmentMemory(int64(min(limit, math.MaxInt64)), playback.SegmentMemorySessionLimit))
+		slog.Info("live transcode segments held in memory", "limit_bytes", limit, "session_limit_bytes", playback.SegmentMemorySessionLimit, "reason", why)
+	} else {
+		slog.Info("live transcode segments written to scratch disk", "dir", cfg.TranscodeScratchDir, "reason", why)
+	}
 	hlsSessions.SetScratchReporter(func(st playback.ScratchStats, event string) {
 		ctx := context.Background()
 		for name, value := range map[string]uint64{

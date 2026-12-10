@@ -297,6 +297,7 @@ func (s *Sessions) removeScratch(p *scratchPath) error {
 		shouldRemove, err = s.scratchCollisionDir(path)
 	}
 	if shouldRemove {
+		s.segmentMemory.DropDir(path)
 		remove := os.RemoveAll
 		if s.removeDir != nil {
 			remove = s.removeDir

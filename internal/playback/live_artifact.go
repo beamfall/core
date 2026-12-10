@@ -154,9 +154,17 @@ func openLiveClaim[T io.Closer](a *LiveArtifact, open func(string) (T, error)) (
 	}
 }
 
-func (a *LiveArtifact) OpenPlain() (*os.File, fs.FileInfo, error) {
+// ArtifactFile reads one plain live artifact: a scratch file, or a segment
+// held in transcode segment memory (CORE-4030).
+type ArtifactFile interface {
+	io.ReadSeekCloser
+	io.ReaderAt
+	Stat() (fs.FileInfo, error)
+}
+
+func (a *LiveArtifact) OpenPlain() (ArtifactFile, fs.FileInfo, error) {
 	var info fs.FileInfo
-	f, err := openLiveClaim(a, func(path string) (*os.File, error) {
+	f, err := openLiveClaim(a, func(path string) (ArtifactFile, error) {
 		mediaDir := a.manager.sessionMediaDir(a.session)
 		file, stat, err := a.session.openArtifactIn(mediaDir, path)
 		info = stat
@@ -215,7 +223,28 @@ func openScratchFile(path string, flags int) (*os.File, error) {
 	return os.NewFile(uintptr(fd), path), nil
 }
 
-func (h *hlsSession) openArtifactIn(root, path string) (*os.File, fs.FileInfo, error) {
+// openArtifactIn opens a confined artifact, from segment memory when the
+// session holds it there and from the scratch directory otherwise.
+func (h *hlsSession) openArtifactIn(root, path string) (ArtifactFile, fs.FileInfo, error) {
+	if h.segMem != nil {
+		rel, err := h.artifactRelativePathIn(root, path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if f, ok := h.segMem.Open(filepath.Join(root, rel)); ok {
+			info, _ := f.Stat()
+			return f, info, nil
+		}
+	}
+	f, info, err := h.openDiskArtifactIn(root, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+// openDiskArtifactIn opens a confined artifact in the scratch directory only.
+func (h *hlsSession) openDiskArtifactIn(root, path string) (*os.File, fs.FileInfo, error) {
 	rel, err := h.artifactRelativePathIn(root, path)
 	if err != nil {
 		return nil, nil, err
@@ -235,7 +264,7 @@ func (h *hlsSession) openArtifactIn(root, path string) (*os.File, fs.FileInfo, e
 	return f, info, nil
 }
 
-func (h *hlsSession) openArtifact(path string) (*os.File, fs.FileInfo, error) {
+func (h *hlsSession) openArtifact(path string) (ArtifactFile, fs.FileInfo, error) {
 	return h.openArtifactIn(h.mediaDir(), path)
 }
 
@@ -245,7 +274,24 @@ func (h *hlsSession) readRungIn(root, rung string) ([]os.DirEntry, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	return dir.ReadDir(-1)
+	entries, err := dir.ReadDir(-1)
+	if err != nil || h.segMem == nil {
+		return entries, err
+	}
+	held := h.segMem.List(filepath.Join(root, rung))
+	if len(held) == 0 {
+		return entries, nil
+	}
+	names := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		names[entry.Name()] = struct{}{}
+	}
+	for _, entry := range held {
+		if _, onDisk := names[entry.Name()]; !onDisk {
+			entries = append(entries, entry)
+		}
+	}
+	return entries, nil
 }
 
 func (h *hlsSession) readRung(rung string) ([]os.DirEntry, error) {
@@ -273,7 +319,7 @@ func (h *hlsSession) openEncryptedArtifact(path string) (*encderiv.LiveFile, err
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, fs.ErrInvalid
 	}
-	f, _, err := h.openArtifact(path)
+	f, _, err := h.openDiskArtifactIn(h.mediaDir(), path)
 	if err != nil {
 		return nil, err
 	}

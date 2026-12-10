@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -15,7 +16,7 @@ import (
 // contributes its fragments (moof and mdat, whose sample offsets are relative
 // to their own moof, so they move unchanged). sidx boxes are dropped: each
 // indexes only the part it came from. The caller supplies a private staging file.
-func joinFragments(dst *os.File, open func(string) (*os.File, error), parts []string) error {
+func joinFragments(dst io.Writer, open func(string) (io.ReadCloser, error), parts []string) error {
 	for i, part := range parts {
 		f, err := open(part)
 		if err != nil {
@@ -93,19 +94,36 @@ func (s *Sessions) joinArtifact(ctx context.Context, h *hlsSession, dst string, 
 		return err
 	}
 	dir := h.mediaDir()
+	join := joinFragments
+	if s.join != nil {
+		join = s.join
+	}
+	open := func(path string) (io.ReadCloser, error) {
+		f, _, err := h.openArtifact(path)
+		return f, err
+	}
+	if h.segMem != nil {
+		// Join in memory and publish there; a full store falls back to disk.
+		var buf bytes.Buffer
+		if err := join(&buf, open, parts); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		live := h.state == sessionRunning
+		s.mu.Unlock()
+		if !live {
+			return ErrSessionEvicted
+		}
+		if held, err := h.segMem.Put(dir, filepath.Join(dir, rel), buf.Bytes()); held || err != nil {
+			return err
+		}
+	}
 	tmp, err := os.CreateTemp(dir, ".join-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	join := joinFragments
-	if s.join != nil {
-		join = s.join
-	}
-	err = join(tmp, func(path string) (*os.File, error) {
-		f, _, err := h.openArtifact(path)
-		return f, err
-	}, parts)
+	err = join(tmp, open, parts)
 	if err = errors.Join(err, tmp.Close()); err != nil {
 		return err
 	}

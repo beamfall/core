@@ -123,6 +123,19 @@ Live HLS preserves `max(5 GiB, 10%)` of that filesystem by default. Set
 `BEAMFALL_TRANSCODE_SCRATCH_MAX_BYTES` to cap concurrent encode-ahead reservations. Both values
 are byte counts; `0` keeps the derived/default behavior.
 
+Live HLS media segments are held in memory by default when enough is available
+(`BEAMFALL_TRANSCODE_SEGMENT_STORE=auto`, flag `--transcode-segment-store`). The server keeps
+a short rewind window per session, releases older segments, and caps one session at 384 MiB and
+all sessions at `min(2 GiB, 1/4 of available memory)`, respecting a container memory limit.
+Playlists and init segments stay in scratch. A session that would pass a cap writes the rest
+of its segments to scratch, and the server logs a warning when that happens. The startup log
+says which store was chosen and why. Set `memory` or `disk` to force a store, and
+`BEAMFALL_TRANSCODE_MEMORY_MAX_BYTES` to set the global cap. Encrypted live sessions always use
+scratch. If you would rather keep the disk store and only move it off persistent storage,
+point `BEAMFALL_TRANSCODE_TMP` at a tmpfs: Docker `--tmpfs /transcode:size=4g` (Docker's default
+`/dev/shm` is only 64 MiB), or bind-mount a host tmpfs such as a directory under Unraid's RAM-backed `/tmp`. A tmpfs keeps each session's whole watched
+duration in RAM until the session ends, and it counts against the container's memory limit.
+
 ## First sign-in and pairing
 
 Open `http://127.0.0.1:2326/` on the host. For LAN access, change the service's `BEAMFALL_ADDR`
