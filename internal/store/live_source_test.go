@@ -740,7 +740,7 @@ func TestLiveSourceTuningCarriesTheProviderLimit(t *testing.T) {
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
 	ingestLive(t, st, liveTestHiddenLibrary, liveTestLineup(), nil)
-	id := liveSourceMediaID(liveTestLibrary, "k10")
+	id := storedLiveSourceID(t, st, liveTestLibrary, "k10")
 	tuning, err := st.LiveSourceTuning(ctx, allLibraries, id)
 	if err != nil {
 		t.Fatalf("LiveSourceTuning: %v", err)
@@ -748,10 +748,10 @@ func TestLiveSourceTuningCarriesTheProviderLimit(t *testing.T) {
 	if tuning != (LiveTuning{MediaID: id, LibraryID: liveTestLibrary, Locator: "tuner-a/10", MaxTunes: 2}) {
 		t.Fatalf("tuning = %+v", tuning)
 	}
-	if tuning, err := st.LiveSourceTuning(ctx, allLibraries, liveSourceMediaID(liveTestLibrary, "k2")); err != nil || tuning.MaxTunes != 0 {
+	if tuning, err := st.LiveSourceTuning(ctx, allLibraries, storedLiveSourceID(t, st, liveTestLibrary, "k2")); err != nil || tuning.MaxTunes != 0 {
 		t.Fatalf("unlimited source = %+v, %v", tuning, err)
 	}
-	hidden := liveSourceMediaID(liveTestHiddenLibrary, "k10")
+	hidden := storedLiveSourceID(t, st, liveTestHiddenLibrary, "k10")
 	if _, err := st.LiveSourceTuning(ctx, LibraryFilter{AllowedIDs: []LibraryID{liveTestLibrary}}, hidden); !errors.Is(err, ErrLiveSourceNotFound) {
 		t.Fatalf("hidden source err = %v, want ErrLiveSourceNotFound", err)
 	}
@@ -764,7 +764,7 @@ func TestLivePlayIsExcludedFromResumeAndContinueWatching(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
-	id := liveSourceMediaID(liveTestLibrary, "k2")
+	id := storedLiveSourceID(t, st, liveTestLibrary, "k2")
 	report := PlaybackProgress{ProfileID: "profile-default", MediaID: id, PositionSeconds: 1800, DurationSeconds: 2000}
 	if err := st.UpsertPlaybackProgress(ctx, report, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
 		t.Fatalf("UpsertPlaybackProgress: %v", err)

@@ -45,8 +45,6 @@ type (
 	OriginHeader         = sdk.OriginHeader
 	ScheduleSlot         = sdk.ScheduleSlot
 	ScheduleWindow       = sdk.ScheduleWindow
-	LiveOrigin           = sdk.LiveOrigin
-	OriginHeader         = sdk.OriginHeader
 )
 
 func ArtworkSlots() []string                 { return sdk.ArtworkSlots() }
