@@ -25,7 +25,7 @@ func TestRealClientBuildRecordsEnrollAndPassTheHandshake(t *testing.T) {
 	if path == "" {
 		t.Skipf("%s not set", realFirstPartyBuildsEnv)
 	}
-	data, err := os.ReadFile(filepath.Clean(path))
+	data, err := os.ReadFile(filepath.Clean(path)) // #nosec G304 G703 -- the path is the operator-supplied test manifest.
 	if err != nil {
 		t.Fatal(err)
 	}
