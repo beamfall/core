@@ -2510,6 +2510,7 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		// would truncate long downloads.
 		IdleTimeout: 120 * time.Second,
 	}
+	httpServer.RegisterOnShutdown(a.server.CloseEventStreams)
 
 	listener, err := listenTCP("tcp", a.cfg.Addr)
 	if err != nil {
@@ -2593,6 +2594,7 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 				ReadTimeout:       60 * time.Second,
 				IdleTimeout:       120 * time.Second,
 			}
+			bsrv.RegisterOnShutdown(a.server.CloseEventStreams)
 			jobsDone.Add(1)
 			go func() {
 				defer jobsDone.Done()
@@ -4934,12 +4936,18 @@ func observePersistedRoots(ctx context.Context, st *store.Store, watcherService 
 		return
 	}
 	for _, library := range libraries {
+		if ctx.Err() != nil {
+			return
+		}
 		roots, err := st.LibraryRoots(ctx, library.ID)
 		if err != nil {
 			logger.Warn("library roots unavailable", "library", string(library.ID), "error", err)
 			continue
 		}
 		for _, root := range roots {
+			if ctx.Err() != nil {
+				return
+			}
 			_ = watcherService.Observe(library.ID, root)
 		}
 	}

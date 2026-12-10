@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/brutella/dnssd"
 )
@@ -21,6 +22,16 @@ const (
 	// use of the server key pin.
 	serverIDDomain = "beamfall-discovery-server-id/v1\x00"
 	serverIDBytes  = 16
+
+	// dnssdShutdownBound caps how long Shutdown waits for the responder to
+	// finish. brutella/dnssd checks its context only between packets, and each
+	// multicast write may block for its own one-second deadline on every
+	// interface. On a host with many interfaces that cannot send multicast
+	// (container bridges, tunnels), one probe round outlasted cancellation by
+	// about 30 seconds and held the whole server stop (CORE-2160). Past the
+	// bound the responder is abandoned: its goodbye packets are best effort
+	// and a stale advert expires on its TTL.
+	dnssdShutdownBound = 2 * time.Second
 )
 
 // Record is the per-server data carried in the TXT record next to the fixed
@@ -129,11 +140,33 @@ func validServerID(id string) bool {
 type dnssdRegistration struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	bound  time.Duration
 }
 
+// startDNSSDResponder runs respond on its own goroutine under a cancellable
+// context and returns the registration that retires it.
+func startDNSSDResponder(respond func(context.Context) error, bound time.Duration) *dnssdRegistration {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = respond(ctx)
+	}()
+	return &dnssdRegistration{cancel: cancel, done: done, bound: bound}
+}
+
+// Shutdown cancels the responder and waits for it to return, at most bound.
+// A responder still running at the bound is left to finish on its own, so
+// the same instance name must not be registered again in this process until
+// it has; App.Run is single-use, so the server never does.
 func (r *dnssdRegistration) Shutdown() {
 	r.cancel()
-	<-r.done
+	timer := time.NewTimer(r.bound)
+	defer timer.Stop()
+	select {
+	case <-r.done:
+	case <-timer.C:
+	}
 }
 
 // registerDNSSD advertises the service via github.com/brutella/dnssd. TXT
@@ -158,25 +191,14 @@ func registerDNSSD(instance, service, dom string, port int, text []string) (regi
 	if err != nil {
 		return nil, err
 	}
-	handle, err := responder.Add(svc)
-	if err != nil {
+	if _, err := responder.Add(svc); err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = responder.Respond(ctx)
-	}()
-
-	return &dnssdRegistration{
-		cancel: func() {
-			cancel()
-			responder.Remove(handle)
-		},
-		done: done,
-	}, nil
+	// responder.Respond already unannounces managed services when ctx is
+	// cancelled; calling responder.Remove here would send duplicate goodbyes and
+	// wait on the responder mutex if probing has not finished yet.
+	return startDNSSDResponder(responder.Respond, dnssdShutdownBound), nil
 }
 
 // textMap converts the package's raw TXT-string list ("key" or "key=value")

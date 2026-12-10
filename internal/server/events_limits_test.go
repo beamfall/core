@@ -472,3 +472,44 @@ func TestKeepaliveFlushErrorSurfacesThroughWrappers(t *testing.T) {
 		t.Fatal("keepalive flush failure was swallowed by the response wrappers")
 	}
 }
+
+func TestEventStreamClosesOnServerShutdown(t *testing.T) {
+	// feature:sse-events
+	srv, _ := newTestServerWithStore(t)
+	httpSrv := httptest.NewUnstartedServer(srv)
+	httpSrv.Config.RegisterOnShutdown(srv.CloseEventStreams)
+	httpSrv.Start()
+	defer httpSrv.Close()
+
+	status, lines, cancel := openTestStream(t, newStreamClient(t), httpSrv.URL, authorizeViewer)
+	defer cancel()
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if got := srv.eventStreams.openStreams(); got != 1 {
+		t.Fatalf("open streams = %d, want 1", got)
+	}
+
+	shutdownCtx, stopShutdown := context.WithTimeout(context.Background(), 4*time.Second)
+	defer stopShutdown()
+	started := time.Now()
+	if err := httpSrv.Config.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed >= 3*time.Second {
+		t.Fatalf("Shutdown took %v with an idle SSE stream, want < 3s", elapsed)
+	}
+	for range lines {
+	}
+	if got := srv.eventStreams.openStreams(); got != 0 {
+		t.Fatalf("open streams after shutdown = %d, want 0", got)
+	}
+
+	postReq := httptest.NewRequest(http.MethodGet, "/api/events", nil)
+	authorizeViewer(postReq)
+	postRec := httptest.NewRecorder()
+	srv.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("post-shutdown SSE status = %d, want %d", postRec.Code, http.StatusServiceUnavailable)
+	}
+}

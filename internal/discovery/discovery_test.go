@@ -1,10 +1,12 @@
 package discovery
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 var testRecord = Record{Scheme: "http", ServerID: "0123456789abcdef0123456789abcdef"}
@@ -109,4 +111,51 @@ type fakeRegistration struct {
 
 func (f *fakeRegistration) Shutdown() {
 	f.shutdowns++
+}
+
+// A responder that honours cancellation (it sends its goodbyes, then returns)
+// is waited for, so the goodbyes are not cut off.
+func TestDNSSDResponderShutdownWaitsForCancelledResponder(t *testing.T) {
+	finished := make(chan struct{})
+	reg := startDNSSDResponder(func(ctx context.Context) error {
+		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond) // goodbye packets
+		close(finished)
+		return ctx.Err()
+	}, time.Minute)
+
+	reg.Shutdown()
+	select {
+	case <-finished:
+	default:
+		t.Fatal("Shutdown returned before the responder finished its goodbyes")
+	}
+}
+
+// brutella/dnssd checks its context only between packets, and each multicast
+// write can block for a second per interface, which held server stop for about
+// 30 seconds (CORE-2160). Shutdown must cancel the responder and return at the
+// bound even when the responder does not.
+func TestDNSSDResponderShutdownIsBoundedWhenResponderIgnoresCancel(t *testing.T) {
+	cancelled := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	reg := startDNSSDResponder(func(ctx context.Context) error {
+		<-ctx.Done()
+		close(cancelled)
+		<-release // a write that keeps blocking past cancellation
+		return nil
+	}, 50*time.Millisecond)
+
+	start := time.Now()
+	reg.Shutdown()
+	elapsed := time.Since(start)
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("Shutdown did not cancel the responder context")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Shutdown took %v with a stuck responder, want about the 50ms bound", elapsed)
+	}
 }
