@@ -213,6 +213,7 @@ func newRegistryWithPaths(bundles []Bundle, pathFor func(ID) pluginLoadPath) (*R
 			return nil, fmt.Errorf("clone plugin %q: %w", bundle.ID, err)
 		}
 		scopeBundleCredentialRefs(&owned)
+		scopeSetupCredentialRefs(&owned)
 		path := pathFor(bundle.ID)
 		trustState := AssessPluginTrust(nil, nil, PluginTrustRoots{}, nil).State
 		r.bundles[bundle.ID] = owned

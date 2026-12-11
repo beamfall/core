@@ -119,6 +119,9 @@ type PluginScraperInfo struct {
 	// CredentialHelp names what the owner enters for AuthRef and where to
 	// get it, as the plugin declares it (CORE-1127). Never a secret value.
 	CredentialHelp *PluginCredentialHelpInfo `json:"credentialHelp,omitempty"`
+	// ClientAuth is the scraper's optional personal key, sent beside the
+	// project key (CORE-4265, CORE-4277). Never a secret value.
+	ClientAuth *PluginClientAuthInfo `json:"clientAuth,omitempty"`
 }
 
 // PluginCredentialHelpInfo presents a scraper credential that is not a plain
@@ -128,6 +131,9 @@ type PluginCredentialHelpInfo struct {
 	Label     plugin.LocaleString `json:"label"`
 	HelpURL   string              `json:"helpURL,omitempty"`
 	HelpLabel plugin.LocaleString `json:"helpLabel,omitempty"`
+	// SignupURL is where the owner signs up for a key, the same link a
+	// setup credential field presents (CORE-4277).
+	SignupURL string `json:"signupURL,omitempty"`
 }
 
 // PluginConfigConditionInfo declares when a config field is active based on
@@ -449,6 +455,7 @@ func (h *Handler) pluginScraperInfo(pluginID string, bundle plugin.Bundle) []Plu
 			CredentialError:      status.err,
 			Attribution:          scraperAttributionInfo(scraper),
 			CredentialHelp:       h.scraperCredentialHelp(scraper),
+			ClientAuth:           h.clientAuthInfo(scraper),
 		})
 	}
 	return items
@@ -495,11 +502,10 @@ func (h *Handler) scraperCredentialHelp(scraper plugin.ScraperSpec) *PluginCrede
 	if h.scraperExtensions != nil {
 		extensions = h.scraperExtensions
 	}
-	help := extensions(scraper).CredentialHelp
-	if help == nil || scraper.AuthRef == "" {
+	if scraper.AuthRef == "" {
 		return nil
 	}
-	return &PluginCredentialHelpInfo{Label: help.Label, HelpURL: help.HelpURL, HelpLabel: help.HelpLabel}
+	return credentialHelpInfo(extensions(scraper).CredentialHelp)
 }
 
 func pluginConfigFieldInfo(fields []plugin.ConfigFieldSpec, values map[string]string) []PluginConfigFieldInfo {
@@ -723,7 +729,9 @@ func (h *Handler) declaredScrapersForAuthRef(authRef string) ([]string, bool) {
 			continue
 		}
 		for _, scraper := range bundle.Scrapers {
-			if scraper.AuthRef == authRef {
+			// A scraper's personal key (ClientAuth) is its own credential
+			// target, set the same way as the project key (CORE-4265).
+			if scraper.AuthRef == authRef || (scraper.ClientAuth != nil && scraper.ClientAuth.AuthRef == authRef) {
 				refs = append(refs, string(id)+":"+scraper.ID)
 			}
 		}
@@ -736,6 +744,9 @@ func (h *Handler) declaredScrapersForAuthRef(authRef string) ([]string, bool) {
 				refs = append(refs, string(id)+":"+importer.ID)
 			}
 		}
+		// A library type's server setup credential is kept in the same
+		// store, so it is set, checked and disabled the same way (CORE-4277).
+		refs = append(refs, setupCredentialScrapers(id, bundle, authRef)...)
 	}
 	return refs, len(refs) > 0
 }

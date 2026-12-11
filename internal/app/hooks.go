@@ -373,7 +373,9 @@ func activeFeedSearcher(registry *plugin.Registry, hook *FeedSearcherHook, engin
 	if !ok || !declaresScraper(bundle, hook.RequiredScraperID) {
 		return nil
 	}
-	return hook.New(engine, secrets, budgetFile, opts)
+	// The hook reads and writes its refs scoped to its plugin, the entries the
+	// graph's setup and scraper credential paths use (CORE-4277).
+	return hook.New(engine, pluginSecrets{pluginID: plugin.ID(hook.PluginID), source: secrets}, budgetFile, opts)
 }
 
 func activePrePlayPolicy(registry *plugin.Registry, hook *PrePlayPolicyHook, st *store.Store) graph.PrePlayPolicy {

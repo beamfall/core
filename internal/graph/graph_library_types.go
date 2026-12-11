@@ -65,6 +65,10 @@ type LibrarySetupFieldInfo struct {
 	Secret      bool                       `json:"secret"`
 	Advanced    bool                       `json:"advanced"`
 	VisibleWhen *LibrarySetupConditionInfo `json:"visibleWhen,omitempty"`
+	// Credential presents a secret field the plugin declares as an API
+	// credential (CORE-4277): where it is kept and whether it is set, never
+	// its value.
+	Credential *LibrarySetupCredentialInfo `json:"credential,omitempty"`
 }
 
 // LibrarySetupOptionInfo is one choice of a select field.
@@ -119,7 +123,7 @@ func (h *Handler) libraryTypes(scope auth.Scope) []LibraryTypeInfo {
 			continue
 		}
 		for _, spec := range sdk.EffectiveLibraryTypes(bundle) {
-			infos = append(infos, libraryTypeInfo(string(id), spec))
+			infos = append(infos, libraryTypeInfo(string(id), spec, h.setupCredentialInfo))
 		}
 	}
 	return infos
@@ -139,7 +143,7 @@ func (h *Handler) pluginStoreSensitive(id plugin.ID, bundle plugin.Bundle) bool 
 	return false
 }
 
-func libraryTypeInfo(pluginID string, spec sdk.LibraryTypeSpec) LibraryTypeInfo {
+func libraryTypeInfo(pluginID string, spec sdk.LibraryTypeSpec, credential func(sdk.LibrarySetupField) *LibrarySetupCredentialInfo) LibraryTypeInfo {
 	fields := make([]LibrarySetupFieldInfo, 0, len(spec.Setup.Fields))
 	for _, field := range spec.Setup.Fields {
 		info := LibrarySetupFieldInfo{
@@ -154,6 +158,7 @@ func libraryTypeInfo(pluginID string, spec sdk.LibraryTypeSpec) LibraryTypeInfo 
 			Search:      field.Search,
 			Secret:      field.IsSecret(),
 			Advanced:    field.Advanced,
+			Credential:  credential(field),
 		}
 		if !info.Secret {
 			info.Default = field.Default
@@ -212,6 +217,9 @@ type librarySetupPlan struct {
 	// liveSource is the provider config for a live-source plugin, or nil.
 	liveSource *LiveSourceConfig
 	feeds      []librarySetupFeed
+	// serverCredentials are the server credentials the setup entered,
+	// stored before the Library is created (CORE-4277).
+	serverCredentials []librarySetupCredential
 }
 
 // librarySetupFeed is one address of a feed type's url-list field.
@@ -243,7 +251,7 @@ func setupRefusedError(refusals []sdk.LibrarySetupRefusal) error {
 // planLibrarySetup resolves createLibrary's libraryType and validates its
 // setup input before anything is created (ADR-0248 D4/D5). Refusals come back
 // as one client error that names fields and codes only.
-func (h *Handler) planLibrarySetup(scope auth.Scope, pluginID string, bundle plugin.Bundle, hasBundle bool, typeID, familyScope string, roots []string, req request) (*librarySetupPlan, error) {
+func (h *Handler) planLibrarySetup(ctx context.Context, scope auth.Scope, pluginID string, bundle plugin.Bundle, hasBundle bool, typeID, familyScope string, roots []string, req request) (*librarySetupPlan, error) {
 	if typeID == "" {
 		return nil, clientError("setup requires a libraryType")
 	}
@@ -265,7 +273,12 @@ func (h *Handler) planLibrarySetup(scope auth.Scope, pluginID string, bundle plu
 		return nil, err
 	}
 	input := sdk.LibrarySetupInput{Folders: roots, Values: values}
-	if err := sdk.ValidateLibrarySetupInput(spec.Setup, input); err != nil {
+	// Validators see a blank server credential as the stored one (CORE-4277).
+	checked, credentials, pairRefusals, err := h.resolveServerSetupCredentials(spec.Setup, input)
+	if err != nil {
+		return nil, err
+	}
+	if err := sdk.ValidateLibrarySetupInput(spec.Setup, checked); err != nil {
 		var refused *sdk.LibrarySetupError
 		if errors.As(err, &refused) {
 			return nil, setupRefusedError(sdk.SanitizeLibrarySetupRefusals(spec.Setup, refused.Refusals))
@@ -274,7 +287,13 @@ func (h *Handler) planLibrarySetup(scope auth.Scope, pluginID string, bundle plu
 	}
 	plan := &librarySetupPlan{spec: spec, familyScope: familyScope}
 	consumed := map[string]bool{}
-	var refusals []sdk.LibrarySetupRefusal
+	refusals := pairRefusals
+	// A server credential is kept in the server credential store.
+	for _, field := range spec.Setup.Fields {
+		if serverSetupCredential(field) {
+			consumed[field.Name] = true
+		}
+	}
 	switch {
 	case spec.Setup.Kind == sdk.LibrarySetupProvider && h.pluginDeclaresLiveSource(pluginID):
 		if h.liveSourceConfigs == nil {
@@ -333,6 +352,10 @@ func (h *Handler) planLibrarySetup(scope auth.Scope, pluginID string, bundle plu
 	if len(refusals) > 0 {
 		return nil, setupRefusedError(sdk.SanitizeLibrarySetupRefusals(spec.Setup, refusals))
 	}
+	if err := h.validateLibrarySetupWithPlugin(ctx, pluginID, spec, checked); err != nil {
+		return nil, err
+	}
+	plan.serverCredentials = credentials
 	return plan, nil
 }
 
