@@ -3,8 +3,11 @@
 package graph
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -148,5 +151,44 @@ func TestCreateLiveProviderLibraryRollsBackWhenSaveFails(t *testing.T) {
 	}
 	if after := countLibraries(t, st); after != before {
 		t.Fatalf("libraries = %d, want %d: a failed save must soft-delete the new Library", after, before)
+	}
+}
+
+// TestLiveProviderSetupSecretsStayOutOfLogsAndAudit proves setup values are
+// write-only beyond the response: neither a saved nor a refused-at-save
+// provider setup puts a secret in the logs or the activity log (CORE-4019).
+func TestLiveProviderSetupSecretsStayOutOfLogsAndAudit(t *testing.T) {
+	var logs bytes.Buffer
+	oldLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(oldLogger)
+
+	for _, saveErr := range []error{nil, errors.New("keychain locked: " + liveTestSecretWord)} {
+		st := storetest.Open(t)
+		openManagerAdminSession(t, st)
+		h := newLiveTypeTestHandler(t, st, &fakeLiveSourceConfigs{setErr: saveErr})
+		rawGraph(t, h, authorizeManager, createTypedLibrary, map[string]any{
+			"title":       "Live",
+			"pluginID":    liveTestPluginID,
+			"libraryType": "live",
+			"setup":       liveSetup("https://lineup.example/"+liveTestSecretWord+".m3u", []map[string]string{{"name": "Authorization", "value": "Bearer " + liveTestSecretWord}}),
+		})
+		entries, err := st.ActivityEntries(context.Background(), store.ActivityQuery{Limit: 500, IncludeMutationLifecycle: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) == 0 {
+			t.Fatalf("save error %v: no activity recorded, so the audit check proves nothing", saveErr)
+		}
+		audit, err := json.Marshal(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(audit), liveTestSecretWord) {
+			t.Fatalf("save error %v: activity log carries a setup secret: %s", saveErr, audit)
+		}
+	}
+	if strings.Contains(logs.String(), liveTestSecretWord) {
+		t.Fatalf("logs carry a setup secret: %s", logs.String())
 	}
 }
