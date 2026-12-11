@@ -965,6 +965,21 @@ function FeaturePlayer({
     (queueReadFailed && !queueReady) ||
     (queueReady && (state.phase === "message" || state.phase === "terminal"))
   );
+  // Focus follows the swap between stage and message (CORE-0600). Focus that
+  // was in the swapped region (or fell to <body> with an unmounted control)
+  // moves to the message's action, and after Try again to the new stage.
+  // Focus the viewer placed elsewhere stays.
+  const messageRef = useRef<HTMLDivElement | null>(null);
+  const stageWasMounted = useRef(stageMounted);
+  useEffect(() => {
+    if (stageWasMounted.current === stageMounted) return;
+    stageWasMounted.current = stageMounted;
+    const region = stageMounted ? stageRef.current : messageRef.current;
+    const active = document.activeElement;
+    if (active && active !== document.body && !region?.contains(active)) return;
+    if (stageMounted) region?.focus({ preventScroll: true });
+    else region?.querySelector<HTMLElement>("[data-player-message-action] button")?.focus();
+  }, [stageMounted]);
   const activePlaying = queueReady && mediaId && stageMounted ? mediaId : null;
   useLayoutEffect(() => {
     setActivePlayingMediaID(activePlaying);
@@ -1737,6 +1752,7 @@ function FeaturePlayer({
   });
   const upNext = useUpNext({
     videoRef,
+    attached: playerAttached,
     next:
       serverQueueRun ||
       isAudio ||
@@ -2196,6 +2212,7 @@ function FeaturePlayer({
 
         {!stageMounted ? (
           <div
+            ref={messageRef}
             id={docked ? undefined : MAIN_CONTENT_ID}
             tabIndex={-1}
             className="flex flex-1 items-center justify-center p-6"
@@ -2227,7 +2244,7 @@ function FeaturePlayer({
               state.action !== "back" ? (
                 <ExtensionRequestControl onApproved={() => retry()} />
               ) : null}
-              <div className="mt-3">
+              <div className="mt-3" data-player-message-action>
                 {queueReadFailed ? (
                   <Button onClick={() => void refreshMusicQueue()}>{t("tryAgain")}</Button>
                 ) : !queueAllowed || state.terminal || state.action === "back" ? (
@@ -2364,23 +2381,21 @@ function FeaturePlayer({
               </div>
             )}
             {!docked && queueFailureNotice}
-            {state.waitingForNetwork ? (
-              <p
-                className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-md bg-scrim/70 px-3 py-1 text-sm text-on-scrim"
-                role="status"
-              >
-                {t("playerWaitingForNetwork")}
-              </p>
-            ) : (
-              state.recovering && (
-                <p
-                  className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-md bg-scrim/70 px-3 py-1 text-sm text-on-scrim"
-                  role="status"
-                >
-                  {t("reconnecting")}
+            {/* A live region that is always mounted, so a screen reader
+                announces the text when it arrives; only the badge inside comes
+                and goes (CORE-0600). */}
+            <div
+              className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2"
+              aria-live="polite"
+              aria-atomic="true"
+              data-player-status
+            >
+              {state.waitingForNetwork || state.recovering ? (
+                <p className="rounded-md bg-scrim/70 px-3 py-1 text-sm text-on-scrim">
+                  {state.waitingForNetwork ? t("playerWaitingForNetwork") : t("reconnecting")}
                 </p>
-              )
-            )}
+              ) : null}
+            </div>
             <WatchPartySyncIndicator
               playback={watchParty.playback}
               driftMS={watchParty.driftMS}

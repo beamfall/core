@@ -252,6 +252,13 @@ function stageVideo(): HTMLVideoElement {
   return video;
 }
 
+// The player's always-mounted network status live region.
+function playerStatus(): HTMLElement {
+  const region = document.querySelector<HTMLElement>("[data-player-status]");
+  if (!region) throw new Error("no player status region");
+  return region;
+}
+
 // The <video> presented its first frame, so the loading spinner clears.
 function presentFirstFrame(): HTMLVideoElement {
   const video = stageVideo();
@@ -1180,6 +1187,45 @@ describe("PlayerPage failure and recovery states", () => {
     );
   });
 
+  it("binds Up Next to the video mounted after Try again and hands focus across the swap (CORE-0600)", async () => {
+    const state = playerState({
+      phase: "playing",
+      info: {
+        mediaClass: "video",
+        next: {
+          mediaID: "media-v2",
+          mediaClass: "video",
+          title: "Sequel",
+          streams: [{ kind: "direct-play", url: "/api/media/v2" }],
+        },
+      } as PlayerState["info"],
+    });
+    const { rerender } = renderPlayer(state);
+    const failedVideo = presentFirstFrame();
+    const failedStage = failedVideo.closest<HTMLElement>("[tabindex='-1']");
+    act(() => failedStage?.focus());
+    state.phase = "message";
+    state.message = "Playback failed";
+    rerender();
+    // The message replaced the focused stage: its action takes focus.
+    const tryAgain = screen.getByRole("button", { name: "Try again" });
+    expect(tryAgain).toHaveFocus();
+    fireEvent.click(tryAgain);
+    state.phase = "playing";
+    state.message = "";
+    rerender();
+    const video = presentFirstFrame();
+    expect(video).not.toBe(failedVideo);
+    // Try again unmounted itself: the new stage takes focus.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toContainElement(video);
+    // Up Next watches the new element's clock, not the detached one's.
+    Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+    Object.defineProperty(video, "currentTime", { configurable: true, value: 195 });
+    fireEvent.timeUpdate(video);
+    expect(await screen.findByRole("region", { name: STRINGS.en.upNext })).toBeInTheDocument();
+  });
+
   it("renders exactly one h1 on the player route (CORE-0089)", () => {
     renderPlayer(playerState({ phase: "playing" }));
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
@@ -1197,14 +1243,21 @@ describe("PlayerPage failure and recovery states", () => {
   it("renders a non-modal reconnecting status while hls.js recovers", () => {
     renderPlayer(playerState({ phase: "playing", hlsActive: true, recovering: true }));
     presentFirstFrame();
-    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+    expect(playerStatus()).toHaveAttribute("aria-live", "polite");
+    expect(playerStatus()).toHaveTextContent("Reconnecting…");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("hides the reconnecting status once playback is healthy", () => {
-    renderPlayer(playerState({ phase: "playing", hlsActive: true }));
+  it("keeps the status live region mounted and changes only its text (CORE-0600)", () => {
+    const state = playerState({ phase: "playing", hlsActive: true });
+    const { rerender } = renderPlayer(state);
     presentFirstFrame();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    const region = playerStatus();
+    expect(region).toBeEmptyDOMElement();
+    state.recovering = true;
+    rerender();
+    expect(playerStatus()).toBe(region);
+    expect(region).toHaveTextContent("Reconnecting…");
   });
 
   it("offers Back to Browse, not Try again, when another attempt cannot help (CORE-1146)", () => {
@@ -1268,7 +1321,7 @@ describe("PlayerPage failure and recovery states", () => {
       playerState({ phase: "playing", hlsActive: true, recovering: true, waitingForNetwork: true }),
     );
     presentFirstFrame();
-    expect(screen.getByRole("status")).toHaveTextContent("Waiting for network…");
+    expect(playerStatus()).toHaveTextContent("Waiting for network…");
     expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
