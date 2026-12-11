@@ -238,7 +238,7 @@ func TestParseKnownProxiesRejectsBadEntries(t *testing.T) {
 		wantEntry string
 		wantText  string
 	}{
-		{name: "public bare address without escape hatch", value: "8.8.8.8", wantText: "public or over-broad"},
+		{name: "public bare address without escape hatch", value: "8.8.8.8", wantText: "known proxy 8.8.8.8/32 is public or over-broad"},
 		{name: "public mapped address without escape hatch", value: "::ffff:8.8.8.8", wantText: "public or over-broad"},
 		{name: "garbage", value: "10.0.0.2, not-an-ip", wantEntry: `"not-an-ip"`, wantText: "must be an address or CIDR"},
 		{name: "bad CIDR", value: "10.0.0.0/99", wantEntry: `"10.0.0.0/99"`, wantText: "must be an address or CIDR"},
