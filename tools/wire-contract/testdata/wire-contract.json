@@ -778,6 +778,11 @@
       "tier": "session"
     },
     {
+      "field": "livelibraries",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "liveschedule",
       "effect": "read",
       "tier": "session"
@@ -19630,6 +19635,33 @@
         },
         {
           "name": "service",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "livelibraries",
+      "kind": "list",
+      "elem": {
+        "kind": "object",
+        "children": [
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "title",
+            "kind": "scalar"
+          }
+        ]
+      },
+      "children": [
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "title",
           "kind": "scalar"
         }
       ]

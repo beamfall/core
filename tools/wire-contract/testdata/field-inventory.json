@@ -2076,6 +2076,15 @@
       ]
     },
     {
+      "field": "livelibraries",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "id",
+        "title"
+      ]
+    },
+    {
       "field": "liveschedule",
       "effect": "read",
       "tier": "session",

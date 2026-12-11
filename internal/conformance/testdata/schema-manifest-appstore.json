@@ -735,6 +735,11 @@
     "tier": "session"
   },
   {
+    "field": "livelibraries",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "liveschedule",
     "effect": "read",
     "tier": "session"
