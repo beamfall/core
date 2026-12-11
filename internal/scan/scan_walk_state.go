@@ -57,10 +57,14 @@ type scanWalkState struct {
 	// to its Media (keepCountedMediaBeforeMove, CORE-2197).
 	completedFingerprints map[string]store.MediaID
 	// movedFingerprints maps the bytes this walk imported at a path whose
-	// own row did not hold them to the last such path, which took the row of
-	// any other file with the same bytes (refreshMovedRow, CORE-2210;
-	// recountedOnResume, CORE-2200).
-	movedFingerprints   map[string]string
+	// own row did not hold them to the last such path that now holds the
+	// media_file row, which took the row of any other file with the same
+	// bytes (refreshMovedRow, CORE-2210; recountedOnResume, CORE-2200).
+	movedFingerprints map[string]string
+	// copiedPaths records paths whose import wrote a media_file_copy row
+	// rather than taking the media_file row: a resume walks them without a
+	// stored row and counts them again (recountedOnResume, CORE-2775).
+	copiedPaths         map[string]bool
 	progress            func(jobCheckpoint, store.JobProgress) error
 	workers             int
 	workBudget          chan struct{}
