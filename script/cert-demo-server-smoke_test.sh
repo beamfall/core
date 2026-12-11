@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# Callers can leave text on stdin (wsl-gate runs the gate under `bash -s`); the spy reads it as a
+# request body, so the test never inherits it (CORE-4291).
+exec </dev/null
 bash -n script/cert-demo-server.sh script/cert-demo-server_test.sh script/cert-demo-server-smoke.sh script/cert-demo-server-smoke_test.sh
 
 tmp="$(mktemp -d)"
@@ -34,7 +37,7 @@ while [[ $# -gt 0 ]]; do
     *) echo "unexpected curl argument" >&2; exit 96 ;;
   esac
 done
-[[ -n "$output" && -n "$config" && -n "$url" && -n "$method" ]]
+[[ -n "$output" && -n "$config" && -n "$url" && -n "$method" ]] || exit 96
 for secret in review-key-negative-test-value session-negative device-negative secret-negative; do
   [[ "$args" != *"$secret"* ]] || exit 97
   while IFS='=' read -r name value; do
@@ -46,7 +49,7 @@ body="$(cat)"
 case "$url" in
   */health)
     stage=health
-    [[ -z "$body" ]]
+    [[ -z "$body" ]] || exit 98
     ;;
   */api/enroll)
     stage=enrollment
@@ -102,6 +105,14 @@ assert_stage_fails() {
 }
 
 reset_fixture
+# Every spy check ends in an explicit exit: bash 3.2 (macOS) does not stop on a failed [[ ]] under
+# set -e, so a bare check passes there and fails on Linux (CORE-4291). The health request sends no
+# body, so a stray stdin must fail it everywhere.
+if printf 'stray' | SPY_FIXTURE="$fixture" "$spy_bin/curl" --silent --request GET --config "$tmp/none" \
+  --output "$tmp/stray.json" http://127.0.0.1:8800/health >/dev/null 2>&1; then
+  echo "curl spy accepted a health request body" >&2
+  exit 1
+fi
 [[ "$(run_smoke)" == PASS ]]
 for valid in 'http://localhost' 'http://localhost:65535/' 'http://127.0.0.1' 'http://[::1]:8800' 'https://review.example'; do
   [[ "$(run_smoke "$valid")" == PASS ]]
