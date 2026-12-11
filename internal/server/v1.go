@@ -309,10 +309,16 @@ func (s *Server) v1Media(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	media, err := s.v1.Media(r.Context(), mediaID, scope.LibraryFilter())
-	if err != nil {
+	if errors.Is(err, store.ValidationError("media not found")) {
 		// Media resolves a hidden or unknown id to the same not-found, so the
 		// detail read is never an existence oracle for Media the key cannot see.
 		writeError(w, r, http.StatusNotFound, "media not found")
+		return
+	}
+	if err != nil {
+		// Any other failure is the server's: reporting it as not-found would
+		// tell the caller the Media is gone when the read merely failed.
+		writeErrorCause(w, r, http.StatusInternalServerError, "catalog read failed", err)
 		return
 	}
 	externalIDs, err := s.v1.MediaExternalIDsBatch(r.Context(), []store.MediaID{media.ID})

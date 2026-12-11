@@ -279,8 +279,11 @@ func (s *Store) newConvertStagingPath(profile string) (string, error) {
 // convert primitive (ConvertManagedFile/ResolveManagedMediaFile) accepts (apple
 // ADR-0003 §1). The server never operates on an arbitrary disk path: the caller
 // passes an opaque SERVER-MINTED import token (RegisterImportSource), which the
-// store resolves to the registered locator and refuses if it never vended it
-// ("unknown import token") — the ADR's server-side token-provenance gate. The
+// store spends once for the session that minted it and refuses if it never
+// vended it, vended it to another session, already spent it or let it expire
+// ("unknown import token") — the ADR's server-side token-provenance gate. A
+// spent token stays spent even when the import then fails; the caller registers
+// the source again. The
 // source is opened ONCE O_NOFOLLOW as the stable reference; every byte admitted
 // comes from that fd, so a path-level symlink swap after the open is inert.
 //
@@ -296,10 +299,10 @@ func (s *Store) newConvertStagingPath(profile string) (string, error) {
 // component is (or is raced into) a symlink. This is the ADR-faithful
 // "reject symlink escape" posture; it can be loosened to "follow unless it
 // escapes" later without changing callers.
-func (s *Store) ImportManagedFile(ctx context.Context, libraryID LibraryID, importToken, destParentPath, container, codec string, class MediaClass, filter LibraryFilter) (ManagedPath, error) {
-	sourcePath, ok := s.resolveImportToken(importToken)
-	if !ok {
-		return ManagedPath{}, ValidationError("unknown import token")
+func (s *Store) ImportManagedFile(ctx context.Context, sessionID SessionID, libraryID LibraryID, importToken, destParentPath, container, codec string, class MediaClass, filter LibraryFilter) (ManagedPath, error) {
+	sourcePath, err := s.consumeImportToken(sessionID, importToken)
+	if err != nil {
+		return ManagedPath{}, err
 	}
 
 	// Canonicalize the source's INTERMEDIATE components only, then open the
