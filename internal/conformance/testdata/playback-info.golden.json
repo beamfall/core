@@ -14,6 +14,119 @@
     "decision": "direct-play",
     "mediaClass": "video",
     "mediaID": "media-archive",
+    "playerSpec": {
+      "audioStage": {
+        "artworkSlot": "poster",
+        "subtitleLine": "container"
+      },
+      "inputs": {
+        "horizontal": "scrub",
+        "nextPrevious": "item",
+        "systemSkip": "interval",
+        "vertical": "default"
+      },
+      "markers": {
+        "ad": "offer-skip",
+        "credits": "offer-next",
+        "intro": "offer-skip",
+        "recap": "offer-skip"
+      },
+      "more": [],
+      "playbackOptions": {
+        "key-tempo": {
+          "offered": true
+        },
+        "quality": {
+          "offered": true
+        },
+        "sleep-timer": {
+          "endOfChapter": true,
+          "endOfItem": true,
+          "offered": true,
+          "presetsMinutes": [
+            15,
+            30,
+            45,
+            60
+          ]
+        },
+        "speed": {
+          "default": 1,
+          "offered": true,
+          "remember": "none",
+          "steps": [
+            0.5,
+            0.75,
+            1,
+            1.25,
+            1.5,
+            2
+          ]
+        },
+        "trim-silence": {
+          "offered": false
+        },
+        "version": {
+          "offered": false
+        }
+      },
+      "queue": {
+        "autoplayNext": true,
+        "countdownSeconds": 10,
+        "postPlay": "next-card",
+        "stillWatchingPrompt": true,
+        "upNext": "container-order"
+      },
+      "ref": {
+        "digest": "450aa4b51d14519d7a88727503c6eb8087e7938b24647cee6f8914a5fa8e65f2",
+        "pluginId": "",
+        "pluginVersion": "",
+        "presetsVersion": "1.2.0",
+        "specId": "video"
+      },
+      "schemaVersion": 1,
+      "sheet": {
+        "tabs": [
+          {
+            "tab": "info",
+            "when": "always"
+          },
+          {
+            "tab": "tech",
+            "when": "always"
+          },
+          {
+            "tab": "items",
+            "when": "has-items"
+          },
+          {
+            "tab": "audio",
+            "when": "always"
+          },
+          {
+            "tab": "subtitles",
+            "when": "always"
+          },
+          {
+            "tab": "playback",
+            "when": "always"
+          }
+        ]
+      },
+      "skip": {
+        "back": 10,
+        "forward": 10
+      },
+      "stage": "video",
+      "transport": {
+        "primary": [
+          "skip-back",
+          "play-pause",
+          "skip-forward"
+        ],
+        "secondary": []
+      }
+    },
     "streams": [
       {
         "expiresAt": "1970-01-01T01:00:00Z",
@@ -52,7 +165,8 @@
     ],
     "timeline": {
       "durationSeconds": 90
-    }
+    },
+    "title": "Archive Media"
   },
   "playerSpec": {
     "audioStage": {

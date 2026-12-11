@@ -134,7 +134,7 @@ func TestAPITokenAccessRoundTrip(t *testing.T) {
 		t.Fatalf("CreateAPIToken access = %q, want cli", plain.Access)
 	}
 	for _, access := range []store.APITokenAccess{store.APITokenAccessDiagnostics, store.APITokenAccessAgent} {
-		created, secret, err := st.CreateAPITokenWithAccess(ctx, string(access), access, now)
+		created, secret, err := st.CreateAPITokenWithAccess(ctx, string(access), access, now.Add(24*time.Hour), now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +152,65 @@ func TestAPITokenAccessRoundTrip(t *testing.T) {
 	if _, err := store.ParseAPITokenAccess("root"); err == nil {
 		t.Fatal(`ParseAPITokenAccess("root") succeeded, want a validation error`)
 	}
-	if _, _, err := st.CreateAPITokenWithAccess(ctx, "bad", "root", now); err == nil {
+	if _, _, err := st.CreateAPITokenWithAccess(ctx, "bad", "root", time.Time{}, now); err == nil {
 		t.Fatal("CreateAPITokenWithAccess accepted tier root")
+	}
+}
+
+// TestAPITokenExpiry (CORE-4044): an agent token needs an expiry of at most 90
+// days, other tiers may omit one, and a token stops verifying at its expiry.
+func TestAPITokenExpiry(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	for name, expiresAt := range map[string]time.Time{
+		"none":   {},
+		"past":   now.Add(-time.Minute),
+		"now":    now,
+		"91days": now.Add(store.MaxAgentTokenLifetime + time.Hour),
+	} {
+		if _, _, err := st.CreateAPITokenWithAccess(ctx, "agent-"+name, store.APITokenAccessAgent, expiresAt, now); err == nil {
+			t.Fatalf("agent token with expiry %s was accepted", name)
+		}
+	}
+	if _, _, err := st.CreateAPITokenWithAccess(ctx, "cli-far", store.APITokenAccessCLI, now.AddDate(11, 0, 0), now); err == nil {
+		t.Fatal("cli token with an expiry eleven years ahead was accepted")
+	}
+	if _, _, err := st.CreateAPITokenWithAccess(ctx, "diag-past", store.APITokenAccessDiagnostics, now.Add(-time.Minute), now); err == nil {
+		t.Fatal("diagnostics token with a past expiry was accepted")
+	}
+	if _, _, err := st.CreateAPITokenWithAccess(ctx, "cli-never", store.APITokenAccessCLI, time.Time{}, now); err != nil {
+		t.Fatalf("cli token without expiry: %v", err)
+	}
+	if _, _, err := st.CreateAPITokenWithAccess(ctx, "diag-long", store.APITokenAccessDiagnostics, now.Add(365*24*time.Hour), now); err != nil {
+		t.Fatalf("diagnostics token with a one-year expiry: %v", err)
+	}
+
+	expiresAt := now.Add(store.MaxAgentTokenLifetime)
+	created, secret, err := st.CreateAPITokenWithAccess(ctx, "agent", store.APITokenAccessAgent, expiresAt, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.ExpiresAt.Equal(expiresAt) {
+		t.Fatalf("created expiry = %v, want %v", created.ExpiresAt, expiresAt)
+	}
+	if _, err := st.VerifyAPIToken(ctx, secret, expiresAt.Add(-time.Millisecond)); err != nil {
+		t.Fatalf("verify before expiry: %v", err)
+	}
+	if _, err := st.VerifyAPIToken(ctx, secret, expiresAt); err == nil {
+		t.Fatal("token verified at its expiry")
+	}
+	tokens, err := st.APITokens(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range tokens {
+		if token.ID == created.ID && !token.ExpiresAt.Equal(expiresAt) {
+			t.Fatalf("listed expiry = %v, want %v", token.ExpiresAt, expiresAt)
+		}
+		if token.Name == "cli-never" && !token.ExpiresAt.IsZero() {
+			t.Fatalf("cli-never listed expiry = %v, want none", token.ExpiresAt)
+		}
 	}
 }

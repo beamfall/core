@@ -1181,13 +1181,14 @@ func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 
 // TestV1RouteContractsDeclareCredentials pins the credential rules of the route
 // table: every route accepts at least one credential, a route that accepts a
-// scoped key names the scope it requires, and a device-only route names none.
+// scoped key or an upload grant (minted from one) names the scope it requires,
+// and a device-only route names none.
 func TestV1RouteContractsDeclareCredentials(t *testing.T) {
 	for _, route := range v1RouteContracts {
 		if len(route.Credentials) == 0 {
 			t.Errorf("%s accepts no credential", route.OperationID)
 		}
-		acceptsKey := slices.Contains(route.Credentials, V1CredentialScopedKey)
+		acceptsKey := slices.Contains(route.Credentials, V1CredentialScopedKey) || slices.Contains(route.Credentials, V1CredentialUploadGrant)
 		if acceptsKey && route.Scope == "" {
 			t.Errorf("%s accepts a scoped key but requires no scope", route.OperationID)
 		}
@@ -1466,6 +1467,34 @@ func backupUploadRequest(t *testing.T, srv *Server, method, path, key string, bo
 	return rec
 }
 
+// backupUploadGrant mints an upload grant through getBackupUpload, as a client
+// does before its first chunk, and clears the fake's call log (CORE-4186).
+func backupUploadGrant(t *testing.T, srv *Server, fake *fakeBackupUploadV1Store, key string) string {
+	t.Helper()
+	rec := backupUploadRequest(t, srv, http.MethodGet, backupUploadPath, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mint upload grant = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var got v1BackupUploadResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.UploadGrant == nil || got.UploadGrant.Token == "" {
+		t.Fatalf("getBackupUpload minted no upload grant: %s", rec.Body.String())
+	}
+	fake.calls = nil
+	return got.UploadGrant.Token
+}
+
+// withUploadGrant returns headers plus the upload grant header.
+func withUploadGrant(grant string, headers map[string]string) map[string]string {
+	out := map[string]string{backupUploadGrantHeader: grant}
+	for name, value := range headers {
+		out[name] = value
+	}
+	return out
+}
+
 // The backup upload paths expand the route patterns, so the conformance
 // route-coverage scan sees these behavior tests against each pattern.
 var (
@@ -1569,9 +1598,10 @@ func TestV1BackupUploadChunkRangeParsing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, fake, key := backupUploadServer(t)
+			grant := backupUploadGrant(t, srv, fake, key)
 			req := newJSONRequest(http.MethodPut, backupUploadPath, strings.NewReader(tt.body))
 			req.Header.Set("Content-Type", "application/octet-stream")
-			req.Header.Set("Authorization", "Bearer "+key)
+			req.Header.Set(backupUploadGrantHeader, grant)
 			for name, value := range tt.headers {
 				req.Header.Set(name, value)
 			}
@@ -1637,15 +1667,16 @@ func TestV1BackupUploadErrorMapping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, fake, key := backupUploadServer(t)
+			grant := backupUploadGrant(t, srv, fake, key)
 			fake.errs[tt.op] = tt.err
 			var rec *httptest.ResponseRecorder
 			switch tt.op {
 			case "get":
 				rec = backupUploadRequest(t, srv, http.MethodGet, backupUploadPath, key, nil, nil)
 			case "put":
-				rec = backupUploadRequest(t, srv, http.MethodPut, backupUploadPath, key, []byte("hello"), map[string]string{"Upload-Offset": "9", "Upload-Chunk-SHA256": sha})
+				rec = backupUploadRequest(t, srv, http.MethodPut, backupUploadPath, "", []byte("hello"), withUploadGrant(grant, map[string]string{"Upload-Offset": "9", "Upload-Chunk-SHA256": sha}))
 			case "finalize":
-				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, key, finalizeBody, nil)
+				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, "", finalizeBody, withUploadGrant(grant, nil))
 			case "create":
 				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, key, []byte(`{"sha256":"`+sha+`","size":20,"contentType":"video/mp4"}`), nil)
 			case "cancel":
@@ -1667,7 +1698,7 @@ func TestV1BackupUploadErrorMapping(t *testing.T) {
 func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
 	srv, fake, key := backupUploadServer(t)
 	fake.session.ContentType = "image/jpeg"
-	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, key, []byte(`{"fileName":"IMG_0001.jpg"}`), nil)
+	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, "", []byte(`{"fileName":"IMG_0001.jpg"}`), withUploadGrant(backupUploadGrant(t, srv, fake, key), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("finalize = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -1680,7 +1711,7 @@ func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
 	}
 
 	fake.session.ContentType = "video/mp4"
-	if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, key, []byte(`{"fileName":"clip.mp4"}`), nil); rec.Code != http.StatusOK {
+	if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadFinalizePath, "", []byte(`{"fileName":"clip.mp4"}`), withUploadGrant(backupUploadGrant(t, srv, fake, key), nil)); rec.Code != http.StatusOK {
 		t.Fatalf("video finalize = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	if fake.fin.Inspect != nil {

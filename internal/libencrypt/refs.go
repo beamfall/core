@@ -26,6 +26,8 @@ const (
 	secretKindBundle           secretKind = "bundle"
 	secretKindRewrapJournal    secretKind = "rewrap-journal"
 	secretKindProvisionJournal secretKind = "provision-journal"
+	// secretKindPIN is the DEK-wrapped PIN enrollment (pin.go, CORE-3837).
+	secretKindPIN secretKind = "pin"
 )
 
 const ownerSecretVersion = 2
@@ -94,7 +96,7 @@ func inspectOwnerSecretRef(ref, raw string) (ownerSecret, error) {
 
 func validSecretKind(kind secretKind) bool {
 	switch kind {
-	case secretKindKEK, secretKindBundle, secretKindRewrapJournal, secretKindProvisionJournal:
+	case secretKindKEK, secretKindBundle, secretKindRewrapJournal, secretKindProvisionJournal, secretKindPIN:
 		return true
 	default:
 		return false

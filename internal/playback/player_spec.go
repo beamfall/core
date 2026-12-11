@@ -41,7 +41,7 @@ func (s *Service) SetPlayerSpecSource(source PlayerSpecSource) {
 	s.playerSpecs = source
 }
 
-// playerSpecInput builds the resolver input for the main decision. Facts come
+// playerSpecInput builds the resolver input for a decision, main or next. Facts come
 // from the decision itself, so the spec describes the stream the client will
 // actually play.
 func (s *Service) playerSpecInput(ctx context.Context, scope auth.Scope, req InfoRequest, policy store.Profile, main decision) playerspec.Input {

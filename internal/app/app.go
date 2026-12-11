@@ -894,6 +894,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	skipDetection.enqueueBoot(ctx)
 	authService := auth.NewServiceWithClock(st, readClock)
 	authService.SetIntegrationAttemptSecret(cfg.StreamTokenKey)
+	agentAccess, err := configureAgentAccess(ctx, st, authService, cfg, logger)
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	// Certification ceilings: hand auth the activated
 	// plugins' ordered scales so Profile ceilings resolve into read-path
 	// constraints.
@@ -1573,6 +1578,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
+	if cfg.DataDir != "" {
+		// A feed Library created without folders keeps what it saves here
+		// (CORE-4017).
+		graphHandler.SetLibraryMediaDir(filepath.Join(cfg.DataDir, "library-media"))
+	}
+	graphHandler.SetAgentAccess(agentAccess, cfg.AgentAllowProfiles)
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}
@@ -1652,6 +1663,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Party entries name what their Library plugin's subtitle template
 	// renders; the store cannot read plugin bundles itself (CORE-3048).
 	st.SetPartySubtitler(graphHandler.MediaSubtitles)
+	// The Up Next card's artist and artwork come from the catalog reads the
+	// graph owns; playback cannot import graph (CORE-3350).
+	playbackInfo.SetNextDescriber(graphHandler.NextItemDescription)
 	scanEnqueue := v1ScanEnqueuer(st, jobWake)
 	srv.SetV1ScanEnqueuer(scanEnqueue)
 	srv.SetV1ProgressRecorder(graphHandler)

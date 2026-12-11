@@ -505,6 +505,11 @@
     "tier": "session"
   },
   {
+    "field": "enrolllibrarypin",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "entitiesformedia",
     "effect": "read",
     "tier": "session"
@@ -788,6 +793,11 @@
     "field": "libraryitems",
     "effect": "read",
     "tier": "session"
+  },
+  {
+    "field": "librarytypes",
+    "effect": "read",
+    "tier": "admin"
   },
   {
     "field": "linkmediarelation",
@@ -1420,6 +1430,11 @@
     "tier": "session"
   },
   {
+    "field": "removelibrarypin",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "removemediarelation",
     "effect": "write",
     "tier": "session"
@@ -1840,6 +1855,11 @@
     "tier": "session"
   },
   {
+    "field": "setitemfavorite",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setjellyfincompat",
     "effect": "write",
     "tier": "admin"
@@ -2238,6 +2258,11 @@
     "field": "unlinkscrobble",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "unlocklibrarywithpin",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "unmatchedqueue",

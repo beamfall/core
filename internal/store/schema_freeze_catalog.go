@@ -219,6 +219,8 @@ package store
 // CORE-4184 adds 0174_governor_kind_state, one row per background job kind
 // with its governor slot, waiting and yield state, read once at startup and
 // rewritten by the governor on change, off the entity-query hot path.
+// CORE-4044 adds 0175_api_token_expiry, an expiry column on admin API tokens
+// that VerifyAPIToken enforces.
 // CORE-4190 adds 0177_home_layout_document: Home layout documents, their
 // revisions and lock records, keyed by (scope, scope ID) and read only by the
 // Home layout resolver and editor, off the entity-query hot path.
@@ -226,4 +228,4 @@ package store
 // media_field_date (field, value_ms) index with (field, value_ms, media_id) so
 // a date-field browse pages in date order from the index alone; benchmarked by
 // BenchmarkLibraryBrowseDateHistogram100k.
-const schemaFreezeCatalogMigrations = 170
+const schemaFreezeCatalogMigrations = 171

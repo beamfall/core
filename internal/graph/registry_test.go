@@ -202,6 +202,7 @@ var originalScopedFields = []string{
 	"libraryindexstatus",
 	"libraryentities", // CORE-2362: a Library's Entities by browse kind
 	"libraryitems",    // CORE-1190: full library browse read
+	"librarytypes",    // ADR-0248: plugin-declared library types
 	"livesessions",
 	"managedlivesessions", // ADR-0242 §2.3: adult-Profile read of managed-Profile live sessions
 	"offlineowner",        // CORE-3619 C8: session Profile's owner ID and history token
@@ -284,6 +285,9 @@ var originalScopedFields = []string{
 	"createjellyfincompatkey",
 	"revokejellyfincompatkey",
 	"encryptedlibrarystatus",    // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
+	"enrolllibrarypin",          // CORE-3837: enroll a PIN on an Unsealed Encrypted Library
+	"unlocklibrarywithpin",      // CORE-3837: unseal with the enrolled PIN
+	"removelibrarypin",          // CORE-3837: erase the PIN
 	"provisionencryptedlibrary", // ENC-2 (ADR-0045 §2.4): mint DEK + three wraps, Recovery Key once
 	"unsealencryptedlibrary",    // ENC-2 (ADR-0045 §2.4): passphrase/Recovery-Key unseal
 	"sealencryptedlibrary",      // ENC-2 (ADR-0045 §2.4): drop in-memory DEK
@@ -391,6 +395,7 @@ var originalScopedFields = []string{
 	"metadatacredits",           // CORE-1126: active plugin scrapers' declared attribution
 	"setwatched",                // CORE-1194: mark a Media or Entity tree watched/unwatched
 	"setwatchlisted",            // CORE-1194: per-Profile watchlist add/remove
+	"setitemfavorite",           // CORE-3322: favourite a Media or Entity (album, artist)
 	"setrating",                 // CORE-1194: personal rating set/clear
 	"setcontinuewatchinghidden", // CORE-2039: remove from / restore to Continue Watching, keeping progress
 	"setfollow",
@@ -584,6 +589,7 @@ func TestFieldHandlerRegistryMatchesDispatch(t *testing.T) {
 		"connectionendpoints": true,
 		"currentsession":      true,
 		"importers":           true,
+		"librarytypes":        true,
 		"plugins":             true,
 		"scrobblestatus":      true,
 		"serverinfo":          true,
@@ -947,6 +953,7 @@ func sortedKeys(m map[string]bool) []string {
 // because the request resolves instead of being refused.
 func TestConsoleFieldsRequireAdminSession(t *testing.T) {
 	handler := newTestHandler(t)
+	exposeAgentFields(handler)
 	for field := range adminFields {
 		// A bare top-level selection is enough to route the field into its
 		// dispatch group; the Admin Session guard fires before the resolver, so
@@ -974,6 +981,7 @@ func TestAdminAPITokenPassesOnlyCLIOps(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := newTestHandlerWithStore(st)
+	exposeAgentFields(handler)
 	authorize := func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+token) }
 
 	wantOps := []string{"apitokens", "backup", "libraries", "refreshlibrarymetadata", "revokeapitoken", "runjob", "scanlibrary"}
@@ -1048,8 +1056,9 @@ func TestAdminAPITokenCLIOpsEndToEnd(t *testing.T) {
 func TestAPITokenTiersBoundConsoleFields(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
+	allowAgentAccess(t, handler)
 	for _, access := range []store.APITokenAccess{store.APITokenAccessDiagnostics, store.APITokenAccessAgent} {
-		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, time.Now().UTC())
+		_, token, err := st.CreateAPITokenWithAccess(t.Context(), string(access), access, testTokenExpiry(), time.Now().UTC())
 		if err != nil {
 			t.Fatal(err)
 		}

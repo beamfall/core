@@ -183,6 +183,29 @@ func (s *Store) VerifyScopedAPIKey(ctx context.Context, key string, now time.Tim
 	return key2, nil
 }
 
+// ActiveScopedAPIKey re-reads a key by its id for a credential derived from it
+// (a backup upload grant, CORE-4186): a revoked or unknown key returns the same
+// generic error VerifyScopedAPIKey does. It does not stamp last_used_at.
+func (s *Store) ActiveScopedAPIKey(ctx context.Context, id string) (ScopedAPIKey, error) {
+	if strings.TrimSpace(id) == "" {
+		return ScopedAPIKey{}, errInvalidScopedKey
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return ScopedAPIKey{}, err
+	}
+	key, err := scanScopedAPIKey(s.catalogR.QueryRowContext(ctx, `
+		SELECT id, name, scopes, profile_id, created_at_ms, last_used_at_ms, revoked FROM scoped_api_key WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && key.Revoked) {
+		return ScopedAPIKey{}, errInvalidScopedKey
+	}
+	if err != nil {
+		return ScopedAPIKey{}, err
+	}
+	return key, nil
+}
+
 // normalizeScopes validates against the closed vocabulary and returns the set
 // deduplicated and sorted (stable storage). An empty set or an unknown scope
 // is rejected.

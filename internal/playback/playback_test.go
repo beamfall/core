@@ -588,6 +588,62 @@ func TestInfoIssuesNextItemTokenForVisiblePlayableMedia(t *testing.T) {
 	}
 }
 
+// TestInfoNextCarriesUpNextCardFields pins CORE-3350: the declared next item
+// carries its catalog title plus the describer's artist and artwork URL, so a
+// client's Up Next card needs no catalog read; with no describer wired the
+// title still rides alone, and an omitted next item is never described.
+func TestInfoNextCarriesUpNextCardFields(t *testing.T) {
+	service, scope := newTestServiceWithMediaFile(t, "session-revealed", "media-alpha", "media-archive")
+	caps := CapabilityProfile{Containers: []string{"mp4"}, DirectCodecs: []string{"h264"}}
+	archive, err := service.store.Media(context.Background(), "media-archive", scope.LibraryFilter())
+	if err != nil {
+		t.Fatalf("Media(media-archive): %v", err)
+	}
+	if strings.TrimSpace(archive.Title) == "" {
+		t.Fatal("fixture media-archive has no title")
+	}
+
+	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: "media-alpha", NextMediaID: "media-archive", CapabilityProfile: caps})
+	if err != nil {
+		t.Fatalf("Info returned error: %v", err)
+	}
+	if resp.Next == nil || resp.Next.Title != archive.Title || resp.Next.Artist != "" || resp.Next.ArtworkURL != "" {
+		t.Fatalf("Next without describer = %+v, want title %q only", resp.Next, archive.Title)
+	}
+
+	var described []store.MediaID
+	service.SetNextDescriber(func(_ context.Context, _ auth.Scope, id store.MediaID) NextDescription {
+		described = append(described, id)
+		return NextDescription{Artist: " Juniper Static ", ArtworkURL: "/api/media/artwork/media-archive/poster?v=av1"}
+	})
+	resp, err = service.Info(context.Background(), scope, InfoRequest{MediaID: "media-alpha", NextMediaID: "media-archive", CapabilityProfile: caps})
+	if err != nil {
+		t.Fatalf("Info returned error: %v", err)
+	}
+	if resp.Next == nil {
+		t.Fatal("Next = nil, want the declared next item")
+	}
+	if resp.Next.Title != archive.Title || resp.Next.Artist != "Juniper Static" || resp.Next.ArtworkURL != "/api/media/artwork/media-archive/poster?v=av1" {
+		t.Fatalf("Next card fields = title %q artist %q artwork %q", resp.Next.Title, resp.Next.Artist, resp.Next.ArtworkURL)
+	}
+	wire, err := json.Marshal(resp.Next)
+	if err != nil {
+		t.Fatalf("marshal Next: %v", err)
+	}
+	for _, key := range []string{`"title":`, `"artist":"Juniper Static"`, `"artworkURL":"/api/media/artwork/media-archive/poster?v=av1"`} {
+		if !strings.Contains(string(wire), key) {
+			t.Fatalf("Next wire missing %s: %s", key, wire)
+		}
+	}
+
+	if _, err := service.Info(context.Background(), scope, InfoRequest{MediaID: "media-alpha", NextMediaID: "media-no-such", CapabilityProfile: caps}); err != nil {
+		t.Fatalf("Info returned error: %v", err)
+	}
+	if len(described) != 1 || described[0] != "media-archive" {
+		t.Fatalf("describer calls = %v, want only media-archive", described)
+	}
+}
+
 func TestInfoDoesNotLeakRestrictedNextItemToUnrevealedScope(t *testing.T) {
 	service, scope := newTestServiceWithMediaFile(t, "session-default", "media-alpha", "media-archive")
 	caps := CapabilityProfile{Containers: []string{"mp4"}, DirectCodecs: []string{"h264"}}

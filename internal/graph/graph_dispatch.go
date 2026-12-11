@@ -322,6 +322,13 @@ var sessionOnlyReads = map[string]bool{
 	"playerprofiles": true,
 }
 
+// runtimeAdminFields are declared session tier in the schema manifest but
+// gated like admin fields at dispatch: their handler carries roleAdmin, and an
+// admin API token runs them only when its tier allows (CORE-4044). They are not
+// privileged-audited. Only agentCatalog is here, kept off adminFields so
+// client-core-wire 3.x stays additive.
+var runtimeAdminFields = map[string]bool{}
+
 // adminTokenMayRun reports whether the request authenticated with an admin API
 // token whose tier allows every admin field it selects. Scoped keys and
 // sessions never qualify.
@@ -330,7 +337,7 @@ func adminTokenMayRun(dispatch *fieldDispatchContext) bool {
 		return false
 	}
 	for field, requested := range dispatch.fields {
-		if requested && adminFields[field] && !tokenTierAllows(dispatch.scope.APITokenAccess, field) {
+		if requested && (adminFields[field] || runtimeAdminFields[field]) && !tokenTierAllows(dispatch.scope.APITokenAccess, field) {
 			return false
 		}
 	}
@@ -533,6 +540,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	169: dispatchFieldBlock169,
 	170: dispatchFieldBlock170,
 	171: dispatchFieldBlock171,
+	172: dispatchFieldBlock172,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -546,6 +554,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"rotatemedia":                         newFieldHandler("rotateMedia", "rotateMedia", fieldMutation, roleSession|roleManager, 171),
 	"livesourceconfig":                    newFieldHandler("liveSourceConfig", "liveSourceConfig", fieldRead, roleSession|roleAdmin, 169),
 	"setlivesourceconfig":                 newFieldHandler("setLiveSourceConfig", "setLiveSourceConfig", fieldMutation, roleSession|roleAdmin, 169),
+	"librarytypes":                        newFieldHandler("libraryTypes", "", fieldRead, roleSession|roleAdmin, 172),
 
 	"acceptpendingaitag":                 newFieldHandler("acceptPendingAITag", "acceptPendingAITag", fieldMutation, roleSession|roleAdmin, 77),
 	"acceptwatchparty":                   newFieldHandler("acceptWatchParty", "acceptWatchParty", fieldMutation, roleSession, 138),
@@ -643,6 +652,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"createmediafromunmatched":           newFieldHandler("createMediaFromUnmatched", "createMediaFromUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"dismissunmatched":                   newFieldHandler("dismissUnmatched", "dismissUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"encryptedlibrarystatus":             newFieldHandler("encryptedLibraryStatus", "encryptedLibraryStatus", fieldRead, roleSession|roleAdmin, 107),
+	"enrolllibrarypin":                   newFieldHandler("enrollLibraryPin", "enrollLibraryPin", fieldMutation, roleSession|roleAdmin, 107),
 	"endadminsession":                    newFieldHandler("endAdminSession", "endAdminSession", fieldMutation, roleSession, 71),
 	"engagementcounter":                  newFieldHandler("engagementCounter", "engagementCounter", fieldRead, roleSession, 126),
 	"entitiesformedia":                   newFieldHandler("entitiesForMedia", "entitiesForMedia", fieldRead, roleSession, 6),
@@ -812,6 +822,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"remoteaccess":                       newFieldHandler("remoteAccess", "remoteAccess", fieldRead, roleSession|roleAdmin, 103),
 	"setremoteaccessportmapping":         newFieldHandler("setRemoteAccessPortMapping", "setRemoteAccessPortMapping", fieldMutation, roleSession|roleAdmin, 103),
 	"checkremoteaccessreachability":      newFieldHandler("checkRemoteAccessReachability", "checkRemoteAccessReachability", fieldMutation, roleSession|roleAdmin, 103),
+	"removelibrarypin":                   newFieldHandler("removeLibraryPin", "removeLibraryPin", fieldMutation, roleSession|roleAdmin, 107),
 	"removecollectionmedia":              newFieldHandler("removeCollectionMedia", "removeCollectionMedia", fieldMutation, roleSession, 57),
 	"removelastengagement":               newFieldHandler("removeLastEngagement", "removeLastEngagement", fieldMutation, roleSession, 128),
 	"removesubscription":                 newFieldHandler("removeSubscription", "removeSubscription", fieldMutation, roleSession|roleManager, 54),
@@ -932,6 +943,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"settranscodeconfig":                 newFieldHandler("setTranscodeConfig", "setTranscodeConfig", fieldMutation, roleSession|roleAdmin, 69),
 	"setwatched":                         newFieldHandler("setWatched", "setWatched", fieldMutation, roleSession, 146),
 	"setwatchlisted":                     newFieldHandler("setWatchlisted", "setWatchlisted", fieldMutation, roleSession, 146),
+	"setitemfavorite":                    newFieldHandler("setItemFavorite", "setItemFavorite", fieldMutation, roleSession, 146),
 	"setupstate":                         newFieldHandler("setupState", "setupState", fieldRead, roleSession, 80),
 	"skipdetectionenabled":               newFieldHandler("skipDetectionEnabled", "skipDetectionEnabled", fieldRead, roleSession|roleAdmin, 78),
 	"sonicanalysisenabled":               newFieldHandler("sonicAnalysisEnabled", "sonicAnalysisEnabled", fieldRead, roleSession|roleAdmin, 78),
@@ -971,6 +983,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"unmatchedsuppressions":              newFieldHandler("unmatchedSuppressions", "unmatchedSuppressions", fieldRead, roleSession|roleManager, 61),
 	"suppressunmatched":                  newFieldHandler("suppressUnmatched", "suppressUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"resetunmatchedsuppression":          newFieldHandler("resetUnmatchedSuppression", "resetUnmatchedSuppression", fieldMutation, roleSession|roleManager, 61),
+	"unlocklibrarywithpin":               newFieldHandler("unlockLibraryWithPin", "unlockLibraryWithPin", fieldMutation, roleSession|roleAdmin, 107),
 	"unsealencryptedlibrary":             newFieldHandler("unsealEncryptedLibrary", "unsealEncryptedLibrary", fieldMutation, roleSession|roleAdmin, 107),
 	"updatecollection":                   newFieldHandler("updateCollection", "updateCollection", fieldMutation, roleSession, 57),
 	"updatemarker":                       newFieldHandler("updateMarker", "updateMarker", fieldMutation, roleSession|roleManager, 14),
@@ -996,7 +1009,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"testwebhook":                        newFieldHandler("testWebhook", "testWebhook", fieldMutation, roleSession|roleAdmin, 150),
 	"setwebhooksettings":                 newFieldHandler("setWebhookSettings", "setWebhookSettings", fieldMutation, roleSession|roleAdmin, 150),
 	"serverlogs":                         newFieldHandler("serverLogs", "serverLogs", fieldRead, roleSession|roleAdmin, 151),
-	"agentcatalog":                       newFieldHandler("agentCatalog", "agentCatalog", fieldRead, roleSession, 153),
+	"agentcatalog":                       newFieldHandler("agentCatalog", "agentCatalog", fieldRead, roleSession|roleAdmin, 153),
 	"diagnosticsbundle":                  newFieldHandler("diagnosticsBundle", "diagnosticsBundle", fieldRead, roleSession|roleAdmin, 153),
 	"stagedrestore":                      newFieldHandler("stagedRestore", "stagedRestore", fieldRead, roleSession|roleAdmin, 152),
 	"inspectbackup":                      newFieldHandler("inspectBackup", "inspectBackup", fieldMutation, roleSession|roleAdmin, 152),
@@ -3828,7 +3841,8 @@ func dispatchFieldBlock107(dispatch *fieldDispatchContext) response {
 	// free.
 	if fields["provisionencryptedlibrary"] || fields["unsealencryptedlibrary"] ||
 		fields["sealencryptedlibrary"] || fields["rewrapencryptedlibrary"] ||
-		fields["encryptedlibrarystatus"] {
+		fields["encryptedlibrarystatus"] || fields["enrolllibrarypin"] ||
+		fields["unlocklibrarywithpin"] || fields["removelibrarypin"] {
 		if fields["provisionencryptedlibrary"] {
 			result, err := h.provisionEncryptedLibrary(ctx, scope, req)
 			if resp := resolveField(dispatch, "provisionencryptedlibrary", result, err); len(resp.Errors) > 0 {
@@ -3850,6 +3864,24 @@ func dispatchFieldBlock107(dispatch *fieldDispatchContext) response {
 		if fields["rewrapencryptedlibrary"] {
 			result, err := h.rewrapEncryptedLibrary(ctx, scope, req)
 			if resp := resolveField(dispatch, "rewrapencryptedlibrary", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["enrolllibrarypin"] {
+			result, err := h.enrollLibraryPIN(ctx, scope, req)
+			if resp := resolveField(dispatch, "enrolllibrarypin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["unlocklibrarywithpin"] {
+			result, err := h.unlockLibraryWithPIN(ctx, scope, req)
+			if resp := resolveField(dispatch, "unlocklibrarywithpin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["removelibrarypin"] {
+			result, err := h.removeLibraryPIN(ctx, scope, req)
+			if resp := resolveField(dispatch, "removelibrarypin", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}
@@ -4789,6 +4821,12 @@ func dispatchFieldBlock146(dispatch *fieldDispatchContext) response {
 			return resp
 		}
 	}
+	if fields["setitemfavorite"] {
+		state, err := h.setItemFavorite(ctx, scope, req)
+		if resp := resolveField(dispatch, "setitemfavorite", state, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	if fields["setrating"] {
 		state, err := h.setRating(ctx, scope, req)
 		if resp := resolveField(dispatch, "setrating", state, err); len(resp.Errors) > 0 {
@@ -4983,8 +5021,13 @@ func dispatchFieldBlock153(dispatch *fieldDispatchContext) response {
 	h := dispatch.handler
 	req := dispatch.req
 	fields := dispatch.fields
+	if name, hidden := h.hiddenAgentField(fields); hidden {
+		// ServeHTTP refuses these first; this keeps any other caller of
+		// execute behind the same agent access posture (CORE-4044).
+		return response{Errors: []graphError{newGraphError(ErrorCodeInvalid, "unknown top-level field(s): "+name)}}
+	}
 	if fields["agentcatalog"] {
-		if resp := resolveField(dispatch, "agentcatalog", agentCatalog(), nil); len(resp.Errors) > 0 {
+		if resp := resolveField(dispatch, "agentcatalog", agentCatalog(h.agentAccess, h.agentAllowProfiles), nil); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -5540,6 +5583,16 @@ func dispatchFieldBlock171(dispatch *fieldDispatchContext) response {
 		if resp := resolveField(dispatch, "rotatemedia", media, err); len(resp.Errors) > 0 {
 			return resp
 		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock172 resolves the plugin-declared library types the Add
+// Library flow offers (ADR-0248 D3, resolver in graph_library_types.go).
+func dispatchFieldBlock172(dispatch *fieldDispatchContext) response {
+	fields := dispatch.fields
+	if fields["librarytypes"] {
+		setField(dispatch, "librarytypes", dispatch.handler.libraryTypes(dispatch.scope))
 	}
 	return response{}
 }

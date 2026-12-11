@@ -10,6 +10,8 @@ Server: `/` — The Beamfall home server origin.
 
 **scopedKey** (http, bearer, format `bfk_<id>_<secret>`): A scoped developer API key (ADR-0040 §2.2), minted by a server operator from the Console with a chosen scope subset and an optional Profile binding. Presented as `Authorization: Bearer bfk_...`. An admin API token carries no API scopes and is rejected by every `/v1/` endpoint.
 
+**uploadGrant** (apiKey, header `X-Beamfall-Upload-Grant`): A short-lived backup upload grant (CORE-4186), returned as `uploadGrant.token` by createBackupUpload and getBackupUpload. It authorizes only putBackupUploadChunk and finalizeBackupUpload for the one upload session it was minted for, expires at `uploadGrant.expiresAt` (at most 15 minutes, never after the session), dies when the session is finalized or cancelled or its minting key is revoked, and is refused on every other route. Upload routes never answer with a redirect, so a client must not follow one and must not send its scoped key with chunk or finalize requests.
+
 **deviceSession** (apiKey, header `X-Beamfall-Session`): The enrolled device Session ID, obtained by pairing the device. All three device headers are required together; an integration Session or an admin API token is not a device Session.
 
 **deviceID** (apiKey, header `X-Beamfall-Device`): The paired device ID. All three device headers are required together; an integration Session or an admin API token is not a device Session.
@@ -345,7 +347,7 @@ Accepted credentials: `scopedKey`
 
 Required scope: `backup`
 
-Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. Returns the session with its committed `offset`; the `Upload-Offset` and `Upload-Length` headers carry the same values, so HEAD resumes without a body. Responses are `Cache-Control: no-store`.
+Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. Returns the session with its committed `offset` and, while it still takes bytes, a fresh `uploadGrant` for its chunk PUTs and finalize; the `Upload-Offset` and `Upload-Length` headers carry the same values, so HEAD resumes without a body. Responses are `Cache-Control: no-store`.
 
 **Parameters**
 
@@ -369,11 +371,11 @@ Requires the `backup` scope and a Profile-bound key; the session belongs to the 
 
 Append one chunk to a backup upload session.
 
-Accepted credentials: `scopedKey`
+Accepted credentials: `uploadGrant`
 
 Required scope: `backup`
 
-Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. The body is raw bytes (at most 64 MiB). Position it with `Content-Range: bytes first-last/total` (total may be `*`) or with `Upload-Offset` plus `Content-Length`. `Upload-Chunk-SHA256` must carry the lowercase hex SHA-256 of the chunk; the chunk is hashed, fsynced and only then committed. A chunk must start at the committed offset; resending an already committed range with the same hash is accepted unchanged. On 409 the response headers carry the committed offset to resume from.
+Authorized by the session's upload grant in `X-Beamfall-Upload-Grant`, not by the scoped key: the grant is minted by createBackupUpload or getBackupUpload with a Profile-bound `backup` key, works only for this upload session, and expires. The route never redirects. The body is raw bytes (at most 64 MiB). Position it with `Content-Range: bytes first-last/total` (total may be `*`) or with `Upload-Offset` plus `Content-Length`. `Upload-Chunk-SHA256` must carry the lowercase hex SHA-256 of the chunk; the chunk is hashed, fsynced and only then committed. A chunk must start at the committed offset; resending an already committed range with the same hash is accepted unchanged. On 409 the response headers carry the committed offset to resume from.
 
 **Parameters**
 
@@ -431,11 +433,11 @@ Requires the `backup` scope and a Profile-bound key; the session belongs to the 
 
 Finalize a backup upload session into Media.
 
-Accepted credentials: `scopedKey`
+Accepted credentials: `uploadGrant`
 
 Required scope: `backup`
 
-Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. All declared bytes must be committed. The server rejects hostile image headers for image uploads, verifies the whole-asset SHA-256 against the declared `sha256`, encrypts the bytes before durable storage and registers Media through the target Library catalog plane, then discards the staged bytes. A digest mismatch or hostile image discards the session. Finalizing a complete session again returns it unchanged.
+Authorized by the session's upload grant in `X-Beamfall-Upload-Grant`, not by the scoped key: the grant works only for this upload session, expires, and stops working once the session is finalized. The route never redirects. All declared bytes must be committed. The server rejects hostile image headers for image uploads, verifies the whole-asset SHA-256 against the declared `sha256`, encrypts the bytes before durable storage and registers Media through the target Library catalog plane, then discards the staged bytes. A digest mismatch or hostile image discards the session. Finalizing a complete session again returns it unchanged.
 
 **Parameters**
 
@@ -649,6 +651,16 @@ State of one resumable backup upload session.
 | `mediaID` | string | no |  |
 | `expiresAt` | string | yes |  |
 | `maxChunkBytes` | integer | yes |  |
+| `uploadGrant` | [BackupUploadGrant](#backupuploadgrant) | no |  |
+
+### BackupUploadGrant
+
+A short-lived credential for this one upload session's chunk PUTs and finalize, sent as the `X-Beamfall-Upload-Grant` header. Returned by createBackupUpload and getBackupUpload for a session that still takes bytes; absent once the session is complete. Mint a fresh grant with getBackupUpload when it expires.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `token` | string | yes | The grant secret. Treat it like a password: never log it. |
+| `expiresAt` | string | yes | When the grant stops working: at most 15 minutes after issue and never after the session's expiresAt. |
 
 ### BackupMediaResponse
 

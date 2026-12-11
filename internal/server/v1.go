@@ -1017,6 +1017,10 @@ type v1BackupUploadResponse struct {
 	MediaID       string    `json:"mediaID,omitempty"`
 	ExpiresAt     time.Time `json:"expiresAt"`
 	MaxChunkBytes int64     `json:"maxChunkBytes"`
+	// UploadGrant is the credential for this session's chunk PUTs and
+	// finalize (CORE-4186). createBackupUpload and getBackupUpload mint one
+	// while the session is open; other responses omit it.
+	UploadGrant *v1BackupUploadGrant `json:"uploadGrant,omitempty"`
 }
 
 func v1BackupUploadBody(session store.BackupUploadSession) v1BackupUploadResponse {
@@ -1038,6 +1042,24 @@ func v1BackupUploadBody(session store.BackupUploadSession) v1BackupUploadRespons
 func writeBackupUpload(w http.ResponseWriter, status int, session store.BackupUploadSession) {
 	setBackupUploadHeaders(w, session)
 	writeJSON(w, status, v1BackupUploadBody(session))
+}
+
+// writeBackupUploadWithGrant answers createBackupUpload and getBackupUpload:
+// the session plus a freshly minted upload grant while it is open.
+func (s *Server) writeBackupUploadWithGrant(w http.ResponseWriter, r *http.Request, status int, scope auth.Scope, session store.BackupUploadSession) {
+	grant, err := s.issueBackupUploadGrant(scope, session)
+	if errors.Is(err, errBackupUploadGrantsFull) {
+		writeError(w, r, http.StatusTooManyRequests, "too many live upload grants")
+		return
+	}
+	if err != nil {
+		writeBackupUploadError(w, r, session.LibraryID, store.BackupUploadSession{}, err)
+		return
+	}
+	body := v1BackupUploadBody(session)
+	body.UploadGrant = grant
+	setBackupUploadHeaders(w, session)
+	writeJSON(w, status, body)
 }
 
 func setBackupUploadHeaders(w http.ResponseWriter, session store.BackupUploadSession) {
@@ -1109,7 +1131,7 @@ func (s *Server) v1CreateBackupUpload(w http.ResponseWriter, r *http.Request) {
 	if session.Created {
 		status = http.StatusCreated
 	}
-	writeBackupUpload(w, status, session)
+	s.writeBackupUploadWithGrant(w, r, status, scope, session)
 }
 
 func (s *Server) v1GetBackupUpload(w http.ResponseWriter, r *http.Request) {
@@ -1122,7 +1144,7 @@ func (s *Server) v1GetBackupUpload(w http.ResponseWriter, r *http.Request) {
 		writeBackupUploadError(w, r, libraryID, session, err)
 		return
 	}
-	writeBackupUpload(w, http.StatusOK, session)
+	s.writeBackupUploadWithGrant(w, r, http.StatusOK, scope, session)
 }
 
 func (s *Server) v1PutBackupUploadChunk(w http.ResponseWriter, r *http.Request) {
@@ -1131,7 +1153,7 @@ func (s *Server) v1PutBackupUploadChunk(w http.ResponseWriter, r *http.Request) 
 		writeErrorCause(w, r, http.StatusInternalServerError, "backup upload deadline failed", err)
 		return
 	}
-	scope, libraryID, ok := s.v1BackupUploadScope(w, r)
+	scope, libraryID, ok := s.v1BackupUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
@@ -1199,7 +1221,7 @@ func parseBackupUploadChunk(r *http.Request) (store.BackupUploadChunk, int, stri
 }
 
 func (s *Server) v1FinalizeBackupUpload(w http.ResponseWriter, r *http.Request) {
-	scope, libraryID, ok := s.v1BackupUploadScope(w, r)
+	scope, libraryID, ok := s.v1BackupUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
@@ -1241,6 +1263,7 @@ func (s *Server) v1FinalizeBackupUpload(w http.ResponseWriter, r *http.Request) 
 		writeBackupUploadError(w, r, libraryID, session, err)
 		return
 	}
+	s.uploadGrants.revokeSession(libraryID, scope.ProfileID, id)
 	writeBackupUpload(w, http.StatusOK, session)
 }
 
@@ -1286,6 +1309,7 @@ func (s *Server) v1CancelBackupUpload(w http.ResponseWriter, r *http.Request) {
 		writeBackupUploadError(w, r, libraryID, store.BackupUploadSession{}, err)
 		return
 	}
+	s.uploadGrants.revokeSession(libraryID, scope.ProfileID, r.PathValue("uploadID"))
 	w.WriteHeader(http.StatusNoContent)
 }
 

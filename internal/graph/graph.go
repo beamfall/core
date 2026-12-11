@@ -606,6 +606,9 @@ type Handler struct {
 	// liveSourceConfigs stores live Library source locators in the secret
 	// store (ADR-0244 D6); nil means this build cannot edit them.
 	liveSourceConfigs LiveSourceConfigStore
+	// libraryMediaDir holds the server folders of feed Libraries created
+	// without folders (CORE-4017); empty leaves them without folders.
+	libraryMediaDir string
 	// jellyfinCompat stores and applies the compatibility settings
 	// (CORE-2683); nil means the build cannot edit them.
 	jellyfinCompat JellyfinCompatController
@@ -761,6 +764,14 @@ type Handler struct {
 	// serverLogSource is the redacted in-memory log tail (CORE-1716). Nil means
 	// the server keeps none; the console field then reports it unavailable.
 	serverLogSource ServerLogSource
+	// agentAccess is the server's ceiling on admin API token tiers
+	// (CORE-4044). Below diagnostics the agent fields (agentCatalog,
+	// diagnosticsBundle) answer as unknown top-level fields. The zero value is
+	// off.
+	agentAccess auth.AgentAccess
+	// agentAllowProfiles lets diagnosticsBundle carry runtime profiles
+	// (CORE-4044). Off by default: a bundle then holds logs and statistics.
+	agentAllowProfiles bool
 	// restoreStager stages console restores for the next start (CORE-1720).
 	// Nil means the build has none; the fields then report it unavailable.
 	restoreStager RestoreStager
@@ -1108,6 +1119,39 @@ func (h *Handler) SetAuditRecorder(recorder observability.AuditRecorder) {
 		recorder = observability.NewAuditLogger(nil)
 	}
 	h.audit = recorder
+}
+
+// SetAgentAccess sets the agent API posture from configuration (CORE-4044):
+// the ceiling on token tiers, which also decides whether the agent fields
+// exist, and whether diagnosticsBundle may carry runtime profiles.
+func (h *Handler) SetAgentAccess(access auth.AgentAccess, allowProfiles bool) {
+	h.agentAccess = access
+	h.agentAllowProfiles = allowProfiles
+}
+
+// agentFieldsHidden reports whether the agent fields are absent on this
+// server: the build carries no agent API or the operator left it off.
+func (h *Handler) agentFieldsHidden() bool {
+	return !h.agentAccess.Enabled()
+}
+
+// agentAPIFields are the top-level fields that exist only while agent access
+// is diagnostics or agent (CORE-4044).
+var agentAPIFields = []string{"agentcatalog", "diagnosticsbundle"}
+
+// hiddenAgentField returns the wire name of the first selected agent field
+// when those fields are hidden, so the request fails exactly as it would for
+// a field the server never had.
+func (h *Handler) hiddenAgentField(fields map[string]bool) (string, bool) {
+	if !h.agentFieldsHidden() {
+		return "", false
+	}
+	for _, name := range agentAPIFields {
+		if fields[name] {
+			return fieldHandlerRegistry[name].wireName, true
+		}
+	}
+	return "", false
 }
 
 // SetSuppressedPlugins hides plugin-contributed acquisition/configuration
@@ -1620,7 +1664,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if requiresScope(fields) || requestCarriesScopedKey(r) {
 		scope, err = h.auth.ScopeFromRequest(r.Context(), r)
 		if err != nil {
-			if auditErr := h.recordPrivilegedAudit(r.Context(), privilegedNames, observability.AuditActor{}, observability.AuditRefused); auditErr != nil {
+			if auditErr := h.recordPrivilegedAudit(r.Context(), privilegedNames, refusedAuditActor(err), observability.AuditRefused); auditErr != nil {
 				slog.Error("privileged refusal audit failed", "error", auditErr)
 			}
 			if errors.Is(err, auth.ErrProfileMismatch) {
@@ -1642,6 +1686,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, status, response{Errors: []graphError{refusal}})
 			return
 		}
+	}
+	// With agent access off the agent fields do not exist (CORE-4044). This
+	// runs after credential checks so a token above the ceiling gets the
+	// refusal that names the setting rather than a missing field.
+	if name, hidden := h.hiddenAgentField(fields); hidden {
+		writeJSON(w, http.StatusOK, response{Errors: []graphError{newGraphError(ErrorCodeInvalid, "unknown top-level field(s): "+name)}})
+		return
 	}
 	privilegedActor := privilegedAuditActor(scope)
 	// Scoped developer keys belong to the /v1/ surface; the private
@@ -1893,7 +1944,25 @@ func privilegedAuditActor(scope auth.Scope) observability.AuditActor {
 		DeviceID:      string(scope.DeviceID),
 		ProfileID:     string(scope.ProfileID),
 		APITokenID:    string(scope.APITokenID),
-		APIKeyID:      string(scope.APIKeyID),
+		// The name and tier, never the secret (CORE-4044).
+		APITokenName:   scope.APITokenName,
+		APITokenAccess: string(scope.APITokenAccess),
+		APIKeyID:       string(scope.APIKeyID),
+	}
+}
+
+// refusedAuditActor attributes a credential refusal. A token refused by the
+// agent access ceiling verified its secret, so the record names it (CORE-4044);
+// every other refusal stays anonymous.
+func refusedAuditActor(err error) observability.AuditActor {
+	var refused *auth.AgentAccessRefusedError
+	if !errors.As(err, &refused) {
+		return observability.AuditActor{}
+	}
+	return observability.AuditActor{
+		APITokenID:     refused.TokenID,
+		APITokenName:   refused.TokenName,
+		APITokenAccess: string(refused.Tier),
 	}
 }
 
@@ -3379,20 +3448,23 @@ type LibraryInfo struct {
 // owner's Profile when the caller is a token with no Profile.
 // A restricted Library may only be created by a revealed session — otherwise
 // its existence would leak into the unrevealed world that just created it.
-func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req request) (LibraryInfo, error) {
+// With libraryType it creates a plugin-declared library type and applies its
+// setup input (ADR-0248): the input is validated before anything is created.
+func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req request) (CreatedLibraryInfo, error) {
 	title := stringVar(req, "title")
 	restricted := boolVar(req, "restricted")
 	pluginID := trimmedVariable(req, "pluginID")
 	familyScope := trimmedVariable(req, "familyScope")
+	libraryType := trimmedVariable(req, "libraryType")
 	var bundle plugin.Bundle
 	var hasBundle bool
 	if pluginID != "" {
 		if h.plugins == nil || h.pluginSuppressed(plugin.ID(pluginID)) {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		bundle, hasBundle = h.plugins.Bundle(plugin.ID(pluginID))
 		if !hasBundle {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		if bundle.LibraryDefaults.Restricted {
 			restricted = true
@@ -3401,43 +3473,52 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	v := newVars(req)
 	roots, hasRoots := v.StringList("roots", "roots")
 	if err := v.Err(); err != nil {
-		return LibraryInfo{}, err
+		return CreatedLibraryInfo{}, err
 	}
 	if restricted && !scope.Revealed {
-		return LibraryInfo{}, clientError("reveal required to create a restricted library")
+		return CreatedLibraryInfo{}, clientError("reveal required to create a restricted library")
 	}
 	if !hasRoots {
 		roots = nil
 	}
+	var setup *librarySetupPlan
+	if libraryType != "" || req.Variables["setup"] != nil {
+		plan, err := h.planLibrarySetup(scope, pluginID, bundle, hasBundle, libraryType, familyScope, roots, req)
+		if err != nil {
+			return CreatedLibraryInfo{}, err
+		}
+		setup = plan
+		familyScope = plan.familyScope
+	}
 	// A live-source Library reads its lineup from an owner-entered address,
 	// not from server folders (ADR-0244 D6), so it never takes roots.
 	if len(roots) > 0 && h.liveSourceRefusesRoots(pluginID) {
-		return LibraryInfo{}, clientError("a live source library has no folders")
+		return CreatedLibraryInfo{}, clientError("a live source library has no folders")
 	}
 	// A family scope is only meaningful against a plugin that declares it:
 	// reject a scope on an unbound Library, or one the bound
 	// plugin doesn't offer. An empty scope is always accepted (unset).
 	if familyScope != "" {
 		if pluginID == "" {
-			return LibraryInfo{}, clientError("family scope requires a plugin-bound library")
+			return CreatedLibraryInfo{}, clientError("family scope requires a plugin-bound library")
 		}
 		if h.plugins == nil {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		if !hasBundle {
-			return LibraryInfo{}, clientError("unknown plugin")
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
 		if !bundle.FamilyScopeValid(familyScope) {
-			return LibraryInfo{}, clientError("unknown family scope")
+			return CreatedLibraryInfo{}, clientError("unknown family scope")
 		}
 	}
 	// Refuse a folder the server cannot use before anything is created, so a
 	// bad path leaves no half-made Library behind (CORE-1598).
 	if err := store.CheckLibraryRoots(roots); err != nil {
-		return LibraryInfo{}, localizeLibraryRootError(err)
+		return CreatedLibraryInfo{}, localizeLibraryRootError(err)
 	}
 	if err := h.store.CheckLibraryRootsOverlap(ctx, "", nil, roots); err != nil {
-		return LibraryInfo{}, localizeLibraryRootError(err)
+		return CreatedLibraryInfo{}, localizeLibraryRootError(err)
 	}
 	var library store.Library
 	var err error
@@ -3446,24 +3527,37 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 		// the server owner's Profile (CORE-2921).
 		library, err = h.store.CreateOwnerLibraryWithRoots(ctx, title, restricted, pluginID, roots, familyScope)
 		if errors.Is(err, store.ErrNoOwnerProfile) {
-			return LibraryInfo{}, clientError("no owner Profile is designated to grant the library to")
+			return CreatedLibraryInfo{}, clientError("no owner Profile is designated to grant the library to")
 		}
 	} else {
 		library, err = h.store.CreateLibraryWithRoots(ctx, title, restricted, pluginID, scope.ProfileID, roots, familyScope)
 	}
 	if err != nil {
-		return LibraryInfo{}, err
+		return CreatedLibraryInfo{}, err
+	}
+	if setup != nil {
+		if err := h.applyLibrarySetupBeforeAnnounce(ctx, scope, library, pluginID, setup, roots); err != nil {
+			return CreatedLibraryInfo{}, err
+		}
 	}
 	normalizedRoots, err := h.store.LibraryRoots(ctx, library.ID)
 	if err != nil {
-		return LibraryInfo{}, err
+		return CreatedLibraryInfo{}, err
 	}
 	if h.libraryObserver != nil {
 		h.libraryObserver.LibraryCreated(ctx, library.ID, normalizedRoots)
 	}
+	var refused []LibrarySetupRefusalInfo
+	if setup != nil {
+		refused = h.followLibrarySetupFeeds(ctx, scope, library.ID, setup)
+	}
 	// Echo the server-truth binding (not the request value) so clients
 	// never have to guess what was stored.
-	return h.libraryInfo(ctx, library)
+	info, err := h.libraryInfo(ctx, library)
+	if err != nil {
+		return CreatedLibraryInfo{}, err
+	}
+	return CreatedLibraryInfo{LibraryInfo: info, SetupRefused: refused}, nil
 }
 
 // deleteLibrary soft-deletes a Library (master #42). The Library is
@@ -4592,6 +4686,9 @@ type APITokenInfo struct {
 	Revoked    bool   `json:"revoked"`
 	// Access is the token tier (CORE-2095): cli, diagnostics or agent.
 	Access string `json:"access"`
+	// ExpiresAt is when the token stops verifying (CORE-4044); omitted when
+	// it never expires.
+	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
 // CreatedAPITokenInfo carries the full token string exactly once, from the
@@ -4763,6 +4860,9 @@ func apiTokenInfo(token store.APIToken) APITokenInfo {
 	}
 	if !token.LastUsedAt.IsZero() {
 		info.LastUsedAt = token.LastUsedAt.UTC().Format(time.RFC3339)
+	}
+	if !token.ExpiresAt.IsZero() {
+		info.ExpiresAt = token.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	return info
 }
@@ -7752,6 +7852,7 @@ var queryFields = map[string]bool{
 	"tags":                   true,
 	"tagassignments":         true,
 	"libraries":              true,
+	"librarytypes":           true, // ADR-0248: plugin-declared library types for Add Library
 	"qualitypolicy":          true,
 	"encryptedlibrarystatus": true, // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
 	"accessschedule":         true,
@@ -7808,8 +7909,8 @@ var queryFields = map[string]bool{
 	"webhookdeliveries":      true, // CORE-1697: webhook delivery log
 	"webhooksettings":        true, // CORE-1697: shared webhook options and choices
 	"serverlogs":             true, // CORE-1716: recent redacted server log lines
-	"agentcatalog":           true, // CORE-2096: self-describing field catalog for agents
-	"diagnosticsbundle":      true, // CORE-2097: runtime diagnostics and text profiles
+	// agentCatalog and diagnosticsBundle are registered by registerAgentAPIFields
+	// (CORE-4044), so a beamfall_noagent build never carries them.
 	"stagedrestore":          true, // CORE-1720: the restore staged for the next start
 	"backupkeystatus":        true, // CORE-2032: whether the backup key still has to be saved
 	"backupstatus":           true, // CORE-0778: backup banners, update gate and last drill
@@ -7912,6 +8013,7 @@ var mutationFields = map[string]bool{
 	"revokeaccessgrant":                  true,
 	"setwatched":                         true,
 	"setwatchlisted":                     true,
+	"setitemfavorite":                    true,
 	"setrating":                          true,
 	"setcontinuewatchinghidden":          true,
 	"setfavorite":                        true,
@@ -8197,6 +8299,10 @@ var mutationFields = map[string]bool{
 	"unsealencryptedlibrary":    true,
 	"sealencryptedlibrary":      true,
 	"rewrapencryptedlibrary":    true,
+	// CORE-3837: PIN enroll / unlock / remove for an Encrypted Library.
+	"enrolllibrarypin":     true,
+	"unlocklibrarywithpin": true,
+	"removelibrarypin":     true,
 	// Scrobble eligibility: per-Library opt-in is an
 	// operator decision, admin-gated like the other Console mutations. Adult/
 	// Restricted Libraries are never eligible by default.
@@ -8231,6 +8337,7 @@ var adminFields = map[string]bool{
 	// Libraries (§4)
 	"createlibrary":          true,
 	"libraries":              true,
+	"librarytypes":           true,
 	"setlibraryroots":        true,
 	"setlibrarypreviewclips": true,
 	"setlibraryshowonhome":   true,
@@ -8256,8 +8363,6 @@ var adminFields = map[string]bool{
 	"setwebhooksettings": true,
 	// Server logs (CORE-1716): recent redacted log lines for the console.
 	"serverlogs": true,
-	// Diagnostics bundle (CORE-2097): build, runtime statistics, logs, profiles.
-	"diagnosticsbundle": true,
 	// Staged restore (CORE-1720): inspect a backup set and stage a restore.
 	"inspectbackup":       true,
 	"stagerestore":        true,
@@ -8284,7 +8389,11 @@ var adminFields = map[string]bool{
 	"unsealencryptedlibrary":    true,
 	"sealencryptedlibrary":      true,
 	"rewrapencryptedlibrary":    true,
-	"encryptedlibrarystatus":    true,
+	// CORE-3837: PIN enroll / unlock / remove for an Encrypted Library.
+	"enrolllibrarypin":       true,
+	"unlocklibrarywithpin":   true,
+	"removelibrarypin":       true,
+	"encryptedlibrarystatus": true,
 	// Plugins + server config (§4)
 	"consoleconfig":                true,
 	"setconsoleconfig":             true,
@@ -8460,6 +8569,7 @@ func init() {
 	registerQBittorrentFields()
 	registerLiveSourceConfigFields()
 	registerJellyfinCompatFields()
+	registerAgentAPIFields()
 	for name := range queryFields {
 		scopedFields[name] = true
 	}

@@ -69,6 +69,10 @@ type InfoRequest struct {
 	// Spec is not filtered, which is how clients older than the field behave.
 	// An empty list keeps only the guaranteed controls and tabs.
 	RenderingCapabilities []string `json:"renderingCapabilities,omitempty"`
+	// RetryOf names a failed stream and asks for a more conservative route
+	// (CORE-1353). Published ahead of server support: until the server honours
+	// it, it negotiates as if RetryOf were absent.
+	RetryOf *RetryOf `json:"retryOf,omitempty"`
 }
 
 // PreviewInfoRequest asks for the card-preview Generated Asset only. It is
@@ -342,9 +346,13 @@ type InfoResponse struct {
 	// Profile/Library/Reveal filter, so an unavailable restricted item remains
 	// indistinguishable from an unknown item. Receivers use this bit to discard
 	// stale Cast state immediately when Reveal is lost.
-	RestrictedOrigin    bool           `json:"restrictedOrigin,omitempty"`
-	Decision            Decision       `json:"decision"`
-	Reason              string         `json:"reason,omitempty"`
+	RestrictedOrigin bool     `json:"restrictedOrigin,omitempty"`
+	Decision         Decision `json:"decision"`
+	Reason           string   `json:"reason,omitempty"`
+	// Recovery is the closed-vocabulary recovery hint for an unavailable
+	// decision (CORE-1353). Reason stays free text; clients branch on
+	// Recovery.Outcome and Recovery.Action. Published ahead of server support.
+	Recovery            *Recovery      `json:"recovery,omitempty"`
 	StreamTokenRequired bool           `json:"streamTokenRequired"`
 	Streams             []StreamChoice `json:"streams"`
 	Timeline            Timeline       `json:"timeline"`
@@ -371,7 +379,6 @@ type InfoResponse struct {
 	// preset. It is optional on the wire because a server older than 3.24.0
 	// sends none and the client then uses its compiled preset (ADR-0246);
 	// omitempty marks that and never omits a struct value.
-	// The next block carries none; the next item resolves when it starts.
 	PlayerSpec playerspec.ResolvedPlayerSpec `json:"playerSpec,omitempty"`
 	// Next is the ahead-of-time decision for the declared next queue item.
 	// Omitted whenever the next item cannot be served — an item the scope
@@ -578,6 +585,15 @@ type TrackPreferences struct {
 // item. Its tokens follow the current item's target and lifetime rules.
 type NextInfo struct {
 	MediaID string `json:"mediaID"`
+	// Title, Artist and ArtworkURL let a client render an Up Next card
+	// without a catalog read of its own (CORE-3350). All three are optional:
+	// Artist is filled only when the item's Library plugin declares an artist
+	// relation and one is linked, and ArtworkURL only when the item has stored
+	// artwork. ArtworkURL is the same content-addressed serve URL the catalog
+	// reads emit (/api/media/artwork/<id>/<slot>?v=<version>, ADR-0014 §2).
+	Title      string `json:"title,omitempty"`
+	Artist     string `json:"artist,omitempty"`
+	ArtworkURL string `json:"artworkURL,omitempty"`
 	// MediaClass mirrors InfoResponse.MediaClass for the declared next item, so
 	// a gapless audio queue keeps routing audio transport across the handoff.
 	MediaClass string         `json:"mediaClass,omitempty"`
@@ -598,6 +614,12 @@ type NextInfo struct {
 	// AudioQuality mirrors InfoResponse.AudioQuality for the declared next
 	// item, so a queue knows ahead of the handoff whether it stays lossless.
 	AudioQuality *AudioQuality `json:"audioQuality,omitempty"`
+	// PlayerSpec is the next item's own resolution (ADR-0246 §4.3), from the
+	// next decision's facts under this request's client and Profile, so a
+	// gapless or auto-advanced handoff renders the next item's player shape
+	// without waiting for its playback info (CORE-3897). A server older than
+	// 3.29.0 sends none.
+	PlayerSpec *playerspec.ResolvedPlayerSpec `json:"playerSpec,omitempty"`
 }
 
 // StreamChoice is one playable stream option.
@@ -684,6 +706,7 @@ type Service struct {
 	partDurations   partDurationCache
 	copyPeakScanner CopyPeakScanner
 	playerSpecs     PlayerSpecSource
+	nextDescriber   NextDescriber
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -1062,9 +1085,42 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 				Loudness:      next.loudnessInfo,
 				AudioQuality:  next.audioQuality,
 			}
+			s.describeNext(ctx, scope, next.media, resp.Next)
+			nextSpec := resolvePlayerSpec(s.playerSpecInput(ctx, scope, req, policy, next))
+			resp.Next.PlayerSpec = &nextSpec
 		}
 	}
 	return resp, nil
+}
+
+// NextDescription is the catalog decoration for an Up Next card: the next
+// item's artist and artwork serve URL. Either may be empty.
+type NextDescription struct {
+	Artist     string
+	ArtworkURL string
+}
+
+// NextDescriber reads the Up Next decoration for a Media the scope can
+// already see. It must not fail: an item it knows nothing about returns the
+// zero value.
+type NextDescriber func(ctx context.Context, scope auth.Scope, id store.MediaID) NextDescription
+
+// SetNextDescriber wires the catalog read that fills NextInfo's artist and
+// artwork. Optional; nil (the default) sends the next item's title only.
+func (s *Service) SetNextDescriber(describe NextDescriber) {
+	s.nextDescriber = describe
+}
+
+// describeNext fills the card fields of a resolved next item. It decorates,
+// never gates: the next decision already passed the scope checks.
+func (s *Service) describeNext(ctx context.Context, scope auth.Scope, media store.Media, next *NextInfo) {
+	next.Title = strings.TrimSpace(media.Title)
+	if s.nextDescriber == nil || media.ID == "" {
+		return
+	}
+	description := s.nextDescriber(ctx, scope, media.ID)
+	next.Artist = strings.TrimSpace(description.Artist)
+	next.ArtworkURL = description.ArtworkURL
 }
 
 // remoteCappedProfile returns the CapabilityProfile the decision runs under.

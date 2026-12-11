@@ -124,6 +124,9 @@ type Scope struct {
 	// is then empty. Token scopes are ops-class: manager role,
 	// hidden-world visibility, no Profile.
 	APITokenID string
+	// APITokenName is the admin API token's operator-given name, carried for
+	// audit attribution (CORE-4044); empty unless APITokenID is set.
+	APITokenName string
 	// APITokenAccess is the admin API token's tier (CORE-2095); empty unless
 	// APITokenID is set. The GraphQL dispatcher bounds admin fields by it.
 	APITokenAccess store.APITokenAccess
@@ -244,6 +247,9 @@ type Service struct {
 	integrationAttemptSecret []byte
 	integrationIPSecret      []byte
 	playerDisplaySecret      []byte
+	// agentAccess is the ceiling on admin API token tiers (CORE-4044). The
+	// zero value refuses diagnostics and agent tokens, like AgentAccessOff.
+	agentAccess AgentAccess
 	// beforeAdminGrant, when non-nil, runs in BeginAdminSession after the
 	// owner and password checks and before the window is written. Test seam
 	// for the ownership-transfer race; nil in production.
@@ -271,6 +277,20 @@ func NewServiceWithClock(st *store.Store, now func() time.Time) *Service {
 		integrationIPSecret: deriveIntegrationAttemptSecret(secret, integrationIPThrottleInfo),
 		playerDisplaySecret: deriveIntegrationAttemptSecret(secret, playerDisplayHandleInfo),
 	}
+}
+
+// SetAgentAccess sets the ceiling on admin API token tiers (CORE-4044).
+// Called once at wiring time from configuration; never from the API.
+func (s *Service) SetAgentAccess(access AgentAccess) {
+	s.agentAccess = access
+}
+
+// AgentAccess returns the configured ceiling on admin API token tiers.
+func (s *Service) AgentAccess() AgentAccess {
+	if s.agentAccess == "" {
+		return AgentAccessOff
+	}
+	return s.agentAccess
 }
 
 // SetIntegrationAttemptSecret binds unknown-name security-event targets and IP
@@ -445,8 +465,16 @@ func (s *Service) ScopeFromAPIToken(ctx context.Context, token string) (Scope, e
 		noteCredentialRefusal(ctx, RefusalAPITokenInvalid)
 		return Scope{}, err
 	}
+	// The token verified; its tier must also be admitted by the server's
+	// agent access ceiling (CORE-4044). This is the single resolution point
+	// for admin API tokens, so the ceiling holds on every route.
+	if !s.AgentAccess().Permits(verified.Access) {
+		noteCredentialRefusal(ctx, RefusalAPITokenInvalid)
+		return Scope{}, &AgentAccessRefusedError{Tier: verified.Access, Required: RequiredAgentAccess(verified.Access), TokenID: verified.ID, TokenName: verified.Name}
+	}
 	return Scope{
 		APITokenID:     verified.ID,
+		APITokenName:   verified.Name,
 		APITokenAccess: verified.Access,
 		DeviceRole:     store.DeviceRoleManager,
 		AllLibraries:   true, // ops-class token: hidden-world, every Library
@@ -473,6 +501,23 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 		noteCredentialRefusal(ctx, RefusalScopedKeyInvalid)
 		return Scope{}, err
 	}
+	return s.scopeFromVerifiedKey(ctx, verified)
+}
+
+// ScopeFromScopedKeyID re-resolves the Scope of the scoped key with this id,
+// for a short-lived credential minted from that key (a backup upload grant,
+// CORE-4186). A key revoked since, or a Profile disabled or outside its access
+// schedule, is refused exactly as a presented key would be.
+func (s *Service) ScopeFromScopedKeyID(ctx context.Context, id string) (Scope, error) {
+	verified, err := s.store.ActiveScopedAPIKey(ctx, id)
+	if err != nil {
+		noteCredentialRefusal(ctx, RefusalScopedKeyInvalid)
+		return Scope{}, err
+	}
+	return s.scopeFromVerifiedKey(ctx, verified)
+}
+
+func (s *Service) scopeFromVerifiedKey(ctx context.Context, verified store.ScopedAPIKey) (Scope, error) {
 	scope := Scope{
 		APIKeyID:   verified.ID,
 		APIScopes:  verified.Scopes,

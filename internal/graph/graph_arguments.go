@@ -65,7 +65,6 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "title", Kind: "string", Optional: true},
 	},
 	"adminsession":       {},
-	"agentcatalog":       {},
 	"ambientqueue":       fieldArguments["ambientqueue"],
 	"apikeys":            {},
 	"apitokens":          {},
@@ -268,9 +267,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"createlibrary": {
 		{Name: "familyScope", Kind: "string", Optional: true},
+		{Name: "libraryType", Kind: "string", Optional: true},
 		{Name: "pluginID", Kind: "string", Optional: true},
 		{Name: "restricted", Kind: "boolean", Optional: true},
 		{Name: "roots", Kind: "list", Optional: true},
+		{Name: "setup", Kind: "list", Optional: true},
 		{Name: "title", Kind: "string"},
 	},
 	"createmanagedfolder": {
@@ -369,8 +370,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"deletewebhook": {
 		{Name: "id", Kind: "string"},
 	},
-	"devices":           {},
-	"diagnosticsbundle": fieldArguments["diagnosticsbundle"],
+	"devices": {},
 	"disablescrapercredential": {
 		{Name: "authRef", Kind: "string"},
 	},
@@ -386,6 +386,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"encryptedlibrarystatus": {
 		{Name: "libraryID", Kind: "string"},
+	},
+	"enrolllibrarypin": {
+		{Name: "libraryID", Kind: "string"},
+		{Name: "passphrase", Kind: "string", Optional: true},
+		{Name: "pin", Kind: "string"},
+		{Name: "recoveryKey", Kind: "string", Optional: true},
 	},
 	"endadminsession": {},
 	"engagementcounter": {
@@ -739,6 +745,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"playerdisplays": {},
 	"playerprofiles": {},
 	"plugins":        {},
+	"librarytypes":   {},
 	"plugincatalog": {
 		{Name: "refresh", Kind: "boolean", Optional: true},
 		{Name: "registryID", Kind: "string", Optional: true},
@@ -882,6 +889,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"relock":       {},
 	"remoteaccess": {},
+	"removelibrarypin": {
+		{Name: "libraryID", Kind: "string"},
+	},
 	"removecollectionmedia": {
 		{Name: "collectionID", Kind: "string", Optional: true},
 		{Name: "id", Kind: "string", Optional: true},
@@ -1159,6 +1169,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"setfollownewentryroute": {
 		{Name: "route", Kind: "string"},
 		{Name: "subscriptionID", Kind: "string"},
+	},
+	"setitemfavorite": {
+		{Name: "entityID", Kind: "string", Optional: true},
+		{Name: "favorite", Kind: "boolean"},
+		{Name: "mediaID", Kind: "string", Optional: true},
 	},
 	"setlibraryaiindexing": {
 		{Name: "enabled", Kind: "boolean"},
@@ -1514,6 +1529,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"unmatchedrecords": {},
 	"unmatchedsuppressions": {
 		{Name: "recordID", Kind: "string", Optional: true},
+	},
+	"unlocklibrarywithpin": {
+		{Name: "libraryID", Kind: "string"},
+		{Name: "pin", Kind: "string"},
 	},
 	"unsealencryptedlibrary": {
 		{Name: "libraryID", Kind: "string"},

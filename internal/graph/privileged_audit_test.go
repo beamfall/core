@@ -242,7 +242,7 @@ func TestPrivilegedGraphQLAuditMapsBearerCredentialActors(t *testing.T) {
 		if len(errs) != 0 {
 			t.Fatalf("libraries errors = %#v, want token read allowed", errs)
 		}
-		wantActor := observability.AuditActor{Authenticated: true, APITokenID: string(tokenInfo.ID)}
+		wantActor := observability.AuditActor{Authenticated: true, APITokenID: string(tokenInfo.ID), APITokenName: tokenInfo.Name, APITokenAccess: string(tokenInfo.Access)}
 		if len(audit.records) != 1 || audit.records[0].Actor != wantActor ||
 			audit.records[0].Operation != "graphql:libraries" || audit.records[0].Outcome != observability.AuditSuccess {
 			t.Fatalf("audit records = %+v, want libraries success by actor %+v", audit.records, wantActor)

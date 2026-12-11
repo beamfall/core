@@ -9,6 +9,7 @@
 //   - console.ts  — remote access, server/transcode config, live sessions,
 //                   access schedules, enforced filters, qBittorrent, API
 //                   tokens, API keys
+//   - libraryLock.ts — encrypted-library seal/unseal and PIN unlock
 //   - activity.ts — the paged activity log
 //   - auth.ts     — admin session + REST enroll/promote/logout/pairing codes
 //
@@ -22,6 +23,7 @@ export * from "./activity";
 export * from "./auth";
 export * from "./console";
 export * from "./feeds";
+export * from "./libraryLock";
 export * from "./manage";
 export * from "./party";
 export * from "./pluginSurfaces";

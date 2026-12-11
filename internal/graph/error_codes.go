@@ -184,6 +184,11 @@ func scopeRefusal(err error) (int, graphError) {
 		refusal.Extensions.Reason = ErrorReasonAccessScheduleEnded
 		return http.StatusForbidden, refusal
 	}
+	if auth.AgentAccessRefused(err) {
+		// The token's secret verified, so naming the setting that refuses its
+		// tier tells the holder nothing new (CORE-4044).
+		return http.StatusForbidden, newGraphError(ErrorCodeForbidden, err.Error())
+	}
 	return invalidSessionRefusal()
 }
 
@@ -231,6 +236,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"this library does not take a live source":                      ErrorCodeInvalid,
 	"live source configuration could not be read":                   ErrorCodeInternal,
 	"live source configuration could not be saved":                  ErrorCodeInternal,
+	"library folder could not be created":                           ErrorCodeInternal,
 	"groups has too many entries":                                   ErrorCodeInvalid,
 	"groups has an entry that is too long or contains a line break": ErrorCodeInvalid,
 	"headers has too many entries":                                  ErrorCodeInvalid,
@@ -319,6 +325,14 @@ var clientErrorCodes = map[string]ErrorCode{
 	"adult profile or manager role required":                         ErrorCodeForbidden,
 	"cannot change the current device role":                          ErrorCodeForbidden,
 	"incorrect passphrase or recovery key":                           ErrorCodeForbidden,
+	// Encrypted-library PIN unlock (CORE-3837).
+	"PIN unlock throttled":                                           ErrorCodeThrottled,
+	"no PIN is enrolled for this library":                            ErrorCodeConflict,
+	"unlock with the passphrase once before using the PIN":           ErrorCodeConflict,
+	"unlock the library before enrolling a PIN":                      ErrorCodeConflict,
+	"a PIN needs a passphrase-mode library":                          ErrorCodeConflict,
+	"passphrase or recoveryKey is required to enroll a PIN":          ErrorCodeInvalid,
+	"incorrect PIN; the PIN was removed, unlock with the passphrase": ErrorCodeForbidden,
 	"managed profiles require guardian or operator data delete":      ErrorCodeForbidden,
 	"This item is locked.":                                           ErrorCodeForbidden,
 	"not a member of this group":                                     ErrorCodeForbidden,
@@ -473,6 +487,8 @@ func (r clientErrorRule) matches(message string) bool {
 // Only the INVALID families below match dynamic messages built at runtime.
 var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeThrottled, suffix: " throttled"},
+	// "incorrect PIN; N attempts remaining" (CORE-3837).
+	{code: ErrorCodeForbidden, prefix: "incorrect PIN; "},
 	{code: ErrorCodeNotFound, suffix: "not found"},
 	// An unknown field in the query text is a malformed request.
 	{code: ErrorCodeInvalid, prefix: "unknown top-level field"},
@@ -493,6 +509,7 @@ var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeConflict, prefix: "plugin does not support this server's plugin SDK: "},
 	// A feed probe failure carries only its failure class (CORE-2953).
 	{code: ErrorCodeInvalid, prefix: "feed could not be read: "},
+	{code: ErrorCodeInvalid, prefix: "library setup refused: "},
 	{code: ErrorCodeInvalid, suffix: " required"},
 	{code: ErrorCodeInvalid, contains: " is required "},
 	{code: ErrorCodeInvalid, contains: " are required "},

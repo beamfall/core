@@ -17,6 +17,7 @@ type ItemStateInfo struct {
 	Watched     bool   `json:"watched"`
 	Watchlisted bool   `json:"watchlisted"`
 	Rating      int    `json:"rating"`
+	Favorite    bool   `json:"favorite"`
 }
 
 // itemTarget reads the mediaID / entityID pair every item action takes.
@@ -66,6 +67,7 @@ func itemStateInfo(state store.ItemState) ItemStateInfo {
 	return ItemStateInfo{
 		ID: state.ID, Kind: state.Kind,
 		Watched: state.Watched, Watchlisted: state.Watchlisted, Rating: state.Rating,
+		Favorite: state.Favorite,
 	}
 }
 
@@ -124,6 +126,25 @@ func (h *Handler) setWatchlisted(ctx context.Context, scope auth.Scope, req requ
 		return ItemStateInfo{}, clientError("watchlisted is required")
 	}
 	if err := h.store.SetItemWatchlisted(ctx, scope.ProfileID, target, listed, scope.LibraryFilter()); err != nil {
+		return ItemStateInfo{}, itemActionError(err)
+	}
+	return h.itemActionDone(ctx, scope, target)
+}
+
+// setItemFavorite favourites one Media or Entity (an album, an artist) for the
+// calling Profile, or clears it (CORE-3322). A Media favourite is the same bit
+// setFavorite writes.
+func (h *Handler) setItemFavorite(ctx context.Context, scope auth.Scope, req request) (ItemStateInfo, error) {
+	target := h.itemTarget(req)
+	v := newVars(req)
+	favorite, ok := v.Bool("favorite")
+	if err := v.Err(); err != nil {
+		return ItemStateInfo{}, err
+	}
+	if !ok {
+		return ItemStateInfo{}, clientError("favorite is required")
+	}
+	if err := h.store.SetItemFavorite(ctx, scope.ProfileID, target, favorite, scope.LibraryFilter()); err != nil {
 		return ItemStateInfo{}, itemActionError(err)
 	}
 	return h.itemActionDone(ctx, scope, target)

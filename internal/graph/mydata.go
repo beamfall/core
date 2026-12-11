@@ -33,6 +33,7 @@ type MyEngagementExportInfo struct {
 	Profile                 MyProfileMetaInfo            `json:"profile"`
 	PlaybackProgress        []MyPlaybackProgressInfo     `json:"playbackProgress"`
 	Favorites               []MyFavoriteInfo             `json:"favorites"`
+	EntityFavorites         []MyEntityFavoriteInfo       `json:"entityFavorites"`
 	Queue                   []MyQueueEntryInfo           `json:"queue"`
 	QueueState              store.MyQueueState           `json:"queueState"`
 	Watchlist               []MyWatchlistEntryInfo       `json:"watchlist"`
@@ -179,6 +180,12 @@ type MyFavoriteInfo struct {
 	FavoritedAt string `json:"favoritedAt"`
 }
 
+// MyEntityFavoriteInfo is one exported Entity favourite row (CORE-3322).
+type MyEntityFavoriteInfo struct {
+	EntityID    string `json:"entityID"`
+	FavoritedAt string `json:"favoritedAt"`
+}
+
 // MyWatchlistEntryInfo is one exported watchlist row; targetKind is "media" or
 // "entity".
 type MyWatchlistEntryInfo struct {
@@ -296,6 +303,7 @@ func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req reques
 		},
 		PlaybackProgress: make([]MyPlaybackProgressInfo, 0, len(export.PlaybackProgress)),
 		Favorites:        make([]MyFavoriteInfo, 0, len(export.Favorites)),
+		EntityFavorites:  make([]MyEntityFavoriteInfo, 0, len(export.EntityFavorites)),
 		Queue:            make([]MyQueueEntryInfo, 0, len(export.Queue)),
 		QueueState:       export.QueueState,
 		Watchlist:        make([]MyWatchlistEntryInfo, 0, len(export.Watchlist)),
@@ -326,6 +334,12 @@ func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req reques
 	for _, row := range export.Favorites {
 		info.Favorites = append(info.Favorites, MyFavoriteInfo{
 			MediaID:     string(row.MediaID),
+			FavoritedAt: row.FavoritedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	for _, row := range export.EntityFavorites {
+		info.EntityFavorites = append(info.EntityFavorites, MyEntityFavoriteInfo{
+			EntityID:    string(row.EntityID),
 			FavoritedAt: row.FavoritedAt.UTC().Format(time.RFC3339),
 		})
 	}

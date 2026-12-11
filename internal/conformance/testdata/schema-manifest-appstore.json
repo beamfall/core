@@ -70,11 +70,6 @@
     "tier": "session"
   },
   {
-    "field": "agentcatalog",
-    "effect": "read",
-    "tier": "session"
-  },
-  {
     "field": "ambientqueue",
     "effect": "read",
     "tier": "session"
@@ -440,11 +435,6 @@
     "tier": "admin"
   },
   {
-    "field": "diagnosticsbundle",
-    "effect": "read",
-    "tier": "admin"
-  },
-  {
     "field": "disablescrapercredential",
     "effect": "write",
     "tier": "admin"
@@ -483,6 +473,11 @@
     "field": "engagementcounter",
     "effect": "read",
     "tier": "session"
+  },
+  {
+    "field": "enrolllibrarypin",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "entitiesformedia",
@@ -748,6 +743,11 @@
     "field": "libraryitems",
     "effect": "read",
     "tier": "session"
+  },
+  {
+    "field": "librarytypes",
+    "effect": "read",
+    "tier": "admin"
   },
   {
     "field": "linkmediarelation",
@@ -1345,6 +1345,11 @@
     "tier": "session"
   },
   {
+    "field": "removelibrarypin",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "removemediarelation",
     "effect": "write",
     "tier": "session"
@@ -1745,6 +1750,11 @@
     "tier": "session"
   },
   {
+    "field": "setitemfavorite",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setlibraryaiindexing",
     "effect": "write",
     "tier": "admin"
@@ -2098,6 +2108,11 @@
     "field": "unlinkscrobble",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "unlocklibrarywithpin",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "unmatchedqueue",

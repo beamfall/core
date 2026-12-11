@@ -300,6 +300,7 @@
       "children": [
         "access",
         "createdAt",
+        "expiresAt",
         "id",
         "lastUsedAt",
         "name",
@@ -877,6 +878,7 @@
         "previewClips",
         "restricted",
         "roots",
+        "setupRefused",
         "showOnHome",
         "title"
       ]
@@ -1308,6 +1310,9 @@
         "keyLocusClass",
         "keyLocusDisclosure",
         "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
         "provisioned",
         "sealed",
         "unsealMode"
@@ -1334,6 +1339,22 @@
       "children": [
         "counter",
         "history"
+      ]
+    },
+    {
+      "field": "enrolllibrarypin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "keyLocusClass",
+        "keyLocusDisclosure",
+        "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
+        "provisioned",
+        "sealed",
+        "unsealMode"
       ]
     },
     {
@@ -1862,6 +1883,7 @@
       "effect": "read",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -2125,6 +2147,21 @@
         "letters",
         "offset",
         "total"
+      ]
+    },
+    {
+      "field": "librarytypes",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "description",
+        "displayName",
+        "familyScope",
+        "group",
+        "icon",
+        "id",
+        "pluginID",
+        "setup"
       ]
     },
     {
@@ -2537,6 +2574,7 @@
         "complete",
         "connections",
         "engagementEvents",
+        "entityFavorites",
         "excludedLibraries",
         "exclusionMessage",
         "exportedAt",
@@ -4162,6 +4200,22 @@
       ]
     },
     {
+      "field": "removelibrarypin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "keyLocusClass",
+        "keyLocusDisclosure",
+        "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
+        "provisioned",
+        "sealed",
+        "unsealMode"
+      ]
+    },
+    {
       "field": "removemediarelation",
       "effect": "write",
       "tier": "session",
@@ -4601,6 +4655,7 @@
       "children": [
         "access",
         "createdAt",
+        "expiresAt",
         "id",
         "lastUsedAt",
         "name",
@@ -4972,6 +5027,9 @@
         "keyLocusClass",
         "keyLocusDisclosure",
         "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
         "provisioned",
         "sealed",
         "unsealMode"
@@ -5201,6 +5259,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -5365,6 +5424,19 @@
         "mediaView",
         "modes",
         "nextChangeAt"
+      ]
+    },
+    {
+      "field": "setitemfavorite",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "favorite",
+        "id",
+        "kind",
+        "rating",
+        "watched",
+        "watchlisted"
       ]
     },
     {
@@ -5785,6 +5857,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -5977,6 +6050,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -5989,6 +6063,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -6574,6 +6649,22 @@
       ]
     },
     {
+      "field": "unlocklibrarywithpin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "keyLocusClass",
+        "keyLocusDisclosure",
+        "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
+        "provisioned",
+        "sealed",
+        "unsealMode"
+      ]
+    },
+    {
       "field": "unmatchedqueue",
       "effect": "read",
       "tier": "session",
@@ -6631,6 +6722,9 @@
         "keyLocusClass",
         "keyLocusDisclosure",
         "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
         "provisioned",
         "sealed",
         "unsealMode"

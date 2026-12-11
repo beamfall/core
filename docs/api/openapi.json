@@ -16,6 +16,12 @@
         "bearerFormat": "bfk_<id>_<secret>",
         "description": "A scoped developer API key (ADR-0040 §2.2), minted by a server operator from the Console with a chosen scope subset and an optional Profile binding. Presented as `Authorization: Bearer bfk_...`. An admin API token carries no API scopes and is rejected by every `/v1/` endpoint."
       },
+      "uploadGrant": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Beamfall-Upload-Grant",
+        "description": "A short-lived backup upload grant (CORE-4186), returned as `uploadGrant.token` by createBackupUpload and getBackupUpload. It authorizes only putBackupUploadChunk and finalizeBackupUpload for the one upload session it was minted for, expires at `uploadGrant.expiresAt` (at most 15 minutes, never after the session), dies when the session is finalized or cancelled or its minting key is revoked, and is refused on every other route. Upload routes never answer with a redirect, so a client must not follow one and must not send its scoped key with chunk or finalize requests."
+      },
       "deviceSession": {
         "type": "apiKey",
         "in": "header",
@@ -171,9 +177,19 @@
           "deduplicated": { "type": "boolean" },
           "mediaID": { "type": "string" },
           "expiresAt": { "type": "string", "format": "date-time" },
-          "maxChunkBytes": { "type": "integer", "format": "int64" }
+          "maxChunkBytes": { "type": "integer", "format": "int64" },
+          "uploadGrant": { "$ref": "#/components/schemas/BackupUploadGrant" }
         },
         "required": ["uploadID", "libraryID", "sha256", "size", "contentType", "offset", "complete", "deduplicated", "expiresAt", "maxChunkBytes"]
+      },
+      "BackupUploadGrant": {
+        "type": "object",
+        "description": "A short-lived credential for this one upload session's chunk PUTs and finalize, sent as the `X-Beamfall-Upload-Grant` header. Returned by createBackupUpload and getBackupUpload for a session that still takes bytes; absent once the session is complete. Mint a fresh grant with getBackupUpload when it expires.",
+        "properties": {
+          "token": { "type": "string", "description": "The grant secret. Treat it like a password: never log it." },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "When the grant stops working: at most 15 minutes after issue and never after the session's expiresAt." }
+        },
+        "required": ["token", "expiresAt"]
       },
       "BackupMediaResponse": {
         "type": "object",
@@ -676,7 +692,7 @@
       "get": {
         "operationId": "getBackupUpload",
         "summary": "Read the committed offset of a backup upload session.",
-        "description": "Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. Returns the session with its committed `offset`; the `Upload-Offset` and `Upload-Length` headers carry the same values, so HEAD resumes without a body. Responses are `Cache-Control: no-store`.",
+        "description": "Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. Returns the session with its committed `offset` and, while it still takes bytes, a fresh `uploadGrant` for its chunk PUTs and finalize; the `Upload-Offset` and `Upload-Length` headers carry the same values, so HEAD resumes without a body. Responses are `Cache-Control: no-store`.",
         "x-required-scope": "backup",
         "x-credentials": ["scopedKey"],
         "security": [{ "scopedKey": ["backup"] }],
@@ -696,10 +712,10 @@
       "put": {
         "operationId": "putBackupUploadChunk",
         "summary": "Append one chunk to a backup upload session.",
-        "description": "Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. The body is raw bytes (at most 64 MiB). Position it with `Content-Range: bytes first-last/total` (total may be `*`) or with `Upload-Offset` plus `Content-Length`. `Upload-Chunk-SHA256` must carry the lowercase hex SHA-256 of the chunk; the chunk is hashed, fsynced and only then committed. A chunk must start at the committed offset; resending an already committed range with the same hash is accepted unchanged. On 409 the response headers carry the committed offset to resume from.",
+        "description": "Authorized by the session's upload grant in `X-Beamfall-Upload-Grant`, not by the scoped key: the grant is minted by createBackupUpload or getBackupUpload with a Profile-bound `backup` key, works only for this upload session, and expires. The route never redirects. The body is raw bytes (at most 64 MiB). Position it with `Content-Range: bytes first-last/total` (total may be `*`) or with `Upload-Offset` plus `Content-Length`. `Upload-Chunk-SHA256` must carry the lowercase hex SHA-256 of the chunk; the chunk is hashed, fsynced and only then committed. A chunk must start at the committed offset; resending an already committed range with the same hash is accepted unchanged. On 409 the response headers carry the committed offset to resume from.",
         "x-required-scope": "backup",
-        "x-credentials": ["scopedKey"],
-        "security": [{ "scopedKey": ["backup"] }],
+        "x-credentials": ["uploadGrant"],
+        "security": [{ "uploadGrant": [] }],
         "parameters": [
           { "name": "libraryID", "in": "path", "required": true, "schema": { "type": "string" } },
           { "name": "uploadID", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9a-f]{32}$" } },
@@ -748,10 +764,10 @@
       "post": {
         "operationId": "finalizeBackupUpload",
         "summary": "Finalize a backup upload session into Media.",
-        "description": "Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. All declared bytes must be committed. The server rejects hostile image headers for image uploads, verifies the whole-asset SHA-256 against the declared `sha256`, encrypts the bytes before durable storage and registers Media through the target Library catalog plane, then discards the staged bytes. A digest mismatch or hostile image discards the session. Finalizing a complete session again returns it unchanged.",
+        "description": "Authorized by the session's upload grant in `X-Beamfall-Upload-Grant`, not by the scoped key: the grant works only for this upload session, expires, and stops working once the session is finalized. The route never redirects. All declared bytes must be committed. The server rejects hostile image headers for image uploads, verifies the whole-asset SHA-256 against the declared `sha256`, encrypts the bytes before durable storage and registers Media through the target Library catalog plane, then discards the staged bytes. A digest mismatch or hostile image discards the session. Finalizing a complete session again returns it unchanged.",
         "x-required-scope": "backup",
-        "x-credentials": ["scopedKey"],
-        "security": [{ "scopedKey": ["backup"] }],
+        "x-credentials": ["uploadGrant"],
+        "security": [{ "uploadGrant": [] }],
         "parameters": [
           { "name": "libraryID", "in": "path", "required": true, "schema": { "type": "string" } },
           { "name": "uploadID", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9a-f]{32}$" } }

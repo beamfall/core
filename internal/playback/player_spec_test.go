@@ -163,3 +163,34 @@ func TestResolvePlayerSpecReadsASealedLibraryAsUnknown(t *testing.T) {
 		t.Fatalf("sealed ref = %+v, want the unknown-item ref %+v", sealed.Ref, unknown.Ref)
 	}
 }
+
+// TestInfoResolvesTheNextItemsOwnPlayerSpec covers CORE-3897: the next block
+// carries the next item's own resolution, so a handoff to an item of another
+// shape renders that item's spec, not the current one.
+func TestInfoResolvesTheNextItemsOwnPlayerSpec(t *testing.T) {
+	service, scope := newTestServiceWithMediaFile(t, "session-revealed", "media-alpha", "media-archive")
+	spec := json.RawMessage(`{"schemaVersion":1,"id":"episode","extends":"audio-long-form"}`)
+	service.SetPlayerSpecSource(func(_ context.Context, _ auth.Scope, media store.Media) PlayerSpecLayers {
+		if media.ID != "media-archive" {
+			return PlayerSpecLayers{}
+		}
+		return PlayerSpecLayers{Plugin: &playerspec.Plugin{ID: "example.plugin", Version: "1.0.0", Trust: playerspec.TrustTrusted, Specs: []json.RawMessage{spec}}}
+	})
+	resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: "media-alpha", NextMediaID: "media-archive", CapabilityProfile: playerSpecCaps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.PlayerSpec.Ref.PluginID != "" {
+		t.Fatalf("main ref = %+v, want a host preset", resp.PlayerSpec.Ref)
+	}
+	if resp.Next == nil || resp.Next.PlayerSpec == nil {
+		t.Fatalf("next = %+v, want a next block with a player spec", resp.Next)
+	}
+	next := *resp.Next.PlayerSpec
+	if next.Ref.PluginID != "example.plugin" || next.Ref.SpecID != "episode" {
+		t.Fatalf("next ref = %+v, want the next item's plugin spec", next.Ref)
+	}
+	if next.Skip != (playerspec.Skip{Back: 15, Forward: 30}) || next.Ref.Digest != playerspec.Digest(next) {
+		t.Fatalf("next spec skip %+v digest %s, want audio-long-form's 15/30 and a matching digest", next.Skip, next.Ref.Digest)
+	}
+}

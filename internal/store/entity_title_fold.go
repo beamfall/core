@@ -187,8 +187,8 @@ func (s *Store) ReopenMediaHydration(ctx context.Context, libraryID LibraryID, m
 	return tx.Commit()
 }
 
-// CopyEntityItemState copies the per-Profile item state (ratings and
-// watchlist entries) and the tags of one Entity onto another, so merging two
+// CopyEntityItemState copies the per-Profile item state (ratings, watchlist
+// entries and favourites) and the tags of one Entity onto another, so merging two
 // Entities that are one item keeps what people recorded against either. A
 // row the destination already has wins. The source's rows are kept, so
 // undoing the merge loses nothing.
@@ -232,6 +232,13 @@ func (s *Store) CopyEntityItemState(ctx context.Context, from, to EntityID) erro
 		INSERT OR IGNORE INTO watchlist_item(profile_id, target_kind, target_id, added_at_ms)
 		SELECT profile_id, target_kind, ?, added_at_ms FROM watchlist_item
 		WHERE target_kind = 'entity' AND target_id = ?
+	`, to, from); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO entity_favorite(profile_id, entity_id, favorited_at_ms)
+		SELECT profile_id, ?, favorited_at_ms FROM entity_favorite
+		WHERE entity_id = ?
 	`, to, from); err != nil {
 		return err
 	}

@@ -146,16 +146,16 @@
       "effect": "read"
     },
     {
-      "field": "diagnosticsbundle",
-      "effect": "read"
-    },
-    {
       "field": "disablescrapercredential",
       "effect": "write"
     },
     {
       "field": "encryptedlibrarystatus",
       "effect": "read"
+    },
+    {
+      "field": "enrolllibrarypin",
+      "effect": "write"
     },
     {
       "field": "evictplaybackrenditioncache",
@@ -219,6 +219,10 @@
     },
     {
       "field": "libraryindexstatus",
+      "effect": "read"
+    },
+    {
+      "field": "librarytypes",
       "effect": "read"
     },
     {
@@ -316,6 +320,10 @@
     {
       "field": "remoteaccess",
       "effect": "read"
+    },
+    {
+      "field": "removelibrarypin",
+      "effect": "write"
     },
     {
       "field": "reorderprofiles",
@@ -547,6 +555,10 @@
     },
     {
       "field": "uninstallplugindata",
+      "effect": "write"
+    },
+    {
+      "field": "unlocklibrarywithpin",
       "effect": "write"
     },
     {

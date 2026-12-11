@@ -175,6 +175,9 @@ type Manager struct {
 	unsealed         map[string]activeKeyGeneration // library id -> plaintext DEK (in memory only)
 	knownProvisioned map[string]bool                // libraries provisioned/observed in this process
 	liveRevocations  map[string]chan struct{}
+
+	// pin is the in-memory PIN unlock state (pin.go); never persisted.
+	pin pinState
 }
 
 // The format and DEK are installed together from the same committed bundle.
@@ -290,6 +293,11 @@ func (m *Manager) rewrapLocked(libraryID string, mode UnsealMode, passphrase str
 		return RecoveryKey{}, errors.New("libencrypt: passphrase required for passphrase-unseal mode")
 	}
 	if err := m.recoverRewrapJournal(libraryID); err != nil {
+		return RecoveryKey{}, err
+	}
+	// A rotation or passphrase change retires the PIN first (CORE-3837): the
+	// arm wraps the old DEK, and the owner re-enrolls under the new generation.
+	if err := m.clearPINLocked(libraryID); err != nil {
 		return RecoveryKey{}, err
 	}
 	oldBundle, err := m.loadBundle(libraryID)
@@ -435,6 +443,7 @@ func (m *Manager) autoUnsealLocked(libraryID string) error {
 		return err
 	}
 	m.storeDEK(libraryID, dek, bundle.atRestFormat())
+	m.rearmPINLocked(libraryID)
 	return nil
 }
 
@@ -449,8 +458,20 @@ func (m *Manager) passphraseUnsealLocked(libraryID, passphrase string) error {
 	if err != nil {
 		return err
 	}
+	dek, err := passphraseDEK(bundle, passphrase)
+	if err != nil {
+		return err
+	}
+	m.storeDEK(libraryID, dek, bundle.atRestFormat())
+	m.rearmPINLocked(libraryID)
+	return nil
+}
+
+// passphraseDEK unwraps the bundle's DEK with the operator passphrase. A wrong
+// passphrase fails with ErrUnwrap.
+func passphraseDEK(bundle keyBundle, passphrase string) ([]byte, error) {
 	if len(bundle.DEKUnderPassphrase) == 0 || len(bundle.PassphraseSalt) == 0 {
-		return errors.New("libencrypt: library has no passphrase wrap")
+		return nil, errors.New("libencrypt: library has no passphrase wrap")
 	}
 	params := Argon2Params{
 		Time:    bundle.Argon2Time,
@@ -459,12 +480,23 @@ func (m *Manager) passphraseUnsealLocked(libraryID, passphrase string) error {
 		KeyLen:  bundle.Argon2KeyLen,
 	}
 	ppKey := derivePassphraseKey(passphrase, bundle.PassphraseSalt, params)
-	dek, err := aeadUnwrap(ppKey, bundle.DEKUnderPassphrase)
+	defer zero(ppKey)
+	return aeadUnwrap(ppKey, bundle.DEKUnderPassphrase)
+}
+
+// recoveryDEK unwraps the bundle's DEK with the Recovery Key. A wrong Recovery
+// Key fails with ErrUnwrap.
+func recoveryDEK(bundle keyBundle, recoveryKey string) ([]byte, error) {
+	rk, err := ParseRecoveryKey(recoveryKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	m.storeDEK(libraryID, dek, bundle.atRestFormat())
-	return nil
+	rkAES, err := recoveryKeyAESKey(rk.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	defer zero(rkAES)
+	return aeadUnwrap(rkAES, bundle.DEKUnderRecovery)
 }
 
 // RecoveryUnseal unseals a library via the user-held Recovery Key — the path that
@@ -478,19 +510,12 @@ func (m *Manager) recoveryUnsealLocked(libraryID, recoveryKey string) error {
 	if err != nil {
 		return err
 	}
-	rk, err := ParseRecoveryKey(recoveryKey)
-	if err != nil {
-		return err
-	}
-	rkAES, err := recoveryKeyAESKey(rk.Bytes())
-	if err != nil {
-		return err
-	}
-	dek, err := aeadUnwrap(rkAES, bundle.DEKUnderRecovery)
+	dek, err := recoveryDEK(bundle, recoveryKey)
 	if err != nil {
 		return err
 	}
 	m.storeDEK(libraryID, dek, bundle.atRestFormat())
+	m.rearmPINLocked(libraryID)
 	return nil
 }
 

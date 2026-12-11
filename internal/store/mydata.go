@@ -27,6 +27,7 @@ type MyEngagementExport struct {
 	ExcludedLibraries []MyDataExcludedLibrary  `json:"excludedLibraries"`
 	PlaybackProgress  []MyPlaybackProgress     `json:"playbackProgress"`
 	Favorites         []MyFavorite             `json:"favorites"`
+	EntityFavorites   []MyEntityFavorite       `json:"entityFavorites"`
 	Queue             []MyQueueEntry           `json:"queue"`
 	QueueState        MyQueueState             `json:"queueState"`
 	Watchlist         []MyWatchlistEntry       `json:"watchlist"`
@@ -159,6 +160,12 @@ type MyFavorite struct {
 	FavoritedAt time.Time `json:"favoritedAt"`
 }
 
+// MyEntityFavorite is one exported entity_favorite row (CORE-3322).
+type MyEntityFavorite struct {
+	EntityID    EntityID  `json:"entityID"`
+	FavoritedAt time.Time `json:"favoritedAt"`
+}
+
 // MyQueueEntry is one exported play-queue row, in queue order.
 type MyQueueEntry struct {
 	ID      string    `json:"id"`
@@ -226,6 +233,10 @@ func (s *Store) ExportMyEngagement(ctx context.Context, profileID ProfileID, fil
 		return MyEngagementExport{}, err
 	}
 	favorites, err := s.myFavorites(ctx, profileID)
+	if err != nil {
+		return MyEngagementExport{}, err
+	}
+	entityFavorites, err := s.myEntityFavorites(ctx, profileID)
 	if err != nil {
 		return MyEngagementExport{}, err
 	}
@@ -329,6 +340,7 @@ func (s *Store) ExportMyEngagement(ctx context.Context, profileID ProfileID, fil
 		ExcludedLibraries: excludedLibraries,
 		PlaybackProgress:  []MyPlaybackProgress{},
 		Favorites:         []MyFavorite{},
+		EntityFavorites:   []MyEntityFavorite{},
 		Queue:             queueEntries,
 		QueueState:        queueState,
 		Watchlist:         []MyWatchlistEntry{},
@@ -385,6 +397,15 @@ func (s *Store) ExportMyEngagement(ctx context.Context, profileID ProfileID, fil
 		}
 		if ok {
 			export.Watchlist = append(export.Watchlist, row)
+		}
+	}
+	for _, row := range entityFavorites {
+		ok, err := targetVisible(ItemTargetEntity, string(row.EntityID))
+		if err != nil {
+			return MyEngagementExport{}, err
+		}
+		if ok {
+			export.EntityFavorites = append(export.EntityFavorites, row)
 		}
 	}
 	for _, row := range ratings {
@@ -759,6 +780,30 @@ func (s *Store) myFavorites(ctx context.Context, profileID ProfileID) ([]MyFavor
 		var row MyFavorite
 		var at int64
 		if err := rows.Scan(&row.MediaID, &at); err != nil {
+			return nil, err
+		}
+		row.FavoritedAt = millisToTime(at)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) myEntityFavorites(ctx context.Context, profileID ProfileID) ([]MyEntityFavorite, error) {
+	rows, err := s.eventsR.QueryContext(ctx, `
+		SELECT entity_id, favorited_at_ms
+		FROM entity_favorite
+		WHERE profile_id = ?
+		ORDER BY favorited_at_ms DESC, entity_id
+	`, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MyEntityFavorite
+	for rows.Next() {
+		var row MyEntityFavorite
+		var at int64
+		if err := rows.Scan(&row.EntityID, &at); err != nil {
 			return nil, err
 		}
 		row.FavoritedAt = millisToTime(at)
