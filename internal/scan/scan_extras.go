@@ -53,6 +53,21 @@ func isExtraPath(root, path string) bool {
 	return matchExtraPath(root, path).isExtra()
 }
 
+// extraDisplayTitle strips the matched Extra filename suffix from title when
+// path carries one of extraNameSuffixes, keeping title unchanged if stripping
+// would leave it empty (CORE-3084).
+func extraDisplayTitle(root, path, title string) string {
+	suffix := matchExtraPath(root, path).suffix
+	if suffix == "" || !strings.HasSuffix(strings.ToLower(title), suffix) {
+		return title
+	}
+	trimmed := strings.TrimSpace(title[:len(title)-len(suffix)])
+	if trimmed == "" {
+		return title
+	}
+	return trimmed
+}
+
 // extraMatch records every Extra convention a path matches, so parent
 // resolution can fall back from one to the next.
 type extraMatch struct {
