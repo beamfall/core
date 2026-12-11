@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,6 +105,22 @@ describe("SearchPage mode exposure", () => {
     expect(screen.getByLabelText("Search")).toHaveValue("");
     expect(screen.getByText("Search across your libraries")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Search results" })).toBeNull();
+  });
+
+  it("offers Clear search in the no-results state (CWEB-14)", async () => {
+    vi.mocked(searchResult).mockResolvedValue({
+      mode: "keyword",
+      items: [],
+      restrictedResultsPresent: false,
+    });
+    const user = userEvent.setup();
+    renderPage("/search?q=zzz");
+    const empty = await screen.findByText("No results for “zzz”");
+    const clear = within(empty.parentElement as HTMLElement).getByRole("button", {
+      name: "Clear search",
+    });
+    await user.click(clear);
+    expect(screen.getByLabelText("Search")).toHaveValue("");
   });
 
   it("clears an in-flight search without leaving search controls disabled", async () => {

@@ -65,16 +65,17 @@ function isLive(status: string): boolean {
   return status === "queued" || status === "running" || status === "yielded";
 }
 
-// One status count tile in the governor snapshot grid.
-function StatTile({ label, value, unit }: { label: StringKey; value: number; unit?: StringKey }) {
+// One count in the governor's compact status row: a label over its value, no
+// card of its own (CWEB-18: a tile strip made every count read as a panel).
+function StatFact({ label, value, unit }: { label: StringKey; value: number; unit?: StringKey }) {
   const t = useT();
   return (
-    <div className="console-card console-card-pad">
-      <div className="console-control-label">{t(label)}</div>
-      <div className="mt-1 text-[18px] font-semibold leading-none console-num">
+    <div>
+      <dt className="console-control-label">{t(label)}</dt>
+      <dd className="m-0 mt-0.5 text-sm font-semibold console-num">
         {value}
         {unit && <span className="ml-1 text-xs font-normal text-muted-foreground">{t(unit)}</span>}
-      </div>
+      </dd>
     </div>
   );
 }
@@ -121,16 +122,20 @@ function GovernorStatus() {
             <StatusChip tone="green">{t("governorActive")}</StatusChip>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <StatTile label="governorWorkers" value={data.generationWorkers} />
-            <StatTile
+          <dl
+            role="group"
+            aria-label={t("governorStatusAria")}
+            className="m-0 flex flex-wrap gap-x-6 gap-y-2 border-y border-[var(--border-subtle)] py-2"
+          >
+            <StatFact label="governorWorkers" value={data.generationWorkers} />
+            <StatFact
               label="governorCPUBudget"
               value={data.backgroundCPUBudget}
               unit="governorCPUBudgetUnit"
             />
-            <StatTile label="governorActiveTranscodes" value={data.activeTranscodes} />
-            <StatTile label="governorActiveGeneration" value={data.activeGeneration} />
-          </div>
+            <StatFact label="governorActiveTranscodes" value={data.activeTranscodes} />
+            <StatFact label="governorActiveGeneration" value={data.activeGeneration} />
+          </dl>
 
           <div className="flex flex-wrap items-center gap-2">
             <StatusChip tone={data.generationAllowed ? "green" : "amber"}>
@@ -139,7 +144,7 @@ function GovernorStatus() {
             {data.transcodePreemptingBackground && (
               <StatusChip tone="amber">{t("governorPreempting")}</StatusChip>
             )}
-            {data.lowPowerMode && <StatusChip tone="iris">{t("governorLowPower")}</StatusChip>}
+            {data.lowPowerMode && <StatusChip tone="neutral">{t("governorLowPower")}</StatusChip>}
           </div>
         </div>
       )}
@@ -484,9 +489,13 @@ function JobRow({
               onConfirm={() => onCancel(job.id)}
             />
           ) : (
-            <Button variant="outline" size="sm" onClick={() => void retry()}>
-              {t("jobRetryAction")}
-            </Button>
+            // A finished job has nothing to retry (CWEB-18): only failed and
+            // canceled work offers it.
+            job.status !== "completed" && (
+              <Button variant="outline" size="sm" onClick={() => void retry()}>
+                {t("jobRetryAction")}
+              </Button>
+            )
           )}
         </span>
       </div>

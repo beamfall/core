@@ -185,7 +185,9 @@ describe("Viewer Home", () => {
     // Continue Watching has an item, so it leads Home and no feature covers it.
     expect(container.querySelector(".bf-hero")).toBeNull();
 
-    fireEvent.click(within(shelf.parentElement ?? shelf).getByRole("button", { name: "See all" }));
+    fireEvent.click(
+      within(shelf.closest("section") ?? shelf).getByRole("button", { name: "See all" }),
+    );
     expect(await screen.findByRole("heading", { name: "Library One" })).toBeVisible();
     expect(screen.getByRole("link", { name: visible.title })).toBeVisible();
     expect(screen.queryByRole("link", { name: hidden.title })).toBeNull();
@@ -213,7 +215,9 @@ describe("Viewer Home", () => {
     expect(viewerCacheEntries(identity).map(([key]) => key)).toContain("home-recent");
 
     vi.mocked(fetchHomeLibraries).mockResolvedValue(visible.slice(0, 1));
-    fireEvent.click(within(shelf.parentElement ?? shelf).getByRole("button", { name: "See all" }));
+    fireEvent.click(
+      within(shelf.closest("section") ?? shelf).getByRole("button", { name: "See all" }),
+    );
 
     expect(await screen.findByRole("heading", { name: "Library One" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Item in one" })).toBeVisible();
@@ -234,7 +238,7 @@ describe("Viewer Home", () => {
       const shelf = await screen.findByRole("list", { name: "Library One" });
       expect(within(shelf).getByRole("link", { name: item.title })).toBeVisible();
       fireEvent.click(
-        within(shelf.parentElement ?? shelf).getByRole("button", { name: "See all" }),
+        within(shelf.closest("section") ?? shelf).getByRole("button", { name: "See all" }),
       );
       await screen.findByRole("button", { name: "Load more" });
       expect(screen.getByRole("link", { name: item.title })).toBeVisible();

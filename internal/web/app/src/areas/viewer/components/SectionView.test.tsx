@@ -234,3 +234,18 @@ describe("SectionView quick Play", () => {
     expect(container.querySelectorAll(".bf-card-quickplay")).toHaveLength(2);
   });
 });
+
+describe("SectionView shelf arrows (CWEB-12)", () => {
+  it("renders scroll buttons only for shelves, hidden until the rail overflows", () => {
+    const shelf: Section = { ...grid, id: "s", kind: "shelf" };
+    const { container } = render(
+      <MemoryRouter>
+        <I18nProvider>
+          <SectionView section={shelf} items={[]} />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(container.querySelector(".bf-shelf-frame")).not.toBeNull();
+    expect(container.querySelectorAll(".bf-shelf-arrow[hidden]")).toHaveLength(2);
+  });
+});

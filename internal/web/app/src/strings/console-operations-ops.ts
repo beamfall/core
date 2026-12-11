@@ -20,6 +20,7 @@ export const consoleOperationsOpsStrings = {
     governorGenerationPaused: "Generation paused",
     governorPreempting: "Background work paused for playback",
     governorLowPower: "Low-power mode",
+    governorStatusAria: "Governor status",
     governorSettingsHeading: "Background work",
     governorBackgroundWorkers: "Background workers",
     governorBackgroundWorkersHelp:
@@ -87,6 +88,7 @@ export const consoleOperationsOpsStrings = {
     governorGenerationPaused: "Génération en pause",
     governorPreempting: "Travail en arrière-plan suspendu pour la lecture",
     governorLowPower: "Mode économie d’énergie",
+    governorStatusAria: "État du régulateur",
     governorSettingsHeading: "Travail d’arrière-plan",
     governorBackgroundWorkers: "Travailleurs d’arrière-plan",
     governorBackgroundWorkersHelp:
@@ -156,6 +158,7 @@ export const consoleOperationsOpsStrings = {
     governorGenerationPaused: "Erzeugung pausiert",
     governorPreempting: "Hintergrundarbeit für die Wiedergabe pausiert",
     governorLowPower: "Energiesparmodus",
+    governorStatusAria: "Status des Reglers",
     governorSettingsHeading: "Hintergrundarbeit",
     governorBackgroundWorkers: "Hintergrund-Worker",
     governorBackgroundWorkersHelp:
@@ -226,6 +229,7 @@ export const consoleOperationsOpsStrings = {
     governorGenerationPaused: "Generación en pausa",
     governorPreempting: "Trabajo en segundo plano en pausa por la reproducción",
     governorLowPower: "Modo de bajo consumo",
+    governorStatusAria: "Estado del regulador",
     governorSettingsHeading: "Trabajo en segundo plano",
     governorBackgroundWorkers: "Procesos en segundo plano",
     governorBackgroundWorkersHelp:
@@ -294,6 +298,7 @@ export const consoleOperationsOpsStrings = {
     governorGenerationPaused: "Geração pausada",
     governorPreempting: "Trabalho em segundo plano pausado para a reprodução",
     governorLowPower: "Modo de baixo consumo",
+    governorStatusAria: "Estado do regulador",
     governorSettingsHeading: "Trabalho em segundo plano",
     governorBackgroundWorkers: "Workers em segundo plano",
     governorBackgroundWorkersHelp:
