@@ -96,6 +96,12 @@ type scanWalkState struct {
 	containerArt      map[store.EntityID]*containerArtChoice
 	localReleases     map[localArtSlot]bool
 	localMatched      map[localArtSlot]bool
+	// ownerResolver, ownerCache and ownerArt carry the folder owner sidecars
+	// (CORE-4264): the resolver seam, each container's single owner ("" for
+	// none) and the per-scan choice for each owner slot.
+	ownerResolver FolderOwnerResolver
+	ownerCache    map[store.EntityID]store.EntityID
+	ownerArt      map[ownerArtSlot]*containerArtChoice
 	// extrasRoot is the configured Library root holding req.Root; it bounds
 	// the Extras folder conventions even when req.Root is a subfolder.
 	extrasRoot string

@@ -39,6 +39,15 @@ func writeArtworkVocabularyFixture(t *testing.T, root string) []string {
 			for _, digits := range []string{"01", "123"} {
 				writeScanFile(t, root, strings.Replace(row.Name, "00", digits, 1)+"."+ext, jpegBytes(row.Name))
 			}
+		case localArtworkOwner:
+			// The walk keeps an owner image out of the catalogue through the
+			// folder row of the same name.
+			if !slices.ContainsFunc(localArtworkVocabulary, func(other localArtworkName) bool {
+				return other.Scope == localArtworkFolder && other.Name == row.Name
+			}) {
+				t.Fatalf("owner row %+v has no folder row of the same name", row)
+			}
+			writeScanFile(t, root, "Record/"+row.Name+"."+ext, jpegBytes(row.Name))
 		default:
 			t.Fatalf("vocabulary row %+v has an unhandled scope", row)
 		}

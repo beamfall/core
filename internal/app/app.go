@@ -1140,6 +1140,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// then hand the configured service to the scan adapter created above.
 	identifyService.SetAutoStores(st, st)
 	identifyService.SetExternalIDStore(st)
+	identifyService.SetFolderOwnerRules(activeFolderOwnerRules(executablePlugins, hooks.FolderOwnerRules, logger))
 	autoIdentifier.service = identifyService
 	if err := installLibraryHealthProfile(ctx, st, identifyService, hooks.HydrationMappers, artworkService); err != nil {
 		return nil, err

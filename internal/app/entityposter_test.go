@@ -64,3 +64,26 @@ func TestCategoryKindsDeriveMosaicPosterRules(t *testing.T) {
 		t.Fatalf("rules without a registry = %+v, want none", got)
 	}
 }
+
+// Only folder owner rules an activated bundle backs with a container kind's
+// relation to another Entity kind reach identification (CORE-4264).
+func TestActiveFolderOwnerRulesKeepsOnlyDeclaredRules(t *testing.T) {
+	registry, err := plugin.NewRegistry([]plugin.Bundle{testHydrationBundle()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	albumArtist := FolderOwnerRule{PluginID: testHydrationPluginID, ContainerKind: "album", Relation: "album-artist"}
+	rules := []FolderOwnerRule{
+		albumArtist,
+		{PluginID: "not-activated", ContainerKind: "album", Relation: "album-artist"},
+		{PluginID: testHydrationPluginID, ContainerKind: "album", Relation: "album-track"},
+		{PluginID: testHydrationPluginID, ContainerKind: "artist", Relation: "appears-on"},
+		{PluginID: testHydrationPluginID, ContainerKind: "album", Relation: "missing"},
+	}
+	if got, want := activeFolderOwnerRules(registry, rules, nil), []FolderOwnerRule{albumArtist}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("active rules = %+v, want %+v", got, want)
+	}
+	if got := activeFolderOwnerRules(nil, rules, nil); got != nil {
+		t.Fatalf("rules without a registry = %+v, want none", got)
+	}
+}

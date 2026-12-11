@@ -454,3 +454,59 @@ func mergeEntityFields(existing, overlay []store.EntityField) []store.EntityFiel
 	}
 	return merged
 }
+
+// FolderOwnerRule declares that, in one plugin's Libraries, the folder
+// enclosing the folder of a ContainerKind Entity belongs to the Entity the
+// container points at through Relation: in a music Library laid out
+// Artist/Album/tracks, an album's album artist (CORE-4264).
+type FolderOwnerRule struct {
+	PluginID      string
+	ContainerKind string
+	Relation      string
+}
+
+// SetFolderOwnerRules wires the activated folder owner rules. Nil (the
+// default) leaves every container without an owner.
+func (s *Service) SetFolderOwnerRules(rules []FolderOwnerRule) {
+	s.folderOwners = slices.Clone(rules)
+}
+
+// FolderOwnersForContainer returns the Entities a container Entity points at
+// through its kind's folder owner relation, inside the container's Library.
+// A container whose kind has no rule, or a store without the read seam, has
+// none.
+func (s *Service) FolderOwnersForContainer(ctx context.Context, id store.EntityID) ([]store.EntityID, error) {
+	containers, ok := s.entities.(ContainerStore)
+	if !ok || len(s.folderOwners) == 0 || id == "" {
+		return nil, nil
+	}
+	entity, err := containers.Entity(ctx, id, unrestrictedEntityFilter)
+	if err != nil {
+		return nil, err
+	}
+	pluginID, err := containers.LibraryPluginID(ctx, entity.LibraryID)
+	if err != nil || pluginID == "" {
+		return nil, err
+	}
+	relation := ""
+	for _, rule := range s.folderOwners {
+		if rule.PluginID == pluginID && rule.ContainerKind == entity.Kind {
+			relation = rule.Relation
+			break
+		}
+	}
+	if relation == "" {
+		return nil, nil
+	}
+	targets, err := containers.EntityTargetLinks(ctx, entity.LibraryID, id)
+	if err != nil {
+		return nil, err
+	}
+	var owners []store.EntityID
+	for _, link := range targets {
+		if link.Relation == relation {
+			owners = append(owners, link.EntityID)
+		}
+	}
+	return owners, nil
+}
