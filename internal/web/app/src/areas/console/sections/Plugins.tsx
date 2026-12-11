@@ -654,6 +654,7 @@ function PluginDetail({
                   key={action.id}
                   pluginID={plugin.id}
                   action={action}
+                  permissions={permissions}
                   active={plugin.active}
                   displayLocale={displayLocale}
                   onRun={onRunAction}
@@ -1280,13 +1281,53 @@ function PermissionRow({
 const STATUS_TONES: Record<string, StatusTone> = {
   ok: "green",
   healthy: "green",
+  enabled: "green",
+  configured: "green",
   warn: "amber",
   degraded: "amber",
+  missing: "amber",
+  unavailable: "amber",
   error: "red",
   failed: "red",
+  invalid: "red",
+  unreadable: "red",
+  incompatible: "red",
 };
 
+// PLUGIN_STATE_LABELS localizes the closed set of states Core reports in a
+// plugin's status rows and its worker state (CORE-2222). A state outside the
+// set is a plugin's own word and is shown as sent.
+const PLUGIN_STATE_LABELS: Record<string, StringKey> = {
+  ok: "pluginStatusOk",
+  healthy: "pluginStatusOk",
+  warn: "pluginStatusWarn",
+  degraded: "pluginStatusWarn",
+  error: "pluginStatusError",
+  failed: "pluginStatusError",
+  enabled: "pluginStateEnabled",
+  disabled: "pluginStateDisabled",
+  declared: "pluginStateDeclared",
+  configured: "pluginStateConfigured",
+  missing: "pluginStateMissing",
+  invalid: "pluginStateInvalid",
+  unreadable: "pluginStateUnreadable",
+  unavailable: "pluginStateUnavailable",
+  "not-required": "pluginStateNotRequired",
+  incompatible: "pluginStateIncompatible",
+  running: "pluginStateRunning",
+  ready: "pluginStateReady",
+  stopped: "pluginStateStopped",
+  crashed: "pluginStateCrashed",
+  "not-installed": "pluginStateNotInstalled",
+};
+
+function pluginStateLabel(state: string, t: ReturnType<typeof useT>): string {
+  const key = PLUGIN_STATE_LABELS[state];
+  return key ? t(key) : state;
+}
+
 function StatusRow({ status, displayLocale }: { status: PluginStatusInfo; displayLocale: string }) {
+  const t = useT();
   const label = displayString(status.label, displayLocale) || status.id;
   return (
     <div className="console-control-row">
@@ -1294,7 +1335,9 @@ function StatusRow({ status, displayLocale }: { status: PluginStatusInfo; displa
         <div className="console-control-label">{label}</div>
         {status.detail && <p className="console-control-help">{status.detail}</p>}
       </div>
-      <StatusChip tone={STATUS_TONES[status.state] ?? "neutral"}>{status.state}</StatusChip>
+      <StatusChip tone={STATUS_TONES[status.state] ?? "neutral"}>
+        {pluginStateLabel(status.state, t)}
+      </StatusChip>
     </div>
   );
 }
@@ -1368,18 +1411,21 @@ function buildActionInputs(
 function ActionRow({
   pluginID,
   action,
+  permissions,
   active,
   displayLocale,
   onRun,
 }: {
   pluginID: string;
   action: PluginActionDescriptor;
+  permissions: PluginPermissionInfo[];
   active: boolean;
   displayLocale: string;
   onRun: (pluginID: string, actionID: string, inputs?: Record<string, unknown>) => Promise<void>;
 }) {
   const t = useT();
   const [notice, setNotice] = useState(false);
+  const [ran, setRan] = useState(false);
   const [inputError, setInputError] = useState(false);
   const [pending, setPending] = useState(false);
   const inputFields = useMemo(() => action.inputFields ?? [], [action.inputFields]);
@@ -1396,7 +1442,16 @@ function ActionRow({
   const confirmText = action.confirmation ? displayString(action.confirmation, displayLocale) : "";
   const tone = RISK_TONES[action.risk] ?? "neutral";
   const riskLabel = RISK_LABELS[action.risk];
-  const perms = useMemo(() => action.requiredPermissions ?? [], [action.requiredPermissions]);
+  // Name each required permission by the label the plugin declares for it,
+  // falling back to the kind when the plugin declares none (CORE-2222).
+  const perms = useMemo(
+    () =>
+      (action.requiredPermissions ?? []).map((kind) => {
+        const declared = permissions.find((perm) => perm.kind === kind);
+        return (declared && displayString(declared.label, displayLocale)) || kind;
+      }),
+    [action.requiredPermissions, permissions, displayLocale],
+  );
   const highRisk = action.risk === "high";
   const needsConfirm = highRisk || confirmText !== "";
   const validatedInputs = useMemo(
@@ -1424,8 +1479,10 @@ function ActionRow({
     setPending(true);
     setInputError(false);
     setNotice(false);
+    setRan(false);
     try {
       await onRun(pluginID, action.id, validatedInputs);
+      setRan(true);
     } catch {
       setNotice(true);
     } finally {
@@ -1451,6 +1508,11 @@ function ActionRow({
           {notice && (
             <p role="status" className="text-xs text-muted-foreground">
               {t("pluginActionUnavailable")}
+            </p>
+          )}
+          {ran && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("pluginActionRan")}
             </p>
           )}
         </div>
@@ -1493,6 +1555,7 @@ function ActionRow({
               onChange={(v) => {
                 setInputError(false);
                 setNotice(false);
+                setRan(false);
                 setInputDraft((current) => ({ ...current, [field.name]: v }));
               }}
             />
@@ -1770,7 +1833,9 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
               <>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span>{t("pluginWorkerState")}:</span>
-                  <StatusChip tone={workerStateTone(worker.state)}>{worker.state}</StatusChip>
+                  <StatusChip tone={workerStateTone(worker.state)}>
+                    {pluginStateLabel(worker.state, t)}
+                  </StatusChip>
                   {worker.version && (
                     <span className="text-muted-foreground">
                       {t("pluginWorkerVersion")}: {worker.version}
