@@ -786,9 +786,24 @@ export async function deleteMyEngagement(scope: string, pin = ""): Promise<MyDat
 const CLIENT_PREFS_QUERY = "query ClientPrefs { clientPrefs { key value } }";
 
 /** ClientPrefs — the per-Profile client preference key/value pairs. */
-export async function fetchClientPrefs(): Promise<ClientPref[]> {
-  const data = await graphql<{ clientPrefs: ClientPref[] | null }>(CLIENT_PREFS_QUERY, {});
-  return data.clientPrefs ?? [];
+let clientPrefsInflight: Promise<ClientPref[]> | null = null;
+
+/**
+ * The Profile's client prefs. Callers that ask while a read is in flight (the
+ * player page and the capability probe do, on the same load) share one round
+ * trip; the next call after it settles reads afresh (CORE-1368).
+ */
+export function fetchClientPrefs(): Promise<ClientPref[]> {
+  if (clientPrefsInflight) return clientPrefsInflight;
+  const request = graphql<{ clientPrefs: ClientPref[] | null }>(CLIENT_PREFS_QUERY, {}).then(
+    (data) => data.clientPrefs ?? [],
+  );
+  const clear = () => {
+    if (clientPrefsInflight === request) clientPrefsInflight = null;
+  };
+  clientPrefsInflight = request;
+  request.then(clear, clear);
+  return request;
 }
 
 const PRE_PLAY_QUEUE_QUERY =

@@ -927,7 +927,7 @@ func demoSeed(dataDir string, now time.Time) seedData {
 			{ID: "library-demo-guarded", Title: "Family Controls", IsRestricted: true},
 		},
 		profiles: []Profile{
-			{ID: "profile-demo-default", Name: "Demo", Kind: ProfileAdult, Library: []LibraryID{"library-demo-open", "library-demo-archive", "library-demo-guarded"}},
+			{ID: "profile-demo-default", Name: "Demo", Kind: ProfileAdult, IsOwner: true, Library: []LibraryID{"library-demo-open", "library-demo-archive", "library-demo-guarded"}},
 			{ID: "profile-demo-managed", Name: "Managed Demo", Kind: ProfileManaged, Library: []LibraryID{"library-demo-open", "library-demo-archive"}},
 		},
 		devices: []Device{
@@ -1348,8 +1348,8 @@ func insertSeedCatalog(ctx context.Context, tx *sql.Tx, seed seedData) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO profile(id, owner_id, name, kind, reveal_pin_hash) VALUES (?, ?, ?, ?, ?)",
-			profile.ID, ownerID, profile.Name, profile.Kind, seedRevealPINHash(profile.Kind),
+			"INSERT INTO profile(id, owner_id, name, kind, reveal_pin_hash, is_owner) VALUES (?, ?, ?, ?, ?, ?)",
+			profile.ID, ownerID, profile.Name, profile.Kind, seedRevealPINHash(profile.Kind), boolInt(profile.IsOwner),
 		); err != nil {
 			return err
 		}

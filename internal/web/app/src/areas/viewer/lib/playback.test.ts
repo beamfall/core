@@ -56,6 +56,18 @@ describe("fetchPlaybackInfo", () => {
     expect(info.next).toEqual({ mediaID: "b", title: "Title b" });
   });
 
+  it("hands the caller's abort signal to the playback-info request", async () => {
+    const controller = new AbortController();
+
+    await fetchPlaybackInfo("a", undefined, undefined, undefined, undefined, controller.signal);
+
+    expect(postJSON).toHaveBeenCalledWith(
+      "/api/playback-info",
+      expect.anything(),
+      controller.signal,
+    );
+  });
+
   it("keeps the server's own title and its own next pick as issued", async () => {
     queue.title = "Title b";
     postJSON.mockResolvedValue({ next: { mediaID: "z", title: "Server title" } });

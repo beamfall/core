@@ -320,6 +320,7 @@ export async function fetchPlaybackInfo(
   adjustment?: PlaybackAdjustment,
   selectedVersion?: string,
   tracks?: PlaybackTrackChoice,
+  signal?: AbortSignal,
 ): Promise<PlaybackInfo> {
   // Taken before the probe: a request that resumes after a newer Play all
   // started must not be read as leaving that queue.
@@ -333,26 +334,30 @@ export async function fetchPlaybackInfo(
   if (nextMediaID === undefined) queuedNext = await nextInPlayQueue(mediaID, queue);
   else leavePlayQueue(queue);
   const next = nextMediaID || queuedNext;
-  const info = await postJSON<PlaybackInfo>("/api/playback-info", {
-    mediaID,
-    capabilityProfile,
-    ...(next ? { nextMediaID: next } : {}),
-    ...(isDefaultAdjustment(adjustment)
-      ? {}
-      : {
-          adjustment: {
-            pitchShiftSemitones: adjustment?.pitchShiftSemitones ?? 0,
-            tempo: adjustment?.tempo ?? 1,
-          },
-        }),
-    ...(selectedVersion ? { selectedVersion } : {}),
-    ...(tracks?.selectedAudioIndex !== undefined
-      ? { selectedAudioIndex: tracks.selectedAudioIndex }
-      : {}),
-    ...(tracks?.selectedSubtitleIndex !== undefined
-      ? { selectedSubtitleIndex: tracks.selectedSubtitleIndex }
-      : {}),
-  });
+  const info = await postJSON<PlaybackInfo>(
+    "/api/playback-info",
+    {
+      mediaID,
+      capabilityProfile,
+      ...(next ? { nextMediaID: next } : {}),
+      ...(isDefaultAdjustment(adjustment)
+        ? {}
+        : {
+            adjustment: {
+              pitchShiftSemitones: adjustment?.pitchShiftSemitones ?? 0,
+              tempo: adjustment?.tempo ?? 1,
+            },
+          }),
+      ...(selectedVersion ? { selectedVersion } : {}),
+      ...(tracks?.selectedAudioIndex !== undefined
+        ? { selectedAudioIndex: tracks.selectedAudioIndex }
+        : {}),
+      ...(tracks?.selectedSubtitleIndex !== undefined
+        ? { selectedSubtitleIndex: tracks.selectedSubtitleIndex }
+        : {}),
+    },
+    signal,
+  );
   // The server issues a declared next item without a title; the Play all
   // queue kept the one its listing gave, so Up Next and the next heading can
   // name it. A card queue's next item is named by the player from that queue.

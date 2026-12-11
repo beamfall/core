@@ -975,6 +975,9 @@ export function usePlayer(
   useEffect(() => {
     if (!mediaID) return;
     let alive = true;
+    // Aborts an in-flight playback-info request when the player unmounts or
+    // moves to another item (CORE-1368).
+    const negotiation = new AbortController();
     const identity = getIdentityEpochSignal();
     let videoErrorHandler: (() => void) | null = null;
     let videoCanPlayHandler: (() => void) | null = null;
@@ -1142,6 +1145,7 @@ export function usePlayer(
             requestedAdjustment,
             selectedVersionRef.current,
             trackRequest(),
+            negotiation.signal,
           );
         } catch (err) {
           if (!alive) return null;
@@ -1354,6 +1358,7 @@ export function usePlayer(
           requestedAdjustment,
           selectedVersionRef.current,
           trackRequest(),
+          negotiation.signal,
         )
           .then((refreshed) => {
             if (!alive) return;
@@ -2060,6 +2065,7 @@ export function usePlayer(
       const keepPlay = retryFromRef.current?.mediaID === mediaID;
       if (!keepPlay && multipartRef.current) reportProgress("stop", { video: boundVideo });
       alive = false;
+      negotiation.abort();
       switchRef.current = null;
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
