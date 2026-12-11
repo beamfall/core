@@ -46,28 +46,61 @@ function endpointHost(endpoint: string): string {
   }
 }
 
-/** Group scrapers by AuthRef, keeping the first-seen order. */
+interface KeyRow {
+  authRef: string;
+  displayName: string;
+  endpoint: string;
+  required: boolean;
+  status: string;
+  error?: string;
+  pluginID: string;
+  credentialHelp?: PluginCredentialHelpInfo;
+}
+
+/** Group scrapers (and their personal clientAuth keys) by AuthRef, keeping first-seen order. */
 export function groupProviderKeys(scrapers: PluginScraperInfo[]): ProviderKey[] {
-  const grouped = new Map<string, PluginScraperInfo[]>();
+  const grouped = new Map<string, KeyRow[]>();
+  const push = (row: KeyRow) => {
+    const rows = grouped.get(row.authRef) ?? [];
+    rows.push(row);
+    grouped.set(row.authRef, rows);
+  };
   for (const scraper of scrapers) {
-    if (!scraper.authRef) continue;
-    const rows = grouped.get(scraper.authRef) ?? [];
-    rows.push(scraper);
-    grouped.set(scraper.authRef, rows);
+    if (scraper.authRef) {
+      push({
+        authRef: scraper.authRef,
+        displayName: scraper.displayName || "",
+        endpoint: scraper.endpoint,
+        required: scraper.credentialRequired,
+        status: scraper.credentialStatus || "unavailable",
+        error: scraper.credentialError,
+        pluginID: scraper.pluginID,
+        credentialHelp: scraper.credentialHelp,
+      });
+    }
+    const client = scraper.clientAuth;
+    if (client?.authRef) {
+      push({
+        authRef: client.authRef,
+        displayName: scraper.displayName || "",
+        endpoint: scraper.endpoint,
+        required: false,
+        status: client.credentialStatus || "unavailable",
+        pluginID: scraper.pluginID,
+        credentialHelp: client.credentialHelp ?? undefined,
+      });
+    }
   }
-  return [...grouped.entries()].map(([authRef, rows]) => {
-    const first = rows[0];
-    return {
-      authRef,
-      label: providerKeyLabel(rows.map((row) => row.displayName || "")),
-      hosts: [...new Set(rows.map((row) => endpointHost(row.endpoint)).filter(Boolean))],
-      required: rows.some((row) => row.credentialRequired),
-      status: first.credentialStatus || "unavailable",
-      error: rows.find((row) => row.credentialError)?.credentialError,
-      pluginIDs: [...new Set(rows.map((row) => row.pluginID))],
-      credentialHelp: rows.find((row) => row.credentialHelp)?.credentialHelp,
-    };
-  });
+  return [...grouped.entries()].map(([authRef, rows]) => ({
+    authRef,
+    label: providerKeyLabel(rows.map((row) => row.displayName)),
+    hosts: [...new Set(rows.map((row) => endpointHost(row.endpoint)).filter(Boolean))],
+    required: rows.some((row) => row.required),
+    status: rows[0].status,
+    error: rows.find((row) => row.error)?.error,
+    pluginIDs: [...new Set(rows.map((row) => row.pluginID))],
+    credentialHelp: rows.find((row) => row.credentialHelp)?.credentialHelp,
+  }));
 }
 
 /**

@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { searchFeeds } from "@/lib/graphql";
+import { searchFeeds, validateScraperCredential } from "@/lib/graphql";
 import type { LibrarySetupFieldInfo, LibrarySetupInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import {
@@ -14,7 +14,7 @@ import {
 } from "@/lib/librarySetup";
 import { LibrarySetupFields } from "./LibrarySetupFields";
 
-vi.mock("@/lib/graphql", () => ({ searchFeeds: vi.fn() }));
+vi.mock("@/lib/graphql", () => ({ searchFeeds: vi.fn(), validateScraperCredential: vi.fn() }));
 
 // One renderer per declared field type (CORE-4028): each field is drawn from
 // the library type's setup alone, with no per-type code in the host.
@@ -36,9 +36,11 @@ let latest: SetupDraft = {};
 function Harness({
   setup,
   problems: given,
+  typeName,
 }: {
   setup: LibrarySetupInfo;
   problems?: SetupProblems;
+  typeName?: string;
 }) {
   const [draft, setDraft] = useState<SetupDraft>(() => initialSetupDraft(setup));
   const [problems, setProblems] = useState<SetupProblems>(given ?? {});
@@ -50,6 +52,7 @@ function Harness({
       draft={draft}
       problems={problems}
       disabled={false}
+      typeName={typeName}
       onChange={(name, entry, fieldProblems = []) => {
         setDraft((current) => ({ ...current, [name]: entry }));
         setProblems(({ [name]: _cleared, ...rest }) =>
@@ -60,11 +63,15 @@ function Harness({
   );
 }
 
-function renderFields(fields: LibrarySetupFieldInfo[], problems?: SetupProblems) {
+function renderFields(
+  fields: LibrarySetupFieldInfo[],
+  problems?: SetupProblems,
+  typeName?: string,
+) {
   const setup: LibrarySetupInfo = { kind: "provider", folders: { min: 0, max: 0 }, fields };
   render(
     <I18nProvider>
-      <Harness setup={setup} problems={problems} />
+      <Harness setup={setup} problems={problems} typeName={typeName} />
     </I18nProvider>,
   );
   return { values: () => setupValues(setup, latest) };
@@ -258,5 +265,127 @@ describe("LibrarySetupFields (CORE-4028)", () => {
   it("renders a type a newer server adds as a text box", () => {
     renderFields([field("future", "colour", { label: "Colour" })]);
     expect(screen.getByLabelText("Colour")).toHaveAttribute("type", "text");
+  });
+
+  it("renders a configured server credential with chip, placeholder, shared note, signup link and Check key", async () => {
+    const user = userEvent.setup();
+    vi.mocked(validateScraperCredential).mockResolvedValue({
+      authRef: "podcasts:dir-key",
+      credentialConfigured: false,
+      credentialStatus: "invalid",
+      scraperIDs: ["podcasts:podcasts"],
+    });
+    renderFields(
+      [
+        field("apiKey", "text", {
+          label: "Directory API key",
+          default: "should-never-prefill",
+          required: true,
+          credential: {
+            ref: "podcasts:dir-key",
+            scope: "server",
+            signupURL: "https://directory.example/keys",
+            signupLabel: { en: "Request a directory key" },
+            configured: true,
+            status: "configured",
+          },
+        }),
+      ],
+      undefined,
+      "Podcasts",
+    );
+
+    const box = screen.getByLabelText("Directory API key");
+    expect(box).toHaveAttribute("type", "password");
+    expect(box).toHaveValue("");
+    expect(box).toHaveAttribute("data-1p-ignore", "");
+    expect(box).toHaveAttribute("data-lpignore", "true");
+    expect(box).toHaveAttribute("placeholder", "Saved. Leave blank to keep it");
+    expect(screen.getByText("Set")).toBeVisible();
+    expect(screen.getByText("Shared by every Podcasts Library")).toBeVisible();
+
+    const link = screen.getByRole("link", { name: "Request a directory key" });
+    expect(link).toHaveAttribute("href", "https://directory.example/keys");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    await user.click(screen.getByRole("button", { name: "Check key" }));
+    expect(validateScraperCredential).toHaveBeenCalledWith("podcasts:dir-key");
+    expect(await screen.findByText("Invalid")).toBeVisible();
+  });
+
+  it("renders Skip for an optional unconfigured credential, clearing the box and showing degraded copy", async () => {
+    const user = userEvent.setup();
+    renderFields([
+      field("personalKey", "secret", {
+        label: "Personal key",
+        required: false,
+        credential: {
+          ref: "meta:personal",
+          scope: "server",
+          signupURL: "https://provider.example/signup",
+          degraded: { en: "Matches will use shared rate limits without a personal key." },
+          configured: false,
+          status: "missing",
+        },
+      }),
+    ]);
+
+    const box = screen.getByLabelText("Personal key");
+    expect(screen.getByText("Not set")).toBeVisible();
+    const link = screen.getByRole("link", { name: "Get a key" });
+    expect(link).toHaveAttribute("href", "https://provider.example/signup");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("button", { name: "Check key" })).not.toBeInTheDocument();
+
+    await user.type(box, "partial-key");
+    await user.click(screen.getByRole("button", { name: "Skip" }));
+    expect(box).toHaveValue("");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Matches will use shared rate limits without a personal key.",
+    );
+  });
+
+  it("keeps the signup link beside a required refusal and omits chip/shared note for library scope", () => {
+    renderFields(
+      [
+        field("serverKey", "secret", {
+          label: "Server key",
+          required: true,
+          credential: {
+            ref: "meta:server",
+            scope: "server",
+            signupURL: "https://server.example/key",
+            configured: false,
+            status: "invalid",
+          },
+        }),
+        field("libraryKey", "secret", {
+          label: "Library key",
+          required: true,
+          credential: {
+            ref: "meta:lib",
+            scope: "library",
+            signupURL: "javascript:alert(1)",
+            configured: false,
+            status: "not-required",
+          },
+        }),
+      ],
+      { serverKey: [{ index: -1, code: "required" }] },
+      "Movies",
+    );
+
+    expect(screen.getByText("Invalid")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Get a key" })).toHaveAttribute(
+      "href",
+      "https://server.example/key",
+    );
+    expect(screen.getByText("This is required.")).toBeVisible();
+    expect(screen.getByLabelText("Library key")).toHaveAttribute("type", "password");
+    // Only the server-scope field shows the shared note and status chip.
+    expect(screen.getAllByText("Shared by every Movies Library")).toHaveLength(1);
+    expect(screen.queryByText("Not set")).not.toBeInTheDocument();
   });
 });

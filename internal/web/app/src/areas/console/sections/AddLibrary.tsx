@@ -586,6 +586,7 @@ export function AddLibrary({
               draft={draft}
               problems={problems}
               disabled={busy}
+              typeName={displayString(selected.info.displayName, locale)}
               onChange={(fieldName, entry, fieldProblems = []) => {
                 setDraft((current) => ({ ...current, [fieldName]: entry }));
                 setProblems(({ [fieldName]: _cleared, ...rest }) =>

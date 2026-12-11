@@ -1,13 +1,16 @@
 import { ChevronRight, Image as ImageIcon, Loader2, Plus, Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { isHttpsURL } from "@/components/beamfall/MetadataAttributionText";
+import { StatusChip, type StatusTone } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { displayString } from "@/lib/display";
-import { searchFeeds } from "@/lib/graphql";
+import { searchFeeds, validateScraperCredential } from "@/lib/graphql";
 import type {
   FeedSearchResult,
+  LibrarySetupCredentialInfo,
   LibrarySetupFieldInfo,
   LibrarySetupInfo,
 } from "@/lib/graphql/types";
@@ -66,6 +69,7 @@ export function LibrarySetupFields({
   draft,
   problems,
   disabled,
+  typeName,
   onChange,
 }: {
   idPrefix: string;
@@ -73,6 +77,7 @@ export function LibrarySetupFields({
   draft: SetupDraft;
   problems: SetupProblems;
   disabled: boolean;
+  typeName?: string;
   onChange: Change;
 }) {
   const t = useT();
@@ -94,6 +99,7 @@ export function LibrarySetupFields({
       entry={draft[field.name] ?? { value: "", items: [], headers: [] }}
       problems={problems[field.name] ?? []}
       disabled={disabled}
+      typeName={typeName}
       onChange={onChange}
     />
   );
@@ -128,6 +134,7 @@ interface FieldProps {
   entry: SetupFieldDraft;
   problems: SetupProblem[];
   disabled: boolean;
+  typeName?: string;
   onChange: Change;
 }
 
@@ -193,39 +200,171 @@ function describedBy(description: string, hintID: string, problem: unknown, erro
   return cn(description && hintID, problem ? errorID : "") || undefined;
 }
 
-function TextField({ idPrefix, field, entry, problems, disabled, onChange }: FieldProps) {
-  const { label, description } = useFieldText(field);
+function credentialChip(
+  credential: LibrarySetupCredentialInfo,
+  checkedStatus: string | null,
+): { label: StringKey; tone: StatusTone } {
+  const status = checkedStatus ?? credential.status;
+  if (status === "invalid") return { label: "consoleScraperInvalid", tone: "red" };
+  if (checkedStatus ? status === "configured" : credential.configured) {
+    return { label: "credentialSet", tone: "green" };
+  }
+  return { label: "credentialNotSet", tone: "neutral" };
+}
+
+function CredentialExtras({
+  credential,
+  typeName,
+  skipped,
+  locale,
+}: {
+  credential: LibrarySetupCredentialInfo;
+  typeName?: string;
+  skipped: boolean;
+  locale: string;
+}) {
+  const t = useT();
+  const signupURL = credential.signupURL;
+  const degraded = skipped ? displayString(credential.degraded, locale) : "";
+  const showShared = credential.scope === "server" && Boolean(typeName);
+  const showSignup = Boolean(signupURL && isHttpsURL(signupURL));
+  if (!showShared && !showSignup && !degraded) return null;
+  return (
+    <div className="space-y-1">
+      {showSignup && signupURL && (
+        <a
+          href={signupURL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-block text-xs underline underline-offset-2"
+        >
+          {displayString(credential.signupLabel, locale) || t("credentialSignupDefault")}
+        </a>
+      )}
+      {showShared && typeName && (
+        <p className="m-0 text-xs text-muted-foreground">
+          {t("credentialSharedNote", { type: typeName })}
+        </p>
+      )}
+      {degraded && (
+        <p role="status" className="m-0 text-xs text-muted-foreground">
+          {degraded}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function TextField({ idPrefix, field, entry, problems, disabled, typeName, onChange }: FieldProps) {
+  const t = useT();
+  const { label, description, locale } = useFieldText(field);
   const id = setupFieldID(idPrefix, field.name);
   const hintID = `${id}-hint`;
   const errorID = `${id}-error`;
   const problem = fieldProblem(problems);
   const secret = isSecretField(field);
+  const credential = field.credential ?? null;
+  const isServerCredential = credential?.scope === "server";
+  const serverConfigured = Boolean(isServerCredential && credential?.configured);
+  const showSkip = Boolean(credential && !field.required && !credential.configured);
+  const [checkedStatus, setCheckedStatus] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [skipped, setSkipped] = useState(false);
+  const chip = credential && isServerCredential ? credentialChip(credential, checkedStatus) : null;
+
+  async function checkKey() {
+    if (!credential) return;
+    setChecking(true);
+    try {
+      const result = await validateScraperCredential(credential.ref);
+      setCheckedStatus(result.credentialStatus);
+    } catch {
+      // Leave the chip as reported when validation cannot reach the server.
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  const input = (
+    <Input
+      id={id}
+      type={secret ? "password" : field.type === "url" ? "url" : "text"}
+      inputMode={field.type === "url" && !secret ? "url" : undefined}
+      value={entry.value}
+      disabled={disabled}
+      autoComplete="off"
+      {...(secret ? NO_PASSWORD_MANAGER : {})}
+      spellCheck={false}
+      placeholder={credential?.configured ? t("credentialSavedPlaceholder") : undefined}
+      required={field.required && !serverConfigured}
+      maxLength={field.maxLength || undefined}
+      aria-describedby={describedBy(description, hintID, problem, errorID)}
+      aria-invalid={problem ? true : undefined}
+      onChange={(e) => {
+        if (skipped && e.target.value) setSkipped(false);
+        onChange(field.name, { ...entry, value: e.target.value });
+      }}
+      className="sm:max-w-md"
+      {...(secret ? { "data-secret": "" } : {})}
+    />
+  );
+
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type={secret ? "password" : field.type === "url" ? "url" : "text"}
-        inputMode={field.type === "url" ? "url" : undefined}
-        value={entry.value}
-        disabled={disabled}
-        autoComplete="off"
-        {...(secret ? NO_PASSWORD_MANAGER : {})}
-        spellCheck={false}
-        required={field.required}
-        maxLength={field.maxLength || undefined}
-        aria-describedby={describedBy(description, hintID, problem, errorID)}
-        aria-invalid={problem ? true : undefined}
-        onChange={(e) => onChange(field.name, { ...entry, value: e.target.value })}
-        className="sm:max-w-md"
-        {...(secret ? { "data-secret": "" } : {})}
-      />
+      {chip ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor={id}>{label}</Label>
+          <StatusChip tone={chip.tone}>{t(chip.label)}</StatusChip>
+        </div>
+      ) : (
+        <Label htmlFor={id}>{label}</Label>
+      )}
+      {serverConfigured || showSkip ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {input}
+          {serverConfigured && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={disabled || checking}
+              onClick={() => void checkKey()}
+            >
+              {t("credentialCheck")}
+            </Button>
+          )}
+          {showSkip && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              onClick={() => {
+                onChange(field.name, { ...entry, value: "" });
+                setSkipped(true);
+              }}
+            >
+              {t("credentialSkip")}
+            </Button>
+          )}
+        </div>
+      ) : (
+        input
+      )}
       <FieldMessages
         hintID={hintID}
         errorID={errorID}
         description={description}
         problem={problem}
       />
+      {credential && (
+        <CredentialExtras
+          credential={credential}
+          typeName={typeName}
+          skipped={skipped}
+          locale={locale}
+        />
+      )}
     </div>
   );
 }

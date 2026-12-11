@@ -55,7 +55,12 @@ export function setupFields(setup: LibrarySetupInfo): LibrarySetupFieldInfo[] {
 
 /** Secret values are write-only: never prefilled, never sent back. */
 export function isSecretField(field: LibrarySetupFieldInfo): boolean {
-  return field.secret || field.type === "secret" || field.type === "header-list";
+  return (
+    field.secret ||
+    field.type === "secret" ||
+    field.type === "header-list" ||
+    Boolean(field.credential)
+  );
 }
 
 export function isListField(field: LibrarySetupFieldInfo): boolean {
@@ -211,8 +216,9 @@ export function checkSetupDraft(setup: LibrarySetupInfo, draft: SetupDraft): Set
     } else {
       const value = entry.value;
       if (field.type === "toggle") continue;
+      const serverConfigured = field.credential?.scope === "server" && field.credential.configured;
       if (!value) {
-        if (field.required) add(field.name, -1, "required");
+        if (field.required && !serverConfigured) add(field.name, -1, "required");
       } else if (field.type === "url" && !validSetupURL(value)) {
         add(field.name, -1, "invalid-url");
       } else if (tooLong(field, value)) {
