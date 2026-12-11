@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -52,18 +53,53 @@ const (
 // generates and persists a fresh one on first boot. dir is created 0700; the
 // key PEM is written 0600 (invariant 5). Generation is deterministic in shape
 // but the keypair is random, so each server gets a distinct identity and a
-// distinct SPKI pin. Never returns nil without an error: every server has a TLS
-// identity.
+// distinct SPKI pin. A fresh key is minted ONLY when neither file exists: a
+// missing certificate is re-issued from the surviving key (same SPKI), and a
+// missing, malformed or unreadable key next to existing state is a hard error,
+// never a silent new identity that would invalidate every enrolled pin. Never
+// returns nil without an error: every server has a TLS identity.
 func LoadOrCreateSelfSigned(dir string) (*SelfSignedIdentity, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating self-signed TLS dir: %w", err)
 	}
 	certPath := filepath.Join(dir, selfSignedCertFile)
 	keyPath := filepath.Join(dir, selfSignedKeyFile)
-	if _, err := os.Stat(certPath); err == nil {
-		return loadSelfSigned(certPath, keyPath)
+	certExists, err := identityFileExists(certPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat self-signed cert: %w", err)
 	}
-	return generateSelfSigned(certPath, keyPath)
+	keyExists, err := identityFileExists(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat self-signed key: %w", err)
+	}
+	switch {
+	case certExists && keyExists:
+		return loadSelfSigned(certPath, keyPath)
+	case keyExists:
+		// The public half is gone but the private identity survives: re-issue
+		// the certificate from the SAME key so every enrolled SPKI pin holds.
+		return recoverSelfSignedCert(certPath, keyPath)
+	case certExists:
+		// A certificate without its key cannot serve TLS, and minting a new key
+		// would silently change the pinned SPKI. Fail closed for the operator.
+		return nil, fmt.Errorf("self-signed key %s is missing but its certificate exists; refusing to mint a new identity", keyPath)
+	default:
+		return generateSelfSigned(certPath, keyPath)
+	}
+}
+
+// identityFileExists reports whether path exists. Only a NotExist error means
+// "absent"; any other stat failure (permissions, I/O) is returned so startup
+// fails closed instead of treating unreadable identity state as first boot.
+func identityFileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 // loadSelfSigned reads an existing persisted keypair. A parse failure is a hard
@@ -92,6 +128,88 @@ func generateSelfSigned(certPath, keyPath string) (*SelfSignedIdentity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generating self-signed key: %w", err)
 	}
+	certPEM, err := selfSignedCertPEM(key)
+	if err != nil {
+		return nil, err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling self-signed key: %w", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	// The key is written first and exclusively: a crash before the certificate
+	// lands leaves a key-only state that the next boot recovers from.
+	if err := writePrivateFile(keyPath, keyPEM); err != nil {
+		return nil, fmt.Errorf("writing self-signed key: %w", err)
+	}
+	if err := writeNewFile(certPath, certPEM); err != nil {
+		return nil, fmt.Errorf("writing self-signed cert: %w", err)
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("assembling self-signed identity: %w", err)
+	}
+	return newSelfSignedIdentity(cert)
+}
+
+// recoverSelfSignedCert re-issues the missing certificate from the persisted
+// private key. The key file is only read, never rewritten, so its bytes and the
+// SPKI pin are unchanged. A loose-mode or unparseable key is a hard error.
+func recoverSelfSignedCert(certPath, keyPath string) (*SelfSignedIdentity, error) {
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat self-signed key: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("self-signed key %s is not a regular file", keyPath)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("self-signed key %s must be mode 0600", keyPath)
+	}
+	keyPEM, err := os.ReadFile(keyPath) // #nosec G304 -- fixed identity filename under the server-owned TLS dir.
+	if err != nil {
+		return nil, fmt.Errorf("reading self-signed key: %w", err)
+	}
+	key, err := parseSelfSignedKey(keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("self-signed key %s is malformed; refusing to mint a new identity: %w", keyPath, err)
+	}
+	certPEM, err := selfSignedCertPEM(key)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("assembling recovered self-signed identity: %w", err)
+	}
+	if err := writeNewFile(certPath, certPEM); err != nil {
+		return nil, fmt.Errorf("writing recovered self-signed cert: %w", err)
+	}
+	return newSelfSignedIdentity(cert)
+}
+
+// parseSelfSignedKey decodes the persisted EC private key PEM.
+func parseSelfSignedKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
+	block, _ := pem.Decode(keyPEM)
+	if block == nil {
+		return nil, errors.New("no PEM block")
+	}
+	if block.Type == "EC PRIVATE KEY" {
+		return x509.ParseECPrivateKey(block.Bytes)
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("unsupported key type %T", parsed)
+	}
+	return key, nil
+}
+
+// selfSignedCertPEM issues the self-signed leaf for key.
+func selfSignedCertPEM(key *ecdsa.PrivateKey) ([]byte, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, fmt.Errorf("generating self-signed serial: %w", err)
@@ -110,27 +228,37 @@ func generateSelfSigned(certPath, keyPath string) (*SelfSignedIdentity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating self-signed certificate: %w", err)
 	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		return nil, fmt.Errorf("marshaling self-signed key: %w", err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	if err := writePrivateFile(keyPath, keyPEM); err != nil {
-		return nil, fmt.Errorf("writing self-signed key: %w", err)
-	}
-	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
-		return nil, fmt.Errorf("writing self-signed cert: %w", err)
-	}
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, fmt.Errorf("assembling self-signed identity: %w", err)
-	}
-	return newSelfSignedIdentity(cert)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
+// writeNewFile writes a public identity file atomically (temp file + rename)
+// so a crash never leaves a truncated certificate in place.
+func writeNewFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+// writePrivateFile creates the key file exclusively (0600): it never truncates
+// or replaces an existing private identity.
 func writePrivateFile(path string, data []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- fixed identity filename under the server-owned TLS dir.
 	if err != nil {
 		return err
 	}
