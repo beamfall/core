@@ -550,7 +550,10 @@ type Handler struct {
 
 	// Immutable after construction, keyed by plugin ID and Entity kind.
 	entityBrowseSources map[plugin.ID]map[string][]store.EntityBrowseSource
-	entityGroupRules    map[plugin.ID]map[string]EntityGroupRule
+	// entityBrowseRules holds entityBrowseSources keyed by plugin ID string,
+	// as every Source read carries them to the store.
+	entityBrowseRules map[string]map[string][]store.EntityBrowseSource
+	entityGroupRules  map[plugin.ID]map[string]EntityGroupRule
 
 	// Immutable after construction, keyed by plugin ID and container kind.
 	engagementContainers map[store.EngagementContainerKey]store.EngagementContainerRelations
@@ -1104,6 +1107,10 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.identify = o.Identify
 	h.artwork = o.Artwork
 	h.entityBrowseSources = o.EntityBrowseSources
+	h.entityBrowseRules = make(map[string]map[string][]store.EntityBrowseSource, len(o.EntityBrowseSources))
+	for pluginID, rules := range o.EntityBrowseSources {
+		h.entityBrowseRules[string(pluginID)] = rules
+	}
 	h.entityGroupRules = o.EntityGroupRules
 	h.tokens = o.StreamTokens
 	h.candidateFetch = o.ArtworkCandidateFetcher

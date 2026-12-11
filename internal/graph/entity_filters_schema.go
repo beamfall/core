@@ -28,8 +28,8 @@ func entityFiltersArgument() NestedArgument {
 	}}
 }
 
-// sourceItemsWithEntityFilters attaches field filters and plugin browse rules
-// to entity-items Sources.
+// sourceItemsWithEntityFilters attaches field filters to entity-items Sources;
+// readSourceItems carries the plugin browse rules for every Source kind.
 func (h *Handler) sourceItemsWithEntityFilters(ctx context.Context, filter store.LibraryFilter, req request, query store.SourceQuery) ([]store.SourceItem, error) {
 	if query.Kind != "entity-items" {
 		return h.readSourceItems(ctx, filter, query)
@@ -39,12 +39,6 @@ func (h *Handler) sourceItemsWithEntityFilters(ctx context.Context, filter store
 		return nil, err
 	}
 	query.EntityFieldFilters = filters
-	query.EntityBrowseSources = make(map[string][]store.EntityBrowseSource)
-	for pluginID, rules := range h.entityBrowseSources {
-		if sources := rules[query.EntityKind]; len(sources) > 0 {
-			query.EntityBrowseSources[string(pluginID)] = sources
-		}
-	}
 	return h.readSourceItems(ctx, filter, query)
 }
 

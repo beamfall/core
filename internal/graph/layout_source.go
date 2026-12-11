@@ -140,6 +140,9 @@ func bindGridSource(req request, section manifest.Section) (*gridSourceSettings,
 // readSourceItems uses the same plugin container declarations as card annotation.
 func (h *Handler) readSourceItems(ctx context.Context, filter store.LibraryFilter, query store.SourceQuery) ([]store.SourceItem, error) {
 	query.Layout.Containers = h.engagementContainers
+	// The store applies these wherever the effective Source is entity-items,
+	// including inside a smart Collection (CORE-2779).
+	query.EntityBrowseRules = h.entityBrowseRules
 	return h.store.SourceItems(ctx, filter, query)
 }
 

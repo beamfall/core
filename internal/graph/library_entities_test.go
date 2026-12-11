@@ -238,6 +238,26 @@ func TestSourceItemsMusicArtistsHomeShelf(t *testing.T) {
 	}
 }
 
+// A smart Collection whose expression resolves to entity-items applies the
+// plugin's browse rules to that inner read, so a track-only combined credit
+// the Artists browse excludes stays off the Collection's shelf (CORE-2779).
+func TestSourceItemsSmartCollectionOverArtistsAppliesBrowseRules(t *testing.T) {
+	handler, libraryID := newMusicArtistBrowseFixture(t)
+	collection, err := handler.store.CreateSmartCollection(t.Context(), store.SmartCollection{
+		LibraryID: libraryID, Name: "Artists", SourceExpr: `{"kind":"entity-items","entityKind":"artist"}`,
+	}, time.Unix(0, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []SourceItem
+	execGraph(t, handler, authorizeViewer, `query($kind: String!, $value: String) {
+		sourceItems(kind: $kind, value: $value) { id }
+	}`, map[string]any{"kind": "smart-collection", "value": string(collection.ID)}, "sourceItems", &items)
+	if got, want := itemIDs(items), []string{"album-artist", "loose-credit"}; !slices.Equal(got, want) {
+		t.Fatalf("smart Collection over artists = %v, want %v", got, want)
+	}
+}
+
 // The browse kinds, their order and labels come from the plugin: a kind
 // another kind points at comes first, a kind with no Entities is left out,
 // and the Media view takes the plugin's unfiltered grid title.

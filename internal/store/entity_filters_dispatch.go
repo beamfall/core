@@ -35,18 +35,19 @@ func (s *Store) entityItemsSelection(query SourceQuery, visible []LibraryID, enc
 	libraries, libraryArgs := libraryIDPlaceholders(visible)
 	args = append(args, query.EntityKind)
 	args = append(args, libraryArgs...)
+	browseSources := query.entityBrowseSources()
 	var browse strings.Builder
 	switch {
 	case encrypted:
-		predicate, sourceArgs := entityBrowseSourceSQL(query.EntityBrowseSources[pluginID])
+		predicate, sourceArgs := entityBrowseSourceSQL(browseSources[pluginID])
 		if predicate != "" {
 			browse.WriteString(" AND " + predicate)
 			args = append(args, sourceArgs...)
 		}
-	case len(query.EntityBrowseSources) > 0:
+	case len(browseSources) > 0:
 		joins = ` JOIN library l ON l.id = e.library_id` + joins
-		for _, pluginID := range slices.Sorted(maps.Keys(query.EntityBrowseSources)) {
-			predicate, sourceArgs := entityBrowseSourceSQL(query.EntityBrowseSources[pluginID])
+		for _, pluginID := range slices.Sorted(maps.Keys(browseSources)) {
+			predicate, sourceArgs := entityBrowseSourceSQL(browseSources[pluginID])
 			if predicate == "" {
 				continue
 			}
@@ -60,6 +61,21 @@ func (s *Store) entityItemsSelection(query SourceQuery, visible []LibraryID, enc
 		SELECT e.id, e.title, e.library_id FROM entity e` + joins + `
 		WHERE e.kind = ? AND e.library_id IN (` + libraries + `)
 			AND e.trashed_at_ms IS NULL` + browse.String(), args, nil
+}
+
+// entityBrowseSources returns the caller's resolved EntityBrowseSources, or
+// else each plugin's EntityBrowseRules for the query's EntityKind.
+func (query SourceQuery) entityBrowseSources() map[string][]EntityBrowseSource {
+	if query.EntityBrowseSources != nil {
+		return query.EntityBrowseSources
+	}
+	sources := map[string][]EntityBrowseSource{}
+	for pluginID, rules := range query.EntityBrowseRules {
+		if kindSources := rules[query.EntityKind]; len(kindSources) > 0 {
+			sources[pluginID] = kindSources
+		}
+	}
+	return sources
 }
 
 func queryEntitySourceItems(ctx context.Context, reader *sql.DB, statement string, args ...any) ([]SourceItem, error) {
