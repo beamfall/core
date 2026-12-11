@@ -54996,8 +54996,23 @@
         "kind": "scalar"
       },
       {
+        "name": "preferredSubtitleLanguages",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
         "name": "remoteMaxBitrate",
         "kind": "scalar"
+      },
+      {
+        "name": "transcodeAllowed",
+        "kind": "scalar",
+        "optional": true,
+        "nullable": true
       }
     ]
   },
@@ -58025,8 +58040,23 @@
         "kind": "scalar"
       },
       {
+        "name": "preferredSubtitleLanguages",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
         "name": "remoteMaxBitrate",
         "kind": "scalar"
+      },
+      {
+        "name": "transcodeAllowed",
+        "kind": "scalar",
+        "optional": true,
+        "nullable": true
       }
     ]
   },
@@ -76885,8 +76915,23 @@
         "kind": "scalar"
       },
       {
+        "name": "preferredSubtitleLanguages",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
         "name": "remoteMaxBitrate",
         "kind": "scalar"
+      },
+      {
+        "name": "transcodeAllowed",
+        "kind": "scalar",
+        "optional": true,
+        "nullable": true
       }
     ]
   },

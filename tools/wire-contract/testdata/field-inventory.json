@@ -3775,7 +3775,9 @@
         "kind",
         "name",
         "pictureURL",
-        "remoteMaxBitrate"
+        "preferredSubtitleLanguages",
+        "remoteMaxBitrate",
+        "transcodeAllowed"
       ]
     },
     {
@@ -4380,7 +4382,9 @@
         "kind",
         "name",
         "pictureURL",
-        "remoteMaxBitrate"
+        "preferredSubtitleLanguages",
+        "remoteMaxBitrate",
+        "transcodeAllowed"
       ]
     },
     {
@@ -5925,7 +5929,9 @@
         "kind",
         "name",
         "pictureURL",
-        "remoteMaxBitrate"
+        "preferredSubtitleLanguages",
+        "remoteMaxBitrate",
+        "transcodeAllowed"
       ]
     },
     {
