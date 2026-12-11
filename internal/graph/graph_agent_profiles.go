@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"strings"
+
+	"github.com/beamfall/core/internal/redact"
 )
 
 // profileText renders one runtime profile as bounded text. It is compiled
@@ -20,13 +22,24 @@ func profileText(name string) DiagnosticsProfile {
 		// (pprof's debug=2 path buffers the whole dump first).
 		buf := make([]byte, diagnosticsProfileMaxBytes)
 		n := runtime.Stack(buf, true)
-		return DiagnosticsProfile{Name: name, Text: strings.ToValidUTF8(string(buf[:n]), ""), Truncated: n == len(buf)}
+		return scrubbedProfile(name, string(buf[:n]), n == len(buf))
 	}
 	w := &cappedWriter{limit: diagnosticsProfileMaxBytes}
 	if profile := pprof.Lookup(name); profile != nil {
 		_ = profile.WriteTo(w, 1)
 	}
-	return DiagnosticsProfile{Name: name, Text: strings.ToValidUTF8(w.buf.String(), ""), Truncated: w.truncated}
+	return scrubbedProfile(name, w.buf.String(), w.truncated)
+}
+
+// scrubbedProfile removes the home-directory user name a build without
+// -trimpath writes into every frame (CORE-0682), then re-applies the size
+// bound, since the marker can be longer than the name it replaces.
+func scrubbedProfile(name, text string, truncated bool) DiagnosticsProfile {
+	text = redact.HomePaths(text)
+	if len(text) > diagnosticsProfileMaxBytes {
+		text, truncated = text[:diagnosticsProfileMaxBytes], true
+	}
+	return DiagnosticsProfile{Name: name, Text: strings.ToValidUTF8(text, ""), Truncated: truncated}
 }
 
 // errProfileCapReached stops a profile write once cappedWriter is full, so the

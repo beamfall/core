@@ -41,6 +41,18 @@ func TestLogLineRedactsSecretsPathsAndAddresses(t *testing.T) {
 			want:       []string{"client:" + IPMarker, "feed:" + IPMarker, "addr:" + IPMarker, "host:" + IPMarker + ":"},
 			wantAbsent: []string{"192.168.1.7", "10.0.0.9", "2001:db8::7", "198.51.100.7"},
 		},
+		{ // #nosec G101 -- redaction test inputs, not credentials.
+			name:       "url userinfo, cookie header and credential query (CORE-0682)",
+			in:         `msg="source failed" src=smb://admin:pw9@nas/media err="upstream Set-Cookie: sid=ck9; Path=/" live=/live/cam?user=a&password=qp9 recovery_key=rk9 pairingCode=pc9`,
+			want:       []string{"smb://" + Marker + "@nas/media", "Set-Cookie: " + Marker, "&password=" + Marker, "recovery_key=" + Marker, "pairingCode=" + Marker},
+			wantAbsent: []string{"admin:pw9", "ck9", "qp9", "rk9", "pc9"},
+		},
+		{
+			name:       "email addresses (CORE-0682)",
+			in:         `msg="invite sent" to=someone.x+tag@example.co.uk module=golang.org/x/net@v0.30.0`,
+			want:       []string{"to=" + EmailMarker, "golang.org/x/net@v0.30.0"},
+			wantAbsent: []string{"someone.x", "example.co.uk"},
+		},
 		{
 			name: "times and durations stay readable",
 			in:   `time=2026-11-14T22:16:17.123Z level=INFO msg=done elapsed=1.5s ratio=0.75`,
