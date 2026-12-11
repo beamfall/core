@@ -1220,6 +1220,11 @@
       ]
     },
     {
+      "field": "deletetheme",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "deletewebhook",
       "effect": "write",
       "tier": "admin"
@@ -4449,6 +4454,16 @@
       ]
     },
     {
+      "field": "resolvedtheme",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "layers",
+        "resolution",
+        "themeID"
+      ]
+    },
+    {
       "field": "respondextension",
       "effect": "write",
       "tier": "session",
@@ -4906,6 +4921,19 @@
       ]
     },
     {
+      "field": "savetheme",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "createdAt",
+        "document",
+        "repairs",
+        "selected",
+        "themeID",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "savewebhook",
       "effect": "write",
       "tier": "admin",
@@ -5134,6 +5162,17 @@
         "state",
         "title",
         "total"
+      ]
+    },
+    {
+      "field": "serverdefaulttheme",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "accentColor",
+        "document",
+        "repairs",
+        "updatedAt"
       ]
     },
     {
@@ -5919,6 +5958,17 @@
       ]
     },
     {
+      "field": "setserverdefaulttheme",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "accentColor",
+        "document",
+        "repairs",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "setskipdetectionenabled",
       "effect": "write",
       "tier": "admin",
@@ -6488,6 +6538,19 @@
         "durationMs",
         "ok",
         "statusClass"
+      ]
+    },
+    {
+      "field": "themes",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "createdAt",
+        "document",
+        "repairs",
+        "selected",
+        "themeID",
+        "updatedAt"
       ]
     },
     {

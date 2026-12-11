@@ -1100,6 +1100,8 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"media_artwork_action.state":          "pending",
 		"media_document.kind":                 "transcript",
 		"collection_share.grantee_kind":       "profile",
+		"profile_theme.document":              `{"schema_version":3}`,
+		"server_theme_default.document":       `{"schema_version":3}`,
 		"live_source_identity_key.key_check":  []byte("fixture-live-source-id-key-check"),
 		"live_source_identity_alias.identity": []byte("fixture-live-source-id-alias-001"),
 		"home_layout_document.scope":          "profile",

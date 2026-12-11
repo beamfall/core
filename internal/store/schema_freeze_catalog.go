@@ -231,4 +231,7 @@ package store
 // media_field_date (field, value_ms) index with (field, value_ms, media_id) so
 // a date-field browse pages in date order from the index alone; benchmarked by
 // BenchmarkLibraryBrowseDateHistogram100k.
-const schemaFreezeCatalogMigrations = 172
+// CORE-1178 adds 0179_profile_theme: per-Profile theme documents and the
+// owner's single-row server default theme, read by the theme API only, off
+// the entity-query hot path.
+const schemaFreezeCatalogMigrations = 173

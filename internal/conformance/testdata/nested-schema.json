@@ -8572,6 +8572,10 @@
     ]
   },
   {
+    "field": "deletetheme",
+    "kind": "scalar"
+  },
+  {
     "field": "deletewebhook",
     "kind": "object"
   },
@@ -59183,6 +59187,28 @@
     ]
   },
   {
+    "field": "resolvedtheme",
+    "kind": "object",
+    "children": [
+      {
+        "name": "layers",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "resolution",
+        "kind": "scalar"
+      },
+      {
+        "name": "themeID",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "respondextension",
     "kind": "object",
     "children": [
@@ -62388,6 +62414,84 @@
     ]
   },
   {
+    "field": "savetheme",
+    "kind": "object",
+    "children": [
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "document",
+        "kind": "scalar"
+      },
+      {
+        "name": "repairs",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "from",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            },
+            {
+              "name": "role",
+              "kind": "scalar"
+            },
+            {
+              "name": "scheme",
+              "kind": "scalar"
+            },
+            {
+              "name": "to",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "from",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          },
+          {
+            "name": "role",
+            "kind": "scalar"
+          },
+          {
+            "name": "scheme",
+            "kind": "scalar"
+          },
+          {
+            "name": "to",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "selected",
+        "kind": "scalar"
+      },
+      {
+        "name": "themeID",
+        "kind": "scalar"
+      },
+      {
+        "name": "updatedAt",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "savewebhook",
     "kind": "object",
     "children": [
@@ -64085,6 +64189,76 @@
       },
       {
         "name": "total",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "serverdefaulttheme",
+    "kind": "object",
+    "children": [
+      {
+        "name": "accentColor",
+        "kind": "scalar"
+      },
+      {
+        "name": "document",
+        "kind": "scalar"
+      },
+      {
+        "name": "repairs",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "from",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            },
+            {
+              "name": "role",
+              "kind": "scalar"
+            },
+            {
+              "name": "scheme",
+              "kind": "scalar"
+            },
+            {
+              "name": "to",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "from",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          },
+          {
+            "name": "role",
+            "kind": "scalar"
+          },
+          {
+            "name": "scheme",
+            "kind": "scalar"
+          },
+          {
+            "name": "to",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "updatedAt",
         "kind": "scalar"
       }
     ]
@@ -76709,6 +76883,76 @@
     ]
   },
   {
+    "field": "setserverdefaulttheme",
+    "kind": "object",
+    "children": [
+      {
+        "name": "accentColor",
+        "kind": "scalar"
+      },
+      {
+        "name": "document",
+        "kind": "scalar"
+      },
+      {
+        "name": "repairs",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "from",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            },
+            {
+              "name": "role",
+              "kind": "scalar"
+            },
+            {
+              "name": "scheme",
+              "kind": "scalar"
+            },
+            {
+              "name": "to",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "from",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          },
+          {
+            "name": "role",
+            "kind": "scalar"
+          },
+          {
+            "name": "scheme",
+            "kind": "scalar"
+          },
+          {
+            "name": "to",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "updatedAt",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "setskipdetectionenabled",
     "kind": "object",
     "children": [
@@ -79244,6 +79488,84 @@
       },
       {
         "name": "statusClass",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "themes",
+    "kind": "object",
+    "children": [
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "document",
+        "kind": "scalar"
+      },
+      {
+        "name": "repairs",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "from",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            },
+            {
+              "name": "role",
+              "kind": "scalar"
+            },
+            {
+              "name": "scheme",
+              "kind": "scalar"
+            },
+            {
+              "name": "to",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "from",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar"
+          },
+          {
+            "name": "role",
+            "kind": "scalar"
+          },
+          {
+            "name": "scheme",
+            "kind": "scalar"
+          },
+          {
+            "name": "to",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "selected",
+        "kind": "scalar"
+      },
+      {
+        "name": "themeID",
+        "kind": "scalar"
+      },
+      {
+        "name": "updatedAt",
         "kind": "scalar"
       }
     ]

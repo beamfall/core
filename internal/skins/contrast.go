@@ -7,9 +7,9 @@
 // in beamfall-design-system/tokens/lib.mjs (srgbToLinear / luminance /
 // contrastRatio); the two MUST agree, so any change here changes there too.
 //
-// TODO(CORE-1178): wire theme validation into store/graph/conformance. Until then
-// this package is an intentional leaf: contrast math only, no persistence or
-// client-visible surface.
+// Theme documents (ADR-0231) are validated and repaired by internal/theme,
+// which ports the design-system resolver; this package stays the v2 Skin
+// contrast check with no persistence or client-visible surface.
 package skins
 
 import (

@@ -176,17 +176,23 @@ var originalScopedFields = []string{
 	"fixmatchpreview",
 	"fixmatchsources",
 	"clearmediaordinal",
-	"fixmatch",           // PIPE-1 (ADR-0003 §4): re-identify + pin
-	"foldertree",         // WEB-5C (ADR-0061): manager-scoped bounded folder/file tree read
-	"unmatchedqueue",     // PIPE-1 (ADR-0003 §4): Unmatched-queue read
-	"dismissunmatched",   // PIPE-1/WEB-5G (ADR-0003 §4): dismiss an Unmatched-queue entry
-	"addmediaexternalid", // PIPE-1/WEB-5G (ADR-0003 §4): attach a manual external ID
-	"rotatemedia",        // CORE-2991: per-Media photo orientation override
-	"navoverride",        // WEB-5J (ADR-0061 §Layout editor): current nav/layout override blob
-	"navoverridehistory", // WEB-5J (ADR-0061 §Layout editor): audit log of prior overrides
-	"setnavoverride",     // WEB-5J (ADR-0061 §Layout editor): apply partial override patch
-	"resetnavoverride",   // WEB-5J (ADR-0061 §Layout editor): clear all overrides
-	"restorenavoverride", // WEB-5J (ADR-0061 §Layout editor): restore a history entry
+	"fixmatch",              // PIPE-1 (ADR-0003 §4): re-identify + pin
+	"foldertree",            // WEB-5C (ADR-0061): manager-scoped bounded folder/file tree read
+	"unmatchedqueue",        // PIPE-1 (ADR-0003 §4): Unmatched-queue read
+	"dismissunmatched",      // PIPE-1/WEB-5G (ADR-0003 §4): dismiss an Unmatched-queue entry
+	"addmediaexternalid",    // PIPE-1/WEB-5G (ADR-0003 §4): attach a manual external ID
+	"rotatemedia",           // CORE-2991: per-Media photo orientation override
+	"themes",                // CORE-1178
+	"serverdefaulttheme",    // CORE-1178
+	"resolvedtheme",         // CORE-1178
+	"savetheme",             // CORE-1178
+	"deletetheme",           // CORE-1178
+	"setserverdefaulttheme", // CORE-1178
+	"navoverride",           // WEB-5J (ADR-0061 §Layout editor): current nav/layout override blob
+	"navoverridehistory",    // WEB-5J (ADR-0061 §Layout editor): audit log of prior overrides
+	"setnavoverride",        // WEB-5J (ADR-0061 §Layout editor): apply partial override patch
+	"resetnavoverride",      // WEB-5J (ADR-0061 §Layout editor): clear all overrides
+	"restorenavoverride",    // WEB-5J (ADR-0061 §Layout editor): restore a history entry
 	"importers",
 	"importstatus",
 	"job",
