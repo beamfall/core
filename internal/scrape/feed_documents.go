@@ -81,3 +81,46 @@ func itemDocumentLinks(item *xmlNode, mapping plugin.DocumentMapping) []FeedDocu
 	}
 	return links
 }
+
+// FeedItemResults maps each feed item with an identity through the scraper's
+// "media."-namespaced FieldMap entries (CORE-3860), keyed by the item's GUID
+// as ParseFeed derives it. Paths resolve inside the item, so "item.pubDate"
+// reads that item's own element, and the scraper's Transforms and FieldTypes
+// apply as they do for a lookup. Items that resolve no field are omitted.
+func FeedItemResults(data []byte, spec plugin.ScraperSpec) (map[string]Result, error) {
+	fieldMap := map[string]string{}
+	for key, path := range spec.FieldMap {
+		if strings.HasPrefix(key, "media.") {
+			fieldMap[key] = path
+		}
+	}
+	if len(fieldMap) == 0 {
+		return nil, nil
+	}
+	root, err := parseXML(data)
+	if err != nil || len(root.children) != 1 {
+		return nil, errors.New("scrape: invalid feed document")
+	}
+	items := findElements([]*xmlNode{root}, "item")
+	entryOf := rssEntryOf
+	if len(items) == 0 {
+		items = findElements([]*xmlNode{root}, "entry")
+		entryOf = atomEntryOf
+	}
+	out := map[string]Result{}
+	for _, item := range items {
+		entry := entryOf(item)
+		if entry.GUID == "" {
+			continue
+		}
+		scope := &xmlNode{children: []*xmlNode{item}}
+		result := mapResult(spec, fieldMap, nil, nil, func(path string) (any, bool) {
+			value, ok := resolveXMLPath(scope, path)
+			return value, ok
+		})
+		if len(result.Fields) > 0 {
+			out[entry.GUID] = result
+		}
+	}
+	return out, nil
+}
