@@ -239,15 +239,20 @@ func (inertFeedSearcher) SearchFeeds(context.Context, string) ([]graph.FeedSearc
 
 func stageTestBundle(t *testing.T, dataDir string, executable []plugin.Bundle, bundle plugin.Bundle) {
 	t.Helper()
+	inventory, err := plugin.OpenInventory(filepath.Join(dataDir, "plugins", "inventory"), executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageTestBundleIn(t, inventory, bundle)
+}
+
+func stageTestBundleIn(t *testing.T, inventory *plugin.Inventory, bundle plugin.Bundle) {
+	t.Helper()
 	raw, err := json.Marshal(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(raw)
-	inventory, err := plugin.OpenInventory(filepath.Join(dataDir, "plugins", "inventory"), executable)
-	if err != nil {
-		t.Fatal(err)
-	}
 	_, err = inventory.Stage(plugin.StageBundleRequest{
 		Artifact: raw,
 		Origin:   plugin.BundleOriginSideloaded,
@@ -391,5 +396,49 @@ func writeTestInventory(t *testing.T, path string, state testInventoryState) {
 	}
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Hot reload must report every plugin that went live, including declarative
+// ones (skins) that have no WASM runtime to sync (CORE-3972).
+func TestHotReloadReportsDeclarativePlugins(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "inventory")
+	base := testBundle(testPathPluginID)
+	inventory, err := plugin.OpenInventory(dir, []plugin.Bundle{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := func(b plugin.Bundle) {
+		t.Helper()
+		stageTestBundleIn(t, inventory, b)
+	}
+	host, err := wasmrt.NewHost(ctx, wasmrt.HostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close(ctx)
+	reloader := &wasmHotReloader{inventory: inventory, host: host, deps: &wasmBridgeDeps{}}
+
+	skin := testBundle("dev-hello-skin")
+	other := testBundle("dev-hello-other")
+	stage(skin)
+	stage(other)
+	res, err := reloader.ApplyStagedPlugins(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"dev-hello-other", "dev-hello-skin"}; !res.Applied || !slices.Equal(res.Loaded, want) {
+		t.Fatalf("first apply = %+v, want applied with loaded %v", res, want)
+	}
+
+	skin.Version = "1.1.0"
+	stage(skin)
+	res, err = reloader.ApplyStagedPlugins(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"dev-hello-skin"}; !slices.Equal(res.Reloaded, want) || len(res.Loaded) != 0 {
+		t.Fatalf("second apply = %+v, want reloaded %v", res, want)
 	}
 }
