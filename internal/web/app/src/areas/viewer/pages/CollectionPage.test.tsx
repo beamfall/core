@@ -245,7 +245,7 @@ describe("CollectionPage", () => {
     expect(confirm).toHaveTextContent("You can restore it from Manage.");
     await user.click(within(confirm).getByRole("button", { name: "Move to trash" }));
 
-    expect(deleteCollection).toHaveBeenCalledWith("c1", undefined, expect.any(Number));
+    expect(deleteCollection).toHaveBeenCalledWith("c1");
     expect(await screen.findByTestId("path")).toHaveTextContent("/collections");
   });
 

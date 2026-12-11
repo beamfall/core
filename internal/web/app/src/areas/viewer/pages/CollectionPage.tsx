@@ -103,9 +103,7 @@ export function CollectionPage() {
     try {
       const found = await fetchCollection(libraryId, collectionId);
       setCollection(found);
-      setItems(
-        found ? await fetchCollectionItems(collectionId, undefined, found.memberCount) : [],
-      );
+      setItems(found ? await fetchCollectionItems(collectionId, undefined, found.memberCount) : []);
     } catch {
       setFailed(true);
     }
