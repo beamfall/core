@@ -42,8 +42,20 @@ type UnmatchedRecordInfo struct {
 // see. The store read applies the reveal-and-Library filter and fails closed on
 // Library-less (operator-global) records, so this resolver adds no visibility
 // logic of its own.
-func (h *Handler) unmatchedRecords(ctx context.Context, scope auth.Scope, _ request) ([]UnmatchedRecordInfo, error) {
-	records, err := h.store.UnmatchedRecords(ctx, scope.LibraryFilter())
+func (h *Handler) unmatchedRecords(ctx context.Context, scope auth.Scope, req request) ([]UnmatchedRecordInfo, error) {
+	filter := scope.LibraryFilter()
+	var records []store.UnmatchedRecord
+	var err error
+	if recordID := trimmedVariable(req, "recordID"); recordID != "" {
+		var record store.UnmatchedRecord
+		record, err = h.store.UnmatchedRecordByID(ctx, recordID, filter)
+		if errors.Is(err, store.ErrUnmatchedRecordNotFound) || (err == nil && !record.ResolvedAt.IsZero()) {
+			return []UnmatchedRecordInfo{}, nil
+		}
+		records = []store.UnmatchedRecord{record}
+	} else {
+		records, err = h.store.UnmatchedRecords(ctx, filter)
+	}
 	if err != nil {
 		return nil, err
 	}

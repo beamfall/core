@@ -220,6 +220,14 @@
       "availability": "shipped"
     },
     {
+      "id": "console.audiobook-health",
+      "surface": "core-web",
+      "category": "library-scanning",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
       "id": "console.activity",
       "surface": "core-web",
       "category": "logging",

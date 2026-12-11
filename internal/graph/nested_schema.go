@@ -149,6 +149,7 @@ var resultTypes = map[string]any{
 	"stagedrestore":                 StagedRestoreInfo{},
 	"backupkeystatus":               BackupKeyStatusInfo{},
 	"backupstatus":                  BackupStatusInfo{},
+	"libraryhealthissues":           LibraryHealthIssuePageInfo{},
 	"libraryhealthitems":            HealthItemInfo{},
 	"libraryduplicategroups":        DuplicateGroupInfo{},
 	"metadataexport":                MetadataExportInfo{},

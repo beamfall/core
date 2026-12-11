@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router";
 import { reasonLabel } from "@/components/assign/matchLabels";
 import { EmptyLine, ErrorLine, ErrorState, ManageSection } from "@/components/beamfall/workbench";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +20,11 @@ import { formatDateTime } from "../../lib/schedule";
 import { CreateMediaForm } from "./CreateMediaForm";
 import { SuppressionPanel, suppressionScopeLabel } from "./SuppressionPanel";
 
+export function UnmatchedRecordPage() {
+  const { recordID = "" } = useParams();
+  return <RecordInbox key={recordID} libraryID="" recordID={recordID} />;
+}
+
 /**
  * RecordInbox is the Media-INDEPENDENT Unmatched Record review surface
  * (ADR-0068). It is deliberately separate from the Media-keyed scan queue above
@@ -27,9 +33,11 @@ import { SuppressionPanel, suppressionScopeLabel } from "./SuppressionPanel";
  * scoped suppression (METAPARITY-7) both key on the RECORD.
  */
 export function RecordInbox({
+  recordID,
   libraryID,
   libraries,
 }: {
+  recordID?: string;
   libraryID: string;
   libraries?: LibraryInfo[];
 }) {
@@ -37,6 +45,7 @@ export function RecordInbox({
   const [records, setRecords] = useState<UnmatchedRecordInfo[]>([]);
   const [suppressions, setSuppressions] = useState<UnmatchedSuppressionInfo[]>([]);
   const [activeID, setActiveID] = useState("");
+  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
   const [resetError, setResetError] = useState("");
@@ -45,16 +54,18 @@ export function RecordInbox({
   const load = useCallback(async () => {
     try {
       const [pending, active] = await Promise.all([
-        fetchUnmatchedRecords(),
-        fetchUnmatchedSuppressions(),
+        fetchUnmatchedRecords(recordID),
+        fetchUnmatchedSuppressions(recordID),
       ]);
       setRecords(pending);
       setSuppressions(active);
       setLoadFailed(false);
     } catch {
       setLoadFailed(true);
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [recordID]);
 
   useEffect(() => {
     void load();
@@ -75,11 +86,23 @@ export function RecordInbox({
       </ManageSection>
     );
   }
+  if (recordID && records.length === 0) {
+    return (
+      <ManageSection title={t("bookHealthReviewRefusal")}>
+        <EmptyLine message={notice || t(loading ? "loading" : "unmatchedEmpty")} />
+      </ManageSection>
+    );
+  }
   if (records.length === 0 && suppressions.length === 0) return null;
 
-  const sectionTitle =
-    records.length === 0 ? t("unmatchedSuppressActive") : t("unmatchedCreateHeading");
-  const sectionLead = records.length === 0 ? undefined : t("unmatchedCreateLead");
+  const sectionTitle = t(
+    recordID
+      ? "bookHealthReviewRefusal"
+      : records.length === 0
+        ? "unmatchedSuppressActive"
+        : "unmatchedCreateHeading",
+  );
+  const sectionLead = !recordID && records.length > 0 ? t("unmatchedCreateLead") : undefined;
 
   return (
     <ManageSection title={sectionTitle} lead={sectionLead}>
@@ -163,12 +186,21 @@ export function RecordInbox({
           </ul>
           {active ? (
             <div key={active.id} className="grid gap-3">
-              <CreateMediaForm
-                record={active}
-                libraryID={libraryID}
-                libraries={libraries}
-                onCreated={onCreated}
-              />
+              {recordID ? (
+                <div className="grid justify-items-start gap-2">
+                  <p className="text-sm text-muted-foreground">{t("bookHealthRefusalNextStep")}</p>
+                  <Button asChild size="sm" variant="outline">
+                    <Link to="/console/libraries">{t("libraries")}</Link>
+                  </Button>
+                </div>
+              ) : (
+                <CreateMediaForm
+                  record={active}
+                  libraryID={libraryID}
+                  libraries={libraries}
+                  onCreated={onCreated}
+                />
+              )}
               <SuppressionPanel
                 record={active}
                 suppressions={suppressions.filter(

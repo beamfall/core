@@ -170,6 +170,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"LibraryHealthApplies":                    {},
 	"LibraryHealthBulkItems":                  {},
 	"LibraryHealthCounts":                     {},
+	"LibraryHealthIssues":                     {},
 	"LibraryHealthItems":                      {},
 	"LibraryIndexStatuses":                    {},
 	"LibraryPluginID":                         {},

@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setIdentityEpochSignal } from "@/lib/api";
 import {
@@ -13,7 +14,7 @@ import {
 import { I18nProvider } from "@/lib/i18n";
 import { formatDateTime } from "../../lib/schedule";
 import { CreateMediaForm } from "./CreateMediaForm";
-import { RecordInbox } from "./RecordInbox";
+import { RecordInbox, UnmatchedRecordPage } from "./RecordInbox";
 
 vi.mock("@/lib/graphql", () => ({
   fetchUnmatchedRecords: vi.fn(),
@@ -65,6 +66,26 @@ async function openRecord(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("RecordInbox", () => {
+  it("opens the targeted refusal without treating its directory as a media file", async () => {
+    render(
+      <MemoryRouter initialEntries={["/manage/unmatched/urec-1"]}>
+        <I18nProvider>
+          <Routes>
+            <Route path="/manage/unmatched/:recordID" element={<UnmatchedRecordPage />} />
+          </Routes>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Correct the source folder or tags/)).toBeVisible();
+    expect(fetchUnmatchedRecords).toHaveBeenCalledWith("urec-1");
+    expect(fetchUnmatchedSuppressions).toHaveBeenCalledWith("urec-1");
+    expect(screen.getByRole("link", { name: "Libraries" })).toHaveAttribute(
+      "href",
+      "/console/libraries",
+    );
+    expect(screen.queryByRole("button", { name: "Create Media" })).not.toBeInTheDocument();
+  });
+
   // METAPARITY-6 (ADR-0068): the hand-authored create path — required title,
   // optional year, and an explicit "no external ID" statement.
   it("creates a hand-authored Media with no external ID", async () => {
