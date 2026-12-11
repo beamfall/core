@@ -25,6 +25,10 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SetServerDefaultTheme":                 {}, // Profile theme documents and the server default theme (CORE-1178)
 	"FirstMediaForEntity":                   {},
 	"SubscriptionEntryForMedia":             {},
+	"SeedFolderPath":                        {}, // Podcast seed-from-folder review; Accept logs ActivitySubscriptionSeed (CORE-2964)
+	"SkipSubscriptionSeedFolder":            {}, // Podcast seed-from-folder review; Accept logs ActivitySubscriptionSeed (CORE-2964)
+	"SubscriptionSeedFolder":                {}, // Podcast seed-from-folder review; Accept logs ActivitySubscriptionSeed (CORE-2964)
+	"SubscriptionSeedFolders":               {}, // Podcast seed-from-folder review; Accept logs ActivitySubscriptionSeed (CORE-2964)
 	"ContainerMediaCounts":                  {},
 	"APITokens":                             {},
 	"AccessGrantsForProfile":                {},

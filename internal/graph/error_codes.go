@@ -436,6 +436,8 @@ var clientErrorCodes = map[string]ErrorCode{
 	"scan preview token was already used":                                                  ErrorCodeConflict,
 	"scan preview token has expired":                                                       ErrorCodeConflict,
 	"sonic analysis is not available on this server":                                       ErrorCodeConflict,
+	"seeding from a folder is not available on this server":                                ErrorCodeConflict,
+	"no pending seed folder at that path":                                                  ErrorCodeNotFound,
 	"scan preview is stale because the library changed":                                    ErrorCodeConflict,
 	"live page cursor is invalid or stale; restart from the first page":                    ErrorCodeConflict,
 	"watch party join code expired":                                                        ErrorCodeConflict,
