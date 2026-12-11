@@ -152,6 +152,34 @@ describe("OperationsControls", () => {
     expect(fetchOperationsGovernor).toHaveBeenCalled();
   });
 
+  it("reads the governor counts as one compact status row, not a tile strip (CWEB-18)", async () => {
+    renderPanel();
+    await openGovernor();
+    await screen.findByText("Generation allowed");
+
+    const row = screen.getByRole("group", { name: "Governor status" });
+    expect(within(row).getByText("Generation workers")).toBeVisible();
+    expect(within(row).getByText("Active transcodes")).toBeVisible();
+    expect(row.querySelector(".console-card")).toBeNull();
+  });
+
+  it("shows low-power mode as a neutral chip, not an iris pill (CWEB-18)", async () => {
+    vi.mocked(fetchOperationsGovernor).mockResolvedValue({
+      ...governorAvailable,
+      lowPowerMode: true,
+    });
+    renderPanel();
+    await openGovernor();
+
+    await screen.findByText("Generation allowed");
+    const chips = screen
+      .getAllByText("Low-power mode")
+      .map((el) => el.closest(".status-chip"))
+      .filter((el) => el !== null);
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).not.toHaveClass("is-iris");
+  });
+
   it("renders the unwired state when the governor is not available", async () => {
     vi.mocked(fetchOperationsGovernor).mockResolvedValue({
       ...governorAvailable,
@@ -310,6 +338,15 @@ describe("OperationsControls", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => expect(retryJob).toHaveBeenCalledWith("job-1"));
+  });
+
+  it("offers no Retry on a completed job, only on failed or canceled ones (CWEB-18)", async () => {
+    vi.mocked(fetchConsoleJobs).mockResolvedValue([
+      job({ id: "done", status: "completed", finishedAt: new Date().toISOString() }),
+    ]);
+    renderPanel();
+    await screen.findByText("Scan");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("shows the server's refusal when conversion is disabled", async () => {
