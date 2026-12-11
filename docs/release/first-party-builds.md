@@ -40,17 +40,33 @@ The catalog is a `beamfall.first-party-builds/v1` manifest, parsed strictly by
 
 ## How each client pipeline contributes its record
 
-Each client release pipeline (apple-ui, android and any other native client) writes one **build
-record file** per release: a `beamfall.first-party-builds/v1` manifest holding only the builds that
-pipeline ships, plus, if it owns one, the rollback floor of its own surface. It should:
+Each native client release pipeline writes one **build record file** per release: a
+`beamfall.first-party-builds/v1` manifest holding only the builds that pipeline ships, plus, if it
+owns one, the rollback floor of its own surface. It should:
 
-1. Write the record after the artifact is final, taking `artifactHash` from the exact bytes it
-   publishes, `buildID` from the value the client sends in its client contract, and a `sequence`
-   that increases with every release of that surface.
+1. Stamp the build with the identity its record names: `buildID` is the value the client sends in
+   its client contract, `sequence` increases with every release of that surface, and
+   `artifactHash` is the client's **build identity digest**, a SHA-256 over recorded source state
+   (identity version, surface, build ID, commit, version, build number, channel) that each client's
+   `script/client_build_identity.py` documents. It is not a hash of the shipped bytes: the App
+   Store and Google Play re-sign and split what they distribute, and an installed app cannot hash
+   its own package. A pipeline therefore refuses a dirty tree, whose identity names no commit.
 2. Check the record with Core's own parser:
-   `beamfall release build-catalog --manifest first-party-build.<surface>.json`.
-3. Publish it with the release as `first-party-build.<surface>.json` (one file per pipeline, or
-   per surface where a pipeline ships several).
+   `beamfall release build-catalog --manifest first-party-build.<name>.json`.
+3. Publish it with the release as `first-party-build.<name>.json` (one file per pipeline, or per
+   surface where a pipeline ships several). Names must differ across pipelines so the records can
+   share one directory.
+
+| Pipeline | Script | Record file | Builds |
+|---|---|---|---|
+| beamfall-apple, Developer ID Manager | `script/release_manager.sh` | `dist/manager-release/<version>/first-party-build.macos-manager.json` | `macos-manager`, `direct` |
+| beamfall-apple, App Store viewers | `script/release_app_store.sh` | `dist/app-store-release/<version>-<build>/first-party-build.apple-app-store.json` | `ios-viewer` (iPhone and iPad) and `tvos-viewer`, `appStore` |
+| beamfall-android, Play bundles | `script/release_bundles.sh` | `artifacts/release/<versionName>-<versionCode>/first-party-build.android-viewer.json` | `android-viewer` TV and mobile, `appStore` (or `--distribution direct`) |
+
+Each script checks its record with Core's parser when `BEAMFALL_CORE_REPO` names a Core checkout.
+`beamfall-apple`'s `script/build_apple_apps.sh --release-preflight` also writes
+`dist/first-party-builds.json`, but for unsigned preflight builds: it is not a release record and
+must not be assembled.
 
 ## Checking real client records against Core
 
