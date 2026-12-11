@@ -1,6 +1,7 @@
 package identify_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -104,5 +105,72 @@ func TestFixMatchWithoutParentLeavesAlbumLinkUnlocked(t *testing.T) {
 	}
 	if rows := albumLinks(t, st, "media-alpha"); len(rows) != 1 || rows[0].OperatorLocked {
 		t.Fatalf("album links = %+v, want one hydrated, unlocked link", rows)
+	}
+}
+
+// An album map's KindRelations link the album it hydrated to the artists a
+// sibling map hydrated from the release's credit, and a later lookup with
+// another credit replaces those links (CORE-3814).
+func TestKindRelationsLinkHydratedEntitiesToSiblings(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	bundles := demoBundles(plugin.ScraperSpec{ID: "lookup", EntityMaps: []plugin.EntityMap{
+		{Kind: "album", Relation: "album-track", Path: "$", NamePath: "title", KindRelations: map[string]string{"album-artist": "artist-credit"}},
+		{Kind: "artist", Relation: "artist-credit", Path: "credits", NamePath: "name"},
+	}})
+	demo := bundles["demo"]
+	demo.EntityKinds = []plugin.EntityKind{
+		{Name: "album", Archetype: "collection", Relations: []plugin.RelationSpec{
+			{Name: "album-track", ToKind: plugin.MediaKindName, Cardinality: "one"},
+			{Name: "album-artist", ToKind: "artist", Cardinality: "many"},
+		}},
+		{Name: "artist", Archetype: "person", Relations: []plugin.RelationSpec{
+			{Name: "artist-credit", ToKind: plugin.MediaKindName, Cardinality: "many"},
+		}},
+	}
+	bundles["demo"] = demo
+	lookup := func(artists ...string) scrape.Result {
+		result := scrape.Result{Fields: map[string]any{"title": "Song"}}
+		album := scrape.EntityResult{Kind: "album", Relation: "album-track", Name: "Album B", LinkRelations: []string{"album-artist"}}
+		for i, name := range artists {
+			result.Entities = append(result.Entities, scrape.EntityResult{Kind: "artist", Relation: "artist-credit", Name: name})
+			album.Links = append(album.Links, scrape.EntityLink{Relation: "album-artist", Kind: "artist", Name: name, SortOrder: new(i)})
+		}
+		result.Entities = append([]scrape.EntityResult{album}, result.Entities...)
+		return result
+	}
+	engine := &fakeEngine{lookupResult: lookup("Artist One", "Artist Two")}
+	service := identify.NewService(engine, bundles, st)
+	service.SetEntities(st)
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	artistsOfAlbum := func() []string {
+		t.Helper()
+		albums := albumLinks(t, st, "media-alpha")
+		if len(albums) != 1 {
+			t.Fatalf("album links = %+v, want one", albums)
+		}
+		related, err := st.RelatedEntities(ctx, albums[0].Entity.ID, "album-artist", filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, entity := range related {
+			names = append(names, entity.Entity.Title)
+		}
+		return names
+	}
+
+	if err := service.Apply(ctx, "media-alpha", "demo", "lookup", "rec-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := artistsOfAlbum(); !slices.Equal(got, []string{"Artist One", "Artist Two"}) {
+		t.Fatalf("album artists = %v", got)
+	}
+	engine.lookupResult = lookup("Artist Three")
+	if err := service.Apply(ctx, "media-alpha", "demo", "lookup", "rec-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := artistsOfAlbum(); !slices.Equal(got, []string{"Artist Three"}) {
+		t.Fatalf("album artists after a new credit = %v, want the new credit only", got)
 	}
 }

@@ -37,6 +37,9 @@ type ChildRow struct {
 	Index      *int    `json:"index,omitempty"`
 	Year       *int    `json:"year,omitempty"`
 	ArtworkURL *string `json:"artworkURL,omitempty"`
+	// Detail holds the listing's Detail values that tell otherwise alike
+	// rows apart (country, format), in declaration order.
+	Detail []string `json:"detail,omitempty"`
 }
 
 // ListChildren walks the declared listing for a candidate. Later levels use
@@ -196,10 +199,13 @@ func (e *Engine) childRows(ctx context.Context, spec plugin.ScraperSpec, listing
 	if err != nil {
 		return nil, fmt.Errorf("scrape: scraper %q: %w", spec.ID, err)
 	}
-	node, _ := resolveJSONNode(root, substituteConfig(listing.ItemsPath, config, identity))
-	elements, ok := node.([]any)
-	if !ok {
-		return nil, fmt.Errorf("scrape: scraper %q: child items path %q did not resolve to an array", spec.ID, listing.ItemsPath)
+	groups := []any{root}
+	if listing.GroupsPath != "" {
+		node, _ := resolveJSONNode(root, substituteConfig(listing.GroupsPath, config, identity))
+		var ok bool
+		if groups, ok = node.([]any); !ok {
+			return nil, fmt.Errorf("scrape: scraper %q: child groups path %q did not resolve to an array", spec.ID, listing.GroupsPath)
+		}
 	}
 
 	limit := listing.MaxItems
@@ -207,14 +213,41 @@ func (e *Engine) childRows(ctx context.Context, spec plugin.ScraperSpec, listing
 		limit = 200
 	}
 	limit = min(limit, 500)
-	rows := make([]ChildRow, 0, min(len(elements), limit))
-	for _, element := range elements {
-		if row, ok := mapChildRow(element, listing, spec.ArtworkBaseURL, config); ok {
-			rows = append(rows, row)
-			if len(rows) == limit {
-				break
+	var rows []ChildRow
+	// Rows flatten in group order, then item order; MaxItems caps the total.
+	for _, group := range groups {
+		node, _ := resolveJSONNode(group, substituteConfig(listing.ItemsPath, config, identity))
+		elements, ok := node.([]any)
+		if !ok {
+			if listing.GroupsPath != "" {
+				continue // a group without items (an empty disc) adds no rows
+			}
+			return nil, fmt.Errorf("scrape: scraper %q: child items path %q did not resolve to an array", spec.ID, listing.ItemsPath)
+		}
+		var groupSequence *string
+		if listing.GroupSequence != "" {
+			if raw, ok := resolveJSONScalar(group, substituteConfig(listing.GroupSequence, config, identity)); ok {
+				if value, ok := childOrdinalText(raw); ok {
+					groupSequence = &value
+				}
 			}
 		}
+		for _, element := range elements {
+			row, ok := mapChildRow(element, listing, spec.ArtworkBaseURL, config)
+			if !ok {
+				continue
+			}
+			if groupSequence != nil {
+				row.Sequence = new(*groupSequence)
+			}
+			rows = append(rows, row)
+			if len(rows) == limit {
+				return rows, nil
+			}
+		}
+	}
+	if rows == nil {
+		rows = []ChildRow{}
 	}
 	return rows, nil
 }
@@ -265,6 +298,13 @@ func mapChildRow(element any, listing sdk.ChildListing, artworkBaseURL string, c
 		if parsed, err := url.Parse(artwork); err == nil && parsed.Hostname() != "" &&
 			(parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil {
 			row.ArtworkURL = &artwork
+		}
+	}
+	for _, path := range listing.Detail[:min(len(listing.Detail), sdk.MaxChildDetails)] {
+		if raw, ok := resolve(path); ok {
+			if value, _ := scalarString(raw); strings.TrimSpace(value) != "" {
+				row.Detail = append(row.Detail, strings.TrimSpace(value))
+			}
 		}
 	}
 	return row, true
