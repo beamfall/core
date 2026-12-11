@@ -184,7 +184,7 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 	case recordSourceEnd:
 		return transitionResult{accepted: true, lowered: session.noteSourceEndLocked(session.segmentStart(change.rung, change.segment))}
 	case advanceFrontier:
-		if session.run != change.run || session.proc == nil || session.currentRung != change.rungID || session.baseSegment != change.base {
+		if session.run != change.run || session.proc == nil || !session.emitsRungLocked(change.rungID) || session.baseSegment != change.base {
 			return transitionResult{}
 		}
 		session.frontier = max(session.frontier, change.scanned)

@@ -148,7 +148,7 @@ func (s *Sessions) handoffEncoder(key SessionKey, start *encoderStart, proc *ffm
 	live := s.liveStartLocked(start)
 	if live {
 		h.run, h.proc = run, proc
-		h.currentRung = rung.ID
+		h.currentRung, h.pairRung = rung.ID, run.pair
 		h.baseSegment, h.frontier = segment, segment-1
 		h.started = true
 		h.resumeSeconds = 0
@@ -227,7 +227,7 @@ func (s *Sessions) childReapedLocked(run *encoderRun) {
 	h := run.session
 	if h.run == run {
 		h.proc = nil
-		h.currentRung = ""
+		h.currentRung, h.pairRung = "", ""
 	}
 	if run.carry == nil || !s.liveStartLocked(run.carry) || run.carry.ctx.Err() != nil {
 		s.releaseEncoderLocked(h)

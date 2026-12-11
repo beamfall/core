@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2818,4 +2819,137 @@ func TestTerminatePlaybackStopsOnlyThatMediasTranscode(t *testing.T) {
 	if got := sessions.TerminatePlayback(ended.SessionID, ended.MediaID); got != 0 {
 		t.Fatalf("second TerminatePlayback = %d, want 0", got)
 	}
+}
+
+// multiRungFake is a transcoder that emits a rung pair from one process
+// (CORE-0025). Each pair start lays init and segments in both rung dirs.
+type multiRungFake struct {
+	*fakeTranscoder
+	pairs [][]string
+	procs []*ffmpeg.HLSProcess
+}
+
+func (f *multiRungFake) StartHLSSegmentsMulti(ctx context.Context, src string, outputs []ffmpeg.RungOutput, startSegment, segmentSeconds int) (*ffmpeg.HLSProcess, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var heights []string
+	for _, out := range outputs {
+		heights = append(heights, filepath.Base(out.Dir))
+		if err := os.WriteFile(filepath.Join(out.Dir, "init.mp4"), []byte("init"), 0o600); err != nil {
+			return nil, err
+		}
+		for i := startSegment; i < startSegment+max(f.segmentsToLay, 1); i++ {
+			if err := os.WriteFile(filepath.Join(out.Dir, fmt.Sprintf("seg%05d.m4s", i)), []byte("m4s"), 0o600); err != nil {
+				return nil, err
+			}
+		}
+	}
+	f.pairs = append(f.pairs, heights)
+	f.segmentStarts = append(f.segmentStarts, startSegment)
+	proc, err := f.child(ctx)
+	if err == nil {
+		f.procs = append(f.procs, proc)
+	}
+	return proc, err
+}
+
+func (f *multiRungFake) startCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.pairs) + len(f.renditions)
+}
+
+func liveProc(s *Sessions, key SessionKey) (*ffmpeg.HLSProcess, string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.sessions[key]
+	return session.proc, session.currentRung, session.pairRung
+}
+
+// TestDualRungSwitchServesFromRunningProcess proves one process emits the
+// requested rung and its lower neighbour (CORE-0025): a switch to the
+// neighbour is served by the same process, a switch to the third rung
+// replaces it, and the session holds one governor lease throughout.
+func TestDualRungSwitchServesFromRunningProcess(t *testing.T) {
+	t.Parallel()
+	g := governor.New()
+	transcoder := &multiRungFake{fakeTranscoder: &fakeTranscoder{holdChild: true, segmentsToLay: 4}}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	sessions.SetGovernor(g)
+	defer sessions.Close()
+	key := SessionKey{SessionID: "session-dual", MediaID: "media-dual"}
+	get := func(name string) {
+		t.Helper()
+		if _, err := sessions.FilePath(context.Background(), key, fakeSourcePath, 120, 1920, 1080, false, name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
+	get("720p/seg00000.m4s")
+	first, current, pair := liveProc(sessions, key)
+	if transcoder.startCount() != 1 || current != "720p" || pair != "480p" {
+		t.Fatalf("starts = %d, live rungs = %q+%q, want one process emitting 720p+480p", transcoder.startCount(), current, pair)
+	}
+	if got := transcoder.pairs[0]; !slices.Equal(got, []string{"720p", "480p"}) {
+		t.Fatalf("pair dirs = %v, want [720p 480p]", got)
+	}
+	if got := g.ActiveTranscodes(); got != 1 {
+		t.Fatalf("ActiveTranscodes = %d, want 1 while emitting two rungs", got)
+	}
+
+	// Switching to the neighbour rung is a file switch on the same process.
+	get("480p/seg00001.m4s")
+	get("720p/seg00002.m4s")
+	if proc, _, _ := liveProc(sessions, key); proc != first || transcoder.startCount() != 1 {
+		t.Fatalf("neighbour switch replaced the process: starts = %d, same = %v", transcoder.startCount(), proc == first)
+	}
+
+	// The third rung is not emitted, so the process is replaced, again as a
+	// pair: 1080p and its lower neighbour 720p.
+	get("1080p/seg00003.m4s")
+	second, current, pair := liveProc(sessions, key)
+	if second == first || transcoder.startCount() != 2 || current != "1080p" || pair != "720p" {
+		t.Fatalf("third-rung switch: starts = %d, replaced = %v, live = %q+%q, want 2, true, 1080p+720p", transcoder.startCount(), second != first, current, pair)
+	}
+	if transcoder.segmentStarts[1] != 3 {
+		t.Fatalf("replacement started at %d, want 3", transcoder.segmentStarts[1])
+	}
+	if got := g.ActiveTranscodes(); got != 1 {
+		t.Fatalf("ActiveTranscodes after replacement = %d, want 1", got)
+	}
+	if got := len(chargedKeys(sessions)); got != 1 {
+		t.Fatalf("charged keys = %d, want 1", got)
+	}
+}
+
+// TestDualRungLowestRungPairsUpward pairs the lowest rung with the rung
+// above it, and falls back to one rung when the transcoder refuses a pair.
+func TestDualRungLowestRungPairsUpward(t *testing.T) {
+	t.Parallel()
+	transcoder := &multiRungFake{fakeTranscoder: &fakeTranscoder{holdChild: true}}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	defer sessions.Close()
+	key := SessionKey{SessionID: "session-low", MediaID: "media-low"}
+	if _, err := filePath720(sessions, key, "480p/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	if _, current, pair := liveProc(sessions, key); current != "480p" || pair != "720p" {
+		t.Fatalf("live rungs = %q+%q, want 480p+720p", current, pair)
+	}
+
+	refusing := &refusingMultiFake{fakeTranscoder: &fakeTranscoder{holdChild: true}}
+	fallback := newTestSessions(t, refusing, t.TempDir(), nil)
+	defer fallback.Close()
+	if _, err := filePath720(fallback, key, "720p/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	if _, current, pair := liveProc(fallback, key); current != "720p" || pair != "" || len(refusing.renditions) != 1 {
+		t.Fatalf("refused pair: live = %q+%q, single starts = %d, want 720p alone", current, pair, len(refusing.renditions))
+	}
+}
+
+type refusingMultiFake struct{ *fakeTranscoder }
+
+func (refusingMultiFake) StartHLSSegmentsMulti(context.Context, string, []ffmpeg.RungOutput, int, int) (*ffmpeg.HLSProcess, error) {
+	return nil, ffmpeg.ErrMultiRungUnsupported
 }

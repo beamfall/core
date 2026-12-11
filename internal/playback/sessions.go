@@ -41,6 +41,14 @@ type Transcoder interface {
 	StartHLSSegments(ctx context.Context, src, dir string, startSegment, segmentSeconds int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
 }
 
+// multiRungTranscoder is a transcoder that emits a rung and its ladder
+// neighbour from one process (CORE-0025). It returns
+// ffmpeg.ErrMultiRungUnsupported, before spawning anything, for renditions
+// that cannot share a decode. *ffmpeg.Runner satisfies it.
+type multiRungTranscoder interface {
+	StartHLSSegmentsMulti(ctx context.Context, src string, outputs []ffmpeg.RungOutput, startSegment, segmentSeconds int) (*ffmpeg.HLSProcess, error)
+}
+
 // styledSubtitleExtractor is a transcoder that can pull a styled (ASS/SSA)
 // subtitle stream and its file's font attachments, so a text burn-in renders
 // with libass in the script's own fonts. *ffmpeg.Runner satisfies it.
@@ -206,6 +214,10 @@ type encoderRun struct {
 	paused      atomic.Bool
 	resumedAt   atomic.Int64 // UnixNano of last Resume(); floors stall check
 	live        *encderiv.LiveRun
+	// pair is the second rung this run's process emits beside the one it
+	// was started for, or "" for a single-rung run (CORE-0025). Set before
+	// spawn under the manager lock.
+	pair string
 }
 
 func (r *encoderRun) pauseIfIdle() {
@@ -386,10 +398,13 @@ type hlsSession struct {
 	// timeline lays out the audio-copy rung's segments at the source's own
 	// keyframes (CORE-0021); nil keeps the uniform grid.
 	timeline *keyframeTimeline
-	// currentRung is the rendition the live FFmpeg process encodes; "" until
-	// the first segment request starts one (one rendition per live session,
-	// ADR-0010 §8 — switching rungs replaces the process).
+	// currentRung is the rendition the live FFmpeg process was started for;
+	// "" until the first segment request starts one. pairRung is the ladder
+	// neighbour the same process also emits, or "" (one process per live
+	// session, at most two renditions, ADR-0010 §8 — a switch to a rung the
+	// process does not emit replaces it). See emitsRungLocked.
 	currentRung string
+	pairRung    string
 	// deliveredRung is the rendition whose media the viewer was last served,
 	// from a running encoder or from segments already on disk. Unlike
 	// currentRung it outlives the encoder: a finished encode is still what the
@@ -1599,7 +1614,7 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 		}
 		if session.proc != nil {
 			run = session.run
-			writes = session.currentRung == rung.ID && session.baseSegment <= max(segment, 0)
+			writes = session.emitsRungLocked(rung.ID) && session.baseSegment <= max(segment, 0)
 			s.mu.Unlock()
 			return run, writes, nil
 		}
@@ -1650,7 +1665,7 @@ func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKe
 func (s *Sessions) rungEncoder(session *hlsSession, rung Rung) (run *encoderRun, base int, tracked bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if session.state != sessionRunning || session.proc == nil || session.currentRung != rung.ID {
+	if session.state != sessionRunning || session.proc == nil || !session.emitsRungLocked(rung.ID) {
 		return nil, 0, false
 	}
 	return session.run, session.baseSegment, true
@@ -2108,7 +2123,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		}
 		if ready {
 			var resumeRun *encoderRun
-			if session.currentRung == rung.ID && requested >= 0 {
+			if session.emitsRungLocked(rung.ID) && requested >= 0 {
 				if requested > session.requestedFrontier {
 					session.requestedFrontier = requested
 				}
@@ -2154,7 +2169,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			segment = session.resumeSegmentLocked(rung)
 		}
 		old := session.run
-		if session.proc != nil && session.currentRung == rung.ID {
+		if session.proc != nil && session.emitsRungLocked(rung.ID) {
 			if requested >= 0 && requested > session.requestedFrontier {
 				session.requestedFrontier = requested
 			}
@@ -2205,9 +2220,11 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		} else {
 			session.requestedFrontier = segment
 		}
-		if mark, ok := session.evictedBelow[rung.ID]; ok && segment < mark {
-			// The new run produces the released segments again from here.
-			session.evictedBelow[rung.ID] = segment
+		for _, id := range []string{rung.ID, session.pairForLocked(rung).ID} {
+			if mark, ok := session.evictedBelow[id]; ok && segment < mark {
+				// The new run produces the released segments again from here.
+				session.evictedBelow[id] = segment
+			}
 		}
 		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		run := &encoderRun{session: session, ctx: runCtx, cancel: cancel, reaped: make(chan struct{}), exited: make(chan struct{})}
@@ -2251,9 +2268,83 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 		return s.transcoder.(keyframeTranscoder).StartHLSKeyframeSegments(ctx, session.src, rungDir, segment, timeline.segmentStart(segment), session.rendition(rung))
 	}
 	if session.durationSeconds > 0 {
+		if proc, tried, err := s.launchPairedEncoder(ctx, start, rung, segment); tried {
+			return proc, err
+		}
 		return s.transcoder.StartHLSSegments(ctx, session.src, rungDir, segment, rungSegmentSeconds(rung), session.rendition(rung))
 	}
 	return s.transcoder.StartHLS(ctx, session.src, rungDir, session.rendition(rung))
+}
+
+// launchPairedEncoder starts one process that emits rung and its ladder
+// neighbour (CORE-0025), so a switch between the two is a file switch. tried
+// is false when the session has no neighbour to pair, the transcoder cannot
+// pair, or the renditions cannot share a decode; the caller then starts rung
+// alone. The pair is recorded on the run before spawn, so the handoff
+// publishes it with the process.
+func (s *Sessions) launchPairedEncoder(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, bool, error) {
+	multi, ok := s.transcoder.(multiRungTranscoder)
+	if !ok {
+		return nil, false, nil
+	}
+	s.mu.Lock()
+	session := start.session
+	pair := session.pairForLocked(rung)
+	if pair.ID == "" {
+		s.mu.Unlock()
+		return nil, false, nil
+	}
+	outputs := []ffmpeg.RungOutput{
+		{Dir: filepath.Join(session.dir, rung.ID), Rendition: session.rendition(rung)},
+		{Dir: filepath.Join(session.dir, pair.ID), Rendition: session.rendition(pair)},
+	}
+	start.run.pair = pair.ID
+	s.mu.Unlock()
+	proc, err := multi.StartHLSSegmentsMulti(ctx, session.src, outputs, segment, rungSegmentSeconds(rung))
+	if errors.Is(err, ffmpeg.ErrMultiRungUnsupported) {
+		s.mu.Lock()
+		start.run.pair = ""
+		s.mu.Unlock()
+		return nil, false, nil
+	}
+	return proc, true, err
+}
+
+// emitsRungLocked reports whether the session's live process writes id.
+func (session *hlsSession) emitsRungLocked(id string) bool {
+	return id != "" && (session.currentRung == id || session.pairRung == id)
+}
+
+// pairForLocked is the ladder neighbour a process started for rung also
+// emits: the next lower rung, or the next higher when rung is the lowest. It
+// is the zero Rung when the session cannot pair: a copied or audio-only rung,
+// a keyframe timeline, a composed picture, an audio adjustment, an encrypted
+// or uploaded session, a segment length that differs, or a one-rung ladder.
+func (session *hlsSession) pairForLocked(rung Rung) Rung {
+	if session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
+		return Rung{}
+	}
+	i := slices.IndexFunc(session.rungs, func(r Rung) bool { return r.ID == rung.ID })
+	if i < 0 {
+		return Rung{}
+	}
+	var pair Rung
+	switch {
+	case i+1 < len(session.rungs):
+		pair = session.rungs[i+1]
+	case i > 0:
+		pair = session.rungs[i-1]
+	default:
+		return Rung{}
+	}
+	if !pairableRung(pair) || pair.Codec != rung.Codec || rungSegmentSeconds(pair) != rungSegmentSeconds(rung) {
+		return Rung{}
+	}
+	return pair
+}
+
+func pairableRung(rung Rung) bool {
+	return rung.ID != "" && !rung.CopyVideo && !rung.AudioOnly
 }
 
 // resumeSegmentLocked is the segment an encoder started for an init.mp4
