@@ -3422,7 +3422,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	if mediaID == "" && !plane.encrypted && !imported.managedAdmission {
 		mediaID, versionLabel, partOrdinal, replacedFingerprint, err = modifiedInPlaceMediaTx(ctx, tx, imported)
 		if err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	if mediaID == "" {
@@ -3436,7 +3436,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			var superseded bool
 			superseded, err = fingerprintSupersededInPlaceTx(ctx, tx, imported.ContentFingerprint)
 			if err != nil {
-				return Media{}, MediaFile{}, false, err
+				return Media{}, MediaFile{}, false, nil, err
 			}
 			if superseded {
 				// These bytes were replaced in place and now turn up at
