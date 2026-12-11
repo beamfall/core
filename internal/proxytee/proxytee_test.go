@@ -648,9 +648,23 @@ func TestProxyTeeStreamsToClientAndArchivesInPlace(t *testing.T) {
 	if _, err := scan.Scan(ctx, h.store, nil, nil, nil, nil, nil, scan.Request{LibraryID: libraryID, Root: root}); err != nil {
 		t.Fatal(err)
 	}
+	// The archive is still on disk, so the copy is recorded as a copy of the
+	// same Media and the row keeps the archive path (CORE-2775).
 	files, err := h.store.MediaFilesForLibrary(ctx, libraryID)
+	if err != nil || len(files) != 1 || files[0].Path != h.archivePath || files[0].MediaID != h.mediaID || files[0].ContentFingerprint != wantFP {
+		t.Fatalf("files after scanning the copy = %+v, err = %v, want one row for %q on %q", files, err, h.mediaID, h.archivePath)
+	}
+	// Once the archive goes, the copy is all that is left and the row moves
+	// onto it, still backing the same Media.
+	if err := os.Remove(h.archivePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scan.Scan(ctx, h.store, nil, nil, nil, nil, nil, scan.Request{LibraryID: libraryID, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	files, err = h.store.MediaFilesForLibrary(ctx, libraryID)
 	if err != nil || len(files) != 1 || files[0].Path != copyPath || files[0].MediaID != h.mediaID || files[0].ContentFingerprint != wantFP {
-		t.Fatalf("files after scanning the copy = %+v, err = %v, want one row for %q on %q", files, err, h.mediaID, copyPath)
+		t.Fatalf("files after the archive went = %+v, err = %v, want one row for %q on %q", files, err, h.mediaID, copyPath)
 	}
 }
 
