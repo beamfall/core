@@ -654,16 +654,33 @@ type RelationLock struct {
 	Filter   store.LibraryFilter
 }
 
-// operatorRelationSetter is the optional EntityStore extension that writes an
-// operator-locked Media relation with its recovery record; *store.Store
-// satisfies it.
+// operatorRelationSetter is the optional EntityStore extension that reads a
+// Media's links and writes an operator-locked one with its recovery record;
+// *store.Store satisfies it.
 type operatorRelationSetter interface {
+	EntitiesForMedia(ctx context.Context, mediaID store.MediaID, relationName string, filter store.LibraryFilter) ([]store.RelatedEntity, error)
 	SetOperatorMediaRelation(ctx context.Context, relation store.EntityRelation, entity store.Entity, filter store.LibraryFilter, activity store.ActivityEntry) (store.EntityID, error)
+}
+
+// relationAlreadyLocked reports whether link is the Media's only row for its
+// relation, already operator-locked with the same values. Locking it again
+// would only record a duplicate activity (CORE-4141).
+func relationAlreadyLocked(ctx context.Context, setter operatorRelationSetter, link store.EntityRelation, filter store.LibraryFilter) (bool, error) {
+	rows, err := setter.EntitiesForMedia(ctx, link.ToMediaID, link.Name, filter)
+	if err != nil || len(rows) != 1 {
+		return false, err
+	}
+	row := rows[0]
+	return row.OperatorLocked && row.Entity.ID == link.FromEntityID &&
+		maps.Equal(row.Attributes, link.Attributes) &&
+		(row.SortOrder == nil) == (link.SortOrder == nil) &&
+		(row.SortOrder == nil || *row.SortOrder == *link.SortOrder), nil
 }
 
 // lockAssignedRelations operator-locks links, the one-cardinality relations a
 // parent-keyed Fix Match hydrated. A request without a parent, or without a
-// RelationLock, locks nothing.
+// RelationLock, locks nothing, and a link already locked as it stands is left
+// alone, so a retried or replayed request records no second activity.
 func (s *Service) lockAssignedRelations(ctx context.Context, req FixMatchRequest, ordinal *store.MediaOrdinal, links []store.EntityRelation) error {
 	if req.RelationLock == nil || ordinal == nil || ordinal.Parent == "" || len(links) == 0 {
 		return nil
@@ -678,6 +695,13 @@ func (s *Service) lockAssignedRelations(ctx context.Context, req FixMatchRequest
 			activity.OperationID += "-" + strconv.Itoa(i)
 		}
 		link.Writer = ""
+		locked, err := relationAlreadyLocked(ctx, setter, link, req.RelationLock.Filter)
+		if err != nil {
+			return err
+		}
+		if locked {
+			continue
+		}
 		if _, err := setter.SetOperatorMediaRelation(ctx, link, store.Entity{}, req.RelationLock.Filter, activity); err != nil {
 			return err
 		}
