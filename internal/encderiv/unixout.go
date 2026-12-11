@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,15 @@ const (
 // Revoke and Abort discard them: they are what an encoder that died
 // mid-file leaves. A segment a playlist listed that was never stored fails
 // the run at Finish, so a lost segment is never silent.
+//
+// With a publication limit (LiveRunConfig.PublishLimit) the output is the
+// uploaded run's stage (CORE-4202): confirmed segments publish in segment
+// order only up to the limit, and init.mp4 only together with or after the
+// first segment this run publishes, so neither a cold launch nor a
+// restarted encoder makes an init public before a validated segment. A
+// segment more than unixSegmentWindow past the last published one is held
+// unread, before it takes an upload slot, so the encoder blocks writing it
+// and no socket is bound past it until publication catches up.
 type unixOutput struct {
 	e       *endpoint
 	sink    *liveSink
@@ -82,6 +92,12 @@ type unixOutput struct {
 	// be waiting than the limit allows: they wait here for a slot instead
 	// of tripping the limit and failing the run (CORE-3963).
 	slots chan struct{}
+	// limit is the highest segment that may be published, nil for no limit.
+	// It is called with stageMu held.
+	limit func() int
+	// drained closes when the encoder has exited (drain), releasing held
+	// segments: nothing more can arrive.
+	drained chan struct{}
 
 	mu       sync.Mutex
 	reusable []*net.UnixListener
@@ -101,6 +117,12 @@ type unixOutput struct {
 	unstored    map[int]bool // segments a playlist listed, not yet stored
 	arrived     int          // the highest segment whose connection arrived
 	stageClosed bool
+	// mediaOut records that this run published a segment of its own, after
+	// which a limited run's init.mp4 may publish.
+	mediaOut bool
+	// advanced closes, and is replaced, whenever stored advances or the
+	// limit is read again, waking held segments.
+	advanced chan struct{}
 }
 
 type stagedMedia struct {
@@ -134,7 +156,7 @@ type playlistSlot struct {
 // parent set, the socket directory is parent/<sub> (a two-rung run's second
 // rung, inside the first rung's directory and so inside the confinement the
 // encoder already holds for it).
-func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.UnixConn) (int, error), gate <-chan struct{}, parent string) error {
+func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.UnixConn) (int, error), gate <-chan struct{}, parent string, limit func() int) error {
 	dir, err := unixSocketDir()
 	if parent != "" {
 		dir, err = unixNestedSocketDir(parent)
@@ -150,6 +172,9 @@ func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.
 		gate:       gate,
 		done:       make(chan struct{}),
 		slots:      make(chan struct{}, liveUploadConcurrency),
+		limit:      limit,
+		drained:    make(chan struct{}),
+		advanced:   make(chan struct{}),
 		segments:   make(map[int]*net.UnixListener),
 		next:       first,
 		conns:      make(map[*net.UnixConn]struct{}),
@@ -233,16 +258,19 @@ func (o *unixOutput) listen(name string) (*net.UnixListener, error) {
 func (o *unixOutput) bindThroughLocked(last int) error {
 	last = min(last, maxSegmentIndex)
 	for ; o.next <= last; o.next++ {
-		l, err := o.listen(fmt.Sprintf("seg%05d.m4s", o.next))
+		l, err := o.listen(segmentName(o.next))
 		if err != nil {
 			return err
 		}
 		o.segments[o.next] = l
 		o.loops.Add(1)
-		go o.serve(l, fmt.Sprintf("seg%05d.m4s", o.next), true)
+		go o.serve(l, segmentName(o.next), true)
 	}
 	return nil
 }
+
+// segmentName is segment k's file and socket name.
+func segmentName(k int) string { return fmt.Sprintf("seg%05d.m4s", k) }
 
 // arrive records a verified connection for segment k: the window moves to
 // k, and sockets for segments the encoder has passed over are closed. A
@@ -375,6 +403,13 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 		o.e.Abort()
 		return
 	}
+	segment := -1
+	if digits, ok := strings.CutPrefix(name, "seg"); ok {
+		segment, _ = strconv.Atoi(strings.TrimSuffix(digits, ".m4s"))
+		if !o.awaitWindow(segment) {
+			return
+		}
+	}
 	if !o.acquireSlot() {
 		return
 	}
@@ -388,9 +423,7 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 		return
 	}
 	defer o.e.exit(true)
-	segment := -1
-	if digits, ok := strings.CutPrefix(name, "seg"); ok {
-		segment, _ = strconv.Atoi(strings.TrimSuffix(digits, ".m4s"))
+	if segment >= 0 {
 		o.arrive(segment)
 	}
 	limit, _ := o.sink.uploadLimit(name)
@@ -461,6 +494,92 @@ func (o *unixOutput) acquireSlot() bool {
 // releaseSlot frees an upload slot for acquireSlot.
 func (o *unixOutput) releaseSlot() { <-o.slots }
 
+// awaitWindow holds segment k's connection unread while a limited run's
+// segments staged past the last published one fill unixSegmentWindow
+// (CORE-4202). The encoder then blocks writing k, its arrival is not
+// recorded, and so no socket is bound past the window: the scratch the run
+// holds unpublished stays bounded however far the encoder could run ahead.
+// The hold ends when publication catches up or the encoder has exited, and
+// counts as upload progress, so the idle timeout does not fail the upload
+// it deliberately stalled. It reports false once the output stops or the
+// run fails.
+func (o *unixOutput) awaitWindow(k int) bool {
+	held := false
+	for {
+		o.stageMu.Lock()
+		if o.limit == nil || o.stageClosed || k <= o.stored+unixSegmentWindow {
+			o.stageMu.Unlock()
+			if held {
+				o.e.progress()
+			}
+			return true
+		}
+		wake := o.advanced
+		o.stageMu.Unlock()
+		held = true
+		select {
+		case <-wake:
+		case <-o.drained:
+			o.e.progress()
+			return true
+		case <-o.done:
+			return false
+		case <-o.e.Failed():
+			return false
+		}
+	}
+}
+
+// publish publishes the confirmed uploads a raised limit now admits.
+func (o *unixOutput) publish() {
+	o.stageMu.Lock()
+	defer o.stageMu.Unlock()
+	if o.stageClosed || o.limit == nil {
+		return
+	}
+	o.publishStagedLocked()
+	o.publishPlaylistsLocked()
+	o.wakeLocked()
+}
+
+// wakeLocked wakes the segments awaitWindow holds to check again.
+func (o *unixOutput) wakeLocked() {
+	close(o.advanced)
+	o.advanced = make(chan struct{})
+}
+
+// publishStagedLocked publishes a limited run's confirmed media in segment
+// order up to the limit. init.mp4 goes first, only once a segment of this
+// run is published or about to be, so it never precedes a validated
+// segment. A publication error fails the run, and the rest stays staged
+// for abort to discard.
+func (o *unixOutput) publishStagedLocked() {
+	limit := o.limit()
+	var ready []string
+	for name, m := range o.staged {
+		if m.segment >= 0 && m.segment <= limit && o.confirmedLocked(m.segment) {
+			ready = append(ready, name)
+		}
+	}
+	slices.SortFunc(ready, func(a, b string) int { return o.staged[a].segment - o.staged[b].segment })
+	if init, ok := o.staged[liveInitName]; ok && o.initOK && (o.mediaOut || len(ready) > 0) {
+		delete(o.staged, liveInitName)
+		if err := o.commitLocked(init); err != nil {
+			o.e.uploadFailure(failureCause(err))
+			return
+		}
+	}
+	for _, name := range ready {
+		m := o.staged[name]
+		delete(o.staged, name)
+		if err := o.commitLocked(m); err != nil {
+			o.e.uploadFailure(failureCause(err))
+			return
+		}
+		o.mediaOut = true
+	}
+}
+
 // stage stores a media upload unpublished and publishes it at once if it
 // is already confirmed.
 func (o *unixOutput) stage(name string, segment int, check *boxCheck) error {
@@ -481,13 +600,16 @@ func (o *unixOutput) stage(name string, segment int, check *boxCheck) error {
 		return ErrRevoked
 	}
 	m := stagedMedia{upload: upload, segment: segment}
-	if o.confirmedLocked(segment) {
+	if o.limit == nil && o.confirmedLocked(segment) {
 		return o.commitLocked(m)
 	}
 	if old, ok := o.staged[name]; ok {
 		old.upload.discard()
 	}
 	o.staged[name] = m
+	if o.limit != nil {
+		o.publishStagedLocked()
+	}
 	return nil
 }
 
@@ -515,6 +637,7 @@ func (o *unixOutput) storedLocked(k int) {
 		delete(o.storedPast, o.stored+1)
 		o.stored++
 	}
+	o.wakeLocked()
 	o.publishPlaylistsLocked()
 }
 
@@ -644,6 +767,11 @@ func (o *unixOutput) confirmLocked(initOK bool, through, arrived int) {
 			}
 		}
 	}
+	if o.limit != nil {
+		o.publishStagedLocked()
+		o.publishPlaylistsLocked()
+		return
+	}
 	for name, m := range o.staged {
 		if !o.confirmedLocked(m.segment) {
 			continue
@@ -660,7 +788,9 @@ func (o *unixOutput) confirmLocked(initOK bool, through, arrived int) {
 // is handled: a pending playlist whose final tag is #EXT-X-ENDLIST is
 // confirmed, any other is discarded, and a confirmed playlist that still
 // waits for a segment is discarded. A segment a playlist listed that was
-// never published fails the run.
+// never published fails the run, unless it arrived whole and only the
+// publication limit holds it: the limit still applies at Finish, and what
+// it holds is discarded with the run.
 func (o *unixOutput) finishPlaylists() {
 	o.stageMu.Lock()
 	if o.stageClosed {
@@ -679,7 +809,12 @@ func (o *unixOutput) finishPlaylists() {
 		slot.ready.discard()
 		slot.ready = nil
 	}
-	lost := len(o.unstored) > 0
+	lost := false
+	for k := range o.unstored {
+		if m, ok := o.staged[segmentName(k)]; !ok || !o.confirmedLocked(m.segment) {
+			lost = true
+		}
+	}
 	o.stageMu.Unlock()
 	if lost {
 		o.e.fail(errUploadFailure)
@@ -701,6 +836,9 @@ func failureCause(err error) error {
 // waiting, and waits for every socket's handler.
 func (o *unixOutput) drain() {
 	o.mu.Lock()
+	if !o.draining {
+		close(o.drained)
+	}
 	o.draining = true
 	past := time.Unix(1, 0)
 	for _, l := range o.reusable {

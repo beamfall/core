@@ -23,7 +23,16 @@ import (
 // writes into its own generation's stage directory, the only directory its
 // confinement grants read-write, and a watcher publishes each committed
 // fragment, and the initialization segment ahead of the first one, into the
-// rung directory. Linear, uploaded and encrypted runs keep direct output.
+// rung directory. Linear and encrypted runs keep direct output.
+//
+// Uploaded runs, every production launch since CORE-3940, are staged by
+// encderiv's Unix socket output instead (CORE-4202): it receives each file
+// into scratch the encoder cannot write, validates it, and publishes
+// confirmed segments in order up to the run's publication limit, so FFmpeg
+// keeps no read-write grant at all. Sessions sets that limit
+// (uploadPublishLimit) under the same stagedOutput switch. Where the
+// platform has no Unix output, the loopback HTTP upload route publishes
+// directly and is not paced.
 
 // defaultStagePoll is how often a stage watcher looks for committed fragments.
 const defaultStagePoll = 50 * time.Millisecond
@@ -73,7 +82,8 @@ type encoderStage struct {
 }
 
 // stagesOutput reports whether session's next VOD launch writes through a
-// stage.
+// file stage. An uploaded transcoder never does: unixOutput is the
+// production stage for uploaded runs (see uploadPublishLimit).
 func (s *Sessions) stagesOutput(session *hlsSession) bool {
 	supported := ffmpeg.SupportsHLSPause
 	if s.stageSupported != nil {

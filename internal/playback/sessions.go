@@ -854,6 +854,12 @@ type Sessions struct {
 	// stagedOutput routes VOD launches through per-generation stage
 	// directories (CORE-0022 split, hls_stage.go). It is off in production.
 	stagedOutput bool
+	// uploadUnixOutput, when set, replaces encderiv.UnixOutputSupported as
+	// the platform check for staging uploaded runs. Tests set it.
+	uploadUnixOutput func() bool
+	// uploadLimit, when set, replaces noDemandLimit as a staged uploaded
+	// run's publication limit. Tests set it.
+	uploadLimit func() int
 	// stageSupported, when set, replaces ffmpeg.SupportsHLSPause as the
 	// platform check for staged output. Tests set it.
 	stageSupported func() bool

@@ -151,6 +151,7 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 		NoSource:     true, // FFmpeg reads session.src itself
 		Disabled:     true,
 		StartSegment: first,
+		PublishLimit: s.uploadPublishLimit(session),
 		AdmitUpload: func(bytes int64) error {
 			if bytes < 0 {
 				return ErrTranscodeCapacity
@@ -202,6 +203,28 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 		return starter.StartUploadedHLSKeyframeSegments(ctx, session.src, ep, segment, timeline.segmentStart(segment), session.rendition(rung))
 	}
 	return starter.StartUploadedHLSSegments(ctx, session.src, ep, segment, rungSegmentSeconds(rung), session.rendition(rung))
+}
+
+// uploadPublishLimit is an uploaded run's publication limit, which makes
+// encderiv's Unix socket output the run's stage (CORE-4202): segments past
+// it stay staged in scratch, and the encoder is held once a window of them
+// waits. Only a staged (stagedOutput) VOD session on a platform with that
+// output gets one. Elsewhere it is nil and the run publishes as before:
+// the loopback HTTP route is the unsupported-platform fallback, unpaced,
+// and linear runs stay unpaced (CORE-0022 Q1). Until demand pacing
+// (CORE-2643) the limit is noDemandLimit.
+func (s *Sessions) uploadPublishLimit(session *hlsSession) func() int {
+	unix := encderiv.UnixOutputSupported
+	if s.uploadUnixOutput != nil {
+		unix = s.uploadUnixOutput()
+	}
+	if !s.stagedOutput || !unix || session.durationSeconds <= 0 {
+		return nil
+	}
+	if s.uploadLimit != nil {
+		return s.uploadLimit
+	}
+	return noDemandLimit
 }
 
 // uploadedPair is the rung an uploaded process started for rung also emits

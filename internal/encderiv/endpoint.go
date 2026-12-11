@@ -359,6 +359,14 @@ func (e *endpoint) slotWait() (time.Duration, error) {
 	return wait, nil
 }
 
+// progress records upload progress for the idle timeout: an upload the
+// output held on purpose was not stalled by the encoder (CORE-4202).
+func (e *endpoint) progress() {
+	e.mu.Lock()
+	e.lastSeen = e.now()
+	e.mu.Unlock()
+}
+
 func (e *endpoint) exit(upload bool) {
 	e.mu.Lock()
 	e.active--
