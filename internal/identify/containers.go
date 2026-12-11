@@ -347,9 +347,10 @@ type entityRelationReplacer interface {
 	ReplaceEntityRelations(ctx context.Context, fromID store.EntityID, names []string, relations []store.EntityRelation) error
 }
 
-// applyContainerLinks relates the container Entity to each Entity a sibling
-// map hydrated, under the container relation its ContainerRelations entry
-// names, keeping the sibling's sort order. A link is written only when the
+// applyContainerLinks relates the container Entity (or a hydrated Entity whose
+// map declares KindRelations, such as an album to its release's artists) to
+// each Entity a sibling map hydrated, under the relation its ContainerRelations
+// or KindRelations entry names, keeping the sibling's sort order. A link is written only when the
 // bundle declares that relation on the container kind toward the linked
 // Entity's kind. The result's links replace the container's previous links
 // under every container relation the map and the bundle declare, so a
