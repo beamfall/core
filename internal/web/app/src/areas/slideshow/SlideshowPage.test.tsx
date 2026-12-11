@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ItemTarget, SourceItem } from "@/lib/graphql/types";
@@ -223,6 +223,7 @@ describe("SlideshowPage", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
     localStorage.clear();
@@ -262,35 +263,39 @@ describe("SlideshowPage", () => {
   });
 
   it("shows two portraits as one slide and steps past the pair", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     vi.mocked(fetchSourceItems).mockResolvedValue([
       media("tall-a"),
       media("tall-b"),
       media("wide"),
     ]);
     renderAt("/slideshow?source=all-items");
-    expect(await screen.findByRole("img", { name: "Title tall-a" })).toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.getByRole("img", { name: "Title tall-a" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Title tall-b" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(await screen.findByRole("img", { name: "Title wide" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Title wide" })).toBeInTheDocument();
     expect(screen.getAllByRole("img")).toHaveLength(1);
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(await screen.findByRole("img", { name: "Title tall-b" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Title tall-b" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Title tall-a" })).toBeInTheDocument();
   });
 
   it("keeps a trailing pair together when Previous wraps to it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     vi.mocked(fetchSourceItems).mockResolvedValue([
       media("wide"),
       media("tall-e"),
       media("tall-f"),
     ]);
     renderAt("/slideshow?source=all-items");
-    await screen.findByRole("img", { name: "Title wide" });
+    await act(async () => {});
+    expect(screen.getByRole("img", { name: "Title wide" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(await screen.findByRole("img", { name: "Title tall-e" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Title tall-e" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Title tall-f" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(await screen.findByRole("img", { name: "Title wide" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Title wide" })).toBeInTheDocument();
   });
 
   it("dims on the Dark Room schedule", async () => {
