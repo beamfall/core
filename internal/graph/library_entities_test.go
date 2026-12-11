@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -546,5 +547,16 @@ func TestMusicBundleGenreAndHomeShelfRollUpAlbumsVsSingles(t *testing.T) {
 	homeItems := homeReply["data"].(map[string]any)["previewHomeShelf"].(map[string]any)["items"].([]any)
 	if len(homeItems) != 2 {
 		t.Fatalf("music home-shelf len = %d (%#v), want 2 (Revolver entity + vampire media)", len(homeItems), homeItems)
+	}
+}
+
+// TestLibraryBrowsePlanReachKinds pins the child kinds the store judges each
+// kind by under a certification ceiling (CORE-3832): the kinds that declare a
+// relation to it, less a kind it names as a parent.
+func TestLibraryBrowsePlanReachKinds(t *testing.T) {
+	got := libraryBrowsePlanFor(shelfBundle()).reachKinds()
+	want := map[string][]string{"box": {"lid"}, "maker": {"box"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reachKinds = %v, want %v", got, want)
 	}
 }

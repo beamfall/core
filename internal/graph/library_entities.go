@@ -190,6 +190,25 @@ func (plan libraryBrowsePlan) parentKinds(kind plugin.EntityKind) []string {
 	return names
 }
 
+// reachKinds maps each declared kind to the kinds whose linked Entities count
+// as its children, less a kind it names as a parent (that counts as a
+// parent, as in the store). The store judges every kind by it under a
+// certification ceiling, so the totals and the page hide the same Entities
+// (CORE-3832).
+func (plan libraryBrowsePlan) reachKinds() map[string][]string {
+	out := map[string][]string{}
+	for _, kind := range plan.declared {
+		parents := plan.parentKinds(kind)
+		children := slices.DeleteFunc(plan.childKinds(kind.Name), func(name string) bool {
+			return slices.Contains(parents, name)
+		})
+		if len(children) > 0 {
+			out[kind.Name] = children
+		}
+	}
+	return out
+}
+
 // libraryBundle returns the plugin bundle a Library is bound to; a
 // plugin-less Library has none.
 func (h *Handler) libraryBundle(ctx context.Context, libraryID store.LibraryID) (plugin.Bundle, bool) {
@@ -236,10 +255,11 @@ func (h *Handler) libraryEntities(ctx context.Context, scope auth.Scope, req req
 	}
 	filter := scope.LibraryFilter()
 	sources := h.entityBrowseSources[bundle.ID]
+	reach := plan.reachKinds()
 	// The first read only totals the kinds, so the default kind is the first
 	// one the caller can actually browse.
 	totals, err := h.store.LibraryEntities(ctx, filter, store.LibraryEntitiesQuery{
-		LibraryID: libraryID, Kinds: names, BrowseSources: sources,
+		LibraryID: libraryID, Kinds: names, ReachKinds: reach, BrowseSources: sources,
 	})
 	if err != nil {
 		return LibraryEntitiesResponse{}, err
@@ -286,6 +306,7 @@ func (h *Handler) libraryEntities(ctx context.Context, scope auth.Scope, req req
 		Kind:          resp.Kind,
 		ChildKinds:    childKinds,
 		ParentKinds:   parentKinds,
+		ReachKinds:    reach,
 		BrowseSources: sources,
 		Browse:        browse,
 		Limit:         limit,
