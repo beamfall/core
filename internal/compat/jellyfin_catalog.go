@@ -253,17 +253,19 @@ type cachedIndex struct {
 // run at once, and a request that waited finds the index the one ahead of it
 // built.
 func (h *Handler) libraryIndex(ctx context.Context, filter store.LibraryFilter, lib catalogLibrary) (*catalogIndex, error) {
-	return h.readIndex(ctx, filter, lib, false)
+	return h.readIndex(ctx, filter, lib, false, nil)
 }
 
 // freshIndex returns an index of the Library read after this call began: one
 // another request read meanwhile, or a new read. A changed container link or
-// provider ID then shows even when the visible items are unchanged.
-func (h *Handler) freshIndex(ctx context.Context, filter store.LibraryFilter, lib catalogLibrary) (*catalogIndex, error) {
-	return h.readIndex(ctx, filter, lib, true)
+// provider ID then shows even when the visible items are unchanged. The
+// wanted IDs it lacks are remembered as absent on it and on whichever index
+// is current for the Library.
+func (h *Handler) freshIndex(ctx context.Context, filter store.LibraryFilter, lib catalogLibrary, wanted []string) (*catalogIndex, error) {
+	return h.readIndex(ctx, filter, lib, true, wanted)
 }
 
-func (h *Handler) readIndex(ctx context.Context, filter store.LibraryFilter, lib catalogLibrary, fresh bool) (*catalogIndex, error) {
+func (h *Handler) readIndex(ctx context.Context, filter store.LibraryFilter, lib catalogLibrary, fresh bool, wanted []string) (*catalogIndex, error) {
 	key, err := indexKey(filter, lib)
 	if err != nil {
 		return nil, err
@@ -277,6 +279,7 @@ func (h *Handler) readIndex(ctx context.Context, filter store.LibraryFilter, lib
 	defer release()
 	if fresh {
 		if index := c.readSince(key, asked); index != nil {
+			c.markAbsent(key, index, wanted)
 			return index, nil
 		}
 	}
@@ -296,6 +299,7 @@ func (h *Handler) readIndex(ctx context.Context, filter store.LibraryFilter, lib
 		return nil, err
 	}
 	c.store(key, visible, index, read)
+	c.markAbsent(key, index, wanted)
 	return index, nil
 }
 
@@ -515,6 +519,21 @@ func (c *indexCache) store(key string, visible [sha256.Size]byte, index *catalog
 		delete(c.entries, oldest)
 	}
 	c.entries[key] = cachedIndex{read: read, built: c.clock(), visible: visible, index: index}
+}
+
+// markAbsent remembers the IDs index lacks as absent on it and on the index
+// now stored under key. Holding c.mu orders it against store, so a
+// replacement stored after index was read still carries the miss.
+func (c *indexCache) markAbsent(key string, index *catalogIndex, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	index.markAbsent(ids)
+	if entry, ok := c.entries[key]; ok && entry.index != index {
+		entry.index.markAbsent(ids)
+	}
 }
 
 // visibleFingerprint digests every field of the visible items that an index
@@ -857,10 +876,9 @@ func (h *Handler) findNodes(ctx context.Context, filter store.LibraryFilter, lib
 			return nil, err
 		}
 		if slices.ContainsFunc(wanted, func(id string) bool { return index.byID[id] == nil && !index.isAbsent(id) }) {
-			if index, err = h.freshIndex(ctx, filter, lib); err != nil {
+			if index, err = h.freshIndex(ctx, filter, lib, wanted); err != nil {
 				return nil, err
 			}
-			index.markAbsent(wanted)
 		}
 		for _, id := range wanted {
 			if node := index.byID[id]; node != nil {
