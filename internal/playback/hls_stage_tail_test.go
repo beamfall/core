@@ -318,10 +318,15 @@ func TestTailEmptyFinalSegmentWaiterGetsSourceEndedAcrossReap(t *testing.T) {
 	assertNoEntry(t, filepath.Join(rungDir, "seg00002.m4s"))
 }
 
+// TestSessionsPacingCommittedZeroByteFragmentReapsWithoutSourceEnd: a
+// generation whose zero-byte seg00002 is refused serves nothing and reaps
+// without a source end. The segments are laid last first so that the stage
+// cannot drain seg00000 before it sees seg00002: laid in order, a poll
+// between the two would rightly publish the valid seg00000.
 func TestSessionsPacingCommittedZeroByteFragmentReapsWithoutSourceEnd(t *testing.T) {
 	t.Parallel()
 	gate := gatePath(t)
-	transcoder := &stagedTranscoder{exitChild: true, exitGate: gate, playlist: true, segmentsToLay: 3,
+	transcoder := &stagedTranscoder{exitChild: true, exitGate: gate, playlist: true, segmentsToLay: 3, lastFirst: true,
 		fragment: func(n int) []byte {
 			if n == 2 {
 				return []byte{}
