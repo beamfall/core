@@ -1,3 +1,4 @@
+import { customizationRestoreStrings } from "./customization-restore";
 export const customizationStrings = {
   en: {
     // Tag manager (WEB-5D / ADR-0061).
@@ -76,6 +77,7 @@ export const customizationStrings = {
     navOverrideRelabelCount: "relabeled",
     navOverrideLayoutCount: "layouts",
     navOverrideDefaults: "defaults",
+    ...customizationRestoreStrings.en,
   },
   fr: {
     tagsHeading: "Étiquettes",
@@ -155,6 +157,7 @@ export const customizationStrings = {
     navOverrideRelabelCount: "renommés",
     navOverrideLayoutCount: "mises en page",
     navOverrideDefaults: "valeurs par défaut",
+    ...customizationRestoreStrings.fr,
   },
   de: {
     tagsHeading: "Tags",
@@ -233,6 +236,7 @@ export const customizationStrings = {
     navOverrideRelabelCount: "umbenannt",
     navOverrideLayoutCount: "Layouts",
     navOverrideDefaults: "Standardwerte",
+    ...customizationRestoreStrings.de,
   },
   es: {
     tagsHeading: "Etiquetas",
@@ -311,6 +315,7 @@ export const customizationStrings = {
     navOverrideRelabelCount: "renombrados",
     navOverrideLayoutCount: "diseños",
     navOverrideDefaults: "valores predeterminados",
+    ...customizationRestoreStrings.es,
   },
   pt: {
     tagsHeading: "Tags",
@@ -389,5 +394,6 @@ export const customizationStrings = {
     navOverrideRelabelCount: "renomeados",
     navOverrideLayoutCount: "layouts",
     navOverrideDefaults: "padrões",
+    ...customizationRestoreStrings.pt,
   },
 } as const;

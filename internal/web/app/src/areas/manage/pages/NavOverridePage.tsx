@@ -246,6 +246,8 @@ export function NavOverridePage() {
 
       <HistoryPanel
         history={history}
+        current={override}
+        nodes={manifest?.navigation ?? []}
         loading={loading}
         saving={saving}
         canReset={isOverridden}
@@ -660,8 +662,102 @@ function summarize(t: ReturnType<typeof useI18n>["t"], data: NavOverrideInfo): s
   return parts.length > 0 ? parts.join(" · ") : t("navOverrideDefaults");
 }
 
+// Stable JSON for comparing override fragments: object keys sorted, so two
+// equal maps compare equal whatever order the server sent them in.
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+// Hidden-ID lists are sets: order carries no meaning.
+function normalizeSections(o: SectionOverrideInfo | undefined): string {
+  if (!o) return canonical({ hiddenSectionIDs: [], sectionOrder: [] });
+  return canonical({
+    hiddenSectionIDs: [...o.hiddenSectionIDs].sort(),
+    sectionOrder: o.sectionOrder,
+  });
+}
+
+// What restoring `snapshot` would change relative to `current`, as one line
+// per change (the audit diff shown before a restore). Empty when the snapshot
+// already matches the live override.
+function restoreChanges(
+  t: ReturnType<typeof useI18n>["t"],
+  displayLocale: string,
+  nodes: NavigationNode[],
+  current: NavOverrideInfo,
+  snapshot: NavOverrideInfo,
+): string[] {
+  const locale = (displayLocale || "en").split("-")[0];
+  const byID = new Map(nodes.map((n) => [n.id, n]));
+  const name = (id: string) => {
+    const node = byID.get(id);
+    return (node && displayString(node.title, displayLocale)) || id;
+  };
+  const out: string[] = [];
+
+  const nowHidden = new Set(current.hiddenNodeIDs);
+  const thenHidden = new Set(snapshot.hiddenNodeIDs);
+  for (const id of snapshot.hiddenNodeIDs) {
+    if (!nowHidden.has(id)) out.push(t("navOverrideDiffHide", { name: name(id) }));
+  }
+  for (const id of current.hiddenNodeIDs) {
+    if (!thenHidden.has(id)) out.push(t("navOverrideDiffShow", { name: name(id) }));
+  }
+
+  if (canonical(current.nodeOrder) !== canonical(snapshot.nodeOrder)) {
+    out.push(t("navOverrideDiffOrder"));
+  }
+
+  const labelIDs = new Set([
+    ...Object.keys(current.nodeLabelOverrides),
+    ...Object.keys(snapshot.nodeLabelOverrides),
+  ]);
+  for (const id of labelIDs) {
+    const now = current.nodeLabelOverrides[id];
+    const then = snapshot.nodeLabelOverrides[id];
+    if (canonical(now ?? {}) === canonical(then ?? {})) continue;
+    const label = then ? (then[locale] ?? then.en ?? Object.values(then)[0]) : undefined;
+    out.push(
+      label
+        ? t("navOverrideDiffRename", { name: name(id), label })
+        : t("navOverrideDiffRenameClear", { name: name(id) }),
+    );
+  }
+
+  if (current.themeAccentColor !== snapshot.themeAccentColor) {
+    out.push(
+      snapshot.themeAccentColor
+        ? t("navOverrideDiffAccent", { color: snapshot.themeAccentColor })
+        : t("navOverrideDiffAccentDefault"),
+    );
+  }
+
+  const layoutIDs = new Set([
+    ...Object.keys(current.layoutSectionOverrides),
+    ...Object.keys(snapshot.layoutSectionOverrides),
+  ]);
+  for (const id of [...layoutIDs].sort()) {
+    if (
+      normalizeSections(current.layoutSectionOverrides[id]) !==
+      normalizeSections(snapshot.layoutSectionOverrides[id])
+    ) {
+      out.push(t("navOverrideDiffSections", { layout: id }));
+    }
+  }
+  return out;
+}
+
 function HistoryPanel({
   history,
+  current,
+  nodes,
   loading,
   saving,
   canReset,
@@ -669,13 +765,15 @@ function HistoryPanel({
   onRestore,
 }: {
   history: NavOverrideHistoryInfo[];
+  current: NavOverrideInfo;
+  nodes: NavigationNode[];
   loading: boolean;
   saving: boolean;
   canReset: boolean;
   onReset: () => Promise<void>;
   onRestore: (id: number) => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, displayLocale } = useI18n();
   return (
     <ManageSection
       title={t("navOverrideHistoryHeading")}
@@ -720,23 +818,57 @@ function HistoryPanel({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {history.map((entry) => (
-              <TableRow key={entry.id}>
-                <TableCell className="manage-cell-num">{formatDateTime(entry.createdAt)}</TableCell>
-                <TableCell className="manage-cell-primary">{summarize(t, entry.data)}</TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={saving}
-                    onClick={() => void onRestore(entry.id)}
-                  >
-                    {t("navOverrideRestore")}
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
+            {history.map((entry) => {
+              const changes = restoreChanges(t, displayLocale, nodes, current, entry.data);
+              return (
+                <TableRow key={entry.id}>
+                  <TableCell className="manage-cell-num">
+                    {formatDateTime(entry.createdAt)}
+                  </TableCell>
+                  <TableCell className="manage-cell-primary">
+                    {summarize(t, entry.data)}
+                    {changes.length === 0 && (
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        ({t("navOverrideMatchesCurrent")})
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={saving || changes.length === 0}
+                        >
+                          {t("navOverrideRestore")}
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>{t("navOverrideRestoreTitle")}</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            {t("navOverrideRestoreLead")}
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <ul className="list-disc space-y-1 pl-5 text-sm">
+                          {changes.map((line) => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </ul>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                          <AlertDialogAction onClick={() => void onRestore(entry.id)}>
+                            {t("navOverrideRestore")}
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </ManageTable>
       )}
