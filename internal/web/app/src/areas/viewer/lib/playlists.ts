@@ -54,8 +54,43 @@ export function moved(order: readonly string[], index: number, delta: number): s
   return next;
 }
 
-export function createPlaylist(libraryID: string, name: string): Promise<CollectionInfo> {
-  return createCollection({ libraryID, name: name.trim() });
+/** The device and Profile a playlist edit is judged against. */
+export type PlaylistEditor = {
+  isManager: boolean;
+  /** The signed-in Profile's kind, "adult" or "managed". */
+  profile?: string;
+  profileID?: string;
+};
+
+/**
+ * Whether the caller may create playlists. A manager device creates household
+ * ones; an adult Profile on any other device creates its own private ones; a
+ * managed Profile keeps the manager-device rule (CORE-3728).
+ */
+export function canCreatePlaylist(editor: PlaylistEditor): boolean {
+  return editor.isManager || editor.profile === "adult";
+}
+
+/**
+ * Whether the caller may change `playlist`, mirroring the server's Collection
+ * write gate: a household playlist needs a manager device, a private one needs
+ * its owner Profile (an adult one on a non-manager device).
+ */
+export function canEditPlaylist(playlist: CollectionInfo, editor: PlaylistEditor): boolean {
+  if (!playlist.private) return editor.isManager;
+  if (playlist.sharedWithMe || !editor.profileID || playlist.ownerProfileID !== editor.profileID) {
+    return false;
+  }
+  return editor.isManager || editor.profile === "adult";
+}
+
+/** Creates a household playlist on a manager device, otherwise a private one. */
+export function createPlaylist(
+  libraryID: string,
+  name: string,
+  isManager = true,
+): Promise<CollectionInfo> {
+  return createCollection({ libraryID, name: name.trim(), private: !isManager });
 }
 
 export function renamePlaylist(id: string, name: string): Promise<CollectionInfo> {

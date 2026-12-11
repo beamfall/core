@@ -14,6 +14,7 @@ import { fetchEntryLocks } from "../lib/collections";
 import { mediaPath } from "../lib/mediaAddress";
 import { mediaLinkState } from "../lib/mediaDetail";
 import {
+  canEditPlaylist,
   loadPlaylists,
   memberOrder,
   moveInPlaylist,
@@ -204,7 +205,11 @@ export function PlaylistPage() {
                         onDetails={openDetails}
                       />
                     </div>
-                    {isManager && (
+                    {canEditPlaylist(playlist, {
+                      isManager,
+                      profile: session?.profile,
+                      profileID,
+                    }) && (
                       <span className="bf-track-tools">
                         <Button
                           variant="ghost"

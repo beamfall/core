@@ -17,20 +17,30 @@ import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { SmartPlaylistEditor } from "../components/SmartPlaylistEditor";
 import { ViewerActions } from "../components/ViewerActions";
-import { createPlaylist, deletePlaylist, loadPlaylists, renamePlaylist } from "../lib/playlists";
+import {
+  canCreatePlaylist,
+  canEditPlaylist,
+  createPlaylist,
+  deletePlaylist,
+  loadPlaylists,
+  renamePlaylist,
+} from "../lib/playlists";
 import { loadSmartPlaylists, type SmartPlaylist } from "../lib/smartPlaylists";
 
 const SELECT_CLASS =
   "h-10 rounded-[var(--radius-control)] border border-input bg-transparent px-3 text-sm";
 
 // The listener's playlists (CORE-1635): every Library's Collections, with
-// create, rename and delete. Changes need a manager device (the server gates
-// the Collection mutations), so other devices list them read-only and say why.
+// create, rename and delete. Household playlists need a manager device (the
+// server gates the Collection mutations); an adult Profile edits its own
+// private playlists on any device (CORE-3728). Others list them read-only.
 // Smart playlists (CORE-2771) are listed below them: rule-based Smart
 // Collections the server evaluates on every read.
 export function PlaylistsPage() {
   const t = useT();
-  const { manifest, isManager } = useSession();
+  const { manifest, isManager, session } = useSession();
+  const editor = { isManager, profile: session?.profile, profileID: session?.profileID };
+  const canCreate = canCreatePlaylist(editor);
   const libraries = manifest?.libraries ?? [];
   const libraryKey = libraries.map((library) => library.id).join("\n");
   const [playlists, setPlaylists] = useState<CollectionInfo[] | null>(null);
@@ -78,7 +88,7 @@ export function PlaylistsPage() {
     event.preventDefault();
     const target = libraryID || libraries[0]?.id;
     if (!name.trim() || !target) return;
-    if (await run(() => createPlaylist(target, name))) setName("");
+    if (await run(() => createPlaylist(target, name, isManager))) setName("");
   }
 
   async function onRename(event: FormEvent) {
@@ -98,8 +108,8 @@ export function PlaylistsPage() {
     <AppShell actions={<ViewerActions />}>
       <div className="flex flex-col gap-6">
         <h1 className="bf-page-title">{t("playlistsTitle")}</h1>
-        {!isManager && <p className="text-sm text-muted-foreground">{t("playlistManagerOnly")}</p>}
-        {isManager && libraries.length > 0 && (
+        {!canCreate && <p className="text-sm text-muted-foreground">{t("playlistManagerOnly")}</p>}
+        {canCreate && libraries.length > 0 && (
           <form onSubmit={onCreate} className="bf-list-toolbar" aria-label={t("playlistNew")}>
             <Input
               aria-label={t("playlistNameLabel")}
@@ -168,7 +178,7 @@ export function PlaylistsPage() {
                     </span>
                   </Link>
                 )}
-                {isManager && renaming?.id !== playlist.id && (
+                {canEditPlaylist(playlist, editor) && renaming?.id !== playlist.id && (
                   <span className="bf-list-toolbar">
                     <Button
                       variant="outline"

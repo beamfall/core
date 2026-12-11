@@ -11,6 +11,8 @@ import {
 import type { CollectionInfo } from "@/lib/graphql/types";
 import {
   addMediaToPlaylist,
+  canCreatePlaylist,
+  canEditPlaylist,
   createPlaylist,
   deletePlaylist,
   loadPlaylists,
@@ -67,7 +69,11 @@ describe("playlist mutations", () => {
 
   it("creates and renames with trimmed names", async () => {
     await createPlaylist("lib-1", "  Test List ");
-    expect(createCollection).toHaveBeenCalledWith({ libraryID: "lib-1", name: "Test List" });
+    expect(createCollection).toHaveBeenCalledWith({
+      libraryID: "lib-1",
+      name: "Test List",
+      private: false,
+    });
     await renamePlaylist("p1", " Renamed ");
     expect(updateCollection).toHaveBeenCalledWith({ id: "p1", name: "Renamed" });
   });
@@ -93,5 +99,40 @@ describe("playlist mutations", () => {
   it("keeps the order when a move would leave the list", () => {
     expect(moved(["t1", "t2"], 0, -1)).toEqual(["t1", "t2"]);
     expect(moved(["t1", "t2"], 1, 1)).toEqual(["t1", "t2"]);
+  });
+});
+
+describe("playlist edit policy (CORE-3728)", () => {
+  const household = { ...playlist("h", []), private: false };
+  const own = { ...playlist("o", []), private: true, ownerProfileID: "p1" };
+  const theirs = { ...own, ownerProfileID: "p2", sharedWithMe: true };
+  const adult = { isManager: false, profile: "adult", profileID: "p1" };
+  const managed = { isManager: false, profile: "managed", profileID: "p1" };
+  const manager = { isManager: true, profile: "adult", profileID: "p1" };
+
+  it("lets an adult create and edit its own private playlists on any device", () => {
+    expect(canCreatePlaylist(adult)).toBe(true);
+    expect(canEditPlaylist(own, adult)).toBe(true);
+  });
+
+  it("keeps household playlists and shared ones manager-only", () => {
+    expect(canEditPlaylist(household, adult)).toBe(false);
+    expect(canEditPlaylist(household, manager)).toBe(true);
+    expect(canEditPlaylist(theirs, adult)).toBe(false);
+  });
+
+  it("keeps the manager-device rule for a managed profile", () => {
+    expect(canCreatePlaylist(managed)).toBe(false);
+    expect(canEditPlaylist(own, managed)).toBe(false);
+    expect(canCreatePlaylist({ ...managed, isManager: true })).toBe(true);
+  });
+
+  it("creates private on a non-manager device", async () => {
+    await createPlaylist("lib-1", "Mine", false);
+    expect(createCollection).toHaveBeenLastCalledWith({
+      libraryID: "lib-1",
+      name: "Mine",
+      private: true,
+    });
   });
 });
