@@ -1081,6 +1081,15 @@ func TestAbandonedRequestIsNotACredentialRefusal(t *testing.T) {
 		t.Fatalf("abandoned request noted refusal %+v", refusal)
 	}
 
+	// A lookup that answered is audited even when the client cancelled after
+	// it answered: cancelling does not hide a refused credential.
+	answered, cancelAnswered := context.WithCancel(WithRefusalNote(context.Background()))
+	cancelAnswered()
+	noteLookupRefusal(answered, RefusalSessionInvalid, store.ErrSessionNotFound)
+	if refusal, _ := RefusalFromContext(answered); refusal != (Refusal{Operation: "credential", Reason: RefusalSessionInvalid}) {
+		t.Fatalf("not-found under a cancelled context refusal = %+v, want credential/session_invalid", refusal)
+	}
+
 	disabled := true
 	if _, err := st.UpdateProfileSettings(context.Background(), "profile-managed", store.ProfileSettings{Disabled: &disabled}); err != nil {
 		t.Fatal(err)
