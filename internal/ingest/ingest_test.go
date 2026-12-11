@@ -674,6 +674,57 @@ func TestPollHonorsConditionalGet(t *testing.T) {
 	}
 }
 
+// TestPollIgnoresUpgradedValidatorsWithoutCatalogue covers a Subscription
+// polled before the feed catalogue existed (migration 0130 kept its ETag):
+// it has validators but no poll state and no catalogue rows. The poll must
+// ignore those validators once, so an unchanged feed cannot answer 304 and
+// leave the catalogue empty forever (CORE-3037).
+func TestPollIgnoresUpgradedValidatorsWithoutCatalogue(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	fs := newFeedServer(t)
+	fs.enclosures["one.mp3"] = []byte("first-payload")
+	fs.setFeed(fs.item("guid-1", "First Entry", "one.mp3"))
+
+	now := time.Now().UTC()
+	sub, err := st.AddSubscription(ctx, store.Subscription{
+		LibraryID: "library-local",
+		FeedURL:   fs.server.URL + "/feed.xml",
+		Root:      t.TempDir(),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.mu.Lock()
+	etag := fmt.Sprintf("W/\"v%d\"", len(fs.feed))
+	fs.mu.Unlock()
+	// The pre-catalogue poller stored validators without any poll state.
+	if err := st.RecordSubscriptionPollSuccess(ctx, sub, etag, "", now, now); err != nil {
+		t.Fatal(err)
+	}
+	if sub, err = st.Subscription(ctx, sub.ID); err != nil || sub.ETag != etag {
+		t.Fatalf("upgraded Subscription = %+v, %v; want ETag %q", sub, err, etag)
+	}
+	if _, found, err := st.SubscriptionPollState(ctx, sub.ID); err != nil || found {
+		t.Fatalf("upgraded poll state found = %v, %v; want none", found, err)
+	}
+
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	if _, err := poller.pollSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := st.SubscriptionEntries(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].GUID != "guid-1" {
+		t.Fatalf("catalogue after the upgraded poll = %+v, want guid-1", entries)
+	}
+	if _, found, err := st.SubscriptionPollState(ctx, sub.ID); err != nil || !found {
+		t.Fatalf("poll state after the full fetch found = %v, %v; want bound state", found, err)
+	}
+}
+
 func TestPollSurvivesADeadFeed(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
