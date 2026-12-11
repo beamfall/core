@@ -7,22 +7,18 @@
 //   - REGISTRATION (Registrar): a viewer app registers its push token at
 //     enrollment; the token is persisted per enrolled-device record (replacing
 //     the original no-op seam that discarded it) and refreshed on app launch.
-//   - DISPATCH (Dispatcher): the server sends a push to a device's token via
-//     APNs HTTP/2, FCM v1, or the browser Web Push protocol directly — no
-//     third-party relay (§2.5 rejected-alternatives). Each backend is picked by
-//     the token's platform.
+//   - DISPATCH (Dispatcher): the server hands each push to the Beamfall blind
+//     push proxy (ProxyClient, ADR-0039 §2.5 and ADR-0252), which forwards a
+//     content-free wake to APNs or FCM. Core holds no APNs, FCM or Web Push
+//     credential. Web Push has no proxy route, so browsers use the inbox.
 //
 // Payload minimization is load-bearing (§2.5): a dispatched payload carries ONLY
 // a notification type and a server-issued opaque event ID. The client fetches
 // event details over the authenticated API on receipt — no library, playback,
 // or any other content ever rides the push payload. See Payload.
 //
-// Operator credentials (the APNs .p8 signing key, the FCM service-account JSON,
-// the Web Push VAPID keys) are operator-configured and live in the 0600 secure
-// store (invariant #5) — never plaintext, never logged. The whole subsystem is
-// opt-in / default-off: with no credentials configured the Dispatcher is
-// dormant and the Registrar still persists tokens (so a later credential
-// configure activates dispatch without re-enrollment), but nothing is ever sent.
+// The whole subsystem is opt-in / default-off (PushRegistrationEnabled): off,
+// the Dispatcher is dormant and nothing reaches the proxy.
 //
 // The client-independent fallback that works regardless is the in-app
 // notification INBOX (store.CreateNotification / ListNotifications), polled on
@@ -117,8 +113,8 @@ type TokenRecord struct {
 // when enabled it validates the platform and upserts the token through the store
 // seam; when disabled it refuses with ErrPushDisabled. It touches no network and
 // no secret — dispatch is a separate concern (Dispatcher). Persisting the token
-// even while no dispatch credentials are configured is deliberate: an operator
-// who configures credentials later can dispatch to already-registered devices
+// even for a platform with no dispatch backend is deliberate: a backend added
+// later can dispatch to already-registered devices
 // without forcing every client to re-enroll.
 type Registrar struct {
 	store   TokenStore

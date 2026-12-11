@@ -93,21 +93,17 @@ profiles in `diagnosticsBundle` stay off unless `BEAMFALL_AGENT_ALLOW_PROFILES=t
 
 ## Push for followed Subscriptions
 
-Set `BEAMFALL_PUSH_REGISTRATION_ENABLED=true` and restart Core after adding the
-credentials for each transport you want to serve. Keep these files in the server
-data directory under `secrets/` with mode `0600`.
+Set `BEAMFALL_PUSH_REGISTRATION_ENABLED=true` and restart Core. Core sends APNs
+and FCM pushes through the Beamfall blind push proxy (ADR-0252) and holds no
+Apple, Firebase or VAPID credential. The proxy receives only the device token, an
+opaque event ID and the push type, and keeps no record of them.
+`BEAMFALL_PUSH_PROXY_URL` (or `--push-proxy-url`) points Core at another proxy;
+leave it unset for the official one. Leave push off to keep every notification
+in the inbox.
 
-| File | Contents |
-| --- | --- |
-| `push-web.json` | `privateKey` (PEM PKCS#8 P-256 VAPID private key) and `subject` (the operator's VAPID contact URI) |
-| `push-apns.json` | `privateKey` (Apple's PEM .p8 key), `keyID`, `teamID`, `topic`, and `production` (boolean, defaults to the sandbox) |
-| `push-fcm.json` | The Firebase service-account JSON for the app's project |
-
-In the web viewer, turn on new-episode notifications from Notifications, enable
-push in the browser, then turn on notifications for each followed show. Browser
-push needs a secure context and an enrolled device session. Quiet hours use the
-time zone shown in the Profile settings. An event during quiet hours stays in the
-inbox and sends no delayed push.
+Browser push is not available: the proxy has no Web Push route, so the web viewer
+uses the inbox. Quiet hours use the time zone shown in the Profile settings. An
+event during quiet hours stays in the inbox and sends no delayed push.
 
 Core commits the inbox event with its new catalogue entries. Provider delivery
 is best-effort. The `subscription-new` push type carries only an opaque `eventId`.

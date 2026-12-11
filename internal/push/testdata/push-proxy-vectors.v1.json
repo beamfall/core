@@ -1,0 +1,73 @@
+{
+  "bodies": [
+    {
+      "route": "apns",
+      "body": "{\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"type\":\"extension_request\"}",
+      "valid": true
+    },
+    {
+      "route": "fcm",
+      "body": "{\"type\":\"access_request\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"token\":\"fcm-token_ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789\"}",
+      "valid": true
+    },
+    {
+      "route": "apns",
+      "body": "{\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"type\":\"extension_request\",\"title\":\"x\"}",
+      "valid": false
+    },
+    {
+      "route": "apns",
+      "body": "{\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"type\":\"extension_request\",\"platform\":\"apns\"}",
+      "valid": false
+    },
+    {
+      "route": "apns",
+      "body": "{\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"type\":\"new_movie\"}",
+      "valid": false
+    },
+    {
+      "route": "apns",
+      "body": "{\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"eventId\":\"evt-1\",\"type\":\"extension_request\"}",
+      "valid": false
+    },
+    {
+      "route": "apns",
+      "body": "{\"type\":\"access_request\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"token\":\"fcm-token_ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789\"}",
+      "valid": false
+    },
+    {
+      "route": "webpush",
+      "body": "{\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"type\":\"extension_request\"}",
+      "valid": false
+    }
+  ],
+  "keys": [
+    {
+      "masterHex": "4242424242424242424242424242424242424242424242424242424242424242",
+      "keyId": "bfpk1.1800086400.AAECAwQFBgcICQoLDA0ODw",
+      "secret": "yLv-aiyq87XEjmVr_LczuB893ul4_8mqdCV_YItjYJ4"
+    }
+  ],
+  "note": "ADR-0252 push proxy conformance vectors. Produced by beamfall-cloud internal/pushproxy; Core vendors this file byte for byte.",
+  "signatures": [
+    {
+      "secret": "yLv-aiyq87XEjmVr_LczuB893ul4_8mqdCV_YItjYJ4",
+      "method": "POST",
+      "path": "/v1/push/apns",
+      "timestamp": "1800000000",
+      "nonce": "bm9uY2UtMDAwMDAwMDAwMDAx",
+      "body": "{\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"type\":\"extension_request\"}",
+      "signature": "aF92-OhTFMbi4KgM1Hk_Z5eiVASHcFSy8uclrGg9W6I"
+    },
+    {
+      "secret": "yLv-aiyq87XEjmVr_LczuB893ul4_8mqdCV_YItjYJ4",
+      "method": "POST",
+      "path": "/v1/push/fcm",
+      "timestamp": "1800000030",
+      "nonce": "bm9uY2UtMDAwMDAwMDAwMDAy",
+      "body": "{\"type\":\"access_request\",\"eventId\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\",\"token\":\"fcm-token_ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789\"}",
+      "signature": "fUpXh6szIuO_KyHezsT4Rr5ED2GYqaw5U95biHv4wNQ"
+    }
+  ],
+  "version": "1"
+}

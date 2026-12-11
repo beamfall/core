@@ -4,171 +4,107 @@ package ioe2e
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/push"
 )
 
-// TestEgress_push_apns drives the REAL APNs backend against a loopback double and
-// asserts the POST to /3/device/<token> with the provider-JWT bearer + apns-topic.
-//
-// Note: the production APNs endpoint is HTTP/2, but the backend posts through a
-// plain Doer seam, so a default HTTP/1.1 httptest server exercises the real send
-// path with zero outbound packets.
+// Core's only push egress is the blind push proxy (ADR-0039 §2.5, ADR-0252):
+// Core never talks to APNs or FCM itself. These tests drive the REAL proxy
+// client against a loopback double, so no packet leaves the machine.
+
+type proxyCall struct {
+	path    string
+	headers http.Header
+	body    []byte
+}
+
+func loopbackPushProxy(t *testing.T) (*httptest.Server, func() []proxyCall) {
+	t.Helper()
+	var mu sync.Mutex
+	var calls []proxyCall
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		calls = append(calls, proxyCall{path: r.URL.Path, headers: r.Header.Clone(), body: body})
+		mu.Unlock()
+		if r.URL.Path == "/v1/keys" {
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keyId":     "bfpk1.1.egress",
+				"secret":    base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
+				"expiresAt": time.Now().Add(24 * time.Hour).Unix(),
+			})
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []proxyCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]proxyCall(nil), calls...)
+	}
+}
+
+func sendThroughProxy(t *testing.T, route push.PushPlatform, token string, payload push.Payload) []proxyCall {
+	t.Helper()
+	srv, calls := loopbackPushProxy(t)
+	client, err := push.NewProxyClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Backend(route).Send(context.Background(), token, payload); err != nil {
+		t.Fatalf("Send(%s): %v", route, err)
+	}
+	got := calls()
+	if len(got) != 2 || got[0].path != "/v1/keys" || len(got[0].body) != 0 || got[1].path != "/v1/push/"+string(route) {
+		t.Fatalf("proxy calls = %+v, want an empty key request then /v1/push/%s", got, route)
+	}
+	for _, h := range []string{"Beamfall-Push-Key", "Beamfall-Push-Timestamp", "Beamfall-Push-Nonce", "Beamfall-Push-Signature"} {
+		if got[1].headers.Get(h) == "" {
+			t.Fatalf("push request missing %s", h)
+		}
+	}
+	if got[1].headers.Get("Authorization") != "" {
+		t.Fatal("push request carries an Authorization header")
+	}
+	return got
+}
+
+func assertProxyBody(t *testing.T, body []byte, token, wantType, wantEvent string) {
+	t.Helper()
+	var m map[string]string
+	if err := json.Unmarshal(body, &m); err != nil {
+		t.Fatalf("push body not JSON: %v", err)
+	}
+	if len(m) != 3 || m["token"] != token || m["type"] != wantType || m["eventId"] != wantEvent {
+		t.Fatalf("push body %s is not exactly {token, eventId, type}", body)
+	}
+}
+
+// TestEgress_push_apns sends an APNs-routed push through the proxy client.
 //
 // io:egress-push-apns
 func TestEgress_push_apns(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate APNs key: %v", err)
-	}
-	var (
-		gotPath  string
-		gotMeth  string
-		gotAuth  string
-		gotTopic string
-		gotBody  []byte
-	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		gotMeth = r.Method
-		gotAuth = r.Header.Get("authorization")
-		gotTopic = r.Header.Get("apns-topic")
-		gotBody, _ = io.ReadAll(r.Body)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	b := push.NewAPNsBackend(push.APNsConfig{
-		SigningKey: key, KeyID: "KEY123", TeamID: "TEAM45", Topic: "com.beamfall.app", BaseURL: srv.URL,
-	}, srv.Client())
-	if err := b.Send(context.Background(), "device-token-xyz", push.Payload{Type: "extension_request", EventID: "evt-9"}); err != nil {
-		t.Fatalf("APNs Send: %v", err)
-	}
-
-	if gotMeth != http.MethodPost {
-		t.Errorf("method = %q, want POST", gotMeth)
-	}
-	if gotPath != "/3/device/device-token-xyz" {
-		t.Errorf("path = %q, want /3/device/device-token-xyz", gotPath)
-	}
-	if gotTopic != "com.beamfall.app" {
-		t.Errorf("apns-topic = %q", gotTopic)
-	}
-	if !strings.HasPrefix(gotAuth, "bearer ") {
-		t.Errorf("authorization = %q, want a bearer provider JWT", gotAuth)
-	}
-	assertPushPayload(t, gotBody, "extension_request", "evt-9")
+	token := strings.Repeat("ab", 32)
+	calls := sendThroughProxy(t, push.PlatformAPNs, token, push.Payload{Type: "extension_request", EventID: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"})
+	assertProxyBody(t, calls[1].body, token, "extension_request", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 }
 
-// TestEgress_push_fcm drives the REAL FCM backend against a loopback double: it
-// asserts the OAuth2 token POST (assertion present) AND the v1 send POST carrying
-// the minted bearer token.
+// TestEgress_push_fcm sends an FCM-routed push through the proxy client.
 //
 // io:egress-push-fcm
 func TestEgress_push_fcm(t *testing.T) {
-	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("generate FCM key: %v", err)
-	}
-	var (
-		tokenHits    int32
-		sendHits     int32
-		gotAssertion string
-		gotSendAuth  string
-		gotSendPath  string
-		gotSendBody  []byte
-	)
-	mux := http.NewServeMux()
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&tokenHits, 1)
-		body, _ := io.ReadAll(r.Body)
-		for _, kv := range strings.Split(string(body), "&") {
-			if strings.HasPrefix(kv, "assertion=") {
-				gotAssertion = strings.TrimPrefix(kv, "assertion=")
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ya29.fake", "expires_in": 3600})
-	})
-	mux.HandleFunc("/v1/projects/proj-1/messages:send", func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&sendHits, 1)
-		gotSendAuth = r.Header.Get("authorization")
-		gotSendPath = r.URL.Path
-		gotSendBody, _ = io.ReadAll(r.Body)
-		w.WriteHeader(http.StatusOK)
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	b := push.NewFCMBackend(push.FCMConfig{
-		ProjectID: "proj-1", ClientEmail: "svc@proj-1.iam", PrivateKey: rsaKey,
-		TokenURL: srv.URL + "/token", BaseURL: srv.URL,
-	}, srv.Client())
-	if err := b.Send(context.Background(), "fcm-reg-token", push.Payload{Type: "watch_party_invite", EventID: "evt-77"}); err != nil {
-		t.Fatalf("FCM Send: %v", err)
-	}
-
-	if got := atomic.LoadInt32(&tokenHits); got != 1 {
-		t.Errorf("OAuth token double hit %d times, want 1", got)
-	}
-	if got := atomic.LoadInt32(&sendHits); got != 1 {
-		t.Errorf("send double hit %d times, want 1", got)
-	}
-	if gotAssertion == "" {
-		t.Error("no OAuth2 assertion presented to the token endpoint")
-	}
-	if gotSendAuth != "Bearer ya29.fake" {
-		t.Errorf("send Authorization = %q, want the minted bearer token", gotSendAuth)
-	}
-	if gotSendPath != "/v1/projects/proj-1/messages:send" {
-		t.Errorf("send path = %q", gotSendPath)
-	}
-	assertFCMPayload(t, gotSendBody, "watch_party_invite", "evt-77")
-}
-
-// assertPushPayload asserts an APNs-style body carries the minimized type +
-// eventId custom keys.
-func assertPushPayload(t *testing.T, body []byte, wantType, wantEvent string) {
-	t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal(body, &m); err != nil {
-		t.Fatalf("push body not JSON: %v (body=%s)", err, body)
-	}
-	if m["type"] != wantType {
-		t.Errorf("type = %v, want %q", m["type"], wantType)
-	}
-	if m["eventId"] != wantEvent {
-		t.Errorf("eventId = %v, want %q", m["eventId"], wantEvent)
-	}
-}
-
-// assertFCMPayload asserts the FCM v1 message.data carries the minimized type +
-// eventId.
-func assertFCMPayload(t *testing.T, body []byte, wantType, wantEvent string) {
-	t.Helper()
-	var m struct {
-		Message struct {
-			Token string            `json:"token"`
-			Data  map[string]string `json:"data"`
-		} `json:"message"`
-	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		t.Fatalf("FCM body not JSON: %v (body=%s)", err, body)
-	}
-	if m.Message.Data["type"] != wantType {
-		t.Errorf("data.type = %q, want %q", m.Message.Data["type"], wantType)
-	}
-	if m.Message.Data["eventId"] != wantEvent {
-		t.Errorf("data.eventId = %q, want %q", m.Message.Data["eventId"], wantEvent)
-	}
+	registration := "fcm-reg_" + strings.Repeat("0123456789", 3)
+	calls := sendThroughProxy(t, push.PlatformFCM, registration, push.Payload{Type: "watch_party_invite", EventID: "QRSTUVWXYZ234567ABCDEFGHIJ"})
+	assertProxyBody(t, calls[1].body, registration, "watch_party_invite", "QRSTUVWXYZ234567ABCDEFGHIJ")
 }

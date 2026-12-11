@@ -29,10 +29,9 @@ type Payload struct {
 }
 
 // Backend sends one already-minimized Payload to one device token over a single
-// transport (APNs / FCM / Web Push). It is the common seam the Dispatcher routes
-// to by platform; each implementation owns its signing and its HTTP endpoint.
-// The endpoint is injectable (baseURL on each backend) so tests drive it against
-// an httptest server instead of the real APNs/FCM/push service.
+// transport. It is the common seam the Dispatcher routes to by platform; the
+// built-in APNs and FCM backends are ProxyClient.Backend, and a plugin may
+// register another (PushBackendHook).
 type Backend interface {
 	// Send delivers payload to token. It returns an error on a transport failure
 	// or a non-success response; the Dispatcher logs and continues to the next
@@ -47,8 +46,8 @@ type Doer interface {
 }
 
 // Dispatcher routes a Payload to the right Backend by a token's platform. It is
-// built from whatever backends the operator has configured credentials for; an
-// operator who configures none gets a dormant dispatcher (Configured() == false)
+// built from the proxy backends when push is enabled, plus any plugin backend; a
+// server with push off gets a dormant dispatcher (Configured() == false)
 // that never sends. The token-to-platform mapping comes from the persisted
 // device_push_token rows (store.DevicePushTokensForProfile) at the composition
 // root — the Dispatcher itself takes (token, platform) pairs so it stays free of
@@ -59,16 +58,14 @@ type Dispatcher struct {
 
 // NewDispatcher builds a dispatcher from the configured backends. A nil or empty
 // map yields a dormant dispatcher (the default-off case): Configured() reports
-// false and SendTo refuses with ErrPushNotConfigured. Backends are added only
-// for platforms whose operator credentials are present (see the composition
-// root), so a server with an APNs key but no FCM service-account can dispatch to
-// Apple devices and honestly refuses Android ones.
+// false and SendTo refuses with ErrPushNotConfigured. A platform with no backend
+// (Web Push, which the proxy does not serve) is honestly refused the same way.
 func NewDispatcher(backends map[PushPlatform]Backend) *Dispatcher {
 	return &Dispatcher{backends: backends}
 }
 
 // Configured reports whether any backend is wired — the opt-in gate. A dormant
-// dispatcher (no credentials configured) reports false so the composition root
+// dispatcher (push off) reports false so the composition root
 // can skip wiring it and clients fall back to the polled inbox.
 func (d *Dispatcher) Configured() bool {
 	return d != nil && len(d.backends) > 0
@@ -139,8 +136,8 @@ type Target struct {
 // joined errors (nil when every send succeeded), so the caller can log them
 // without treating partial delivery as total failure.
 func (d *Dispatcher) Fanout(ctx context.Context, targets []Target, payload Payload) error {
-	// Sends run concurrently: each is a full APNs/FCM/Web-Push round-trip
-	// (up to the backend's 30s timeout), and the events fanned out here are
+	// Sends run concurrently: each is a full proxy round-trip (up to the
+	// client's 30s timeout), and the events fanned out here are
 	// latency-sensitive — one dead endpoint must not serially delay the rest.
 	errs := make([]error, len(targets))
 	var wg sync.WaitGroup

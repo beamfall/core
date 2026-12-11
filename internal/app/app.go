@@ -1408,14 +1408,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	backfillHydration(ctx)
 	pushDispatcher := push.NewDispatcher(nil)
-	var webPush *push.ProtectedWebPush
-	var webPushPublicKey string
 	if cfg.PushRegistrationEnabled {
-		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
+		pushDispatcher = configuredPush(cfg.PushProxyURL, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
 	}
 	graphPushRegistrar := pushRegistrarAdapter{
 		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
-		webPush:   webPush,
 	}
 	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
 		sendSubscriptionNotifications(ctx, st, pushDispatcher, logger, notifications)
@@ -2026,7 +2023,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	graphHandler.SetFeedPreviewer(previewer)
 	playbackInfo.SetFeedPreviews(previewer)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)
-	graphHandler.SetWebPushPublicKey(webPushPublicKey)
 	graphHandler.SetFeedErrorClassifier(ingest.ClassifyFeedError)
 	app := &App{
 		cfg:                    cfg,
@@ -4579,18 +4575,12 @@ func (s pushTokenStore) UpsertDevicePushToken(ctx context.Context, t push.TokenR
 // the default-off gate and the validation live in the registrar.
 type pushRegistrarAdapter struct {
 	registrar *push.Registrar
-	webPush   *push.ProtectedWebPush
 }
 
 func (a pushRegistrarAdapter) Register(ctx context.Context, deviceID, profileID, platform, token string) error {
+	// The push proxy has no Web Push route (ADR-0252 §6): browsers use the inbox.
 	if platform == string(push.PlatformWebPush) {
-		if a.webPush == nil {
-			return push.ErrPushNotConfigured{Platform: push.PlatformWebPush}
-		}
-		var err error
-		if token, err = a.webPush.SealSubscription(token); err != nil {
-			return err
-		}
+		return push.ErrPushNotConfigured{Platform: push.PlatformWebPush}
 	}
 	return a.registrar.Register(ctx, push.Registration{
 		ProfileID: profileID,

@@ -154,9 +154,12 @@ type Config struct {
 	StallDiagnosis StallDiagnosisConfig
 
 	// PushRegistrationEnabled enables device push registration and dispatch
-	// through the transports configured in the server's protected secrets directory.
-	// The in-app inbox works independently of this default-off flag.
+	// through the Beamfall blind push proxy (ADR-0039 §2.5, ADR-0252). The
+	// in-app inbox works independently of this default-off flag.
 	PushRegistrationEnabled bool
+	// PushProxyURL overrides the blind push proxy origin; empty uses the
+	// official proxy. It must be https, or http on a loopback host.
+	PushProxyURL string
 	// PodcastAppleChart enables the top-shows chart in the Trending directory
 	// (CORE-3554). Default true; set BEAMFALL_PODCAST_APPLE_CHART=false to opt out.
 	PodcastAppleChart bool
@@ -677,6 +680,9 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		}
 		cfg.PushRegistrationEnabled = enabled
 	}
+	if value, ok := lookupEnv("BEAMFALL_PUSH_PROXY_URL"); ok {
+		cfg.PushProxyURL = strings.TrimSpace(value)
+	}
 	if value, ok := lookupEnv("BEAMFALL_JELLYFIN_COMPAT_ENABLED"); ok && value != "" {
 		enabled, err := strconv.ParseBool(value)
 		if err != nil {
@@ -812,7 +818,8 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.BoolVar(&cfg.TrashEnabled, "trash-enabled", cfg.TrashEnabled, "server-side trash (disabling skips autonomous deletion; restart required)")
 	fs.StringVar(&cfg.AgentAccess, "agent-access", cfg.AgentAccess, "admin API token tiers the server accepts: off (cli tokens only; default), diagnostics or agent (CORE-4044)")
 	fs.BoolVar(&cfg.AgentAllowProfiles, "agent-allow-profiles", cfg.AgentAllowProfiles, "let diagnosticsBundle carry runtime profiles (heap, goroutine stacks); off by default")
-	fs.BoolVar(&cfg.PushRegistrationEnabled, "push-registration-enabled", cfg.PushRegistrationEnabled, "accept device push tokens and enable configured push transports (ADR-0039)")
+	fs.BoolVar(&cfg.PushRegistrationEnabled, "push-registration-enabled", cfg.PushRegistrationEnabled, "accept device push tokens and send push through the Beamfall blind push proxy (ADR-0039, ADR-0252)")
+	fs.StringVar(&cfg.PushProxyURL, "push-proxy-url", cfg.PushProxyURL, "blind push proxy origin; empty uses the official proxy (https, or http on loopback)")
 	fs.BoolVar(&cfg.JellyfinCompat.Enabled, "jellyfin-compat-enabled", cfg.JellyfinCompat.Enabled, "enable the local Jellyfin API compatibility route group")
 	var jellyfinCompatCIDRsFlag string
 	var jellyfinCompatTrustedProxiesFlag string
@@ -1105,6 +1112,9 @@ func validate(cfg Config) (Config, error) {
 		cleanScopes = []string{"openid", "profile", "email"}
 	}
 	cfg.OIDC.Scopes = cleanScopes
+	if err := validatePushProxyURL(cfg.PushProxyURL); err != nil {
+		return Config{}, err
+	}
 	if cfg.OIDC.Enabled {
 		if cfg.OIDC.Issuer == "" {
 			return Config{}, errors.New("oidc-issuer is required when OIDC is enabled")
@@ -1366,6 +1376,22 @@ func validateOIDCEndpointURL(name, rawURL string, allowInsecureLoopback bool) er
 	default:
 		return fmt.Errorf("%s must use https unless oidc-allow-insecure-loopback is set for a loopback host", name)
 	}
+}
+
+// validatePushProxyURL accepts an empty value (the official proxy) or a bare
+// origin: https, or http on a loopback host for tests.
+func validatePushProxyURL(rawURL string) error {
+	if rawURL == "" {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return errors.New("push-proxy-url must be an origin such as https://push.example.com")
+	}
+	if u.Scheme == "https" || (u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+		return nil
+	}
+	return errors.New("push-proxy-url must use https unless the host is loopback")
 }
 
 func isLoopbackHost(host string) bool {
