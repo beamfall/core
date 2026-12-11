@@ -59,6 +59,16 @@ func TestMultiRungGraphRunsSharedFiltersOnce(t *testing.T) {
 	if graph != want {
 		t.Fatalf("graph = %q, want %q", graph, want)
 	}
+	// An anamorphic source is squared once, ahead of the split, and each rung
+	// keeps that aspect under its own height cap (CORE-0410).
+	anamorphic := multiRungGraph([]Rendition{
+		{Height: 720, SampleAspectRatio: "32:27", AudioStreamIndex: &selected},
+		{Height: 480, SampleAspectRatio: "32:27", AudioStreamIndex: &selected},
+	})
+	wantAnamorphic := `[0:v:0]scale=trunc(iw*sar/2)*2:ih,split=2[s0][s1];[s0]scale=-2:min(ih\,720),setsar=1[v0];[s1]scale=-2:min(ih\,480),setsar=1[v1]`
+	if anamorphic != wantAnamorphic {
+		t.Fatalf("anamorphic graph = %q, want %q", anamorphic, wantAnamorphic)
+	}
 	// A rung with nothing of its own after the split passes frames through.
 	if graph := multiRungGraph([]Rendition{{Height: 720}, {}}); !strings.HasSuffix(graph, ";[s1]null[v1]") {
 		t.Fatalf("source-size rung graph = %q, want a null tail", graph)

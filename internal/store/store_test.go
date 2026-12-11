@@ -563,7 +563,8 @@ func TestImportMediaFilePersistsStreamInventory(t *testing.T) {
 		Container: "matroska", Codec: "hevc", ContentFingerprint: fp,
 		Streams: []MediaFileStream{
 			{Index: 0, Type: "video", Codec: "hevc", Profile: "Main 10", Language: "eng", Default: true,
-				Level: 153, BitDepth: 10, ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", HDR10Plus: true, DoViProfile: 7, DoViBLCompatID: 6},
+				Level: 153, BitDepth: 10, ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", HDR10Plus: true, DoViProfile: 7, DoViBLCompatID: 6,
+				SampleAspectRatio: "32:27", FieldOrder: "tt"},
 			{Index: 1, Type: "audio", Codec: "truehd", Language: "eng", Default: true, Channels: 8, ChannelLayout: "7.1"},
 			{Index: 2, Type: "subtitle", Codec: "hdmv_pgs_subtitle", Language: "spa", Forced: true, HearingImpaired: true, VisualImpaired: true, Commentary: true},
 			{Index: 3, Type: "attachment", Codec: "ttf"},
@@ -595,6 +596,15 @@ func TestImportMediaFilePersistsStreamInventory(t *testing.T) {
 		hdr10Plus != 1 || dvProfile != 7 || dvCompat != 6 || isDefault != 1 {
 		t.Fatalf("video row = profile %q level %d transfer %q primaries %q depth %d hdr10+ %d dv %d/%d default %d",
 			profile, level, transfer, primaries, bitDepth, hdr10Plus, dvProfile, dvCompat, isDefault)
+	}
+	// The video row's SAR and field order read back through the playback
+	// read, so a transcode can deinterlace and square its pixels (CORE-0410).
+	read, err := st.MediaFileStreams(ctx, fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) == 0 || read[0].SampleAspectRatio != "32:27" || read[0].FieldOrder != "tt" {
+		t.Fatalf("read video stream = %+v, want SAR 32:27 and field order tt", read)
 	}
 	if err := st.catalogR.QueryRowContext(ctx,
 		"SELECT channel_layout FROM media_file_stream WHERE content_fingerprint = ? AND stream_index = 1", fp).Scan(&layout); err != nil {

@@ -498,7 +498,7 @@ func TestRenditionProbeDrivenVideoFilters(t *testing.T) {
 		s    ProbeStream
 		want []string
 	}{
-		{"anamorphic", anamorphic.Streams[0], []string{"-vf", "scale=-2:min(ih\\,480),setsar=1"}},
+		{"anamorphic", anamorphic.Streams[0], []string{"-vf", "scale=trunc(iw*sar/2)*2:ih,scale=-2:min(ih\\,480),setsar=1"}},
 		{"interlaced", interlaced.Streams[0], []string{"-vf", "yadif=deint=interlaced,scale=-2:min(ih\\,480)"}},
 		{"progressive square", progressive.Streams[0], []string{"-vf", "scale=-2:min(ih\\,480)"}},
 	}
@@ -509,6 +509,22 @@ func TestRenditionProbeDrivenVideoFilters(t *testing.T) {
 				t.Fatalf("args = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestRenditionBurnInSquaresAnamorphicAfterOverlay keeps a bitmap subtitle on
+// the stored frame: the overlay runs first, then the square-pixel resample,
+// the height cap and setsar=1 (CORE-0410).
+func TestRenditionBurnInSquaresAnamorphicAfterOverlay(t *testing.T) {
+	r := Rendition{Height: 480, SampleAspectRatio: "32:27", FieldOrder: "tt"}.WithBurnSubtitle(2)
+	args := r.args()
+	i := slices.Index(args, "-filter_complex")
+	if i < 0 || i+1 >= len(args) {
+		t.Fatalf("burn-in args = %v, want a -filter_complex graph", args)
+	}
+	want := `[0:v:0]yadif=deint=interlaced[vdeint];[vdeint][0:2]overlay[vo];[vo]scale=trunc(iw*sar/2)*2:ih,scale=-2:min(ih\,480),setsar=1[vsub]`
+	if got := args[i+1]; got != want {
+		t.Fatalf("burn-in graph = %q, want %q", got, want)
 	}
 }
 

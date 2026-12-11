@@ -237,4 +237,7 @@ package store
 // CORE-1205 adds 0180_identify_request: the per-Media identification requests
 // a scan leaves for its Library's identify job, read and deleted by that job
 // only, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 174
+// CORE-0410 adds 0184_media_file_stream_sar_field_order, two defaulted text
+// columns on media_file_stream read with the existing fingerprint-keyed stream
+// inventory once per playback decision; no index, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 175

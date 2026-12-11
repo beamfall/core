@@ -2400,11 +2400,15 @@ func (r Rendition) videoFilters() []string {
 	if interlacedFieldOrder(r.FieldOrder) {
 		filters = append(filters, "yadif=deint=interlaced")
 	}
+	anamorphic := nonSquareSampleAspect(r.SampleAspectRatio)
+	if anamorphic {
+		filters = append(filters, squarePixelsFilter)
+	}
 	if r.Height > 0 {
 		// min(ih, H): cap at the rendition height, never upscale (honest ABR).
 		filters = append(filters, fmt.Sprintf("scale=-2:min(ih\\,%d)", r.Height))
 	}
-	if nonSquareSampleAspect(r.SampleAspectRatio) {
+	if anamorphic {
 		filters = append(filters, "setsar=1")
 	}
 	return append(filters, r.encoderIngestFilters(chain)...)
@@ -2518,6 +2522,12 @@ func interlacedFieldOrder(fieldOrder string) bool {
 		return true
 	}
 }
+
+// squarePixelsFilter resamples an anamorphic frame to square pixels at its
+// display aspect ratio, keeping its height. The height cap's scale then keeps
+// that aspect, and the trailing setsar=1 only clears rounding residue; setsar=1
+// on its own would relabel the stored frame and squash a 16:9 DVD to 3:2.
+const squarePixelsFilter = "scale=trunc(iw*sar/2)*2:ih"
 
 func nonSquareSampleAspect(sampleAspect string) bool {
 	switch sampleAspect {
@@ -2858,6 +2868,11 @@ func (r Rendition) burnInArgs(burnIndex int) []string {
 		videoInput = "[vdeint]"
 	}
 	postOverlay := []string{}
+	if nonSquareSampleAspect(r.SampleAspectRatio) {
+		// After the overlay: a bitmap subtitle is authored on the stored
+		// (anamorphic) frame, so it is stretched with the picture.
+		postOverlay = append(postOverlay, squarePixelsFilter)
+	}
 	if r.Height > 0 {
 		postOverlay = append(postOverlay, fmt.Sprintf("scale=-2:min(ih\\,%d)", r.Height))
 	}

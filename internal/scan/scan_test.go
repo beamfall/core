@@ -1057,7 +1057,8 @@ func TestScanMapsProbeStreamInventory(t *testing.T) {
 	probe := ffmpeg.Probe{
 		Streams: []ffmpeg.ProbeStream{
 			{Type: "video", Codec: "hevc", Profile: "Main 10", Language: "eng", Default: true,
-				Level: 153, BitDepth: 10, ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", HDR10Plus: true, DoViProfile: 7, DoViBLCompatID: 6},
+				Level: 153, BitDepth: 10, ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", HDR10Plus: true, DoViProfile: 7, DoViBLCompatID: 6,
+				SampleAspectRatio: "32:27", FieldOrder: "tt"},
 			{Type: "audio", Codec: "truehd", Language: "eng", Default: true, Channels: 8, ChannelLayout: "7.1"},
 			{Type: "subtitle", Codec: "hdmv_pgs_subtitle", Language: "spa", Forced: true, HearingImpaired: true, VisualImpaired: true, Commentary: true},
 		},
@@ -1071,6 +1072,7 @@ func TestScanMapsProbeStreamInventory(t *testing.T) {
 	want := store.MediaFileStream{
 		Index: 0, Type: "video", Codec: "hevc", Profile: "Main 10", Language: "eng", Default: true,
 		Level: 153, BitDepth: 10, ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", HDR10Plus: true, DoViProfile: 7, DoViBLCompatID: 6,
+		SampleAspectRatio: "32:27", FieldOrder: "tt",
 	}
 	if streams[0] != want {
 		t.Fatalf("video stream = %+v, want %+v", streams[0], want)

@@ -67,6 +67,8 @@ func streamsFromProbe(streams []ffmpeg.ProbeStream) []store.MediaFileStream {
 			DoViProfile:     s.DoViProfile,
 			DoViBLCompatID:  s.DoViBLCompatID,
 
+			SampleAspectRatio:     s.SampleAspectRatio,
+			FieldOrder:            s.FieldOrder,
 			SampleRate:            s.SampleRate,
 			EncoderDelaySamples:   s.EncoderDelaySamples,
 			EncoderPaddingSamples: s.EncoderPaddingSamples,

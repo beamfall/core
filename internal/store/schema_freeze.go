@@ -194,7 +194,9 @@ package store
 // role and its partial one-live-motion-Part index.
 // Encrypted-library 0033 (CORE-2984) mirrors catalog 0178's covering
 // media_field_date (field, value_ms, media_id) index for the date-field browse.
+// Encrypted-library 0034 (CORE-0410) mirrors catalog 0184's media_file_stream
+// sample aspect ratio and field order columns.
 const (
 	schemaFreezeEventsMigrations           = 38
-	schemaFreezeEncryptedLibraryMigrations = 33
+	schemaFreezeEncryptedLibraryMigrations = 34
 )

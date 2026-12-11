@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -1442,5 +1443,26 @@ func TestPrecomputeSpecRenditionCarriesSourceCodecAndBitDepth(t *testing.T) {
 	got := spec.Rendition()
 	if got.SourceVideoCodec != "hevc" || got.SourceVideoBitDepth != 10 {
 		t.Fatalf("Rendition source = %q/%d, want hevc/10", got.SourceVideoCodec, got.SourceVideoBitDepth)
+	}
+}
+
+// An interlaced, anamorphic source's field order and SAR reach the rendition
+// of both builders, the live session and the precompute, so each encode
+// deinterlaces with yadif and squares the pixels before setsar=1 (CORE-0410;
+// the ffmpeg package asserts the filter argv those fields produce).
+func TestVideoSignalCarriesSARAndFieldOrderToBothRenditionBuilders(t *testing.T) {
+	signal := VideoSignalFromStreams([]store.MediaFileStream{
+		{Index: 0, Type: "audio", Codec: "ac3"},
+		{Index: 1, Type: "video", Codec: "mpeg2video", SampleAspectRatio: "32:27", FieldOrder: "tt"},
+	})
+	if signal.SampleAspectRatio != "32:27" || signal.FieldOrder != "tt" {
+		t.Fatalf("VideoSignal = %+v, want SAR 32:27 and field order tt", signal)
+	}
+	live := (&hlsSession{burnSubtitleIndex: -1, sourceVideo: signal}).rendition(Rung{Height: 480, Codec: "h264", VideoKbps: 1500})
+	precomputed := PrecomputeSpec{Height: 480, Bandwidth: 1_756_000, SourceVideo: signal}.Rendition()
+	for name, got := range map[string]ffmpeg.Rendition{"live session": live, "precompute": precomputed} {
+		if got.SampleAspectRatio != "32:27" || got.FieldOrder != "tt" {
+			t.Fatalf("%s rendition SAR/field order = %q/%q, want 32:27/tt", name, got.SampleAspectRatio, got.FieldOrder)
+		}
 	}
 }
