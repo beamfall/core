@@ -53,6 +53,7 @@ import {
   fetchFolderTree,
   fetchLibraries,
   fetchPlugins,
+  fetchSchedules,
   fetchSkipDetectionEnabled,
   fetchTrashedLibraries,
   fetchWatcherStatus,
@@ -61,6 +62,8 @@ import {
   setLibraryRestricted,
   setLibraryRoots,
   setLibraryShowOnHome,
+  setScheduleEnabled,
+  setScheduleTrigger,
   setSkipDetectionEnabled,
 } from "@/lib/graphql";
 import type {
@@ -68,6 +71,7 @@ import type {
   LibraryInfo,
   LibraryPurgeResult,
   PluginSummary,
+  ScheduleInfo,
   WatcherStatusInfo,
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -138,6 +142,91 @@ function SettingRow({
   );
 }
 
+// The scan timer's interval choices: every so many hours (CORE-1134).
+const SCAN_TIMER_HOURS = [1, 6, 12, 24];
+
+/** The hours of an every-N-hours trigger, or null for any other trigger. */
+function scanTimerHours(schedule: ScheduleInfo): number | null {
+  const trigger = schedule.trigger;
+  return trigger?.kind === "every" && trigger.unit === "hours" && trigger.n > 0 ? trigger.n : null;
+}
+
+// A Library's scan Schedule (ADR-0032), scan:<id>: whether its folders are
+// rescanned on a timer and how often (CORE-1134). A trigger set elsewhere
+// (Manage → Operations) that is not every so many hours shows as a custom
+// choice and stays until another is picked.
+function ScanTimerRows({
+  schedule,
+  onSaved,
+}: {
+  schedule: ScheduleInfo;
+  onSaved: (next: ScheduleInfo) => void;
+}) {
+  const t = useT();
+  const intervalID = useId();
+  const [error, setError] = useState("");
+  const hours = scanTimerHours(schedule);
+  const choices =
+    hours && !SCAN_TIMER_HOURS.includes(hours)
+      ? [...SCAN_TIMER_HOURS, hours].sort((a, b) => a - b)
+      : SCAN_TIMER_HOURS;
+
+  async function toggle(enabled: boolean) {
+    setError("");
+    try {
+      const saved = await setScheduleEnabled(schedule.id, enabled);
+      onSaved({ ...schedule, enabled: saved.enabled });
+    } catch {
+      setError(t("scanTimerNotSaved"));
+    }
+  }
+
+  async function pick(value: string) {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n <= 0) return;
+    setError("");
+    try {
+      onSaved(await setScheduleTrigger(schedule.id, { kind: "every", n, unit: "hours" }));
+    } catch {
+      setError(t("scanTimerNotSaved"));
+    }
+  }
+
+  return (
+    <div data-setting="console.libraries.scanTimer">
+      <SettingRow
+        label={t("scanTimerLabel")}
+        help={t("scanTimerHelp")}
+        checked={schedule.enabled}
+        onChange={(c) => void toggle(c)}
+      />
+      {schedule.enabled && (
+        <div className="flex items-center justify-between gap-4 pb-2">
+          <Label htmlFor={intervalID}>{t("scanTimerInterval")}</Label>
+          <Select value={hours ? String(hours) : "custom"} onValueChange={(v) => void pick(v)}>
+            <SelectTrigger id={intervalID} className="w-auto min-w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {choices.map((n) => (
+                <SelectItem key={n} value={String(n)}>
+                  {t("scanTimerEvery", { count: n })}
+                </SelectItem>
+              ))}
+              {!hours && (
+                <SelectItem value="custom" disabled>
+                  {t("scanTimerCustom")}
+                </SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      <ErrorLine message={error} />
+    </div>
+  );
+}
+
 // One library card: a header with the library's status and its Rescan action,
 // its folders (each add or remove saves at once), its options, and the
 // single-folder scan tucked under Advanced. Each control writes through its
@@ -148,6 +237,7 @@ function LibraryCard({
   skipDetectionEnabled,
   revealed,
   watcher,
+  scanSchedule,
   onChanged,
   onDeleted,
 }: {
@@ -157,11 +247,19 @@ function LibraryCard({
   /** Changing a Library's restriction needs a revealed session (CORE-2463). */
   revealed: boolean;
   watcher?: WatcherStatusInfo;
+  /** The Library's scan Schedule, scan:<id>; absent when it could not be read. */
+  scanSchedule?: ScheduleInfo;
   onChanged: () => void;
   onDeleted: () => void;
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
+  // The last saved scan timer, until the next schedule load catches up.
+  const [savedSchedule, setSavedSchedule] = useState<ScheduleInfo | null>(null);
+  const schedule = savedSchedule ?? scanSchedule;
+  useEffect(() => {
+    setSavedSchedule(null);
+  }, [scanSchedule]);
   // A save replaces the whole folder list, so edits run one at a time and each
   // builds on the last saved list, not a library prop the refresh hasn't
   // updated yet; otherwise a quick second edit would drop the first.
@@ -318,6 +416,16 @@ function LibraryCard({
   }
 
   const watching = watcher?.state === "watching";
+  // Without the watcher, the scan timer is what picks up new files.
+  const timer = !live && schedule?.enabled ? schedule : null;
+  const timerHours = timer && scanTimerHours(timer);
+  const autoScan = watching
+    ? t("autoScanOn")
+    : timerHours
+      ? t("autoScanTimer", { count: timerHours })
+      : timer
+        ? t("autoScanTimerCustom")
+        : t("autoScanOff");
   return (
     <article aria-labelledby={`library-${library.id}`} className={CARD}>
       <header className="flex flex-wrap items-start gap-3 border-b border-[var(--border-subtle)] p-4">
@@ -336,11 +444,11 @@ function LibraryCard({
                 <span>{t("libraryFolderCount", { count: roots.length })}</span>
               </>
             )}
-            {watcher && (
+            {(watcher || (!live && schedule)) && (
               <>
                 <span aria-hidden>·</span>
                 <span
-                  title={watcher.reason || undefined}
+                  title={watcher?.reason || undefined}
                   className={cn(
                     "inline-flex items-center gap-1.5",
                     watching && "text-[var(--state-success,var(--state-direct))]",
@@ -355,7 +463,7 @@ function LibraryCard({
                         : "bg-muted-foreground",
                     )}
                   />
-                  {watching ? t("autoScanOn") : t("autoScanOff")}
+                  {autoScan}
                 </span>
               </>
             )}
@@ -500,6 +608,9 @@ function LibraryCard({
                   checked={library.showOnHome !== false}
                   onChange={(c) => void toggleShowOnHome(c)}
                 />
+                {!live && schedule && (
+                  <ScanTimerRows schedule={schedule} onSaved={setSavedSchedule} />
+                )}
                 <SettingRow
                   label={t("skipDetectionLabel")}
                   help={t("skipDetectionHelp")}
@@ -584,6 +695,7 @@ export function Libraries() {
   const plugins = useAsync(fetchPlugins);
   const skipDetection = useAsync(fetchSkipDetectionEnabled);
   const watchers = useAsync(fetchWatcherStatus);
+  const schedules = useAsync(fetchSchedules);
   const trashed = useAsync(fetchTrashedLibraries);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<LibraryNotice | null>(null);
@@ -606,9 +718,9 @@ export function Libraries() {
     setNotice(next);
   }
 
-  // Watcher state and the deleted list both follow the library list.
+  // Watcher state, scan timers and the deleted list all follow the library list.
   async function refreshLibraries() {
-    await Promise.all([libs.refresh(), watchers.refresh(), trashed.refresh()]);
+    await Promise.all([libs.refresh(), watchers.refresh(), schedules.refresh(), trashed.refresh()]);
   }
 
   // The server has confirmed, so the card goes at once; the reload behind it
@@ -784,6 +896,7 @@ export function Libraries() {
                 skipDetectionEnabled={skipDetectionByLibrary.get(library.id) ?? false}
                 revealed={revealed}
                 watcher={watchers.data?.find((w) => w.libraryID === library.id)}
+                scanSchedule={schedules.data?.find((s) => s.id === `scan:${library.id}`)}
                 onChanged={() => {
                   void refreshLibraries();
                   void skipDetection.refresh();

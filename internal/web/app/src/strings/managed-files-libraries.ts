@@ -1,6 +1,7 @@
 // The encrypted-library lock card strings (CORE-3837) ride with the Libraries
 // section so the catalog stays under its size cap.
 import { libraryLockStrings } from "./library-lock";
+import { libraryScanTimerStrings } from "./library-scan-timer";
 
 export const managedFileLibrariesStrings = {
   en: {
@@ -27,6 +28,7 @@ export const managedFileLibrariesStrings = {
     confirmRemoveFolder: "Remove this folder from the library? Files on disk stay where they are.",
     libraryOptions: "Options",
     ...libraryLockStrings.en,
+    ...libraryScanTimerStrings.en,
   },
   fr: {
     libraryFolders: "Dossiers",
@@ -54,6 +56,7 @@ export const managedFileLibrariesStrings = {
       "Retirer ce dossier de la bibliothèque ? Les fichiers sur le disque restent à leur place.",
     libraryOptions: "Options",
     ...libraryLockStrings.fr,
+    ...libraryScanTimerStrings.fr,
   },
   de: {
     libraryFolders: "Ordner",
@@ -81,6 +84,7 @@ export const managedFileLibrariesStrings = {
       "Diesen Ordner aus der Bibliothek entfernen? Die Dateien auf dem Datenträger bleiben, wo sie sind.",
     libraryOptions: "Optionen",
     ...libraryLockStrings.de,
+    ...libraryScanTimerStrings.de,
   },
   es: {
     libraryFolders: "Carpetas",
@@ -108,6 +112,7 @@ export const managedFileLibrariesStrings = {
       "¿Quitar esta carpeta de la biblioteca? Los archivos del disco se quedan donde están.",
     libraryOptions: "Opciones",
     ...libraryLockStrings.es,
+    ...libraryScanTimerStrings.es,
   },
   pt: {
     libraryFolders: "Pastas",
@@ -134,5 +139,6 @@ export const managedFileLibrariesStrings = {
       "Remover esta pasta da biblioteca? Os arquivos no disco continuam onde estão.",
     libraryOptions: "Opções",
     ...libraryLockStrings.pt,
+    ...libraryScanTimerStrings.pt,
   },
 } as const;
