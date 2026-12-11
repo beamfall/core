@@ -9,18 +9,10 @@ import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
 import { assignAudiobookStrings } from "./assign-audiobook";
 import { assignPartsStrings } from "./assign-parts";
-import { backupKeyStrings } from "./backup-key";
-import { backupOpsStrings } from "./backup-ops";
-import { backupRetentionStrings } from "./backup-retention";
-import { backupRetentionExportStrings } from "./backup-retention-export";
-import { backupRetentionHistoryStrings } from "./backup-retention-history";
 import { castStrings } from "./cast";
+import { opsStrings } from "./catalog-ops";
 import { collectionMarkerStrings } from "./collections-markers";
 import { collectionMarkerEditorStrings } from "./collections-markers-editor";
-import { consoleAccessStrings } from "./console-access";
-import { consoleAccessLockStrings } from "./console-access-lock";
-import { consoleMonitorStrings } from "./console-monitor";
-import { consoleOverviewAttentionStrings } from "./console-overview-attention";
 import { customizationStrings } from "./customization";
 import { itemActionStrings } from "./item-actions";
 import { itemMetadataStrings } from "./item-metadata";
@@ -107,10 +99,7 @@ export const en = {
   ...sidebarStrings.en,
   ...libraryOperationsStrings.en,
   ...pickerStrings.en,
-  ...consoleAccessStrings.en,
-  ...consoleAccessLockStrings.en,
-  ...consoleMonitorStrings.en,
-  ...consoleOverviewAttentionStrings.en,
+  ...opsStrings.en,
   ...playerSurfaceStrings.en,
   ...managedFileStrings.en,
   ...managedFileLibrariesStrings.en,
@@ -119,9 +108,6 @@ export const en = {
   ...addLibraryKindsStrings.en,
   ...libraryMetadataRefreshStrings.en,
   ...managedFileOptionsStrings.en,
-  ...backupRetentionStrings.en,
-  ...backupRetentionHistoryStrings.en,
-  ...backupRetentionExportStrings.en,
   ...sharedStateStrings.en,
   ...recoveryStateStrings.en,
   ...viewerAccountStrings.en,
@@ -178,8 +164,6 @@ export const en = {
   ...providerKeyStrings.en,
   ...serverLogStrings.en,
   ...stagedRestoreStrings.en,
-  ...backupKeyStrings.en,
-  ...backupOpsStrings.en,
   ...miniPlayerStrings.en,
   ...activityPageStrings.en,
   ...activitySecurityStrings.en,
@@ -205,10 +189,7 @@ export const fr = {
   ...sidebarStrings.fr,
   ...libraryOperationsStrings.fr,
   ...pickerStrings.fr,
-  ...consoleAccessStrings.fr,
-  ...consoleAccessLockStrings.fr,
-  ...consoleMonitorStrings.fr,
-  ...consoleOverviewAttentionStrings.fr,
+  ...opsStrings.fr,
   ...playerSurfaceStrings.fr,
   ...managedFileStrings.fr,
   ...managedFileLibrariesStrings.fr,
@@ -217,9 +198,6 @@ export const fr = {
   ...addLibraryKindsStrings.fr,
   ...libraryMetadataRefreshStrings.fr,
   ...managedFileOptionsStrings.fr,
-  ...backupRetentionStrings.fr,
-  ...backupRetentionHistoryStrings.fr,
-  ...backupRetentionExportStrings.fr,
   ...sharedStateStrings.fr,
   ...recoveryStateStrings.fr,
   ...viewerAccountStrings.fr,
@@ -276,8 +254,6 @@ export const fr = {
   ...providerKeyStrings.fr,
   ...serverLogStrings.fr,
   ...stagedRestoreStrings.fr,
-  ...backupKeyStrings.fr,
-  ...backupOpsStrings.fr,
   ...miniPlayerStrings.fr,
   ...activityPageStrings.fr,
   ...activitySecurityStrings.fr,
@@ -303,10 +279,7 @@ export const de = {
   ...sidebarStrings.de,
   ...libraryOperationsStrings.de,
   ...pickerStrings.de,
-  ...consoleAccessStrings.de,
-  ...consoleAccessLockStrings.de,
-  ...consoleMonitorStrings.de,
-  ...consoleOverviewAttentionStrings.de,
+  ...opsStrings.de,
   ...playerSurfaceStrings.de,
   ...managedFileStrings.de,
   ...managedFileLibrariesStrings.de,
@@ -315,9 +288,6 @@ export const de = {
   ...addLibraryKindsStrings.de,
   ...libraryMetadataRefreshStrings.de,
   ...managedFileOptionsStrings.de,
-  ...backupRetentionStrings.de,
-  ...backupRetentionHistoryStrings.de,
-  ...backupRetentionExportStrings.de,
   ...sharedStateStrings.de,
   ...recoveryStateStrings.de,
   ...viewerAccountStrings.de,
@@ -374,8 +344,6 @@ export const de = {
   ...providerKeyStrings.de,
   ...serverLogStrings.de,
   ...stagedRestoreStrings.de,
-  ...backupKeyStrings.de,
-  ...backupOpsStrings.de,
   ...miniPlayerStrings.de,
   ...activityPageStrings.de,
   ...activitySecurityStrings.de,
@@ -401,10 +369,7 @@ export const es = {
   ...sidebarStrings.es,
   ...libraryOperationsStrings.es,
   ...pickerStrings.es,
-  ...consoleAccessStrings.es,
-  ...consoleAccessLockStrings.es,
-  ...consoleMonitorStrings.es,
-  ...consoleOverviewAttentionStrings.es,
+  ...opsStrings.es,
   ...playerSurfaceStrings.es,
   ...managedFileStrings.es,
   ...managedFileLibrariesStrings.es,
@@ -413,9 +378,6 @@ export const es = {
   ...addLibraryKindsStrings.es,
   ...libraryMetadataRefreshStrings.es,
   ...managedFileOptionsStrings.es,
-  ...backupRetentionStrings.es,
-  ...backupRetentionHistoryStrings.es,
-  ...backupRetentionExportStrings.es,
   ...sharedStateStrings.es,
   ...recoveryStateStrings.es,
   ...viewerAccountStrings.es,
@@ -472,8 +434,6 @@ export const es = {
   ...providerKeyStrings.es,
   ...serverLogStrings.es,
   ...stagedRestoreStrings.es,
-  ...backupKeyStrings.es,
-  ...backupOpsStrings.es,
   ...miniPlayerStrings.es,
   ...activityPageStrings.es,
   ...activitySecurityStrings.es,
@@ -499,10 +459,7 @@ export const pt = {
   ...sidebarStrings.pt,
   ...libraryOperationsStrings.pt,
   ...pickerStrings.pt,
-  ...consoleAccessStrings.pt,
-  ...consoleAccessLockStrings.pt,
-  ...consoleMonitorStrings.pt,
-  ...consoleOverviewAttentionStrings.pt,
+  ...opsStrings.pt,
   ...playerSurfaceStrings.pt,
   ...managedFileStrings.pt,
   ...managedFileLibrariesStrings.pt,
@@ -511,9 +468,6 @@ export const pt = {
   ...addLibraryKindsStrings.pt,
   ...libraryMetadataRefreshStrings.pt,
   ...managedFileOptionsStrings.pt,
-  ...backupRetentionStrings.pt,
-  ...backupRetentionHistoryStrings.pt,
-  ...backupRetentionExportStrings.pt,
   ...sharedStateStrings.pt,
   ...recoveryStateStrings.pt,
   ...viewerAccountStrings.pt,
@@ -570,8 +524,6 @@ export const pt = {
   ...providerKeyStrings.pt,
   ...serverLogStrings.pt,
   ...stagedRestoreStrings.pt,
-  ...backupKeyStrings.pt,
-  ...backupOpsStrings.pt,
   ...miniPlayerStrings.pt,
   ...activityPageStrings.pt,
   ...activitySecurityStrings.pt,

@@ -1525,19 +1525,19 @@
 }
 
 [data-register="viewer"] .bf-shelf-frame[data-more-next="true"] .bf-shelf {
-  mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to right, Canvas calc(100% - 48px), transparent);
 }
 
 [data-register="viewer"] .bf-shelf-frame[data-more-prev="true"] .bf-shelf {
-  mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to left, Canvas calc(100% - 48px), transparent);
 }
 
 [data-register="viewer"] .bf-shelf-frame[data-more-prev="true"][data-more-next="true"] .bf-shelf {
   mask-image: linear-gradient(
     to right,
     transparent,
-    #000 48px,
-    #000 calc(100% - 48px),
+    Canvas 48px,
+    Canvas calc(100% - 48px),
     transparent
   );
 }
@@ -1551,8 +1551,8 @@
   width: 36px;
   height: 36px;
   border-radius: 999px;
-  border: 1px solid var(--border-subtle, rgb(255 255 255 / 0.16));
-  background: var(--surface-raised, rgb(20 20 20 / 0.85));
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-raised);
   color: var(--text-primary);
   cursor: pointer;
 }

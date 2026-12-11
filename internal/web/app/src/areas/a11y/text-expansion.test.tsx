@@ -238,7 +238,11 @@ const CLIP_UTILITY =
 // 2026-12-07 (PR #285): +2 -> 59 for PluginSurfaceRenderer.tsx item title truncate and description line-clamp-3.
 // 2026-12-10 (stack 7, CORE-2962): +6 -> 65 for `whitespace-nowrap` on FeedSubscriptionRow.tsx
 // table cells (last poll, counts, retention, dates). No overflow clip; the full text stays in the DOM.
-const CLIP_BASELINE = 65;
+// 2026-12-11 (stack 11, CORE-3138): +5 -> 70 for `truncate` on the assign-media forms: the
+// audiobook credit and series titles, the KindEntityPicker item class and selected label, and
+// the Parts editor row title. Each sits in a `min-w-0` flex row; CSS ellipsis only, and the
+// full text stays in the DOM text node for AT.
+const CLIP_BASELINE = 70;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

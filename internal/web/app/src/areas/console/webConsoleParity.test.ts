@@ -52,6 +52,8 @@ const WEB_PARITY_GAPS = [
   "setqbittorrentingest",
   "setqualitypolicy",
   "setscrobbleeligibility",
+  // Wire 3.30.0 (CORE-1178) added the server default theme; the web console has no picker yet.
+  "setserverdefaulttheme",
   "setsonicanalysisenabled",
   "sonicanalysisenabled",
   "transferprofileowner",
