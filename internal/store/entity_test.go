@@ -1687,3 +1687,45 @@ func TestSourceItemsEntityMediaQuerySearchesTitleNotesAndTranscript(t *testing.T
 		t.Fatal("missing entity search succeeded")
 	}
 }
+
+// CORE-3168: an automated replace or a derived one-cardinality write leaves
+// the rows a local sidecar owns (LocalRelationWriter) in place.
+func TestAutomatedRelationWritesKeepLocalSidecarRows(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	for _, id := range []EntityID{"entity-local", "entity-auto"} {
+		if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"cast", "member-of"} {
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{
+			FromEntityID: "entity-local", Name: name, ToMediaID: "media-alpha", Writer: LocalRelationWriter,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.ReplaceMediaRelations(ctx, "media-alpha", []EntityRelation{
+		{FromEntityID: "entity-auto", Name: "cast", ToMediaID: "media-alpha"},
+	}); err != nil {
+		t.Fatalf("ReplaceMediaRelations: %v", err)
+	}
+	if err := st.UpsertHydratedEntityRelation(ctx, EntityRelation{
+		FromEntityID: "entity-auto", Name: "member-of", ToMediaID: "media-alpha", Cardinality: "one",
+	}); err != nil {
+		t.Fatalf("UpsertHydratedEntityRelation: %v", err)
+	}
+	for _, name := range []string{"cast", "member-of"} {
+		related, err := st.EntitiesForMedia(ctx, "media-alpha", name, LibraryFilter{AllLibraries: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := false
+		for _, item := range related {
+			kept = kept || item.Entity.ID == "entity-local"
+		}
+		if !kept {
+			t.Errorf("%s rows = %#v, want the local sidecar row kept", name, related)
+		}
+	}
+}

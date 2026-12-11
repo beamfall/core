@@ -116,7 +116,6 @@ ops:
     desc: Rename a managed Library file path through the server and update catalog paths
     pkg: internal/store
     kind: fs
-    blocked: no io journey drives the bulk power-tool or manager managed-rename path yet (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-store-datadir
     desc: Create and write the server data dir (store/sqlite, managed file ops)
     pkg: internal/store

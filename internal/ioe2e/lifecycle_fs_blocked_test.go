@@ -30,11 +30,6 @@ package ioe2e
 //     mutation. Follow-up: drive sourceitems (or add a manager media-list read)
 //     to fetch the id, then precompute → RunPendingJobs → assert segments.
 //
-//   - fs-managed-rename (internal/store) — BLOCKED: the managed rename that
-//     moves a Library file and rewrites its catalog paths is reached through the
-//     bulk power-tool and manager managed-rename surfaces; no io journey drives
-//     either yet, so the op stays uncredited.
-//
 //   - fs-artwork-cache (internal/artwork) — BLOCKED: the content-addressed
 //     artwork write into <DataDir>/artwork is reached via pinArtworkCandidate,
 //     which first does FetchResource(candidate.SourceURL) — a REAL network fetch
@@ -46,4 +41,5 @@ package ioe2e
 //
 // Covered fs ops: fs-store-datadir, fs-trash-move, fs-secrets-0600,
 // fs-store-backup, fs-libencrypt-atrest (lifecycle_fs_test.go) + fs-scan-walk
-// (lifecycle_jobs_test.go).
+// (lifecycle_jobs_test.go) + fs-managed-rename
+// (lifecycle_managed_rename_test.go).

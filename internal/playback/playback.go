@@ -3559,7 +3559,8 @@ type VideoSignal struct {
 	Codec    string
 	BitDepth int
 	// Profile and Level are its ffprobe profile name and level ("" and 0 when
-	// absent); a copied rung's CODECS comes from them.
+	// absent); a copied rung's CODECS comes from them, and Profile tells HEVC
+	// Main 10 (4:2:0) from the 4:2:2 and 4:4:4 profiles.
 	Profile string
 	Level   int
 	// SampleAspectRatio and FieldOrder are the primary video stream's ffprobe

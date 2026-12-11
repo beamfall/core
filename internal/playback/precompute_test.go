@@ -1438,11 +1438,11 @@ func insertPrecomputeCacheRow(t *testing.T, st *store.Store, mediaID store.Media
 // device-decode chain can never be chosen for it (CORE-2156).
 func TestPrecomputeSpecRenditionCarriesSourceCodecAndBitDepth(t *testing.T) {
 	spec := PrecomputeSpec{Height: 1080, Bandwidth: 8_000_000, SourceVideo: VideoSignal{
-		ColorTransfer: "smpte2084", Codec: "hevc", BitDepth: 10,
+		ColorTransfer: "smpte2084", Codec: "hevc", BitDepth: 10, Profile: "Main 10",
 	}}
 	got := spec.Rendition()
-	if got.SourceVideoCodec != "hevc" || got.SourceVideoBitDepth != 10 {
-		t.Fatalf("Rendition source = %q/%d, want hevc/10", got.SourceVideoCodec, got.SourceVideoBitDepth)
+	if got.SourceVideoCodec != "hevc" || got.SourceVideoBitDepth != 10 || got.SourceVideoProfile != "Main 10" {
+		t.Fatalf("Rendition source = %q/%d/%q, want hevc/10/Main 10", got.SourceVideoCodec, got.SourceVideoBitDepth, got.SourceVideoProfile)
 	}
 }
 

@@ -248,12 +248,13 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 	if task.err == nil && task.fastPath {
 		// An unchanged file whose Media still holds legacy parser fields is
 		// probed once, so its parse can settle them (CORE-2554). One whose
-		// Media holds no duration is probed so the import fills it, unless
-		// its sample could not be verified against the stored bytes.
+		// Media holds no duration is probed so the import fills it. Neither
+		// is probed when its sample could not be verified against the stored
+		// bytes, since the file may have been replaced (CORE-2781).
 		_, legacy := s.legacyParserPaths[task.path]
 		_, durationless := s.durationlessPaths[task.path]
 		_, localBackfill := s.localBackfillPaths[task.path]
-		if legacy || (durationless || localBackfill) && verified {
+		if (legacy || durationless || localBackfill) && verified {
 			task.probeFile(ctx, s.prober)
 		}
 		if _, phashless := s.phashlessPaths[task.path]; phashless && verified && imageClassForPath(task.path) {

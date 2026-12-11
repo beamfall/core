@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/apptest"
 	"github.com/beamfall/core/internal/ffmpeg/ffmpegtest"
@@ -30,11 +31,12 @@ func requireNoGraphQLErrors(t *testing.T, resp *apptest.Response) {
 // manager+admin harness, register an on-disk library root holding a real media
 // file, trigger the scan over the wire (setLibraryRoots → scanLibrary), then
 // drain the enqueued scan job (and its follow-on sweeps) through the
-// App.RunPendingJobs seam. Returns the harness and the captured DataDir. The
-// scan handler's filepath.WalkDir over the root IS the fs-scan-walk operation;
-// a job that completes without error over a real-media tree proves the walk ran
-// against real bytes (the handler probes every file it walks via ffmpeg).
-func scanRealMediaRoot(t *testing.T) (*apptest.Harness, string) {
+// App.RunPendingJobs seam. Returns the harness, the captured DataDir and the
+// scanned library root (holding clip.mp4). The scan handler's filepath.WalkDir
+// over the root IS the fs-scan-walk operation; a job that completes without
+// error over a real-media tree proves the walk ran against real bytes (the
+// handler probes every file it walks via ffmpeg).
+func scanRealMediaRoot(t *testing.T) (*apptest.Harness, string, string) {
 	t.Helper()
 	ffmpegtest.Require(t) // the scan handler + artwork sweep probe/frame-grab real files
 	const adminPassword = "scan-walk-admin"
@@ -48,6 +50,12 @@ func scanRealMediaRoot(t *testing.T) (*apptest.Harness, string) {
 	}
 	if err := os.WriteFile(filepath.Join(root, "clip.mp4"), src, 0o644); err != nil {
 		t.Fatalf("seed library root: %v", err)
+	}
+	// The scan skips files modified inside its stability window (a copy still
+	// in flight), so age the seeded file past it or the walk imports nothing.
+	settled := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(root, "clip.mp4"), settled, settled); err != nil {
+		t.Fatalf("age seeded file: %v", err)
 	}
 
 	setRoots := `mutation($libraryID:String!,$roots:[String!]!){ setLibraryRoots(libraryID:$libraryID, roots:$roots){ id roots } }`
@@ -67,7 +75,7 @@ func scanRealMediaRoot(t *testing.T) (*apptest.Harness, string) {
 	if n < 1 {
 		t.Fatalf("RunPendingJobs ran %d jobs, want >=1 (the scan job)", n)
 	}
-	return h, dataDir
+	return h, dataDir, root
 }
 
 // TestScanWalkJourney covers the real filesystem library walk.

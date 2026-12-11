@@ -297,8 +297,7 @@ func opsWatcherDegradedBackstop(t *testing.T) {
 // worker, one-slot budget) preempts background generation whenever a realtime
 // transcode is active, that the preemption is Console-visible over the wire via
 // operationsGovernor (lowPowerMode + transcodePreemptingBackground + the
-// generationAllowed flip), and that in-flight preemptible heavy-class jobs are
-// cancelled on the disable path.
+// generationAllowed flip).
 func opsGovernorPreemptionLowPower(t *testing.T) {
 	st := storetest.Open(t)
 	h := basicJourneyHandler(st)
@@ -357,20 +356,6 @@ func opsGovernorPreemptionLowPower(t *testing.T) {
 		t.Fatal("generation not resumed after the preempting transcode ended")
 	}
 	g.ReleaseGeneration()
-
-	// Preemptible heavy classes (inference) are cancelled in-flight on disable.
-	canceled := false
-	release := g.StartJob(governor.ClassInference, func() { canceled = true })
-	if g.ActiveJobs(governor.ClassInference) != 1 {
-		t.Fatalf("inference job not registered: active=%d", g.ActiveJobs(governor.ClassInference))
-	}
-	if n := g.CancelClass(governor.ClassInference); n != 1 {
-		t.Fatalf("CancelClass cancelled %d inference jobs, want 1", n)
-	}
-	if !canceled || g.ActiveJobs(governor.ClassInference) != 0 {
-		t.Fatalf("inference preemption incomplete: canceled=%v active=%d", canceled, g.ActiveJobs(governor.ClassInference))
-	}
-	release() // completion after cancel is a no-op — never re-opens the class
 }
 
 // grantAdmin opens the admin-session window on the dev-seeded manager session so

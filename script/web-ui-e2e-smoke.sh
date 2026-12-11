@@ -457,10 +457,14 @@ run_tracked env BEAMFALL_WEB_E2E_RENDER_PHASE=1 npm run e2e -- \
   --output "${output_dir}/render" \
   --grep "${render_pattern}" \
   "$@"
+# The render catalog (catalog.spec.ts, CORE-0057) is not smoke inventory: its goldens assume a
+# fresh harness, which `make ui-catalog` provides. Its state names ("console.*", "browse.managed",
+# "pairing-mint.manager-code") match the functional pattern, so exclude the file here; otherwise those
+# captures race the functional specs' writes (media, jobs, pairing codes) on the shared server.
 run_tracked npm run e2e -- \
   --output "${output_dir}/functional" \
   --grep "${functional_pattern}" \
-  --grep-invert "${render_pattern}|UI state inventory" \
+  --grep-invert "${render_pattern}|UI state inventory|catalog\.spec\.ts" \
   "$@"
 # Publish here, inside the command that just completed the unfiltered run. The
 # generic freshness recorder intentionally rejects green web-ui-e2e-smoke

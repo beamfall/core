@@ -191,7 +191,8 @@ func TestNestedSchemaLiveLibrariesIsProviderNeutral(t *testing.T) {
 // `container` by CORE-2524 so it can name and group by what holds it, and
 // `playsAlone` by CORE-3147 so a client never queues past it, and
 // `placeholderIcon` by CORE-3336 so an artless card draws its plugin's icon, and
-// `selectPlays` by CORE-3307 so a client plays it on Select. Any further
+// `selectPlays` by CORE-3307 so a client plays it on Select, and `stackCount`
+// by CORE-0308 so a stacked photo card can count its members. Any further
 // field must be added
 // the same way, alongside the golden.
 func TestNestedSchemaSourceItemShape(t *testing.T) {
@@ -199,7 +200,7 @@ func TestNestedSchemaSourceItemShape(t *testing.T) {
 	if si.Kind != "object" {
 		t.Fatalf("sourceItems kind = %q, want object", si.Kind)
 	}
-	want := []string{"artwork", "artworkSlots", "audienceScore", "audienceScoreLabel", "audienceScoreVotes", "byline", "certification", "container", "durationSeconds", "engagement", "id", "index", "kind", "libraryID", "locked", "mediaClass", "muted", "placeholderIcon", "playsAlone", "restricted", "selectPlays", "sequence", "subtitle", "summary", "title", "year"}
+	want := []string{"artwork", "artworkSlots", "audienceScore", "audienceScoreLabel", "audienceScoreVotes", "byline", "certification", "container", "durationSeconds", "engagement", "id", "index", "kind", "libraryID", "locked", "mediaClass", "muted", "placeholderIcon", "playsAlone", "restricted", "selectPlays", "sequence", "stackCount", "subtitle", "summary", "title", "year"}
 	if got := childNames(si.Children); !slices.Equal(got, want) {
 		t.Fatalf("sourceItems fields = %v, want %v", got, want)
 	}
