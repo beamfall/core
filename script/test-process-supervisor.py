@@ -38,6 +38,12 @@ GROUP_RETIREMENT_QUIET_SECONDS = 0.1
 GROUP_RETIREMENT_MAX_PROBE_SECONDS = 0.3
 GROUP_RETIREMENT_POLL_SECONDS = 0.02
 ProcessIdentity = tuple[int, int]
+# process_has_token's answer for a live Darwin process whose environment the
+# kernel withholds. It is neither a token miss nor indeterminate: Darwin 27
+# hides the environment of platform binaries such as /bin/bash and /bin/sleep
+# even from same-UID readers, so owned_process_ids proves those by ancestry
+# instead (CORE-3962).
+ENVIRONMENT_HIDDEN = "environment-hidden"
 
 
 class InspectionIndeterminate(RuntimeError):
@@ -142,9 +148,34 @@ def all_process_ids() -> list[int]:
     raise InspectionIndeterminate("no process inventory is available")
 
 
+def darwin_procargs_environment_hidden(image: bytes) -> bool:
+    """Return whether a KERN_PROCARGS2 image ends after its argument strings.
+
+    The image is argc, the exec path, NUL padding, argc argument strings and
+    then the environment. When the kernel withholds the environment the image
+    stops after argv; a process started with an empty environment looks the
+    same. Neither can be proven ours by token. A malformed image counts as
+    hidden, which only lets ancestry prove it.
+    """
+    if len(image) < 4:
+        return True
+    argc = struct.unpack_from("=i", image)[0]
+    position = image.find(b"\0", 4)
+    if argc < 0 or position < 0:
+        return True
+    while position < len(image) and image[position] == 0:
+        position += 1
+    for _ in range(argc):
+        end = image.find(b"\0", position)
+        if end < 0:
+            return True
+        position = end + 1
+    return not image[position:].strip(b"\0")
+
+
 def process_has_token(
     pid: int, token_entry: bytes, darwin_buffer: Optional[ctypes.Array] = None
-) -> Optional[bool]:
+) -> Optional[bool] | str:
     if sys.platform == "darwin":
         mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2, pid
         # One buffer belongs to one enumeration sweep. Signal handlers can
@@ -170,7 +201,9 @@ def process_has_token(
         # Copy only the bytes the kernel wrote: ``buffer.raw`` materializes the
         # whole ARG_MAX buffer per process, about a gigabyte per full sweep.
         image = ctypes.string_at(buffer, min(size.value, len(buffer)))
-        return token_entry + b"\0" in image
+        if token_entry + b"\0" in image:
+            return True
+        return ENVIRONMENT_HIDDEN if darwin_procargs_environment_hidden(image) else False
     try:
         return token_entry + b"\0" in Path(f"/proc/{pid}/environ").read_bytes()
     except (FileNotFoundError, ProcessLookupError):
@@ -435,6 +468,7 @@ def owned_process_ids(
         else None
     )
     found: list[ProcessIdentity] = []
+    hidden: dict[int, ProcessIdentity] = {}
     indeterminate = False
     try:
         process_ids = all_process_ids()
@@ -494,6 +528,10 @@ def owned_process_ids(
             elif identity not in found:
                 found.append(identity)
             continue
+        if token_match is ENVIRONMENT_HIDDEN:
+            if identity is not None:
+                hidden[pid] = identity
+            continue
         if token_match is None:
             if session_id is not None:
                 peer = descends_from_protected_process(
@@ -510,7 +548,43 @@ def owned_process_ids(
                         found.append(identity)
                     continue
             indeterminate = True
+    for identity in hidden_descendants_of_owned(hidden, found):
+        if identity not in found:
+            found.append(identity)
     return found, indeterminate
+
+
+def hidden_descendants_of_owned(
+    hidden: dict[int, ProcessIdentity], found: list[ProcessIdentity]
+) -> list[ProcessIdentity]:
+    """Prove environment-hidden processes ours through their live parents.
+
+    Without this, a Darwin platform binary that left the supervised session
+    (the gate worker's /bin/bash, its /bin/sleep) is invisible: it carries the
+    token, but the kernel will not show it. Its parent chain still proves it
+    ours while that chain is intact, so every link above the candidate must be
+    another hidden candidate until one is an owned process with the identity
+    this sweep recorded. A reparented candidate proves nothing and stays
+    unowned, as before (CORE-3962).
+    """
+    owned = {identity[0]: identity for identity in found}
+    proven: list[ProcessIdentity] = []
+    for pid, identity in hidden.items():
+        current = pid
+        seen: set[int] = set()
+        while current not in seen:
+            seen.add(current)
+            parent = process_parent_id(current)
+            if parent is None or parent <= 1:
+                break
+            if parent in owned:
+                if process_identity(parent) == owned[parent]:
+                    proven.append(identity)
+                break
+            if parent not in hidden:
+                break
+            current = parent
+    return proven
 
 
 def linux_zombie_group_snapshot(
