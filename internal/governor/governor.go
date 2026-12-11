@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 )
 
 // ErrPreempted is the governor-owned cause a background generation's context is
@@ -48,6 +49,9 @@ type Options struct {
 	// throttle that keeps generation from saturating weak CPUs. A value below 1
 	// is clamped to 1, so generation never wedges to a full stop on its own.
 	BackgroundCPUBudget int
+	// Now is the clock fair admission measures turns and waiter expiry with.
+	// Nil means time.Now; tests pass a fake clock.
+	Now func() time.Time
 }
 
 // Governor tracks realtime transcode activity and meters background generation
@@ -74,6 +78,11 @@ type Governor struct {
 	nextGenID   int64
 	workers     int
 	budget      int
+	// now, waiters and turns drive fair budget admission between job kinds
+	// (CORE-4040, fairness.go).
+	now     func() time.Time
+	waiters []waiter
+	turns   map[string]*turn
 }
 
 // New creates a Governor with no background-CPU budget cap beyond the
@@ -93,10 +102,16 @@ func NewWithOptions(opts Options) *Governor {
 	if budget < 1 {
 		budget = 1
 	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Governor{
 		workers:     workers,
 		budget:      budget,
 		generations: map[int64]*GenerationLease{},
+		now:         now,
+		turns:       map[string]*turn{},
 	}
 }
 
@@ -198,6 +213,9 @@ type GenerationLease struct {
 	// scan marks a BeginScan lease, whose Release ends a scan; sweep marks a
 	// BeginSweep lease, which a scan cancels with ErrScanPriority.
 	scan, sweep bool
+	// kind is the job kind a budgeted lease was admitted for; empty when the
+	// caller opted out of fair admission.
+	kind string
 }
 
 // BeginGeneration admits one background generation against the transcode-
@@ -207,19 +225,21 @@ type GenerationLease struct {
 // yields and retries. On success it returns a lease whose Context is derived
 // from parent and is cancelled with ErrPreempted if a transcode later preempts
 // it; the caller MUST run under lease.Context and Release the lease when done.
+// It takes no part in fair admission; job handlers use BeginGenerationFor.
 func (g *Governor) BeginGeneration(parent context.Context) (*GenerationLease, bool) {
+	return g.BeginGenerationFor(parent, "")
+}
+
+// BeginGenerationFor is BeginGeneration with fair admission for a job kind: a
+// kind refused a slot queues, and the slot passes between waiting kinds in
+// turns (see fairness.go). An empty kind skips fair admission.
+func (g *Governor) BeginGenerationFor(parent context.Context, kind string) (*GenerationLease, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.activeTranscodes != 0 || g.activeGeneration >= g.budget {
+	if !g.takeSlotLocked(kind, g.activeTranscodes != 0) {
 		return nil, false
 	}
-	g.nextGenID++
-	id := g.nextGenID
-	leaseCtx, cancel := context.WithCancelCause(parent)
-	lease := &GenerationLease{g: g, id: id, ctx: leaseCtx, cancel: cancel, budgeted: true}
-	g.generations[id] = lease
-	g.activeGeneration++
-	return lease, true
+	return g.budgetedLeaseLocked(parent, kind, false), true
 }
 
 // BeginPreemptible admits background work that must yield to realtime
@@ -232,7 +252,7 @@ func (g *Governor) BeginGeneration(parent context.Context) (*GenerationLease, bo
 func (g *Governor) BeginPreemptible(parent context.Context) (*GenerationLease, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.beginLocked(parent, false)
+	return g.beginLocked(parent)
 }
 
 // BeginScan admits a library scan: background work that yields to realtime
@@ -242,7 +262,7 @@ func (g *Governor) BeginPreemptible(parent context.Context) (*GenerationLease, b
 // refuses, so a sweep never holds the job worker a scan is waiting for.
 func (g *Governor) BeginScan(parent context.Context) (*GenerationLease, bool) {
 	g.mu.Lock()
-	lease, ok := g.beginLocked(parent, false)
+	lease, ok := g.beginLocked(parent)
 	if !ok {
 		g.mu.Unlock()
 		return nil, false
@@ -259,20 +279,33 @@ func (g *Governor) BeginScan(parent context.Context) (*GenerationLease, bool) {
 
 // BeginSweep admits a generation sweep (artwork, assets, skip detection,
 // decode verification): a BeginGeneration lease that also refuses while a scan
-// runs and is cancelled with ErrScanPriority when one begins or waits.
+// runs and is cancelled with ErrScanPriority when one begins or waits. It takes
+// no part in fair admission; job handlers use BeginSweepFor.
 func (g *Governor) BeginSweep(parent context.Context) (*GenerationLease, bool) {
+	return g.BeginSweepFor(parent, "")
+}
+
+// BeginSweepFor is BeginSweep with fair admission for a job kind, like
+// BeginGenerationFor.
+func (g *Governor) BeginSweepFor(parent context.Context, kind string) (*GenerationLease, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.activeScans != 0 || g.activeGeneration >= g.budget {
+	if !g.takeSlotLocked(kind, g.activeTranscodes != 0 || g.activeScans != 0) {
 		return nil, false
 	}
-	lease, ok := g.beginLocked(parent, true)
-	if !ok {
-		return nil, false
-	}
-	lease.sweep = true
+	return g.budgetedLeaseLocked(parent, kind, true), true
+}
+
+// budgetedLeaseLocked registers a lease holding one budget slot. The caller
+// holds g.mu and has admitted it through takeSlotLocked.
+func (g *Governor) budgetedLeaseLocked(parent context.Context, kind string, sweep bool) *GenerationLease {
+	g.nextGenID++
+	id := g.nextGenID
+	leaseCtx, cancel := context.WithCancelCause(parent)
+	lease := &GenerationLease{g: g, id: id, ctx: leaseCtx, cancel: cancel, budgeted: true, sweep: sweep, kind: kind}
+	g.generations[id] = lease
 	g.activeGeneration++
-	return lease, true
+	return lease
 }
 
 // PreemptSweeps cancels every running sweep with ErrScanPriority and returns
@@ -312,16 +345,16 @@ func (g *Governor) sweepsLocked() []*GenerationLease {
 	return sweeps
 }
 
-// beginLocked registers a lease when no transcode is active. The caller holds
-// g.mu and does any budget or scan accounting.
-func (g *Governor) beginLocked(parent context.Context, budgeted bool) (*GenerationLease, bool) {
+// beginLocked registers a lease that holds no budget slot when no transcode is
+// active. The caller holds g.mu and does any scan accounting.
+func (g *Governor) beginLocked(parent context.Context) (*GenerationLease, bool) {
 	if g.activeTranscodes != 0 {
 		return nil, false
 	}
 	g.nextGenID++
 	id := g.nextGenID
 	leaseCtx, cancel := context.WithCancelCause(parent)
-	lease := &GenerationLease{g: g, id: id, ctx: leaseCtx, cancel: cancel, budgeted: budgeted}
+	lease := &GenerationLease{g: g, id: id, ctx: leaseCtx, cancel: cancel}
 	g.generations[id] = lease
 	return lease, true
 }
@@ -348,6 +381,7 @@ func (l *GenerationLease) Release() {
 				if l.g.activeGeneration--; l.g.activeGeneration < 0 {
 					l.g.activeGeneration = 0
 				}
+				l.g.endLeaseLocked(l.kind)
 			}
 			if l.scan {
 				if l.g.activeScans--; l.g.activeScans < 0 {
