@@ -293,8 +293,10 @@ func IsProvisionalMediaFile(file MediaFile) bool {
 // path written by a registration that could not publish its in-memory stream.
 // A refresh restores its previous path; a new registration removes its file,
 // and also its Media row unless a catalogued subscription entry binds that row
-// (the registration attached a file to a Media it did not create).
-func (s *Store) CompensateProvisionalMediaRegistration(ctx context.Context, mediaID MediaID, registeredPath, previousPath string) (bool, error) {
+// or keepMedia says the Media predates the registration (a removal may already
+// have cascaded the entry binding; the registration attached a file to a Media
+// it did not create).
+func (s *Store) CompensateProvisionalMediaRegistration(ctx context.Context, mediaID MediaID, registeredPath, previousPath string, keepMedia bool) (bool, error) {
 	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
 		return false, err
 	}
@@ -307,7 +309,7 @@ func (s *Store) CompensateProvisionalMediaRegistration(ctx context.Context, medi
 		return false, err
 	}
 	if previousPath == "" {
-		return s.compensateNewProvisionalRegistration(ctx, mediaID, registeredPath)
+		return s.compensateNewProvisionalRegistration(ctx, mediaID, registeredPath, keepMedia)
 	}
 	res, err := s.catalogW.ExecContext(ctx, `
 		UPDATE media_file SET path = ?
@@ -320,7 +322,7 @@ func (s *Store) CompensateProvisionalMediaRegistration(ctx context.Context, medi
 	return rows == 1, err
 }
 
-func (s *Store) compensateNewProvisionalRegistration(ctx context.Context, mediaID MediaID, registeredPath string) (bool, error) {
+func (s *Store) compensateNewProvisionalRegistration(ctx context.Context, mediaID MediaID, registeredPath string, keepMedia bool) (bool, error) {
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -337,13 +339,15 @@ func (s *Store) compensateNewProvisionalRegistration(ctx context.Context, mediaI
 	if rows, err := res.RowsAffected(); err != nil || rows != 1 {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if !keepMedia {
+		if _, err := tx.ExecContext(ctx, `
 		DELETE FROM media
 		WHERE id = ?
 		  AND NOT EXISTS (SELECT 1 FROM media_file WHERE media_id = ?)
 		  AND NOT EXISTS (SELECT 1 FROM subscription_entry WHERE media_id = ?)
 	`, mediaID, mediaID, mediaID); err != nil {
-		return false, err
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err

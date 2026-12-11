@@ -581,6 +581,12 @@ func (s *Service) Register(ctx context.Context, reg Registration) (store.MediaID
 		s.releaseRegistration(stableID, slot)
 		return "", err
 	}
+	// A catalogued feed entry owns its file-less Media before any registration;
+	// a rollback must not take that Media away once removal has cascaded the
+	// subscription_entry row that would otherwise vouch for it (CORE-3267).
+	// The slot is held registering, so no sibling registration races this read.
+	_, existingErr := s.store.Media(ctx, stableID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	preexisting := existingErr == nil
 	mediaID, previousPath, err := s.registerProvisional(ctx, store.ProvisionalMedia{
 		LibraryID: reg.LibraryID,
 		GUID:      reg.GUID,
@@ -595,7 +601,7 @@ func (s *Service) Register(ctx context.Context, reg Registration) (store.MediaID
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {
-		compensateErr := s.compensateRegistration(ctx, mediaID, teePath, previousPath)
+		compensateErr := s.compensateRegistration(ctx, mediaID, teePath, previousPath, preexisting)
 		s.releaseRegistration(stableID, slot)
 		return "", errors.Join(err, compensateErr)
 	}
@@ -604,7 +610,7 @@ func (s *Service) Register(ctx context.Context, reg Registration) (store.MediaID
 	live := s.slots[stableID]
 	if live != slot || !slot.registering || slot.current != observed {
 		s.mu.Unlock()
-		compensateErr := s.compensateRegistration(ctx, mediaID, teePath, previousPath)
+		compensateErr := s.compensateRegistration(ctx, mediaID, teePath, previousPath, preexisting)
 		s.releaseRegistration(stableID, slot)
 		return "", errors.Join(&RegistrationBusyError{MediaID: stableID}, compensateErr)
 	}
@@ -614,7 +620,7 @@ func (s *Service) Register(ctx context.Context, reg Registration) (store.MediaID
 				slot.current = nil
 			}
 			s.mu.Unlock()
-			compensateErr := s.compensateRegistration(ctx, mediaID, teePath, previousPath)
+			compensateErr := s.compensateRegistration(ctx, mediaID, teePath, previousPath, preexisting)
 			s.releaseRegistration(stableID, slot)
 			return "", errors.Join(subErr, compensateErr)
 		}
@@ -749,8 +755,8 @@ func (s *Service) releaseRegistration(mediaID store.MediaID, slot *streamSlot) {
 	slot.changed = make(chan struct{})
 }
 
-func (s *Service) compensateRegistration(ctx context.Context, mediaID store.MediaID, registeredPath, previousPath string) error {
-	compensated, err := s.store.CompensateProvisionalMediaRegistration(context.WithoutCancel(ctx), mediaID, registeredPath, previousPath)
+func (s *Service) compensateRegistration(ctx context.Context, mediaID store.MediaID, registeredPath, previousPath string, keepMedia bool) error {
+	compensated, err := s.store.CompensateProvisionalMediaRegistration(context.WithoutCancel(ctx), mediaID, registeredPath, previousPath, keepMedia)
 	if err != nil || compensated {
 		return err
 	}
