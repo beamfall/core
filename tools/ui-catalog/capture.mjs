@@ -274,6 +274,21 @@ const DRIVERS = {
     await page.waitForSelector(".bf-detail-backdrop img[data-loaded]", { timeout: 8000 }).catch(() => {});
     await settle(page);
   },
+  // CORE-2035: pick the Default profile, wait for the home shelf, then route
+  // client-side to the seed's outer container so the session state carries over.
+  async entityPage(page) {
+    const profile = page.getByRole("button", { name: /^Default\b/ });
+    await profile.or(page.locator(".bf-card-more").first()).first().waitFor({ timeout: 8000 });
+    if (await profile.count()) await profile.click();
+    await page.getByRole("link", { name: "Sample Media", exact: true }).first().waitFor({ timeout: 8000 });
+    await page.evaluate(() => {
+      window.history.pushState(null, "", "/web/entity/entity-sample-collection");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await page.getByRole("heading", { level: 1, name: "Sample Collection" }).waitFor({ timeout: 8000 });
+    await page.getByText("Sample Part", { exact: true }).first().waitFor({ timeout: 8000 });
+    await settle(page);
+  },
   async enroll(page) {
     await waitVisible(page, "#enroll-view");
     await settle(page);

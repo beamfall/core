@@ -212,21 +212,36 @@ export const ENTRIES = [
       "A wrong PIN surfaces an inline error in the PIN-entry view and keeps the session locked; no restricted content is revealed and the error text discloses nothing about the correct PIN or restricted catalog.",
   },
 
-  // ── entity detail (ADR-0014, features entity-detail) ──────────────────────
+  // ── entity page (CORE-1786 route, CORE-2035 capture) ─────────────────────
+  // The conformance seed's two-level container: "Sample Collection" holds the
+  // container "Sample Part", which holds the ordered Media "Sample Media".
   {
-    id: "web.entity-detail.populated.desktop",
-    screen: "entity-detail",
+    id: "web.entity.populated.desktop",
+    screen: "entity",
     state: "populated",
     features: ["entity-detail", "section-sources", "artwork-slots"],
     viewport: "desktop",
     session: "adult-locked",
     adr: ["0007", "0014"],
     fixture: "conformance:adult-locked",
-    drive: "entityDetail",
-    status: "listed",
-    note: "The conformance/development seed plants flat Media with no Entity rows (Kinds), so no entity-detail nav target renders. Capturable once the seed includes a plugin Entity.",
+    drive: "entityPage",
+    reactDriver: true,
     intent:
-      "An entity-detail view renders the Entity's display fields, its artwork, and its child Sections (e.g. the Media belonging to it) per the defensive Layout rules. Restricted children obey the same reveal filtering as browse.",
+      "A container Entity's page: the lockup (title and facts) on the detail stage, then its child containers listed in order. Restricted children obey the same reveal filtering as browse.",
+  },
+  {
+    id: "web.entity.populated.mobile",
+    screen: "entity",
+    state: "populated",
+    features: ["entity-detail", "section-sources", "artwork-slots"],
+    viewport: "mobile",
+    session: "adult-locked",
+    adr: ["0007", "0014"],
+    fixture: "conformance:adult-locked",
+    drive: "entityPage",
+    reactDriver: true,
+    intent:
+      "The container Entity page on a phone: one column with the lockup above the child containers.",
   },
 
   // ── media detail (CORE-1785, React Viewer) ────────────────────────────────
