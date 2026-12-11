@@ -1,8 +1,10 @@
 package identify
 
 import (
+	"context"
 	"math"
 
+	"github.com/beamfall/core/internal/plugin"
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
@@ -29,6 +31,64 @@ type ParsedMedia = sdk.ParsedMedia
 type scorerBinding struct {
 	scorer    MatchScorer
 	threshold float64
+	// source, when set, narrows the scorer to one search candidate.
+	source CandidateScorerSource
+}
+
+// CandidateScoring is one search candidate offered to a CandidateScorerSource:
+// the scraper that found it, the candidate, the parsed guess, and the raw
+// fetch of the candidate's lookup document from that scraper.
+type CandidateScoring struct {
+	Scraper   plugin.ScraperSpec
+	Candidate Candidate
+	Parsed    ParsedMedia
+	// LookupDocument fetches the scraper's LookupTemplate document for the
+	// candidate, unmapped. Nil when the engine cannot fetch raw documents.
+	LookupDocument func(ctx context.Context) ([]byte, error)
+}
+
+// CandidateScorerSource is an optional per-plugin hook (CORE-0362): it
+// returns the scorer to use for one search candidate, such as the Film & TV
+// scorer given the candidate show's episode order. A nil scorer keeps the
+// plugin's registered scorer, so a source that cannot help changes nothing.
+type CandidateScorerSource interface {
+	ScorerFor(ctx context.Context, request CandidateScoring) MatchScorer
+}
+
+// SetCandidateScorerSource binds source to pluginID's registered scorer. It is
+// a no-op when the plugin registered no scorer.
+func (s *Service) SetCandidateScorerSource(pluginID string, source CandidateScorerSource) {
+	binding, ok := s.scorers[pluginID]
+	if !ok || source == nil {
+		return
+	}
+	binding.source = source
+	s.scorers[pluginID] = binding
+}
+
+// documentLookup is the raw lookup fetch *scrape.Engine provides.
+type documentLookup interface {
+	LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id string) ([]byte, error)
+}
+
+// scoreCandidate is ScoreMatch with the plugin's CandidateScorerSource, if
+// any, choosing the scorer for this candidate.
+func (s *Service) scoreCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) MatchDecision {
+	binding, ok := s.scorers[pluginID]
+	if !ok || binding.source == nil {
+		return s.ScoreMatch(pluginID, candidate, parsed)
+	}
+	request := CandidateScoring{Scraper: scraper, Candidate: candidate, Parsed: parsed}
+	if lookup, ok := s.engine.(documentLookup); ok {
+		request.LookupDocument = func(ctx context.Context) ([]byte, error) {
+			return lookup.LookupDocument(ctx, scraper, candidate.ID)
+		}
+	}
+	scorer := binding.source.ScorerFor(ctx, request)
+	if scorer == nil {
+		return s.ScoreMatch(pluginID, candidate, parsed)
+	}
+	return decide(clampScore(scorer.Score(candidate, parsed)), binding.threshold)
 }
 
 // RegisterScorer binds a plugin's MatchScorer and its auto-apply threshold,
@@ -68,13 +128,11 @@ func (s *Service) ScoreMatch(pluginID string, candidate Candidate, parsed Parsed
 	if !ok {
 		return MatchDecision{}
 	}
-	score := clampScore(binding.scorer.Score(candidate, parsed))
-	return MatchDecision{
-		Score:     score,
-		Threshold: binding.threshold,
-		Scored:    true,
-		AutoApply: score >= binding.threshold,
-	}
+	return decide(clampScore(binding.scorer.Score(candidate, parsed)), binding.threshold)
+}
+
+func decide(score, threshold float64) MatchDecision {
+	return MatchDecision{Score: score, Threshold: threshold, Scored: true, AutoApply: score >= threshold}
 }
 
 // clampUnit pins a score or threshold to [0,1]: a scorer returning a value

@@ -533,6 +533,21 @@ func (e *Engine) Lookup(ctx context.Context, spec plugin.ScraperSpec, id string,
 	return e.lookupDocument(ctx, spec, spec.LookupTemplate, id, v, config)
 }
 
+// LookupDocument fetches spec's LookupTemplate document for id through the
+// scraper's own authorization and pacing and returns the body unmapped, for a
+// hook that reads more of the document than the FieldMap declares, such as a
+// show's embedded episode list (CORE-0362). Only http-json scrapers qualify.
+func (e *Engine) LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id string) ([]byte, error) {
+	if spec.LookupTemplate == "" || spec.Kind != "http-json" {
+		return nil, fmt.Errorf("scrape: scraper %q has no http-json lookup template", spec.ID)
+	}
+	config, err := e.configValues(ctx, Variables{})
+	if err != nil {
+		return nil, err
+	}
+	return e.fetchAuthorized(ctx, spec, http.MethodGet, buildURL(spec.Endpoint, spec.LookupTemplate, "{id}", id, Variables{}, config, 0), nil, "")
+}
+
 // LookupByID executes spec's LookupByIDTemplate for provider (an external id
 // namespace the source can resolve) with {id} replaced by id, and maps the
 // document exactly like Lookup. When the scraper declares an id-lookup record

@@ -222,7 +222,7 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if err != nil {
 		return AutoOutcome{}, err
 	}
-	best, decision, hasBest := s.bestCandidate(pluginID, candidates, parsed)
+	best, decision, hasBest := s.bestCandidate(ctx, pluginID, scraper, candidates, parsed)
 	best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, embedded, best, decision, hasBest)
 	// A Fix Match can land while the provider search runs. It pins the file
 	// under this lock, so check the pin again before writing: the operator's
@@ -381,7 +381,10 @@ func (s *Service) QueueManual(ctx context.Context, mediaID store.MediaID, plugin
 // breaks the tie (popularity in particular is not consulted): the first
 // candidate at the top score is reported. Duplicates of one provider ID are the
 // same item and do not make a tie.
-func (s *Service) bestCandidate(pluginID string, candidates []Candidate, parsed ParsedMedia) (Candidate, MatchDecision, bool) {
+//
+// A plugin that registered a CandidateScorerSource scores each candidate with
+// the scorer the source returns for it (CORE-0362).
+func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper plugin.ScraperSpec, candidates []Candidate, parsed ParsedMedia) (Candidate, MatchDecision, bool) {
 	var (
 		best      Candidate
 		bestDec   MatchDecision
@@ -389,7 +392,7 @@ func (s *Service) bestCandidate(pluginID string, candidates []Candidate, parsed 
 		tiedAtTop bool
 	)
 	for _, candidate := range candidates {
-		decision := s.ScoreMatch(pluginID, candidate, parsed)
+		decision := s.scoreCandidate(ctx, pluginID, scraper, candidate, parsed)
 		switch {
 		case !hasBest || decision.Score > bestDec.Score:
 			best, bestDec, hasBest, tiedAtTop = candidate, decision, true, false

@@ -6,7 +6,7 @@ require (
 	github.com/beamfall/plugin-audiobook v0.1.24
 	github.com/beamfall/plugin-enrichment v0.1.0
 	github.com/beamfall/plugin-familyarchive v0.1.21
-	github.com/beamfall/plugin-filmtv v0.1.33
+	github.com/beamfall/plugin-filmtv v0.1.34
 	github.com/beamfall/plugin-karaoke v0.1.18
 	github.com/beamfall/plugin-livetv v0.0.6
 	github.com/beamfall/plugin-music v0.1.25

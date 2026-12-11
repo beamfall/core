@@ -150,6 +150,9 @@ type IdentifyScorerHook struct {
 	// such as one embedded in the file's tags, then decides the auto-applied
 	// candidate (CORE-3027).
 	CandidateIDSchemes map[string]string
+	// CandidateScorers, when set, picks the scorer for each search candidate
+	// (CORE-0362: the Film & TV scorer given the show's episode order).
+	CandidateScorers identify.CandidateScorerSource
 }
 
 type MigrationSourceKey struct {
