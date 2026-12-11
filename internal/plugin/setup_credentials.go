@@ -79,9 +79,11 @@ func claimedCredentialRefs(bundle Bundle) map[string]bool {
 
 // validateSetupCredentialRefClaims refuses a server setup credential ref that
 // a different plugin claims, where at least one of the two plugins is staged:
-// one store name then means two things to the owner. The executable-owned set
-// is not checked against itself, as in validateInventoryAdditions.
-func validateSetupCredentialRefClaims(executable, staged []Bundle) error {
+// one store name then means two things to the owner. An executable-owned
+// plugin also claims its executableRefs, the refs its compiled hooks read
+// (CORE-4278). The executable-owned set is not checked against itself, as in
+// validateInventoryAdditions.
+func validateSetupCredentialRefClaims(executable, staged []Bundle, executableRefs map[ID][]string) error {
 	type member struct {
 		bundle Bundle
 		staged bool
@@ -96,6 +98,13 @@ func validateSetupCredentialRefClaims(executable, staged []Bundle) error {
 	claims := make([]map[string]bool, len(members))
 	for i, m := range members {
 		claims[i] = claimedCredentialRefs(m.bundle)
+		if !m.staged {
+			for _, ref := range executableRefs[m.bundle.ID] {
+				if ref != "" {
+					claims[i][ref] = true
+				}
+			}
+		}
 	}
 	for _, declaring := range members {
 		for _, ref := range serverSetupCredentialRefs(declaring.bundle) {

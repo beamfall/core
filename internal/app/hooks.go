@@ -181,6 +181,13 @@ type ScrobbleAdapterHook struct {
 	PluginID string
 	Service  scrobble.Service
 	Factory  scrobble.AdapterFactory
+	// SetupRefs names the operator app credentials the adapter reads from its
+	// plugin's server setup credentials, as the plugin declares them
+	// (unscoped): ClientIDRef, or APIKeyRef with APISecretRef. Only these ref
+	// fields are read. When scrobble-adapters.json does not list Service and
+	// every named ref is saved, the adapter activates from the store
+	// (CORE-4278). Empty means the adapter has no operator app credential.
+	SetupRefs scrobble.AdapterConfig
 }
 
 type SecretSource interface {

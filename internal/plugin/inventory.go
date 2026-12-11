@@ -89,10 +89,29 @@ func (p IncompatiblePlugin) Reason() string {
 type Inventory struct {
 	dir        string
 	executable []Bundle
-	active     inventoryState
+	// executableRefs are credential refs executable-owned plugins claim
+	// outside their bundles, keyed by plugin.
+	executableRefs map[ID][]string
+	active         inventoryState
 }
 
-func OpenInventory(dir string, executable []Bundle) (*Inventory, error) {
+// InventoryOption configures OpenInventory.
+type InventoryOption func(*Inventory)
+
+// WithExecutableCredentialRefs records the credential refs executable-owned
+// plugins claim outside their bundle declarations, as declared (unscoped): the
+// scrobble adapter refs a compiled hook reads from its plugin's server
+// credentials (CORE-4278). Another plugin's server setup ref may not name one.
+func WithExecutableCredentialRefs(refs map[ID][]string) InventoryOption {
+	return func(i *Inventory) {
+		i.executableRefs = make(map[ID][]string, len(refs))
+		for id, claimed := range refs {
+			i.executableRefs[id] = append([]string(nil), claimed...)
+		}
+	}
+}
+
+func OpenInventory(dir string, executable []Bundle, opts ...InventoryOption) (*Inventory, error) {
 	state, _, err := readInventoryState(filepath.Join(dir, "last-good.json"))
 	if err != nil {
 		return nil, fmt.Errorf("load last-good plugin inventory: %w", err)
@@ -101,6 +120,9 @@ func OpenInventory(dir string, executable []Bundle) (*Inventory, error) {
 		dir:        dir,
 		executable: append([]Bundle(nil), executable...),
 		active:     state,
+	}
+	for _, opt := range opts {
+		opt(inventory)
 	}
 	if _, _, err := inventory.validate(state); err != nil {
 		return nil, fmt.Errorf("validate last-good plugin inventory: %w", err)
@@ -330,7 +352,7 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 	}
 	// Incompatible entries still hold their plugin ID and kind names: they are
 	// part of the recorded inventory and come back once replaced.
-	if err := validateInventoryAdditions(executable, recorded); err != nil {
+	if err := validateInventoryAdditions(executable, recorded, i.executableRefs); err != nil {
 		return nil, nil, err
 	}
 	// The executable-owned set is compiled in, so an SDK mismatch there is a
@@ -353,7 +375,9 @@ func (i *Inventory) validate(state inventoryState) ([]Bundle, []IncompatiblePlug
 // already owns (kind names are a global namespace). The executable-owned set is
 // deliberately not re-validated as a set: it is fixed at the composition root,
 // Core has always admitted it as-is, and inventory contents cannot change it.
-func validateInventoryAdditions(executable, staged []Bundle) error {
+// executableRefs are the executable-owned plugins' credential ref claims made
+// outside their bundles (WithExecutableCredentialRefs).
+func validateInventoryAdditions(executable, staged []Bundle, executableRefs map[ID][]string) error {
 	if err := sdk.ValidateBundles(staged); err != nil {
 		return err
 	}
@@ -377,7 +401,7 @@ func validateInventoryAdditions(executable, staged []Bundle) error {
 			}
 		}
 	}
-	return validateSetupCredentialRefClaims(executable, staged)
+	return validateSetupCredentialRefClaims(executable, staged, executableRefs)
 }
 
 func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {

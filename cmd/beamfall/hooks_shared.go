@@ -25,6 +25,17 @@ import (
 	photos "github.com/beamfall/plugin-photos"
 	feeds "github.com/beamfall/plugin-podcasts"
 	sdk "github.com/beamfall/plugin-sdk"
+	scrobble "github.com/beamfall/plugin-sdk/scrobble"
+)
+
+// Server setup credential refs the scrobble adapters read their operator app
+// credentials from (CORE-4278). The filmtv and music plugins declare their
+// optional server setup credential fields under these names. They are store
+// names, not credentials.
+const (
+	traktClientIDRef   = "trakt-client-id"   // #nosec G101 -- secret-store ref name, not a credential.
+	lastFMAPIKeyRef    = "lastfm-api-key"    // #nosec G101 -- secret-store ref name, not a credential.
+	lastFMAPISecretRef = "lastfm-api-secret" // #nosec G101 -- secret-store ref name, not a credential.
 )
 
 func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
@@ -58,7 +69,12 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 		}
 		addFilmTVMigrationSources(&hooks)
 		addFilmTVPackResolvers(&hooks)
-		hooks.ScrobbleAdapters = append(hooks.ScrobbleAdapters, app.ScrobbleAdapterHook{PluginID: filmtv.PluginID, Service: filmtv.ScrobbleServiceTrakt, Factory: filmtv.TraktScrobbleFactory})
+		hooks.ScrobbleAdapters = append(hooks.ScrobbleAdapters, app.ScrobbleAdapterHook{
+			PluginID:  filmtv.PluginID,
+			Service:   filmtv.ScrobbleServiceTrakt,
+			Factory:   filmtv.TraktScrobbleFactory,
+			SetupRefs: scrobble.AdapterConfig{ClientIDRef: traktClientIDRef},
+		})
 		hooks.PrePlayPolicy = filmtvPrePlayHook()
 	}
 	if active[tagFolderPlugin.PluginID] {
@@ -150,7 +166,12 @@ func addMusicHooks(hooks *app.Hooks) {
 	}
 	hooks.MigrationSourceFactories[app.MigrationSourceKey{PluginID: music.PluginID, ImporterID: music.LocalM3UImporterID}] = func(_ []string, path string) migrate.Source { return music.NewLocalM3USource(path) }
 	hooks.ScrobbleAdapters = append(hooks.ScrobbleAdapters,
-		app.ScrobbleAdapterHook{PluginID: music.PluginID, Service: music.ServiceLastFM, Factory: music.LastFMScrobbleFactory},
+		app.ScrobbleAdapterHook{
+			PluginID:  music.PluginID,
+			Service:   music.ServiceLastFM,
+			Factory:   music.LastFMScrobbleFactory,
+			SetupRefs: scrobble.AdapterConfig{APIKeyRef: lastFMAPIKeyRef, APISecretRef: lastFMAPISecretRef},
+		},
 		app.ScrobbleAdapterHook{PluginID: music.PluginID, Service: music.ServiceListenBrainz, Factory: music.ListenBrainzScrobbleFactory},
 	)
 	for kind, resolver := range music.PackResolvers(nil) {

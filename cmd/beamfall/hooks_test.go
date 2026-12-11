@@ -76,6 +76,19 @@ func TestFirstPartyHooksComposeProductionPluginBehavior(t *testing.T) {
 	if len(hooks.ScrobbleAdapters) != 3 {
 		t.Fatalf("scrobble adapter hooks = %d, want 3", len(hooks.ScrobbleAdapters))
 	}
+	// The filmtv and music plugins declare their server setup credential
+	// fields under these refs (CORE-4278).
+	wantRefs := map[string][3]string{
+		string(filmtv.ScrobbleServiceTrakt): {"trakt-client-id", "", ""},
+		string(music.ServiceLastFM):         {"", "lastfm-api-key", "lastfm-api-secret"},
+		string(music.ServiceListenBrainz):   {"", "", ""},
+	}
+	for _, hook := range hooks.ScrobbleAdapters {
+		got := [3]string{hook.SetupRefs.ClientIDRef, hook.SetupRefs.APIKeyRef, hook.SetupRefs.APISecretRef}
+		if want, ok := wantRefs[string(hook.Service)]; !ok || got != want {
+			t.Fatalf("scrobble hook %s setup refs = %v, want %v", hook.Service, got, want)
+		}
+	}
 	if hooks.FeedSearcher == nil {
 		t.Fatal("feed searcher hook missing")
 	}
