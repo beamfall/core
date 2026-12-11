@@ -361,6 +361,7 @@ function StagePlayer({
       playbackUnavailable: t("playbackUnavailable"),
       transcodedPlaybackUnsupported: t("transcodedPlaybackUnsupported"),
       playbackUnsupportedCodec: t("playbackUnsupportedCodec"),
+      playbackStreamUnreadable: t("playbackStreamUnreadable"),
       playbackFailed: t("playbackFailed"),
       terminalUnavailable: t("playerTerminalUnavailable"),
       mediaFileMissing: t("playbackMediaFileMissing"),

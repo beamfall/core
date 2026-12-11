@@ -127,6 +127,7 @@ const playerMessages = {
   playbackUnavailable: "playback unavailable",
   transcodedPlaybackUnsupported: "transcoded unsupported",
   playbackUnsupportedCodec: "unsupported codec",
+  playbackStreamUnreadable: "stream unreadable",
   playbackFailed: "playback failed",
   terminalUnavailable: "terminal unavailable",
 };
