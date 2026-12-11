@@ -676,6 +676,95 @@ func (s *Store) RemoveWrittenMediaRelations(ctx context.Context, mediaID MediaID
 	return tx.Commit()
 }
 
+// MediaRelationLink names one Media-target row by its source Entity and
+// relation name.
+type MediaRelationLink struct {
+	FromEntityID EntityID
+	Name         string
+}
+
+// PruneWrittenMediaRelations deletes one Media's unlocked Media-target rows
+// that an automated writer whose key starts with writerPrefix owns, except the
+// links in keep and every row under a relation in preserve, in one
+// transaction. Re-identification calls it after writing the new match's links,
+// so links an earlier match wrote do not linger (CORE-0701). Operator and
+// local-sidecar rows, operator-locked rows and other Media are left as they
+// are.
+func (s *Store) PruneWrittenMediaRelations(ctx context.Context, mediaID MediaID, writerPrefix string, keep []MediaRelationLink, preserve []WrittenRelation) error {
+	// Authority face: Entity-relation catalog rows are main-only.
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return err
+	}
+	if mediaID == "" {
+		return errors.New("relation target media is required")
+	}
+	if writerPrefix == "" {
+		return errors.New("relation writer prefix is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	kept := make(map[MediaRelationLink]bool, len(keep))
+	for _, link := range keep {
+		kept[link] = true
+	}
+	preserved := make(map[WrittenRelation]bool, len(preserve))
+	for _, relation := range preserve {
+		preserved[relation] = true
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT r.from_entity_id, r.relation, COALESCE(e.kind, '')
+		FROM entity_relation r LEFT JOIN entity e ON e.id = r.from_entity_id
+		WHERE r.to_media_id = ? AND r.operator_locked_at_ms IS NULL
+		  AND substr(r.writer, 1, length(?)) = ?
+		ORDER BY r.from_entity_id, r.relation
+	`, mediaID, writerPrefix, writerPrefix)
+	if err != nil {
+		return err
+	}
+	var stale []MediaRelationLink
+	for rows.Next() {
+		var link MediaRelationLink
+		var kind string
+		if err := rows.Scan(&link.FromEntityID, &link.Name, &kind); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if !kept[link] && !preserved[WrittenRelation{Kind: kind, Name: link.Name}] {
+			stale = append(stale, link)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	for _, link := range stale {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM entity_relation
+			WHERE from_entity_id = ? AND relation = ? AND to_media_id = ? AND operator_locked_at_ms IS NULL
+		`, link.FromEntityID, link.Name, mediaID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ReplaceEntityRelations rewrites the Entity-target relations of one source
 // Entity under each of names: the source's previous Entity-target rows under
 // those names are deleted and the given rows inserted, in one transaction, so

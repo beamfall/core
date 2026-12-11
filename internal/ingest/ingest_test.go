@@ -780,3 +780,46 @@ func TestPollFillsOnlyEmptySubscriptionTitles(t *testing.T) {
 		t.Fatalf("titles after one poll = %#v, want the feed title only for the untitled Subscription", titles)
 	}
 }
+
+// TestPollKeepsEveryEnclosureOnlyEntry: entries with only an enclosure (no
+// guid, link, title or date) each download once, and a later poll of the same
+// feed downloads nothing new (CORE-0701).
+func TestPollKeepsEveryEnclosureOnlyEntry(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	fs := newFeedServer(t)
+	fs.enclosures["one.mp3"] = []byte("one")
+	fs.enclosures["two.mp3"] = []byte("two")
+	enclosureOnly := func(file string, length int) string {
+		return fmt.Sprintf(`<item><enclosure url="%s/files/%s" length="%d" type="audio/mpeg"/></item>`, fs.server.URL, file, length)
+	}
+	feed := enclosureOnly("one.mp3", 3) + enclosureOnly("two.mp3", 3) + enclosureOnly("one.mp3", 3)
+	fs.setFeed(feed)
+
+	root := t.TempDir()
+	sub, err := addDownloadAllSubscription(ctx, st, store.Subscription{
+		LibraryID: "library-local",
+		FeedURL:   fs.server.URL + "/feed.xml",
+		Root:      root,
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 2 {
+		t.Fatalf("first poll = %d, %v, want both distinct enclosures downloaded", count, err)
+	}
+	if entries := dirEntries(t, root); len(entries) != 2 {
+		t.Fatalf("published files = %v, want one per distinct enclosure", entries)
+	}
+	if sub, err = st.Subscription(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	fs.setFeed(feed + "<!-- changed -->")
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 0 {
+		t.Fatalf("second poll = %d, %v, want no re-download", count, err)
+	}
+	if hits := fs.hits("one.mp3") + fs.hits("two.mp3"); hits != 2 {
+		t.Errorf("enclosure requests = %d, want 2", hits)
+	}
+}

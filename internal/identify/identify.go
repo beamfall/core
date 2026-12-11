@@ -1055,7 +1055,7 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 		return err
 	}
 	if len(result.Entities) == 0 {
-		return nil
+		return s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, nil)
 	}
 	if s.entities == nil {
 		return fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
@@ -1078,6 +1078,7 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 		}
 	}
 	var containers, linked []scrape.EntityResult
+	var keep []store.MediaRelationLink
 	for _, hydrated := range result.Entities {
 		if hydrated.Container {
 			containers = append(containers, hydrated)
@@ -1098,6 +1099,7 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 		if err := s.writeEntity(ctx, entity, holds); err != nil {
 			return err
 		}
+		keep = append(keep, store.MediaRelationLink{FromEntityID: id, Name: hydrated.Relation})
 		sortOrder := hydrated.SortOrder
 		if sortOrder == nil && year != nil && holds {
 			sortOrder = year
@@ -1122,7 +1124,37 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 		}
 		s.applyEntityPoster(ctx, id, hydrated.ArtworkURL)
 	}
-	return s.applyContainerEntities(ctx, mediaID, library, bundle, containers, holderLinks, manual)
+	if err := s.applyContainerEntities(ctx, mediaID, library, bundle, containers, holderLinks, manual); err != nil {
+		return err
+	}
+	return s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, keep)
+}
+
+// writtenMediaRelationPruner is the optional EntityStore extension that
+// deletes a Media's links automated writers own outside a keep set;
+// *store.Store satisfies it.
+type writtenMediaRelationPruner interface {
+	PruneWrittenMediaRelations(ctx context.Context, mediaID store.MediaID, writerPrefix string, keep []store.MediaRelationLink, preserve []store.WrittenRelation) error
+}
+
+// pruneEarlierMatchLinks removes the Media's links that any scraper wrote for
+// an earlier match and this lookup did not link again, once this lookup's
+// links are written (CORE-0701). Links under a map the engine skipped stay,
+// as in clearStaleHolderLinks, and so do operator, local-sidecar and locked
+// links. A failure before this step leaves the earlier links in place, and
+// re-running the identification removes them.
+func (s *Service) pruneEarlierMatchLinks(ctx context.Context, mediaID store.MediaID, spec plugin.ScraperSpec, result scrape.Result, keep []store.MediaRelationLink) error {
+	pruner, ok := s.entities.(writtenMediaRelationPruner)
+	if !ok {
+		return nil
+	}
+	var preserve []store.WrittenRelation
+	for _, i := range result.SkippedEntityMaps {
+		if i >= 0 && i < len(spec.EntityMaps) {
+			preserve = append(preserve, store.WrittenRelation{Kind: spec.EntityMaps[i].Kind, Name: spec.EntityMaps[i].Relation})
+		}
+	}
+	return pruner.PruneWrittenMediaRelations(ctx, mediaID, relationWriterPrefix, keep, preserve)
 }
 
 // writtenRelationUpserter is the optional EntityStore extension that reports
@@ -1147,8 +1179,11 @@ func (s *Service) upsertHydratedLink(ctx context.Context, relation store.EntityR
 // relationWriter is the writer key a scraper's Entity→Media links carry, so
 // cleanup can tell them from an operator's or another scraper's links.
 func relationWriter(bundle plugin.Bundle, spec plugin.ScraperSpec) string {
-	return "scraper:" + string(bundle.ID) + "/" + spec.ID
+	return relationWriterPrefix + string(bundle.ID) + "/" + spec.ID
 }
+
+// relationWriterPrefix starts every scraper's relation writer key.
+const relationWriterPrefix = "scraper:"
 
 // mediaYearReader is the optional MetadataStore extension that reads the
 // Media row; *store.Store satisfies it.

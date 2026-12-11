@@ -357,3 +357,49 @@ func TestParseFeedTitleIgnoresEntryTitles(t *testing.T) {
 		}
 	}
 }
+
+// TestFeedEntriesKeyEnclosureOnlyEntriesByEnclosure: an entry with no guid,
+// link, title or date has only its enclosure, so the enclosure URL and length
+// are its identity. Each distinct enclosure is kept as its own entry and a
+// repeat of the same enclosure keeps the same identity (CORE-0701).
+func TestFeedEntriesKeyEnclosureOnlyEntriesByEnclosure(t *testing.T) {
+	for _, tc := range []struct{ name, feed, item string }{
+		{
+			name: "RSS",
+			feed: `<rss><channel>%s</channel></rss>`,
+			item: `<item><enclosure url="%s" length="%d" type="audio/mpeg"/></item>`,
+		},
+		{
+			name: "Atom",
+			feed: `<feed>%s</feed>`,
+			item: `<entry><link rel="enclosure" href="%s" length="%d" type="audio/mpeg"/></entry>`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := fmt.Sprintf(tc.item, "https://cdn.example.test/one.mp3", 100) +
+				fmt.Sprintf(tc.item, "https://cdn.example.test/two.mp3", 100) +
+				fmt.Sprintf(tc.item, "https://cdn.example.test/one.mp3", 200)
+			entries, err := ParseFeedEntries([]byte(fmt.Sprintf(tc.feed, items)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 3 {
+				t.Fatalf("entries = %d, want 3 enclosure-only entries kept: %+v", len(entries), entries)
+			}
+			seen := map[string]bool{}
+			for _, entry := range entries {
+				if !entry.DerivedGUID || !strings.HasPrefix(entry.GUID, "urn:beamfall:feed-entry:") || strings.Contains(entry.GUID, "cdn.example.test") {
+					t.Fatalf("entry identity = %+v, want an opaque derived GUID", entry)
+				}
+				if seen[entry.GUID] {
+					t.Fatalf("distinct enclosures share GUID %q", entry.GUID)
+				}
+				seen[entry.GUID] = true
+			}
+			again, err := ParseFeedEntries([]byte(fmt.Sprintf(tc.feed, fmt.Sprintf(tc.item, "https://cdn.example.test/one.mp3", 100))))
+			if err != nil || len(again) != 1 || again[0].GUID != entries[0].GUID {
+				t.Fatalf("reparse = %+v, %v, want the stable GUID %q", again, err, entries[0].GUID)
+			}
+		})
+	}
+}

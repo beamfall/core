@@ -688,3 +688,80 @@ func (s *Store) MediaHasCuratedFields(ctx context.Context, id MediaID) (bool, er
 	}
 	return true, nil
 }
+
+// retractIdentificationFieldsTx removes what an earlier identification wrote
+// that this one does not supply (CORE-0701): the summary and year when the
+// commit carries none, and every plugin field the commit leaves out. Only a
+// value whose recorded provenance is the identification tier goes; a manual,
+// local or scanned value stays. The cleared field's provenance row goes with
+// it, so a later scan can fill the field again.
+func retractIdentificationFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit) error {
+	builtins := []struct {
+		field, clear string
+		absent       bool
+	}{
+		{"summary", "UPDATE media SET summary = '', summary_identified = 0 WHERE id = ?", commit.Metadata.Summary == nil},
+		{"year", "UPDATE media SET year = NULL, year_identified = 0 WHERE id = ?", commit.Metadata.Year == nil},
+	}
+	for _, b := range builtins {
+		if !b.absent {
+			continue
+		}
+		source, err := fieldProvenanceTx(ctx, tx, id, b.field)
+		if err != nil {
+			return err
+		}
+		if source != MutationSourceOperator {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, b.clear, id); err != nil {
+			return err
+		}
+		if err := deleteFieldProvenanceTx(ctx, tx, id, b.field); err != nil {
+			return err
+		}
+	}
+	keep := make(map[string]bool, len(commit.Fields)+len(lockableFields))
+	for _, field := range commit.Fields {
+		keep[field.Name] = true
+	}
+	for _, fixed := range lockableFields {
+		keep[fixed.Field] = true
+	}
+	rows, err := tx.QueryContext(ctx,
+		"SELECT field FROM media_field_provenance WHERE media_id = ? AND source = ? ORDER BY field", id, MutationSourceOperator)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if !keep[name] {
+			stale = append(stale, name)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, name := range stale {
+		if err := deleteMediaFieldValueTx(ctx, tx, id, name); err != nil {
+			return err
+		}
+		if err := deleteFieldProvenanceTx(ctx, tx, id, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteFieldProvenanceTx(ctx context.Context, tx *sql.Tx, id MediaID, field string) error {
+	_, err := tx.ExecContext(ctx, "DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?", id, field)
+	return err
+}
