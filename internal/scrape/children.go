@@ -255,6 +255,8 @@ func mapChildRow(element any, listing sdk.ChildListing, artworkBaseURL string, c
 			row.Year = &year
 		} else if date, err := time.Parse(time.RFC3339, value); err == nil {
 			row.Year = new(date.Year())
+		} else if year, ok := partialDateYear(value); ok {
+			row.Year = &year
 		}
 	}
 	if raw, ok := resolve(listing.Artwork); ok {
@@ -282,4 +284,14 @@ func childOrdinalText(value any) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// partialDateYear reads the year of a partial date, YYYY-MM or YYYY-MM-DD.
+func partialDateYear(value string) (int, bool) {
+	for _, layout := range []string{"2006-01", "2006-01-02"} {
+		if date, err := time.Parse(layout, value); err == nil {
+			return date.Year(), true
+		}
+	}
+	return 0, false
 }

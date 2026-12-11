@@ -499,3 +499,26 @@ func TestAutoIdentifyOutcomeNamesSkipReasonAndScraper(t *testing.T) {
 		t.Fatalf("skip reason = %q, want %q", outcome.SkipReason, identify.SkipNoScorer)
 	}
 }
+
+// A scraper whose lookups name {parent} needs an operator's chosen parent
+// row, so automatic identification never searches it (CORE-3814).
+func TestAutoIdentifySkipsScraperNamingParent(t *testing.T) {
+	spec := autoScraper()
+	spec.ItemLookupTemplate = "/release/{parent}"
+	engine := &fakeEngine{}
+	service := identify.NewService(engine, demoBundles(spec), &fakeStore{})
+	service.RegisterScorer("demo", titleScorer{}, 0.75)
+	service.SetAutoStores(&fakeQueue{}, fakePins{})
+	for _, class := range []string{"movie", ""} {
+		outcome, err := service.AutoIdentify(context.Background(), "media-alpha", "demo", "", identify.ParsedMedia{Title: "Blue Harvest", Class: class})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !outcome.Skipped || outcome.Applied || outcome.Queued {
+			t.Fatalf("class %q: outcome = %#v, want Skipped", class, outcome)
+		}
+	}
+	if engine.searchedSpec.ID != "" {
+		t.Fatalf("manual-only scraper was searched: %q", engine.searchedSpec.ID)
+	}
+}
