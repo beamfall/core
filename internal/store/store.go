@@ -1202,6 +1202,10 @@ type Store struct {
 	eventsPath           string
 	logger               *slog.Logger
 
+	// jobEnqueueObserver runs after every committed job enqueue
+	// (SetJobEnqueueObserver).
+	jobEnqueueObserver atomic.Pointer[func()]
+
 	certificationScales atomic.Pointer[map[string][]string]
 	// entityReachKinds holds, by plugin ID, the reach kinds the plugin's
 	// browse plan derives (SetEntityReachKinds).

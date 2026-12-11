@@ -370,6 +370,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, fmt.Errorf("load plugin trust roots: %w", err)
 	}
 	jobWake := newJobWake()
+	st.SetJobEnqueueObserver(jobWake.notify)
 	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles)
 	if err != nil {
 		_ = st.Close()
