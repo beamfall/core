@@ -351,3 +351,26 @@ func TestMusicAlbumReleaseTypeGroups(t *testing.T) {
 		t.Fatalf("release type groups = %+v, want the plugin's %d in order", rules[0].Groups, want)
 	}
 }
+
+// TestFilmTVBindsNFOProviderIDSchemes (CORE-0395): each Film/TV scraper whose
+// candidate IDs are TMDB or TVDB IDs is bound to that scheme, so a sidecar
+// NFO's uniqueid picks its candidate, and every bound scraper exists.
+func TestFilmTVBindsNFOProviderIDSchemes(t *testing.T) {
+	schemes := firstPartyHooks().IdentifyScorers[filmtv.PluginID].CandidateIDSchemes
+	want := map[string]string{"tmdb-movie": filmtv.SchemeTMDB, "tmdb-tv": filmtv.SchemeTMDB, "tvdb-series": filmtv.SchemeTVDB}
+	if len(schemes) != len(want) {
+		t.Fatalf("Film/TV candidate ID schemes = %v, want %v", schemes, want)
+	}
+	scrapers := map[string]bool{}
+	for _, scraper := range filmtv.Bundle().Scrapers {
+		scrapers[scraper.ID] = scraper.CandidateIDPath != ""
+	}
+	for scraper, scheme := range want {
+		if schemes[scraper] != scheme {
+			t.Errorf("scheme for %s = %q, want %q", scraper, schemes[scraper], scheme)
+		}
+		if !scrapers[scraper] {
+			t.Errorf("bound scraper %s is not a searchable Film/TV scraper", scraper)
+		}
+	}
+}

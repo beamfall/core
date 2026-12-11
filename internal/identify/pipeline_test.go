@@ -592,3 +592,27 @@ func TestAutoIdentifyParsedProviderIDWins(t *testing.T) {
 		t.Fatalf("outcome = %#v, applied %q, want the NFO's 604 applied", outcome, engine.lookedUpID)
 	}
 }
+
+// A parser hint that no candidate carries (an episode NFO's ID against
+// series candidates) leaves the scored choice to apply (CORE-0395).
+func TestAutoIdentifyUnmatchedParsedProviderIDKeepsScoredChoice(t *testing.T) {
+	t.Parallel()
+	engine := &fakeEngine{
+		searchResults: []scrape.Result{
+			{ID: "1399", Fields: map[string]any{"title": "Game of Thrones"}},
+		},
+		lookupResult: scrape.Result{Fields: map[string]any{"title": "Game of Thrones"}},
+	}
+	queue := &fakeQueue{}
+	service := newAutoService(t, engine, 0.75, queue, fakePins{})
+	service.BindCandidateIDScheme("demo", "tmdb-movie", "tmdb")
+
+	outcome, err := service.AutoIdentify(context.Background(), "media-film", "demo", "sha256:film",
+		identify.ParsedMedia{Title: "Game of Thrones", Class: "movie", ProviderIDs: map[string]string{"tmdb": "63056"}, HintSource: "nfo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.Applied || engine.lookedUpID != "1399" {
+		t.Fatalf("outcome = %#v, applied %q, want the scored 1399 applied", outcome, engine.lookedUpID)
+	}
+}

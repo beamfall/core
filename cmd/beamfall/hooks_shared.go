@@ -45,7 +45,16 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 	if active[filmtv.PluginID] {
 		hooks.Parsers[filmtv.PluginID] = filmtv.New()
 		hooks.HydrationMappers[filmtv.PluginID] = newFilmTVHydrationMapper()
-		hooks.IdentifyScorers[filmtv.PluginID] = app.IdentifyScorerHook{Scorer: filmtv.NewScorer(), Threshold: filmtv.AutoApplyThreshold}
+		hooks.IdentifyScorers[filmtv.PluginID] = app.IdentifyScorerHook{
+			Scorer: filmtv.NewScorer(), Threshold: filmtv.AutoApplyThreshold,
+			// A sidecar NFO's uniqueid in a scraper's own ID scheme picks the
+			// candidate carrying it (CORE-0395).
+			CandidateIDSchemes: map[string]string{
+				"tmdb-movie":  filmtv.SchemeTMDB,
+				"tmdb-tv":     filmtv.SchemeTMDB,
+				"tvdb-series": filmtv.SchemeTVDB,
+			},
+		}
 		addFilmTVMigrationSources(&hooks)
 		addFilmTVPackResolvers(&hooks)
 		hooks.ScrobbleAdapters = append(hooks.ScrobbleAdapters, app.ScrobbleAdapterHook{PluginID: filmtv.PluginID, Service: filmtv.ScrobbleServiceTrakt, Factory: filmtv.TraktScrobbleFactory})
