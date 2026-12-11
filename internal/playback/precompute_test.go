@@ -1466,3 +1466,30 @@ func TestVideoSignalCarriesSARAndFieldOrderToBothRenditionBuilders(t *testing.T)
 		}
 	}
 }
+
+type fakeHLSProc struct{}
+
+func (fakeHLSProc) Wait() error { return nil }
+
+// TestPlaintextPrecomputeWritesToneMapMarkerAtRenditionRoot drives the real
+// generator write path and checks the marker where the reader looks (CORE-4312).
+func TestPlaintextPrecomputeWritesToneMapMarkerAtRenditionRoot(t *testing.T) {
+	out := t.TempDir()
+	spec := PrecomputeSpec{
+		MediaID: "m", ContentFingerprint: "fp", RenditionID: "r", RungID: "720p", Codec: "h264",
+		Height: 720, Bandwidth: 3000000, SourcePath: "/lib/movie.mkv", OutputDir: out,
+		SourceVideo: VideoSignal{ColorTransfer: "smpte2084"},
+	}
+	g := FFmpegPrecomputeGenerator{startHLS: func(context.Context, string, string, ffmpeg.Rendition) (interface{ Wait() error }, error) {
+		return fakeHLSProc{}, nil
+	}}
+	if err := g.PrecomputeHLS(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, toneMappedSDRMarker)); err != nil {
+		t.Fatalf("marker missing at rendition root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, spec.RungID, toneMappedSDRMarker)); err == nil {
+		t.Fatal("marker must not be written in the rung dir")
+	}
+}

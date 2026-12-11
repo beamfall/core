@@ -1397,6 +1397,9 @@ type FFmpegPrecomputeGenerator struct {
 	// Composer resolves composed pictures for ComposedRungID jobs; nil means
 	// composed renditions cannot be generated.
 	Composer GenerationComposer
+
+	// startHLS is a test seam for the background encode; nil uses the Runner.
+	startHLS func(ctx context.Context, src, dir string, r ffmpeg.Rendition) (interface{ Wait() error }, error)
 }
 
 func (g FFmpegPrecomputeGenerator) PrecomputeHLS(ctx context.Context, spec PrecomputeSpec) error {
@@ -1417,15 +1420,23 @@ func (g FFmpegPrecomputeGenerator) PrecomputeHLS(ctx context.Context, spec Preco
 	if err := os.MkdirAll(rungDir, 0o700); err != nil {
 		return err
 	}
-	proc, err := runner.StartBackgroundHLS(ctx, spec.SourcePath, rungDir, spec.Rendition())
+	start := g.startHLS
+	if start == nil {
+		start = func(ctx context.Context, src, dir string, r ffmpeg.Rendition) (interface{ Wait() error }, error) {
+			return runner.StartBackgroundHLS(ctx, src, dir, r)
+		}
+	}
+	proc, err := start(ctx, spec.SourcePath, rungDir, spec.Rendition())
 	if err != nil {
 		return err
 	}
 	if err := proc.Wait(); err != nil {
 		return err
 	}
+	// The marker lives at the rendition root (spec.OutputDir, the row's Path),
+	// where precomputedRenditionCompatible and the encrypted path read it.
 	if spec.SourceVideo.NeedsToneMap() {
-		if err := os.WriteFile(filepath.Join(rungDir, toneMappedSDRMarker), []byte("ok\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(spec.OutputDir, toneMappedSDRMarker), []byte("ok\n"), 0o600); err != nil {
 			return err
 		}
 	}
