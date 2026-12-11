@@ -1,9 +1,12 @@
 package artwork
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -633,5 +636,126 @@ func TestSweepPrunesEntityDerivativesAcrossBatches(t *testing.T) {
 		if exists(filepath.Join(dir, "poster.w1280.jpg")) || !exists(filepath.Join(dir, "poster.jpg")) {
 			t.Fatalf("entity %d not pruned correctly", i)
 		}
+	}
+}
+
+func writePNGSquare(t *testing.T, path string, w int) {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, w, w))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readAll(t *testing.T, paths []string) map[string][]byte {
+	t.Helper()
+	out := make(map[string][]byte, len(paths))
+	for _, p := range paths {
+		data, err := os.ReadFile(p) // #nosec G304 -- test-owned path.
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		out[p] = data
+	}
+	return out
+}
+
+// CORE-3541: the prune deletes only same-size copies of an existing Entity
+// source. Every source, every narrower bucket, every file that is not an
+// exact bucket name, a legacy overlay JPEG's buckets and Media artwork
+// outside entity/ survive byte for byte, and the request path then serves
+// the original without writing the copy back.
+func TestSweepEntityPruneKeepsEverythingReferenced(t *testing.T) {
+	s := newShelf(t)
+	dir := entityArtDir(s, "entity-keep")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	at := func(name string) string { return filepath.Join(dir, name) }
+	writeJPEG(t, at("poster.jpg"), 1000)
+	src, err := os.ReadFile(at("poster.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at("poster.w1920.jpg"), src, 0o600); err != nil { // #nosec G703 -- test-owned path; a byte-identical copy.
+		t.Fatal(err)
+	}
+	writeJPEG(t, at("poster.w640.jpg"), 640)
+	writePNGSquare(t, at("logo.png"), 300)
+	writePNGSquare(t, at("logo.w640.png"), 300)
+	writeJPEG(t, at("backdrop.jpg"), 2000)
+	writeJPEG(t, at("backdrop.w1280.jpg"), 1280)
+	writeJPEG(t, at("backdrop.w1920.jpg"), 1920)
+	writeJPEG(t, at("clearart.jpg"), 500) // legacy overlay JPEG
+	writeJPEG(t, at("clearart.w1280.jpg"), 500)
+	writeJPEG(t, at("thumb.w1280.jpg"), 500) // no source
+	writeJPEG(t, at("poster.w1280.jpg.tmp"), 1000)
+	writeJPEG(t, at("poster.w9999.jpg"), 1000)
+	mediaPoster := s.svc.PosterPath("media-outside")
+	if err := os.MkdirAll(filepath.Dir(mediaPoster), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeJPEG(t, mediaPoster, 800)
+	mediaBucket := filepath.Join(filepath.Dir(mediaPoster), "poster.w1920.jpg")
+	writeJPEG(t, mediaBucket, 800)
+
+	kept := []string{
+		at("poster.jpg"), at("poster.w640.jpg"), at("logo.png"),
+		at("backdrop.jpg"), at("backdrop.w1280.jpg"), at("backdrop.w1920.jpg"),
+		at("clearart.jpg"), at("clearart.w1280.jpg"), at("thumb.w1280.jpg"),
+		at("poster.w1280.jpg.tmp"), at("poster.w9999.jpg"), mediaPoster, mediaBucket,
+	}
+	before := readAll(t, kept)
+
+	s.runSweep()
+	s.runSweep() // idempotent
+
+	after := readAll(t, kept)
+	for _, p := range kept {
+		if !bytes.Equal(before[p], after[p]) {
+			t.Fatalf("%s changed", p)
+		}
+	}
+	for _, gone := range []string{at("poster.w1920.jpg"), at("logo.w640.png")} {
+		if exists(gone) {
+			t.Fatalf("same-size copy %s survived", gone)
+		}
+	}
+	served, err := s.svc.EntityArtworkDerivative(context.Background(), "entity-keep", SlotPoster, "w1920")
+	if err != nil || served != at("poster.jpg") {
+		t.Fatalf("w1920 served %q, %v; want the original", served, err)
+	}
+	if exists(at("poster.w1920.jpg")) {
+		t.Fatal("request path wrote the pruned copy back")
+	}
+}
+
+// An interrupted prune deletes nothing past the interruption, leaves the
+// checkpoint at the last finished directory, and a later run completes.
+func TestPruneEntityDerivativesResumesAfterCancel(t *testing.T) {
+	s := newShelf(t)
+	dir := entityArtDir(s, "entity-cancel")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeJPEG(t, filepath.Join(dir, "poster.jpg"), 100)
+	writeJPEG(t, filepath.Join(dir, "poster.w1280.jpg"), 100)
+	var checkpoint sweepCheckpoint
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if more := s.svc.pruneEntityDerivatives(ctx, &checkpoint); !more {
+		t.Fatal("cancelled prune reported done")
+	}
+	if checkpoint.PruneLast != "" || checkpoint.Pruned != 0 || !exists(filepath.Join(dir, "poster.w1280.jpg")) {
+		t.Fatalf("cancelled prune advanced: %+v", checkpoint)
+	}
+	if more := s.svc.pruneEntityDerivatives(context.Background(), &checkpoint); more {
+		t.Fatal("prune reported more work")
+	}
+	if checkpoint.PruneLast != "entity-cancel" || checkpoint.Pruned != 1 || exists(filepath.Join(dir, "poster.w1280.jpg")) {
+		t.Fatalf("resumed prune: %+v", checkpoint)
 	}
 }
