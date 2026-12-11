@@ -7,7 +7,7 @@ package ioe2e
 // a journey genuinely drives the real code that performs the filesystem I/O and
 // asserts the real on-disk effect. The job worker is now reachable via the
 // App.RunPendingJobs test seam (internal/app/app.go) — which unblocked
-// fs-scan-walk (see lifecycle_jobs_test.go) — but the four ops below each have a
+// fs-scan-walk (see lifecycle_jobs_test.go) — but the ops below each have a
 // remaining, concrete blocker beyond running jobs. They are deliberately left
 // MISSING rather than credited with a hollow test.
 //
@@ -29,6 +29,11 @@ package ioe2e
 //     construct to read back the scanned Media's id and target the precompute
 //     mutation. Follow-up: drive sourceitems (or add a manager media-list read)
 //     to fetch the id, then precompute → RunPendingJobs → assert segments.
+//
+//   - fs-managed-rename (internal/store) — BLOCKED: the managed rename that
+//     moves a Library file and rewrites its catalog paths is reached through the
+//     bulk power-tool and manager managed-rename surfaces; no io journey drives
+//     either yet, so the op stays uncredited.
 //
 //   - fs-artwork-cache (internal/artwork) — BLOCKED: the content-addressed
 //     artwork write into <DataDir>/artwork is reached via pinArtworkCandidate,

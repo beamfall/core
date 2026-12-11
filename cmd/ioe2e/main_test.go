@@ -1,8 +1,13 @@
 package main
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -99,7 +104,11 @@ const goodMarkerFile = `package sample
 import "testing"
 
 // io:sample-op
-func TestSample(t *testing.T) {}
+func TestSample(t *testing.T) {
+	if got := len("op"); got != 2 {
+		t.Fatalf("len = %d", got)
+	}
+}
 `
 
 // withScanRoots points the release scanner at a temp tree. runReleaseCheck reads
@@ -288,6 +297,137 @@ func TestReleasePackagesUnionsInventoryAndDiscoveredMarkers(t *testing.T) {
 
 // The committed inventory must describe the checkout it ships with: a pinned id
 // whose marker is gone, ignored, or relocated has to red the release check.
+// ── CORE-0703: a marker on an empty test is not evidence ────────────────────
+
+func TestVacuousTestBody(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want bool
+	}{
+		{"empty body", `func TestX(t *testing.T) {}`, true},
+		{"only inert calls", "func TestX(t *testing.T) {\n\tt.Parallel()\n\tt.Helper()\n\tt.Logf(\"%d\", 1)\n\t;\n}", true},
+		{"unconditional skip", "func TestX(t *testing.T) {\n\tt.Skip(\"later\")\n}", true},
+		{"unnamed param, empty", `func TestX(*testing.T) {}`, true},
+		{"assertion", "func TestX(t *testing.T) {\n\tif 1 != 1 {\n\t\tt.Fatal(\"x\")\n\t}\n}", false},
+		{"calls code under test", "func TestX(t *testing.T) {\n\tt.Parallel()\n\trun(t)\n}", false},
+		{"inert method on another receiver", "func TestX(t *testing.T) {\n\tother.Log(\"x\")\n}", false},
+		{"unnamed param, statement", "func TestX(*testing.T) {\n\trun()\n}", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file, err := parser.ParseFile(token.NewFileSet(), "x_test.go", "package x\n"+tc.src+"\n", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn, ok := file.Decls[0].(*ast.FuncDecl)
+			if !ok {
+				t.Fatal("no func decl")
+			}
+			if got := vacuousTestBody(fn); got != tc.want {
+				t.Fatalf("vacuousTestBody = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScanReleaseMarkerTestsFlagsEmptyMarkerTests(t *testing.T) {
+	dir := t.TempDir()
+	writeMarkerTree(t, dir, "internal/sample", "sample_test.go", goodMarkerFile+`
+// io:sample-op io:empty-op
+func TestEmpty(t *testing.T) {
+	t.Parallel()
+}
+`)
+	withScanRoots(t, dir)
+	markers, err := scanReleaseMarkerTests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := markers["sample-op"].vacuous; strings.Join(got, ",") != "TestEmpty" {
+		t.Fatalf("sample-op vacuous = %v, want [TestEmpty]", got)
+	}
+	failures := vacuousMarkerFailures(markers, []string{"empty-op", "sample-op"})
+	if len(failures) != 2 {
+		t.Fatalf("failures = %v, want one per id declared on the empty test", failures)
+	}
+	for _, f := range failures {
+		if !strings.Contains(f, "TestEmpty") || !strings.Contains(f, "not evidence") {
+			t.Fatalf("failure %q should name the empty test", f)
+		}
+	}
+	if got := vacuousMarkerFailures(markers, nil); len(got) != 0 {
+		t.Fatalf("ids outside the verified set must not fail: %v", got)
+	}
+}
+
+// A passing JUnit row for an empty marked test must not satisfy release-check.
+func TestRunReleaseCheckRefusesPassingEmptyMarkerTest(t *testing.T) {
+	root := repoRootForTest(t)
+	t.Chdir(root)
+	markers, err := scanReleaseMarkerTests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, err := modulePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every real marked test passes, so the only possible failure is the
+	// injected empty test.
+	var cases strings.Builder
+	for _, marker := range markers {
+		for _, name := range marker.testNames {
+			fmt.Fprintf(&cases, "<testsuite name=%q><testcase name=%q/></testsuite>", module+"/"+marker.pkg, name)
+		}
+	}
+	junit := filepath.Join(t.TempDir(), "j.xml")
+	if err := os.WriteFile(junit, []byte("<testsuites>"+cases.String()+"</testsuites>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := runReleaseCheck(junit); got != 0 {
+		t.Fatalf("runReleaseCheck on an all-passing run = %d, want 0", got)
+	}
+
+	saved := scanRoots
+	extra := t.TempDir()
+	writeMarkerTree(t, extra, "internal/sample", "empty_test.go", "package sample\n\nimport \"testing\"\n\n// io:sample-empty-op\nfunc TestEmptyEvidence(t *testing.T) {}\n")
+	scanRoots = append(append([]struct {
+		dir string
+		ext string
+	}{}, saved...), struct {
+		dir string
+		ext string
+	}{dir: filepath.Join(extra, "internal"), ext: "_test.go"})
+	t.Cleanup(func() { scanRoots = saved })
+	emptyPkg := filepath.ToSlash(filepath.Join(extra, "internal/sample"))
+	withEmpty := cases.String() +
+		fmt.Sprintf("<testsuite name=%q><testcase name=\"TestEmptyEvidence\"/></testsuite>", module+"/"+emptyPkg)
+	if err := os.WriteFile(junit, []byte("<testsuites>"+withEmpty+"</testsuites>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := runReleaseCheck(junit); got != 1 {
+		t.Fatalf("runReleaseCheck with a passing empty marked test = %d, want 1", got)
+	}
+}
+
+// The gate runs this: no marker in the committed tree may sit on an empty test.
+func TestCommittedMarkerTestsAreNotVacuous(t *testing.T) {
+	t.Chdir(repoRootForTest(t))
+	markers, err := scanReleaseMarkerTests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(markers))
+	for id := range markers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	if failures := vacuousMarkerFailures(markers, ids); len(failures) > 0 {
+		t.Fatalf("empty marker tests in the tree: %v", failures)
+	}
+}
+
 func TestCommittedReleaseInventoryMatchesThisCheckout(t *testing.T) {
 	inventory, err := parseReleaseInventory(releaseInventoryTSV)
 	if err != nil {
@@ -359,4 +499,31 @@ func TestRunReleaseCheckRefusesVacuousTrees(t *testing.T) {
 			t.Fatalf("runReleaseCheck = %d, want 1 when no marker survives", got)
 		}
 	})
+}
+
+// TestStaleBlockedReasons proves `check` refuses a blocked escape that no longer
+// names a real gap: a covered op, or a reason citing a file that does not exist.
+func TestStaleBlockedReasons(t *testing.T) {
+	ops := []op{
+		{id: "fs-live-gap", blocked: "needs a double (see internal/ioe2e/present_test.go)"},
+		{id: "fs-covered", blocked: "not landed yet"},
+		{id: "fs-ghost", blocked: "see internal/ioe2e/missing_test.go"},
+		{id: "fs-plain"},
+	}
+	statuses := map[string]status{
+		"fs-live-gap": {blocked: true},
+		"fs-covered":  {blocked: true, covered: true},
+		"fs-ghost":    {blocked: true},
+		"fs-plain":    {covered: true},
+	}
+	exists := func(p string) bool { return p == "internal/ioe2e/present_test.go" }
+
+	got := staleBlockedReasons(ops, statuses, exists)
+	want := []string{
+		"io:fs-covered is covered by a marker; drop its blocked reason",
+		"io:fs-ghost cites missing file internal/ioe2e/missing_test.go",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("staleBlockedReasons = %q, want %q", got, want)
+	}
 }
