@@ -14,11 +14,12 @@ const unixOutputSupported = false
 // unixOutput is the Unix socket output, never started on this platform.
 type unixOutput struct{ dir string }
 
-func (*unixOutput) abort() {}
-func (*unixOutput) close() {}
-func (*unixOutput) drain() {}
+func (*unixOutput) abort()   {}
+func (*unixOutput) close()   {}
+func (*unixOutput) drain()   {}
+func (*unixOutput) publish() {}
 
-func startUnixOutput(*endpoint, *liveSink, int, func(*net.UnixConn) (int, error), <-chan struct{}, string) error {
+func startUnixOutput(*endpoint, *liveSink, int, func(*net.UnixConn) (int, error), <-chan struct{}, string, func() int) error {
 	return errors.New("encderiv: Unix socket output is unsupported on this platform")
 }
 

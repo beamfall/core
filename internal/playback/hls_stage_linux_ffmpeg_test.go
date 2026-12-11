@@ -237,3 +237,111 @@ func TestStagedRunPerFileRlimitUnderShim(t *testing.T) {
 	}
 	waitNoGenerationDirs(t, rungDir)
 }
+
+// TestUploadedRunUnderLandlockShim is TestStagedRunUnderLandlockShim for the
+// production launch, an uploaded run whose stage is encderiv's Unix socket
+// output (CORE-4202): real FFmpeg through the production hardening shim on a
+// Landlock kernel with no read-write grant at all. A cold launch and a
+// far-seek restart of the composed rung must each publish a validated init
+// and fragment.
+func TestUploadedRunUnderLandlockShim(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	if abi := landlockABI(); abi < 3 {
+		t.Fatalf("kernel Landlock ABI %d: this lane must enforce Landlock (ABI >= 3)", abi)
+	}
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "beamfall")
+	// #nosec G204 -- bin is an output under this test's temporary directory.
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../../cmd/beamfall").CombinedOutput(); err != nil {
+		t.Fatalf("build beamfall: %v\n%s", err, out)
+	}
+	// The shim the Runner launches logs its argv, then runs the real shim.
+	argvLog := filepath.Join(tmp, "shim-argv.log")
+	shim := filepath.Join(tmp, "shim.sh")
+	script := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >>'" + argvLog + "'\necho '#end' >>'" + argvLog + "'\nexec '" + bin + "' \"$@\"\n"
+	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil { // #nosec G306 -- the test's own executable wrapper
+		t.Fatal(err)
+	}
+	audio := filepath.Join(tmp, "song.mp3")
+	// #nosec G204 -- audio is an output under this test's temporary directory.
+	if out, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=180", "-y", audio).CombinedOutput(); err != nil {
+		t.Fatalf("synthesize audio: %v\n%s", err, out)
+	}
+	runner := ffmpeg.New()
+	runner.SetHardeningShim(shim)
+	runner.SetEncodePolicy(ffmpeg.EncodePolicy{SoftwareOnly: true})
+	sessions := newTestSessions(t, runner, t.TempDir(), nil)
+	sessions.stagedOutput = true
+	sessions.SetPictureComposer(func(context.Context, store.MediaID, string) (ComposedPicture, bool, error) {
+		return ComposedPicture{TimedText: composedTestText}, true, nil
+	})
+	key := SessionKey{SessionID: "session-uploaded-shim", MediaID: "media-song"}
+	shape := StreamShape{ComposedPicture: true}
+	fetch := func(name string) string {
+		t.Helper()
+		path, err := sessions.FilePathShaped(t.Context(), key, audio, 180, 0, 0, false, false,
+			copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, shape, PriorityNormal, name)
+		if err != nil {
+			t.Fatalf("%s through the uploaded shim run: %v", name, err)
+		}
+		return path
+	}
+	rungDir := filepath.Join(filepath.Dir(fetch(masterPlaylistName)), ComposedRungID)
+	assertPlayable := func(segment string) {
+		t.Helper()
+		path := fetch(ComposedRungID + "/" + segment)
+		if filepath.Dir(path) != rungDir {
+			t.Fatalf("%s served from %s, want the rung directory", segment, path)
+		}
+		f, err := os.Open(path) // #nosec G304 -- path is beneath the test's scratch directory.
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasMedia, err := fragmentHasMedia(f, info.Size()); err != nil || !hasMedia {
+			t.Fatalf("%s: media %v err %v", segment, hasMedia, err)
+		}
+		if init, err := os.Stat(fetch(ComposedRungID + "/" + initSegmentName)); err != nil || init.Size() == 0 {
+			t.Fatalf("public init: %v", err)
+		}
+	}
+
+	assertPlayable("seg00000.m4s")
+	// A seek far past the frontier restarts the composed rung.
+	assertPlayable("seg00060.m4s")
+	if left := generationDirs(t, rungDir); len(left) != 0 {
+		t.Fatalf("an uploaded run made generation directories: %v", left)
+	}
+	if err := sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(argvLog) // #nosec G304 -- the test's own log
+	if err != nil {
+		t.Fatalf("the shim was not used: %v", err)
+	}
+	launches := 0
+	for _, argv := range strings.Split(strings.TrimSuffix(string(raw), "#end\n"), "#end\n") {
+		args := strings.Split(strings.TrimSuffix(argv, "\n"), "\n")
+		if len(args) == 0 || args[0] != "ffmpeg-shim" {
+			continue
+		}
+		flags, _, _ := strings.Cut(argv, "\n--\n")
+		if !strings.Contains(argv, "unix:") {
+			continue // a probe, not an encoder launch
+		}
+		launches++
+		if strings.Contains("\n"+flags+"\n", "\n--rw\n") {
+			t.Fatalf("an uploaded encoder launch has a read-write grant:\n%s", flags)
+		}
+	}
+	if launches < 2 {
+		t.Fatalf("shim saw %d uploaded encoder launches, want the cold launch and the restart", launches)
+	}
+}

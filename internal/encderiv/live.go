@@ -722,6 +722,16 @@ type LiveRunConfig struct {
 	// output carries a pair; elsewhere StartLiveRun returns
 	// ErrLivePairUnsupported and the caller runs one rung.
 	PairRung string
+	// PublishLimit, when set, makes the Unix socket output the run's stage
+	// (CORE-4202): it returns the highest segment that may be published,
+	// and confirmed segments past it stay staged, unpublished, until the
+	// limit rises and Publish is called. The output then also holds the
+	// encoder back once a window of segments waits unpublished (see
+	// unixOutput). The loopback HTTP output ignores it and publishes
+	// directly. It is called with the output's staging lock held, so it must
+	// not call back into the run. Nil, the production default until
+	// CORE-2643, means no limit.
+	PublishLimit func() int
 
 	now  func() time.Time
 	peer peerChecker
@@ -742,6 +752,11 @@ type LiveRun struct {
 	// failures also fail ep.
 	pair *endpoint
 }
+
+// UnixOutputSupported reports that this platform takes a live run's uploads
+// over Unix sockets, the output a PublishLimit stages. Elsewhere the encoder
+// uploads over loopback HTTP and publication is direct.
+const UnixOutputSupported = unixOutputSupported
 
 // ErrLivePairUnsupported refuses a two-rung run where the encoder would
 // upload over loopback HTTP: only the Unix socket output carries a pair.
@@ -829,7 +844,7 @@ func startLiveEndpoint(cfg LiveRunConfig, rung string, unixOut bool, parent stri
 		return nil, err
 	}
 	if unixOut {
-		if err := startUnixOutput(ep, sink, cfg.StartSegment, cfg.peerUID, cfg.acceptGate, parent); err != nil {
+		if err := startUnixOutput(ep, sink, cfg.StartSegment, cfg.peerUID, cfg.acceptGate, parent, cfg.PublishLimit); err != nil {
 			ep.Revoke()
 			return nil, err
 		}
@@ -894,6 +909,17 @@ func (r *LiveRun) endpoints() []*endpoint {
 		return []*endpoint{r.ep}
 	}
 	return []*endpoint{r.pair, r.ep}
+}
+
+// Publish publishes the confirmed segments a raised PublishLimit now admits,
+// in segment order, and lets a held encoder continue. It does nothing for a
+// run without a limit or without the Unix socket output.
+func (r *LiveRun) Publish() {
+	for _, ep := range r.endpoints() {
+		if ep.out != nil {
+			ep.out.publish()
+		}
+	}
 }
 
 // Abort refuses new requests and closes connections without joining handlers.
