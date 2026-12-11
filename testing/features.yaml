@@ -106,6 +106,7 @@ features:
     adr: ["0012"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    graphql: [currentsession, terminatesession, revokedevice, revokealldevices, mysessions]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -118,6 +119,7 @@ features:
     adr: ["0004"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [switchprofile]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -129,7 +131,7 @@ features:
     adr: ["0004", "0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
-    graphql: [reveal]
+    graphql: [reveal, setrevealpin]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -153,6 +155,7 @@ features:
     adr: ["0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [adminsession, endadminsession, verifyadminsession]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -163,6 +166,7 @@ features:
     adr: ["0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [setdevicerole]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -173,6 +177,7 @@ features:
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [setupstate]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -185,6 +190,7 @@ features:
     adr: ["0001", "0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [navigationmanifest, manifest, navoverride, navoverridehistory, setnavoverride, resetnavoverride, restorenavoverride]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -196,6 +202,7 @@ features:
     adr: ["0014"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [homelayout, sethomelayout, resethomelayout, homeconfig, savehomeconfig, resethomeconfig, homefilterschema, previewhomeshelf, savedefaulthometemplate, resetdefaulthometemplate, homefocus, savehomefocus, switchhomefocus]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -207,6 +214,7 @@ features:
     adr: ["0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [setcontinuewatchinghidden]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -229,6 +237,7 @@ features:
     adr: ["0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [entity, entityrelations, entitiesformedia, mediaforentity, relatedmedia, similarmedia]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -262,6 +271,7 @@ features:
     adr: ["0011"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [search, searchentities, searchresult, entitysearch]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -340,6 +350,7 @@ features:
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [reportplayback, endplayback]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -372,6 +383,7 @@ features:
     adr: ["0010", "0029", "0030"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [playqueue, queueadd, queueaddmany, queueclear, queuemove, queuemoveentry, queueplaynext, queueremove, queueremoveentry, queuesetcurrent, queuesetrepeat, queuesetshuffle]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -393,6 +405,7 @@ features:
     adr: ["0027", "0033"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [markers, createmarker, updatemarker, deletemarker, restoremarker, trashedmarkers, setskipdetectionenabled, skipdetectionenabled]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -459,6 +472,7 @@ features:
     adr: ["0023"]
     applies: [iphone, ipad]
     status: planned
+    graphql: [createofflinepack, offlinepacks, offlinepackestimate, retryofflinepack, revokeofflinepack, issueofflinepackdownloadgrant, syncofflinepackprogress, replayofflineengagement, deletemypacktokens]
     release:
       ipad: "1.0"
   - id: beam-session-handoff
@@ -486,6 +500,7 @@ features:
     adr: ["0003", "0006", "0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [mergeentities, upsertentityrelation, editmediametadata, combinemedia, splitmedia, mergemedia, mediarelations, setmediarelation, linkmediarelation, removemediarelation, addmediaexternalid, mediametadata, mediafields]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -496,6 +511,7 @@ features:
     adr: ["0005", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [libraryduplicategroups, duplicatecopies, bulkmergeduplicates, bulkmergeduplicatesselected]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -506,6 +522,7 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [unmatchedqueue, unmatchedrecords, unmatchedsuppressions, dismissunmatched, suppressunmatched, resetunmatchedsuppression, fixmatch, fixmatchcandidates, fixmatchchildren, fixmatchcurrent, fixmatchplan, fixmatchpreview, fixmatchsources, createmediafromunmatched, bulkrescanunmatched, bulkrescanunmatchedselected]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -516,6 +533,7 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [batcheditapply, batcheditpreview, bulkeditapply, bulkeditpreview]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -526,6 +544,7 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [organizeapply, organizepreview, movemanagedpath, renamemanagedpath, deletemanagedpath, restoremanagedpath, batchrenamemanagedpaths, importmanagedfile, createmanagedfolder]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -536,6 +555,7 @@ features:
     adr: ["0005", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [trashlist, trashmedia, restoremedia, purgetrash, bulktrashbroken, bulktrashbrokenselected, trashedlibraries, restorelibrary, purgelibrary]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -546,6 +566,7 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [artworkcandidates, pinartworkcandidate]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -556,6 +577,7 @@ features:
     adr: ["0027", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [mediafieldlocks, setmediafieldlock, fixmatchlockedfields]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -570,6 +592,7 @@ features:
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [consoleconfig, setconsoleconfig, plugins, pluginconfig, setpluginconfig, setpluginactive, plugincatalog]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -580,6 +603,7 @@ features:
     adr: ["0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [livesessions, managedlivesessions]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -590,6 +614,7 @@ features:
     adr: ["0007"]
     applies: [server, web]
     status: partial
+    graphql: [hostmetrics]
     release:
       web: "1.0"
   - id: play-history
@@ -598,6 +623,7 @@ features:
     adr: ["0007"]
     applies: [server, web]
     status: partial
+    graphql: [playhistory, myplayhistory, playstats, myplaystats]
     release:
       web: "1.0"
   - id: transcode-config
@@ -606,6 +632,7 @@ features:
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [transcodeconfig, settranscodeconfig]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -616,6 +643,7 @@ features:
     adr: ["0004", "0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [accessschedule, setaccessschedule]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -636,6 +664,7 @@ features:
     adr: ["0042"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [libraryhealth, libraryhealthitems, bulkfetchmissingartwork, bulkfetchmissingartworkselected, bulkrescrapescrapefailures, bulkrescrapescrapefailuresselected]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -646,6 +675,7 @@ features:
     adr: ["0012"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [activity, activitylog]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -656,6 +686,7 @@ features:
     adr: ["0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [job, jobs, jobcancel, jobretry, jobevents, runjob]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -666,6 +697,7 @@ features:
     adr: ["0040"]
     applies: [server, web, ipad, macos, windows]
     status: planned
+    graphql: [apikeys, createapikey, revokeapikey, apitokens, createapitoken, revokeapitoken]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -682,6 +714,7 @@ features:
     adr: ["0036"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [mydatasummary, myengagement, myengagementlog, deletemyengagement, removelastengagement, engagementcounter]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -695,18 +728,21 @@ features:
     adr: ["0009"]
     applies: [server]
     status: shipped
+    graphql: [scanlibrary, scanpreview, scanestimate, commitscanpreview, libraryindexstatus]
   - id: identify-scrape
     area: ingest
     summary: Declarative scraper executor + identification precedence (SSRF-hardened).
     adr: ["0003", "0009", "0012"]
     applies: [server]
     status: shipped
+    graphql: [identifylookup, identifysearch, identifyapply, setscrapercredential, validatescrapercredential, disablescrapercredential]
   - id: qbittorrent-ingest
     area: ingest
     summary: qBittorrent Web API ingest, category->Library routing, hardlink-first.
     adr: ["0020"]
     applies: [server, web, ipad, macos]
     status: shipped
+    graphql: [qbittorrentingest, setqbittorrentingest]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -717,6 +753,7 @@ features:
     adr: ["0032"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [schedules, updateschedule]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -727,6 +764,7 @@ features:
     adr: ["0032"]
     applies: [server, web, ipad, macos]
     status: partial
+    graphql: [watcherstatus]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -747,6 +785,7 @@ features:
     adr: ["0037"]
     applies: [server, web, ipad, macos]
     status: planned
+    graphql: [importers, runimport, importstatus, registerimportsource]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -873,6 +912,7 @@ features:
     adr: ["0064", "0116"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [browseserverfolders, foldertree, pathpicker, addpathpickerroot, libraryfolder]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -883,6 +923,7 @@ features:
     adr: ["0065"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [tags, createtag, updatetag, deletetag, restoretag, assigntag, unassigntag, bulkassigntags, tagassignments]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -893,6 +934,7 @@ features:
     adr: ["0067"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [collections, createcollection, updatecollection, deletecollection, restorecollection, addcollectionmedia, removecollectionmedia, reordercollectionmedia, smartcollections, createsmartcollection, updatesmartcollection, deletesmartcollection, collectionshares, setcollectionshares, channels, createchannel, updatechannel, deletechannel]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -913,12 +955,14 @@ features:
     adr: ["0073"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [undobatch]
   - id: backup-restore-export
     area: backup
     summary: Backup guidance, restore handoff, and metadata export.
     adr: ["0077"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [backup, backuphistory, backupstatus, inspectbackup, verifybackup, verifybackupnow, stagerestore, stagedrestore, cancelstagedrestore, metadataexport, setbackupupgradegate, acknowledgebackupbanner]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -929,6 +973,7 @@ features:
     adr: ["0079"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [updatestatus]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -949,6 +994,7 @@ features:
     adr: ["0082", "0054"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    graphql: [clientprefs, setclientpref, mutes, setmute, clearmute, clearallmutes]
     tickets:
       macos: CORE-2124
     release:
@@ -963,6 +1009,7 @@ features:
     adr: ["0113"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    graphql: [accessrequest, requestaccess, pendingaccessrequests, resolveaccessrequest, accessgrantsforprofile, revokeaccessgrant]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1000,6 +1047,7 @@ features:
     adr: ["0086"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [devices, profiles, profilesessions, createprofile, updateprofile, reorderprofiles, transferprofileowner, setprofileavatar, setprofilelibraries, setprofileintegrationsignin, operatordeleteprofiledata]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1141,6 +1189,7 @@ features:
     adr: ["0062", "0098"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [stations, stationsave, stationdelete, stationgenerate, stationstart, scrobbleeligibility, setscrobbleeligibility, scrobblelinks, scrobblestatus, linkscrobble, unlinkscrobble]
     tickets:
       tvos: CORE-3287
     release:
@@ -1153,6 +1202,7 @@ features:
     adr: ["0057"]
     applies: [server, web, tvos, androidtv, iphone, ipad, windows]
     status: partial
+    graphql: [precomputeplaybackrenditions, playbackrenditioncache, evictplaybackrenditioncache]
     unsupported:
       androidmobile: Core cache objects are server-side; client only plays resulting streams.
     release:
@@ -1185,6 +1235,7 @@ features:
     adr: ["0038", "0111"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    graphql: [createwatchparty, invitetowatchparty, acceptwatchparty, joinwatchpartybycode, issuewatchpartyjoincode, revokewatchpartyjoincode, leavewatchparty, requestwatchpartytransport, watchpartytransport, watchpartyautoskip, partysession, partystart, partyend, partyadd, partyremove, partymove, partyadvance, partyskip, partystage, partyplayback, partyupdate, partyrestore, partyreview, partyrotatecode, partyremoveparticipant, partyscreenadddisplay, partyscreendisplay, partyscreendrop, partyscreenlead, partyscreenregister, partyscreenreport, partyscreenticker]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1196,6 +1247,7 @@ features:
     adr: ["0104"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [uninstallplugindata, removeinstalledplugin]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1246,6 +1298,7 @@ features:
     adr: ["0117"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    graphql: [backupkeystatus, acknowledgebackupkey, revealbackupkey]
   - id: relay-e2e-static-cert
     area: transport
     summary: Guarded static carrier cert enables relay-path E2E without weakening byte-blindness.
@@ -1879,6 +1932,7 @@ features:
     adr: ["0244", "0158", "0050"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: planned
+    graphql: [livelibraries, liveschedule, liveschedulepage, livesourceconfig, livesourcepage, livesources, setlivesourceconfig]
 
     # Platform applicability is not a distribution claim. App Store and Google
     # Play entries mean only the generic live-read-v1 surface defined by
@@ -1914,6 +1968,7 @@ features:
     adr: ["0030"]
     applies: [web, tvos, ipad, androidmobile, macos]
     status: planned
+    graphql: [followfeed, feedcategories, categoryfeeds, feedsettings, setfeedsettings, searchfeeds, trendingfeeds, followsuggestions, setfeeddirectorycredential, subscriptions, subscriptionentries, subscriptionfollow, addsubscription, removesubscription, refreshsubscription, refreshallsubscriptions, associatesubscriptionentry, setsubscriptiondownloadpolicy, setsubscriptionnotificationsettings, subscriptionnotificationsettings, setsubscriptionretention, seedsubscriptionfolder, subscriptionseedfolders, acceptsubscriptionseedfolder, skipsubscriptionseedfolder, setfollow, setfollownewentryroute, setfollownotifications]
     tickets:
       ipad: CORE-2967
       androidmobile: CORE-2967
