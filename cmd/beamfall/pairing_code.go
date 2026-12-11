@@ -60,7 +60,7 @@ func pairingCodeCommand(ctx context.Context, args []string, stdout io.Writer) er
 	}
 	if stdout != nil {
 		interfaceAddrs, _ := net.InterfaceAddrs()
-		_, _ = fmt.Fprintf(stdout, "%s\nStart the server, then open %s and enter this code %s.\n",
+		_, _ = fmt.Fprintf(stdout, "%s\nThis command only runs while the server is stopped. Start the server now, then open %s and enter this code %s.\n",
 			code.Code, pairingWebURL(cfg.Addr, interfaceAddrs), pairingExpiry(code.ExpiresAt, time.Now()))
 	}
 	return nil

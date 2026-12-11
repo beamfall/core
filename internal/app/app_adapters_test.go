@@ -63,6 +63,26 @@ func TestLoopbackOnlyIsTrueOnlyForLoopbackTCPListeners(t *testing.T) {
 	}
 }
 
+func TestLogStartupLocationNamesDataDirAndLoopbackOnlyBind(t *testing.T) {
+	var out strings.Builder
+	logger := slog.New(slog.NewTextHandler(&out, nil))
+	logStartupLocation(logger, "rel-data", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2326})
+	abs, err := filepath.Abs("rel-data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{abs, "reachable from this computer only", "--addr 0.0.0.0:2326"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("loopback startup log missing %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	logStartupLocation(logger, "rel-data", &net.TCPAddr{IP: net.IPv4zero, Port: 2326})
+	if strings.Contains(out.String(), "this computer only") || !strings.Contains(out.String(), abs) {
+		t.Fatalf("lan startup log = %s", out.String())
+	}
+}
+
 type stubLocalExtractor struct {
 	result scanpkg.LocalMetadata
 	err    error
