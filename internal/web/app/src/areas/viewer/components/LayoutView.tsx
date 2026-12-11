@@ -439,6 +439,7 @@ export function LayoutView({
               key={`${section.id}:${attempt}:${mediaView}`}
               section={section}
               gridLayoutID={addressedLayoutID}
+              heroLayoutID={!home && libraryID && section.kind === "hero" ? layout.id : undefined}
               libraryID={libraryID}
               libraryIDs={homeLensLibraryIDs}
               entityID={entityID}

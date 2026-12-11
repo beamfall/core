@@ -268,3 +268,36 @@ it("drops every cached choice when the addressed section becomes unavailable", a
   expect(screen.queryByRole("link", { name: "Book 0" })).not.toBeInTheDocument();
   expect(viewerCacheSize()).toBe(0);
 });
+
+it("reads a Library Layout's hero addressed so Core can skip its shelves' items (CORE-0219)", async () => {
+  const requests = recordRequests(() => rows.slice(0, 1));
+  const hero: Section = {
+    id: "feature",
+    kind: "hero",
+    title: "Featured",
+    artworkSlot: "backdrop",
+    source: { kind: "recent" },
+  };
+  const shelf: Section = {
+    id: "recent",
+    kind: "shelf",
+    title: "Recent",
+    artworkSlot: "poster",
+    source: { kind: "recent" },
+  };
+  renderLayout({ id: "library-home", sections: [hero, shelf] });
+  await waitFor(() => expect(requests).toHaveLength(2));
+  const heroRead = requests.find((request) => request.variables.sectionID === hero.id);
+  expect(heroRead?.query).toContain("layoutID: $layoutID, sectionID: $sectionID");
+  expect(heroRead?.variables).toMatchObject({
+    libraryID,
+    layoutID: "library-home",
+    sectionID: hero.id,
+    limit: 1,
+    offset: 0,
+  });
+  const shelfRead = requests.find((request) => request !== heroRead);
+  expect(shelfRead?.variables).toMatchObject({ kind: "recent", libraryID });
+  expect(shelfRead?.variables).not.toHaveProperty("layoutID");
+  expect(shelfRead?.variables).not.toHaveProperty("sectionID");
+});
