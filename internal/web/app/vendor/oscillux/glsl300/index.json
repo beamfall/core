@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "producer": "oscillux",
   "leg": "glsl300",
-  "release": "v0.2.24",
-  "rev": "00d18d6423c51c181aadc6853ea97b8247450e4e",
+  "release": "v0.2.26",
+  "rev": "b99c254c4eaf893018806b43aa86d6a152e5937a",
   "license": "AGPL-3.0-only",
   "generator": "tools/shader/bundle-legs.mjs glsl300 at the pinned rev",
   "files": [
     {
       "path": "catalog.json",
-      "sha256": "03392a4dd1f033994163c4d0ccba025752e795ffcb8c5b9a1ad017ef0411f3a8",
+      "sha256": "3aa82defad37fe59ee162762994442e994a43a96b3fd23725da4fdc05c602f92",
       "bytes": 126291
     },
     {
@@ -74,293 +74,293 @@
     },
     {
       "path": "visuals/aurora.web.frag",
-      "sha256": "4bf0eb24535f63847d4a3e158320f1c1b48d20e4dc8e9cd70c8c19e6d14ed783",
-      "bytes": 55377
+      "sha256": "a4c2140e47187980be95cbfc71ebbc66eb6ea8e4f1cd0bc04e250c036b6d5079",
+      "bytes": 56617
     },
     {
       "path": "visuals/bloom.web.frag",
-      "sha256": "686451dc672bcd392ae5006727fd908f8b1461e8e8b532bdf917fabcb8b4717a",
-      "bytes": 54577
+      "sha256": "6a2d3648ccac95da3ae4743ee562e9e2bb775ee56acdc3ee32bfaaf85f8e4624",
+      "bytes": 55817
     },
     {
       "path": "visuals/braid.web.frag",
-      "sha256": "68a1a189ed224cfd9a540bdb3e3264b3ea6cfcb3ad4dfb8e5da0fd547317d57c",
-      "bytes": 52417
+      "sha256": "2383db3c6445151243141f5e0928463f3654a3173d7b123c50e4841d138c0f70",
+      "bytes": 53657
     },
     {
       "path": "visuals/chrome.web.frag",
-      "sha256": "471505023d15e0c7c1649ff73385c70532edcf23c7464065d85f67f2fc8ec8b3",
-      "bytes": 55648
+      "sha256": "dc854fb695491815c265f8e07c928626693fceadc1c659e3e04916d317d14cd5",
+      "bytes": 56888
     },
     {
       "path": "visuals/circuit.web.frag",
-      "sha256": "a16872a2265e73091eb6bea777745019dd0d476eff24ea2cf5b6af99671d2776",
-      "bytes": 62871
+      "sha256": "ee03f567f0f0e7865703986c7f6b8015e4c9fe87666014e0384da719133c3a46",
+      "bytes": 64111
     },
     {
       "path": "visuals/comets.web.frag",
-      "sha256": "b82bc287bb26c2b372f910737bf7d1cdd223fb896cf0e8a1be2c77de7d9f2187",
-      "bytes": 51208
+      "sha256": "2601451bd171fa62a898883f941acd87ef76509a4f80a60b25457dcb138be7e0",
+      "bytes": 52448
     },
     {
       "path": "visuals/constellation.web.frag",
-      "sha256": "d5e817cd24c71e9e6374769b6146a34b44d4e256cdc79b95b5e356c5bed2ba61",
-      "bytes": 55526
+      "sha256": "a81af2a37b22117daf7807c5fa4210902531f5bb6353da031c19aed23923e8bf",
+      "bytes": 56766
     },
     {
       "path": "visuals/cover-drift.web.frag",
-      "sha256": "75f3a830fb85b530eac9cfa1993f295687337304b1d0652c95b60c7befdf0f6f",
-      "bytes": 29574
+      "sha256": "44f46d274b314eae77218def1cc3ce18871febab7a69d07203b1f4099eacfce8",
+      "bytes": 30814
     },
     {
       "path": "visuals/crystal.web.frag",
-      "sha256": "10ace18326dd0289a6dacf16fc3433cd7fdf0fba742c2abfe3e6f91d0aa847cc",
-      "bytes": 63667
+      "sha256": "fd888a2ba87a2a470f069db20e482122dab7786139acc26e8255b8f7e9a88a62",
+      "bytes": 64907
     },
     {
       "path": "visuals/cymatics-prism.web.frag",
-      "sha256": "29a307a1cccf6c0d5a5abb191064e4e77e0052c2a77d479669252f1407eb9dd5",
-      "bytes": 53832
+      "sha256": "0ab42b182c9571779ea7492c4243519d2ec47013141aded726cdac6760eb3724",
+      "bytes": 55072
     },
     {
       "path": "visuals/disco-floor.web.frag",
-      "sha256": "e96470268d43fb22ca52019b97e2bbab537099f5ea0503dcdc01b6e6af3bee3b",
-      "bytes": 70038
+      "sha256": "b60cc30594f9f10a405ff6c62a4fa5e2d952061d30556bc490be33d89a67bc4c",
+      "bytes": 70645
     },
     {
       "path": "visuals/drift.web.frag",
-      "sha256": "48db3c97f2dcc634189d24bd1e80e56d25569b1fbd2eb869fd78381b14379abc",
-      "bytes": 52574
+      "sha256": "9fc702adf6205cbc9644417f647d058d113be26c2fc061b86cd946260b92e988",
+      "bytes": 53814
     },
     {
       "path": "visuals/dunes.web.frag",
-      "sha256": "a7af501888e1686ec6fbb4b5ca5982398b021baafb0669ca021ff93f5126cd50",
-      "bytes": 50868
+      "sha256": "c507831431953f383fd6dacab217a670061de99e571ed9a4580d8a7528a3862c",
+      "bytes": 52108
     },
     {
       "path": "visuals/event-horizon.web.frag",
-      "sha256": "905dd5b61adbc969beca4b9c5c4a59a2e364aca66e084f16db7e695dc0591813",
-      "bytes": 55965
+      "sha256": "2e5a08ba3a4d41ed6811e631d1ad5fd3336aba3ec26763b97f7a1688b76c949f",
+      "bytes": 57205
     },
     {
       "path": "visuals/filament.web.frag",
-      "sha256": "76ee55717ba024d76747442fd215bdcf37ea2d4b9ede0c1752f6354b6a12c51b",
-      "bytes": 62861
+      "sha256": "8ccb7622fe846d47405ce367ea01fa284c79c50688b048ac02ce00a8f2e12bf3",
+      "bytes": 64101
     },
     {
       "path": "visuals/glyph.web.frag",
-      "sha256": "b757ed69e4655711cb869ff1b4d84a13938e1767e97c60297b1ebbd35af6938b",
-      "bytes": 59449
+      "sha256": "b7648d11e3ef925e1f124dd33f078fe08c174c6da26609efcd35a9710d877fcc",
+      "bytes": 60689
     },
     {
       "path": "visuals/helix.web.frag",
-      "sha256": "d0b052f5458422680ad3150bbc05bd5d7186195282603eedc173d821f1edb27d",
-      "bytes": 56542
+      "sha256": "d6f2982e35a4a2bdbfe0e2f20fb53f28d340093c3c298cd4d928c344104154cf",
+      "bytes": 57782
     },
     {
       "path": "visuals/ink.web.frag",
-      "sha256": "d577dbec9db7d75ae306c38f65ae66a5c708c8a9dfd1f226b9d3660acd74c6f9",
-      "bytes": 49927
+      "sha256": "d2f6b0d2dedb718ceba67518d11022508d4818cf211067410bed3908481f4f4e",
+      "bytes": 51167
     },
     {
       "path": "visuals/interference.web.frag",
-      "sha256": "c6683e40a40c997d6c48ae42b8c01a894d6d6c77c8ee1d2c9f83c8b13a915534",
-      "bytes": 53263
+      "sha256": "8de2e6297a1a949d3fa59db7018bffcd34c92c5592200104587eb512f1ca3667",
+      "bytes": 54503
     },
     {
       "path": "visuals/kaleidoscope.web.frag",
-      "sha256": "a93f356a9171b171e242549a7f66d235971802f392141a5a6c86ec64f7ce0268",
-      "bytes": 58490
+      "sha256": "2f8fe37bbd1ed6aa9802d91ad1af768710453d94b81450311ef03d78c0fbc960",
+      "bytes": 59730
     },
     {
       "path": "visuals/laser-tunnel.web.frag",
-      "sha256": "1eb040d42562282cc9858972c8b6d1d5814f241c875c25631c41469e48924e42",
-      "bytes": 55567
+      "sha256": "9f4ed65ae926abe7008881c2f7b411034792dae4076546420c3ac65e98b71992",
+      "bytes": 56807
     },
     {
       "path": "visuals/lattice.web.frag",
-      "sha256": "dacae37ae3041e605eda4566197465e3432ca77b9ee86ba456834f49589a9329",
-      "bytes": 53258
+      "sha256": "607f1f3c6ffd6b337b581a290a332dc7ea9315e4bc1e040e2947989599d44c1c",
+      "bytes": 54498
     },
     {
       "path": "visuals/lens.web.frag",
-      "sha256": "010d056ec5bd0ab7d28687afc84b6e8d213cbd783d4314ca3d42460c249ce31b",
-      "bytes": 56049
+      "sha256": "f10a45ebb1f8cd06a15fe4c1ce1470785a710a4b51a1c39caf63c17c8d635bea",
+      "bytes": 57289
     },
     {
       "path": "visuals/liquid-optics.web.frag",
-      "sha256": "32bd8ccc73e047bd8630f9590c90032d80f9c632081a6ce708d309445df50517",
-      "bytes": 51554
+      "sha256": "0c44bb08d8effa6db894b246a5df40d3396f0976a84badc89e64748bf4a67eac",
+      "bytes": 52794
     },
     {
       "path": "visuals/loom.web.frag",
-      "sha256": "15785e053ae0b73e303da2e022910c8850e74832fc5a88fe88fa5a79c7b5279f",
-      "bytes": 57849
+      "sha256": "e67066eeb7dbafffad00d339d879f5725d1be50fa0c8f7cc342e487a9dda5bb8",
+      "bytes": 59089
     },
     {
       "path": "visuals/lumen-field.web.frag",
-      "sha256": "dcdb0a9b2e6ae2f6678e531425d112eef74aeb80a8f2d4171d5da3ac93bce22c",
-      "bytes": 59799
+      "sha256": "8e6e133752ba380c1315503a5c45fa5f967f8b57af80d681ef27a9560bdedf7b",
+      "bytes": 61039
     },
     {
       "path": "visuals/memory-tunnel.web.frag",
-      "sha256": "b5af662a80644a5b6a35b05343c55ecf76b9dee41a1685831965a178f786279e",
-      "bytes": 52612
+      "sha256": "210c08b39d071859097e2c7d0423a9039fbdeff85ac6c4e74773777086463de6",
+      "bytes": 54612
     },
     {
       "path": "visuals/mirror-bloom.web.frag",
-      "sha256": "baf60d6f95cffa4f1ae49ba6ad8b77e5d3d8e9c880464a7dfbf9314f9a54b179",
-      "bytes": 54925
+      "sha256": "43fe86966e1d0a9b5e722d0ec2233910a45427354a365b60f2fdef62874b1808",
+      "bytes": 56165
     },
     {
       "path": "visuals/murmuration.web.frag",
-      "sha256": "a52df62cf1feb78ef0dfb061e00c790643e1cc0589d126e8671956e75b0f7cb7",
-      "bytes": 54751
+      "sha256": "9591f52d2ade3608f1850d7e48811df92e6683f68e29966aa11b67a3f5c1448f",
+      "bytes": 55991
     },
     {
       "path": "visuals/nebula.web.frag",
-      "sha256": "f4323de772d08108c12f98ba39b1f03a904a7065de8816f8d53b9a5492466d5d",
-      "bytes": 50211
+      "sha256": "688d5dfb5d6fe0dafbb44c99dce62bd6b8bbd1f3a8328830e83871fe2d4efa11",
+      "bytes": 51451
     },
     {
       "path": "visuals/oscillo-ring.web.frag",
-      "sha256": "c63729529e8cc73e7c7b1aa69c7bf882d51789d370142ae4928ded1ef636da95",
-      "bytes": 69855
+      "sha256": "96c772184e040b289413cf347c6fd9c48499a21bf1f57d52a3f9d84bb3a0779d",
+      "bytes": 71095
     },
     {
       "path": "visuals/particles.web.frag",
-      "sha256": "d612aa544aca8c9db0d97a06d103755f8bcc5f81e602f9c05b0e66b429a78f85",
-      "bytes": 51889
+      "sha256": "554afff6aedbaf50775f1cc476b08d2947473916a487d05caaaaf09468474346",
+      "bytes": 53129
     },
     {
       "path": "visuals/petals.web.frag",
-      "sha256": "38af1b171c05772e9fa4baff2181a75c26dbe5ac3f67fb4143acf50b7e25fb6e",
-      "bytes": 62209
+      "sha256": "17e113c48214fd94f3274aa18171393a2a4b6b44aba2b582fbf26c50acc1a936",
+      "bytes": 63449
     },
     {
       "path": "visuals/phosphor-scope.web.frag",
-      "sha256": "5155eb9c25a80764868d6df4d341347652e465d5e049e042a9c5855a9474e9e8",
-      "bytes": 57804
+      "sha256": "676d8c60820c30fbfae1044f79d3a22f8cc4e9a37e95fd216b84a90adbb72862",
+      "bytes": 59044
     },
     {
       "path": "visuals/photo-curtain.web.frag",
-      "sha256": "c43519019f2dd09e0c8e905d286f11c32d6575fc011c3fbec9dc6dc50ad7fb62",
-      "bytes": 51408
+      "sha256": "2dcc78fda6104f0ca18340f348a5dfce4b8cd9f9792439e18b9786aa79c047fe",
+      "bytes": 52648
     },
     {
       "path": "visuals/photo-gallery.web.frag",
-      "sha256": "a0d1f2ea389cfb2e9d5aaabb489eccfb2409cd76a20e885f92e9ee1fc6d7d0d5",
-      "bytes": 52350
+      "sha256": "1c9de2ebf82aeb1e670a05cf50c750b44ff688d5a83c6d54379fc920970acc21",
+      "bytes": 53590
     },
     {
       "path": "visuals/photo-glass.web.frag",
-      "sha256": "8b8d3ef6b50288bb99d45a933b2d278c620f7d4e9a7ad75ae0d83ac577ef7cd1",
-      "bytes": 56069
+      "sha256": "66bc762df183e3ff665244269cb9cb23eae6f8440c14327e4fe2f934b72aa5d4",
+      "bytes": 57309
     },
     {
       "path": "visuals/photo-lens.web.frag",
-      "sha256": "2b553fa60f975f328717166629ba0b0d684efaab5ecb095468a9fc2e91c90f57",
-      "bytes": 56401
+      "sha256": "2f02faa7e29d08b189a44f8cdf574c62459860ecefdb5bb2b4fc27c4136a7924",
+      "bytes": 57641
     },
     {
       "path": "visuals/photo-liquid.web.frag",
-      "sha256": "aa338b34137445ee7287797a9fcedd63876436c5f87e422e1784fb0c5fcc0c5b",
-      "bytes": 50146
+      "sha256": "5daa2ce28241cf581228578a2f22ba2c9a266fb5c0aea2399ff920ea8c1a922f",
+      "bytes": 51386
     },
     {
       "path": "visuals/photo-particles.web.frag",
-      "sha256": "3716877952586b9adeb342ff04bce19da4020b4c204a58e3d7f627e2661e7271",
-      "bytes": 49800
+      "sha256": "57e38aaea7f647c5373199632d52d947314e047a7e9e5d1c7bacba4eca570c92",
+      "bytes": 51040
     },
     {
       "path": "visuals/photo-prism.web.frag",
-      "sha256": "3c4e9e6eb2f1026a2eded9ec74426ca4a8fafdfba53a72f234fef3771b1ae66f",
-      "bytes": 57164
+      "sha256": "f84b66b17070ac59904b498bed28b60988a71dbb89bc0084ccf74f120fbb1a1a",
+      "bytes": 58404
     },
     {
       "path": "visuals/photo-topo.web.frag",
-      "sha256": "cd9d61e43978c2e547a814ef280c951912e82932687d7155a92ea1c3797c4e7a",
-      "bytes": 50490
+      "sha256": "7a89366088c9204058a331d308cb5d1a26582cf921874f96f9b147ea190691a4",
+      "bytes": 51730
     },
     {
       "path": "visuals/photo-veil.web.frag",
-      "sha256": "71590b54ad3b23ee26dab3857e3a51bcf1c1881d5ebb4e1fa0d1dd3bf58ddc04",
-      "bytes": 50767
+      "sha256": "37f432c0a29b4059793d212a7ae4c43c8eb97358c067589fe4fa4f52e81dbbd9",
+      "bytes": 52007
     },
     {
       "path": "visuals/plasma.web.frag",
-      "sha256": "c1d61fc90ab472ad49f74000481da84499c097b8fbc2920ced3a9d142429dc06",
-      "bytes": 51644
+      "sha256": "9dcc7c7244d8f6aca85c3a323b61c253335a89324d6b8f9e5485fb831d5424f8",
+      "bytes": 52884
     },
     {
       "path": "visuals/prism-room.web.frag",
-      "sha256": "060bf2dc36f74bcba31b8f119563ff2e8fdb3e345d1698f3e9dfbc13adbe9184",
-      "bytes": 61571
+      "sha256": "8d10eec2e36280b394da1610e3f4def6640c7315a03f89cdfff30d7f4c090d9c",
+      "bytes": 62811
     },
     {
       "path": "visuals/pulse.web.frag",
-      "sha256": "25bd2dd98bf9701c7a3eb663faee04cffa0819c684fe8a6fcaf0c2b7c4810413",
-      "bytes": 52453
+      "sha256": "5e3c06e12f5e767d929204be0b3f21d2892aa46ebfe17ee6c7a79aa8c76834e1",
+      "bytes": 53693
     },
     {
       "path": "visuals/rain.web.frag",
-      "sha256": "838c2837a8880c36a3ed447998dfb8bec2adde12895b52fa7d2299fee81a8c86",
-      "bytes": 59827
+      "sha256": "7cb9f1217fd7f798c95b41199f8cb1e5db4abee556d20cb54a88922bdba00e02",
+      "bytes": 61067
     },
     {
       "path": "visuals/reactor.web.frag",
-      "sha256": "262b1da373922f70d15fe976454beb483b75cc2f90ff65c7e00486f1a0c0c244",
-      "bytes": 61230
+      "sha256": "29b75b9a7dd3c2f9d338cfd3915757df13806be1e312854b3bcd8032e48fea25",
+      "bytes": 62470
     },
     {
       "path": "visuals/ribbons.web.frag",
-      "sha256": "5ffbb3b310c2f326b29b2402d4d29f4349cd0d90b323e622f7abdc3100931914",
-      "bytes": 52222
+      "sha256": "8e068b181eea4a07f00a23cbc55039d995d5591c9b4e65ef8bfa38e5798d89f7",
+      "bytes": 53462
     },
     {
       "path": "visuals/ripple.web.frag",
-      "sha256": "c3d3d23da073c745937f0b85ab2469ddde8521309f4e74ecca540fa0dd87cbc3",
-      "bytes": 56192
+      "sha256": "9d4bb77766f0520c70e43f4fe6ce26eb9fa6dc9fcc7c5be9bf95d8eaca0846dc",
+      "bytes": 57432
     },
     {
       "path": "visuals/seismograph.web.frag",
-      "sha256": "6e18255127c48a3cf7bd0419ee13a0d591bedc4eafa9fb601b622b9063974549",
-      "bytes": 51460
+      "sha256": "69f7a1d4b6ed5301486db16415c4866076f0e9d6898d9df157abe16fc9fa67df",
+      "bytes": 52700
     },
     {
       "path": "visuals/spectral-city.web.frag",
-      "sha256": "b194966ee55bcc6ab5164d3f2744cf5c0987af7f9ebda885c39789590e6b9f90",
-      "bytes": 50981
+      "sha256": "fee6590d59efaec5f2958153073e80b1f7cbfff96a297a7e568cbcd076233c45",
+      "bytes": 52221
     },
     {
       "path": "visuals/spectrum.web.frag",
-      "sha256": "0bb4ee041d673871c7b2c51795ebcca22b69665d476d6f3e71ca278c407a1630",
-      "bytes": 53196
+      "sha256": "563acef7878957e5ad522ac805cea7790fa1053255e19446aaaac8dc171e422a",
+      "bytes": 54436
     },
     {
       "path": "visuals/starfield.web.frag",
-      "sha256": "6838f84523bc9a806dffdcb87258f7c95a40ee50d0f6e36f97d72d2cff970e57",
-      "bytes": 48022
+      "sha256": "77a433092277e3a09a8339424050e152f4a1bf49c31cab5121e1c9cf45ce1d6b",
+      "bytes": 49262
     },
     {
       "path": "visuals/strata-ridge.web.frag",
-      "sha256": "3348037c689354884c092c04b74980b7272ca274c24141e7ea3180b93ff82528",
-      "bytes": 49096
+      "sha256": "b76a6428cee5a7e0ae407a4a4a3ace56a542970e652995deab1f2fca1ba08e7c",
+      "bytes": 50336
     },
     {
       "path": "visuals/terrain.web.frag",
-      "sha256": "d8dbb451872afa146b3502347b88739d5ab8b064b1c9890a368a4879ad11cfe7",
-      "bytes": 55499
+      "sha256": "690bbc523c3b616c3cf2f4d2528e63d6e347d4d8bc28dbc1e69ee23db441c6f7",
+      "bytes": 56739
     },
     {
       "path": "visuals/tunnel.web.frag",
-      "sha256": "932498ac88a39cfaf5fd4e605af6ffbe4c1d34ecf156ec3d42a594ba8edf5930",
-      "bytes": 46789
+      "sha256": "8bc04003468caa458a59a91a7b8d569f86e5350d360bb28fcf7dedd126a13542",
+      "bytes": 48029
     },
     {
       "path": "visuals/vault.web.frag",
-      "sha256": "f6d933cbab242ac136b2cf217cdc4a108e7f2dd1ca1adf6d720c9cb4505fd3d5",
-      "bytes": 60877
+      "sha256": "ed851b70d0bfc5ddc96760e2322f1be980789b9302269ec4a249c0cbc2f9c6a7",
+      "bytes": 62117
     },
     {
       "path": "visuals/vertex.web.vert",
@@ -369,28 +369,28 @@
     },
     {
       "path": "visuals/vinyl.web.frag",
-      "sha256": "7c8e7e7ed44ca4d1083f4cd0e00b5013253bb6edc7395489c918f687a32796cf",
-      "bytes": 60753
+      "sha256": "3b37fea016246b4a9149f382e2bd48f481691a8ed95a320a21393cdad4bc1823",
+      "bytes": 61993
     },
     {
       "path": "visuals/volumetric-light.web.frag",
-      "sha256": "a5d0346fc5b0acfd6f489b972f2bdda972330111b0a512c209a134383d8789dd",
-      "bytes": 61862
+      "sha256": "570e46d8ba833e90f87a010b2936afabca6afb93e1bc8a068ad92b53efc924e7",
+      "bytes": 63102
     },
     {
       "path": "visuals/wave-cascade.web.frag",
-      "sha256": "1d51a0637b57c1e9d1bf82bbdd0595ca5e8d4ec448da5890d5ce00c617458093",
-      "bytes": 63377
+      "sha256": "c1f274343efc5271236248401685d4fe0e09cced96662906045d20cf800711e5",
+      "bytes": 64617
     },
     {
       "path": "visuals/wave-tunnel.web.frag",
-      "sha256": "cb7bc810de8cbf02475bf93eab251cb566b9e314a2328c67fc9a23b95e62b2c2",
-      "bytes": 49341
+      "sha256": "d4a1b266c66d33afeeea346b74dde7bb5120d47f9e09ce19fa1b5ab3d8eea23b",
+      "bytes": 50581
     },
     {
       "path": "visuals/waveform.web.frag",
-      "sha256": "7737dc556378ec2aa0d544dfba4b5c2193a2fdf6795a2d6d7f6fc181ae73a821",
-      "bytes": 57843
+      "sha256": "af5dc26b7457c4d7093cee5f49d3a095fb43b55c72bfed940eb5b75680768ac4",
+      "bytes": 59083
     }
   ]
 }
