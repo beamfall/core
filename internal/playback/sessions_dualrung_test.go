@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,6 +79,102 @@ func TestDualRungProductionRunnerEmitsBothRungsFromOneProcess(t *testing.T) {
 	}
 	if got := g.ActiveTranscodes(); got != 1 {
 		t.Fatalf("ActiveTranscodes after switch = %d, want 1", got)
+	}
+}
+
+// TestDualRungThirdRungReplacesTheProcess requests a rung the dual-rung
+// process does not emit (CORE-0025): the old process is stopped and its lease
+// released, exactly one new process holds one lease, and its argv carries the
+// new rung and its upward pair.
+func TestDualRungThirdRungReplacesTheProcess(t *testing.T) {
+	src := dualRungSource(t)
+	real, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is required")
+	}
+	argvLog := filepath.Join(t.TempDir(), "argv.log")
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '#start' >>'" + argvLog + "'\nfor a in \"$@\"; do printf ' %s' \"$a\"; done >>'" + argvLog + "'\necho >>'" + argvLog + "'\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0o700); err != nil { // #nosec G306 -- the test's own executable wrapper
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	g := governor.New()
+	sessions := newTestSessions(t, ffmpeg.New(), t.TempDir(), nil)
+	sessions.SetGovernor(g)
+	defer sessions.Close()
+	key := SessionKey{SessionID: "dual-rung-third", MediaID: "dual-rung-third-media"}
+
+	// A 1080p request pairs 1080p with 720p; 480p is the third rung.
+	first, err := sessions.FilePath(context.Background(), key, src, dualRungSeconds, 1920, 1080, false, "1080p/seg00000.m4s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSegment(t, first)
+	old, current, pair := liveProc(sessions, key)
+	if old == nil || current != "1080p" || pair != "720p" {
+		t.Fatalf("first process = %v rungs (%q, %q), want 1080p paired with 720p", old != nil, current, pair)
+	}
+	if got := g.ActiveTranscodes(); got != 1 {
+		t.Fatalf("ActiveTranscodes before the switch = %d, want 1", got)
+	}
+
+	// The neighbour rung is a file switch on the same process.
+	if _, err := sessions.FilePath(context.Background(), key, src, dualRungSeconds, 1920, 1080, false, "720p/seg00001.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	if same, _, _ := liveProc(sessions, key); same != old {
+		t.Fatal("the paired rung replaced the process")
+	}
+
+	third, err := sessions.FilePath(context.Background(), key, src, dualRungSeconds, 1920, 1080, false, "480p/seg00000.m4s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSegment(t, third)
+	// Running only reports a started child, so the stop is the owner's
+	// request, joined through Wait.
+	if !old.StopRequested() {
+		t.Fatal("the old dual-rung process was not asked to stop on the third-rung switch")
+	}
+	exited := make(chan struct{})
+	go func() { _ = old.Wait(); close(exited) }()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the old dual-rung process is still alive after the third-rung switch")
+	}
+	replacement, current, pair := liveProc(sessions, key)
+	if replacement == nil || replacement == old || current != "480p" || pair != "720p" {
+		t.Fatalf("replacement = %v (new=%v), rungs (%q, %q), want a new process emitting 480p paired with 720p", replacement != nil, replacement != old, current, pair)
+	}
+	if got := g.ActiveTranscodes(); got != 1 {
+		t.Fatalf("ActiveTranscodes after the third-rung switch = %d, want 1 lease", got)
+	}
+
+	logged, err := os.ReadFile(argvLog) // #nosec G304 -- the test's own scratch file
+	if err != nil {
+		t.Fatal(err)
+	}
+	var launches []string
+	for _, line := range strings.Split(string(logged), "\n") {
+		if strings.HasPrefix(line, "#start") && strings.Contains(line, "-i") {
+			launches = append(launches, line)
+		}
+	}
+	if len(launches) < 2 {
+		t.Fatalf("encoder launches = %d, want the dual-rung process and its replacement:\n%s", len(launches), logged)
+	}
+	// The argv names rungs by their scale height and bitrate, not by ID.
+	last := launches[len(launches)-1]
+	for _, want := range []string{`scale=-2:min(ih\,480)[v0]`, `scale=-2:min(ih\,720)[v1]`, "-maxrate 1500k", "-maxrate 4000k"} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("replacement argv lacks %q (480p with its 720p pair): %s", want, last)
+		}
+	}
+	if strings.Contains(last, `min(ih\,1080)`) || strings.Contains(last, "-maxrate 8000k") {
+		t.Fatalf("replacement argv still carries the old 1080p rung: %s", last)
 	}
 }
 
