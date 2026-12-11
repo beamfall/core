@@ -57,6 +57,11 @@ func requestHasCredential(r *http.Request) bool {
 	if strings.TrimSpace(r.Header.Get(auth.SessionHeader)) != "" {
 		return true
 	}
+	// A backup upload grant is a credential here only by presence; the chunk
+	// and finalize handlers redeem it, and every other route refuses it.
+	if strings.TrimSpace(r.Header.Get(backupUploadGrantHeader)) != "" {
+		return true
+	}
 	_, err := r.Cookie(auth.SessionCookie)
 	return err == nil
 }
