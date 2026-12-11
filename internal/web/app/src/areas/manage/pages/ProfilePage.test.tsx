@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
@@ -29,12 +29,14 @@ function renderPage(locale: Locale = "en") {
 
 function server({
   active = true,
+  owner = false,
   rejectRosterRefresh = false,
   rejectSave = false,
   rejectSession = false,
   subtitleSave,
 }: {
   active?: boolean;
+  owner?: boolean;
   rejectRosterRefresh?: boolean;
   rejectSave?: boolean;
   rejectSession?: boolean;
@@ -46,6 +48,13 @@ function server({
     { id: "managed-a", name: "Jo", kind: "managed", entryPinSet: false },
   ];
   let languages = ["fr-CA", "en"];
+  // The owner-only fields per Profile (CORE-2886); the server serves and
+  // accepts them only for the owner.
+  const policy: Record<string, { transcodeAllowed: boolean; subtitleLanguages: string[] }> = {
+    "adult-a": { transcodeAllowed: true, subtitleLanguages: ["fr-CA", "en"] },
+    "adult-b": { transcodeAllowed: true, subtitleLanguages: [] },
+    "managed-a": { transcodeAllowed: false, subtitleLanguages: ["es"] },
+  };
   const writes: Record<string, unknown>[] = [];
   const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
     const { query, variables } = JSON.parse(String(init?.body)) as {
@@ -66,6 +75,22 @@ function server({
       }
       return Response.json({ data: { profiles } });
     }
+    if (query.startsWith("query Profiles") && query.includes("transcodeAllowed")) {
+      return Response.json({
+        data: {
+          profiles: profiles.map(({ id, name }) =>
+            owner
+              ? {
+                  id,
+                  name,
+                  transcodeAllowed: policy[id].transcodeAllowed,
+                  preferredSubtitleLanguages: policy[id].subtitleLanguages,
+                }
+              : { id, name },
+          ),
+        },
+      });
+    }
     if (query.startsWith("query CurrentSession") && query.includes("subtitleLanguages")) {
       if (rejectSession) return Response.json({ errors: [{ message: "Server refusal" }] });
       return Response.json({
@@ -80,6 +105,16 @@ function server({
       if (!profile || !active)
         return Response.json({ errors: [{ message: "admin session required" }] });
       if (query.includes("entryPIN: $entryPIN")) profile.entryPinSet = true;
+      if (query.includes("transcodeAllowed: $transcodeAllowed")) {
+        if (!owner) return Response.json({ errors: [{ message: "server owner required" }] });
+        policy[profile.id] = {
+          transcodeAllowed: variables.transcodeAllowed as boolean,
+          subtitleLanguages: variables.subtitleLanguages as string[],
+        };
+        return Response.json({
+          data: { updateProfile: { id: profile.id, ...policy[profile.id] } },
+        });
+      }
       if (query.includes("subtitleLanguages: $subtitleLanguages")) {
         languages = variables.subtitleLanguages as string[];
       }
@@ -335,4 +370,81 @@ describe("Manage profile settings", () => {
       expect(writes).toHaveLength(2);
     },
   );
+
+  it("lets the owner read and save the converting permission and subtitle languages of any profile", async () => {
+    const user = userEvent.setup();
+    const { writes } = server({ owner: true });
+    const copy = STRINGS.en;
+    renderPage();
+    await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
+
+    const section = await screen.findByRole("region", { name: copy.manageProfilePolicy });
+    const picker = within(section).getByLabelText(copy.profile);
+    expect(picker).toHaveValue("adult-a");
+    expect(within(section).getByLabelText(copy.manageProfileTranscodeAllowed)).toBeChecked();
+    expect(within(section).getByLabelText(copy.manageProfilePolicySubtitleLanguages)).toHaveValue(
+      "fr-CA, en",
+    );
+    // The owner section replaces the current-profile-only subtitle form.
+    expect(screen.queryByLabelText(copy.manageProfileSubtitleLanguages)).not.toBeInTheDocument();
+
+    await user.selectOptions(picker, "managed-a");
+    const transcode = within(section).getByLabelText(copy.manageProfileTranscodeAllowed);
+    const subtitles = within(section).getByLabelText(copy.manageProfilePolicySubtitleLanguages);
+    expect(transcode).not.toBeChecked();
+    expect(subtitles).toHaveValue("es");
+    const save = within(section).getByRole("button", { name: copy.save });
+    expect(save).toBeDisabled();
+
+    await user.click(transcode);
+    await user.clear(subtitles);
+    await user.type(subtitles, " de , en ");
+    await user.click(save);
+
+    expect(await screen.findByText(copy.manageProfilePolicySaved)).toBeInTheDocument();
+    expect(writes).toEqual([
+      { profileID: "managed-a", transcodeAllowed: true, subtitleLanguages: ["de", "en"] },
+    ]);
+    expect(subtitles).toHaveValue("de, en");
+    expect(save).toBeDisabled();
+
+    // The saved values stay with the Profile across a picker round trip.
+    await user.selectOptions(picker, "adult-b");
+    await user.selectOptions(picker, "managed-a");
+    expect(within(section).getByLabelText(copy.manageProfileTranscodeAllowed)).toBeChecked();
+    expect(within(section).getByLabelText(copy.manageProfilePolicySubtitleLanguages)).toHaveValue(
+      "de, en",
+    );
+  });
+
+  it("shows no converting permission to a caller that is not the owner", async () => {
+    const user = userEvent.setup();
+    server();
+    const copy = STRINGS.en;
+    renderPage();
+    await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
+
+    expect(await screen.findByLabelText(copy.manageProfileSubtitleLanguages)).toBeInTheDocument();
+    expect(screen.queryByText(copy.manageProfilePolicy)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(copy.manageProfileTranscodeAllowed)).not.toBeInTheDocument();
+  });
+
+  it("reports a refused owner save without changing the form", async () => {
+    const user = userEvent.setup();
+    const { writes } = server({ owner: true, rejectSave: true });
+    const copy = STRINGS.en;
+    renderPage();
+    await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
+
+    const section = await screen.findByRole("region", { name: copy.manageProfilePolicy });
+    const transcode = within(section).getByLabelText(copy.manageProfileTranscodeAllowed);
+    await user.click(transcode);
+    await user.click(within(section).getByRole("button", { name: copy.save }));
+
+    expect(await screen.findByText(copy.manageProfilePolicyFailed)).toBeInTheDocument();
+    expect(writes).toEqual([
+      { profileID: "adult-a", transcodeAllowed: false, subtitleLanguages: ["fr-CA", "en"] },
+    ]);
+    expect(transcode).not.toBeChecked();
+  });
 });

@@ -8,7 +8,10 @@ import { Label } from "@/components/ui/label";
 import {
   fetchCurrentSession,
   fetchProfileEntryPins,
+  fetchProfileOwnerPolicies,
+  type ProfileOwnerPolicy,
   setProfileEntryPin,
+  setProfileOwnerPolicy,
   setProfileSubtitleLanguages,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
@@ -61,6 +64,8 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
   const { session, refreshProfiles } = useSession();
   const { data, loading, failed, refresh } = useAsync(fetchProfileEntryPins);
   const current = useAsync(fetchCurrentSession);
+  // Rows carry the owner-only fields only when this caller owns the server.
+  const policies = useAsync(fetchProfileOwnerPolicies);
   const adults = data?.filter(
     (profile) => profile.kind === "adult" && typeof profile.entryPinSet === "boolean",
   );
@@ -137,6 +142,21 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
         {pinResult === "failed" && <ErrorLine message={t("restrictionsPinNotSaved")} />}
         {pinResult === "mismatch" && <ErrorLine message={t("restrictionsPinMismatch")} />}
       </section>
+      {policies.data && (
+        <OwnerPolicySection
+          profiles={policies.data}
+          saving={saving}
+          setSaving={setSaving}
+          onSaved={(profileID, saved) => {
+            policies.mutate(
+              (policies.data ?? []).map((row) =>
+                row.id === profileID ? { ...row, ...saved } : row,
+              ),
+            );
+            if (profileID === session?.profileID) void current.refresh();
+          }}
+        />
+      )}
       {current.loading && <p className="text-sm text-muted-foreground">{t("loading")}</p>}
       {current.failed && (
         <>
@@ -146,16 +166,168 @@ function SettingsForms({ saving, setSaving }: SettingsSaveState) {
           </Button>
         </>
       )}
-      {!current.failed && current.data && current.data.profileID === session?.profileID && (
-        <SubtitleLanguagesForm
-          key={current.data.profileID}
-          profileID={current.data.profileID}
-          languages={current.data.subtitleLanguages ?? []}
+      {!policies.data &&
+        !current.failed &&
+        current.data &&
+        current.data.profileID === session?.profileID && (
+          <SubtitleLanguagesForm
+            key={current.data.profileID}
+            profileID={current.data.profileID}
+            languages={current.data.subtitleLanguages ?? []}
+            saving={saving}
+            setSaving={setSaving}
+          />
+        )}
+    </div>
+  );
+}
+
+type PolicySaved = Pick<ProfileOwnerPolicy, "transcodeAllowed" | "subtitleLanguages">;
+
+// The server owner's view of every Profile's converting permission and subtitle
+// languages (CORE-2886). The server serves and accepts both only for the owner.
+function OwnerPolicySection({
+  profiles,
+  saving,
+  setSaving,
+  onSaved,
+}: SettingsSaveState & {
+  profiles: ProfileOwnerPolicy[];
+  onSaved: (profileID: string, saved: PolicySaved) => void;
+}) {
+  const t = useT();
+  const { session } = useSession();
+  const [selectedID, setSelectedID] = useState("");
+  const selected =
+    profiles.find((profile) => profile.id === (selectedID || session?.profileID)) ?? profiles[0];
+
+  return (
+    <section
+      className="space-y-3"
+      aria-labelledby="profile-policy-heading"
+      data-setting="manage.profile.ownerPolicy"
+    >
+      <h3 id="profile-policy-heading" className="text-sm font-semibold">
+        {t("manageProfilePolicy")}
+      </h3>
+      <p className="text-sm text-muted-foreground">{t("manageProfilePolicyHelp")}</p>
+      <div className="space-y-1">
+        <Label htmlFor="profile-policy-profile">{t("profile")}</Label>
+        <select
+          id="profile-policy-profile"
+          className="block h-9 max-w-full rounded-md border border-input bg-background px-2 text-sm"
+          value={selected?.id ?? ""}
+          disabled={saving}
+          onChange={(event) => setSelectedID(event.target.value)}
+        >
+          {profiles.map((profile) => (
+            <option key={profile.id} value={profile.id}>
+              {profile.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {selected && (
+        <OwnerPolicyForm
+          key={selected.id}
+          profile={selected}
           saving={saving}
           setSaving={setSaving}
+          onSaved={(saved) => onSaved(selected.id, saved)}
         />
       )}
-    </div>
+    </section>
+  );
+}
+
+function OwnerPolicyForm({
+  profile,
+  saving,
+  setSaving,
+  onSaved,
+}: SettingsSaveState & {
+  profile: ProfileOwnerPolicy;
+  onSaved: (saved: PolicySaved) => void;
+}) {
+  const t = useT();
+  const id = useId();
+  const [transcodeAllowed, setTranscodeAllowed] = useState(profile.transcodeAllowed);
+  const [draft, setDraft] = useState(profile.subtitleLanguages.join(", "));
+  const [result, setResult] = useState<"saved" | "failed" | null>(null);
+  const scope = useFormScope();
+  const preferences = draft
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+  const changed =
+    transcodeAllowed !== profile.transcodeAllowed ||
+    preferences.join(", ") !== profile.subtitleLanguages.join(", ");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const signal = scope.current?.signal;
+    if (saving || !changed || !signal || signal.aborted) return;
+    setSaving(true);
+    setResult(null);
+    try {
+      const saved = await setProfileOwnerPolicy(
+        profile.id,
+        { transcodeAllowed, subtitleLanguages: preferences },
+        signal,
+      );
+      if (signal.aborted) return;
+      setTranscodeAllowed(saved.transcodeAllowed);
+      setDraft(saved.subtitleLanguages.join(", "));
+      setResult("saved");
+      onSaved(saved);
+    } catch {
+      if (!signal.aborted) setResult("failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <fieldset disabled={saving} className="space-y-3">
+        <div className="flex items-center gap-2">
+          <input
+            id={`${id}-transcode`}
+            type="checkbox"
+            className="size-4"
+            checked={transcodeAllowed}
+            onChange={(event) => {
+              setTranscodeAllowed(event.target.checked);
+              setResult(null);
+            }}
+          />
+          <Label htmlFor={`${id}-transcode`}>{t("manageProfileTranscodeAllowed")}</Label>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${id}-subtitles`}>{t("manageProfilePolicySubtitleLanguages")}</Label>
+          <p id={`${id}-subtitles-help`} className="text-sm text-muted-foreground">
+            {t("manageProfileSubtitleLanguagesHelp")}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              id={`${id}-subtitles`}
+              aria-describedby={`${id}-subtitles-help`}
+              className="max-w-sm"
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setResult(null);
+              }}
+            />
+            <Button type="submit" size="sm" disabled={!changed}>
+              {t("save")}
+            </Button>
+          </div>
+        </div>
+      </fieldset>
+      {result === "saved" && <p role="status">{t("manageProfilePolicySaved")}</p>}
+      {result === "failed" && <ErrorLine message={t("manageProfilePolicyFailed")} />}
+    </form>
   );
 }
 

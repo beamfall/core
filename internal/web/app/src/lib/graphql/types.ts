@@ -270,6 +270,16 @@ export interface ProfileSummary {
    * absent when it has none. It replaces the avatar wherever one is shown.
    */
   pictureURL?: string;
+  /**
+   * The Profile's converting permission (CORE-2886). Only the server owner
+   * reads it; for every other caller it is absent.
+   */
+  transcodeAllowed?: boolean | null;
+  /**
+   * The Profile's subtitle languages, most preferred first (CORE-2886). Only
+   * the server owner reads them; for every other caller they are absent.
+   */
+  preferredSubtitleLanguages?: string[] | null;
 }
 
 /** The reveal/relock/switch result (graph.RevealState). */

@@ -560,6 +560,12 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         help: "manageProfileSubtitleLanguagesHelp",
         opener: "manage.profile.openSettings",
       },
+      {
+        id: "manage.profile.ownerPolicy",
+        label: "manageProfilePolicy",
+        help: "manageProfilePolicyHelp",
+        opener: "manage.profile.openSettings",
+      },
     ],
   },
 ];

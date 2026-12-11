@@ -70,6 +70,7 @@ import { settingsHelpAccess2Strings } from "./settings-help-access-2";
 import { settingsHelpAccess3Strings } from "./settings-help-access-3";
 import { settingsHelpManageStrings } from "./settings-help-manage";
 import { settingsHelpManage2Strings } from "./settings-help-manage-2";
+import { settingsHelpManage3Strings } from "./settings-help-manage-3";
 import { setupStrings } from "./setup";
 import { setupFinishStrings } from "./setup-finish";
 import { setupLibraryStrings } from "./setup-library";
@@ -94,6 +95,7 @@ export const en = {
   ...settingsHelpAccess3Strings.en,
   ...settingsHelpManageStrings.en,
   ...settingsHelpManage2Strings.en,
+  ...settingsHelpManage3Strings.en,
   ...appShellStrings.en,
   ...serverBuildStrings.en,
   ...sidebarStrings.en,
@@ -184,6 +186,7 @@ export const fr = {
   ...settingsHelpAccess3Strings.fr,
   ...settingsHelpManageStrings.fr,
   ...settingsHelpManage2Strings.fr,
+  ...settingsHelpManage3Strings.fr,
   ...appShellStrings.fr,
   ...serverBuildStrings.fr,
   ...sidebarStrings.fr,
@@ -274,6 +277,7 @@ export const de = {
   ...settingsHelpAccess3Strings.de,
   ...settingsHelpManageStrings.de,
   ...settingsHelpManage2Strings.de,
+  ...settingsHelpManage3Strings.de,
   ...appShellStrings.de,
   ...serverBuildStrings.de,
   ...sidebarStrings.de,
@@ -364,6 +368,7 @@ export const es = {
   ...settingsHelpAccess3Strings.es,
   ...settingsHelpManageStrings.es,
   ...settingsHelpManage2Strings.es,
+  ...settingsHelpManage3Strings.es,
   ...appShellStrings.es,
   ...serverBuildStrings.es,
   ...sidebarStrings.es,
@@ -454,6 +459,7 @@ export const pt = {
   ...settingsHelpAccess3Strings.pt,
   ...settingsHelpManageStrings.pt,
   ...settingsHelpManage2Strings.pt,
+  ...settingsHelpManage3Strings.pt,
   ...appShellStrings.pt,
   ...serverBuildStrings.pt,
   ...sidebarStrings.pt,

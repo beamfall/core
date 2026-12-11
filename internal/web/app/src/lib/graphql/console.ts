@@ -1124,6 +1124,71 @@ export async function setProfileSubtitleLanguages(
   return data.updateProfile.subtitleLanguages;
 }
 
+/** A Profile's owner-only playback settings (CORE-2886). */
+export interface ProfileOwnerPolicy {
+  id: string;
+  name: string;
+  transcodeAllowed: boolean;
+  subtitleLanguages: string[];
+}
+
+/**
+ * fetchProfileOwnerPolicies reads every Profile's converting permission and
+ * subtitle languages. The server serves both only to its owner, so for any
+ * other caller the rows carry neither and this returns null.
+ */
+export async function fetchProfileOwnerPolicies(
+  signal?: AbortSignal,
+): Promise<ProfileOwnerPolicy[] | null> {
+  const data = await graphql<{
+    profiles:
+      | {
+          id: string;
+          name: string;
+          transcodeAllowed?: boolean | null;
+          preferredSubtitleLanguages?: string[] | null;
+        }[]
+      | null;
+  }>(
+    "query Profiles { profiles { id name transcodeAllowed preferredSubtitleLanguages } }",
+    {},
+    signal,
+  );
+  const rows = data.profiles ?? [];
+  if (rows.length === 0 || rows.some((row) => typeof row.transcodeAllowed !== "boolean")) {
+    return null;
+  }
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    transcodeAllowed: row.transcodeAllowed === true,
+    subtitleLanguages: row.preferredSubtitleLanguages ?? [],
+  }));
+}
+
+/**
+ * setProfileOwnerPolicy saves a Profile's converting permission and subtitle
+ * languages. The server refuses it unless the caller is the owner (CORE-2886).
+ */
+export async function setProfileOwnerPolicy(
+  profileID: string,
+  policy: { transcodeAllowed: boolean; subtitleLanguages: string[] },
+  signal?: AbortSignal,
+): Promise<{ transcodeAllowed: boolean; subtitleLanguages: string[] }> {
+  const data = await graphql<{
+    updateProfile: { transcodeAllowed: boolean; subtitleLanguages?: string[] | null };
+  }>(
+    "mutation UpdateProfile($profileID: String!, $transcodeAllowed: Boolean!, $subtitleLanguages: [String!]!) { updateProfile(profileID: $profileID, transcodeAllowed: $transcodeAllowed, subtitleLanguages: $subtitleLanguages) { transcodeAllowed subtitleLanguages } }",
+    { profileID, ...policy },
+    signal,
+    { adminUnlock: false },
+  );
+  return {
+    transcodeAllowed: data.updateProfile.transcodeAllowed,
+    subtitleLanguages: data.updateProfile.subtitleLanguages ?? [],
+  };
+}
+
 const PROFILES_ADMIN_QUERY = "query Profiles { profiles { id name kind avatar pictureURL } }";
 
 /**
