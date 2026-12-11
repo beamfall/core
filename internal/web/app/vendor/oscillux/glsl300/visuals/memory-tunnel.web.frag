@@ -349,8 +349,29 @@ vec3 palVisual(float t, VisualUniforms u) {
     return mix(palByIndex(t + nudge, a), palByIndex(t + nudge, b), blend);
 }
 
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); } // Rec.709
+
+// The colour c at Rec.709 linear luminance y, its hue kept (CORE-3280): negative channels
+// (a palette can swing one below zero, which the display would clip and brighten) are dropped,
+// then c is scaled to y or, where c at full strength is darker than y, mixed with white up to y.
+// Past white (y > 1, an HDR target) the white is scaled to y: no hue is left to keep there, and
+// the mix never runs past white, which would push the other channels over the dominant one.
+// Beat and motion accents on a large area recolour at a fixed luminance this way, so they read
+// as a hue change and not a flash the limiter has to hold (docs/shader-toolchain.md).
+vec3 atLuma(vec3 c, float y) {
+    c = max(c, vec3(0.0));
+    vec3 c1 = c / max(max(c.r, c.g), max(c.b, 1e-4));
+    float l1 = luma(c1);
+    if (l1 >= y) return c1 * (y / max(l1, 1e-4));
+    return mix(c1, vec3(1.0), saturate((y - l1) / max(1.0 - l1, 1e-4))) * max(y, 1.0);
+}
+
+// Onset whitening toward warm white at col's own luminance (CORE-3280): until v0.2.25 it mixed
+// toward HDR warm white vec3(2.6, 2.35, 2.10), so every onset was a luminance flash.
 vec3 peakWhite(vec3 col, float peak) {
-    return mix(col, vec3(2.6, 2.35, 2.10), saturate(peak));
+    // vec3(2.6, 2.35, 2.10) scaled to unit Rec.709 luminance
+    const vec3 WARM_WHITE = vec3(1.0901, 0.98528, 0.88047);
+    return mix(col, WARM_WHITE * luma(col), saturate(peak));
 }
 
 vec3 palRoleTrace(float t, VisualUniforms u) {
@@ -371,8 +392,6 @@ vec3 palRoleTreble(float t, VisualUniforms u) {
 vec3 palRolePeak(float t, VisualUniforms u) {
     return peakWhite(palVisual(t + 0.08 * u.spectralCentroid, u), saturate(u.onset * 0.18 + u.bassImpact * 0.10));
 }
-
-float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); } // Rec.709
 
 vec3 palRoleFog(float t, VisualUniforms u) {
     vec3 c = palVisual(t + 0.04 * u.spectralCentroid, u);
@@ -875,11 +894,23 @@ vec3 mtPrintAvg(vec2 cell, VisualUniforms u) {
 // Print centre z for wall w at row index i (the walls are staggered).
 float mtPrintZ(float i, float w) { return (i + 0.5 * w) * MT_PZ; }
 
+// One pixel's footprint on a wall, along z (x) and y (y), for a ray rd that
+// has travelled t and a pixel that spans px radians. The walls are reached
+// under branches that differ from pixel to pixel, where fwidth() is undefined
+// (GLSL ES 3.00 8.14.1) and SwiftShader returned different values on each run
+// at the vanishing point (CORE-4144), so the antialiasing widths come from the
+// ray instead: t * px across the ray, stretched by 1 / |rd.x| along it.
+vec2 mtFootprint(vec3 rd, float t, float px) {
+    vec2 a = abs(rd.zy) / max(length(rd.yz), 1e-4);
+    float c = max(abs(rd.x), 0.02);
+    return t * px * (a / c + a.yx);
+}
+
 // Light leaving a wall point. w is 0 for the wall at -x and 1 for +x.
 // lk: x = camera z, y = pulse, z = the accent hue offset, w = how much the
-// prints passing close to the camera dim.
+// prints passing close to the camera dim. fp is mtFootprint's pixel size.
 vec3 mtWall(vec3 pos, float w, float t, vec4 lk, float detail,
-            bool cheap, MtPal P, VisualUniforms u) {
+            bool cheap, MtPal P, VisualUniforms u, vec2 fp) {
     float zl = pos.z / MT_PZ - 0.5 * w;
     float row = floor(zl + 0.5);
     float zr = (zl - row) * MT_PZ;              // along the wall from the print centre
@@ -898,12 +929,12 @@ vec3 mtWall(vec3 pos, float w, float t, vec4 lk, float detail,
     col += mtPal(P, 0.97 + 0.5 * lk.z) * 0.012 * smoothstep(0.2, 1.55, y);
     // a faint vertical panel joint between prints
     float jz = abs(abs(zr) - 0.5 * MT_PZ);
-    col *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.01 + fwidth(zr) * 1.5, jz));
+    col *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.01 + fp.x * 1.5, jz));
     col += mtPal(P, 0.0) * 0.004;
 
     // slim ledge under the print, lit by a spectrum band (eased toward the
     // level) and swelling softly just after each beat
-    float ledge = (1.0 - smoothstep(0.0, 0.012 + fwidth(y) * 1.5, abs(y - (MT_PY0 - 0.08))))
+    float ledge = (1.0 - smoothstep(0.0, 0.012 + fp.y * 1.5, abs(y - (MT_PY0 - 0.08))))
                 * step(abs(zr), MT_PW);
     float bp = saturate(u.beatPhase);
     float lift = 0.9 + 0.1 * lk.y * smoothstep(0.0, 0.3, bp) * (1.0 - bp) * (1.0 - bp) * 2.0;
@@ -916,11 +947,11 @@ vec3 mtWall(vec3 pos, float w, float t, vec4 lk, float detail,
 
     // the print itself: a thin bright frame around a backlit image
     vec2 pr = vec2(zr / (2.0 * MT_PW) + 0.5, (y - MT_PY0) / (MT_PY1 - MT_PY0));
-    vec2 fw = max(vec2(fwidth(pr.x), fwidth(pr.y)), vec2(1e-4));
+    vec2 fw = max(fp / vec2(2.0 * MT_PW, MT_PY1 - MT_PY0), vec2(1e-4));
     vec2 box = smoothstep(vec2(0.0), fw * 1.5, pr) * smoothstep(vec2(1.0), vec2(1.0) - fw * 1.5, pr);
     float inside = box.x * box.y;
     vec2 fd = min(pr, 1.0 - pr) * vec2(2.0 * MT_PW, MT_PY1 - MT_PY0);
-    float frame = inside * (1.0 - smoothstep(0.0, 0.025 + 1.5 * max(fwidth(fd.x), fwidth(fd.y)), min(fd.x, fd.y)));
+    float frame = inside * (1.0 - smoothstep(0.0, 0.025 + 1.5 * max(fp.x, fp.y), min(fd.x, fd.y)));
     float halo = (1.0 - inside) * exp(-dp * 30.0);
     if (inside < 0.001 && halo < 0.002) return col;
 
@@ -1012,6 +1043,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec3 ta = vec3(0.55 * sin(tt * 0.13 + 0.9), 0.05 + 0.1 * sin(tt * 0.07), zc + 7.0);
     float fov = 1.05;
     vec3 rd = osCamera(ro, ta, 0.1 * sin(mod(u.time, 628.31853) * 0.05), fov, p);
+    float pxA = 2.0 / (u.resolution.y * fov);
 
     float face;
     float t = mtHit(ro, rd, face);
@@ -1019,7 +1051,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     float tAll = t;
     vec3 col;
     if (face < 1.5) {
-        col = mtWall(pos, face, t, lk, detail, false, P, u);
+        col = mtWall(pos, face, t, lk, detail, false, P, u, mtFootprint(rd, t, pxA));
     } else if (face < 2.5) {
         col = mtCeil(pos, lk, P, u);
     } else {
@@ -1033,7 +1065,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 p2 = pos + rr * t2;
         vec3 refl;
         bool cheap = detail < 0.5;
-        if (f2 < 1.5) refl = mtWall(p2, f2, t + t2, lk, detail, cheap, P, u);
+        if (f2 < 1.5) refl = mtWall(p2, f2, t + t2, lk, detail, cheap, P, u, mtFootprint(rr, t + t2, pxA));
         else refl = mtCeil(p2, lk, P, u);
         float fres = 0.22 + 0.6 * pow(1.0 - saturate(-rd.y), 5.0);
         refl *= exp(-t2 * 0.06);
