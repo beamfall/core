@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { probeCapabilityProfile } from "./capabilityProfile";
+import { probeCapabilityProfile, resetCapabilityProbeCache } from "./capabilityProfile";
 
 function fakeVideo(supportedSubstrings: string[]) {
   return {
@@ -54,10 +54,10 @@ describe("probeCapabilityProfile", () => {
       clientPrefs: [{ key: "playback.downstream-audio", value: "surround" }],
       mediaCapabilities: fakeMediaCapabilities((config) => {
         if (config.audio) {
-          return config.audio.contentType.includes("ec-3");
+          return config.audio.contentType.includes("ec-3") && config.audio.channels !== "8";
         }
         if (config.video?.transferFunction) {
-          return config.video.transferFunction === "pq";
+          return config.video.transferFunction === "pq" && !config.video.hdrMetadataType;
         }
         return Boolean(config.video?.contentType.includes("hev1") && config.video.height <= 1080);
       }),
@@ -160,5 +160,81 @@ describe("probeCapabilityProfile", () => {
     expect(profile.videoCodecs).toEqual([]);
     expect(profile.directCodecs).toEqual([]);
     expect(profile.audioCodecs).toEqual([]);
+  });
+
+  it("declares 7.1 for eac3, truehd and flac when Media Capabilities accepts 8 channels", async () => {
+    const profile = await probeCapabilityProfile({
+      video: fakeVideo([]),
+      clientPrefs: [],
+      mediaCapabilities: fakeMediaCapabilities((config) =>
+        Boolean(
+          config.audio &&
+            /ec-3|mlpa|flac/.test(config.audio.contentType) &&
+            (config.audio.channels === "8" || config.audio.channels === "6"),
+        ),
+      ),
+    });
+
+    expect(profile.audioCodecs).toEqual([
+      { codec: "eac3", maxChannels: 8 },
+      { codec: "truehd", maxChannels: 8 },
+      { codec: "flac", maxChannels: 8 },
+    ]);
+  });
+
+  it("falls back to 5.1 for eac3 when only six channels are accepted", async () => {
+    const profile = await probeCapabilityProfile({
+      video: fakeVideo([]),
+      clientPrefs: [],
+      mediaCapabilities: fakeMediaCapabilities(
+        (config) =>
+          config.audio?.contentType.includes("ec-3") === true && config.audio.channels === "6",
+      ),
+    });
+
+    expect(profile.audioCodecs).toEqual([{ codec: "eac3", maxChannels: 6 }]);
+  });
+
+  it("probes Dolby Vision profiles and HDR10+ by codec string and metadata type", async () => {
+    const decodingInfo = vi.fn();
+    const profile = await probeCapabilityProfile({
+      video: fakeVideo([]),
+      clientPrefs: [],
+      mediaCapabilities: fakeMediaCapabilities((config) => {
+        decodingInfo(config);
+        const video = config.video;
+        if (!video?.transferFunction) return false;
+        return video.contentType.includes("dvhe.08") || video.hdrMetadataType === "smpteSt2094-40";
+      }),
+    });
+
+    expect(profile.hdrFormats).toEqual(["hdr10plus", "dolby-vision-p8"]);
+    const strings = decodingInfo.mock.calls.map(([c]) => c.video?.contentType).filter(Boolean);
+    expect(strings).toContain('video/mp4; codecs="dvh1.05.06"');
+    expect(strings).toContain('video/mp4; codecs="dvhe.08.06"');
+  });
+
+  it("probes the device once and reuses it for the next play", async () => {
+    resetCapabilityProbeCache();
+    const decodingInfo = vi.fn(async (configuration: MediaDecodingConfiguration) => ({
+      supported: true,
+      smooth: true,
+      powerEfficient: true,
+      keySystemAccess: null,
+      configuration,
+    }));
+    vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
+    try {
+      const first = await probeCapabilityProfile({ clientPrefs: [] });
+      const callsAfterFirst = decodingInfo.mock.calls.length;
+      expect(callsAfterFirst).toBeGreaterThan(0);
+      const second = await probeCapabilityProfile({ clientPrefs: [] });
+      expect(decodingInfo.mock.calls.length).toBe(callsAfterFirst);
+      expect(second).toEqual(first);
+      expect(second.audioCodecs).not.toBe(first.audioCodecs);
+    } finally {
+      vi.unstubAllGlobals();
+      resetCapabilityProbeCache();
+    }
   });
 });

@@ -10,6 +10,12 @@ interface AudioCodecCandidate {
   contentType: string;
   maxChannels: number;
   /**
+   * Lower channel counts tried, in order, when Media Capabilities refuses
+   * {@link maxChannels} (7.1 first, then 5.1). Without Media Capabilities the
+   * lowest step is declared, never more than the browser is known to decode.
+   */
+  fallbackChannels?: number[];
+  /**
    * How the codec reaches the decoder: "media-source" (inside an MSE-fed
    * video stream) by default, or "file" for codecs the browser plays only as a
    * direct audio file (a bare mp3 track).
@@ -94,9 +100,21 @@ const VIDEO_CANDIDATES: VideoCodecCandidate[] = [
 const AUDIO_CANDIDATES: AudioCodecCandidate[] = [
   { codec: "aac", contentType: 'audio/mp4; codecs="mp4a.40.2"', maxChannels: 2 },
   { codec: "ac3", contentType: 'audio/mp4; codecs="ac-3"', maxChannels: 6 },
-  { codec: "eac3", contentType: 'audio/mp4; codecs="ec-3"', maxChannels: 6 },
+  {
+    codec: "eac3",
+    contentType: 'audio/mp4; codecs="ec-3"',
+    maxChannels: 8,
+    fallbackChannels: [6],
+  },
+  { codec: "truehd", contentType: 'audio/mp4; codecs="mlpa"', maxChannels: 8 },
   { codec: "opus", contentType: 'audio/webm; codecs="opus"', maxChannels: 2 },
-  { codec: "flac", contentType: 'audio/mp4; codecs="flac"', maxChannels: 2, file: "audio/flac" },
+  {
+    codec: "flac",
+    contentType: 'audio/mp4; codecs="flac"',
+    maxChannels: 8,
+    fallbackChannels: [2],
+    file: "audio/flac",
+  },
   { codec: "mp3", contentType: "audio/mpeg", maxChannels: 2, source: "file", file: "audio/mpeg" },
   {
     codec: "vorbis",
@@ -198,43 +216,78 @@ async function probeAudioCodec(
   video: Pick<HTMLVideoElement, "canPlayType"> | null,
   mediaCapabilities: MediaCapabilities | null,
 ): Promise<AudioCodecCap | null> {
-  const supported = await mediaCapabilitiesSupports(mediaCapabilities, {
-    type: candidate.source ?? "media-source",
-    audio: { contentType: candidate.contentType, channels: String(candidate.maxChannels) },
-  });
-  if (
-    supported !== true &&
-    !(supported === null && canPlayTypeSupported(video, candidate.contentType)) &&
-    !(candidate.file && video && canPlayTypeSupported(video, candidate.file))
-  ) {
-    return null;
+  const steps = [candidate.maxChannels, ...(candidate.fallbackChannels ?? [])];
+  let unanswered = false;
+  for (const channels of steps) {
+    const supported = await mediaCapabilitiesSupports(mediaCapabilities, {
+      type: candidate.source ?? "media-source",
+      audio: { contentType: candidate.contentType, channels: String(channels) },
+    });
+    if (supported === true) return { codec: candidate.codec, maxChannels: channels };
+    if (supported === null) unanswered = true;
   }
-  return { codec: candidate.codec, maxChannels: candidate.maxChannels };
+  const lowest = steps[steps.length - 1] ?? candidate.maxChannels;
+  if (
+    (unanswered && canPlayTypeSupported(video, candidate.contentType)) ||
+    (candidate.file && video && canPlayTypeSupported(video, candidate.file))
+  ) {
+    return { codec: candidate.codec, maxChannels: lowest };
+  }
+  return null;
 }
 
+interface HDRCheck {
+  format: string;
+  contentType: string;
+  transferFunction?: "pq" | "hlg";
+  hdrMetadataType?: string;
+}
+
+const HEVC_HDR = 'video/mp4; codecs="hev1.2.4.L120.B0"';
+
+// The closed HDR vocabulary of ADR-0017 §4. Dolby Vision is probed per
+// profile: dvh1.05 (P5, no HDR10 base) and dvhe.08 (P8, HDR10-compatible).
+const HDR_CHECKS: HDRCheck[] = [
+  { format: "hdr10", contentType: HEVC_HDR, transferFunction: "pq" },
+  { format: "hlg", contentType: HEVC_HDR, transferFunction: "hlg" },
+  {
+    format: "hdr10plus",
+    contentType: HEVC_HDR,
+    transferFunction: "pq",
+    hdrMetadataType: "smpteSt2094-40",
+  },
+  {
+    format: "dolby-vision-p5",
+    contentType: 'video/mp4; codecs="dvh1.05.06"',
+    transferFunction: "pq",
+    hdrMetadataType: "smpteSt2094-10",
+  },
+  {
+    format: "dolby-vision-p8",
+    contentType: 'video/mp4; codecs="dvhe.08.06"',
+    transferFunction: "pq",
+    hdrMetadataType: "smpteSt2094-10",
+  },
+];
+
 async function probeHDR(mediaCapabilities: MediaCapabilities | null): Promise<string[]> {
-  const checks = [
-    { format: "hdr10", transferFunction: "pq" as const },
-    { format: "hlg", transferFunction: "hlg" as const },
-  ];
-  const formats: string[] = [];
-  for (const check of checks) {
-    const supported = await mediaCapabilitiesSupports(mediaCapabilities, {
-      type: "media-source",
-      video: {
-        contentType: 'video/mp4; codecs="hev1.2.4.L120.B0"',
-        width: 1920,
-        height: PROBE_HEIGHT_1080,
-        bitrate: 8_000_000,
-        framerate: 30,
-        transferFunction: check.transferFunction,
-      },
-    });
-    if (supported === true) {
-      formats.push(check.format);
-    }
-  }
-  return formats;
+  const results = await Promise.all(
+    HDR_CHECKS.map((check) =>
+      mediaCapabilitiesSupports(mediaCapabilities, {
+        type: "media-source",
+        video: {
+          contentType: check.contentType,
+          width: 1920,
+          height: PROBE_HEIGHT_1080,
+          bitrate: 8_000_000,
+          framerate: 30,
+          ...(check.transferFunction ? { transferFunction: check.transferFunction } : {}),
+          ...(check.hdrMetadataType ? { hdrMetadataType: check.hdrMetadataType } : {}),
+        } as VideoConfiguration,
+      }),
+    ),
+  );
+  return HDR_CHECKS.filter((_, i) => results[i] === true).map((check) => check.format);
 }
 
 async function downstreamAudioHint(clientPrefs: ClientPref[] | null | undefined): Promise<string> {
@@ -249,7 +302,60 @@ async function downstreamAudioHint(clientPrefs: ClientPref[] | null | undefined)
   return resolvePreferences(prefs ?? []).downstreamAudio === "surround" ? "passthrough" : "stereo";
 }
 
+interface DeviceProbe {
+  containers: string[];
+  videoCodecs: VideoCodecCap[];
+  directCodecs: string[];
+  audioCodecs: AudioCodecCap[];
+  hdrFormats: string[];
+}
+
+async function probeDevice(
+  video: Pick<HTMLVideoElement, "canPlayType"> | null,
+  mediaCapabilities: MediaCapabilities | null,
+): Promise<DeviceProbe> {
+  const containers = CONTAINER_CANDIDATES.filter((candidate) =>
+    canPlayTypeSupported(video, candidate.contentType),
+  ).map((candidate) => candidate.container);
+
+  // No media element means nothing can be played: probe no codec, even when
+  // mediaCapabilities would report decode support.
+  const [videoCaps, audioCaps, hdrFormats] = await Promise.all([
+    Promise.all(
+      (video ? VIDEO_CANDIDATES : []).map((c) => probeVideoCodec(c, video, mediaCapabilities)),
+    ),
+    Promise.all(
+      (video ? AUDIO_CANDIDATES : []).map((c) => probeAudioCodec(c, video, mediaCapabilities)),
+    ),
+    probeHDR(mediaCapabilities),
+  ]);
+  const videoCodecs = videoCaps.filter((cap): cap is VideoCodecCap => cap !== null);
+  return {
+    containers,
+    videoCodecs,
+    directCodecs: videoCodecs.map((cap) => cap.codec),
+    audioCodecs: audioCaps.filter((cap): cap is AudioCodecCap => cap !== null),
+    hdrFormats,
+  };
+}
+
+// The device's codec support does not change during a session, and the probe is
+// about a dozen decodingInfo calls, so the page's own probe runs once and every
+// later play reuses it. A failed probe is dropped so the next play retries.
+// Injected dependencies (tests) always probe fresh.
+let pageDeviceProbe: Promise<DeviceProbe> | null = null;
+
+/** Forgets the page's memoized device probe (tests). */
+export function resetCapabilityProbeCache(): void {
+  pageDeviceProbe = null;
+}
+
 export async function probeCapabilityProfile(deps: ProbeDeps = {}): Promise<CapabilityProfile> {
+  const injected =
+    deps.document !== undefined ||
+    deps.navigator !== undefined ||
+    deps.video !== undefined ||
+    deps.mediaCapabilities !== undefined;
   const doc =
     deps.document !== undefined ? deps.document : typeof document !== "undefined" ? document : null;
   const nav =
@@ -265,46 +371,33 @@ export async function probeCapabilityProfile(deps: ProbeDeps = {}): Promise<Capa
       ? deps.mediaCapabilities
       : (nav?.mediaCapabilities ?? null);
 
-  const containers = CONTAINER_CANDIDATES.filter((candidate) =>
-    canPlayTypeSupported(video, candidate.contentType),
-  ).map((candidate) => candidate.container);
-
-  const videoCodecs: VideoCodecCap[] = [];
-  const directCodecs: string[] = [];
-  // No media element means nothing can be played: probe no codec, even when
-  // mediaCapabilities would report decode support.
-  for (const candidate of video ? VIDEO_CANDIDATES : []) {
-    const cap = await probeVideoCodec(candidate, video, mediaCapabilities);
-    if (cap) {
-      videoCodecs.push(cap);
-      directCodecs.push(cap.codec);
-    }
+  let devicePromise: Promise<DeviceProbe>;
+  if (injected) {
+    devicePromise = probeDevice(video, mediaCapabilities);
+  } else {
+    const started = pageDeviceProbe ?? probeDevice(video, mediaCapabilities);
+    pageDeviceProbe = started;
+    started.catch(() => {
+      if (pageDeviceProbe === started) pageDeviceProbe = null;
+    });
+    devicePromise = started;
   }
-
-  const audioCodecs: AudioCodecCap[] = [];
-  for (const candidate of video ? AUDIO_CANDIDATES : []) {
-    const cap = await probeAudioCodec(candidate, video, mediaCapabilities);
-    if (cap) {
-      audioCodecs.push(cap);
-    }
-  }
-
-  const [hdrFormats, downstreamAudio] = await Promise.all([
-    probeHDR(mediaCapabilities),
+  const [device, downstreamAudio] = await Promise.all([
+    devicePromise,
     downstreamAudioHint(deps.clientPrefs),
   ]);
 
   const profile: CapabilityProfile = {
     client,
-    containers,
-    directCodecs,
-    videoCodecs,
-    audioCodecs,
+    containers: device.containers.slice(),
+    directCodecs: device.directCodecs.slice(),
+    videoCodecs: device.videoCodecs.map((cap) => ({ ...cap })),
+    audioCodecs: device.audioCodecs.map((cap) => ({ ...cap })),
     subtitleFormats: ["srt", "webvtt", "ass"],
     downstreamAudio,
   };
-  if (hdrFormats.length > 0) {
-    profile.hdrFormats = hdrFormats;
+  if (device.hdrFormats.length > 0) {
+    profile.hdrFormats = device.hdrFormats.slice();
   }
   return profile;
 }

@@ -175,6 +175,7 @@ import { useSequenceFinish } from "../player/useSequenceFinish";
 import { useShareLink } from "../player/useShareLink";
 import { useStillWatching } from "../player/useStillWatching";
 import { useUpNext } from "../player/useUpNext";
+import { useWakeLock } from "../player/useWakeLock";
 import { useWatchParty } from "../player/useWatchParty";
 import { WatchPartyPanel, WatchPartySyncIndicator } from "../player/WatchPartyPanel";
 import {
@@ -1858,6 +1859,9 @@ function FeaturePlayer({
     skipBack,
     skipForward,
   });
+
+  // A film keeps the screen awake while it plays (CORE-0405); audio does not.
+  useWakeLock(videoRef, playing && !isAudio);
 
   // A relock during playback drops restricted content from every view at once
   // (ADR-0004). If the session relocks while this restricted Media is playing,

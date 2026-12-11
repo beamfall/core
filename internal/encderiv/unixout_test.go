@@ -1203,3 +1203,22 @@ func TestLiveRunPairNeedsUnixOutput(t *testing.T) {
 		t.Fatal("a pair equal to the rung was accepted")
 	}
 }
+
+// TestLiveRunSuspendHoldsBothRungs: one encoder uploads both rungs of a
+// pair, so stopping it must hold both endpoints' idle timeouts (CORE-0022).
+func TestLiveRunSuspendHoldsBothRungs(t *testing.T) {
+	t.Parallel()
+	f, _ := pairUnixRun(t)
+	f.run.Suspend()
+	for _, ep := range f.run.endpoints() {
+		if held, _ := ep.holdState(); !held {
+			t.Fatalf("endpoint %p not held after Suspend", ep)
+		}
+	}
+	f.run.Continue()
+	for _, ep := range f.run.endpoints() {
+		if held, holds := ep.holdState(); held || holds != 2 {
+			t.Fatalf("endpoint %p held=%v holds=%d after Continue, want released after 2 changes", ep, held, holds)
+		}
+	}
+}
