@@ -234,4 +234,7 @@ package store
 // CORE-1178 adds 0179_profile_theme: per-Profile theme documents and the
 // owner's single-row server default theme, read by the theme API only, off
 // the entity-query hot path.
-const schemaFreezeCatalogMigrations = 173
+// CORE-1205 adds 0183_identify_request: the per-Media identification requests
+// a scan leaves for its Library's identify job, read and deleted by that job
+// only, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 174
