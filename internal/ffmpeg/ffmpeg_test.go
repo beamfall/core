@@ -636,7 +636,7 @@ func TestEncodedAudioCodecChannelDomains(t *testing.T) {
 // libx264 block moved out of StartHLS into videoArgs(), so it must still emit
 // the same encoder parameters.
 func TestRenditionEncodeVideoArgs(t *testing.T) {
-	want := []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.2"}
+	want := []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.2", "-a53cc", "0"}
 	if got := (Rendition{Height: 720, VideoKbps: 4000}).videoArgs(); !equalArgs(got, want) {
 		t.Fatalf("videoArgs = %v, want %v", got, want)
 	}
@@ -732,7 +732,7 @@ func TestRenditionHardwareVideoArgs(t *testing.T) {
 		{"qsv", HWAccelQSV, []string{"-c:v", "h264_qsv"}},
 		{"vaapi", HWAccelVAAPI, []string{"-c:v", "h264_vaapi"}},
 		{"nvenc", HWAccelNVENC, []string{"-c:v", "h264_nvenc"}},
-		{"videotoolbox", HWAccelVideoToolbox, []string{"-c:v", "h264_videotoolbox"}},
+		{"videotoolbox", HWAccelVideoToolbox, []string{"-c:v", "h264_videotoolbox", "-a53cc", "0"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

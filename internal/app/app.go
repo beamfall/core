@@ -2593,6 +2593,7 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	a.addr = listener.Addr().String()
 	a.addrMu.Unlock()
 	close(a.addrReady)
+	logStartupLocation(a.logger, a.cfg.DataDir, listener.Addr())
 	if a.cfg.Discovery.Enabled && loopbackOnly(listener.Addr()) {
 		// A LAN client cannot reach a loopback listener, so an advert would list a
 		// server that never answers (CORE-2290).
@@ -3003,6 +3004,21 @@ func relayCarrierHealthyRedialDelay(randInt63n func(int64) int64) time.Duration 
 func relayCarrierInvalidHelloDelay(randInt63n func(int64) int64) time.Duration {
 	span := relayCarrierInvalidHelloMax - relayCarrierInvalidHelloMin
 	return relayCarrierInvalidHelloMin + time.Duration(randInt63n(int64(span)+1))
+}
+
+// logStartupLocation says where the server keeps its data and, in plain words,
+// whether other devices can reach it (CORE-2033). The data directory defaults
+// to a path relative to the working directory, so the absolute path is what
+// tells an operator that starting from another folder opens a different one.
+func logStartupLocation(logger *slog.Logger, dataDir string, addr net.Addr) {
+	path := dataDir
+	if abs, err := filepath.Abs(dataDir); err == nil {
+		path = abs
+	}
+	logger.Info("data directory in use (start with the same --data-dir to see this library again)", "path", path)
+	if loopbackOnly(addr) {
+		logger.Info("reachable from this computer only: a TV or phone on your network cannot connect; restart with --addr 0.0.0.0:2326 (or set BEAMFALL_ADDR) to allow it", "addr", addr.String())
+	}
 }
 
 // loopbackOnly reports whether addr accepts connections from this host alone.

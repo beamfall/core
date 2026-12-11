@@ -131,7 +131,7 @@ func TestPairingCodeOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	want := regexp.MustCompile(`^Start the server, then open http://127\.0\.0\.1:9123/web/ and enter this code within \d+ minutes \(it expires at \d\d:\d\d\)\.$`)
+	want := regexp.MustCompile(`^This command only runs while the server is stopped\. Start the server now, then open http://127\.0\.0\.1:9123/web/ and enter this code within \d+ minutes \(it expires at \d\d:\d\d\)\.$`)
 	if len(lines) != 2 || !want.MatchString(lines[1]) {
 		t.Fatalf("output = %q, want the code then one instruction line", out.String())
 	}
