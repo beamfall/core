@@ -250,4 +250,7 @@ package store
 // CORE-2775 adds 0190_media_file_copy: one row per further path holding a
 // file's bytes, keyed by path with a fingerprint index, read by the scan's
 // import and missing pass and by folder browse, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 178
+// CORE-4299 adds 0191_media_file_copy_sidecar: sidecar tracks discovered beside
+// a copy path in media_file_copy, keyed by (path, rel_path), read by copy
+// sidecar reads and promotion only, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 179

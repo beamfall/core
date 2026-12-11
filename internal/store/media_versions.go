@@ -154,6 +154,7 @@ func importMediaFileVersionSQL(ctx context.Context, plane catalogPlane, req Medi
 		ModTime:            imported.ModTime,
 		LastSeenAt:         now,
 	}
+	copied := false
 	var existingMedia MediaID
 	var existingLabel string
 	var existingPart int
@@ -174,7 +175,8 @@ func importMediaFileVersionSQL(ctx context.Context, plane catalogPlane, req Medi
 				return MediaFile{}, err
 			}
 		}
-		if _, err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
+		copied, err = upsertMediaFileTx(ctx, tx, file, now)
+		if err != nil {
 			return MediaFile{}, err
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -241,8 +243,14 @@ func importMediaFileVersionSQL(ctx context.Context, plane catalogPlane, req Medi
 		}
 	}
 	if imported.Sidecars != nil {
-		if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
-			return MediaFile{}, err
+		if copied {
+			if err := replaceMediaFileCopySidecarsTx(ctx, tx, imported.Path, imported.Sidecars); err != nil {
+				return MediaFile{}, err
+			}
+		} else {
+			if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
+				return MediaFile{}, err
+			}
 		}
 	}
 	if err := refreshFirstVersionFactsTx(ctx, tx, req.MediaID, imported, priorFirst); err != nil {

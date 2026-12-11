@@ -330,3 +330,161 @@ func TestMediaFileFingerprintFallsBackToRecordedCopy(t *testing.T) {
 		t.Fatalf("MediaFileFingerprintByPath(copy) after missing = %+v, want OK=false", afterMissing)
 	}
 }
+
+// TestMediaFileCopySidecarsAndPromotion verifies per-copy sidecar storage,
+// replacement, promotion via promoteMediaFileCopiesTx, and cleanup when stale
+// or missing copies are deleted (CORE-4299).
+func TestMediaFileCopySidecarsAndPromotion(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	root := t.TempDir()
+	origPath := filepath.Join(root, "A", "song.mp4")
+	copyB := filepath.Join(root, "B", "song.mp4")
+	copyC := filepath.Join(root, "C", "song.mp4")
+	for _, p := range []string{origPath, copyB, copyC} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("same song bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	imp := versionImport("library-local", origPath, "Song")
+	imp.SizeBytes = int64(len("same song bytes"))
+	imp.ModTime = time.Unix(1700000100, 0).UTC()
+	imp.Sidecars = []MediaFileSidecarCaption{
+		{RelPath: "song.en.srt", Kind: SidecarKindCaption, Format: "srt", Language: "en"},
+	}
+	if _, _, err := st.ImportMediaFile(ctx, imp); err != nil {
+		t.Fatal(err)
+	}
+
+	impB := imp
+	impB.Path = copyB
+	impB.Sidecars = []MediaFileSidecarCaption{
+		{RelPath: "song.zz.interactive", Kind: SidecarKindInteractive, Format: "interactive"},
+		{RelPath: "song.fr.srt", Format: "srt", Language: "fr", Forced: true},
+	}
+	if _, _, err := st.ImportMediaFile(ctx, impB); err != nil {
+		t.Fatal(err)
+	}
+
+	impC := imp
+	impC.Path = copyC
+	impC.Sidecars = []MediaFileSidecarCaption{
+		{RelPath: "song.de.srt", Kind: SidecarKindCaption, Format: "srt", Language: "de"},
+	}
+	if _, _, err := st.ImportMediaFile(ctx, impC); err != nil {
+		t.Fatal(err)
+	}
+
+	// Primary copy keeps its own sidecars; copies B and C each keep theirs sorted by rel_path.
+	gotOrig, err := st.MediaFileSidecarCaptions(ctx, imp.ContentFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotOrig) != 1 || gotOrig[0].RelPath != "song.en.srt" {
+		t.Fatalf("primary sidecars = %+v, want song.en.srt", gotOrig)
+	}
+	gotB, err := st.MediaFileCopySidecars(ctx, copyB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantB := []MediaFileSidecarCaption{
+		{RelPath: "song.fr.srt", Kind: SidecarKindCaption, Format: "srt", Language: "fr", Forced: true},
+		{RelPath: "song.zz.interactive", Kind: SidecarKindInteractive, Format: "interactive"},
+	}
+	if len(gotB) != len(wantB) || gotB[0] != wantB[0] || gotB[1] != wantB[1] {
+		t.Fatalf("copy B sidecars = %+v, want %+v", gotB, wantB)
+	}
+
+	// Re-importing copy C with updated sidecars full-replaces C's sidecars.
+	impC.Sidecars = []MediaFileSidecarCaption{
+		{RelPath: "song.es.srt", Kind: SidecarKindCaption, Format: "srt", Language: "es", SDH: true},
+	}
+	if _, _, err := st.ImportMediaFile(ctx, impC); err != nil {
+		t.Fatal(err)
+	}
+	gotC, err := st.MediaFileCopySidecars(ctx, copyC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotC) != 1 || gotC[0].RelPath != "song.es.srt" || !gotC[0].SDH {
+		t.Fatalf("copy C updated sidecars = %+v, want song.es.srt SDH", gotC)
+	}
+
+	// Mark copy C missing directly: its copy row and copy sidecars go.
+	if err := st.MarkMediaFileMissing(ctx, "library-local", copyC); err != nil {
+		t.Fatal(err)
+	}
+	gotCAfterMissing, err := st.MediaFileCopySidecars(ctx, copyC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotCAfterMissing) != 0 {
+		t.Fatalf("copy C sidecars after MarkMediaFileMissing = %+v, want empty", gotCAfterMissing)
+	}
+
+	// Simulate origPath not seen since cutoff while copy B was seen:
+	// promoteMediaFileCopiesTx promotes B onto media_file and replaces
+	// media_file_sidecar_caption with B's sidecars.
+	cutoff := time.Now().UTC().Add(time.Hour)
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media_file SET last_seen_at_ms = ? WHERE path = ?`, timeToMillis(cutoff.Add(-time.Minute)), origPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media_file_copy SET last_seen_at_ms = ? WHERE path = ?`, timeToMillis(cutoff.Add(time.Minute)), copyB); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkMissingMediaFilesNotSeenSince(ctx, "library-local", root, cutoff); err != nil {
+		t.Fatal(err)
+	}
+
+	gotPromoted, err := st.MediaFileSidecarCaptions(ctx, imp.ContentFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotPromoted) != len(wantB) || gotPromoted[0] != wantB[0] || gotPromoted[1] != wantB[1] {
+		t.Fatalf("promoted sidecars = %+v, want %+v", gotPromoted, wantB)
+	}
+	gotBAfterPromote, err := st.MediaFileCopySidecars(ctx, copyB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotBAfterPromote) != 0 {
+		t.Fatalf("copy B sidecars after promotion = %+v, want empty", gotBAfterPromote)
+	}
+
+	// Add a new copy D with NO sidecars, then promote D: primary's old sidecars
+	// are cleared (always replace).
+	copyD := filepath.Join(root, "D", "song.mp4")
+	if err := os.MkdirAll(filepath.Dir(copyD), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copyD, []byte("same song bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	impD := imp
+	impD.Path = copyD
+	impD.Sidecars = []MediaFileSidecarCaption{}
+	if _, _, err := st.ImportMediaFile(ctx, impD); err != nil {
+		t.Fatal(err)
+	}
+	cutoff2 := cutoff.Add(2 * time.Hour)
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media_file SET last_seen_at_ms = ? WHERE path = ?`, timeToMillis(cutoff2.Add(-time.Minute)), copyB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media_file_copy SET last_seen_at_ms = ? WHERE path = ?`, timeToMillis(cutoff2.Add(time.Minute)), copyD); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkMissingMediaFilesNotSeenSince(ctx, "library-local", root, cutoff2); err != nil {
+		t.Fatal(err)
+	}
+	gotPromotedEmpty, err := st.MediaFileSidecarCaptions(ctx, imp.ContentFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotPromotedEmpty) != 0 {
+		t.Fatalf("promoted sidecars from sidecar-less copy D = %+v, want empty", gotPromotedEmpty)
+	}
+}
