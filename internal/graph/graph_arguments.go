@@ -194,9 +194,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "kind", Kind: "string"},
 		{Name: "targetID", Kind: "string"},
 	},
-	"clientprefs": {},
-	"homefocus":   {},
-	"homelayout":  fieldArguments["homelayout"],
+	"clientprefs":        {},
+	"themes":             {},
+	"serverdefaulttheme": {},
+	"resolvedtheme":      {},
+	"homefocus":          {},
+	"homelayout":         fieldArguments["homelayout"],
 	"homeconfig": {
 		{Name: "template", Kind: "boolean", Optional: true},
 	},
@@ -1103,6 +1106,16 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "ceiling", Kind: "string", Optional: true},
 		{Name: "pluginID", Kind: "string"},
 		{Name: "profileID", Kind: "string"},
+	},
+	"savetheme": {
+		{Name: "document", Kind: "string"},
+		{Name: "themeID", Kind: "string", Optional: true},
+	},
+	"deletetheme": {
+		{Name: "themeID", Kind: "string"},
+	},
+	"setserverdefaulttheme": {
+		{Name: "document", Kind: "string", Optional: true},
 	},
 	"setclientpref": {
 		{Name: "key", Kind: "string"},

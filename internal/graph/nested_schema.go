@@ -94,6 +94,9 @@ var resultTypes = map[string]any{
 	"qualitypolicy":                 QualityPolicyInfo{},
 	"accessschedule":                AccessScheduleInfo{},
 	"clientprefs":                   ClientPrefInfo{},
+	"themes":                        ThemeInfo{},
+	"serverdefaulttheme":            ServerThemeInfo{},
+	"resolvedtheme":                 ResolvedThemeInfo{},
 	"identifysearch":                IdentifyCandidate{},
 	"identifylookup":                IdentifyCandidate{},
 	"fixmatchcandidates":            FixMatchCandidateInfo{},
@@ -294,6 +297,9 @@ var resultTypes = map[string]any{
 	"scrobbleeligibility":                ScrobbleEligibilityInfo{}, // MUSIC-7: list of per-Library eligibility
 	"scrobblestatus":                     ScrobbleStatusInfo{},      // MUSIC-7: admin diagnostic object
 	"setclientpref":                      ClientPrefInfo{},
+	"savetheme":                          ThemeInfo{},
+	"deletetheme":                        false,
+	"setserverdefaulttheme":              ServerThemeInfo{},
 	"savehomefocus":                      manifest.HomeFocusSettings{},
 	"switchhomefocus":                    manifest.HomeFocusState{},
 	"sethomemediaview":                   manifest.HomeFocusState{},

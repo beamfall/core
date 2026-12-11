@@ -533,6 +533,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	169: dispatchFieldBlock169,
 	170: dispatchFieldBlock170,
 	171: dispatchFieldBlock171,
+	172: dispatchFieldBlock172,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -591,6 +592,12 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"cleardeviceplayerbinding":           newFieldHandler("clearDevicePlayerBinding", "clearDevicePlayerBinding", fieldMutation, roleSession|roleAdmin, 145),
 	"clearmute":                          newFieldHandler("clearMute", "clearMute", fieldMutation, roleSession, 124),
 	"clientprefs":                        newFieldHandler("clientPrefs", "client preferences", fieldRead, roleSession, 43),
+	"themes":                             newFieldHandler("themes", "themes", fieldRead, roleSession, 172),
+	"serverdefaulttheme":                 newFieldHandler("serverDefaultTheme", "serverDefaultTheme", fieldRead, roleSession, 172),
+	"resolvedtheme":                      newFieldHandler("resolvedTheme", "resolvedTheme", fieldRead, roleSession, 172),
+	"savetheme":                          newFieldHandler("saveTheme", "saveTheme", fieldMutation, roleSession, 172),
+	"deletetheme":                        newFieldHandler("deleteTheme", "deleteTheme", fieldMutation, roleSession, 172),
+	"setserverdefaulttheme":              newFieldHandler("setServerDefaultTheme", "setServerDefaultTheme", fieldMutation, roleSession|roleAdmin, 172),
 	"homelayout":                         newFieldHandler("homeLayout", "homeLayout", fieldRead, roleSession, 158),
 	"homefocus":                          newFieldHandler("homeFocus", "homeFocus", fieldRead, roleSession, 158),
 	"savehomefocus":                      newFieldHandler("saveHomeFocus", "saveHomeFocus", fieldMutation, roleSession, 158),
@@ -5538,6 +5545,50 @@ func dispatchFieldBlock171(dispatch *fieldDispatchContext) response {
 	if fields["rotatemedia"] {
 		media, err := h.rotateMedia(ctx, scope, req)
 		if resp := resolveField(dispatch, "rotatemedia", media, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock172 resolves the per-Profile themes and the server default
+// theme (CORE-1178, resolvers in graph_theme.go).
+func dispatchFieldBlock172(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["setserverdefaulttheme"] {
+		result, err := h.setServerDefaultTheme(ctx, scope, req)
+		if resp := resolveField(dispatch, "setserverdefaulttheme", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["savetheme"] {
+		result, err := h.saveTheme(ctx, scope, req)
+		if resp := resolveField(dispatch, "savetheme", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["deletetheme"] {
+		result, err := h.deleteTheme(ctx, scope, req)
+		if resp := resolveField(dispatch, "deletetheme", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["themes"] {
+		result, err := h.themes(ctx, scope)
+		if resp := resolveField(dispatch, "themes", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["serverdefaulttheme"] {
+		result, err := h.serverDefaultTheme(ctx, scope)
+		if resp := resolveField(dispatch, "serverdefaulttheme", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["resolvedtheme"] {
+		result, err := h.resolvedTheme(ctx, scope)
+		if resp := resolveField(dispatch, "resolvedtheme", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

@@ -450,6 +450,11 @@
     "tier": "session"
   },
   {
+    "field": "deletetheme",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "deletewebhook",
     "effect": "write",
     "tier": "admin"
@@ -1510,6 +1515,11 @@
     "tier": "session"
   },
   {
+    "field": "resolvedtheme",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "respondextension",
     "effect": "write",
     "tier": "session"
@@ -1665,6 +1675,11 @@
     "tier": "session"
   },
   {
+    "field": "savetheme",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "savewebhook",
     "effect": "write",
     "tier": "admin"
@@ -1731,6 +1746,11 @@
   },
   {
     "field": "semanticcapability",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "serverdefaulttheme",
     "effect": "read",
     "tier": "session"
   },
@@ -2000,6 +2020,11 @@
     "tier": "admin"
   },
   {
+    "field": "setserverdefaulttheme",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setskipdetectionenabled",
     "effect": "write",
     "tier": "admin"
@@ -2178,6 +2203,11 @@
     "field": "testwebhook",
     "effect": "write",
     "tier": "admin"
+  },
+  {
+    "field": "themes",
+    "effect": "read",
+    "tier": "session"
   },
   {
     "field": "transcodeconfig",

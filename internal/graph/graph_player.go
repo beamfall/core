@@ -616,6 +616,8 @@ var walkUpBlockedFields = map[string]bool{
 
 var playerBlockedSettingsFields = map[string]bool{
 	"setclientpref":   true,
+	"savetheme":       true,
+	"deletetheme":     true,
 	"sethomelayout":   true,
 	"resethomelayout": true,
 }
