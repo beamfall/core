@@ -20,8 +20,6 @@ export const settingsHelpManageStrings = {
     manageConvertPresetH264: "H.264 MP4 (plays almost everywhere)",
     manageConvertPresetHevc: "HEVC MP4 (smaller files)",
     manageConvertPresetAac: "AAC M4A (audio only)",
-    manageConvertPresetHelp:
-      "The format of the new file. H.264 (the default) plays on nearly every device. HEVC makes smaller files, but some older devices cannot play it. AAC keeps only the sound. The original file moves to Trash.",
     manageRenameDigits: "Number digits",
     manageRenameDigitsHelp:
       "How many digits each number gets. Leading zeros keep files sorted in order: 01, 02 … 10. The default is 2; choose None for plain numbers.",
@@ -47,8 +45,6 @@ export const settingsHelpManageStrings = {
     manageConvertPresetH264: "H.264 MP4 (lisible presque partout)",
     manageConvertPresetHevc: "HEVC MP4 (fichiers plus petits)",
     manageConvertPresetAac: "AAC M4A (audio uniquement)",
-    manageConvertPresetHelp:
-      "Le format du nouveau fichier. H.264 (par défaut) se lit sur presque tous les appareils. HEVC produit des fichiers plus petits, mais certains appareils anciens ne peuvent pas le lire. AAC ne garde que le son. Le fichier d'origine part dans la corbeille.",
     manageRenameDigits: "Chiffres du numéro",
     manageRenameDigitsHelp:
       "Le nombre de chiffres de chaque numéro. Les zéros en tête gardent les fichiers dans l'ordre : 01, 02 … 10. La valeur par défaut est 2 ; choisissez Aucun pour des numéros simples.",
@@ -74,8 +70,6 @@ export const settingsHelpManageStrings = {
     manageConvertPresetH264: "H.264 MP4 (läuft fast überall)",
     manageConvertPresetHevc: "HEVC MP4 (kleinere Dateien)",
     manageConvertPresetAac: "AAC M4A (nur Audio)",
-    manageConvertPresetHelp:
-      "Das Format der neuen Datei. H.264 (Standard) läuft auf fast jedem Gerät. HEVC erzeugt kleinere Dateien, manche älteren Geräte können sie aber nicht abspielen. AAC behält nur den Ton. Die Originaldatei kommt in den Papierkorb.",
     manageRenameDigits: "Stellen der Nummer",
     manageRenameDigitsHelp:
       "Wie viele Stellen jede Nummer bekommt. Führende Nullen halten die Dateien in der richtigen Reihenfolge: 01, 02 … 10. Standard ist 2; wählen Sie Keine für einfache Nummern.",
@@ -101,8 +95,6 @@ export const settingsHelpManageStrings = {
     manageConvertPresetH264: "H.264 MP4 (se reproduce casi en todas partes)",
     manageConvertPresetHevc: "HEVC MP4 (archivos más pequeños)",
     manageConvertPresetAac: "AAC M4A (solo audio)",
-    manageConvertPresetHelp:
-      "El formato del nuevo archivo. H.264 (predeterminado) se reproduce en casi cualquier dispositivo. HEVC genera archivos más pequeños, pero algunos dispositivos antiguos no pueden reproducirlo. AAC conserva solo el sonido. El archivo original pasa a la papelera.",
     manageRenameDigits: "Dígitos del número",
     manageRenameDigitsHelp:
       "Cuántos dígitos tiene cada número. Los ceros a la izquierda mantienen los archivos en orden: 01, 02 … 10. El valor predeterminado es 2; elige Ninguno para números simples.",
@@ -128,8 +120,6 @@ export const settingsHelpManageStrings = {
     manageConvertPresetH264: "H.264 MP4 (reproduz quase em todo o lado)",
     manageConvertPresetHevc: "HEVC MP4 (ficheiros mais pequenos)",
     manageConvertPresetAac: "AAC M4A (só áudio)",
-    manageConvertPresetHelp:
-      "O formato do novo ficheiro. H.264 (padrão) reproduz em quase todos os dispositivos. HEVC cria ficheiros mais pequenos, mas alguns dispositivos antigos não o conseguem reproduzir. AAC mantém só o som. O ficheiro original vai para a lixeira.",
     manageRenameDigits: "Dígitos do número",
     manageRenameDigitsHelp:
       "Quantos dígitos tem cada número. Os zeros à esquerda mantêm os ficheiros por ordem: 01, 02 … 10. O padrão é 2; escolha Nenhum para números simples.",
