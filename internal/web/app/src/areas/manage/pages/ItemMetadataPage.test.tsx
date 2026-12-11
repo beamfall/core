@@ -3,12 +3,15 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchMedia } from "@/areas/viewer/lib/mediaDetail";
 import {
   bulkEditApply,
   clearMediaOrdinal,
   editMediaMetadata,
   fetchArtworkCandidates,
+  fetchLibraries,
   fetchMediaFields,
+  fetchMediaFiles,
   fetchMediaMetadata,
   pinArtworkCandidate,
   refreshMediaMetadata,
@@ -23,7 +26,10 @@ vi.mock("@/lib/session", () => ({
   useSession: () => ({ isManager: access.manager, session: { profile: "adult" } }),
 }));
 
+vi.mock("@/areas/viewer/lib/mediaDetail", () => ({ fetchMedia: vi.fn() }));
 vi.mock("@/lib/graphql", () => ({
+  fetchLibraries: vi.fn(),
+  fetchMediaFiles: vi.fn(),
   searchResult: vi.fn(async () => ({
     mode: "keyword",
     items: [],
@@ -85,6 +91,9 @@ beforeEach(() => {
   access.manager = false;
   vi.clearAllMocks();
   vi.mocked(fetchMediaMetadata).mockResolvedValue(info());
+  vi.mocked(fetchMedia).mockResolvedValue(null);
+  vi.mocked(fetchLibraries).mockResolvedValue([]);
+  vi.mocked(fetchMediaFiles).mockResolvedValue([]);
   vi.mocked(fetchMediaFields).mockResolvedValue([
     { name: "genres", type: "text", value: "Drama", label: { en: "Genres" } },
   ]);
@@ -148,6 +157,31 @@ describe("ItemMetadataPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Clear operator ordinal" }));
     expect(await screen.findByText("Could not clear the operator ordinal.")).toBeVisible();
     expect(screen.getByText("Sequence A · Index 3")).toBeVisible();
+  });
+
+  it.each([
+    ["audiobook", true, true],
+    ["filmtv", true, false],
+    ["audiobook", false, false],
+  ])("shows book details for %s items to managers (%s): %s", async (pluginID, manager, shown) => {
+    access.manager = manager;
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      { id: "lib-books", title: "Books", pluginID, previewClips: false, restricted: false },
+    ]);
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-1",
+      libraryID: "lib-books",
+      credits: [],
+    } as unknown as Awaited<ReturnType<typeof fetchMedia>>);
+    renderAt("/manage/items/media-1");
+    await screen.findByLabelText("Title");
+    if (shown) {
+      expect(await screen.findByRole("tab", { name: "Series" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Parts" })).toBeInTheDocument();
+      return;
+    }
+    if (manager) await waitFor(() => expect(fetchLibraries).toHaveBeenCalled());
+    expect(screen.queryByRole("tab", { name: "Series" })).not.toBeInTheDocument();
   });
 
   it("asks for a media ID when none is in the route", () => {

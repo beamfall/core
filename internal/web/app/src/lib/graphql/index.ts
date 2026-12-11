@@ -23,6 +23,7 @@ export * from "./auth";
 export * from "./console";
 export * from "./feeds";
 export * from "./manage";
+export * from "./mediaParts";
 export * from "./party";
 export * from "./pluginSurfaces";
 export type * from "./types";
