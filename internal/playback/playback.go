@@ -1721,7 +1721,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// neither stream carries the source's arithmetic.
 	defer func() {
 		if err == nil && dec.reason != "composed-picture" && dec.adjustment.IsZero() {
-			stampGapless(dec.streams, audio.chosenStreams(streams), hlsAudio, dec.timeline.PositionSeconds)
+			stampGapless(dec.streams, audio.chosenStreams(streams), hlsAudio)
 		}
 	}()
 	// Audio quality (CORE-1627), one deferred stamp for every path below:
@@ -3153,12 +3153,12 @@ var aacSampleRates = map[int]bool{
 // an audio-only source re-encodes to AAC from the source's first sample
 // (ffmpeg.Rendition.KeepPriming): its decoded output is the encoder's own
 // priming, the source's decoded content, and padding out to a whole frame,
-// all at the source's rate. That holds only for a measured content length,
-// an AAC target, a rate the encoder takes without resampling, and an encode
-// from the start: a resume position starts the encoder mid-item, where its
-// output is a different length. Any other transcode carries no trim rather
-// than a wrong one.
-func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAudio ffmpeg.AudioProfile, resumeSeconds int) {
+// all at the source's rate. Restarts seek to a whole AAC frame (CORE-1856),
+// so resumed and seek-restarted encodes carry the same priming and end
+// padding. That holds only for a measured content length, an AAC target, and
+// a rate the encoder takes without resampling. Any other transcode carries no
+// trim rather than a wrong one.
+func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAudio ffmpeg.AudioProfile) {
 	source, ok := firstAudioStream(streams)
 	if !ok || source.SampleRate <= 0 {
 		return
@@ -3173,7 +3173,7 @@ func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAu
 			}
 		case choice.Kind == "hls" && strings.HasPrefix(choice.ID, "hls-"):
 			codec := normalizedAudioCodec(hlsAudio.Codec)
-			if hasVideo || resumeSeconds > 0 || source.DecodedSamples <= 0 || (codec != "aac" && codec != "") || !aacSampleRates[source.SampleRate] {
+			if hasVideo || source.DecodedSamples <= 0 || (codec != "aac" && codec != "") || !aacSampleRates[source.SampleRate] {
 				continue
 			}
 			choice.Gapless = &GaplessInfo{SampleRate: source.SampleRate, EncoderDelaySamples: aacEncoderDelaySamples, EncoderPaddingSamples: aacPaddingSamples(source.DecodedSamples)}

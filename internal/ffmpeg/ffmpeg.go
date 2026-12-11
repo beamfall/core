@@ -1742,6 +1742,12 @@ type Rendition struct {
 	// and the output's first frame is corrupt and its length one frame short
 	// of the gapless arithmetic playbackInfo reports (CORE-1626).
 	KeepPriming bool
+	// PrimedSampleRate is the source's sample rate for a primed AAC encode
+	// (CORE-1856); when set with KeepPriming and no audio adjustment, an
+	// encode started past segment zero seeks its input back to a whole
+	// 1024-sample AAC frame, so its end padding equals the from-zero encode's
+	// and the gapless trim playbackInfo reports holds after a seek restart.
+	PrimedSampleRate int
 	// burnSubtitleIndex is the 1-based-plus-one encoding of the burn-in
 	// subtitle stream index: 0 means "no burn-in", and a value v>0 names
 	// absolute stream index v-1. This keeps the zero Rendition burn-in-free
@@ -3584,6 +3590,18 @@ func hlsSegmentArgs(src, dir string, startSegment, segmentSeconds int, rendition
 	return segmentArgsFor(fileSegmentIO(src, dir), startSegment, segmentSeconds, rendition)
 }
 
+// primedAACFrameSamples is the frame length of FFmpeg's native AAC encoder.
+const primedAACFrameSamples = 1024
+
+// primedRestartSeek formats the whole-frame input seek for a primed AAC encode
+// started past segment zero (CORE-1856).
+func primedRestartSeek(startSeconds, sampleRate int) string {
+	rate := int64(sampleRate)
+	aligned := int64(startSeconds) * rate / primedAACFrameSamples * primedAACFrameSamples
+	us := (aligned*1_000_000 + rate/2) / rate
+	return formatMicros(time.Duration(us) * time.Microsecond)
+}
+
 // segmentArgsFor is hlsSegmentArgs over any segment input and output.
 func segmentArgsFor(io segmentIO, startSegment, segmentSeconds int, rendition Rendition) []string {
 	seek := formatSeconds(rendition.adjust.SourceSeconds(float64(startSegment * segmentSeconds)))
@@ -3597,6 +3615,8 @@ func segmentArgsFor(io segmentIO, startSegment, segmentSeconds int, rendition Re
 	}
 	if startSegment == 0 && rendition.KeepPriming {
 		seek = ""
+	} else if startSegment > 0 && rendition.KeepPriming && rendition.PrimedSampleRate > 0 && rendition.adjust.IsZero() {
+		seek = primedRestartSeek(startSegment*segmentSeconds, rendition.PrimedSampleRate)
 	}
 	return segmentArgs(io, startSegment, seek, strconv.Itoa(startSegment*segmentSeconds), strconv.Itoa(segmentSeconds), rendition.selectedStreamMapArgs(), forceKeyframes, rendition)
 }

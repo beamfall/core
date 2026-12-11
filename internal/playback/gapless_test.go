@@ -44,7 +44,7 @@ func TestStampGapless(t *testing.T) {
 	}
 
 	choices := fresh()
-	stampGapless(choices, []store.MediaFileStream{source}, aac, 0)
+	stampGapless(choices, []store.MediaFileStream{source}, aac)
 	if got, want := choices[0].Gapless, (&GaplessInfo{SampleRate: 44100, EncoderDelaySamples: 1105, EncoderPaddingSamples: 551}); got == nil || *got != *want {
 		t.Fatalf("direct play gapless = %+v, want the source's %+v", got, want)
 	}
@@ -58,26 +58,75 @@ func TestStampGapless(t *testing.T) {
 	for name, tc := range map[string]struct {
 		streams []store.MediaFileStream
 		audio   ffmpeg.AudioProfile
-		resume  int
 	}{
-		"video source":      {[]store.MediaFileStream{{Type: "video", Codec: "h264"}, source}, aac, 0},
-		"resumed session":   {[]store.MediaFileStream{source}, aac, 30},
-		"unmeasured length": {[]store.MediaFileStream{withDecoded(source, 0)}, aac, 0},
-		"non-AAC output":    {[]store.MediaFileStream{source}, ffmpeg.AudioProfile{Codec: "opus", Channels: 2}, 0},
-		"unencodable rate":  {[]store.MediaFileStream{withRate(source, 192000)}, aac, 0},
+		"video source":      {[]store.MediaFileStream{{Type: "video", Codec: "h264"}, source}, aac},
+		"unmeasured length": {[]store.MediaFileStream{withDecoded(source, 0)}, aac},
+		"non-AAC output":    {[]store.MediaFileStream{source}, ffmpeg.AudioProfile{Codec: "opus", Channels: 2}},
+		"unencodable rate":  {[]store.MediaFileStream{withRate(source, 192000)}, aac},
 	} {
 		choices := fresh()
-		stampGapless(choices, tc.streams, tc.audio, tc.resume)
+		stampGapless(choices, tc.streams, tc.audio)
 		if choices[1].Gapless != nil {
 			t.Fatalf("%s: live transcode must not claim the encoder's trim: %+v", name, choices[1].Gapless)
 		}
 	}
 
+	// A resumed session still carries the encoder's trim (CORE-1856): restarts
+	// seek to a whole AAC frame, so priming and end padding match a start from zero.
+	t.Run("resumed session", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		path := filepath.Join(t.TempDir(), "resumed.mka")
+		if err := os.WriteFile(path, []byte("beamfall bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		media, _, err := st.ImportMediaFile(context.Background(), store.ImportMediaFile{
+			LibraryID:           "library-local",
+			Path:                path,
+			Title:               "Resumed gapless track",
+			Container:           "matroska",
+			Codec:               "truehd",
+			Class:               store.MediaClassAudio,
+			ContentFingerprint:  "fp-gapless-resumed",
+			DurationSecondsHint: 120,
+			Streams:             []store.MediaFileStream{source},
+		})
+		if err != nil {
+			t.Fatalf("ImportMediaFile: %v", err)
+		}
+		resumable := true
+		if err := st.UpsertPlaybackProgress(context.Background(), store.PlaybackProgress{
+			ProfileID:       scope.ProfileID,
+			MediaID:         media.ID,
+			PositionSeconds: 30,
+			DurationSeconds: 120,
+		}, false, store.ResumePolicy{Class: store.MediaClassAudio, Override: &resumable}); err != nil {
+			t.Fatalf("UpsertPlaybackProgress: %v", err)
+		}
+		resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: string(media.ID), CapabilityProfile: browserProfile})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Timeline.PositionSeconds != 30 {
+			t.Fatalf("timeline position = %d, want 30", resp.Timeline.PositionSeconds)
+		}
+		want := GaplessInfo{SampleRate: 44100, EncoderDelaySamples: 1024, EncoderPaddingSamples: 888}
+		for _, stream := range resp.Streams {
+			if stream.Kind != "hls" || !strings.HasPrefix(stream.ID, "hls-") {
+				continue
+			}
+			if stream.Gapless == nil || *stream.Gapless != want {
+				t.Fatalf("resumed HLS gapless = %+v, want %+v", stream.Gapless, want)
+			}
+			return
+		}
+		t.Fatalf("streams = %+v, want a transcoded HLS stream", resp.Streams)
+	})
+
 	// A source declaring no gapless facts gives direct play nothing to trim.
 	choices = fresh()
 	undeclared := source
 	undeclared.EncoderDelaySamples, undeclared.EncoderPaddingSamples = 0, 0
-	stampGapless(choices, []store.MediaFileStream{undeclared}, aac, 0)
+	stampGapless(choices, []store.MediaFileStream{undeclared}, aac)
 	if choices[0].Gapless != nil {
 		t.Fatalf("undeclared source direct play gapless = %+v", choices[0].Gapless)
 	}
@@ -174,7 +223,7 @@ func TestTranscodedGaplessPiecesJoinWithoutGap(t *testing.T) {
 		}
 		streams := gaplessStoreStreams(probe)
 		choices := []StreamChoice{{ID: "hls-piece", Kind: "hls"}}
-		stampGapless(choices, streams, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, 0)
+		stampGapless(choices, streams, ffmpeg.AudioProfile{Codec: "aac", Channels: 2})
 		trim := choices[0].Gapless
 		if trim == nil {
 			t.Fatalf("piece %d: no gapless trim for streams %+v", i, streams)
