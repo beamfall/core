@@ -67,7 +67,7 @@ type HydrationRehydrator interface {
 
 // HydrationAdditiveMapper is the optional HydrationRehydrator companion that
 // makes a re-hydration additive: the replace rewrites only the rows hydration
-// wrote, so a credit a scraper wrote survives a re-tag (audiobooks design
+// wrote, so a credit a scraper wrote survives a re-tag (spoken-word design
 // §3.2 and §9, decision 7). A rehydrator without it replaces every unlocked
 // row the plan's relation names carry, except a local sidecar's.
 type HydrationAdditiveMapper interface {

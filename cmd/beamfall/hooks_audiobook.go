@@ -15,7 +15,7 @@ func (audiobookScanParser) UseFolderPoster() {}
 // links on the Media (ADR-0055 amendment A). Every plan is marked
 // complete. A re-tagged file re-hydrates (CORE-3021): the replace is
 // additive, so the credits the old tags wrote are rewritten and a credit a
-// scraper wrote survives (audiobooks design §3.2 and §9, decision 7).
+// scraper wrote survives (spoken-word design §3.2 and §9, decision 7).
 // Audiobookshelf sidecars beside the file (metadata.json, OPF, desc.txt) are
 // read as the local tier (CORE-3020). Titles do not fold: folding would let
 // two credits for one person land on one credited-on row, the later role
@@ -62,7 +62,7 @@ func (relationHydrationMapper) DecideHydrationWrite(recorded, current string) ap
 }
 
 // KeepsWrittenRelations makes the re-hydration replace additive: tags never
-// delete a scraper's credits (audiobooks design §9, decision 7).
+// delete a scraper's credits (spoken-word design §9, decision 7).
 func (relationHydrationMapper) KeepsWrittenRelations() {}
 
 // SidecarSignatureField and SidecarSignature let a rescan re-read a book's
