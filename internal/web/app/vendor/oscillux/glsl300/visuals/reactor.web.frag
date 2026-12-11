@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -1071,7 +1074,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 arcCol = palRoleTrace(0.12 + 0.18 * float(hid) + 0.25 * turn + 0.1 * u.spectralCentroid, u);
         col += arcCol * inGroove * (2.5 + 2.5 * lvl) * flow;
         // the shockwave washes over the metal as it passes
-        col += shCol * shA * exp(-pow((r - shR) / (shW * 0.6), 2.0)) * (0.1 + 1.2 * fres) * 0.7;
+        col += shCol * shA * exp(-sq((r - shR) / (shW * 0.6))) * (0.1 + 1.2 * fres) * 0.7;
         // light strips on the magnet blocks
         if (hid == nRing - 1) {
             float tag = (1.0 - smoothstep(0.02, 0.035, abs(q.y - s.z - 0.04))) * step(s.x + 0.1, rq);
@@ -1127,7 +1130,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             col += rcWall(rw, coreLight, coolFill, 1.0, u) * fres * (0.3 + 0.7 * wet) * (1.0 - 0.8 * seam);
             // a glowing guide ring set in the floor under the core
             float fr = length(pos.xz);
-            float guide = exp(-pow((fr - 5.2) * 10.0, 2.0)) + 0.5 * exp(-pow((fr - 6.0) * 16.0, 2.0));
+            float guide = exp(-sq((fr - 5.2) * 10.0)) + 0.5 * exp(-sq((fr - 6.0) * 16.0));
             col += palRoleTrace(0.4 + 0.05 * sin(atan2_(pos.z, pos.x) * 3.0), u) * guide * (0.6 + 0.1 * u.level + 0.05 * swell);
             // the shockwave's footprint racing out over the wet floor, and its mirror
             float fq = length(pos.xz) - gwR;
@@ -1158,7 +1161,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             float pulse = 0.55 + 0.45 * sin(abs(yb) * 3.0 + tm * 2.0);
             float beam = exp(-db * db * 900.0) * 1.6 + exp(-db * db * 40.0) * 0.12;
             col += palRoleTrace(0.62 + 0.1 * u.spectralCentroid, u) * beam * pulse * (1.0 + 0.15 * u.level + 0.05 * swell)
-                   * smoothstep(9.0, 2.0, abs(yb));
+                   * (1.0 - smoothstep(2.0, 9.0, abs(yb)));
         }
     }
 
@@ -1202,7 +1205,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float h = shR * shR - dperp * dperp;
         float cap = sqrt(2.0 * shR * shW);
         float sOut = sqrt(max(h, 0.0));
-        float g = h > 0.0 ? min(shR * shW / max(sOut, 1e-3), cap) : cap * exp(-pow((dperp - shR) / shW, 2.0));
+        float g = h > 0.0 ? min(shR * shW / max(sOut, 1e-3), cap) : cap * exp(-sq((dperp - shR) / shW));
         float tn = tc - sOut, tf = tc + sOut;
         float vis = (tn > 0.0 && tn < tSurf ? 1.0 : 0.0) + (tf > 0.0 && tf < tSurf ? 0.7 : 0.0);
         vec3 dn = normalize(ro + rd * max(tn, 0.0) + 1e-4);

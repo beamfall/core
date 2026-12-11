@@ -293,6 +293,7 @@ export const oscillux_flash_region_from_linear_rgb: (a: number, b: number, c: nu
 export const oscillux_governor_config_default: (a: number) => number;
 export const oscillux_governor_destroy: (a: number) => void;
 export const oscillux_governor_reset: (a: number, b: number) => number;
+export const oscillux_limiter_destroy: (a: number) => void;
 export const oscillux_limiter_policy_default: (a: number) => number;
 export const oscillux_limiter_reset: (a: number) => number;
 export const oscillux_mapping_config_default: (a: number) => number;
@@ -401,7 +402,6 @@ export const mapper_processExt: (a: number, b: number, c: number, d: number) => 
 export const mapper_processFrame: (a: number, b: number) => number;
 export const mapper_processFrameExt: (a: number, b: number) => number;
 export const mapper_reset: (a: number) => number;
-export const oscillux_limiter_destroy: (a: number) => void;
 export const mapper_setLevelSource: (a: number, b: number) => number;
 export const mapper_spectrum: (a: number, b: number) => number;
 export const mapper_value: (a: number, b: number) => [number, number];

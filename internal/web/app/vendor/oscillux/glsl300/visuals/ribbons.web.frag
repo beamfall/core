@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -931,7 +934,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     vec2 ring = rbRing(rd, ringRx, ringR);
     float ringPulse = 0.55 + 0.35 * lvl;
     // a bright bead runs round the ring with the flow, so the hoop reads as metal
-    float ang = atan(rd.y / ringR, rd.x / ringRx);
+    float ang = atan2_(rd.y / ringR, rd.x / ringRx);
     float bd = mod(ang - base * 2.0 + 3.14159265, RB_TAU) - 3.14159265;
     float bead = 1.0 + 1.2 * exp(-bd * bd * 6.0);
     float ringLine = (exp(-ring.x / (px * 2.2)) + 0.3 * exp(-ring.x * 70.0)) * bead;
@@ -945,9 +948,9 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
     // teal rim light from the lower right; the key comes from the ring
     vec3 L2 = normalize(vec3(0.6, -0.55, 0.35));
     vec3 V = vec3(0.0, 0.0, 1.0);
-    vec3 H2 = normalize(L2 + V);
+    vec3 H2 = safeNorm(L2 + V);
     vec3 Lr = normalize(vec3(-rd, 0.35));
-    vec3 Hr = normalize(Lr + V);
+    vec3 Hr = safeNorm(Lr + V);
     float rDist = dot(rd, rd);
     float keyI = 0.35 + 1.1 / (1.0 + rDist * 5.0);
     float thread = exp(-rd.x * rd.x * 60.0);   // ribbons glow where they pass through

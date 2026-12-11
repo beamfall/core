@@ -405,48 +405,44 @@ ivec3 limiterToward(uvec4 t, uint allowed, ivec3 a, ivec3 b, ivec3 h) {
     return limiterMix(a, b, 256 - at);
 }
 
-// Whether luma code v is at most lim (atMost) or at least lim.
-bool limiterLumaOk(int v, int lim, bool atMost) {
-    return atMost ? v <= lim : v >= lim;
-}
-
 // How many steps from b the nearest mix from a is, of those searched (limiterNearStep), whose
-// luma is at most lim (atMost) or at least lim; 256, a itself, when none is.
-int limiterLumaToward(ivec3 a, ivec3 b, int lim, bool atMost) {
+// luma is at least lim; 256, a itself, when none is.
+int limiterLumaToward(ivec3 a, ivec3 b, int lim) {
     int at = 256;
     for (int n = 1; n <= NEAR_STEPS; n++) {
         int s = limiterNearStep(n);
-        if (limiterLumaOk(limiterLuma(limiterMix(a, b, 256 - s)), lim, atMost)) { at = s; break; }
+        if (limiterLuma(limiterMix(a, b, 256 - s)) >= lim) { at = s; break; }
     }
     int far = at;
     for (int n = NEAR_FILL; n >= 1; n--) {
-        if (far > 16 && limiterLumaOk(limiterLuma(limiterMix(a, b, 256 - (far - n))), lim, atMost)) { at = far - n; break; }
+        if (far > 16 && limiterLuma(limiterMix(a, b, 256 - (far - n))) >= lim) { at = far - n; break; }
     }
     return at;
 }
 
-// How far (of 256) a pixel denied a rise moves each frame from the previous output's hue toward
-// the input's (limiterDim).
-const int CHROMA_K = 32;
+// Display values c at full gain (brightest channel 255), each 255 c / max rounded half up; black
+// stays black (limiterDim).
+ivec3 limiterFullGain(ivec3 c) {
+    int m = max(c.r, max(c.g, c.b));
+    if (m == 0) return ivec3(0);
+    return (510 * c + m) / (2 * m);
+}
 
-// The colour a held pixel shows (output.glsl): the input c with its luma moved into the band the
-// luma tracker does not fire in; then, if a tracker would still fire outside `allowed` (the
-// directions the input fires and the grant admitted), the furthest safe step from the grey of that
-// luma toward it, or else from the previous output h, which fires nothing, toward the input. To
-// raise the luma the input is mixed with the least of the previous output that reaches the band
-// (the light a pixel may not yet lose is the light it showed). To lower it the previous output is
-// mixed toward the input as far as the band allows, then CHROMA_K / 256 of the way toward the
-// input scaled toward black to the band's top (that scaled input alone if the mix is over the
-// band): over black this is the input dimmed, and over lit content the pixel keeps its hue on the
-// first frame and takes the input's over the next few, so a white line crossing a coloured glow
-// does not show as a grey one beside it. Both stop at `top`, the band's ceiling less the room
-// above what the pixel showed times (input - ceiling) / input and three times the shown luma over
-// the ceiling (at most one): a lit pixel whose input is far over the band stays near what it
-// showed, so a bright ring crossing a lit fill leaves no second ring where it now is, and a pixel
-// that was black still goes to the ceiling. The band, from limiterTrackStep: a fall fires from a
-// step below the tracker's high (its peak when rising, its reference when falling) if that is
-// below the dark threshold, and a rise from a step above its low unless the low is at or above
-// the dark threshold. Every step is integer, as in the model.
+// The colour a held pixel shows (output.glsl), heldColour in the model: the input c with its luma
+// moved into the band the luma tracker does not fire in; then, if a tracker would still fire
+// outside `allowed` (the directions the input fires and the grant admitted), the furthest safe
+// step from the grey of that luma toward it, or else from the previous output h, which fires
+// nothing, toward the input. Only that last fallback carries the previous output's colour
+// (CORE-3281, CORE-3327: no ghost). To lower the luma the input is scaled toward black to `top`,
+// the band's ceiling less the room above what the pixel showed times (input - ceiling) / input and
+// three times the shown luma over the ceiling (at most one): a lit pixel whose input is far over
+// the band stays near what it showed, so a bright ring crossing a lit fill leaves no second ring
+// where it now is, and a pixel that was black goes to the ceiling. To raise it the input is mixed
+// toward itself at full gain as little as reaches the band, or when full gain does not, that is
+// mixed toward white. The band, from limiterTrackStep: a fall fires from a step below the
+// tracker's high (its peak when rising, its reference when falling) if that is below the dark
+// threshold, and a rise from a step above its low unless the low is at or above the dark
+// threshold. Every step is integer, as in the model.
 ivec3 limiterDim(uvec4 t, uint allowed, ivec3 c, ivec3 h) {
     int ext = int(t.x & LUMA_MASK);
     int dist = int(t.y & 4095u);
@@ -468,10 +464,10 @@ ivec3 limiterDim(uvec4 t, uint allowed, ivec3 c, ivec3 h) {
             if (limiterLuma((c * mid + 127) / 255) <= top) lo = mid; else hi = mid;
         }
         d = (c * lo + 127) / 255;
-        ivec3 e = limiterMix(limiterMix(h, c, 256 - limiterLumaToward(h, c, top, true)), d, CHROMA_K);
-        if (limiterLuma(e) <= top) d = e;
     } else if (v < lowest) {
-        d = limiterMix(h, c, 256 - limiterLumaToward(h, c, lowest, false));
+        ivec3 f = limiterFullGain(c);
+        if (limiterLuma(f) >= lowest) d = limiterMix(f, c, 256 - limiterLumaToward(f, c, lowest));
+        else d = limiterMix(ivec3(255), f, 256 - limiterLumaToward(ivec3(255), f, lowest));
     }
     if (limiterSafe(t, allowed, d, h)) return d;
     int w = limiterLuma(d);

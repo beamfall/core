@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -913,8 +916,8 @@ float pglCylOut(vec3 o, vec3 d, vec4 tw, out vec3 n) {
 // Studio surround seen in reflections: two tall softboxes, a top panel.
 vec3 pglEnv(vec3 d, PglPal P) {
     float az = atan2_(d.x, -d.z);
-    float strip = exp(-pow((az - 0.95) * 7.0, 2.0)) + 0.7 * exp(-pow((az + 1.25) * 6.0, 2.0));
-    strip *= smoothstep(-0.15, 0.1, d.y) * smoothstep(0.9, 0.4, d.y);
+    float strip = exp(-sq((az - 0.95) * 7.0)) + 0.7 * exp(-sq((az + 1.25) * 6.0));
+    strip *= smoothstep(-0.15, 0.1, d.y) * (1.0 - smoothstep(0.4, 0.9, d.y));
     float top = smoothstep(0.75, 0.95, d.y);
     vec3 col = vec3(1.0, 0.97, 0.92) * strip * 2.6 + P.fogTop * top * 0.7;
     return col + P.d * 0.012;
@@ -966,13 +969,13 @@ vec3 pglCaustic(vec2 fp, VisualUniforms u, float density, float hAmt, int nx, ve
             float across = fp.x - tw.x;
             if (along < tw.z) continue;
             float wdt = tw.z * abs(1.0 - along / (f * tw.z)) + 0.015;
-            float fade = smoothstep(tw.z, tw.z * 1.6, along) * smoothstep(2.4, 0.9, along)
-                       * smoothstep(0.45, 0.2, wdt) * min(tw.w, 2.0);
+            float fade = smoothstep(tw.z, tw.z * 1.6, along) * (1.0 - smoothstep(0.9, 2.4, along))
+                       * (1.0 - smoothstep(0.2, 0.45, wdt)) * min(tw.w, 2.0);
             float gain = min(tw.z / wdt, 5.0) * fade;
             // the glass splits the line into a fringe of colour at its edges
-            vec3 line = vec3(exp(-pow((across - 0.25 * wdt) / wdt, 2.0)),
-                             exp(-pow(across / wdt, 2.0)),
-                             exp(-pow((across + 0.25 * wdt) / wdt, 2.0)));
+            vec3 line = vec3(exp(-sq((across - 0.25 * wdt) / wdt)),
+                             exp(-sq(across / wdt)),
+                             exp(-sq((across + 0.25 * wdt) / wdt)));
             acc += line * gain;
         }
     }
@@ -1092,7 +1095,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
                 float cph = fract(u.beatPhase + hk);
                 float climb = cph * twHit.w;
                 // it fades in at the foot and out at the top, so the wrap never pops
-                float pulse = exp(-pow((hp.y - climb) * 5.0, 2.0)) * sin(3.14159 * cph) * 0.05;
+                float pulse = exp(-sq((hp.y - climb) * 5.0)) * sin(3.14159 * cph) * 0.05;
                 // rings fade out before they crowd below a few pixels apart
                 ring *= 1.0 - smoothstep(0.02, 0.045, px);
                 vec3 ringC = mix(hue, rimC, 0.25) * 1.2;
@@ -1161,7 +1164,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
 
     // haze in front of the screen and a glow at its foot
     col += P.fogLow * 0.03 * exp(-abs(p.y + 0.35) * 3.0);
-    col *= 0.45 + 0.55 * smoothstep(1.95, 0.55, length(p * vec2(0.8, 1.0)));
+    col *= 0.45 + 0.55 * (1.0 - smoothstep(0.55, 1.95, length(p * vec2(0.8, 1.0))));
     return col;   // linear HDR; the host tonemaps
 }
 

@@ -405,48 +405,44 @@ ivec3 limiterToward(uvec4 t, uint allowed, ivec3 a, ivec3 b, ivec3 h) {
     return limiterMix(a, b, 256 - at);
 }
 
-// Whether luma code v is at most lim (atMost) or at least lim.
-bool limiterLumaOk(int v, int lim, bool atMost) {
-    return atMost ? v <= lim : v >= lim;
-}
-
 // How many steps from b the nearest mix from a is, of those searched (limiterNearStep), whose
-// luma is at most lim (atMost) or at least lim; 256, a itself, when none is.
-int limiterLumaToward(ivec3 a, ivec3 b, int lim, bool atMost) {
+// luma is at least lim; 256, a itself, when none is.
+int limiterLumaToward(ivec3 a, ivec3 b, int lim) {
     int at = 256;
     for (int n = 1; n <= NEAR_STEPS; n++) {
         int s = limiterNearStep(n);
-        if (limiterLumaOk(limiterLuma(limiterMix(a, b, 256 - s)), lim, atMost)) { at = s; break; }
+        if (limiterLuma(limiterMix(a, b, 256 - s)) >= lim) { at = s; break; }
     }
     int far = at;
     for (int n = NEAR_FILL; n >= 1; n--) {
-        if (far > 16 && limiterLumaOk(limiterLuma(limiterMix(a, b, 256 - (far - n))), lim, atMost)) { at = far - n; break; }
+        if (far > 16 && limiterLuma(limiterMix(a, b, 256 - (far - n))) >= lim) { at = far - n; break; }
     }
     return at;
 }
 
-// How far (of 256) a pixel denied a rise moves each frame from the previous output's hue toward
-// the input's (limiterDim).
-const int CHROMA_K = 32;
+// Display values c at full gain (brightest channel 255), each 255 c / max rounded half up; black
+// stays black (limiterDim).
+ivec3 limiterFullGain(ivec3 c) {
+    int m = max(c.r, max(c.g, c.b));
+    if (m == 0) return ivec3(0);
+    return (510 * c + m) / (2 * m);
+}
 
-// The colour a held pixel shows (output.glsl): the input c with its luma moved into the band the
-// luma tracker does not fire in; then, if a tracker would still fire outside `allowed` (the
-// directions the input fires and the grant admitted), the furthest safe step from the grey of that
-// luma toward it, or else from the previous output h, which fires nothing, toward the input. To
-// raise the luma the input is mixed with the least of the previous output that reaches the band
-// (the light a pixel may not yet lose is the light it showed). To lower it the previous output is
-// mixed toward the input as far as the band allows, then CHROMA_K / 256 of the way toward the
-// input scaled toward black to the band's top (that scaled input alone if the mix is over the
-// band): over black this is the input dimmed, and over lit content the pixel keeps its hue on the
-// first frame and takes the input's over the next few, so a white line crossing a coloured glow
-// does not show as a grey one beside it. Both stop at `top`, the band's ceiling less the room
-// above what the pixel showed times (input - ceiling) / input and three times the shown luma over
-// the ceiling (at most one): a lit pixel whose input is far over the band stays near what it
-// showed, so a bright ring crossing a lit fill leaves no second ring where it now is, and a pixel
-// that was black still goes to the ceiling. The band, from limiterTrackStep: a fall fires from a
-// step below the tracker's high (its peak when rising, its reference when falling) if that is
-// below the dark threshold, and a rise from a step above its low unless the low is at or above
-// the dark threshold. Every step is integer, as in the model.
+// The colour a held pixel shows (output.glsl), heldColour in the model: the input c with its luma
+// moved into the band the luma tracker does not fire in; then, if a tracker would still fire
+// outside `allowed` (the directions the input fires and the grant admitted), the furthest safe
+// step from the grey of that luma toward it, or else from the previous output h, which fires
+// nothing, toward the input. Only that last fallback carries the previous output's colour
+// (CORE-3281, CORE-3327: no ghost). To lower the luma the input is scaled toward black to `top`,
+// the band's ceiling less the room above what the pixel showed times (input - ceiling) / input and
+// three times the shown luma over the ceiling (at most one): a lit pixel whose input is far over
+// the band stays near what it showed, so a bright ring crossing a lit fill leaves no second ring
+// where it now is, and a pixel that was black goes to the ceiling. To raise it the input is mixed
+// toward itself at full gain as little as reaches the band, or when full gain does not, that is
+// mixed toward white. The band, from limiterTrackStep: a fall fires from a step below the
+// tracker's high (its peak when rising, its reference when falling) if that is below the dark
+// threshold, and a rise from a step above its low unless the low is at or above the dark
+// threshold. Every step is integer, as in the model.
 ivec3 limiterDim(uvec4 t, uint allowed, ivec3 c, ivec3 h) {
     int ext = int(t.x & LUMA_MASK);
     int dist = int(t.y & 4095u);
@@ -468,10 +464,10 @@ ivec3 limiterDim(uvec4 t, uint allowed, ivec3 c, ivec3 h) {
             if (limiterLuma((c * mid + 127) / 255) <= top) lo = mid; else hi = mid;
         }
         d = (c * lo + 127) / 255;
-        ivec3 e = limiterMix(limiterMix(h, c, 256 - limiterLumaToward(h, c, top, true)), d, CHROMA_K);
-        if (limiterLuma(e) <= top) d = e;
     } else if (v < lowest) {
-        d = limiterMix(h, c, 256 - limiterLumaToward(h, c, lowest, false));
+        ivec3 f = limiterFullGain(c);
+        if (limiterLuma(f) >= lowest) d = limiterMix(f, c, 256 - limiterLumaToward(f, c, lowest));
+        else d = limiterMix(ivec3(255), f, 256 - limiterLumaToward(ivec3(255), f, lowest));
     }
     if (limiterSafe(t, allowed, d, h)) return d;
     int w = limiterLuma(d);
@@ -492,28 +488,62 @@ ivec3 limiterBytes(vec3 c) {
     return ivec3(round(c * 255.0));
 }
 // SPDX-License-Identifier: AGPL-3.0-only
-// Pass 4, windows: one fragment per cell origin (16 x 9). With a sub-block window (lu.limiter1.zw
-// nonzero) it passes on the cells pass's flag for the window origins at this cell's sub-blocks.
-// Otherwise it sums the cells pass's counts over the cols x rows cells from this origin and flags
-// a sum over the area limit (more than limit pixels); an origin whose window would leave the grid
-// flags nothing. Running the windows in parallel keeps the single-fragment grant pass short. Input
-// uC; output oW = (over, 0, 0, 0). The limit is an integer below 2^24, exact in a float; a window
-// holds under 2^27 pixels.
+// Pass 4, windows: one fragment per cell (16 x 9). Marks which of the cell's 4 x 4 sub-blocks lie
+// inside no window over the area limit (bit 4 j + i for the sub-block i right of and j below the
+// cell's first): the output pass holds a pixel only in the others (CORE-3281), and the grant pass
+// asks the grant when any cell has one. The mask marks the released sub-blocks so that a
+// zero-filled R32UI texture a host binds in its place holds frame-wide as before CORE-3281 (an
+// unbound uW is not that: left at unit 0 it collides with uFrame and the draw is rejected). With a
+// sub-block window (lu.limiter1.zw, bcols x brows sub-blocks) it places each over origin the cells
+// pass flagged whose window reaches this cell, from the cells whose origins lie up to a window left
+// of and above it: at most (bcols + 6) / 4 x (brows + 6) / 4 cells. Otherwise it sums the cells pass's counts over the cols x rows cells from each origin
+// whose window holds this cell, and marks the whole cell when one sum is over the area limit (more
+// than limit pixels); an origin whose window would leave the grid counts nothing. Input uC; output
+// oW = (sub-blocks inside no over window, 0, 0, 0). The limit is an integer below 2^24, exact in a
+// float; a window holds under 2^27 pixels.
 
 void main() {
-    ivec2 o = ivec2(gl_FragCoord.xy);
-    int cols = int(lu.limiter0.x);
-    int rows = int(lu.limiter0.y);
-    uint limit = uint(lu.limiter0.z);
-    uint over = 0u;
-    if (lu.limiter1.z > 0.0 && lu.limiter1.w > 0.0) {
-        over = LIM_U(uC, o).z;
-    } else if (o.x + cols <= GRID_X && o.y + rows <= GRID_Y) {
-        uint sum = 0u;
-        for (int y = o.y; y < o.y + rows; y++) {
-            for (int x = o.x; x < o.x + cols; x++) sum += LIM_U(uC, ivec2(x, y)).x;
+    ivec2 cell = ivec2(gl_FragCoord.xy);
+    ivec2 b0 = cell * SUB;
+    uint mask = 0u;
+    int bc = int(lu.limiter1.z);
+    int br = int(lu.limiter1.w);
+    if (bc > 0 && br > 0) {
+        // An origin's window reaches this cell when the origin is at most bc - 1 sub-blocks left of
+        // its last column and br - 1 above its last row.
+        ivec2 o0 = max(b0 - ivec2(bc, br) + 1, ivec2(0)) / SUB;
+        // A full mask cannot grow, so the search stops there.
+        for (int oy = o0.y; oy <= cell.y && mask != 65535u; oy++) {
+            for (int ox = o0.x; ox <= cell.x && mask != 65535u; ox++) {
+                uint over = LIM_U(uC, ivec2(ox, oy)).z;
+                if (over == 0u) continue;
+                for (int k = 0; k < 16; k++) {
+                    if (((over >> uint(k)) & 1u) == 0u) continue;
+                    // The window from origin (x, y) covers sub-blocks [x, x + bc) x [y, y + br),
+                    // here the cell's columns xa..xb and rows ya..yb.
+                    ivec2 org = ivec2(ox, oy) * SUB + ivec2(k % SUB, k / SUB);
+                    ivec2 lo = max(org, b0) - b0;
+                    ivec2 hi = min(org + ivec2(bc, br), b0 + SUB) - b0;
+                    if (lo.x >= hi.x || lo.y >= hi.y) continue;
+                    uint row = ((1u << uint(hi.x)) - 1u) & ~((1u << uint(lo.x)) - 1u);
+                    for (int j = lo.y; j < hi.y; j++) mask |= row << uint(4 * j);
+                }
+            }
         }
-        over = sum > limit ? 1u : 0u;
+    } else {
+        int cols = int(lu.limiter0.x);
+        int rows = int(lu.limiter0.y);
+        uint limit = uint(lu.limiter0.z);
+        for (int oy = max(cell.y - rows + 1, 0); oy <= cell.y && mask == 0u; oy++) {
+            for (int ox = max(cell.x - cols + 1, 0); ox <= cell.x && mask == 0u; ox++) {
+                if (ox + cols > GRID_X || oy + rows > GRID_Y) continue;
+                uint sum = 0u;
+                for (int y = oy; y < oy + rows; y++) {
+                    for (int x = ox; x < ox + cols; x++) sum += LIM_U(uC, ivec2(x, y)).x;
+                }
+                if (sum > limit) mask = 65535u;
+            }
+        }
     }
-    oW = uvec4(over, 0u, 0u, 0u);
+    oW = uvec4(~mask & 65535u, 0u, 0u, 0u);
 }

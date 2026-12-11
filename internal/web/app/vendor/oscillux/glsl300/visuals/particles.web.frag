@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -844,7 +847,7 @@ vec4 ptHash41(float p) {
 float ptBokeh(float d, float r, float sharp) {
     float aa = 0.12 * r;
     float body = 1.0 - smoothstep(r - aa, r + aa, d);
-    float rim = exp(-pow((d - r * 0.84) / max(r * 0.13, 1e-4), 2.0)) * body;
+    float rim = exp(-sq((d - r * 0.84) / max(r * 0.13, 1e-4))) * body;
     float hot = exp(-d * d / max(r * r * 0.08, 1e-8));
     float halo = exp(-d * d / max(r * r * 2.5, 1e-8)) * 0.12;
     return body * (0.5 + 0.3 * sharp) + rim * 0.4 * (1.0 - sharp) + hot * sharp * 5.0 + halo;
@@ -865,10 +868,10 @@ vec3 ptShell(vec3 ro, vec3 rd, vec3 fw, vec4 geo, vec4 mot, vec4 lens, vec3 c0, 
     float disc = qb * qb - qa * qc;
     vec3 acc = vec3(0.0);
     if (disc <= 0.0 || abs(qa) < 1e-4) return acc;
-    float sq = sqrt(disc);
+    float sqD = sqrt(disc);
     float nsec = floor(6.2831853 * r0 / cw + 0.5);
     for (int root = 0; root < 2; root++) {
-        float t = (-qb + (root == 0 ? -sq : sq)) / qa;
+        float t = (-qb + (root == 0 ? -sqD : sqD)) / qa;
         if (t < 0.05) continue;
         vec3 hp = ro + rd * t;
         if (hp.y < PT_FLOOR || hp.y > PT_TOP) continue;
@@ -919,7 +922,7 @@ vec3 ptShell(vec3 ro, vec3 rd, vec3 fw, vec4 geo, vec4 mot, vec4 lens, vec3 c0, 
             vec3 pc = mix(c0, c1, smoothstep(0.1, 0.9, hy));
             pc = mix(pc, vec3(2.4, 2.1, 1.8) * luma(pc) + pc, hotP * 0.6);
             // the beat's ignition front sweeping up the column
-            float wv = exp(-pow((py - wave.x) * 3.2, 2.0)) * wave.y;
+            float wv = exp(-sq((py - wave.x) * 3.2)) * wave.y;
             pc = mix(pc, cHot, saturate(wv * 0.4));
             float gain = lens.z * edge * (0.6 + 0.8 * h.w) * sz * sz / (rw * rw) * (1.0 + 0.5 * wv);
             // the tail fades behind the head
@@ -1022,7 +1025,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         if (!onFloor || tca < tf) {
             float rise = vnoise(vec2(yat * 2.6 - flow * 2.0, dax * 3.0 + 1.7));
             float lit = (0.9 + 0.25 * u.level + 0.08 * eb) * span * (0.55 + 0.9 * rise)
-                      * (1.0 + 0.6 * wave.y * exp(-pow((yat - wave.x) * 2.5, 2.0)));
+                      * (1.0 + 0.6 * wave.y * exp(-sq((yat - wave.x) * 2.5)));
             col += peakWhite(coreCol, 0.25) * exp(-dax * dax * 45.0) * 0.22 * lit;
             col += coreCol * (exp(-dax * dax * 8.0) * 0.12 + exp(-dax * dax * 1.0) * 0.03) * lit;
         }
@@ -1036,7 +1039,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float fr = length(fpos.xz);
         float eb = bandAt(u, 0.06);
         vec3 pool = coreCol * (0.8 + 0.2 * u.level + 0.08 * eb) / (fr * fr * 1.5 + 0.25)
-                  + palVisual(0.45, u) * 0.3 / (pow(fr - 1.2 * burst, 2.0) * 3.0 + 0.4);
+                  + palVisual(0.45, u) * 0.3 / (sq(fr - 1.2 * burst) * 3.0 + 0.4);
         float spec = 0.7 + 0.3 * vnoise(fpos.xz * 3.3);
         vec3 flo = pool * 0.03 * spec * exp(-tf * 0.06) * pulse + refl * fres * 2.4
                   + palVisual(0.6, u) * 0.006 * exp(-rrd.y * 9.0) * fres * 2.0;

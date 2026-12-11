@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -924,8 +927,8 @@ vec3 chFloor(vec2 xz, float ph, ChRig k) {
     float a = atan2_(xz.y, xz.x);
     float rg = abs(fract(r * 1.1 - ph * 0.004) - 0.5);
     float ring = smoothstep(0.04 + 0.015 * r, 0.0, rg) * k.flE;
-    float sp = smoothstep(0.03, 0.0, abs(fract(a * 1.909859 + ph * 0.003) - 0.5) * r * 0.5);
-    float fall = smoothstep(9.0, 3.5, r) / (1.0 + r * r * 0.05);
+    float sp = (1.0 - smoothstep(0.0, 0.03, abs(fract(a * 1.909859 + ph * 0.003) - 0.5) * r * 0.5));
+    float fall = (1.0 - smoothstep(3.5, 9.0, r)) / (1.0 + r * r * 0.05);
     vec3 c = mix(k.fa, k.fb, saturate(r * 0.12)) * ring * fall * 0.5;
     c += k.k18 * sp * fall * smoothstep(1.0, 3.0, r) * 0.25;
     // the beat ring: born under the bodies, racing out with a fading wake
@@ -948,7 +951,7 @@ vec3 chEnv(vec3 d, float ph, ChRig k, float direct) {
     c += mix(k.wa, k.wb, 0.5 + 0.5 * sin(phi * 2.0 + ph * 0.01)) * smoothstep(0.0, 0.7, y) * mix(0.04, 0.012, direct);
     // below the horizon the glass floor's rings, so each body carries the
     // floor's pattern on its lower half
-    float fl = smoothstep(-0.02, -0.12, y);
+    float fl = (1.0 - smoothstep(-0.12, -0.02, y));
     if (fl > 0.0) {
         vec2 fxz = d.xz * (CH_FLOOR / max(-y, 0.03));
         c += (chFloor(fxz, ph, k) * 3.0 + k.s4 * 0.004) * fl * mix(1.0, 0.25, direct);
@@ -973,7 +976,7 @@ vec3 chEnv(vec3 d, float ph, ChRig k, float direct) {
     c += mix(k.k92, k.wa, 0.5 - 0.5 * P2.y) * P2.x * pk * k.e2;
     c += mix(k.k55, k.k92, 0.5 + 0.5 * P3.y) * P3.x * pk * k.e3;
     // thin strip lights between them, each on its own band
-    float sv = smoothstep(-0.5, -0.2, y) * smoothstep(0.9, 0.6, y);
+    float sv = smoothstep(-0.5, -0.2, y) * (1.0 - smoothstep(0.6, 0.9, y));
     if (sv > 0.0) {
         for (int i = 0; i < 5; i++) {
             float fi = float(i);
@@ -1046,7 +1049,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             bc.x = mod(bc.x + 2.4, 4.8) - 2.4;
             float br = 0.05 + 0.1 * fract(fi * 0.618);
             float dd = length(p - bc) - br;
-            float disc = smoothstep(0.02, -0.01, dd) * (0.6 + 0.4 * smoothstep(-br, 0.0, dd));
+            float disc = (1.0 - smoothstep(-0.01, 0.02, dd)) * (0.6 + 0.4 * smoothstep(-br, 0.0, dd));
             vec3 dc = i % 3 == 0 ? k.k18 : i % 3 == 1 ? k.k92 : k.k80;
             col += dc * disc * (0.05 + 0.04 * saturate(u.level));
         }
@@ -1076,7 +1079,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
             mir = mix(mir * (1.0 - cov), mir, best < 1e3 ? cov : 0.0);
             float ff = 0.05 + 0.4 * pow(1.0 - abs(rd.y), 4.0);
             vec3 fc = chFloor(fp.xz, ph, k) + mir * ff * refl;
-            col = mix(col, fc, exp(-tf * 0.08) * smoothstep(-0.01, -0.06, rd.y));
+            col = mix(col, fc, exp(-tf * 0.08) * (1.0 - smoothstep(-0.06, -0.01, rd.y)));
         }
     } else {
         vec3 pos = ro + rd * t;
@@ -1119,7 +1122,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec3 tint = mix(vec3(1.0), k.s2, 0.10);
         // a thin-film sheen on the grazing edges
         vec3 film = 0.55 + 0.55 * cos(6.2831853 * (ndv * 1.7 + vec3(0.0, 0.33, 0.67) + ph * 0.002));
-        tint = mix(tint, film, pow(1.0 - ndv, 2.0) * 0.6);
+        tint = mix(tint, film, sq(1.0 - ndv) * 0.6);
         // cheap occlusion in the creases where bodies merge
         float ao = saturate(0.4 + 0.6 * chMap(pos + nor * 0.15, b0, b1, b2, b3, b4, b5, b6, nb, rip, wob) / 0.15);
         col = rc * fr * tint * refl * ao;

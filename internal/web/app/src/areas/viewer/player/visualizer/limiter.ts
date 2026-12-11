@@ -70,7 +70,7 @@ const LIMITER_SAMPLERS: Record<(typeof LIMITER)[number], readonly string[]> = {
   cells: ["uS"],
   windows: ["uC"],
   grant: ["uC", "uW", "uG"],
-  output: ["uFrame", "uHist", "uTrack", "uG"],
+  output: ["uFrame", "uHist", "uTrack", "uG", "uW"],
 };
 
 /** A full-screen triangle from gl_VertexID, in the offscreen targets' top-left orientation. */
@@ -339,7 +339,7 @@ export class FrameLimiter {
     this.pass(cells, L.fC, 16, 9, [L.s]);
     this.pass(windows, L.fW, 16, 9, [L.c]);
     this.pass(grant, L.fG[b] as WebGLFramebuffer, 1, 1, [L.c, L.w, ga]);
-    this.pass(output, L.fOut[b] as WebGLFramebuffer, W, H, [frame, outA, trackA, gb]);
+    this.pass(output, L.fOut[b] as WebGLFramebuffer, W, H, [frame, outA, trackA, gb, L.w]);
     L.cur = b;
     this.spent = false;
   }

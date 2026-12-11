@@ -264,6 +264,7 @@ describe("Renderer geometry (CORE-2516)", () => {
     fS: unknown;
     fC: unknown;
     fW: unknown;
+    w: unknown;
     fG: unknown[];
     fOut: unknown[];
     cur: number;
@@ -400,6 +401,8 @@ describe("Renderer geometry (CORE-2516)", () => {
       L.fOut[L.cur],
     ]);
     expect((pass.mock.calls[0]?.[4] as unknown[])[0]).toBe(size.frame);
+    // CORE-3588: the output pass reads the windows pass's texture as uW, its fifth input.
+    expect((pass.mock.calls[5]?.[4] as unknown[])[4]).toBe(L.w);
     expect(blitFrom.at(-1)).toBe(L.fOut[L.cur]);
   });
 

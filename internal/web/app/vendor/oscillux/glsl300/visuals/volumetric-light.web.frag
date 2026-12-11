@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -1033,7 +1036,7 @@ vec3 vlPillarCol(vec3 hp, vec2 pn, vec3 rd, VLLight lt, vec3 amb) {
     float rim = pow(1.0 - saturate(dot(n, -rd)), 3.0);
     float ao = 0.6 + 0.4 * fl16 * fl16;
     // a carved band near the base and the capital
-    float mold = exp(-pow((hp.y - 0.45) * 9.0, 2.0)) + exp(-pow((hp.y - 6.6) * 7.0, 2.0));
+    float mold = exp(-sq((hp.y - 0.45) * 9.0)) + exp(-sq((hp.y - 6.6) * 7.0));
     // the haze's glow bounces softly onto the side facing the windows
     float bounce = 0.5 + 0.5 * dot(n, vec3(-1.0, 0.0, 0.0));
     return (s * dif * 0.4 + s2 * dif2 * 0.45) * ao + amb * (2.0 + 2.0 * mold) +
@@ -1086,7 +1089,7 @@ vec3 vlShade(vec3 ro, vec3 rd, float tHit, bool isPillar, vec2 pn, vec4 tPl, flo
         rip *= 0.85 + 0.3 * vnoise(hp.zy * vec2(23.0, 17.0));
         float glare = pow(saturate(-dot(rd, L)), 12.0);
         float lz = hp.z - (floor(hp.z / VL_SP) + 0.5) * VL_SP;
-        float halo = exp(-max(abs(lz) - 0.66, 0.0) * 3.0) * smoothstep(1.2, 2.2, hp.y) * smoothstep(7.4, 5.8, hp.y);
+        float halo = exp(-max(abs(lz) - 0.66, 0.0) * 3.0) * smoothstep(1.2, 2.2, hp.y) * (1.0 - smoothstep(5.8, 7.4, hp.y));
         col = g * (1.5 * rip + 6.0 * glare) + amb * stone * 1.5 + lt.sun * halo * stone * 0.02;
     } else if (tHit == tR) {
         // far wall: the oculi glowing cold, shaded windows below, and the
@@ -1103,7 +1106,7 @@ vec3 vlShade(vec3 ro, vec3 rd, float tHit, bool isPillar, vec2 pn, vec4 tPl, flo
               oc * (2.0 * rip + 5.0 * glare2) + lt.cool * halo * stone * 0.03 * (1.0 + lt.flare);
     } else if (tHit == tC) {
         // ribbed vault catching a little of the light below
-        float beam = smoothstep(0.3, 0.05, abs(fract(hp.z / VL_SP) - 0.5) * VL_SP);
+        float beam = (1.0 - smoothstep(0.05, 0.3, abs(fract(hp.z / VL_SP) - 0.5) * VL_SP));
         float side = smoothstep(0.0, 4.0, abs(hp.x));
         col = amb * (0.6 + beam) * 1.5 + (lt.sun * 0.012 + lt.cool * 0.01) * beam * side;
     }
