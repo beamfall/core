@@ -287,3 +287,19 @@ describe("SubscriptionsPage", () => {
     expect(screen.getByRole("button", { name: "Remove key" })).toBeInTheDocument();
   });
 });
+
+describe("SubscriptionsPage CORE-0060 recovery", () => {
+  it("offers Try again when subscriptions fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchSubscriptions).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Subscriptions are unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Subscriptions are unavailable right now."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchSubscriptions).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

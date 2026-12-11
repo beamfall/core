@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -80,17 +81,21 @@ export function RenamePage() {
     loadedFrom.libraryID === libraryID &&
     loadedFrom.folder === folder.trim();
 
+  const [libsFailed, setLibsFailed] = useState(false);
+  const [libsTry, setLibsTry] = useState(0);
+
   useEffect(() => {
+    setLibsFailed(false);
     void (async () => {
       try {
         const libs = await fetchLibraries();
         setLibraries(libs);
         if (libs.length > 0) setLibraryID(libs[0].id);
       } catch {
-        setLoadError(t("convertLibrariesUnavailable"));
+        setLibsFailed(true);
       }
     })();
-  }, [t]);
+  }, [libsTry]);
 
   const previews = useMemo(() => previewRenames(sources, pattern), [sources, pattern]);
   const changeCount = useMemo(() => previews.filter((p) => p.changed).length, [previews]);
@@ -236,6 +241,12 @@ export function RenamePage() {
           >
             {loadingFiles ? t("loading") : t("renameLoadFiles")}
           </Button>
+          {libsFailed && (
+            <ErrorState
+              message="convertLibrariesUnavailable"
+              onRetry={() => setLibsTry((n) => n + 1)}
+            />
+          )}
           <ErrorLine message={loadError} />
         </div>
       </ManageSection>

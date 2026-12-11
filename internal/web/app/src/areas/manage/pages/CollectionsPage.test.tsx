@@ -260,3 +260,17 @@ describe("CollectionsPage", () => {
     expect(await screen.findByText("Collections are unavailable right now.")).toBeVisible();
   });
 });
+
+describe("CollectionsPage CORE-0060 recovery", () => {
+  it("offers Try again when the Collections fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchCollections).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Collections are unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Collections are unavailable right now.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchCollections).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -3,7 +3,13 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchLibraries, fetchSchedules, setScheduleTrigger } from "@/lib/graphql";
+import {
+  fetchJobs,
+  fetchLibraries,
+  fetchSchedules,
+  fetchWatcherStatus,
+  setScheduleTrigger,
+} from "@/lib/graphql";
 import type { LibraryInfo, ScheduleInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { OperationsPage, scheduleLibraryID, scheduleLibraryLabel } from "./OperationsPage";
@@ -123,5 +129,63 @@ describe("Schedule times are picked from a list (CORE-2445)", () => {
         minute: 30,
       }),
     );
+  });
+});
+
+describe("OperationsPage CORE-0060 recovery", () => {
+  it("offers Try again when jobs fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchSchedules).mockResolvedValue([]);
+    vi.mocked(fetchJobs).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <OperationsPage />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Jobs are unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Jobs are unavailable right now.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchJobs).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("offers Try again when schedules fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchSchedules).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <OperationsPage />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Schedules are unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Schedules are unavailable right now.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchSchedules).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("offers Try again when watcher status fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchSchedules).mockResolvedValue([]);
+    vi.mocked(fetchWatcherStatus).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <OperationsPage />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Could not load watcher status.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Could not load watcher status.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchWatcherStatus).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   ManageSection,
   ManageTable,
   StatusBadge,
@@ -283,9 +284,11 @@ function SubjectHeader({
 function LoadState({
   state,
   onClose,
+  onRetry,
 }: {
   state: "loading" | "missing" | "failed";
   onClose: () => void;
+  onRetry: () => void;
 }) {
   const { t } = useI18n();
   if (state === "loading") {
@@ -300,7 +303,7 @@ function LoadState({
       {state === "missing" ? (
         <EmptyLine message={t("curationNotFound")} />
       ) : (
-        <ErrorLine message={t("curationUnavailable")} />
+        <ErrorState message="curationUnavailable" onRetry={onRetry} />
       )}
       <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onClose}>
         {t("curationChooseAnother")}
@@ -356,8 +359,13 @@ function MediaView({ id, onClose }: { id: string; onClose: () => void }) {
     load().catch((err) => setDetail(isUnknownMedia(err) ? "missing" : "failed"));
   }, [load]);
 
+  const retry = () => {
+    setDetail("loading");
+    load().catch((err) => setDetail(isUnknownMedia(err) ? "missing" : "failed"));
+  };
+
   if (detail === "loading" || detail === "missing" || detail === "failed") {
-    return <LoadState state={detail} onClose={onClose} />;
+    return <LoadState state={detail} onClose={onClose} onRetry={retry} />;
   }
 
   // The picked item points AT the open one: from = extra/edition, to = this
@@ -600,7 +608,13 @@ function EntityView({ id, onClose }: { id: string; onClose: () => void }) {
     load().catch((err) => setDetail(isUnknownEntity(err) ? "missing" : "failed"));
   }, [load]);
 
-  if (typeof detail === "string") return <LoadState state={detail} onClose={onClose} />;
+  const retry = () => {
+    setDetail("loading");
+    load().catch((err) => setDetail(isUnknownEntity(err) ? "missing" : "failed"));
+  };
+
+  if (typeof detail === "string")
+    return <LoadState state={detail} onClose={onClose} onRetry={retry} />;
 
   const rows = detail.rows;
   // Each row's place within its own relation, and each relation's size, in

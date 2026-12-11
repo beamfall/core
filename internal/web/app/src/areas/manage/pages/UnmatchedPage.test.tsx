@@ -561,3 +561,17 @@ describe("UnmatchedPage", () => {
     expect(await screen.findByText("No unmatched records.")).toBeVisible();
   });
 });
+
+describe("UnmatchedPage recovery", () => {
+  it("offers Try again when the queue fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchUnmatchedQueuePages).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Could not load unmatched records.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Could not load unmatched records.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchUnmatchedQueuePages).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

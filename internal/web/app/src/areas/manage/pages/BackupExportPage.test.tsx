@@ -707,3 +707,23 @@ describe("BackupExportPage", () => {
     });
   });
 });
+
+describe("BackupExportPage CORE-0060 recovery", () => {
+  it("offers Try again when the history fails to load (CORE-0060)", async () => {
+    mockHistory.mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Destination"), "/backups");
+    await user.click(screen.getByRole("button", { name: "Load history" }));
+    expect(
+      await screen.findByText("Could not read the backup history for this destination."),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Could not read the backup history for this destination."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(mockHistory.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -5,6 +5,7 @@ import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   ManageSection,
   ManageTable,
   StatusBadge,
@@ -102,6 +103,7 @@ export function MarkersPage() {
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   // Only the newest load may land, so a slow earlier pick cannot replace it.
   const loadSeq = useRef(0);
   // The Media ID the page is for, set when a load starts; a finished create reloads only if it still matches.
@@ -109,6 +111,7 @@ export function MarkersPage() {
 
   const load = useCallback(
     async (id: string) => {
+      setLoadFailed(false);
       setError("");
       const target = id.trim();
       if (!target) return;
@@ -132,7 +135,7 @@ export function MarkersPage() {
         setSelected(new Set());
         setLoaded(true);
       } catch {
-        if (seq === loadSeq.current) setError(t("markersUnavailable"));
+        if (seq === loadSeq.current) setLoadFailed(true);
       } finally {
         if (seq === loadSeq.current) setLoading(false);
       }
@@ -223,6 +226,9 @@ export function MarkersPage() {
             {creating ? t("loading") : t("markersNew")}
           </Button>
         </div>
+        {loadFailed && (
+          <ErrorState message="markersUnavailable" onRetry={() => void load(targetRef.current)} />
+        )}
         <ErrorLine message={error} />
 
         {loading && !loaded ? (

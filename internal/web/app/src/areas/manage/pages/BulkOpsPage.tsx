@@ -4,6 +4,7 @@ import { AssignDialog } from "@/components/assign/AssignDialog";
 import { EntityMultiPicker } from "@/components/beamfall/EntityPicker";
 import {
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -280,9 +281,12 @@ function OrganizeSection({ onApplied }: { onApplied: (result: BatchResultInfo) =
   const [previewKey, setPreviewKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [libsFailed, setLibsFailed] = useState(false);
+  const [libsTry, setLibsTry] = useState(0);
 
   useEffect(() => {
     let active = true;
+    setLibsFailed(false);
     void (async () => {
       try {
         const libs = await fetchLibraries();
@@ -290,13 +294,13 @@ function OrganizeSection({ onApplied }: { onApplied: (result: BatchResultInfo) =
         setLibraries(libs);
         if (libs.length > 0) setLibraryID(libs[0].id);
       } catch {
-        if (active) setError(t("convertLibrariesUnavailable"));
+        if (active) setLibsFailed(true);
       }
     })();
     return () => {
       active = false;
     };
-  }, [t]);
+  }, [libsTry]);
 
   const onPreview = async () => {
     setError("");
@@ -385,6 +389,12 @@ function OrganizeSection({ onApplied }: { onApplied: (result: BatchResultInfo) =
           />
         </div>
       </form>
+      {libsFailed && (
+        <ErrorState
+          message="convertLibrariesUnavailable"
+          onRetry={() => setLibsTry((n) => n + 1)}
+        />
+      )}
       <ErrorLine message={error} />
 
       {changes !== null &&

@@ -200,3 +200,16 @@ describe("MarkersPage", () => {
     });
   });
 });
+
+describe("MarkersPage recovery", () => {
+  it("offers Try again when markers fail to load (CORE-0060)", async () => {
+    vi.mocked(fetchMarkers).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Media ID"), "media-7f3a{Enter}");
+    expect(await screen.findByText("Markers are unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByDisplayValue("Opening titles")).toBeVisible();
+    expect(screen.queryByText("Markers are unavailable right now.")).not.toBeInTheDocument();
+  });
+});

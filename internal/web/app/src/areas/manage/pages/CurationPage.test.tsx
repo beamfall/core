@@ -471,3 +471,17 @@ describe("CurationPage", () => {
     ).toBeVisible();
   });
 });
+
+describe("CurationPage recovery", () => {
+  it("offers Try again when the open item fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchMedia).mockRejectedValueOnce(new Error("boom"));
+    const user = userEvent.setup();
+    renderPage("/?open=media-1&as=media");
+    expect(await screen.findByText("Could not load it. Try again.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Could not load it. Try again.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchMedia).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -4,6 +4,7 @@ import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   ManageSection,
   ManageTable,
   StatusBadge,
@@ -50,10 +51,12 @@ export function FieldLocksPage() {
   const [loading, setLoading] = useState(false);
   const [busyField, setBusyField] = useState("");
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   // Only the newest load may land, so a slow earlier pick cannot replace it.
   const loadSeq = useRef(0);
 
   const onLoad = async (picked?: string) => {
+    setLoadFailed(false);
     setError("");
     const id = (picked ?? mediaID).trim();
     if (!id) return;
@@ -75,7 +78,7 @@ export function FieldLocksPage() {
       setLocks(next);
       setMeta(nextMeta);
     } catch {
-      if (seq === loadSeq.current) setError(t("fieldLocksUnavailable"));
+      if (seq === loadSeq.current) setLoadFailed(true);
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
@@ -188,6 +191,12 @@ export function FieldLocksPage() {
           </ManageTable>
         )}
       </div>
+      {loadFailed && (
+        <ErrorState
+          message="fieldLocksUnavailable"
+          onRetry={() => void onLoad(loadedID || mediaID)}
+        />
+      )}
       <ErrorLine message={error} />
     </ManageSection>
   );

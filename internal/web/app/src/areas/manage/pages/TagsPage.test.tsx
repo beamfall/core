@@ -296,3 +296,17 @@ describe("TagsPage", () => {
     expect(await screen.findByText("Tags are unavailable right now.")).toBeVisible();
   });
 });
+
+describe("TagsPage CORE-0060 recovery", () => {
+  it("offers Try again when tags fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchTags).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Tags are unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Tags are unavailable right now.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchTags).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

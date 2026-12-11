@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -53,21 +54,24 @@ function ConvertEnqueueSection({ onEnqueued }: { onEnqueued: () => void }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [unavailable, setUnavailable] = useState(false);
+  const [libsFailed, setLibsFailed] = useState(false);
+  const [libsTry, setLibsTry] = useState(0);
 
   useEffect(() => {
     void (async () => {
       setLoadingLibs(true);
+      setLibsFailed(false);
       try {
         const libs = await fetchLibraries();
         setLibraries(libs);
         if (libs.length > 0) setLibraryID(libs[0].id);
       } catch {
-        setError(t("convertLibrariesUnavailable"));
+        setLibsFailed(true);
       } finally {
         setLoadingLibs(false);
       }
     })();
-  }, [t]);
+  }, [libsTry]);
 
   const onConvert = async () => {
     setError("");
@@ -158,6 +162,12 @@ function ConvertEnqueueSection({ onEnqueued }: { onEnqueued: () => void }) {
             </div>
           </>
         )}
+        {libsFailed && (
+          <ErrorState
+            message="convertLibrariesUnavailable"
+            onRetry={() => setLibsTry((n) => n + 1)}
+          />
+        )}
         <ErrorLine message={error} />
       </div>
     </ManageSection>
@@ -168,15 +178,15 @@ function ConvertQueueSection({ refreshKey }: { refreshKey: number }) {
   const t = useT();
   const [jobs, setJobs] = useState<JobInfo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
-    setError("");
+    setLoadFailed(false);
     setLoading(true);
     try {
       setJobs(await fetchConvertJobs());
     } catch {
-      setError(t("jobsUnavailable"));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -232,7 +242,7 @@ function ConvertQueueSection({ refreshKey }: { refreshKey: number }) {
           </TableBody>
         </ManageTable>
       )}
-      <ErrorLine message={error} />
+      {loadFailed && <ErrorState message="jobsUnavailable" onRetry={() => void load()} />}
     </ManageSection>
   );
 }

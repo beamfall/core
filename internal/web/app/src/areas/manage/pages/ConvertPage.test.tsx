@@ -122,3 +122,29 @@ describe("ConvertPage", () => {
     );
   });
 });
+
+describe("ConvertPage CORE-0060 recovery", () => {
+  it("offers Try again when the job list fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchConvertJobs).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Jobs are unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Jobs are unavailable right now.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchConvertJobs).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("offers Try again when the Libraries fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchLibraries).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Libraries are unavailable.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Libraries are unavailable.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -4,6 +4,7 @@ import { DEFAULT_LATEST_N, isRateLimited } from "@/areas/viewer/lib/feeds";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -45,6 +46,7 @@ export function SubscriptionsPage() {
   const [settings, setSettings] = useState<FeedSettingsInfo | null>(null);
   const [loading, setLoading] = useState(libraries.length > 0);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [notice, setNotice] = useState("");
   const [adding, setAdding] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -54,6 +56,7 @@ export function SubscriptionsPage() {
 
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
+    setLoadFailed(false);
     setError("");
     if (libraries.length === 0) {
       setSubscriptions([]);
@@ -68,7 +71,7 @@ export function SubscriptionsPage() {
       );
       setNow(new Date());
     } catch {
-      if (loadGeneration.current === generation) setError(t("subscriptionsUnavailable"));
+      if (loadGeneration.current === generation) setLoadFailed(true);
     } finally {
       if (loadGeneration.current === generation) setLoading(false);
     }
@@ -280,6 +283,9 @@ export function SubscriptionsPage() {
           <p role="status" className="text-sm text-muted-foreground">
             {notice}
           </p>
+        )}
+        {loadFailed && (
+          <ErrorState message="subscriptionsUnavailable" onRetry={() => void load()} />
         )}
         <ErrorLine message={error} />
       </ManageSection>
