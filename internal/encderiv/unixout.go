@@ -76,6 +76,12 @@ type unixOutput struct {
 	gate    <-chan struct{}
 	done    chan struct{}
 	loops   sync.WaitGroup
+	// slots bounds the uploads handled at once to the endpoint's limit.
+	// FFmpeg finishes a write into the socket buffer and moves on without
+	// waiting for it to be read, so under slow storage more connections can
+	// be waiting than the limit allows: they wait here for a slot instead
+	// of tripping the limit and failing the run (CORE-3963).
+	slots chan struct{}
 
 	mu       sync.Mutex
 	reusable []*net.UnixListener
@@ -137,6 +143,7 @@ func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.
 		peerUID:    peerUID,
 		gate:       gate,
 		done:       make(chan struct{}),
+		slots:      make(chan struct{}, liveUploadConcurrency),
 		segments:   make(map[int]*net.UnixListener),
 		next:       first,
 		conns:      make(map[*net.UnixConn]struct{}),
@@ -345,6 +352,10 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 		o.e.Abort()
 		return
 	}
+	if !o.acquireSlot() {
+		return
+	}
+	defer o.releaseSlot()
 	if _, err := o.e.enter(true); err != nil {
 		if err == errUploadConcurrency {
 			o.e.uploadFailure(err)
@@ -389,6 +400,43 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 		o.e.uploadFailure(body.err)
 	}
 }
+
+// acquireSlot waits for an upload slot. Slow storage makes it wait, which
+// is the backpressure FFmpeg needs (CORE-3963). The wait is bounded as the
+// token is: it ends when the output stops or the run fails, and it fails
+// the run once the token is cut off, reaches its deadline, or sees no
+// upload progress for the idle timeout, as a stalled upload would. It
+// reports whether the caller holds a slot and must release it.
+func (o *unixOutput) acquireSlot() bool {
+	select {
+	case o.slots <- struct{}{}:
+		return true
+	default:
+	}
+	for {
+		wait, err := o.e.slotWait()
+		if err != nil {
+			o.e.fail(err)
+			return false
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case o.slots <- struct{}{}:
+			timer.Stop()
+			return true
+		case <-o.done:
+			timer.Stop()
+			return false
+		case <-o.e.Failed():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
+// releaseSlot frees an upload slot for acquireSlot.
+func (o *unixOutput) releaseSlot() { <-o.slots }
 
 // stage stores a media upload unpublished and publishes it at once if it
 // is already confirmed.

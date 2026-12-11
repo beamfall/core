@@ -328,6 +328,29 @@ func (e *endpoint) enter(upload bool) (Opener, error) {
 	return e.open, nil
 }
 
+// slotWait reports how long an upload waiting for a slot may wait before
+// the token must be checked again: no later than its deadline, and no
+// longer than the idle timeout past the last upload progress, which every
+// admitted body read and every finished upload records. It returns the
+// error enter would once the token is cut off or that time has passed.
+func (e *endpoint) slotWait() (time.Duration, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cutOffLocked() || e.disabled || e.open == nil {
+		return 0, ErrRevoked
+	}
+	now := e.now()
+	wait := e.deadline.Sub(now)
+	if e.idle > 0 {
+		wait = min(wait, e.idle-now.Sub(e.lastSeen))
+	}
+	if e.expired || wait <= 0 {
+		e.expired = true
+		return 0, ErrExpired
+	}
+	return wait, nil
+}
+
 func (e *endpoint) exit(upload bool) {
 	e.mu.Lock()
 	e.active--
