@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/beamfall/core/internal/chapters"
+	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/lyrics"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
@@ -36,6 +37,8 @@ type documentStore interface {
 	SubscriptionDocumentEntries(ctx context.Context, id store.SubscriptionID) ([]store.SubscriptionEntry, error)
 	RepairSubscriptionDocuments(ctx context.Context, id store.SubscriptionID, derive func(store.MediaDocument) ([]store.Marker, []store.MediaField)) error
 	MediaDocumentSources(ctx context.Context, mediaID store.MediaID) (map[string]string, error)
+	MediaFields(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.MediaField, error)
+	UpsertMediaFieldsWithSource(ctx context.Context, id store.MediaID, fields []store.MediaField, source store.MutationSource) error
 	PublishMediaDocument(ctx context.Context, doc store.MediaDocument, chapters []store.Marker, fields []store.MediaField) error
 	MarkersForMedia(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.Marker, error)
 	ReplaceDetectedMarkers(ctx context.Context, mediaID store.MediaID, method string, markers []store.Marker, filter store.LibraryFilter, now time.Time) error
@@ -107,6 +110,10 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 	if err != nil {
 		return err
 	}
+	itemFields, err := p.itemMediaFields(data, bundle)
+	if err != nil {
+		return err
+	}
 	descriptions := make(map[string]string, len(document.Entries))
 	for _, entry := range document.Entries {
 		descriptions[entry.GUID] = entry.Description
@@ -122,6 +129,9 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 		if entry.MediaID == "" || !inFeed {
 			continue
 		}
+		if err := p.writeItemFields(ctx, entry.MediaID, itemFields[entry.GUID]); err != nil {
+			return err
+		}
 		if err := pass.entry(ctx, entry, links[entry.GUID], description); err != nil {
 			return err
 		}
@@ -130,6 +140,68 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 		return errDocumentsIncomplete
 	}
 	return nil
+}
+
+// itemMediaFields types, per item GUID, the values the bundle's rss scrapers
+// map onto declared Media fields ("media.date", "media.season", ...), which the
+// poll writes onto each episode (CORE-3860). The first scraper mapping a
+// field wins.
+func (p *subscriptionDocuments) itemMediaFields(data []byte, bundle plugin.Bundle) (map[string][]store.MediaField, error) {
+	out := map[string][]store.MediaField{}
+	for _, scraper := range bundle.Scrapers {
+		if scraper.Kind != "rss" {
+			continue
+		}
+		results, err := scrape.FeedItemResults(data, scraper)
+		if err != nil {
+			return nil, err
+		}
+		for guid, result := range results {
+			have := map[string]bool{}
+			for _, field := range out[guid] {
+				have[field.Name] = true
+			}
+			for _, field := range identify.ScrapedMediaFields(bundle, scraper.ID, result) {
+				if !have[field.Name] {
+					out[guid] = append(out[guid], field)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// writeItemFields persists fields at the hydrated tier, so a manual or
+// identified value survives, and skips the write when the stored values
+// already match.
+func (p *subscriptionDocuments) writeItemFields(ctx context.Context, mediaID store.MediaID, fields []store.MediaField) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	stored, err := p.store.MediaFields(ctx, mediaID, documentFilter)
+	if err != nil {
+		return err
+	}
+	var changed []store.MediaField
+	for _, field := range fields {
+		if !hasEqualField(stored, field) {
+			changed = append(changed, field)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	return p.store.UpsertMediaFieldsWithSource(ctx, mediaID, changed, store.MutationSourceHydrated)
+}
+
+func hasEqualField(stored []store.MediaField, want store.MediaField) bool {
+	for _, have := range stored {
+		if have.Name == want.Name && have.Type == want.Type && have.Text == want.Text &&
+			have.Number == want.Number && have.Flag == want.Flag && have.Date.Equal(want.Date) {
+			return true
+		}
+	}
+	return false
 }
 
 // documentMappings merges the document mappings of the bundle's scrapers;

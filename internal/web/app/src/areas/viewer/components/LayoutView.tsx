@@ -394,6 +394,7 @@ export function LayoutView({
               <FilterBar
                 key={section.id}
                 section={section}
+                libraryID={libraryID}
                 selected={filterSelections[section.id] || {}}
                 onToggle={(field, value) => toggleFilter(section.id, field, value)}
               />

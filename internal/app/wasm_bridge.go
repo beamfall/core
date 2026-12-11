@@ -1318,6 +1318,10 @@ func (r *wasmHotReloader) ApplyStagedPlugins(ctx context.Context) (graph.PluginH
 	for _, id := range r.host.LoadedIDs() {
 		beforeLoaded[string(id)] = true
 	}
+	beforeDecl, err := r.inventory.ActiveDeclarativeDigests()
+	if err != nil {
+		return graph.PluginHotReloadResultInfo{}, err
+	}
 
 	_, applied, err := r.inventory.Apply()
 	if err != nil {
@@ -1355,7 +1359,30 @@ func (r *wasmHotReloader) ApplyStagedPlugins(ctx context.Context) (graph.PluginH
 		}
 	}
 
+	afterDecl, err := r.inventory.ActiveDeclarativeDigests()
+	if err != nil {
+		return graph.PluginHotReloadResultInfo{}, err
+	}
+
 	var loaded, unloaded, reloaded []string
+	// Skins and other declarative plugins have no runtime to sync; they go live
+	// when the inventory promotes them, so report them from the digest diff.
+	for id, digest := range afterDecl {
+		pid := string(id)
+		if active, hasOverride := overrides[pid]; hasOverride && !active {
+			continue
+		}
+		if prev, ok := beforeDecl[id]; !ok {
+			loaded = append(loaded, pid)
+		} else if prev != digest {
+			reloaded = append(reloaded, pid)
+		}
+	}
+	for id := range beforeDecl {
+		if _, ok := afterDecl[id]; !ok {
+			unloaded = append(unloaded, string(id))
+		}
+	}
 	for pid, digest := range afterMap {
 		if !beforeLoaded[pid] {
 			loaded = append(loaded, pid)

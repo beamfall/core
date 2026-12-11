@@ -1131,6 +1131,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"collection_share.grantee_kind":       "profile",
 		"profile_theme.document":              `{"schema_version":3}`,
 		"server_theme_default.document":       `{"schema_version":3}`,
+		"identify_request.parsed":             `{"Title":"fixture"}`,
 		"live_source_identity_key.key_check":  []byte("fixture-live-source-id-key-check"),
 		"live_source_identity_alias.identity": []byte("fixture-live-source-id-alias-001"),
 		"home_layout_document.scope":          "profile",

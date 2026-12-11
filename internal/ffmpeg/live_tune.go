@@ -70,7 +70,7 @@ func (r *Runner) StartLiveHLS(ctx context.Context, input io.Reader, dir string, 
 
 // liveHLSArgs is the live encode command line: the stdin pipe in, the first
 // video and audio streams mapped (either may be absent, as on a radio
-// service), and a sliding-window HLS out.
+// service), the client metadata strip and a sliding-window HLS out.
 func liveHLSArgs(dir string, rendition Rendition) []string {
 	args := []string{"-v", "error"}
 	args = append(args, hlsProgressArgs()...)
@@ -90,6 +90,7 @@ func liveHLSArgs(dir string, rendition Rendition) []string {
 		args = append(args, rendition.args()...)
 	}
 	args = append(args, rendition.audioArgs()...)
+	args = append(args, clientMetadataStripArgs()...)
 	return append(args,
 		"-f", "hls",
 		"-hls_time", strconv.Itoa(liveSegmentSeconds),

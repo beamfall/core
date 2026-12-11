@@ -1,0 +1,5 @@
+- [x] Console Libraries: load schedules, pass each folder Library its `scan:<id>` Schedule
+- [x] Library card: "Scan on a timer" switch and "How often" picker through `updateSchedule`
+- [x] Library card: auto-scan line follows the watcher and the timer
+- [x] Strings in en, fr, de, es, pt; re-record the strings baseline
+- [x] Tests: turning the timer off, changing the interval, a refused write

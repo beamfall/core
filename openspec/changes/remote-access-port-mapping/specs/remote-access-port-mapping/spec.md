@@ -110,16 +110,35 @@ say a direct pass was checked through the router's loopback, not from outside.
 
 When the relay carrier is connected, the direct path SHALL first be tested from outside: the server
 asks the relay to dial its mapped external address and port with the nonce-only ClientHello
-(CORE-2030). The relay SHALL dial only the requesting connection's own public source address and
-SHALL rate-limit requests. A pass SHALL carry method `relay_dial_back` and the Console SHALL say it
-was verified from outside. When the relay cannot run the probe (an older relay, a refused target,
-rate limiting), the gateway loopback check SHALL run instead.
+(CORE-2030). A pass SHALL carry method `relay_dial_back` and the Console SHALL say it was verified
+from outside.
 
 #### Scenario: Relay dial-back reaches the mapped port
 
 - **WHEN** the relay is connected and its dial-back reaches the server's listener with the nonce
 - **THEN** the direct verdict is reachable with method `relay_dial_back`
 - **AND** the Console says it was verified from outside the network
+
+### Requirement: Relay dial-back is confined to the requester
+
+The relay SHALL dial only the requesting connection's own public source address and SHALL
+rate-limit dial-back requests.
+
+#### Scenario: Dial-back targets the requester's own address
+
+- **WHEN** a server connection asks the relay for a dial-back
+- **THEN** the relay dials that connection's public source address and no other host
+- **AND** requests beyond the rate limit are refused
+
+### Requirement: Gateway loopback fallback for the direct verdict
+
+When the relay cannot run the dial-back probe (an older relay, a refused target, rate limiting),
+the gateway loopback check SHALL run instead.
+
+#### Scenario: Relay cannot run the probe
+
+- **WHEN** the relay is not able to run the dial-back probe
+- **THEN** the direct verdict comes from the gateway loopback check with method `gateway_loopback`
 
 ### Requirement: Unverified direct verdict without hairpin
 
