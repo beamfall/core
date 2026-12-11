@@ -172,7 +172,9 @@ describe("ADR-0100 web a11y conformance — Console (Plugins)", () => {
   it("renders no axe violations with reachable, labelled controls", async () => {
     const { container } = render(
       <I18nProvider>
-        <Plugins />
+        <MemoryRouter>
+          <Plugins />
+        </MemoryRouter>
       </I18nProvider>,
     );
     await screen.findAllByText("Studio Metadata");
