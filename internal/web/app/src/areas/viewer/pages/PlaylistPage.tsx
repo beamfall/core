@@ -194,6 +194,7 @@ export function PlaylistPage() {
                         lockState={lockState}
                         expectedProfileID={profileID}
                         credits={row?.credits}
+                        libraryID={row?.libraryID ?? playlist.libraryID}
                         href={
                           new URL(
                             `${import.meta.env.BASE_URL}${entryItemPath.slice(1)}`,

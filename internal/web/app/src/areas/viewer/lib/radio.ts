@@ -1,6 +1,46 @@
 import { useSyncExternalStore } from "react";
+import { useExperienceLens } from "@/components/chrome/experienceLens";
 import { getIdentityEpochSignal, graphql } from "@/lib/api";
+import { useManifest } from "@/lib/sessionContext";
 import { type PlayModes, upcomingItems } from "../player/nowPlaying";
+
+/** The plugin capability a Library's plugin declares when it offers audio stations. */
+export const AUDIO_STATION_CAPABILITY = "audio-station";
+
+interface LibraryRef {
+  id: string;
+  pluginID?: string | null;
+}
+
+interface PluginRef {
+  id: string;
+  capabilities?: string[];
+}
+
+/**
+ * Whether a Library offers audio stations (CORE-3115): its bound plugin
+ * declares the audio-station capability. An unknown or empty Library ID
+ * returns false so callers fail closed and hide Start radio.
+ */
+export function libraryOffersStations(
+  manifest: { libraries?: readonly LibraryRef[] | null } | null | undefined,
+  plugins: readonly PluginRef[],
+  libraryID: string | null | undefined,
+): boolean {
+  const id = libraryID?.trim();
+  if (!id) return false;
+  const library = (manifest?.libraries ?? []).find((entry) => entry.id === id);
+  if (!library?.pluginID) return false;
+  const plugin = plugins.find((entry) => entry.id === library.pluginID);
+  return plugin?.capabilities?.includes(AUDIO_STATION_CAPABILITY) ?? false;
+}
+
+/** {@link libraryOffersStations} against the session manifest and the viewer's plugins. */
+export function useLibraryOffersStations(libraryID: string | null | undefined): boolean {
+  const manifest = useManifest();
+  const { plugins } = useExperienceLens();
+  return libraryOffersStations(manifest, plugins, libraryID);
+}
 
 // Radio (CORE-2772): a Station started from one Media or one Entity fills the
 // Profile's Play Queue with related Media and keeps topping it up while it
