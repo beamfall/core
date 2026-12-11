@@ -876,3 +876,30 @@ func TestAddrReturnsEmptyPromptlyAfterListenFailure(t *testing.T) {
 		t.Fatalf("Addr after listen failure blocked %v, want an immediate return", waited)
 	}
 }
+
+// CORE-0559: a checkpoint that never returns must not hang Close; the store
+// still closes and the timeout is reported.
+func TestCloseBoundedReturnsWithinBoundWhenCheckpointHangs(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	storeClosed := false
+	result := make(chan error, 1)
+	go func() {
+		result <- closeBounded(
+			func() error { <-release; return nil },
+			func() error { storeClosed = true; return nil },
+			20*time.Millisecond,
+		)
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, errCheckpointTimedOut) {
+			t.Fatalf("closeBounded error = %v, want errCheckpointTimedOut", err)
+		}
+		if !storeClosed {
+			t.Fatal("store was not closed after the checkpoint timed out")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("closeBounded hung on a checkpoint that never returns")
+	}
+}

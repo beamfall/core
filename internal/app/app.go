@@ -2474,8 +2474,7 @@ func (a *App) Close() error {
 	if a.degraded != nil {
 		return a.store.Close()
 	}
-	checkpointErr := a.checkpointRuntimeState()
-	return errors.Join(checkpointErr, a.store.Close())
+	return closeBounded(a.checkpointRuntimeState, a.store.Close, closeCheckpointBound)
 }
 
 // checkpointRuntimeState stops stateful runtime resources while the store is

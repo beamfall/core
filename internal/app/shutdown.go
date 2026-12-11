@@ -17,6 +17,9 @@ const (
 	// so a worker that never returns costs a known delay instead of pinning the
 	// process forever with no listener and no way out.
 	workerJoinBound = 30 * time.Second
+	// closeCheckpointBound caps the runtime checkpoint in App.Close, so a
+	// wedged watcher or runtime close cannot hang the in-process harness path.
+	closeCheckpointBound = 10 * time.Second
 )
 
 // errWorkerJoinTimedOut reports that cancellation did not retire every runtime
@@ -24,6 +27,25 @@ const (
 // the durable checkpoint and the store close are what an operator loses if
 // shutdown stalls, so they run either way.
 var errWorkerJoinTimedOut = errors.New("app: runtime workers outlasted the shutdown join bound")
+
+// errCheckpointTimedOut reports that the runtime checkpoint did not return
+// within its bound. The store still closes after it.
+var errCheckpointTimedOut = errors.New("app: runtime checkpoint outlasted the close bound")
+
+// closeBounded runs checkpoint within bound, then closes the store whether
+// or not the checkpoint finished, joining a timeout into the result. The
+// checkpoint runs on its own goroutine so the bound is enforceable at all.
+func closeBounded(checkpoint, closeStore func() error, bound time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- checkpoint() }()
+	var checkpointErr error
+	select {
+	case checkpointErr = <-done:
+	case <-time.After(bound):
+		checkpointErr = errCheckpointTimedOut
+	}
+	return errors.Join(checkpointErr, closeStore())
+}
 
 // errAlreadyRun reports a second Run on an app whose lifecycle already started.
 // Run owns single-ownership resources — a bound listener, the address latch,

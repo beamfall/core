@@ -145,8 +145,12 @@ type rootState struct {
 	// for. It dedupes Add calls (handleEvent re-walks subtrees on every Create
 	// event) and enforces maxWatch so a huge tree can't exhaust the kernel
 	// file table. capWarned ensures the cap-reached warning logs once.
-	watched   map[string]struct{}
-	capWarned bool
+	// Each entry maps the armed path to its symlink-resolved real path, and
+	// watchedReal indexes those real paths so a directory reached again
+	// through a symlink is not armed a second time (CORE-0625).
+	watched     map[string]string
+	watchedReal map[string]struct{}
+	capWarned   bool
 	// degraded is set from the first failure of an outage until the watch is
 	// re-established, so one outage is reported at most once however many
 	// restarts fail. warned records that the report was actually logged (and
@@ -264,7 +268,8 @@ func (s *Service) Observe(libraryID store.LibraryID, root string) Status {
 		stableAfter: s.stableAfter,
 		warnEvery:   s.warnEvery,
 		ctx:         s.ctx,
-		watched:     map[string]struct{}{},
+		watched:     map[string]string{},
+		watchedReal: map[string]struct{}{},
 	}
 	state.ctx, state.cancel = context.WithCancel(s.ctx)
 	s.roots[key] = state
@@ -427,13 +432,13 @@ func (s *rootState) start() error {
 		return nil
 	}
 	s.backend = backend
-	s.watched = map[string]struct{}{}
+	s.resetWatchedLocked()
 	s.mu.Unlock()
 	if err := s.addTree(s.key.root); err != nil {
 		_ = backend.Close()
 		s.mu.Lock()
 		s.backend = nil
-		s.watched = map[string]struct{}{}
+		s.resetWatchedLocked()
 		s.starting = false
 		s.mu.Unlock()
 		return err
@@ -543,7 +548,7 @@ func (s *rootState) fail(backend Backend, err error) {
 	}
 	if s.backend == backend {
 		s.backend = nil
-		s.watched = map[string]struct{}{}
+		s.resetWatchedLocked()
 	}
 	if time.Since(s.startedAt) >= s.stableAfter {
 		s.failures = 0
@@ -587,7 +592,7 @@ func (s *rootState) recoverOverflow() {
 			// watch, so forget the set and re-arm the whole tree. Adding an
 			// already-armed directory again is harmless.
 			s.mu.Lock()
-			s.watched = map[string]struct{}{}
+			s.resetWatchedLocked()
 			s.mu.Unlock()
 			if err := s.addTree(s.key.root); err != nil {
 				s.logger.Debug("overflow re-arm walk failed", "library", string(s.key.libraryID), "root", s.key.root, "reason", err)
@@ -651,11 +656,26 @@ func (s *rootState) forgetTree(path string) {
 	prefix := path + string(filepath.Separator)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.watched, path)
+	s.forgetWatchLocked(path)
 	for watched := range s.watched {
 		if strings.HasPrefix(watched, prefix) {
-			delete(s.watched, watched)
+			s.forgetWatchLocked(watched)
 		}
+	}
+}
+
+// resetWatchedLocked empties the watched set. Callers hold s.mu.
+func (s *rootState) resetWatchedLocked() {
+	s.watched = map[string]string{}
+	s.watchedReal = map[string]struct{}{}
+}
+
+// forgetWatchLocked drops one armed path and its real-path index entry.
+// Callers hold s.mu.
+func (s *rootState) forgetWatchLocked(path string) {
+	if real, ok := s.watched[path]; ok {
+		delete(s.watchedReal, real)
+		delete(s.watched, path)
 	}
 }
 
@@ -764,7 +784,7 @@ func (s *rootState) close() error {
 	}
 	backend := s.backend
 	s.backend = nil
-	s.watched = map[string]struct{}{}
+	s.resetWatchedLocked()
 	s.mu.Unlock()
 	// Cancel first: an enqueue in flight sees a done context and an event loop
 	// or registration walk returns, so the join below is prompt.
@@ -797,6 +817,12 @@ func (s *rootState) addTree(root string) error {
 		return true
 	}
 	ignores := scanignore.New(s.key.root)
+	// WalkDir does not follow symlinked directories, so every directory it
+	// visits sits at realRoot plus its path relative to root.
+	realRoot := root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		realRoot = resolved
+	}
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if skippable(path, err) {
@@ -832,6 +858,17 @@ func (s *rootState) addTree(root string) error {
 			s.mu.Unlock()
 			return descend
 		}
+		real := realRoot
+		if rel, relErr := filepath.Rel(root, path); relErr == nil && rel != "." {
+			real = filepath.Join(realRoot, rel)
+		}
+		// Already armed under another path (a symlink into the tree, or an
+		// unresolved root such as macOS /var against /private/var): that
+		// watch covers this directory and its subtree.
+		if _, ok := s.watchedReal[real]; ok {
+			s.mu.Unlock()
+			return fs.SkipDir
+		}
 		if len(s.watched) >= s.maxWatch {
 			if !s.capWarned {
 				s.capWarned = true
@@ -855,7 +892,8 @@ func (s *rootState) addTree(root string) error {
 			s.mu.Unlock()
 			return filepath.SkipAll
 		}
-		s.watched[path] = struct{}{}
+		s.watched[path] = real
+		s.watchedReal[real] = struct{}{}
 		s.mu.Unlock()
 		return descend
 	})
@@ -914,7 +952,7 @@ func (s *rootState) unwatchBelow(path string) {
 	for watched := range s.watched {
 		if strings.HasPrefix(watched, prefix) {
 			dropped = append(dropped, watched)
-			delete(s.watched, watched)
+			s.forgetWatchLocked(watched)
 		}
 	}
 	s.mu.Unlock()

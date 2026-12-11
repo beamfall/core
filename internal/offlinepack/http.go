@@ -62,11 +62,11 @@ type AuthorityDocument struct {
 // Pack grant, manifest, and status JWS envelopes.
 func (h *HTTPHandlers) Authority(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.auth.ScopeFromRequest(r.Context(), r); err != nil {
-		http.Error(w, "invalid session", http.StatusUnauthorized)
+		writeAuthorityError(w, http.StatusUnauthorized, "invalid session")
 		return
 	}
 	if h.svc == nil || h.svc.authority == nil {
-		http.Error(w, "offline pack authority unavailable", http.StatusServiceUnavailable)
+		writeAuthorityError(w, http.StatusServiceUnavailable, "offline pack authority unavailable")
 		return
 	}
 	document := AuthorityDocument{
@@ -80,6 +80,15 @@ func (h *HTTPHandlers) Authority(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(document); err != nil {
 		http.Error(w, "offline pack authority unavailable", http.StatusInternalServerError)
 	}
+}
+
+// writeAuthorityError answers the authority route's failures on the
+// {"error": message} JSON envelope the rest of the JSON API uses.
+func writeAuthorityError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
 // authorize runs the dual check shared by the byte routes: (1) the signed

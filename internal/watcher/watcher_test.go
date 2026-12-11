@@ -579,3 +579,49 @@ func TestWatcherSkipsIgnoredFoldersAndFollowsMarkers(t *testing.T) {
 		t.Fatal("Later/Sub not watched again after the .nomedia marker went away")
 	}
 }
+
+// CORE-0625: a symlink inside a watched root that points back at an already
+// armed directory must not arm that directory a second time under its real
+// path. The root is reached through a symlinked parent, so the initial walk arms
+// logical paths while the Create re-walk resolves to real ones.
+func TestSymlinkRewalkDoesNotDoubleWatchArmedDirectory(t *testing.T) {
+	realParent := t.TempDir()
+	realRoot := filepath.Join(realParent, "library")
+	if err := os.MkdirAll(filepath.Join(realRoot, "Films", "Sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	linkParent := filepath.Join(t.TempDir(), "mount")
+	if err := os.Symlink(realParent, linkParent); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	root := filepath.Join(linkParent, "library")
+
+	be := newCountingBackend()
+	service := NewService(Options{
+		Debounce:   time.Hour,
+		NewWatcher: func() (watchBackend, error) { return be, nil },
+	})
+	t.Cleanup(func() { _ = service.Close() })
+	service.Observe("library-local", root)
+	st, ok := service.rootStateForTest("library-local", root)
+	if !ok {
+		t.Fatal("root not observed")
+	}
+	liveBefore := be.liveCount()
+	if liveBefore != 3 {
+		t.Fatalf("initial live watches = %d, want 3 (root, Films, Films/Sub)", liveBefore)
+	}
+
+	alias := filepath.Join(root, "Alias")
+	if err := os.Symlink(filepath.Join(realRoot, "Films"), alias); err != nil {
+		t.Fatal(err)
+	}
+	st.handleEvent(fsnotify.Event{Name: alias, Op: fsnotify.Create})
+
+	if live := be.liveCount(); live != liveBefore {
+		t.Fatalf("live watches after symlink re-walk = %d, want %d (Films armed twice)", live, liveBefore)
+	}
+	if got := service.watchedCount("library-local", root); got != liveBefore {
+		t.Fatalf("watchedCount = %d, want %d", got, liveBefore)
+	}
+}
