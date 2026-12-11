@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   containerSkipKey,
@@ -207,5 +209,34 @@ describe("container skips (CORE-3670)", () => {
     expect(skipLastReached(569, 600, 30)).toBe(false);
     expect(skipLastReached(570, 600, 30)).toBe(true);
     expect(skipLastReached(599, 600, 0)).toBe(false);
+  });
+});
+
+// The published speed resolution (contracts/listening-playback) that Apple and
+// Android implement: media, then container, then Profile default, then 1.
+describe("published speed resolution", () => {
+  const { speed } = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../../../../contracts/listening-playback/v1/fixtures.json"),
+      "utf8",
+    ),
+  ) as {
+    speed: {
+      cases: {
+        name: string;
+        mediaID: string;
+        containerID: string;
+        prefs: Record<string, string>;
+        want: number;
+        source: string;
+      }[];
+    };
+  };
+  it.each(speed.cases)("$name", ({ mediaID, containerID, prefs, want, source }) => {
+    const list = Object.entries(prefs).map(([key, value]) => ({ key, value }) as never);
+    const got = resolveSpeed(list, containerID, mediaID);
+    expect(got.speed).toBe(want);
+    expect(got.fromMedia).toBe(source === "media");
+    expect(got.fromContainer).toBe(source === "container");
   });
 });

@@ -28,5 +28,99 @@
     { "name": "more than one hour", "pausedMS": 7200000, "position": 90, "want": 60 },
     { "name": "near the start", "pausedMS": 600000, "position": 5, "want": 0 },
     { "name": "fractional playhead", "pausedMS": 10000, "position": 15.5, "want": 10.5 }
-  ]
+  ],
+  "speed": {
+    "transport": "clientPrefs / setClientPref",
+    "mediaKeyPrefix": "playback.speed.media.",
+    "containerKeyPrefix": "playback.speed.container.",
+    "defaultKey": "playback.speed-default",
+    "keySuffix": "encodeURIComponent(id)",
+    "keyMaxLength": 200,
+    "valuePattern": "^\\d+(\\.\\d+)?$",
+    "min": 0.5,
+    "max": 3,
+    "fallback": 1,
+    "order": [
+      "media",
+      "container",
+      "default",
+      "fallback"
+    ],
+    "cases": [
+      {
+        "name": "media wins",
+        "mediaID": "media/book-1",
+        "containerID": "book-series",
+        "prefs": {
+          "playback.speed.media.media%2Fbook-1": "1.5",
+          "playback.speed.container.book-series": "1.25",
+          "playback.speed-default": "2"
+        },
+        "want": 1.5,
+        "source": "media"
+      },
+      {
+        "name": "container when no media key",
+        "mediaID": "media/book-1",
+        "containerID": "book-series",
+        "prefs": {
+          "playback.speed.container.book-series": "1.25",
+          "playback.speed-default": "2"
+        },
+        "want": 1.25,
+        "source": "container"
+      },
+      {
+        "name": "default when neither",
+        "mediaID": "media/book-1",
+        "containerID": "book-series",
+        "prefs": {
+          "playback.speed-default": "2"
+        },
+        "want": 2,
+        "source": "default"
+      },
+      {
+        "name": "fallback to 1",
+        "mediaID": "media/book-1",
+        "containerID": "",
+        "prefs": {},
+        "want": 1,
+        "source": "fallback"
+      },
+      {
+        "name": "out of range media value falls through",
+        "mediaID": "media/book-1",
+        "containerID": "book-series",
+        "prefs": {
+          "playback.speed.media.media%2Fbook-1": "4",
+          "playback.speed.container.book-series": "1.25"
+        },
+        "want": 1.25,
+        "source": "container"
+      },
+      {
+        "name": "malformed media value falls through",
+        "mediaID": "media/book-1",
+        "containerID": "",
+        "prefs": {
+          "playback.speed.media.media%2Fbook-1": "fast",
+          "playback.speed-default": "1.75"
+        },
+        "want": 1.75,
+        "source": "default"
+      },
+      {
+        "name": "another item is unaffected",
+        "mediaID": "media/book-2",
+        "containerID": "",
+        "prefs": {
+          "playback.speed.media.media%2Fbook-1": "1.5"
+        },
+        "want": 1,
+        "source": "fallback"
+      }
+    ],
+    "containerToggle": "Turning the container override on writes the speed to the container key and clears the media key; turning it off writes it to the media key and clears the container key."
+  }
 }
