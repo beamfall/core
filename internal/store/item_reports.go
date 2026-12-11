@@ -188,7 +188,7 @@ func (s *Store) ItemReports(ctx context.Context, q ItemReportQuery, filter Libra
 	for rows.Next() {
 		report, err := scanItemReport(rows)
 		if err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		out = append(out, report)
