@@ -30,6 +30,7 @@ import { useEngagementEpoch } from "../actions/engagementSync";
 import { CastRow } from "../components/CastRow";
 import { ContainerMediaRows } from "../components/ContainerMediaRows";
 import { DetailBackdrop, DetailOverview } from "../components/DetailStage";
+import { EntityChildSearch } from "../components/EntityChildSearch";
 import { EntityMediaBrowse } from "../components/EntityMediaBrowse";
 import { FeedNotificationToggle } from "../components/FeedNotificationToggle";
 import { FeedRouteSelect } from "../components/feeds/FeedRouteSelect";
@@ -152,6 +153,9 @@ export function EntityPage() {
 
   // Media of the next-up child container, read only when this Entity has no
   // playable Media of its own (a container of containers).
+  // Matches of the in-container search; null while the search box is empty.
+  const [searchResults, setSearchResults] = useState<SourceItem[] | null>(null);
+  useEffect(() => setSearchResults(null), [entityId]);
   const [childMedia, setChildMedia] = useState<{ id: string; items: SourceItem[] } | null>(null);
 
   const navPreview = readEntityPreview(location.state, identity, entityId);
@@ -959,10 +963,17 @@ export function EntityPage() {
                     {itemCount(childCount)}
                   </h2>
                 )}
+                {entity?.archetype === "container" && fallback.length > 1 && (
+                  <EntityChildSearch
+                    entityId={entityId}
+                    title={entity.title}
+                    onResults={setSearchResults}
+                  />
+                )}
                 <EntityMediaBrowse
                   entity={entity}
                   guardContainerID={guardContainerID}
-                  items={withoutShownCards(fallback, groups.containers)}
+                  items={searchResults ?? withoutShownCards(fallback, groups.containers)}
                   listing={listing}
                   probe={probe}
                   label={t("entityDetailChildrenLabel", { title: entity?.title ?? previewTitle })}

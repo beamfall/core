@@ -1,0 +1,80 @@
+import { useEffect, useState } from "react";
+
+import { Input } from "@/components/ui/input";
+import { fetchSourceItems } from "@/lib/graphql";
+import type { SourceItem } from "@/lib/graphql/types";
+import { useT } from "@/lib/i18n";
+
+const DEBOUNCE_MS = 250;
+const RESULT_LIMIT = 200;
+
+/**
+ * Search within one container Entity's Media (title, notes and transcript text
+ * the server indexes), through the generic entity-media Source. Reports the
+ * matches to the caller, or null while the box is empty so the full list shows.
+ */
+export function EntityChildSearch({
+  entityId,
+  title,
+  onResults,
+}: {
+  entityId: string;
+  title: string;
+  onResults: (items: SourceItem[] | null) => void;
+}) {
+  const t = useT();
+  const [term, setTerm] = useState("");
+  const [none, setNone] = useState("");
+  const query = term.trim();
+
+  useEffect(() => {
+    if (!query) {
+      onResults(null);
+      setNone("");
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetchSourceItems(
+        {
+          kind: "entity-media",
+          libraryID: "",
+          entityID: entityId,
+          fieldFilters: null,
+          limit: RESULT_LIMIT,
+          offset: 0,
+          query,
+        },
+        controller.signal,
+      )
+        .then((items) => {
+          onResults(items);
+          setNone(items.length === 0 ? query : "");
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) onResults([]);
+        });
+    }, DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [entityId, query, onResults]);
+
+  return (
+    <div className="bf-entity-child-search">
+      <Input
+        type="search"
+        aria-label={t("entityChildSearch", { title })}
+        placeholder={t("entityChildSearch", { title })}
+        value={term}
+        onChange={(event) => setTerm(event.target.value)}
+      />
+      {none && (
+        <p role="status" className="mydata-empty">
+          {t("entityChildSearchNone", { query: none })}
+        </p>
+      )}
+    </div>
+  );
+}
