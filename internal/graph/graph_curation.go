@@ -17,6 +17,9 @@ type MediaFileInfo struct {
 	PartOrdinal        int    `json:"partOrdinal"`
 	OSHash             string `json:"osHash,omitempty"`
 	PHash              string `json:"pHash,omitempty"`
+	// PartRole is omitted for an ordinary Part and "motion" for a still's
+	// companion clip at partOrdinal 1 (ADR-0045 amendment A.1).
+	PartRole string `json:"partRole,omitempty"`
 }
 
 // MediaTracksInfo lists a Media's Versions with the audio and caption tracks
@@ -301,6 +304,7 @@ func mediaFileInfo(file store.MediaFile) MediaFileInfo {
 		PartOrdinal:        file.PartOrdinal,
 		OSHash:             file.OSHash,
 		PHash:              file.PHash,
+		PartRole:           file.PartRole,
 	}
 }
 
