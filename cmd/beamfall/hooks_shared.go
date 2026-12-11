@@ -332,6 +332,12 @@ func (musicHydrationMapper) MapHydration(tags map[string]string, path string) ap
 	if hydration.ReleaseMBID != "" {
 		addMediaField(store.MediaField{Name: "musicbrainz-release-id", Type: store.EntityFieldText, Text: hydration.ReleaseMBID})
 	}
+	if hydration.ReleaseGroupMBID != "" {
+		addMediaField(store.MediaField{Name: "musicbrainz-release-group-id", Type: store.EntityFieldText, Text: hydration.ReleaseGroupMBID})
+	}
+	if hydration.Composer != "" {
+		addMediaField(store.MediaField{Name: "composer", Type: store.EntityFieldText, Text: hydration.Composer})
+	}
 
 	if len(hydration.Credits) != 0 {
 		plan.MarkComplete = true
@@ -375,6 +381,9 @@ func (musicHydrationMapper) MapHydration(tags map[string]string, path string) ap
 		}
 		if hydration.ReleaseMBID != "" {
 			album.Fields = append(album.Fields, store.EntityField{Name: "musicbrainz-release-id", Type: store.EntityFieldText, Text: hydration.ReleaseMBID})
+		}
+		if hydration.ReleaseGroupMBID != "" {
+			album.Fields = append(album.Fields, store.EntityField{Name: "musicbrainz-release-group-id", Type: store.EntityFieldText, Text: hydration.ReleaseGroupMBID})
 		}
 		plan.Relations = append(plan.Relations, app.HydrationRelation{
 			From:        album,

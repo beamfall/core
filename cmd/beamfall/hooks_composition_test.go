@@ -684,3 +684,56 @@ func TestLocalM3UDryRunReportIncludesImport(t *testing.T) {
 		t.Fatalf("dry-run created %d collection(s), want none", len(collections))
 	}
 }
+
+// TestMusicHydrationCarriesComposerAndReleaseGroup guards CORE-0225: the
+// composer and MusicBrainz release-group tags reach the Track and its Album,
+// under field names the music bundle declares so the write path keeps them.
+func TestMusicHydrationCarriesComposerAndReleaseGroup(t *testing.T) {
+	const releaseGroup = "6f5a7c1e-3b2d-4e8f-9a01-2c3d4e5f6a7b"
+	mapper := firstPartyHooks().HydrationMappers[music.PluginID]
+	if mapper == nil {
+		t.Fatal("music hydration mapper missing")
+	}
+	plan := mapper.MapHydration(map[string]string{
+		"TITLE": "Copper Tide", "ALBUM": "Tidewater", "ALBUMARTIST": "Lantern Choir",
+		"COMPOSER": "Iris Vale", "MUSICBRAINZ_RELEASEGROUPID": releaseGroup,
+	}, "/music/Lantern Choir/Tidewater/01 - Copper Tide.flac")
+
+	media := map[string]string{}
+	for _, field := range plan.MediaFields {
+		media[field.Name] = field.Text
+	}
+	if media["composer"] != "Iris Vale" || media["musicbrainz-release-group-id"] != releaseGroup {
+		t.Fatalf("media fields = %+v, want composer and release-group id", plan.MediaFields)
+	}
+	albumReleaseGroup := ""
+	for _, relation := range plan.Relations {
+		if relation.Name != "album-track" {
+			continue
+		}
+		for _, field := range relation.From.Fields {
+			if field.Name == "musicbrainz-release-group-id" {
+				albumReleaseGroup = field.Text
+			}
+		}
+	}
+	if albumReleaseGroup != releaseGroup {
+		t.Fatalf("album release-group id = %q, want %q", albumReleaseGroup, releaseGroup)
+	}
+
+	bundle := music.Bundle()
+	declared := map[string]bool{}
+	for _, field := range bundle.MediaFields {
+		declared["media/"+field.Name] = true
+	}
+	for _, kind := range bundle.EntityKinds {
+		for _, field := range kind.Fields {
+			declared[kind.Name+"/"+field.Name] = true
+		}
+	}
+	for _, name := range []string{"media/composer", "media/musicbrainz-release-group-id", "album/musicbrainz-release-group-id"} {
+		if !declared[name] {
+			t.Fatalf("music bundle does not declare %s", name)
+		}
+	}
+}
