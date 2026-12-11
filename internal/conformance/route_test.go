@@ -29,6 +29,9 @@ func TestEveryRouteRegistered(t *testing.T) {
 		// Public GPL corresponding source for the image's FFmpeg build
 		// (CORE-2497): a static bundled archive, no library/Reveal data.
 		"GET /source/ffmpeg": false,
+		// RFC 9116 vulnerability disclosure contact (GCR-037-C): static
+		// public contact lines, no library/Reveal data.
+		"GET /.well-known/security.txt": false,
 		// Public developer API reference (CORE-1714): the embedded OpenAPI
 		// document and a page rendered from it. Static, no library/Reveal data.
 		"GET /api/docs":              false,
