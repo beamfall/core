@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/beamfall/core/internal/integrationhost"
+	"github.com/beamfall/core/internal/plugin"
 )
 
 // Run supervises each installed worker with bounded restart until ctx ends or
@@ -23,7 +25,7 @@ func (m *integrationManager) Run(ctx context.Context) error {
 		return errIntegrationManagerRunning
 	}
 	defer m.releaseRun()
-	runnable, err := m.workerRunnable(ctx)
+	runnable, _, err := m.workerRunnable(ctx)
 	if err != nil {
 		return err
 	}
@@ -49,11 +51,16 @@ func (m *integrationManager) Run(ctx context.Context) error {
 			retireErr := m.retireGeneration(context.Cause(ctx))
 			return errors.Join(retireErr, m.waitForRetirement(done))
 		case <-ticker.C:
-			runnable, err := m.workerRunnable(ctx)
+			runnable, artifactSHA256, err := m.workerRunnable(ctx)
 			if err != nil {
 				cancelWorker(err)
 				retireErr := m.retireGeneration(err)
 				return errors.Join(err, retireErr, m.waitForRetirement(done))
+			}
+			if runnable && m.artifactReplaced(artifactSHA256) {
+				cancelWorker(errIntegrationWorkerUpdated)
+				retireErr := m.retireGeneration(errIntegrationWorkerUpdated)
+				return errors.Join(errIntegrationWorkerUpdated, retireErr, m.waitForRetirement(done))
 			}
 			if runnable {
 				continue
@@ -82,22 +89,131 @@ func (m *integrationManager) releaseRun() {
 	m.mu.Unlock()
 }
 
-func (m *integrationManager) workerRunnable(ctx context.Context) (bool, error) {
+// workerRunnable reports whether the worker may run and the artifact digest
+// its row records (ApplyUpdate moves it to the verified candidate).
+func (m *integrationManager) workerRunnable(ctx context.Context) (bool, string, error) {
 	active, err := m.st.PluginActivation(ctx, m.pluginID)
 	if err != nil {
-		return false, fmt.Errorf("integrationhost: read plugin activation: %w", err)
+		return false, "", fmt.Errorf("integrationhost: read plugin activation: %w", err)
 	}
 	if !active {
-		return false, nil
+		return false, "", nil
 	}
 	worker, ok, err := m.st.IntegrationWorker(ctx, m.pluginID)
 	if err != nil {
-		return false, fmt.Errorf("integrationhost: read worker state: %w", err)
+		return false, "", fmt.Errorf("integrationhost: read worker state: %w", err)
 	}
 	if !ok {
-		return false, nil
+		return false, "", nil
 	}
-	return worker.State != "disabled" && worker.State != "failed", nil
+	return worker.State != "disabled" && worker.State != "failed", worker.ArtifactSHA256, nil
+}
+
+// artifactReplaced reports whether an applied update recorded a different
+// artifact than the one this manager launches.
+func (m *integrationManager) artifactReplaced(artifactSHA256 string) bool {
+	m.mu.Lock()
+	current := m.artifact.VerifiedSHA256
+	m.mu.Unlock()
+	return artifactSHA256 != "" && current != "" && artifactSHA256 != current
+}
+
+// superviseLifecycle keeps one plugin's worker supervised across a
+// disable→enable transition and an applied update. Run returns on either; the
+// worker relaunches once it is runnable again (from the updated, hash-verified
+// artifact after ApplyUpdate) instead of staying down until a server restart.
+func (m *integrationManager) superviseLifecycle(ctx context.Context) error {
+	for {
+		err := m.Run(ctx)
+		if ctx.Err() != nil {
+			return err
+		}
+		if !errors.Is(err, integrationhost.ErrPluginDeactivated) && !errors.Is(err, errIntegrationWorkerUpdated) {
+			return err
+		}
+		if err := m.awaitRelaunch(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func (m *integrationManager) awaitRelaunch(ctx context.Context) error {
+	ticker := time.NewTicker(pluginActivationPollInterval)
+	defer ticker.Stop()
+	for {
+		runnable, artifactSHA256, err := m.workerRunnable(ctx)
+		if err != nil {
+			return err
+		}
+		if runnable {
+			ready, err := m.reloadArtifact(ctx, artifactSHA256)
+			if err != nil || ready {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ticker.C:
+		}
+	}
+}
+
+// reloadArtifact switches the manager to the content-addressed artifact an
+// applied update recorded. It verifies the object by digest, holds an
+// update-staged candidate until its permissions are reapproved, and registers
+// the candidate's outbound declaration before the worker can launch, matching
+// the startup build path. It reports false while the candidate must wait.
+func (m *integrationManager) reloadArtifact(ctx context.Context, artifactSHA256 string) (bool, error) {
+	if !m.artifactReplaced(artifactSHA256) {
+		return true, nil
+	}
+	if m.lifecycle == nil {
+		return false, errors.New("integrationhost: lifecycle unavailable")
+	}
+	worker, ok, err := m.st.IntegrationWorker(ctx, m.pluginID)
+	if err != nil || !ok || worker.ArtifactSHA256 != artifactSHA256 {
+		return false, err
+	}
+	artifact := integrationhost.Artifact{
+		PluginID:       m.pluginID,
+		Version:        worker.Version,
+		Path:           filepath.Join(m.st.IntegrationArtifactRoot(), "sha256", artifactSHA256),
+		VerifiedSHA256: artifactSHA256,
+	}
+	if err := artifact.Verify(integrationhost.Pin{Kind: integrationhost.PinHash, Hash: artifactSHA256}); err != nil {
+		return false, quarantineIntegrationWorkerError(err)
+	}
+	manifest, manifestBinding, found, err := loadActiveIntegrationPackageManifest(artifact.Path, artifactSHA256, m.pluginID)
+	if err != nil {
+		return false, quarantineIntegrationWorkerError(err)
+	}
+	declaration := plugin.OutboundDeclaration{PluginID: plugin.ID(m.pluginID)}
+	var permissions []string
+	if found {
+		declaration.Origins = manifest.Outbound
+		permissions = packagePermissionKinds(manifest)
+	}
+	if worker.State == "update-staged" {
+		if !found {
+			return false, nil
+		}
+		approved, err := candidatePermissionsApproved(ctx, m.st, m.pluginID, permissions, manifestBinding)
+		if err != nil || !approved {
+			return false, err
+		}
+	}
+	if err := m.lifecycle.RegisterOutboundDeclaration(ctx, declaration); err != nil {
+		return false, quarantineIntegrationWorkerError(err)
+	}
+	m.mu.Lock()
+	m.artifact = artifact
+	m.manifest = manifest
+	m.hasManifest = found
+	m.permissions = permissions
+	m.manifestBinding = manifestBinding
+	m.mu.Unlock()
+	return true, nil
 }
 
 func (m *integrationManager) runGeneration(ctx context.Context) (result error) {
@@ -105,15 +221,17 @@ func (m *integrationManager) runGeneration(ctx context.Context) (result error) {
 	runCtx, cancel := context.WithCancelCause(ctx)
 	m.mu.Lock()
 	deps := m.deps // setArtworkWriter writes it under mu
+	// reloadArtifact swaps these under mu after an applied update.
+	artifact, permissions, manifestBinding := m.artifact, m.permissions, m.manifestBinding
 	m.mu.Unlock()
 	var grantSource integrationhost.GrantSource = integrationGrantStore{
-		st: m.st, declaredPermissions: m.permissions, manifestBinding: m.manifestBinding,
+		st: m.st, declaredPermissions: permissions, manifestBinding: manifestBinding,
 	}
 	if m.attenuatedGrant != nil {
 		grantSource = m.attenuatedGrant
 	}
 	host := integrationhost.NewHost(m.pluginID, deps, grantSource, time.Now)
-	sup := integrationhost.NewSupervisor(m.pluginID, m.artifact, host, m.logger, time.Now)
+	sup := integrationhost.NewSupervisor(m.pluginID, artifact, host, m.logger, time.Now)
 	sup.SetHardeningShim(m.shimPath)
 	sup.SetGenerationLease(lease)
 	if m.extensionBroker != nil {
@@ -207,7 +325,7 @@ func (m *integrationManager) runAll(ctx context.Context) error {
 	results := make(chan workerResult, len(m.workers))
 	for pluginID, worker := range m.workers {
 		go func() {
-			results <- workerResult{pluginID: pluginID, err: worker.Run(ctx)}
+			results <- workerResult{pluginID: pluginID, err: worker.superviseLifecycle(ctx)}
 		}()
 	}
 	remaining := len(m.workers)

@@ -429,6 +429,7 @@ type integrationManager struct {
 	manifestBinding string
 	extensionBroker *integrationhost.LocalExtensionBroker
 	attenuatedGrant integrationhost.GrantSource
+	lifecycle       *integrationhost.Lifecycle
 	logger          *slog.Logger
 	shimPath        string
 
@@ -457,6 +458,9 @@ const integrationWorkerStopBound = 6 * time.Second
 var (
 	errIntegrationManagerRunning = errors.New("integrationhost: worker manager already running")
 	errIntegrationWorkerStop     = errors.New("integrationhost: timed out waiting for worker retirement")
+	// errIntegrationWorkerUpdated retires a generation whose artifact an
+	// applied update replaced, so supervision relaunches the new artifact.
+	errIntegrationWorkerUpdated = errors.New("integrationhost: worker artifact replaced by an applied update")
 )
 
 // buildIntegrationManager returns a manager for every installed, enabled,
@@ -828,6 +832,7 @@ func buildIntegrationManagerForArtifact(ctx context.Context, st *store.Store, pl
 		hasManifest:     found,
 		permissions:     permissions,
 		manifestBinding: manifestBinding,
+		lifecycle:       lifecycle,
 		logger:          logger,
 		shimPath:        shimPath,
 	}, nil

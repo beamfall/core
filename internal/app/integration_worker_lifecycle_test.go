@@ -2,8 +2,12 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -144,5 +148,90 @@ func TestIntegrationManagerDoesNotRestartWhileAdmittedPublicationIsRunning(t *te
 	}
 	if got := launches.Load(); got != 1 {
 		t.Fatalf("worker launches = %d, want no replacement while publication is running", got)
+	}
+}
+
+func TestIntegrationWorkerRelaunchesAfterReEnableAndAppliedUpdate(t *testing.T) {
+	st := storetest.Open(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const pluginID = "fixture"
+	writeObject := func(content string) string {
+		t.Helper()
+		sum := sha256.Sum256([]byte(content))
+		digest := hex.EncodeToString(sum[:])
+		dir := filepath.Join(st.IntegrationArtifactRoot(), "sha256")
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, digest), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+	original := writeObject("worker v1")
+	setRow := func(state, digest string) {
+		t.Helper()
+		if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
+			PluginID: pluginID, State: state, ArtifactSHA256: digest,
+		}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRow("running", original)
+
+	launched := make(chan string, 8)
+	worker := &integrationManager{
+		st: st, pluginID: pluginID, logger: slog.Default(), lifecycle: integrationLifecycle(st),
+		artifact: integrationhost.Artifact{
+			PluginID: pluginID, VerifiedSHA256: original,
+			Path: filepath.Join(st.IntegrationArtifactRoot(), "sha256", original),
+		},
+		waitRestart: func(context.Context, time.Duration) error { return nil },
+	}
+	worker.runSupervisor = func(runCtx context.Context) error {
+		worker.mu.Lock()
+		digest := worker.artifact.VerifiedSHA256
+		worker.mu.Unlock()
+		launched <- digest
+		<-runCtx.Done()
+		return context.Cause(runCtx)
+	}
+	manager := &integrationManager{st: st, logger: slog.Default(), workers: map[string]*integrationManager{pluginID: worker}}
+	done := make(chan error, 1)
+	go func() { done <- manager.Run(ctx) }()
+
+	expectLaunch := func(step, digest string) {
+		t.Helper()
+		select {
+		case got := <-launched:
+			if got != digest {
+				t.Fatalf("%s launched artifact %s, want %s", step, got, digest)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: worker was not running again without a restart", step)
+		}
+	}
+	expectLaunch("boot", original)
+
+	setRow("disabled", original)
+	time.Sleep(10 * pluginActivationPollInterval)
+	select {
+	case got := <-launched:
+		t.Fatalf("disabled worker launched %s", got)
+	default:
+	}
+	setRow("installed", original)
+	expectLaunch("disable→enable", original)
+
+	updated := writeObject("worker v2")
+	setRow("installed", updated) // the row ApplyUpdate leaves for an approved candidate
+	expectLaunch("ApplyUpdate", updated)
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("manager did not stop after cancel")
 	}
 }
