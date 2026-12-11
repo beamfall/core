@@ -361,6 +361,8 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	// GPL corresponding source for the FFmpeg build the container image ships
 	// (CORE-2497), served from the archive the image carries.
 	s.handle(http.MethodGet, "/source/ffmpeg", "", s.ffmpegSource)
+	// RFC 9116 vulnerability disclosure contact (GCR-037-C, ADR-0167 §4).
+	s.handle(http.MethodGet, securityTxtPath, "", s.securityTxt)
 	s.handle(http.MethodGet, apiDocsPath, "", s.apiDocsReference)
 	s.handle(http.MethodGet, apiDocsOpenAPIPath, "", s.apiDocsOpenAPI)
 	s.handle(http.MethodPost, "/api/graphql", reveal.ContentJSON, s.graphQL)
