@@ -83,11 +83,17 @@ export function SignInSecurity() {
   const oidcSubjectID = useId();
   const oidcIssuerID = useId();
   const errorRef = useRef<HTMLParagraphElement>(null);
+  // Set when the strict confirmation hands off to apply(): the dialog's own
+  // focus restore would otherwise race the alert's focus and win.
+  const confirmedRef = useRef(false);
   const [current, setCurrent] = useState<SignInSecurityMode | null>(null);
   const [selected, setSelected] = useState<SignInSecurityMode>("home");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<StringKey | null>(null);
+  // Bumped per refusal so the alert takes focus once it is committed; a
+  // requestAnimationFrame can fire before React has rendered the alert.
+  const [refusals, setRefusals] = useState(0);
   const [saved, setSaved] = useState(false);
   // A failed probe leaves the mode unknown: show the error with a retry and
   // keep the switch and Save disabled rather than guessing Home. Bumping
@@ -140,6 +146,10 @@ export function SignInSecurity() {
     return () => controller.abort();
   }, [oidcStatus?.enabled]);
 
+  useEffect(() => {
+    if (refusals > 0) errorRef.current?.focus();
+  }, [refusals]);
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (busy || !password) return;
@@ -161,7 +171,7 @@ export function SignInSecurity() {
       setSaved(true);
     } catch (err) {
       setError(refusalMessage(err));
-      requestAnimationFrame(() => errorRef.current?.focus());
+      setRefusals((n) => n + 1);
     } finally {
       setPassword("");
       setBusy(false);
@@ -297,7 +307,13 @@ export function SignInSecurity() {
         )}
       </form>
       <AlertDialog open={confirmStrict} onOpenChange={setConfirmStrict}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          finalFocus={() => {
+            if (!confirmedRef.current) return true;
+            confirmedRef.current = false;
+            return false;
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{t("signinSecurityStrictConfirmTitle")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -309,6 +325,7 @@ export function SignInSecurity() {
             <Button
               type="button"
               onClick={() => {
+                confirmedRef.current = true;
                 setConfirmStrict(false);
                 void apply();
               }}
