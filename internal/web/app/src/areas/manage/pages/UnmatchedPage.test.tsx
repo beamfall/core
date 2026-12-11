@@ -27,6 +27,7 @@ vi.mock("@/lib/graphql", () => ({
   dismissUnmatched: vi.fn(),
   runHealthBulkOp: vi.fn(),
   fixMatch: vi.fn(),
+  newFixMatchRequestID: () => "0".repeat(32),
   fixMatchCandidates: vi.fn(),
   fixMatchPreview: vi.fn(),
   identifyLookup: vi.fn(),
@@ -211,6 +212,7 @@ describe("UnmatchedPage", () => {
           pluginID: "filmtv",
           scraperID: "tmdb",
           candidateID: "outsider-2020",
+          requestID: expect.any(String),
         },
         undefined,
       );
@@ -277,6 +279,7 @@ describe("UnmatchedPage", () => {
           pluginID: "filmtv",
           scraperID: "tmdb",
           candidateID: "thing-1982",
+          requestID: expect.any(String),
         },
         undefined,
       ),

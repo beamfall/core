@@ -236,7 +236,9 @@ const CLIP_UTILITY =
 // 2026-11-26 (core-p1-stack7): +8 in origin/main were HomeEditor.tsx (2) and HomeShelfInspector.tsx (6); sidebar group and player chapter/queue (564214807, 0feafca3d) use CSS classes instead.
 // 2026-11-26 (CORE-3514): -3 -> 57 after removing summary truncation in HomeEditor.tsx and whitespace-nowrap on HomeShelfInspector.tsx switches so labels wrap; the 5 remaining sites carry title attributes for graceful truncation.
 // 2026-12-07 (PR #285): +2 -> 59 for PluginSurfaceRenderer.tsx item title truncate and description line-clamp-3.
-const CLIP_BASELINE = 59;
+// 2026-12-10 (stack 7, CORE-2962): +6 -> 65 for `whitespace-nowrap` on FeedSubscriptionRow.tsx
+// table cells (last poll, counts, retention, dates). No overflow clip; the full text stays in the DOM.
+const CLIP_BASELINE = 65;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

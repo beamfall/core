@@ -229,6 +229,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "media.bulk_edit": label("library", "activityEventMediaBulkEdit"),
   "media.organize": label("library", "activityEventMediaOrganize"),
   "media.merge": label("library", "activityEventMediaMerge"),
+  "media.parts_edit": label("library", "activityEventMediaPartsEdit"),
   "media.field_lock": label("library", "activityEventMediaFieldLock", "activityNounItem", "media"),
   "media.metadata_edit": label(
     "library",

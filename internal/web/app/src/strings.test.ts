@@ -22,35 +22,35 @@ const SHIPPED = new Set(
 // After a catalog change (or a merge conflict in these constants: take either side), run
 // `npm run strings:rerecord` (CORE-2455). It rewrites only the BASE_* constants below from the
 // current catalogs, then runs this file.
-const BASE_SERIALIZED_LENGTH = 1_338_854;
-const BASE_REGISTRY_SHA256 = "8c5a5cabde6ebd28927d198e2adb95be384fd090eca1e340a1b220a16f875fb1";
-const BASE_KEY_ORDER_SHA256 = "3d1425bac72fd2ba3c1125a060af289395efe05dd8831dab433480b962b59e15";
-const BASE_PLACEHOLDER_SHA256 = "1bf91fa9edd0e221a97c05029de4b066b8321a884cbb04c1fbdee0ed1b00fe75";
+const BASE_SERIALIZED_LENGTH = 1_339_182;
+const BASE_REGISTRY_SHA256 = "c2a93ea39f01a51f3dae706e2b4fdf055fcf25c6533a88ea8d8f2a750dd355e7";
+const BASE_KEY_ORDER_SHA256 = "735d2c41e7feca37a8320b4827748b7f6fcb2e47e2c2177d8bea8edb35c3338b";
+const BASE_PLACEHOLDER_SHA256 = "2a28a75e97493a6c0c02978943fa658966345c106471e33b7b4d74c4836915a8";
 const BASE_CATALOGS = {
   en: {
-    partialCount: 4_524,
-    partialSha256: "09e9b6bbebf8e9408b47df5bb9c7b8082f41aa529eccff7b926e14a4000a0d2d",
-    resolvedSha256: "2be69e1fddbdc371b7f7f2751d7919a3c9e9f1fcc5f7a4566052339efda55171",
+    partialCount: 4_525,
+    partialSha256: "6cdedaf29a9b3072884f4a2c41a9acc20eaa31bca8a8e34a7403d01c0be84649",
+    resolvedSha256: "5c6d2e5274ae6c93a6a241abfc11008e78eaed80173e08fdac99fe3a8e04dbca",
   },
   fr: {
-    partialCount: 4_524,
-    partialSha256: "896127f82f155f33dcdad6735f1232df00789686d01d8014b7bdc7b9228e4796",
-    resolvedSha256: "ca26ae168af4bf9886ce0835b9ae82d080e23eaab475e2953f537097b8b55592",
+    partialCount: 4_525,
+    partialSha256: "42208837bed3f62f37e0707705d917992fc3a92802b84285e2affebbd7f3c86d",
+    resolvedSha256: "7d090df592842f650df76c6dc6ef5ca234b79da125e13016224b4b8aeecd2ae7",
   },
   de: {
-    partialCount: 4_524,
-    partialSha256: "65ca2eb38bb1e242c5456cf486bce5939ed727b3936561585cc24b22f48d80f7",
-    resolvedSha256: "a3d56842bf63cce36197a2b007eab5456f028318ee164883a979cc48eb585171",
+    partialCount: 4_525,
+    partialSha256: "2b75416dc1da01793bb954f803b96a19d618a577663c6ba5840b2d0334c5bbb6",
+    resolvedSha256: "6a1d7f532531073a65c60dec42628323844fe4880055bd2b04b357f2ae6252c0",
   },
   es: {
-    partialCount: 4_524,
-    partialSha256: "e5b0c5cc180a06fae74090857bfd0735b89de219d765afe4ecebc0ba0ecf59f1",
-    resolvedSha256: "3be10530fe79b961365bf462912fb1dd41cedc4d61e78519738a3170b6e77ee4",
+    partialCount: 4_525,
+    partialSha256: "8d4163ed90e485455e8d1724a24c226ea89bfba1e0ff08f5b3813ef58f98d11c",
+    resolvedSha256: "ac8418641eaa4bd5118dc09a0ec5e26e1a68e25a0e56555137704e29b0bdde6c",
   },
   pt: {
-    partialCount: 4_524,
-    partialSha256: "d84bc4e1e096fbe9354e879fe93d3f6efbb4e18ea1a6c75fce88bb53bf04a1ee",
-    resolvedSha256: "11fa095fa4b5049b2895db785087318fbd884169b1d80924a0b90e9adc887d04",
+    partialCount: 4_525,
+    partialSha256: "eec52c3bec181d8931cd0940b91403f0130ab34ccea0e2bab2a6752550c41b23",
+    resolvedSha256: "3afd4ef5d842bfe3e80ee0a16f7cb3b9c44debb22957f17ea131def27f98685f",
   },
 } as const satisfies Record<
   Locale,
