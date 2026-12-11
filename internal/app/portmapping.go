@@ -77,6 +77,9 @@ func (p *portMapping) CheckReachability(ctx context.Context) graph.ReachabilityR
 		in.RelayConfigured = true
 		in.RelayConnected = state == remoteaccess.RelayConnected
 		in.RelayPublicHost = p.relay.PublicHost()
+		if in.RelayConnected {
+			in.DialBack = p.relay.DialBackProbe
+		}
 	}
 	report := p.prober.Check(ctx, in)
 	p.mu.Lock()

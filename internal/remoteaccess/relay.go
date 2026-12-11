@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -456,6 +457,63 @@ func relayHandshake(rw io.ReadWriter, hostnames []string, token, secret []byte) 
 		return fmt.Errorf("%w: invalid ack", errRelayRejected)
 	}
 	return nil
+}
+
+// DialBackProbe asks the relay to dial target, this server's own mapped
+// external address, and offer a TLS ClientHello carrying only nonce
+// (CORE-2030). It returns the relay's RelayReach* status. The request is a
+// one-shot TLS/TCP connection with a freshly minted token that registers
+// nothing; the token and secret never appear in an error. A relay that
+// predates the probe answers ErrRelayInvalidHello.
+func (c *RelayClient) DialBackProbe(ctx context.Context, target netip.AddrPort, nonce string) (string, error) {
+	if c.cfg.PublicHost == "" {
+		return "", errors.New("relay public host not set")
+	}
+	secret, err := c.resolveToken()
+	if err != nil {
+		return "", err
+	}
+	hostnames := []string{c.cfg.PublicHost}
+	token, err := mintRelayTokenV2(secret, hostnames, c.now(), c.nonce)
+	if err != nil {
+		return "", err
+	}
+	conn, err := c.dial(ctx, c.cfg.Endpoint)
+	if err != nil {
+		return "", fmt.Errorf("dialing relay: %s", sanitizeDialError(err, secret, token))
+	}
+	defer func() { _ = conn.Close() }()
+	deadline := time.Now().Add(relayReachHandshakeBound)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
+	hello := relayFrame{Type: relayFrameHello, Hello: &relayHello{
+		Version:    relayProtoVersion,
+		Token:      token,
+		Hostnames:  hostnames,
+		Surface:    relaySurfaceReachProbe,
+		ReachProbe: &relayReachProbe{Address: target.Addr().String(), Port: target.Port(), Nonce: nonce},
+	}}
+	if err := writeRelayFrame(conn, hello); err != nil {
+		return "", fmt.Errorf("reach probe request: %s", redactToken(err.Error(), secret, token))
+	}
+	frame, err := readRelayFrame(conn)
+	if err != nil {
+		return "", fmt.Errorf("reach probe answer: %s", redactToken(err.Error(), secret, token))
+	}
+	switch {
+	case frame.Type == relayFrameReachProbeResult && frame.ReachProbeResult != nil:
+		return frame.ReachProbeResult.Status, nil
+	case frame.Type == relayFrameError && strings.TrimSpace(frame.Error) == "invalid hello":
+		return "", ErrRelayInvalidHello
+	case frame.Type == relayFrameError && frame.Error != "":
+		return "", fmt.Errorf("%w: %s", errRelayRejected, redactToken(frame.Error, secret, token))
+	default:
+		return "", errRelayRejected
+	}
 }
 
 // Carry serves inbound relayed streams for a live session: the relay opens one

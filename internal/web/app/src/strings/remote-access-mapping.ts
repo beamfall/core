@@ -18,6 +18,8 @@ export const remoteAccessMappingStrings = {
     reachabilityUnverified: "Not verified",
     reachabilityMethodGatewayLoopback:
       "Checked from inside your network through the router’s loopback, not from outside it.",
+    reachabilityMethodRelayDialBack:
+      "Verified from outside your network: the relay connected to the mapped port.",
     reachabilityReasonHairpinUnverified:
       "The port is mapped, but this check runs from inside your network and your router may not loop connections back to its own public address. Check from a device outside your network, or rely on the relay result.",
     reachabilityReasonNotMapped: "No port is mapped.",
@@ -71,6 +73,8 @@ export const remoteAccessMappingStrings = {
     reachabilityUnverified: "Non vérifié",
     reachabilityMethodGatewayLoopback:
       "Vérifié depuis votre réseau via le bouclage du routeur, et non depuis l’extérieur.",
+    reachabilityMethodRelayDialBack:
+      "Vérifié depuis l’extérieur de votre réseau : le relais s’est connecté au port redirigé.",
     reachabilityReasonHairpinUnverified:
       "Le port est redirigé, mais cette vérification s’exécute depuis votre réseau et votre routeur ne renvoie peut-être pas les connexions vers sa propre adresse publique. Vérifiez depuis un appareil hors de votre réseau, ou fiez-vous au résultat du relais.",
     reachabilityReasonNotMapped: "Aucun port n’est redirigé.",
@@ -125,6 +129,8 @@ export const remoteAccessMappingStrings = {
     reachabilityUnverified: "Nicht verifiziert",
     reachabilityMethodGatewayLoopback:
       "Von innerhalb deines Netzwerks über den Loopback des Routers geprüft, nicht von außen.",
+    reachabilityMethodRelayDialBack:
+      "Von außerhalb deines Netzwerks geprüft: Das Relay hat sich mit dem weitergeleiteten Port verbunden.",
     reachabilityReasonHairpinUnverified:
       "Der Port ist zugeordnet, aber diese Prüfung läuft innerhalb deines Netzwerks, und dein Router leitet Verbindungen möglicherweise nicht auf seine eigene öffentliche Adresse zurück. Prüfe von einem Gerät außerhalb deines Netzwerks oder verlass dich auf das Relay-Ergebnis.",
     reachabilityReasonNotMapped: "Es ist kein Port zugeordnet.",
@@ -178,6 +184,8 @@ export const remoteAccessMappingStrings = {
     reachabilityUnverified: "Sin verificar",
     reachabilityMethodGatewayLoopback:
       "Comprobado desde dentro de tu red mediante el loopback del router, no desde fuera.",
+    reachabilityMethodRelayDialBack:
+      "Verificado desde fuera de tu red: el relay se conectó al puerto asignado.",
     reachabilityReasonHairpinUnverified:
       "El puerto está asignado, pero esta comprobación se ejecuta desde dentro de tu red y puede que tu router no devuelva las conexiones a su propia dirección pública. Comprueba desde un dispositivo fuera de tu red o confía en el resultado del relay.",
     reachabilityReasonNotMapped: "No hay ningún puerto asignado.",
@@ -231,6 +239,8 @@ export const remoteAccessMappingStrings = {
     reachabilityUnverified: "Não verificado",
     reachabilityMethodGatewayLoopback:
       "Verificado de dentro da sua rede pelo loopback do roteador, não de fora dela.",
+    reachabilityMethodRelayDialBack:
+      "Verificado de fora da sua rede: o relay se conectou à porta mapeada.",
     reachabilityReasonHairpinUnverified:
       "A porta está mapeada, mas esta verificação roda de dentro da sua rede e o roteador pode não devolver conexões ao próprio endereço público. Verifique de um dispositivo fora da sua rede ou confie no resultado do relay.",
     reachabilityReasonNotMapped: "Nenhuma porta está mapeada.",

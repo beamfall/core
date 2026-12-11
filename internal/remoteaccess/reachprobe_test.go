@@ -240,7 +240,7 @@ func TestReachDirectPreconditions(t *testing.T) {
 		{"unknown address", withAddr(""), ReachReasonProbeError},
 	}
 	for _, tc := range cases {
-		v := p.checkDirect(context.Background(), tc.status)
+		v := p.checkDirect(context.Background(), tc.status, nil)
 		if v.Reachable || v.Reason != tc.want || v.Method != "" {
 			t.Fatalf("%s: verdict = %+v, want %q with no probe method", tc.name, v, tc.want)
 		}

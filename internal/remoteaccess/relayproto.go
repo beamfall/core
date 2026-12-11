@@ -31,6 +31,10 @@ const (
 	relayFrameHello = "hello"
 	relayFrameAck   = "ack"
 	relayFrameError = "error"
+	// relayFrameReachProbeResult answers a reach_probe hello (CORE-2030).
+	relayFrameReachProbeResult = "reach_probe_result"
+	// relaySurfaceReachProbe is a one-shot dial-back request, not a carrier.
+	relaySurfaceReachProbe = "reach_probe"
 
 	relayQUICALPN = "beamfall-relay-carrier/1"
 )
@@ -90,6 +94,8 @@ type relayFrame struct {
 	CacheAck              *relayCacheAck              `json:"cache_ack,omitempty"`
 	CacheInventoryRequest *relayCacheInventoryRequest `json:"cache_inventory_request,omitempty"`
 	CacheInventory        *relayCacheInventory        `json:"cache_inventory,omitempty"`
+
+	ReachProbeResult *relayReachProbeResult `json:"reach_probe_result,omitempty"`
 }
 
 // relayHello is the client's registration: the opaque carrier token (JSON
@@ -100,7 +106,40 @@ type relayHello struct {
 	Version   int      `json:"version"`
 	Token     []byte   `json:"token"`
 	Hostnames []string `json:"hostnames"`
+	// Surface and ReachProbe are set only on a reach_probe hello; a carrier
+	// hello leaves both out, so its bytes are unchanged.
+	Surface    string           `json:"surface,omitempty"`
+	ReachProbe *relayReachProbe `json:"reach_probe,omitempty"`
 }
+
+// relayReachProbe asks the relay to dial Address:Port (this server's own
+// mapped external address) and offer only the nonce ALPN (CORE-2030).
+type relayReachProbe struct {
+	Address string `json:"address"`
+	Port    uint16 `json:"port"`
+	Nonce   string `json:"nonce"`
+}
+
+// relayReachProbeResult is the relay's one-word answer to a reach probe.
+type relayReachProbeResult struct {
+	Status string `json:"status"`
+}
+
+// Reach probe result statuses. RelayReachConnected means only that a TCP
+// connection opened; the server decides by whether its listener saw the nonce.
+const (
+	RelayReachConnected     = "connected"
+	RelayReachRefused       = "connection_refused"
+	RelayReachTimeout       = "timeout"
+	RelayReachDialError     = "dial_error"
+	RelayReachTargetRefused = "target_refused"
+	RelayReachRateLimited   = "rate_limited"
+	RelayReachUnavailable   = "unavailable"
+)
+
+// relayReachHandshakeBound caps one reach probe request: the relay's own
+// dial-back budget plus the round trip.
+const relayReachHandshakeBound = 15 * time.Second
 
 // relayAck is the relay's acceptance, returning the carrier id and the
 // hostnames it registered the carrier for.

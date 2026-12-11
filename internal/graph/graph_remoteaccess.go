@@ -213,9 +213,11 @@ type ReachabilityVerdict struct {
 	// Path is "direct" or "relay".
 	Path      string `json:"path"`
 	Reachable bool   `json:"reachable"`
-	// Method is how the probe was sent, when one ran: "gateway_loopback"
-	// (direct path, from inside the network through the gateway's NAT
-	// hairpin, so a pass is not an outside test) or "relay".
+	// Method is how the probe was sent, when one ran: "relay_dial_back"
+	// (direct path, the relay dialed the mapped port from outside the
+	// network), "gateway_loopback" (direct path, from inside the network
+	// through the gateway's NAT hairpin, so a pass is not an outside test) or
+	// "relay".
 	Method string `json:"method,omitempty"`
 	// Reason is a closed code when Reachable is false: "not_mapped",
 	// "double_nat", "hairpin_unverified" (the mapping is active but the
