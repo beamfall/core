@@ -202,6 +202,6 @@ package store
 // keyed by content fingerprint, read by playback decisions and written by a
 // background scan, off the entity-query hot path.
 //
-// CORE-4044 adds 0166_api_token_expiry, an expiry column on admin API tokens
+// CORE-4044 adds 0170_api_token_expiry, an expiry column on admin API tokens
 // that VerifyAPIToken enforces.
 const schemaFreezeCatalogMigrations = 162

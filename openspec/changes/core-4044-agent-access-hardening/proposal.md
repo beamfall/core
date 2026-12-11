@@ -18,7 +18,7 @@ never expired. That is more attack surface than a production media server should
   token can no longer reach it.
 - `beamfall token create --expires <duration|date>`. An agent token needs one, at most 90 days
   ahead; other tiers may omit it. Expired tokens fail verification. `apiTokens` and
-  `token list` report the expiry. Migration `0166` adds `api_token.expires_at_ms`.
+  `token list` report the expiry. Migration `0170` adds `api_token.expires_at_ms`.
 - The privileged-operation audit record now names the API token and its tier beside its id.
 - `diagnosticsBundle` returns runtime profiles only when `BEAMFALL_AGENT_ALLOW_PROFILES=true`
   (or `--agent-allow-profiles`).
