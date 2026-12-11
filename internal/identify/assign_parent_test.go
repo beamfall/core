@@ -94,6 +94,40 @@ func TestFixMatchOnParentRowPersistsParentAndLocksAlbumLink(t *testing.T) {
 	}
 }
 
+// A retried parent-keyed Fix Match arrives with a fresh operation ID, and the
+// album link it locked the first time records no second activity (CORE-4141).
+func TestRetriedFixMatchOnParentRowLocksAlbumLinkOnce(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	service := identify.NewService(&fakeEngine{lookupResult: albumLookup("Album B")}, albumBundles(), st)
+	service.SetEntities(st)
+
+	ordinal := &store.MediaOrdinal{Sequence: "2", Index: 3, Parent: "rel-2"}
+	for _, operation := range []string{"mutation-assign", "mutation-assign-retry"} {
+		req := assignRequest(ordinal, true)
+		req.RelationLock.Activity.OperationID = operation
+		if err := service.ApplyFixMatchRequest(ctx, req); err != nil {
+			t.Fatalf("%s: %v", operation, err)
+		}
+	}
+	if rows := albumLinks(t, st, "media-alpha"); len(rows) != 1 || rows[0].Entity.Title != "Album B" || !rows[0].OperatorLocked {
+		t.Fatalf("album links = %+v, want Album B operator-locked", rows)
+	}
+	entries, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: store.LibraryFilter{AllLibraries: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var locks []string
+	for _, entry := range entries {
+		if entry.Action == store.ActivitySetMediaRelation {
+			locks = append(locks, entry.OperationID)
+		}
+	}
+	if !slices.Equal(locks, []string{"mutation-assign"}) {
+		t.Fatalf("relation lock activity = %q, want only the first apply's", locks)
+	}
+}
+
 func TestFixMatchWithoutParentLeavesAlbumLinkUnlocked(t *testing.T) {
 	st := storetest.Open(t)
 	engine := &fakeEngine{lookupResult: albumLookup("Album B")}
