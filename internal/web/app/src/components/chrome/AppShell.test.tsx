@@ -118,7 +118,7 @@ describe("AppShell host chrome suppression", () => {
     expect(label).toHaveAttribute("title", details);
   });
 
-  it("links the Console from the header and Manage from the account menu for managers", async () => {
+  it("links the Console from the header and Manage from the profile menu for managers", async () => {
     const user = userEvent.setup();
     sessionState.isManager = true;
     sessionState.signedIn = true;
@@ -126,7 +126,7 @@ describe("AppShell host chrome suppression", () => {
     expect(screen.getByRole("link", { name: "Console" })).toHaveAttribute("href", "/console");
     expect(screen.queryByRole("link", { name: "Manage libraries" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Account menu for Owner" }));
+    await user.click(screen.getByRole("button", { name: "Profile menu for Owner" }));
 
     expect(screen.getByRole("link", { name: "Manage libraries" })).toHaveAttribute(
       "href",
@@ -137,13 +137,13 @@ describe("AppShell host chrome suppression", () => {
       "href",
       "/settings",
     );
-    expect(screen.getByRole("button", { name: "Sign out" })).toHaveAccessibleDescription(
+    expect(screen.getByRole("button", { name: "Remove this device" })).toHaveAccessibleDescription(
       /forget this browser/,
     );
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("link", { name: "Manage libraries" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Account menu for Owner" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Profile menu for Owner" })).toHaveFocus();
   });
 
   it("links the Console for an adult Profile on a viewer-role device", async () => {
@@ -154,7 +154,7 @@ describe("AppShell host chrome suppression", () => {
     renderShell();
     expect(screen.getByRole("link", { name: "Console" })).toHaveAttribute("href", "/console");
 
-    await user.click(screen.getByRole("button", { name: "Account menu for Owner" }));
+    await user.click(screen.getByRole("button", { name: "Profile menu for Owner" }));
 
     expect(screen.getByRole("link", { name: "Server console" })).toHaveAttribute(
       "href",
@@ -172,7 +172,7 @@ describe("AppShell host chrome suppression", () => {
     renderShell();
     expect(screen.queryByRole("link", { name: "Console" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Account menu for Owner" }));
+    await user.click(screen.getByRole("button", { name: "Profile menu for Owner" }));
 
     expect(screen.queryByRole("link", { name: "Console" })).toBeNull();
     expect(screen.getByRole("link", { name: "Manage libraries" })).toHaveAttribute(
@@ -483,7 +483,7 @@ describe("AppShell library sidebar", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     });
 
-    it("collapses secondary admin header links into the account menu on phones (CORE-1228)", async () => {
+    it("collapses secondary admin header links into the profile menu on phones (CORE-1228)", async () => {
       const user = userEvent.setup();
       sessionState.signedIn = true;
       sessionState.isManager = true;
@@ -500,7 +500,7 @@ describe("AppShell library sidebar", () => {
       expect(within(banner).queryByRole("link", { name: "Console" })).toBeNull();
       expect(within(banner).queryByRole("link", { name: /Activity|job running/ })).toBeNull();
 
-      await user.click(within(banner).getByRole("button", { name: "Account menu for Owner" }));
+      await user.click(within(banner).getByRole("button", { name: "Profile menu for Owner" }));
       expect(screen.getByRole("link", { name: "Switch profile" })).toHaveAttribute(
         "href",
         "/profiles",
