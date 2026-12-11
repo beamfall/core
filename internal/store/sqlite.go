@@ -4608,9 +4608,16 @@ func allItemsFrom(ctx context.Context, reader *sql.DB, visible []LibraryID, sour
 }
 
 func allItemsSelection(visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
-	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible))
-	for i, id := range visible {
+	return allItemsLibrarySelection(visible, visible, source, certClause, certArgs)
+}
+
+// allItemsLibrarySelection is allItemsSelection over the Media of libraries,
+// a subset of visible. Entity filters and roll-ups still read every visible
+// Library, so a split selection is only valid where no roll-up applies.
+func allItemsLibrarySelection(libraries, visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
+	placeholders := make([]string, len(libraries))
+	args := make([]any, 0, len(libraries))
+	for i, id := range libraries {
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
@@ -4627,12 +4634,17 @@ func allItemsSelection(visible []LibraryID, source SourceQuery, certClause strin
 		FROM media m
 		WHERE m.library_id IN (` + strings.Join(placeholders, ", ") + `)
 		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause
-	rollUp := source.RollUp
-	if rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0) {
+	if rollUp := source.RollUp; rollUpApplies(rollUp) {
 		statement, rollUpArgs := containerRollUpSQL(matched, rollUp, placeholders, visible)
 		return statement, append(args, rollUpArgs...), nil
 	}
 	return `SELECT matched.*, '' AS members FROM (` + matched + `) matched`, args, nil
+}
+
+// rollUpApplies reports whether an all-items selection lists rolled-up
+// container members as their parent Entity.
+func rollUpApplies(rollUp *ContainerRollUp) bool {
+	return rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0)
 }
 
 // randomItemsSQL backs the "random" Source kind: a seeded shuffle

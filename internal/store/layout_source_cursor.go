@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"database/sql"
@@ -36,17 +37,23 @@ func (s *Store) layoutCatalogPageLocked(ctx context.Context, filter LibraryFilte
 	var heads layoutCursorHeap
 	for reader, ids := range byPlane {
 		slices.Sort(ids)
-		statement, args, err := s.layoutCatalogSelection(query, filter, reader != s.catalogR, ids, libraries)
+		encrypted := reader != s.catalogR
+		var statement string
+		var args []any
+		var err error
+		if sortKey != "" {
+			statement, args, err = s.layoutCatalogSelection(query, filter, encrypted, ids, libraries)
+			if statement != "" {
+				statement, args = orderLayoutSelection(statement, args, ids, libraries)
+			}
+		} else {
+			statement, args, err = s.layoutTitleSelection(query, filter, encrypted, ids, libraries)
+		}
 		if err != nil {
 			return nil, err
 		}
 		if statement == "" {
 			continue
-		}
-		if sortKey != "" {
-			statement, args = orderLayoutSelection(statement, args, ids, libraries)
-		} else {
-			statement = orderLayoutTitleSelection(statement)
 		}
 		// Keep cursor connections out of the pools used by the progress and
 		// mute lookups, which may need the same database with rows still open.
@@ -70,15 +77,54 @@ func (s *Store) layoutCatalogPageLocked(ctx context.Context, filter LibraryFilte
 }
 
 func orderLayoutTitleSelection(statement string) string {
-	return "SELECT items.*, lower(title) FROM (" + statement + ") items ORDER BY title COLLATE NOCASE, id"
+	return layoutTitleColumns(statement) + layoutTitleOrder
+}
+
+// layoutTitleOrder is SQLite's side of the title merge. The heap compares the
+// lower(title) column with compareLayoutTitles, which follows NOCASE.
+const layoutTitleOrder = " ORDER BY title COLLATE NOCASE, id"
+
+func layoutTitleColumns(statement string) string {
+	return "SELECT items.*, lower(title) FROM (" + statement + ") items"
+}
+
+// layoutTitleSelection orders one plane's selection by title. All-items
+// Media stream from media_library_title_nocase_idx only under one library_id,
+// so several Libraries become one index-ordered arm each, which SQLite merges
+// instead of sorting the plane in a temp B-tree. Roll-ups list a parent
+// Entity once across Libraries, so they keep the single sorted selection.
+func (s *Store) layoutTitleSelection(query SourceQuery, filter LibraryFilter, encrypted bool, ids []LibraryID, libraries map[LibraryID]layoutSortLibrary) (string, []any, error) {
+	if query.Kind != "all-items" || len(ids) < 2 || rollUpApplies(query.RollUp) {
+		statement, args, err := s.layoutCatalogSelection(query, filter, encrypted, ids, libraries)
+		if statement == "" || err != nil {
+			return "", nil, err
+		}
+		return orderLayoutTitleSelection(statement), args, nil
+	}
+	arms := make([]string, len(ids))
+	var args []any
+	for i, id := range ids {
+		cert, certArgs := allItemsCertification(filter, encrypted, ids, libraries)
+		statement, binds, err := allItemsLibrarySelection([]LibraryID{id}, ids, query, cert, certArgs)
+		if err != nil {
+			return "", nil, err
+		}
+		arms[i] = layoutTitleColumns(statement)
+		args = append(args, binds...)
+	}
+	return strings.Join(arms, " UNION ALL ") + layoutTitleOrder, args, nil
+}
+
+func allItemsCertification(filter LibraryFilter, encrypted bool, ids []LibraryID, libraries map[LibraryID]layoutSortLibrary) (string, []any) {
+	if encrypted {
+		return planeCertificationFilterSQL(libraries[ids[0]].pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	}
+	return certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 }
 
 func (s *Store) layoutCatalogSelection(query SourceQuery, filter LibraryFilter, encrypted bool, ids []LibraryID, libraries map[LibraryID]layoutSortLibrary) (string, []any, error) {
 	if query.Kind == "all-items" {
-		cert, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-		if encrypted {
-			cert, certArgs = planeCertificationFilterSQL(libraries[ids[0]].pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-		}
+		cert, certArgs := allItemsCertification(filter, encrypted, ids, libraries)
 		return allItemsSelection(ids, query, cert, certArgs)
 	}
 	if query.EntityKind == "" {
@@ -210,16 +256,40 @@ func (c *layoutSourceCursor) next() (bool, error) {
 
 type layoutCursorHeap []*layoutSourceCursor
 
-func (h layoutCursorHeap) Len() int           { return len(h) }
-func (h layoutCursorHeap) Less(i, j int) bool { return compareLayoutItems(h[i].head, h[j].head) < 0 }
-func (h layoutCursorHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *layoutCursorHeap) Push(x any)        { *h = append(*h, x.(*layoutSourceCursor)) }
+func (h layoutCursorHeap) Len() int { return len(h) }
+func (h layoutCursorHeap) Less(i, j int) bool {
+	if !h[i].ranked {
+		return compareLayoutTitles(h[i].head, h[j].head) < 0
+	}
+	return compareLayoutItems(h[i].head, h[j].head) < 0
+}
+func (h layoutCursorHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h *layoutCursorHeap) Push(x any)   { *h = append(*h, x.(*layoutSourceCursor)) }
 func (h *layoutCursorHeap) Pop() any {
 	tail := len(*h) - 1
 	cursor := (*h)[tail]
 	(*h)[tail] = nil
 	*h = (*h)[:tail]
 	return cursor
+}
+
+// compareLayoutTitles orders title-cursor heads as layoutTitleOrder does.
+// Their titles are SQLite's lower(title), which folds ASCII as NOCASE does.
+// NOCASE stops at the first NUL both titles share and then orders by length,
+// where a byte comparison would go on past it.
+func compareLayoutTitles(a, b layoutRankedItem) int {
+	for i := range min(len(a.title), len(b.title)) {
+		if a.title[i] != b.title[i] {
+			return cmp.Compare(a.title[i], b.title[i])
+		}
+		if a.title[i] == 0 {
+			break
+		}
+	}
+	if c := cmp.Compare(len(a.title), len(b.title)); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.item.ID, b.item.ID)
 }
 
 func (h *layoutCursorHeap) advance(cursor *layoutSourceCursor) error {
@@ -231,13 +301,23 @@ func (h *layoutCursorHeap) advance(cursor *layoutSourceCursor) error {
 	return nil
 }
 
+// page filters merged heads in batches. The first batch is the requested
+// window; each batch after a filter rejected rows doubles, up to
+// engagementChunkSize, so a one-card page reads few cards when most pass.
 func (h *layoutCursorHeap) page(filterBatch sourceBatchFilter, offset, limit int) ([]SourceItem, error) {
 	page := []SourceItem{}
 	var previous *layoutSourceCursor
-	raw := make([]SourceItem, 0, engagementChunkSize)
-	for limit != 0 {
+	batch := engagementChunkSize
+	if limit > 0 {
+		batch = min(max(offset+limit, 1), engagementChunkSize)
+	}
+	var raw []SourceItem
+	for first := true; limit != 0; first = false {
+		if !first {
+			batch = min(max(2*batch, offset+max(limit, 0)), engagementChunkSize)
+		}
 		raw = raw[:0]
-		for len(raw) < engagementChunkSize {
+		for len(raw) < batch {
 			if previous != nil {
 				if err := h.advance(previous); err != nil {
 					return nil, err
