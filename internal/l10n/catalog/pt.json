@@ -12,6 +12,8 @@
   "fix_match.missing_parent": "A chave do elemento pai é obrigatória após o nível 1.",
   "fix_match.no_child_level": "Esse nível não existe.",
   "fix_match.no_child_listing": "A fonte não declara nenhuma lista de elementos filhos.",
+  "fix_match.ordinal_not_under_parent": "O elemento pai escolhido não inclui nenhum elemento com essa sequência e esse índice.",
+  "fix_match.parent_required": "Esta fonte precisa que um elemento pai seja escolhido antes de poder buscar o elemento.",
   "fix_match.unknown_parent": "O nível anterior não retornou essa chave do elemento pai.",
   "library_root.cant_open": "O servidor não consegue abrir {path}.",
   "library_root.missing": "A pasta {path} não existe no servidor.",

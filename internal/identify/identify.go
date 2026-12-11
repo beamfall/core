@@ -416,6 +416,44 @@ func (s *Service) search(ctx context.Context, pluginID, scraperID, query string,
 	return candidates, nil
 }
 
+// ErrOrdinalNotUnderParent refuses a Fix Match whose ordinal names no row of
+// the chosen parent's listing.
+var ErrOrdinalNotUnderParent = errors.New("ordinal is not a row under parentKey")
+
+// VerifyParentOrdinal checks a parent-keyed Fix Match against the scraper's
+// deepest listing (CORE-3814): parentKey must be a row the previous level
+// returned, and the ordinal must be one of the rows it opens. A row the
+// source lists without an index (CORE-4142) accepts any index the operator
+// enters on its sequence. Listing errors
+// are the scrape package's child-listing errors.
+func (s *Service) VerifyParentOrdinal(ctx context.Context, pluginID, scraperID, candidateID string, ordinal store.MediaOrdinal) error {
+	_, spec, err := s.spec(pluginID, scraperID)
+	if err != nil {
+		return err
+	}
+	parent := ordinal.Parent
+	rows, err := s.ListChildren(ctx, pluginID, scraperID, candidateID, len(spec.Children), &parent)
+	if err != nil {
+		return err
+	}
+	want := strings.TrimSpace(ordinal.Sequence)
+	for _, row := range rows {
+		sequence := ""
+		if row.Sequence != nil {
+			sequence = strings.TrimSpace(*row.Sequence)
+		}
+		if sequence != want {
+			continue
+		}
+		// A row the source left unnumbered takes the number the operator
+		// entered for it; a numbered row must match it.
+		if row.Index == nil || *row.Index == ordinal.Index {
+			return nil
+		}
+	}
+	return ErrOrdinalNotUnderParent
+}
+
 // ListChildren reads a declared level using the active bundle and scraper.
 func (s *Service) ListChildren(ctx context.Context, pluginID, scraperID, candidateID string, level int, parentKey *string) ([]scrape.ChildRow, error) {
 	_, spec, err := s.spec(pluginID, scraperID)
@@ -488,7 +526,7 @@ func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID s
 	}
 	vars.PluginID = pluginID
 	if ordinal != nil {
-		vars.Sequence, vars.Index = ordinal.Sequence, ordinal.Index
+		vars.Sequence, vars.Index, vars.Parent = ordinal.Sequence, ordinal.Index, ordinal.Parent
 	} else if s.applyOrdinal(ctx, mediaID, pluginID, &vars, clearOrdinal) {
 		placed = s.placeAbsolute(ctx, mediaID, pluginID, spec, candidateID)
 		if placed != nil {
@@ -551,7 +589,7 @@ func (s *Service) applyOrdinal(ctx context.Context, mediaID store.MediaID, plugi
 			return false
 		}
 		if ordinal != nil {
-			vars.Sequence, vars.Index = ordinal.Sequence, ordinal.Index
+			vars.Sequence, vars.Index, vars.Parent = ordinal.Sequence, ordinal.Index, ordinal.Parent
 			return false
 		}
 	}
@@ -631,6 +669,73 @@ type FixMatchRequest struct {
 	PlanToken                        string
 	CheckPlan                        func(context.Context) (expectState string, err error)
 	expectState                      string
+	// RelationLock, with an Ordinal that names a Parent, operator-locks the
+	// one-cardinality Media relations the scraper hydrated (CORE-3814): the
+	// operator chose that parent row, so rehydration must not move them.
+	RelationLock *RelationLock
+}
+
+// RelationLock is the audit entry and write filter for the operator locks a
+// parent-keyed Fix Match places. Each locked relation records one activity;
+// later ones suffix the operation ID with their position.
+type RelationLock struct {
+	Activity store.ActivityEntry
+	Filter   store.LibraryFilter
+}
+
+// operatorRelationSetter is the optional EntityStore extension that reads a
+// Media's links and writes an operator-locked one with its recovery record;
+// *store.Store satisfies it.
+type operatorRelationSetter interface {
+	EntitiesForMedia(ctx context.Context, mediaID store.MediaID, relationName string, filter store.LibraryFilter) ([]store.RelatedEntity, error)
+	SetOperatorMediaRelation(ctx context.Context, relation store.EntityRelation, entity store.Entity, filter store.LibraryFilter, activity store.ActivityEntry) (store.EntityID, error)
+}
+
+// relationAlreadyLocked reports whether link is the Media's only row for its
+// relation, already operator-locked with the same values. Locking it again
+// would only record a duplicate activity (CORE-4141).
+func relationAlreadyLocked(ctx context.Context, setter operatorRelationSetter, link store.EntityRelation, filter store.LibraryFilter) (bool, error) {
+	rows, err := setter.EntitiesForMedia(ctx, link.ToMediaID, link.Name, filter)
+	if err != nil || len(rows) != 1 {
+		return false, err
+	}
+	row := rows[0]
+	return row.OperatorLocked && row.Entity.ID == link.FromEntityID &&
+		maps.Equal(row.Attributes, link.Attributes) &&
+		(row.SortOrder == nil) == (link.SortOrder == nil) &&
+		(row.SortOrder == nil || *row.SortOrder == *link.SortOrder), nil
+}
+
+// lockAssignedRelations operator-locks links, the one-cardinality relations a
+// parent-keyed Fix Match hydrated. A request without a parent, or without a
+// RelationLock, locks nothing, and a link already locked as it stands is left
+// alone, so a retried or replayed request records no second activity.
+func (s *Service) lockAssignedRelations(ctx context.Context, req FixMatchRequest, ordinal *store.MediaOrdinal, links []store.EntityRelation) error {
+	if req.RelationLock == nil || ordinal == nil || ordinal.Parent == "" || len(links) == 0 {
+		return nil
+	}
+	setter, ok := s.entities.(operatorRelationSetter)
+	if !ok {
+		return errors.New("identify: operator relation store unavailable")
+	}
+	for i, link := range links {
+		activity := req.RelationLock.Activity
+		if i > 0 {
+			activity.OperationID += "-" + strconv.Itoa(i)
+		}
+		link.Writer = ""
+		locked, err := relationAlreadyLocked(ctx, setter, link, req.RelationLock.Filter)
+		if err != nil {
+			return err
+		}
+		if locked {
+			continue
+		}
+		if _, err := setter.SetOperatorMediaRelation(ctx, link, store.Entity{}, req.RelationLock.Filter, activity); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fixMatchCommitter commits the identification, match pin, Unmatched-queue
@@ -810,7 +915,11 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 					OperatorOrdinal: audit.OperatorOrdinal,
 					ClearOrdinal:    audit.Ordinal == "cleared",
 				})
-				if err := s.applyEntities(ctx, req.MediaID, bundle, spec, result, manual); err != nil {
+				links, err := s.applyEntities(ctx, req.MediaID, bundle, spec, result, manual)
+				if err != nil {
+					return false, "", err
+				}
+				if err := s.lockAssignedRelations(ctx, req, audit.OperatorOrdinal, links); err != nil {
 					return false, "", err
 				}
 			}
@@ -925,8 +1034,14 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
 		return err
 	}
-	if err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual); err != nil {
+	links, err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual)
+	if err != nil {
 		return err
+	}
+	if fix != nil {
+		if err := s.lockAssignedRelations(ctx, *fix, edit.OperatorOrdinal, links); err != nil {
+			return err
+		}
 	}
 	s.applyArtwork(ctx, mediaID, pluginID, scraperID, result)
 	return nil
@@ -1104,14 +1219,17 @@ func mediaFieldFromValue(name, fieldType, raw string) (store.MediaField, bool) {
 // this is a local store write, so failures propagate: a half-hydrated
 // identification stays visible and re-running Apply heals it — every write is
 // idempotent because the Entity ID is derived from (library, kind, name) and
-// relation rows upsert on their (from, name, to) key. Each relation carries
-// the cardinality its RelationSpec declares so the store can enforce "one"
-// (re-identifying a Media moves it to the new container instead of linking
-// both). SortOrder and the relation attributes come from the scrape engine's
+// relation rows upsert on their (from, name, to) key. It returns the
+// one-cardinality links it hydrated, for a parent-keyed Fix Match to lock.
+// Each relation carries the cardinality its RelationSpec declares so the
+// store can enforce "one" (re-identifying a Media moves it to the new
+// container instead of linking both). SortOrder and the relation attributes come from the scrape engine's
 // EntityMap results; links of one Entity to the Media under one relation
 // merge into one row first (mergeEntityLinks). An Entity hydrated without
 // typed fields keeps the fields an earlier identification wrote. Entity
 // posters ride along best-effort (applyEntityPoster) and never fail hydration.
+// A map's KindRelations link each Entity it hydrated to the Entities a
+// sibling map hydrated, under applyContainerLinks' replace rules.
 //
 // A map onto a container kind's single-holder relation places the Media in
 // that container (CORE-3152). Every link records the scraper as its writer
@@ -1123,26 +1241,26 @@ func mediaFieldFromValue(name, fieldType, raw string) (store.MediaField, bool) {
 // holder's stored title (writeEntity), and a container map of a kind the scraper
 // links applies only to a holder it linked in this lookup: a link an operator's
 // lock kept from the scraper does not count.
-func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, manual *store.MediaOrdinal) error {
+func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, manual *store.MediaOrdinal) ([]store.EntityRelation, error) {
 	holders := ContainerRelations(bundle)
 	writer := relationWriter(bundle, spec)
 	if err := s.clearStaleHolderLinks(ctx, mediaID, spec, writer, holders, result); err != nil {
-		return err
+		return nil, err
 	}
 	if len(result.Entities) == 0 {
-		return s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, nil)
+		return nil, s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, nil)
 	}
 	if s.entities == nil {
-		return fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
+		return nil, fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
 	}
 	library, err := s.entities.MediaLibrary(ctx, mediaID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cardinality := relationCardinalities(bundle)
 	year, err := s.holderYear(ctx, mediaID, holders, result)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// holderLinks has a key for each kind the scraper declares a holder link
 	// map onto, listing the holders this lookup linked.
@@ -1152,6 +1270,9 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 			holderLinks[entityMap.Kind] = nil
 		}
 	}
+	// single lists the one-cardinality links this lookup hydrated, for a
+	// parent-keyed Fix Match to lock.
+	var single []store.EntityRelation
 	var containers, linked []scrape.EntityResult
 	var keep []store.MediaRelationLink
 	for _, hydrated := range result.Entities {
@@ -1161,6 +1282,9 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 			linked = append(linked, hydrated)
 		}
 	}
+	// kindLinked lists the Entities whose map declares KindRelations; they
+	// link once every sibling Entity is written.
+	var kindLinked []scrape.EntityResult
 	for _, hydrated := range mergeEntityLinks(library, linked) {
 		id := entityIDForName(library, hydrated.Kind, hydrated.Name)
 		entity := store.Entity{
@@ -1172,14 +1296,14 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 		}
 		holds := holders.Holds(hydrated.Kind, hydrated.Relation)
 		if err := s.writeEntity(ctx, entity, holds); err != nil {
-			return err
+			return nil, err
 		}
 		keep = append(keep, store.MediaRelationLink{FromEntityID: id, Name: hydrated.Relation})
 		sortOrder := hydrated.SortOrder
 		if sortOrder == nil && year != nil && holds {
 			sortOrder = year
 		}
-		written, err := s.upsertHydratedLink(ctx, store.EntityRelation{
+		link := store.EntityRelation{
 			FromEntityID: id,
 			Name:         hydrated.Relation,
 			ToMediaID:    mediaID,
@@ -1187,22 +1311,34 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 			Cardinality:  cardinality[hydrated.Kind+"\x00"+hydrated.Relation],
 			SortOrder:    sortOrder,
 			Writer:       writer,
-		})
+		}
+		written, err := s.upsertHydratedLink(ctx, link)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if link.Cardinality == "one" {
+			single = append(single, link)
 		}
 		if holds && written {
 			holderLinks[hydrated.Kind] = append(holderLinks[hydrated.Kind], id)
 		}
 		if err := s.applyEntityParent(ctx, library, id, hydrated); err != nil {
-			return err
+			return nil, err
 		}
 		s.applyEntityPoster(ctx, id, hydrated.ArtworkURL)
+		if len(hydrated.LinkRelations) > 0 {
+			kindLinked = append(kindLinked, hydrated)
+		}
+	}
+	for _, hydrated := range kindLinked {
+		if err := s.applyContainerLinks(ctx, library, bundle, entityIDForName(library, hydrated.Kind, hydrated.Name), hydrated); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.applyContainerEntities(ctx, mediaID, library, bundle, containers, holderLinks, manual); err != nil {
-		return err
+		return nil, err
 	}
-	return s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, keep)
+	return single, s.pruneEarlierMatchLinks(ctx, mediaID, spec, result, keep)
 }
 
 // writtenMediaRelationPruner is the optional EntityStore extension that

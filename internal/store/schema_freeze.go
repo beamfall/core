@@ -204,7 +204,9 @@ package store
 // table of further paths holding a file's bytes.
 // Encrypted-library 0037 (CORE-4299) mirrors catalog 0191's
 // media_file_copy_sidecar table of sidecars beside a copy path.
+// Encrypted-library 0038 (CORE-3814) mirrors catalog 0192's manual ordinal
+// parent key.
 const (
 	schemaFreezeEventsMigrations           = 39
-	schemaFreezeEncryptedLibraryMigrations = 37
+	schemaFreezeEncryptedLibraryMigrations = 38
 )

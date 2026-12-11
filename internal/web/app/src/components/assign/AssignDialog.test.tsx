@@ -3,7 +3,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchMedia } from "@/areas/viewer/lib/mediaDetail";
-import { setIdentityEpochSignal } from "@/lib/api";
+import { ApiError, setIdentityEpochSignal } from "@/lib/api";
 import {
   fixMatch,
   fixMatchCandidates,
@@ -509,7 +509,15 @@ describe("Assign catalog children", () => {
     vi.mocked(fixMatchChildren).mockImplementation(async ({ level, parentKey }) => {
       if (level === 1) return [season, specials];
       if (parentKey === "s0")
-        return [{ key: "s0e1", label: "Holiday episode", sequence: "0", index: 1 }];
+        return [
+          {
+            key: "s0e1",
+            label: "Holiday episode",
+            sequence: "0",
+            index: 1,
+            detail: ["Broadcast", "45 min"],
+          },
+        ];
       return episodes;
     });
   });
@@ -543,12 +551,16 @@ describe("Assign catalog children", () => {
         "lazy",
       );
     }
+    if (row.key === "s0") expect(await dialog.findByText("Broadcast · 45 min")).toBeVisible();
     await user.click(await dialog.findByRole("button", { name: row.child }));
+    // The season row the episode was picked under rides along, so Apply keeps
+    // that parent and locks its links.
     const expected = {
       mediaID: "m1",
       ...show,
       sequence: row.sequence,
       index: row.index,
+      parentKey: row.key,
       clearLocks: [],
     };
     expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith(expected);
@@ -658,7 +670,7 @@ describe("Assign catalog children", () => {
     expectFixMatchOnce(expected, undefined);
   });
 
-  it("retains an unnumbered child's sequence and requires a manual index before preview", async () => {
+  it("retains an unnumbered child's sequence and parent and requires a manual index before preview", async () => {
     const view = await open();
     const { user, dialog } = view;
     await pickCandidate(view);
@@ -672,10 +684,48 @@ describe("Assign catalog children", () => {
     await user.type(dialog.getByRole("spinbutton", { name: "Episode" }), "7");
     await user.click(dialog.getByRole("button", { name: "Preview changes" }));
     expect(await dialog.findByText("— → Season 2 · Episode 7")).toBeVisible();
-    const expected = { mediaID: "m1", ...show, sequence: "2", index: 7, clearLocks: [] };
+    // The season the row was listed under rides along (CORE-4142).
+    const expected = {
+      mediaID: "m1",
+      ...show,
+      sequence: "2",
+      index: 7,
+      parentKey: "s2",
+      clearLocks: [],
+    };
     expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith(expected);
     await user.click(dialog.getByRole("button", { name: "Apply" }));
     expectFixMatchOnce(expected, undefined);
+  });
+
+  it("shows the server's reason when it refuses a manual preview", async () => {
+    vi.mocked(fixMatchPreview).mockRejectedValue(
+      new ApiError("Choose a release before applying a track from this source.", 200, {
+        errors: [
+          {
+            message: "Choose a release before applying a track from this source.",
+            extensions: { code: "INVALID" },
+          },
+        ],
+      }),
+    );
+    const view = await open();
+    const { user, dialog } = view;
+    await pickCandidate(view);
+    await user.click(dialog.getByRole("button", { name: "Enter numbers instead" }));
+    await user.type(dialog.getByRole("spinbutton", { name: "Episode" }), "4");
+    await user.click(dialog.getByRole("button", { name: "Preview changes" }));
+    // No season is open, so no parentKey goes with the typed numbers.
+    expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith({
+      mediaID: "m1",
+      ...show,
+      sequence: "",
+      index: 4,
+      clearLocks: [],
+    });
+    expect(
+      await dialog.findByText("Choose a release before applying a track from this source."),
+    ).toBeVisible();
   });
 
   it.each([true, false])("defaults the ordinal lock by candidate ID (same: %s)", async (same) => {
@@ -736,7 +786,9 @@ describe("Assign catalog children", () => {
         {
           mediaID: "m1",
           ...show,
-          ...(replace ? { clearLocks: ["ordinal"], sequence: "2", index: 5 } : { clearLocks: [] }),
+          ...(replace
+            ? { clearLocks: ["ordinal"], sequence: "2", index: 5, parentKey: "s2" }
+            : { clearLocks: [] }),
         },
         undefined,
       );
@@ -813,6 +865,7 @@ describe("Assign catalog children", () => {
       clearLocks: ["ordinal"],
       sequence: "2",
       index: 5,
+      parentKey: "s2",
     });
 
     await user.click(lock);
@@ -838,7 +891,14 @@ describe("Assign catalog children", () => {
     expect(apply).toBeEnabled();
     await user.click(apply);
     expectFixMatchOnce(
-      { mediaID: "m1", ...show, clearLocks: ["ordinal"], sequence: "2", index: 5 },
+      {
+        mediaID: "m1",
+        ...show,
+        clearLocks: ["ordinal"],
+        sequence: "2",
+        index: 5,
+        parentKey: "s2",
+      },
       undefined,
     );
   });
@@ -893,6 +953,7 @@ describe("Assign catalog children", () => {
       ...show,
       sequence: "2",
       index,
+      parentKey: "s2",
       clearLocks: [],
     }));
     expect(

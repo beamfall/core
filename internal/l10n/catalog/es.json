@@ -12,6 +12,8 @@
   "fix_match.missing_parent": "Se requiere la clave del elemento principal después del nivel 1.",
   "fix_match.no_child_level": "Ese nivel no existe.",
   "fix_match.no_child_listing": "La fuente no declara ninguna lista de elementos secundarios.",
+  "fix_match.ordinal_not_under_parent": "El elemento principal elegido no incluye ningún elemento con esa secuencia e índice.",
+  "fix_match.parent_required": "Esta fuente necesita que se elija un elemento principal antes de poder buscar el elemento.",
   "fix_match.unknown_parent": "El nivel anterior no devolvió esa clave del elemento principal.",
   "library_root.cant_open": "El servidor no puede abrir {path}.",
   "library_root.missing": "La carpeta {path} no existe en el servidor.",

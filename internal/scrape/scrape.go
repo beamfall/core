@@ -33,6 +33,8 @@ import (
 	"sync"
 	"time"
 
+	sdk "github.com/beamfall/plugin-sdk"
+
 	"github.com/beamfall/core/internal/plugin"
 )
 
@@ -104,11 +106,11 @@ type EntityResult struct {
 	// Title is a container result's TitlePath resolution: the display title
 	// that replaces the container Entity's title. Empty keeps the title.
 	Title string
-	// Links are a container result's ContainerRelations resolutions: the
-	// Entities sibling maps hydrated in the same lookup, each under the
-	// container relation it is linked by.
+	// Links are the map's ContainerRelations (a container result) or
+	// KindRelations (any other result) resolutions: the Entities sibling maps
+	// hydrated in the same lookup, each under the relation it is linked by.
 	Links []EntityLink
-	// LinkRelations lists, sorted, the container relations the map declares:
+	// LinkRelations lists, sorted, the relations those links declare:
 	// Links holds every link under them this lookup resolved, so a relation
 	// with no Links resolved to none.
 	LinkRelations []string
@@ -121,13 +123,14 @@ type EntityResult struct {
 	// when the container itself is not sequence-scoped, so they replace a
 	// container's links only when it is that sequence's container.
 	SequenceScopedLinks []string
-	// containerRelations is the container map's ContainerRelations, which
-	// linkContainerResults resolves into Links once every map has resolved.
+	// containerRelations is the map's ContainerRelations or KindRelations,
+	// which linkContainerResults resolves into Links once every map has
+	// resolved.
 	containerRelations map[string]string
 }
 
-// EntityLink is one container → Entity link a ContainerRelations entry
-// resolved: the container relation name and the hydrated sibling Entity's
+// EntityLink is one Entity → Entity link a ContainerRelations or
+// KindRelations entry resolved: the relation name and the hydrated sibling Entity's
 // kind, name and sort order.
 type EntityLink struct {
 	Relation  string
@@ -380,6 +383,9 @@ type Variables struct {
 	// non-positive Index is unknown.
 	Sequence string
 	Index    int
+	// Parent is the key of the child row an operator chose at the
+	// scraper's penultimate child level ({parent}); empty when none.
+	Parent string
 	// Hints are the item's named search hints (ParsedMedia.Hints, filled
 	// from mapped embedded tags), substituted for a SearchTemplate's
 	// {hint.<key>} placeholders in the URL query. A missing or empty hint
@@ -439,16 +445,48 @@ func (v Variables) indexValue() string {
 	return strconv.Itoa(v.Index)
 }
 
-// namesUnknownOrdinal reports whether text names {sequence} or {index} while
-// that value is unknown, so a caller can skip it rather than resolve it blank.
-func (v Variables) namesUnknownOrdinal(text string) bool {
-	return (strings.Contains(text, "{sequence}") && v.sequenceValue() == "") ||
-		(strings.Contains(text, "{index}") && v.indexValue() == "")
+// parentValue is the {parent} substitution: the operator's chosen parent
+// row key when it is a valid child key segment, else empty (unknown).
+func (v Variables) parentValue() string {
+	parent := strings.TrimSpace(v.Parent)
+	if !sdk.ValidChildKeySegment(parent) {
+		return ""
+	}
+	return parent
 }
 
-// substituteOrdinals replaces {sequence} and {index} in an entity map path.
+// namesUnknownOrdinal reports whether text names {sequence}, {index} or
+// {parent} while that value is unknown, so a caller can skip it rather than
+// resolve it blank.
+func (v Variables) namesUnknownOrdinal(text string) bool {
+	return (strings.Contains(text, "{sequence}") && v.sequenceValue() == "") ||
+		(strings.Contains(text, "{index}") && v.indexValue() == "") ||
+		(strings.Contains(text, "{parent}") && v.parentValue() == "")
+}
+
+// substituteOrdinals replaces {sequence}, {index} and {parent} in a map
+// path.
 func (v Variables) substituteOrdinals(path string) string {
-	return strings.NewReplacer("{sequence}", v.sequenceValue(), "{index}", v.indexValue()).Replace(path)
+	return strings.NewReplacer("{sequence}", v.sequenceValue(), "{index}", v.indexValue(), "{parent}", v.parentValue()).Replace(path)
+}
+
+// pathMetacharacters are the JSON path dialect's structural characters: a
+// substituted value carrying one would change the path's shape.
+const pathMetacharacters = ".[],=|"
+
+// substitutePath substitutes the ordinal and parent values into a map path.
+// It reports false when the path names an unknown value or a value that
+// would change the path's shape, so the caller leaves the path unresolved.
+func (v Variables) substitutePath(path string) (string, bool) {
+	if v.namesUnknownOrdinal(path) {
+		return "", false
+	}
+	for placeholder, value := range map[string]string{"{sequence}": v.sequenceValue(), "{index}": v.indexValue(), "{parent}": v.parentValue()} {
+		if strings.Contains(path, placeholder) && strings.ContainsAny(value, pathMetacharacters) {
+			return "", false
+		}
+	}
+	return v.substituteOrdinals(path), true
 }
 
 // substitutions lists the placeholder→value pairs the fingerprint variables
@@ -466,7 +504,7 @@ func (v Variables) substitutions(page int) [][2]string {
 	if v.Year > 0 {
 		year = strconv.Itoa(v.Year)
 	}
-	return [][2]string{{"{oshash}", v.OSHash}, {"{phash}", v.PHash}, {"{duration}", duration}, {"{page}", pageValue}, {"{year}", year}, {"{sequence}", v.sequenceValue()}, {"{index}", v.indexValue()}}
+	return [][2]string{{"{oshash}", v.OSHash}, {"{phash}", v.PHash}, {"{duration}", duration}, {"{page}", pageValue}, {"{year}", year}, {"{sequence}", v.sequenceValue()}, {"{index}", v.indexValue()}, {"{parent}", v.parentValue()}}
 }
 
 // dropUnknownYear removes query parameters whose whole value is {year} when
@@ -523,6 +561,9 @@ func (e *Engine) Lookup(ctx context.Context, spec plugin.ScraperSpec, id string,
 		return Result{}, fmt.Errorf("scrape: scraper %q declares no lookup template", spec.ID)
 	}
 	v := variablesArg(vars)
+	if err := requireParent(spec, v); err != nil {
+		return Result{}, err
+	}
 	config, err := e.configValues(ctx, v)
 	if err != nil {
 		return Result{}, err
@@ -546,6 +587,26 @@ func (e *Engine) LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id
 		return nil, err
 	}
 	return e.fetchAuthorized(ctx, spec, http.MethodGet, buildURL(spec.Endpoint, spec.LookupTemplate, "{id}", id, Variables{}, config, 0), nil, "")
+}
+
+// ErrLookupParentRequired refuses a lookup whose template names {parent}
+// when no valid parent row key was supplied.
+var ErrLookupParentRequired = errors.New("lookup needs a parent row key")
+
+// NamesParent reports whether spec's lookup or item lookup template names
+// {parent}: such a scraper looks up only an operator's chosen parent row, so
+// it is manual-only.
+func NamesParent(spec plugin.ScraperSpec) bool {
+	return strings.Contains(spec.LookupTemplate, "{parent}") || strings.Contains(spec.ItemLookupTemplate, "{parent}")
+}
+
+// requireParent refuses, before any fetch, a lookup for a scraper that names
+// {parent} when v carries no valid parent.
+func requireParent(spec plugin.ScraperSpec, v Variables) error {
+	if NamesParent(spec) && v.parentValue() == "" {
+		return fmt.Errorf("scrape: scraper %q: %w", spec.ID, ErrLookupParentRequired)
+	}
+	return nil
 }
 
 // LookupByID executes spec's LookupByIDTemplate for provider (an external id
@@ -574,6 +635,9 @@ func (e *Engine) LookupByID(ctx context.Context, spec plugin.ScraperSpec, provid
 	}
 	if spec.Kind != "http-json" || spec.LookupTemplate == "" {
 		return Result{}, fmt.Errorf("scrape: scraper %q: an id-lookup record path needs an http-json LookupTemplate", spec.ID)
+	}
+	if err := requireParent(spec, v); err != nil {
+		return Result{}, err
 	}
 	root, err := e.fetchJSONDocument(ctx, spec, template, "{id}", id, v, config, 0)
 	if err != nil {
@@ -604,7 +668,7 @@ func (e *Engine) lookupDocument(ctx context.Context, spec plugin.ScraperSpec, te
 		return Result{}, err
 	}
 	fieldMap, artworkMap := e.referenceMaps(ctx, spec, config, spec.FieldMap), e.referenceMaps(ctx, spec, config, spec.ArtworkMap)
-	result := mapJSON(spec, fieldMap, artworkMap, root, config)
+	result := mapJSON(spec, fieldMap, artworkMap, root, v, config)
 	result.Entities, result.SkippedEntityMaps, err = e.resolveEntityMaps(ctx, spec, root, v, config)
 	if err != nil {
 		return Result{}, err
@@ -643,7 +707,7 @@ func (e *Engine) overlayItemLookup(ctx context.Context, spec plugin.ScraperSpec,
 		slog.Debug("scrape: item lookup failed, keeping the record mapping", "scraper", spec.ID, "error", err.Error())
 		return nil
 	}
-	item := mapJSON(spec, e.referenceMaps(ctx, spec, config, spec.ItemFieldMap), e.referenceMaps(ctx, spec, config, spec.ItemArtworkMap), root, config)
+	item := mapJSON(spec, e.referenceMaps(ctx, spec, config, spec.ItemFieldMap), e.referenceMaps(ctx, spec, config, spec.ItemArtworkMap), root, v, config)
 	for field, value := range item.Fields {
 		result.Fields[field] = value
 	}
@@ -712,7 +776,7 @@ func (e *Engine) Search(ctx context.Context, spec plugin.ScraperSpec, query stri
 			elements = elements[:remaining]
 		}
 		for _, element := range elements {
-			result := mapJSON(spec, fieldMap, artworkMap, element, config)
+			result := mapJSON(spec, fieldMap, artworkMap, element, v, config)
 			if spec.CandidateIDPath != "" {
 				if raw, ok := resolveAlternatives(substituteConfig(spec.CandidateIDPath, config, identity), func(path string) (any, bool) {
 					return resolveJSONScalar(element, path)
@@ -849,7 +913,7 @@ func (e *Engine) lookupRSS(ctx context.Context, spec plugin.ScraperSpec, id stri
 	if err != nil {
 		return Result{}, fmt.Errorf("scrape: scraper %q: %w", spec.ID, err)
 	}
-	return mapResult(spec, spec.FieldMap, spec.ArtworkMap, config, func(path string) (any, bool) {
+	return mapResult(spec, spec.FieldMap, spec.ArtworkMap, vars, config, func(path string) (any, bool) {
 		value, ok := resolveXMLPath(root, path)
 		return value, ok
 	}), nil
@@ -902,19 +966,23 @@ func escapePathPlaceholder(value string) string {
 	return strings.Join(parts, "/")
 }
 
-func mapJSON(spec plugin.ScraperSpec, fieldMap, artworkMap map[string]string, node any, config map[string]string) Result {
-	return mapResult(spec, fieldMap, artworkMap, config, func(path string) (any, bool) {
+func mapJSON(spec plugin.ScraperSpec, fieldMap, artworkMap map[string]string, node any, vars Variables, config map[string]string) Result {
+	return mapResult(spec, fieldMap, artworkMap, vars, config, func(path string) (any, bool) {
 		return resolveJSONScalar(node, path)
 	})
 }
 
 // mapResult resolves one document (or candidate element) through the given
 // maps. Transforms apply by core field name regardless of which map carried
-// the path — one transform vocabulary for both templates.
-func mapResult(spec plugin.ScraperSpec, fieldMap, artworkMap map[string]string, config map[string]string, resolve func(string) (any, bool)) Result {
+// the path — one transform vocabulary for both templates. Paths substitute
+// the item's ordinal and parent; a path naming an unknown one is unresolved.
+func mapResult(spec plugin.ScraperSpec, fieldMap, artworkMap map[string]string, vars Variables, config map[string]string, resolve func(string) (any, bool)) Result {
 	result := Result{Fields: map[string]any{}, Artwork: map[string]string{}}
 	for field, path := range fieldMap {
-		path = substituteConfig(path, config, identity)
+		path, ok := vars.substitutePath(substituteConfig(path, config, identity))
+		if !ok {
+			continue
+		}
 		raw, ok := resolveAlternatives(path, resolve)
 		if !ok {
 			continue
@@ -935,7 +1003,10 @@ func mapResult(spec plugin.ScraperSpec, fieldMap, artworkMap map[string]string, 
 		result.Fields[field] = typed
 	}
 	for slot, path := range artworkMap {
-		path = substituteConfig(path, config, identity)
+		path, ok := vars.substitutePath(substituteConfig(path, config, identity))
+		if !ok {
+			continue
+		}
 		if raw, ok := resolveAlternatives(path, resolve); ok {
 			value, ok := scalarString(raw)
 			if !ok {
@@ -1006,11 +1077,12 @@ func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec,
 	var entities []EntityResult
 	var skipped []int
 	for mapIndex, entityMap := range spec.EntityMaps {
-		if vars.namesUnknownOrdinal(entityMap.Path) {
+		path, ok := vars.substitutePath(substituteConfig(entityMap.Path, config, identity))
+		if !ok {
 			skipped = append(skipped, mapIndex)
 			continue
 		}
-		node, ok := resolveJSONNode(root, vars.substituteOrdinals(substituteConfig(entityMap.Path, config, identity)))
+		node, ok := resolveJSONNode(root, path)
 		if !ok {
 			continue
 		}
@@ -1022,8 +1094,10 @@ func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec,
 			}
 			continue
 		}
+		// A "$" path takes the document root as one element, even when the
+		// root is an array.
 		elements, isList := node.([]any)
-		if !isList {
+		if !isList || strings.TrimSpace(entityMap.Path) == "$" {
 			elements = []any{node}
 		}
 		lookups := 0
@@ -1056,7 +1130,7 @@ func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec,
 			if name = strings.TrimSpace(name); !ok || name == "" {
 				continue
 			}
-			entity := EntityResult{Kind: entityMap.Kind, Relation: entityMap.Relation, Name: name}
+			entity := EntityResult{Kind: entityMap.Kind, Relation: entityMap.Relation, Name: name, containerRelations: entityMap.KindRelations}
 			for attribute, path := range entityMap.RelationAttributeMap {
 				value, ok := resolveJSONPath(element, substituteConfig(path, config, identity))
 				if value = strings.TrimSpace(value); !ok || value == "" {
@@ -1203,9 +1277,9 @@ func sequenceScopedLinks(spec plugin.ScraperSpec, container plugin.EntityMap) []
 	return scoped
 }
 
-// linkContainerResults fills each container result's Links from its map's
-// ContainerRelations: every non-container result in the same lookup whose
-// relation is the one a container relation names.
+// linkContainerResults fills each result's Links from its map's
+// ContainerRelations or KindRelations: every other non-container result in the
+// same lookup whose relation is the one a declared relation names.
 func linkContainerResults(entities []EntityResult) {
 	for i := range entities {
 		container := &entities[i]
@@ -1214,8 +1288,8 @@ func linkContainerResults(entities []EntityResult) {
 		}
 		for _, relation := range container.LinkRelations {
 			sibling := container.containerRelations[relation]
-			for _, hydrated := range entities {
-				if hydrated.Container || hydrated.Relation != sibling {
+			for j, hydrated := range entities {
+				if j == i || hydrated.Container || hydrated.Relation != sibling {
 					continue
 				}
 				container.Links = append(container.Links, EntityLink{Relation: relation, Kind: hydrated.Kind, Name: hydrated.Name, SortOrder: hydrated.SortOrder})
