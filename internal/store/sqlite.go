@@ -3149,7 +3149,8 @@ func mediaFileStreamsFromPlane(ctx context.Context, db *sql.DB, fingerprint stri
 		  is_default, is_forced, is_hearing_impaired, is_visual_impaired, is_commentary,
 		  channels, channel_layout, bit_depth,
 		  color_transfer, color_primaries, hdr10_plus, dovi_profile, dovi_bl_compat_id,
-		  sample_rate, encoder_delay_samples, encoder_padding_samples, decoded_samples
+		  sample_rate, encoder_delay_samples, encoder_padding_samples, decoded_samples,
+		  sample_aspect_ratio, field_order
 		FROM media_file_stream
 		WHERE content_fingerprint = ?
 		ORDER BY stream_index
@@ -3166,7 +3167,8 @@ func mediaFileStreamsFromPlane(ctx context.Context, db *sql.DB, fingerprint stri
 			&isDefault, &isForced, &hearingImpaired, &visualImpaired, &commentary,
 			&st.Channels, &st.ChannelLayout, &st.BitDepth,
 			&st.ColorTransfer, &st.ColorPrimaries, &hdr10Plus, &st.DoViProfile, &st.DoViBLCompatID,
-			&st.SampleRate, &st.EncoderDelaySamples, &st.EncoderPaddingSamples, &st.DecodedSamples); err != nil {
+			&st.SampleRate, &st.EncoderDelaySamples, &st.EncoderPaddingSamples, &st.DecodedSamples,
+			&st.SampleAspectRatio, &st.FieldOrder); err != nil {
 			return nil, err
 		}
 		st.Default = isDefault != 0
@@ -3234,7 +3236,8 @@ func replaceMediaFileInventoryTx(ctx context.Context, tx *sql.Tx, encrypted bool
 			boolInt(stream.VisualImpaired), boolInt(stream.Commentary),
 			stream.Channels, stream.ChannelLayout, stream.BitDepth,
 			stream.ColorTransfer, stream.ColorPrimaries, boolInt(stream.HDR10Plus), stream.DoViProfile, stream.DoViBLCompatID,
-			stream.SampleRate, stream.EncoderDelaySamples, stream.EncoderPaddingSamples, stream.DecodedSamples}
+			stream.SampleRate, stream.EncoderDelaySamples, stream.EncoderPaddingSamples, stream.DecodedSamples,
+			stream.SampleAspectRatio, stream.FieldOrder}
 		if encrypted {
 			args = append(args, stream.Type)
 		}
@@ -3244,8 +3247,9 @@ func replaceMediaFileInventoryTx(ctx context.Context, tx *sql.Tx, encrypted bool
 			  is_default, is_forced, is_hearing_impaired, is_visual_impaired, is_commentary,
 			  channels, channel_layout, bit_depth,
 			  color_transfer, color_primaries, hdr10_plus, dovi_profile, dovi_bl_compat_id,
-			  sample_rate, encoder_delay_samples, encoder_padding_samples, decoded_samples`+streamLegacyColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`+streamLegacyValues+`)
+			  sample_rate, encoder_delay_samples, encoder_padding_samples, decoded_samples,
+			  sample_aspect_ratio, field_order`+streamLegacyColumns+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`+streamLegacyValues+`)
 		`, args...); err != nil {
 			return err
 		}

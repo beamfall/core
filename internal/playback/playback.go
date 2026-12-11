@@ -3558,6 +3558,11 @@ type VideoSignal struct {
 	// Codec and BitDepth are the primary video stream's, as probed.
 	Codec    string
 	BitDepth int
+	// SampleAspectRatio and FieldOrder are the primary video stream's ffprobe
+	// SAR and field order: a transcode squares anamorphic pixels and
+	// deinterlaces interlaced sources from them (CORE-0410).
+	SampleAspectRatio string
+	FieldOrder        string
 }
 
 func VideoSignalFromStreams(streams []store.MediaFileStream) VideoSignal {
@@ -3572,6 +3577,9 @@ func VideoSignalFromStreams(streams []store.MediaFileStream) VideoSignal {
 		DoViBLCompatID: video.DoViBLCompatID,
 		Codec:          video.Codec,
 		BitDepth:       video.BitDepth,
+
+		SampleAspectRatio: video.SampleAspectRatio,
+		FieldOrder:        video.FieldOrder,
 	}
 }
 

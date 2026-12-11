@@ -29,7 +29,8 @@ func TestEncryptedLibraryImportPersistsStreamInventory(t *testing.T) {
 	}
 	want := []MediaFileStream{
 		{Index: 0, Type: "video", Codec: "hevc", Profile: "Main 10", Level: 153, BitDepth: 10,
-			ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", HDR10Plus: true, DoViProfile: 8, DoViBLCompatID: 1},
+			ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", HDR10Plus: true, DoViProfile: 8, DoViBLCompatID: 1,
+			SampleAspectRatio: "32:27", FieldOrder: "tt"},
 		{Index: 1, Type: "audio", Codec: "eac3", Language: "eng", Default: true, Channels: 6, ChannelLayout: "5.1",
 			SampleRate: 48000, EncoderDelaySamples: 256, EncoderPaddingSamples: 12, DecodedSamples: 2880000},
 		{Index: 2, Type: "subtitle", Codec: "ass", Language: "eng", Forced: true, HearingImpaired: true,

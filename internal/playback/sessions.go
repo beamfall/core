@@ -754,6 +754,8 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		DoViProfile:      h.sourceVideo.DoViProfile,
 		DoViBLCompatID:   h.sourceVideo.DoViBLCompatID,
 
+		SampleAspectRatio:   h.sourceVideo.SampleAspectRatio,
+		FieldOrder:          h.sourceVideo.FieldOrder,
 		SourceVideoCodec:    h.sourceVideo.Codec,
 		SourceVideoBitDepth: h.sourceVideo.BitDepth,
 	}

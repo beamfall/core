@@ -240,4 +240,7 @@ package store
 // CORE-2964 adds 0181_subscription_seed_folder: one row per folder the
 // seed-from-folder job evaluated (accepted, pending review or skipped), read
 // by that job and its review list only, off the entity-query hot path.
+// CORE-0410 adds 0184_media_file_stream_sar_field_order, two defaulted text
+// columns on media_file_stream read with the existing fingerprint-keyed stream
+// inventory once per playback decision; no index, off the entity-query hot path.
 const schemaFreezeCatalogMigrations = 175

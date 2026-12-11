@@ -118,6 +118,8 @@ func (spec PrecomputeSpec) Rendition() ffmpeg.Rendition {
 		DoViProfile:    spec.SourceVideo.DoViProfile,
 		DoViBLCompatID: spec.SourceVideo.DoViBLCompatID,
 
+		SampleAspectRatio:   spec.SourceVideo.SampleAspectRatio,
+		FieldOrder:          spec.SourceVideo.FieldOrder,
 		SourceVideoCodec:    spec.SourceVideo.Codec,
 		SourceVideoBitDepth: spec.SourceVideo.BitDepth,
 	}
