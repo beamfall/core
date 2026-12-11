@@ -114,6 +114,10 @@
       "effect": "write"
     },
     {
+      "field": "commentitemreport",
+      "effect": "write"
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write"
     },
@@ -204,6 +208,10 @@
     {
       "field": "installpluginfromcatalog",
       "effect": "write"
+    },
+    {
+      "field": "itemreports",
+      "effect": "read"
     },
     {
       "field": "jellyfincompat",
@@ -499,6 +507,10 @@
     },
     {
       "field": "setextensionpreauthorization",
+      "effect": "write"
+    },
+    {
+      "field": "setitemreportstatus",
       "effect": "write"
     },
     {

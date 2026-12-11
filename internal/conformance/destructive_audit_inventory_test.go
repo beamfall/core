@@ -28,6 +28,10 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"AddCollectionMedia":                    {},
 	"AddMediaExternalID":                    {},
 	"AddPathPickerRoot":                     {},
+	"CreateItemReport":                      {}, // append-only problem report (CORE-4256)
+	"AddItemReportComment":                  {}, // append-only admin comment (CORE-4256)
+	"SetItemReportStatus":                   {}, // reversible open/resolved toggle (CORE-4256)
+	"ItemReports":                           {}, // read-only reveal-filtered report list (CORE-4256)
 	"AddSubscription":                       {},
 	"AdminPasswordSet":                      {},
 	"AnnotateEngagement":                    {},

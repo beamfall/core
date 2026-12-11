@@ -265,6 +265,11 @@
     "tier": "session"
   },
   {
+    "field": "commentitemreport",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "commitscanpreview",
     "effect": "write",
     "tier": "admin"
@@ -665,6 +670,11 @@
     "tier": "session"
   },
   {
+    "field": "itemreports",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "itemstate",
     "effect": "read",
     "tier": "session"
@@ -911,6 +921,11 @@
   },
   {
     "field": "myengagementlog",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "myitemreports",
     "effect": "read",
     "tier": "session"
   },
@@ -1425,6 +1440,11 @@
     "tier": "session"
   },
   {
+    "field": "reportitemproblem",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "reportplayback",
     "effect": "write",
     "tier": "session"
@@ -1783,6 +1803,11 @@
     "field": "sethomemediaview",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "setitemreportstatus",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "setjellyfincompat",

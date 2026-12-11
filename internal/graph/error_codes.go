@@ -430,6 +430,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"live page item exceeds the response byte limit":                         ErrorCodeInvalid,
 	"liveSourceIDs contains an invalid ID":                                   ErrorCodeInvalid,
 	"playback stall diagnosis is off":                                        ErrorCodeConflict,
+	"item reports are not available for this library":                        ErrorCodeConflict,
 }
 
 type clientErrorRule struct {

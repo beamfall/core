@@ -498,6 +498,12 @@ var originalScopedFields = []string{
 	"resethomeconfig",          // Home Studio: reset session Profile's Home config
 	"savedefaulthometemplate",  // Home Studio: save server-wide default Home template
 	"resetdefaulthometemplate", // Home Studio: clear server-wide default Home template
+	// CORE-4256: item problem reports (own read, admin list and admin writes).
+	"reportitemproblem",
+	"myitemreports",
+	"itemreports",
+	"commentitemreport",
+	"setitemreportstatus",
 }
 
 // TestActionRegistryMatchesDispatch is the self-check for the registry split:

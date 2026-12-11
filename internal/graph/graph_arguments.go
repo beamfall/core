@@ -199,6 +199,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "includeTrashed", Kind: "boolean", Optional: true},
 		{Name: "libraryID", Kind: "string"},
 	},
+	"commentitemreport": {
+		{Name: "body", Kind: "string"},
+		{Name: "id", Kind: "string"},
+	},
 	"commitscanpreview": {
 		{Name: "previewToken", Kind: "string"},
 	},
@@ -455,6 +459,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "scraperID", Kind: "string"},
 	},
 	"importers": {},
+	"itemreports": {
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "status", Kind: "string", Optional: true},
+	},
 	"importmanagedfile": {
 		{Name: "class", Kind: "string", Optional: true},
 		{Name: "codec", Kind: "string", Optional: true},
@@ -625,6 +633,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"mutes":         {},
 	"mydatasummary": {},
+	"myitemreports": {
+		{Name: "limit", Kind: "int", Optional: true},
+	},
 	"myengagement": {
 		{Name: "pin", Kind: "string", Optional: true},
 	},
@@ -887,6 +898,15 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "collectionID", Kind: "string", Optional: true},
 		{Name: "id", Kind: "string", Optional: true},
 		{Name: "mediaIDs", Kind: "list"},
+	},
+	"reportitemproblem": {
+		{Name: "category", Kind: "string"},
+		{Name: "comment", Kind: "string", Optional: true},
+		{Name: "mediaID", Kind: "string"},
+	},
+	"setitemreportstatus": {
+		{Name: "id", Kind: "string"},
+		{Name: "status", Kind: "string"},
 	},
 	"reportdrift": {
 		{Name: "atMS", Kind: "number", Optional: true},
