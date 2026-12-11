@@ -193,11 +193,85 @@ describe("NavOverridePage", () => {
     renderPage();
     await ready();
 
-    // The history table row carries its own Restore button.
+    // The history table row carries its own Restore button, which first shows
+    // what the restore changes against the live override (CORE-2223).
     const row = screen.getByText("1 hidden · Custom accent").closest("tr");
     expect(row).not.toBeNull();
     await user.click(within(row as HTMLElement).getByRole("button", { name: "Restore" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Hide Ambient")).toBeVisible();
+    expect(within(dialog).getByText("Set the accent color to #7A3CF0")).toBeVisible();
+    expect(restoreNavOverride).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
     expect(restoreNavOverride).toHaveBeenCalledWith(7);
+  });
+
+  it("lists every kind of change a restore makes against the live override", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchNavOverride).mockResolvedValue({
+      ...emptyOverride,
+      hiddenNodeIDs: ["home"],
+      nodeLabelOverrides: { ambient: { en: "Mood" } },
+      themeAccentColor: "#112233",
+    });
+    vi.mocked(fetchNavOverrideHistory).mockResolvedValue([
+      {
+        id: 9,
+        scope: "server",
+        createdAt: "2026-06-19T15:00:00Z",
+        data: {
+          ...emptyOverride,
+          nodeOrder: ["search", "home", "ambient"],
+          nodeLabelOverrides: { home: { en: "Start" } },
+          layoutSectionOverrides: {
+            browse: { hiddenSectionIDs: ["recent"], sectionOrder: [] },
+          },
+        },
+      },
+    ]);
+    renderPage();
+    await ready();
+
+    const row = screen.getByText("reordered · 1 relabeled · 1 layouts").closest("tr");
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "Restore" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const lines = within(dialog)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(lines).toEqual([
+      "Show Home",
+      "Change the navigation order",
+      "Use the default name for Ambient",
+      "Rename Home to Start",
+      "Use the default accent color",
+      "Change the sections of Layout browse",
+    ]);
+  });
+
+  it("marks a snapshot that matches the live override and disables its Restore", async () => {
+    vi.mocked(fetchNavOverride).mockResolvedValue({
+      ...emptyOverride,
+      hiddenNodeIDs: ["search", "ambient"],
+      nodeLabelOverrides: { home: { fr: "Accueil", en: "Start" } },
+    });
+    vi.mocked(fetchNavOverrideHistory).mockResolvedValue([
+      {
+        id: 11,
+        scope: "server",
+        createdAt: "2026-06-19T16:00:00Z",
+        // Same state, different list and key order from the server.
+        data: {
+          ...emptyOverride,
+          hiddenNodeIDs: ["ambient", "search"],
+          nodeLabelOverrides: { home: { en: "Start", fr: "Accueil" } },
+        },
+      },
+    ]);
+    renderPage();
+    await ready();
+
+    const row = (await screen.findByText(/Same as now/)).closest("tr");
+    expect(within(row as HTMLElement).getByRole("button", { name: "Restore" })).toBeDisabled();
   });
 
   it("resets all overrides", async () => {
