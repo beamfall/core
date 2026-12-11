@@ -889,3 +889,51 @@ func TestRecordSubscriptionPollSuccessWithStateHandlesConcurrentRefresh(t *testi
 		t.Fatalf("stale validators written to poll_state across concurrent refresh: %+v", state)
 	}
 }
+
+// Removing a Subscription trashes, recoverably, the Media of entries it never
+// downloaded, which could only stream through it; downloads stay (CORE-3045).
+func TestRemoveSubscriptionTrashesFilelessEntryMedia(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	sub, err := st.AddSubscription(ctx, Subscription{
+		LibraryID: "library-local",
+		FeedURL:   "https://feeds.example.org/show.xml",
+		Root:      t.TempDir(),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, []FeedCatalogEntry{
+		{GUID: "kept", Title: "Kept"},
+		{GUID: "streamed", Title: "Streamed", Position: 1},
+	}, now)
+	if err != nil || len(created) != 2 {
+		t.Fatalf("catalogue: %d entries, %v", len(created), err)
+	}
+	kept, streamed := created[0].MediaID, created[1].MediaID
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_file(id, content_fingerprint, media_id, path, last_seen_at_ms)
+		VALUES ('sha256:kept', 'sha256:kept', ?, ?, 100)
+	`, kept, filepath.Join(t.TempDir(), "kept.mp3")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RemoveSubscription(ctx, sub.ID); err != nil {
+		t.Fatalf("RemoveSubscription: %v", err)
+	}
+	trashed := func(id MediaID) bool {
+		t.Helper()
+		var yes bool
+		if err := st.catalogR.QueryRowContext(ctx, `SELECT trashed_at_ms IS NOT NULL FROM media WHERE id = ?`, id).Scan(&yes); err != nil {
+			t.Fatal(err)
+		}
+		return yes
+	}
+	if trashed(kept) || !trashed(streamed) {
+		t.Fatalf("trashed kept=%v streamed=%v, want only the file-less entry Media trashed", trashed(kept), trashed(streamed))
+	}
+	all := LibraryFilter{AllLibraries: true, Revealed: true}
+	if err := st.RestoreMedia(ctx, streamed, all); err != nil || trashed(streamed) {
+		t.Fatalf("RestoreMedia = %v, want the trashed Media recoverable", err)
+	}
+}

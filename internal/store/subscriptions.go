@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -367,6 +368,9 @@ func (s *Store) AllSubscriptions(ctx context.Context) ([]Subscription, error) {
 // RemoveSubscription deletes a Subscription (and its seen-entry bookkeeping,
 // by cascade) and returns the removed row. Already-downloaded Media stays —
 // removing a Subscription stops future polls, never destroys the archive.
+// Entries never downloaded leave Media that could only stream through the
+// Subscription; those move to the recoverable trash (CORE-3045). Trash is
+// shared-plane only, so an Encrypted Library keeps them.
 func (s *Store) RemoveSubscription(ctx context.Context, id SubscriptionID) (Subscription, error) {
 	if id == "" {
 		return Subscription{}, errors.New("subscription ID is required")
@@ -390,6 +394,13 @@ func (s *Store) RemoveSubscription(ctx context.Context, id SubscriptionID) (Subs
 		return Subscription{}, err
 	}
 	removed.Encrypted = plane.encrypted
+	var trashed []MediaID
+	now := time.Now().UTC()
+	if !plane.encrypted {
+		if trashed, err = trashSubscriptionFilelessMediaTx(ctx, tx, id, now); err != nil {
+			return Subscription{}, err
+		}
+	}
 	// catalog.db cascades by foreign key; a plane by the
 	// subscription_plane_cascade trigger, which also drops its poll state.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM subscription WHERE id = ?`, id); err != nil {
@@ -403,7 +414,58 @@ func (s *Store) RemoveSubscription(ctx context.Context, id SubscriptionID) (Subs
 	if err := tx.Commit(); err != nil {
 		return Subscription{}, err
 	}
+	for _, mediaID := range trashed {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, mediaID, mediaDeletedPayload(removed.LibraryID), now); eventErr != nil {
+			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", mediaID, "error", eventErr)
+		}
+	}
 	return removed, nil
+}
+
+// trashSubscriptionFilelessMediaTx trashes the live Media of id's entries
+// that have no live kept file and no other Subscription's entry.
+func trashSubscriptionFilelessMediaTx(ctx context.Context, tx *sql.Tx, id SubscriptionID, now time.Time) ([]MediaID, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT se.media_id FROM subscription_entry se JOIN media m ON m.id = se.media_id
+		WHERE se.subscription_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM media_file f
+		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
+		  AND NOT EXISTS (SELECT 1 FROM subscription_entry o
+		    WHERE o.media_id = se.media_id AND o.subscription_id <> se.subscription_id)
+		ORDER BY se.media_id
+	`, id)
+	if err != nil {
+		return nil, err
+	}
+	var ids []MediaID
+	for rows.Next() {
+		var mediaID MediaID
+		if err = rows.Scan(&mediaID); err != nil {
+			break
+		}
+		ids = append(ids, mediaID)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	// The transaction's one connection must be free before the updates.
+	if closeErr := rows.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	trashed := ids[:0]
+	for _, mediaID := range ids {
+		moved, err := setMediaTrashedAt(ctx, tx, mediaID, now)
+		if err != nil {
+			return nil, err
+		}
+		if moved {
+			trashed = append(trashed, mediaID)
+		}
+	}
+	return trashed, nil
 }
 
 // maxSubscriptionTitleRunes caps a Subscription title taken from imported or
