@@ -457,8 +457,14 @@ export function MediaItemCard({
           </div>
         )}
         <div className="bf-card-copy">
-          <span className="bf-card-title">{heading}</span>
-          {subline && <span className="bf-card-sub">{subline}</span>}
+          <span className="bf-card-title" dir="auto">
+            {heading}
+          </span>
+          {subline && (
+            <span className="bf-card-sub" dir="auto">
+              {subline}
+            </span>
+          )}
           {!isRow && isMedia && !isClip && (item.durationSeconds ?? 0) > 0 && (
             <span aria-hidden="true" className="bf-card-sub bf-card-runtime">
               {formatDuration(item.durationSeconds ?? 0)}

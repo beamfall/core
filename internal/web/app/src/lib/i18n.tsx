@@ -1,5 +1,12 @@
-import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
-import { OFFERED_LOCALE_TAGS, SOURCE_LOCALE } from "@/l10n/locales";
+import { DirectionProvider } from "@base-ui/react/direction-provider";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import {
+  localeDirection,
+  OFFERED_LOCALE_TAGS,
+  PSEUDO_RTL_LOCALE,
+  SOURCE_LOCALE,
+  type TextDirection,
+} from "@/l10n/locales";
 import { isCatalogLocale, type Locale, STRINGS, type StringKey } from "@/strings";
 import { expandText } from "@/test/pseudo";
 
@@ -11,6 +18,9 @@ import { expandText } from "@/test/pseudo";
 interface I18nValue {
   locale: Locale;
   displayLocale: string;
+  /** The `lang` and `dir` the document carries for the rendered catalog (CORE-2106). */
+  lang: string;
+  direction: TextDirection;
   setLocale: (locale: Locale) => void;
   t: (key: StringKey, vars?: Record<string, string | number>) => string;
 }
@@ -254,9 +264,17 @@ export function I18nProvider({
 
   const value = useMemo<I18nValue>(() => {
     const table = STRINGS[preference.locale] ?? STRINGS[FALLBACK_LOCALE];
+    // CORE-2106: the pseudo-rtl build (`vite build --mode pseudo-rtl`) renders the source
+    // catalog as the right-to-left pseudo-locale: the document turns rtl and every keyed
+    // string is wrapped in a right-to-left override, so mirrored layout and hard-coded copy
+    // show at a glance. Like pseudo-stress, MODE is replaced at build time.
+    const pseudoRTL = import.meta.env.MODE === "pseudo-rtl";
+    const lang = pseudoRTL ? PSEUDO_RTL_LOCALE : preference.locale;
     return {
       locale: preference.locale,
       displayLocale: preference.displayLocale,
+      lang,
+      direction: localeDirection(lang),
       setLocale,
       t: (key, vars) => {
         const raw = table[key] ?? STRINGS[FALLBACK_LOCALE][key] ?? String(key);
@@ -266,12 +284,26 @@ export function I18nProvider({
         // STRESS ratio. Vite replaces MODE at build time, so a normal production
         // build folds this to `text` and drops the pseudo module: there is no
         // runtime, query or storage switch.
-        return import.meta.env.MODE === "pseudo-stress" ? expandText(text) : text;
+        if (import.meta.env.MODE === "pseudo-stress") return expandText(text);
+        return pseudoRTL ? `\u202E${text}\u202C` : text;
       },
     };
   }, [preference]);
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  // The document's language and direction follow the rendered catalog, so the browser picks
+  // fonts, hyphenation and the bidi base direction, and logical CSS mirrors the layout.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = value.lang;
+    document.documentElement.dir = value.direction;
+  }, [value.lang, value.direction]);
+
+  // Base UI widgets (slider, menu, select) read direction from context, not the DOM.
+  return (
+    <I18nContext.Provider value={value}>
+      <DirectionProvider direction={value.direction}>{children}</DirectionProvider>
+    </I18nContext.Provider>
+  );
 
   function setLocale(locale: Locale) {
     setPreference({ locale, displayLocale: locale });
@@ -287,6 +319,11 @@ export function useI18n(): I18nValue {
 /** Shorthand: const t = useT(); t("appTitle"). */
 export function useT(): I18nValue["t"] {
   return useI18n().t;
+}
+
+/** The writing direction of the rendered catalog. */
+export function useDirection(): TextDirection {
+  return useContext(I18nContext)?.direction ?? "ltr";
 }
 
 export function useDisplayLocale(): string {

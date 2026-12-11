@@ -111,12 +111,16 @@ export function Hero({
         <div aria-hidden className="bf-hero-scrim" />
         <div className="bf-hero-copy">
           <span className="sr-only">{displayString(section.title, displayLocale)}</span>
-          <h2 className="bf-hero-title">{heading}</h2>
+          <h2 className="bf-hero-title" dir="auto">
+            {heading}
+          </h2>
           {lead && <p className="bf-hero-lead">{lead}</p>}
           {showFacts && (
             <p className="bf-hero-facts">
               {facts.map((fact) => (
-                <span key={fact}>{fact}</span>
+                <span key={fact} dir="auto">
+                  {fact}
+                </span>
               ))}
               {rating?.score && (
                 <span>

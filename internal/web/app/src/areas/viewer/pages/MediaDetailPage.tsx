@@ -605,13 +605,15 @@ export function MediaDetailPage() {
                 )}
                 {series && (
                   <p className="bf-detail-position">
-                    <Link to={`/entity/${encodeURIComponent(series.id)}`}>{series.title}</Link>
+                    <Link to={`/entity/${encodeURIComponent(series.id)}`} dir="auto">
+                      {series.title}
+                    </Link>
                     <span>{` · ${t("mediaDetailSequenceNumber", {
                       number: sequenceLabel(series.sequence, locale),
                     })}`}</span>
                   </p>
                 )}
-                <h1 id={TITLE_ID} className="bf-page-title">
+                <h1 id={TITLE_ID} className="bf-page-title" dir="auto">
                   {heading}
                 </h1>
                 {people.length > 0 && (
@@ -619,7 +621,9 @@ export function MediaDetailPage() {
                     {people.map((person, index) => (
                       <span key={person.id}>
                         {index > 0 && ", "}
-                        <Link to={`/entity/${encodeURIComponent(person.id)}`}>{person.title}</Link>
+                        <Link to={`/entity/${encodeURIComponent(person.id)}`} dir="auto">
+                          {person.title}
+                        </Link>
                       </span>
                     ))}
                   </p>

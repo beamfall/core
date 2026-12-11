@@ -203,8 +203,10 @@ function ShelfFrame({
   const measure = useCallback(() => {
     const rail = railRef.current;
     if (!rail) return;
-    const prev = rail.scrollLeft > 4;
-    const next = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 4;
+    // scrollLeft runs negative from the inline start in a right-to-left document (CORE-2106).
+    const offset = Math.abs(rail.scrollLeft);
+    const prev = offset > 4;
+    const next = offset + rail.clientWidth < rail.scrollWidth - 4;
     setMore((m) => (m.prev === prev && m.next === next ? m : { prev, next }));
   }, [railRef]);
   useEffect(() => {
@@ -220,11 +222,12 @@ function ShelfFrame({
     };
   }, [enabled, railRef, measure]);
   if (!enabled) return <>{children}</>;
-  const scroll = (dir: 1 | -1) =>
-    railRef.current?.scrollBy({
-      left: dir * railRef.current.clientWidth * 0.85,
-      behavior: "smooth",
-    });
+  const scroll = (dir: 1 | -1) => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const inline = getComputedStyle(rail).direction === "rtl" ? -1 : 1;
+    rail.scrollBy({ left: inline * dir * rail.clientWidth * 0.85, behavior: "smooth" });
+  };
   return (
     <div className="bf-shelf-frame" data-more-prev={more.prev} data-more-next={more.next}>
       {children}
