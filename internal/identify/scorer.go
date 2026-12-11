@@ -2,9 +2,13 @@ package identify
 
 import (
 	"context"
+	"log/slog"
 	"math"
+	"slices"
+	"strconv"
 
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/store"
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
@@ -78,17 +82,80 @@ func (s *Service) scoreCandidate(ctx context.Context, pluginID string, scraper p
 	if !ok || binding.source == nil {
 		return s.ScoreMatch(pluginID, candidate, parsed)
 	}
+	scorer := binding.source.ScorerFor(ctx, s.candidateScoring(scraper, candidate, parsed))
+	if scorer == nil {
+		return s.ScoreMatch(pluginID, candidate, parsed)
+	}
+	return decide(clampScore(scorer.Score(candidate, parsed)), binding.threshold)
+}
+
+func (s *Service) candidateScoring(scraper plugin.ScraperSpec, candidate Candidate, parsed ParsedMedia) CandidateScoring {
 	request := CandidateScoring{Scraper: scraper, Candidate: candidate, Parsed: parsed}
 	if lookup, ok := s.engine.(documentLookup); ok {
 		request.LookupDocument = func(ctx context.Context) ([]byte, error) {
 			return lookup.LookupDocument(ctx, scraper, candidate.ID)
 		}
 	}
-	scorer := binding.source.ScorerFor(ctx, request)
-	if scorer == nil {
-		return s.ScoreMatch(pluginID, candidate, parsed)
+	return request
+}
+
+// AbsoluteOrdinalPlacer is optionally implemented by a CandidateScorerSource
+// (CORE-0362). It places an absolute-numbered file on the candidate show's
+// sequence and index, such as the Film & TV source turning "[Group] Show - 13"
+// into season 2 episode 1 through the show's episode order. It reports false
+// when it cannot place the ordinal.
+type AbsoluteOrdinalPlacer interface {
+	PlaceAbsolute(ctx context.Context, request CandidateScoring) (sequence string, index int, ok bool)
+}
+
+// placeAbsolute is the sequence and index the plugin's AbsoluteOrdinalPlacer
+// gives mediaID's parsed absolute ordinal under candidateID, nil when the
+// parser carries no absolute ordinal or the placer cannot place it. It runs
+// wherever the parser's ordinal feeds a lookup, so identify, Fix Match and a
+// refresh agree on the placement.
+func (s *Service) placeAbsolute(ctx context.Context, mediaID store.MediaID, pluginID string, scraper plugin.ScraperSpec, candidateID string) *store.MediaOrdinal {
+	placer, ok := s.scorers[pluginID].source.(AbsoluteOrdinalPlacer)
+	if !ok {
+		return nil
 	}
-	return decide(clampScore(scorer.Score(candidate, parsed)), binding.threshold)
+	source, ok := s.titles.(MediaAbsoluteOrdinalSource)
+	if !ok {
+		return nil
+	}
+	absolute, err := source.ParsedMediaAbsoluteOrdinal(ctx, mediaID, pluginID)
+	if err != nil || absolute < 1 {
+		if err != nil {
+			slog.Debug("identify: parser absolute ordinal unavailable", "media", mediaID, "error", err)
+		}
+		return nil
+	}
+	sequence, index, ok := placer.PlaceAbsolute(ctx, s.candidateScoring(scraper, Candidate{ID: candidateID}, ParsedMedia{AbsoluteOrdinal: absolute}))
+	if !ok || sequence == "" || index < 1 {
+		return nil
+	}
+	return &store.MediaOrdinal{Sequence: sequence, Index: index}
+}
+
+// withPlacedOrdinal adds a placed sequence and index to an identification's
+// Media fields, so the item files under its season like a parsed SxxEyy file.
+// A value the scraper's own document supplied is kept.
+func withPlacedOrdinal(fields []store.MediaField, placed *store.MediaOrdinal) []store.MediaField {
+	if placed == nil {
+		return fields
+	}
+	sequence, err := strconv.ParseFloat(placed.Sequence, 64)
+	if err != nil {
+		return fields
+	}
+	for _, add := range []store.MediaField{
+		{Name: "sequence", Type: store.EntityFieldNumber, Number: sequence},
+		{Name: "index", Type: store.EntityFieldNumber, Number: float64(placed.Index)},
+	} {
+		if !slices.ContainsFunc(fields, func(field store.MediaField) bool { return field.Name == add.Name }) {
+			fields = append(fields, add)
+		}
+	}
+	return fields
 }
 
 // RegisterScorer binds a plugin's MatchScorer and its auto-apply threshold,
