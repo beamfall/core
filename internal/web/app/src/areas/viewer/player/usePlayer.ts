@@ -36,6 +36,7 @@ import {
 } from "../lib/transport";
 import type { StartTracks } from "../lib/watchQueue";
 import { remoteHoldsAutoplay, remotePlayStateMark } from "../remote/remoteControl";
+import { hlsConfig } from "./hlsConfig";
 import {
   freshRecoveryBudget,
   HLS_FRAG_LOAD_ERROR,
@@ -1379,7 +1380,8 @@ export function usePlayer(
         };
 
         if (useHlsJs) {
-          const hls = new Hls(resume > 0 ? { startPosition: resume } : undefined);
+          // No start hint yet: playbackInfo does not carry one (CORE-0023).
+          const hls = new Hls(hlsConfig(resume));
           if (options.pinRendition) pendingLevelPins.set(hls, options.pinRendition);
           hlsRef.current = hls;
           // Fatal-error recovery (policy in hlsRecovery.ts): network errors
