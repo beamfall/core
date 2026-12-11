@@ -1,6 +1,6 @@
 # Viewer My Data / privacy: summary, event log, sessions, stream tokens, export — entities
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:0c6929ef153a895a70310eb7348e7d5c -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

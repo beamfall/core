@@ -1,6 +1,6 @@
 # Player route: lazy load, timestamp links, info overlay, audio stage — entities
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:3cc92929156ced0b6c20aa78f5a35b2b -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

@@ -1,6 +1,6 @@
 # Setup: activate plugins and enter provider keys — entry-points
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:72b05f691fb77a9b7264510724a52a4f -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

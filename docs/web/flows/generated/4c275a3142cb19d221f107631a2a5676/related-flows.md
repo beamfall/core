@@ -1,6 +1,6 @@
 # Viewer reveal and relock of restricted content — related-flows
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:c96933245716a20418a860770fb3d912 -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

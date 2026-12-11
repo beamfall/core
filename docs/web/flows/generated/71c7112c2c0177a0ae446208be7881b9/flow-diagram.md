@@ -1,6 +1,6 @@
 # Console migration: importer wizard, credentials, mapping, match\-rate report — flow-diagram
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:665c1c7877bbd983c71af51301fe54c5 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

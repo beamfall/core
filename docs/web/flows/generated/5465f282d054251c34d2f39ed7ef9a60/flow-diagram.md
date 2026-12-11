@@ -1,6 +1,6 @@
 # Setup: configure the update\-check channel — flow-diagram
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:90dc49e6a5b16314d1d9c6d9da74ea5e -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

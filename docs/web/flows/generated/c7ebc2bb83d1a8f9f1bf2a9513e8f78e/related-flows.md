@@ -1,6 +1,6 @@
 # Console plugins: standing, lifecycle, config editor, provider keys — related-flows
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:e731725f4c680462b19677f3ff630dee -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

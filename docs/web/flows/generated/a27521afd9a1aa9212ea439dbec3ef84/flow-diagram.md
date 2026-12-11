@@ -1,6 +1,6 @@
 # Console retention rules — flow-diagram
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:70a4b7a561e855b9bd630408774b8e25 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

@@ -1,6 +1,6 @@
 # Viewer media card: preview dwell, state overlay, card menu, artwork — entities
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:2a84c57baa6ba9644684ad71c3b015eb -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

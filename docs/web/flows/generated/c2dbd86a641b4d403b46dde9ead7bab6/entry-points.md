@@ -1,6 +1,6 @@
 # Shared workbench widgets: status chips, tables, forms, server path picker — entry-points
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:c05de68b31945d08616de7c9abf1d628 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

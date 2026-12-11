@@ -1,6 +1,6 @@
 # Console area shell: route table, section nav, host firewall, session bar — exceptions
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:c49ba88642ec8f12b7439f134e25f925 -->
 Error reachability, rescue behavior and completeness are unresolved\.

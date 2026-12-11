@@ -1,6 +1,6 @@
 # App routing: /web basename, area code\-splitting, initial\-route preload — flow-diagram
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:ed57e48c7b2c0e4680ad319b8db8255d -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

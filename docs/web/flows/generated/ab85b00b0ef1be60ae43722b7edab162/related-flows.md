@@ -1,6 +1,6 @@
 # Player OS media\-session integration \(lock\-screen controls\) — related-flows
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:35182750adf485d1d50395d801b38702 -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

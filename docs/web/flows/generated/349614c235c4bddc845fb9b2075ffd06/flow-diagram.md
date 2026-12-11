@@ -1,6 +1,6 @@
 # Console play history: filters, history table and rankings — flow-diagram
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:1c42c21ee8caeaea6f5f5e8a17af475b -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

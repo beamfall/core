@@ -1,6 +1,6 @@
 # Manage libraries: library list and folder tree — entities
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:78c268e4c843fb28ffcc8c4766ab7a88 -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

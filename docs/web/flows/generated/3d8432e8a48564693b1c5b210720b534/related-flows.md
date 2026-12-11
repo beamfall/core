@@ -1,6 +1,6 @@
 # Manage curation: fields, relations and files of a Media — related-flows
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:dcaa630b3dbff511a0cc1c8cc5353234 -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

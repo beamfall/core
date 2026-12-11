@@ -1,6 +1,6 @@
 # Player route: lazy load, timestamp links, info overlay, audio stage — exceptions
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:12ef4b2a57a85c97a7838fe17d484502 -->
 Error reachability, rescue behavior and completeness are unresolved\.

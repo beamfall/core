@@ -1,6 +1,6 @@
 # Viewer home and node browse: manifest layout, sections, hero — entry-points
 
-Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:648a011af40de2d306fe5b55a29239ff -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
