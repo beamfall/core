@@ -68,9 +68,11 @@ type Poller struct {
 	// now and jitter are the poll clock and backoff jitter source. Tests replace them.
 	now    func() time.Time
 	jitter func() float64
-	// inflight holds the Subscriptions being polled; background tracks
+	// inflight holds the Subscriptions being polled, each mapped to whether
+	// another poll was requested while it ran; background tracks
 	// PollSubscriptionNow goroutines.
-	inflight   sync.Map
+	inflightMu sync.Mutex
+	inflight   map[store.SubscriptionID]bool
 	background sync.WaitGroup
 	// certification resolves a follower's ceilings when new entries are
 	// routed to its Play Queue; nil disables routing.

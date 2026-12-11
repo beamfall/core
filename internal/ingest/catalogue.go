@@ -221,12 +221,57 @@ func (p *Poller) PollSubscriptionNow(ctx context.Context, id store.SubscriptionI
 }
 
 // pollGuarded reloads the Subscription under the in-flight guard so either
-// poll entry point sees the latest policy, URL and due state.
+// poll entry point sees the latest policy, URL and due state. A request that
+// finds a poll in flight is not dropped: the running poll repeats once it
+// finishes, so a policy change made mid-poll is applied by a poll that loads
+// it (CORE-3041).
 func (p *Poller) pollGuarded(ctx context.Context, id store.SubscriptionID) (int, error) {
-	if _, busy := p.inflight.LoadOrStore(id, struct{}{}); busy {
+	if !p.claimPoll(id) {
 		return 0, nil
 	}
-	defer p.inflight.Delete(id)
+	total := 0
+	for {
+		downloaded, err := p.pollCurrent(ctx, id)
+		total += downloaded
+		if !p.continuePoll(id, err == nil && ctx.Err() == nil) {
+			return total, err
+		}
+	}
+}
+
+// claimPoll takes the in-flight guard for id, or records that the poll
+// holding it must run again.
+func (p *Poller) claimPoll(id store.SubscriptionID) bool {
+	p.inflightMu.Lock()
+	defer p.inflightMu.Unlock()
+	if _, busy := p.inflight[id]; busy {
+		p.inflight[id] = true
+		return false
+	}
+	if p.inflight == nil {
+		p.inflight = map[store.SubscriptionID]bool{}
+	}
+	p.inflight[id] = false
+	return true
+}
+
+// continuePoll reports whether the guard holder must poll again; otherwise
+// it releases the guard. A failed or cancelled poll releases it: the request
+// that arrived meanwhile is served by the scheduled poll job, since a policy
+// change keeps the Subscription due.
+func (p *Poller) continuePoll(id store.SubscriptionID, ok bool) bool {
+	p.inflightMu.Lock()
+	defer p.inflightMu.Unlock()
+	if ok && p.inflight[id] {
+		p.inflight[id] = false
+		return true
+	}
+	delete(p.inflight, id)
+	return false
+}
+
+// pollCurrent polls the Subscription as stored now, if it is due.
+func (p *Poller) pollCurrent(ctx context.Context, id store.SubscriptionID) (int, error) {
 	current, err := p.store.Subscription(ctx, id)
 	if err != nil {
 		return 0, err

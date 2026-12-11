@@ -612,6 +612,9 @@ func TestAdaptivePollIntervalNotModifiedSeesTextOnlyEntriesForDormancy(t *testin
 			if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyStreamOnly}); err != nil {
 				t.Fatal(err)
 			}
+			// A poll that started before the policy change may not record its
+			// schedule (CORE-3041), so poll the current row.
+			sub = reloadSubscription(t, st, sub.ID)
 			clock := &testClock{now: start}
 			poller := healthPoller(st, scrape.New(scrape.WithInsecureLoopback()), clock)
 

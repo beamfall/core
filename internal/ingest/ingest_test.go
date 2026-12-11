@@ -33,6 +33,9 @@ type feedServer struct {
 	fileAuth   string
 	enclosures map[string][]byte
 	fileHits   map[string]int
+	// onRequest, when set, runs before each feed or enclosure response,
+	// outside mu.
+	onRequest func(r *http.Request)
 }
 
 func newFeedServer(t *testing.T) *feedServer {
@@ -43,8 +46,11 @@ func newFeedServer(t *testing.T) *feedServer {
 		fs.mu.Lock()
 		fs.feedHits++
 		fs.feedAuth = r.Header.Get("Authorization")
-		feed := fs.feed
+		feed, onRequest := fs.feed, fs.onRequest
 		fs.mu.Unlock()
+		if onRequest != nil {
+			onRequest(r)
+		}
 		w.Header().Set("ETag", fmt.Sprintf("W/\"v%d\"", len(feed)))
 		if r.Header.Get("If-None-Match") == fmt.Sprintf("W/\"v%d\"", len(feed)) {
 			w.WriteHeader(http.StatusNotModified)
@@ -58,7 +64,11 @@ func newFeedServer(t *testing.T) *feedServer {
 		fs.fileAuth = r.Header.Get("Authorization")
 		fs.fileHits[name]++
 		payload, ok := fs.enclosures[name]
+		onRequest := fs.onRequest
 		fs.mu.Unlock()
+		if onRequest != nil {
+			onRequest(r)
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -722,6 +732,68 @@ func TestPollIgnoresUpgradedValidatorsWithoutCatalogue(t *testing.T) {
 	}
 	if _, found, err := st.SubscriptionPollState(ctx, sub.ID); err != nil || !found {
 		t.Fatalf("poll state after the full fetch found = %v, %v; want bound state", found, err)
+	}
+}
+
+// TestPolicyChangeDuringPollIsAppliedAfterIt changes the download policy while
+// a poll under the old policy is downloading the one entry it selected. The
+// follow-up poll request finds that poll in flight; it must still run once the
+// old poll finishes, with no validators, so the new policy downloads the
+// other entry (CORE-3041).
+func TestPolicyChangeDuringPollIsAppliedAfterIt(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	fs := newFeedServer(t)
+	fs.enclosures["new.mp3"] = []byte("new-payload")
+	fs.enclosures["old.mp3"] = []byte("old-payload")
+	fs.setFeed(fs.item("guid-new", "New Entry", "new.mp3") + fs.item("guid-old", "Old Entry", "old.mp3"))
+	entered, release := make(chan struct{}), make(chan struct{})
+	var conditional []string
+	fs.onRequest = func(r *http.Request) {
+		if r.URL.Path == "/files/new.mp3" {
+			close(entered)
+			<-release
+			return
+		}
+		if r.URL.Path == "/feed.xml" {
+			fs.mu.Lock()
+			conditional = append(conditional, r.Header.Get("If-None-Match"))
+			fs.mu.Unlock()
+		}
+	}
+
+	sub, err := st.AddSubscription(ctx, store.Subscription{
+		LibraryID: "library-local",
+		FeedURL:   fs.server.URL + "/feed.xml",
+		Root:      t.TempDir(),
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyLatest, LatestN: 1}); err != nil {
+		t.Fatal(err)
+	}
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	if err := poller.PollSubscriptionNow(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyEverything}); err != nil {
+		t.Fatal(err)
+	}
+	if err := poller.PollSubscriptionNow(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	poller.background.Wait()
+
+	if hits := fs.hits("old.mp3"); hits != 1 {
+		t.Errorf("old entry fetched %d times after the policy change, want 1", hits)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if len(conditional) != 2 || conditional[1] != "" {
+		t.Errorf("feed requests' If-None-Match = %q, want a second, unconditional request", conditional)
 	}
 }
 
