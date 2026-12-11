@@ -5206,7 +5206,7 @@ func (h *Handler) restoreMedia(ctx context.Context, scope auth.Scope, req reques
 			break
 		}
 	}
-	if err := h.store.RestoreMedia(ctx, store.MediaID(mediaID), scope.LibraryFilter()); err != nil {
+	if err := h.store.RestoreMedia(ctx, store.MediaID(mediaID), scope.LibraryWriteFilter(store.LibraryWriteManager)); err != nil {
 		if errors.Is(err, store.ErrRestoreMergedVersion) {
 			return nil, clientError(err.Error())
 		}
