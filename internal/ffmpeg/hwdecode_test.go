@@ -18,6 +18,7 @@ func deviceDecodeRendition(accel HWAccel) Rendition {
 		ColorPrimaries:      "bt2020",
 		SourceVideoCodec:    "hevc",
 		SourceVideoBitDepth: 10,
+		SourceVideoProfile:  "Main 10",
 	}.withHWAccel(accel).withToneMapAccel(accel)
 }
 
@@ -58,11 +59,15 @@ func TestDeviceDecodeChainKeepsEveryFrameOnTheDevice(t *testing.T) {
 // verdict is on.
 func TestDeviceDecodeLeavesIneligibleRenditionsUnchanged(t *testing.T) {
 	cases := map[string]func(Rendition) Rendition{
-		"h264 source":    func(r Rendition) Rendition { r.SourceVideoCodec = "h264"; return r },
-		"unknown codec":  func(r Rendition) Rendition { r.SourceVideoCodec = ""; return r },
-		"8-bit source":   func(r Rendition) Rendition { r.SourceVideoBitDepth = 8; return r },
-		"dolby vision 7": func(r Rendition) Rendition { r.DoViProfile = 7; return r },
-		"dolby vision 5": func(r Rendition) Rendition { r.DoViProfile = 5; r.ColorTransfer = ""; return r },
+		"h264 source":     func(r Rendition) Rendition { r.SourceVideoCodec = "h264"; return r },
+		"unknown codec":   func(r Rendition) Rendition { r.SourceVideoCodec = ""; return r },
+		"8-bit source":    func(r Rendition) Rendition { r.SourceVideoBitDepth = 8; return r },
+		"unknown depth":   func(r Rendition) Rendition { r.SourceVideoBitDepth = 0; return r },
+		"unknown profile": func(r Rendition) Rendition { r.SourceVideoProfile = ""; return r },
+		"hevc 4:2:2 10":   func(r Rendition) Rendition { r.SourceVideoProfile = "Main 4:2:2 10"; return r },
+		"hevc 4:4:4 10":   func(r Rendition) Rendition { r.SourceVideoProfile = "Main 4:4:4 10"; return r },
+		"dolby vision 7":  func(r Rendition) Rendition { r.DoViProfile = 7; return r },
+		"dolby vision 5":  func(r Rendition) Rendition { r.DoViProfile = 5; r.ColorTransfer = ""; return r },
 		"dolby vision 8 over an sdr base": func(r Rendition) Rendition {
 			r.DoViProfile = 8
 			r.ColorTransfer = "bt709"

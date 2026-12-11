@@ -3558,6 +3558,9 @@ type VideoSignal struct {
 	// Codec and BitDepth are the primary video stream's, as probed.
 	Codec    string
 	BitDepth int
+	// Profile is the primary video stream's ffprobe codec profile, which
+	// tells HEVC Main 10 (4:2:0) from the 4:2:2 and 4:4:4 profiles.
+	Profile string
 	// SampleAspectRatio and FieldOrder are the primary video stream's ffprobe
 	// SAR and field order: a transcode squares anamorphic pixels and
 	// deinterlaces interlaced sources from them (CORE-0410).
@@ -3577,6 +3580,7 @@ func VideoSignalFromStreams(streams []store.MediaFileStream) VideoSignal {
 		DoViBLCompatID: video.DoViBLCompatID,
 		Codec:          video.Codec,
 		BitDepth:       video.BitDepth,
+		Profile:        video.Profile,
 
 		SampleAspectRatio: video.SampleAspectRatio,
 		FieldOrder:        video.FieldOrder,

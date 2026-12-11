@@ -758,6 +758,7 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		FieldOrder:          h.sourceVideo.FieldOrder,
 		SourceVideoCodec:    h.sourceVideo.Codec,
 		SourceVideoBitDepth: h.sourceVideo.BitDepth,
+		SourceVideoProfile:  h.sourceVideo.Profile,
 	}
 	if h.burnSubtitleFile != "" {
 		rendition = rendition.WithBurnTextSubtitle(h.burnSubtitleIndex, h.burnSubtitleFile, h.burnFontsDir)

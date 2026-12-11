@@ -122,6 +122,7 @@ func (spec PrecomputeSpec) Rendition() ffmpeg.Rendition {
 		FieldOrder:          spec.SourceVideo.FieldOrder,
 		SourceVideoCodec:    spec.SourceVideo.Codec,
 		SourceVideoBitDepth: spec.SourceVideo.BitDepth,
+		SourceVideoProfile:  spec.SourceVideo.Profile,
 	}
 }
 

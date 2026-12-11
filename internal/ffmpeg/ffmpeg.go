@@ -1729,6 +1729,10 @@ type Rendition struct {
 	// device (see withDeviceDecode); zero values keep the software decode.
 	SourceVideoCodec    string
 	SourceVideoBitDepth int
+	// SourceVideoProfile is the source video's ffprobe codec profile. The
+	// device-decode probe certifies only HEVC Main 10 (4:2:0), so an unknown
+	// or 4:2:2 / 4:4:4 profile stays on the software chain.
+	SourceVideoProfile string
 	// AudioOnly drops the video: the encode writes only the selected audio
 	// stream (an audio-only HLS rendition).
 	AudioOnly bool
@@ -1975,13 +1979,20 @@ func (r Rendition) deviceDecodeEligible() bool {
 	if _, certifiable := r.deviceDecodeClass(); !certifiable {
 		return false
 	}
-	if r.SourceVideoCodec != "hevc" || (r.SourceVideoBitDepth != 0 && r.SourceVideoBitDepth != 10) {
+	if r.SourceVideoCodec != "hevc" || r.SourceVideoBitDepth != 10 || !hevcMain10Profile(r.SourceVideoProfile) {
 		return false
 	}
 	if _, composed := r.Picture(); composed {
 		return false
 	}
 	return r.burnSubtitleIndex == 0 && !interlacedFieldOrder(r.FieldOrder) && !nonSquareSampleAspect(r.SampleAspectRatio)
+}
+
+// hevcMain10Profile reports whether an ffprobe HEVC profile is Main 10, the
+// 4:2:0 10-bit profile. "Main 4:2:2 10" and "Main 4:4:4 10" differ and an
+// empty profile is unknown, so neither qualifies.
+func hevcMain10Profile(profile string) bool {
+	return strings.EqualFold(strings.ReplaceAll(strings.TrimSpace(profile), " ", ""), "main10")
 }
 
 // usesDeviceDecode reports whether this rendition emits the device-decode
