@@ -20,10 +20,12 @@ passthrough) but no concrete client/tier/firmware facts, and ADR-0161 §2 is exp
 the output of triage on a real diagnostic bundle. Every entry is restrictive, so an invented selector
 would degrade real devices that were working.
 
-The one entry today, `chromecast-default-receiver-floor`, resolves Google's Default Media Receiver
-(ADR-0194 §6) at the floor every Cast device plays: H.264 up to 720 lines (Nest Hub's ceiling in
-Google's Cast supported-media table), stereo AAC, no HDR (CORE-2563). Without a
-matching selector a receiver-bound Stream Token is refused at the byte routes.
+The shipped entries resolve Google Cast receivers (ADR-0194 §6): `chromecast-default-receiver-floor`
+pins Google's Default Media Receiver at the floor every Cast device plays — H.264 up to 720 lines
+(Nest Hub's ceiling in Google's Cast supported-media table), stereo AAC, no HDR (CORE-2563) — and
+per-model entries (`chromecast-ultra`, `chromecast-google-tv`, `chromecast-google-tv-streamer`)
+resolve 4K Cast models to their published video, HDR and 6-channel audio ceilings (CORE-2567).
+Without a matching selector a receiver-bound Stream Token is refused at the byte routes.
 
 ## Adding an entry
 

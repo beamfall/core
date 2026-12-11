@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { CastControl } from "./CastControl";
 import { resetCastSdkForTests } from "./castSdk";
-import { resetCastContextForTests } from "./useCast";
+import { CUSTOM_RECEIVER_APP_ID, resetCastContextForTests } from "./useCast";
 
 // feature:casting
 // No Cast device is available to the test suite: these tests drive a mocked
@@ -22,11 +22,14 @@ const CHROME_UA =
 
 type Listener = (event: { castState?: string }) => void;
 
-function fakeCast(initialState: string) {
+function fakeCast(
+  initialState: string,
+  device: { friendlyName?: string; modelName?: string } = { friendlyName: "Lounge screen" },
+) {
   const contextListeners = new Map<string, Set<Listener>>();
   const playerListeners = new Set<() => void>();
   const loadMedia = vi.fn(async (_request: unknown) => undefined);
-  const session = { loadMedia, getCastDevice: () => ({ friendlyName: "Lounge screen" }) };
+  const session = { loadMedia, getCastDevice: () => device };
   let state = initialState;
   let current: typeof session | null = null;
   const player = {
@@ -300,5 +303,31 @@ describe("CastControl", () => {
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(postJSON).not.toHaveBeenCalled();
+  });
+
+  it("sends the per-model receiver profile when the Cast device reports modelName and defaults to the Default Media Receiver app ID", async () => {
+    expect(CUSTOM_RECEIVER_APP_ID).toBeNull();
+    const fake = fakeCast("NOT_CONNECTED", {
+      friendlyName: "Living Room TV",
+      modelName: "Chromecast Ultra",
+    });
+    installCast(fake);
+    postJSON.mockResolvedValue({
+      streams: [{ kind: "direct-play", url: "/api/media/direct/tok" }],
+    });
+    renderControl();
+    fireEvent.click(await screen.findByRole("button", { name: "Cast to a device" }));
+    await waitFor(() => expect(fake.loadMedia).toHaveBeenCalledTimes(1));
+
+    const [path, body] = postJSON.mock.calls[0] as [
+      string,
+      { mediaID: string; capabilityProfile: { client: string } },
+    ];
+    expect(path).toBe("/api/playback-info");
+    expect(body.capabilityProfile.client).toBe("chromecast-ultra");
+    expect(fake.context.setOptions).toHaveBeenCalledWith({
+      receiverApplicationId: "CC1AD845",
+      autoJoinPolicy: "origin_scoped",
+    });
   });
 });
