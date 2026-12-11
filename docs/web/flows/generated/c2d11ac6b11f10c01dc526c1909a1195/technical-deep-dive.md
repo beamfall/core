@@ -1,6 +1,6 @@
 # Console activity log — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:fc7d068d082293ba7042d9b0fee026d8 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
@@ -40,12 +40,12 @@ Source: internal/web/app/src/areas/console/sections/ActivityLog\.tsx:134; symbol
 <!-- flowdocs:paragraph:13641982d2ae46ec9808baf1e5ac68de -->
 Declared member: source declares ACTIVITY\_PAGE\_SIZE; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/activity\.ts:27; symbol: ACTIVITY\_PAGE\_SIZE; span SHA256: bf041b9ca34502f4d8ccd3d10bff09998364e2be00bcd4e650f654735d887034.
+Source: internal/web/app/src/lib/graphql/activity\.ts:29; symbol: ACTIVITY\_PAGE\_SIZE; span SHA256: bf041b9ca34502f4d8ccd3d10bff09998364e2be00bcd4e650f654735d887034.
 
 <!-- flowdocs:paragraph:5c3900a80dce0498e40baed2bea6aa19 -->
 Declared member: source declares ACTIVITY\_RECORDS\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/activity\.ts:29; symbol: ACTIVITY\_RECORDS\_QUERY; span SHA256: 04ea138a916b2c75e103d78aaf50c42876b325e1b2e200d9a9795236d58884e6.
+Source: internal/web/app/src/lib/graphql/activity\.ts:31; symbol: ACTIVITY\_RECORDS\_QUERY; span SHA256: 04ea138a916b2c75e103d78aaf50c42876b325e1b2e200d9a9795236d58884e6.
 
 <!-- flowdocs:paragraph:c3bdc4c29c7f72be86623150204d897b -->
 Declared member: source declares ActivityRecord; membership is caller\-declared, not runtime evidence\.
@@ -55,37 +55,37 @@ Source: internal/web/app/src/lib/graphql/activity\.ts:9; symbol: ActivityRecord;
 <!-- flowdocs:paragraph:17c23bcef55a55cb9dbfb840ee5f700e -->
 Declared member: source declares fetchActivityRecords; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/activity\.ts:37; symbol: fetchActivityRecords; span SHA256: 2d36b7983c1a88f99fe56e3184aa42a265e33998e4a73b5744ff1c289c095017.
+Source: internal/web/app/src/lib/graphql/activity\.ts:39; symbol: fetchActivityRecords; span SHA256: 2d36b7983c1a88f99fe56e3184aa42a265e33998e4a73b5744ff1c289c095017.
 
 <!-- flowdocs:paragraph:a449a2e7204d816d6f6c44d4bb7aafe2 -->
 Declared member: source declares DEVICES\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/console\.ts:488; symbol: DEVICES\_QUERY; span SHA256: 91a80d8b7741c24b3ccccf7236f760a6fc718415309e70554b6fbb13aef84737.
+Source: internal/web/app/src/lib/graphql/console\.ts:578; symbol: DEVICES\_QUERY; span SHA256: 814f4dcbeb500b9ade61976e25c6fcfe3a42b886f87e5420e0b0532fc30f652c.
 
 <!-- flowdocs:paragraph:04114547381d9bd92842ade7af531009 -->
 Declared member: source declares PROFILES\_ADMIN\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/console\.ts:809; symbol: PROFILES\_ADMIN\_QUERY; span SHA256: f81461f06935721b01e01e88c898fdf527fb268cfc0ae778a3d6072847f6aeba.
+Source: internal/web/app/src/lib/graphql/console\.ts:1113; symbol: PROFILES\_ADMIN\_QUERY; span SHA256: 0eabd095891637399b22fc09ee57680b2394e9ca95e738fe0611615438448532.
 
 <!-- flowdocs:paragraph:5cd95830d48353e021ecf0a93c431cac -->
 Declared member: source declares fetchDevices; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/console\.ts:491; symbol: fetchDevices; span SHA256: 2cb96a1f6fdf5156d5272f0e55d47e88874ef6c042a24d3b1ad18553236c3879.
+Source: internal/web/app/src/lib/graphql/console\.ts:582; symbol: fetchDevices; span SHA256: 2cb96a1f6fdf5156d5272f0e55d47e88874ef6c042a24d3b1ad18553236c3879.
 
 <!-- flowdocs:paragraph:d2c9fee7d5db97ed501d13505beef6f3 -->
 Declared member: source declares fetchProfilesAdmin; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/console\.ts:817; symbol: fetchProfilesAdmin; span SHA256: 30be662031e6633e4b0e408c2b988f565f8a3a3e93f158e5aa170a57abe0b1a1.
+Source: internal/web/app/src/lib/graphql/console\.ts:1122; symbol: fetchProfilesAdmin; span SHA256: 30be662031e6633e4b0e408c2b988f565f8a3a3e93f158e5aa170a57abe0b1a1.
 
 <!-- flowdocs:paragraph:19d3e2b797157a4d94fcec6a4dc6f10d -->
 Declared member: source declares LIBRARIES\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:83; symbol: LIBRARIES\_QUERY; span SHA256: 65bf15c326193e30a3a53d948eb6f5e5664d2b9bbf29e2359a95b66f56bd612e.
+Source: internal/web/app/src/lib/graphql/manage\.ts:94; symbol: LIBRARIES\_QUERY; span SHA256: 65bf15c326193e30a3a53d948eb6f5e5664d2b9bbf29e2359a95b66f56bd612e.
 
 <!-- flowdocs:paragraph:d69a850cd4cf775e954952e114c5c490 -->
 Declared member: source declares fetchLibraries; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:87; symbol: fetchLibraries; span SHA256: 0c03cc7cbf8f14c88723f102436a0d578a5823acaf69a7e777c6207282cb096e.
+Source: internal/web/app/src/lib/graphql/manage\.ts:98; symbol: fetchLibraries; span SHA256: 0c03cc7cbf8f14c88723f102436a0d578a5823acaf69a7e777c6207282cb096e.
 
 <!-- flowdocs:paragraph:68be02da06fa8c8bb1e927d2f4092f92 -->
 Declared member: source declares counts; membership is caller\-declared, not runtime evidence\.

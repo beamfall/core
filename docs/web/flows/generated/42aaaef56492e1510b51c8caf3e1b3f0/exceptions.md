@@ -1,11 +1,11 @@
 # App routing: /web basename, area code\-splitting, initial\-route preload — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:bd00f604d105f90add813a415d625119 -->
 Error reachability, rescue behavior and completeness are unresolved\.
 
-Source: internal/web/app/src/App\.tsx:84; symbol: App; span SHA256: 85c130fae59b090533bc933b93a59e21e0235c72161a524b22ade1ce4a0b10fe.
+Source: internal/web/app/src/App\.tsx:92; symbol: App; span SHA256: 85c130fae59b090533bc933b93a59e21e0235c72161a524b22ade1ce4a0b10fe.
 
 <!-- flowdocs:paragraph:4529dac6291aa7d298adab2ce4c7e372 -->
 Source contains a throw statement; runtime reachability is unresolved\.

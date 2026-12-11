@@ -1404,6 +1404,70 @@
         {
           "path": "internal/web/app/src/components/beamfall/workbench/PathPickerField.tsx",
           "symbol": "load"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "ADVANCED_SETTINGS_KEY"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "Advanced"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "AdvancedSettingsSwitch"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "getServerSnapshot"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "getSnapshot"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "listeners"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "onStorage"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "sessionValue"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "setAdvancedSettings"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "subscribe"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "useAdvancedSettings"
+        },
+        {
+          "path": "internal/web/app/src/lib/advancedSettings.tsx",
+          "symbol": "useShowAdvanced"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/Segmented.tsx",
+          "symbol": "Segmented"
+        },
+        {
+          "path": "internal/web/app/src/components/chrome/SectionMenu.tsx",
+          "symbol": "SectionMenu"
+        },
+        {
+          "path": "internal/web/app/src/components/chrome/SectionMenu.tsx",
+          "symbol": "onKeyDown"
+        },
+        {
+          "path": "internal/web/app/src/components/chrome/SectionMenu.tsx",
+          "symbol": "onPointerDown"
         }
       ],
       "entry_points": [
@@ -2400,6 +2464,14 @@
         {
           "path": "internal/web/app/src/lib/graphql/types.ts",
           "symbol": "WatcherStatusInfo"
+        },
+        {
+          "path": "internal/web/app/src/lib/graphql/types.ts",
+          "symbol": "MetadataAttribution"
+        },
+        {
+          "path": "internal/web/app/src/lib/graphql/types.ts",
+          "symbol": "RelatedEntityGroup"
         }
       ],
       "entry_points": [
@@ -2760,6 +2832,50 @@
         {
           "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
           "symbol": "validate"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "INTERNAL_ERROR"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "RESUME_STEP_KEY"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "failureMessage"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "fieldError"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "focusTokenField"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "invalidProps"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "isAdminSessionRefusal"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "libraryErrorMessage"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "rememberResumeStep"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "rememberedResumeStep"
+        },
+        {
+          "path": "internal/web/app/src/areas/setup/SetupWizard.tsx",
+          "symbol": "unlockSavedChoices"
         }
       ],
       "entry_points": [
@@ -3060,6 +3176,34 @@
         {
           "path": "internal/web/app/src/lib/graphql/auth.ts",
           "symbol": "settleRebind"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/AuthShell.tsx",
+          "symbol": "normalizePairingCode"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/EnrollPage.tsx",
+          "symbol": "OUTLINE_ACTION"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/EnrollPage.tsx",
+          "symbol": "StrictRecoveryHint"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/EnrollPage.tsx",
+          "symbol": "lanHostnameRefusal"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/EnrollPage.tsx",
+          "symbol": "pairingCodeErrorMessage"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/EnrollPage.tsx",
+          "symbol": "readCodeFromHash"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/EnrollPage.tsx",
+          "symbol": "showError"
         }
       ],
       "entry_points": [
@@ -3184,6 +3328,10 @@
         {
           "path": "internal/web/app/src/areas/enroll/PromotePage.tsx",
           "symbol": "onSubmit"
+        },
+        {
+          "path": "internal/web/app/src/areas/enroll/PromotePage.tsx",
+          "symbol": "showError"
         }
       ],
       "entry_points": [
@@ -3312,6 +3460,10 @@
         {
           "path": "internal/web/app/src/areas/console/useAsync.ts",
           "symbol": "refresh"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/index.tsx",
+          "symbol": "visibleNavGroups"
         }
       ],
       "entry_points": [
@@ -3408,6 +3560,22 @@
         {
           "path": "internal/web/app/src/areas/console/AdminGate.tsx",
           "symbol": "onUnlock"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/AdminGate.tsx",
+          "symbol": "AUTOFILL_CURRENT"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/AdminGate.tsx",
+          "symbol": "AUTOFILL_NEW"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/AdminGate.tsx",
+          "symbol": "LockedAlert"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/AdminGate.tsx",
+          "symbol": "recheckFirstPassword"
         }
       ],
       "entry_points": [
@@ -3532,6 +3700,10 @@
         {
           "path": "internal/web/app/src/areas/console/sections/SetupChecklist.tsx",
           "symbol": "footerMessage"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/OwnerTasks.tsx",
+          "symbol": "TaskText"
         }
       ],
       "entry_points": [
@@ -4548,6 +4720,10 @@
         {
           "path": "internal/web/app/src/areas/console/sections/Profiles.tsx",
           "symbol": "submit"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/AccessAdmin.tsx",
+          "symbol": "ScheduleAdmin"
         }
       ],
       "entry_points": [
@@ -4972,6 +5148,46 @@
         {
           "path": "internal/web/app/src/lib/graphql/console.ts",
           "symbol": "fetchRemoteAccess"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "PORT_MAPPING_REASON"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "PORT_MAPPING_STATE"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "PORT_MAPPING_TONE"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "PortMapping"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "REACHABILITY_PATH"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "REACHABILITY_REASON"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "RemoteBitrateLimit"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "apply"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "formatTimestamp"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "run"
         }
       ],
       "entry_points": [
@@ -5164,6 +5380,10 @@
         {
           "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
           "symbol": "startRun"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/RemoteAccess.tsx",
+          "symbol": "importerInputLabel"
         }
       ],
       "entry_points": [
@@ -5452,6 +5672,54 @@
         {
           "path": "internal/web/app/src/lib/graphql/console.ts",
           "symbol": "setTranscodeConfig"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "EMPTY_TRANSCODE_CONFIG"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "PrePlayClipsConfig"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "StatusNote"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "ViewerAccessConfig"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "closePicker"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "edit"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "errorReason"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "loadPickerFolder"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "move"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "onSearch"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "onToggle"
+        },
+        {
+          "path": "internal/web/app/src/areas/console/sections/Config.tsx",
+          "symbol": "openPicker"
         }
       ],
       "entry_points": [
@@ -8936,6 +9204,22 @@
         {
           "path": "internal/web/app/src/components/beamfall/profile/AvatarChooser.tsx",
           "symbol": "pick"
+        },
+        {
+          "path": "internal/web/app/src/components/beamfall/MetadataAttributionText.tsx",
+          "symbol": "MetadataAttributionText"
+        },
+        {
+          "path": "internal/web/app/src/components/beamfall/MetadataAttributionText.tsx",
+          "symbol": "isHttpsURL"
+        },
+        {
+          "path": "internal/web/app/src/lib/graphql/viewer.ts",
+          "symbol": "METADATA_CREDITS_QUERY"
+        },
+        {
+          "path": "internal/web/app/src/lib/graphql/viewer.ts",
+          "symbol": "fetchMetadataCredits"
         }
       ],
       "entry_points": [

@@ -1,6 +1,6 @@
 # UI primitives: button, dialog, alert dialog, select, table, tabs, tree and form controls — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:d6139ac7954c1d16a21e4e320c9bf0fa -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
@@ -275,42 +275,42 @@ Source: internal/web/app/src/components/ui/switch\.tsx:6; symbol: Switch; span S
 <!-- flowdocs:paragraph:faf2cdb093fe6be997c179ea72162650 -->
 Declared member: source declares Table; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:5; symbol: Table; span SHA256: fac18578439514c4e18f4a807024eefa47c4f7689831f147a85b31cadc892b82.
+Source: internal/web/app/src/components/ui/table\.tsx:25; symbol: Table; span SHA256: fac18578439514c4e18f4a807024eefa47c4f7689831f147a85b31cadc892b82.
 
 <!-- flowdocs:paragraph:fe89e6dd8a8564e6d7e16e4db8483d57 -->
 Declared member: source declares TableBody; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:21; symbol: TableBody; span SHA256: 801b53273aad8674a317aad5fc9fa1ada9a72e7979e6eb1f68e1b43cd655b8e9.
+Source: internal/web/app/src/components/ui/table\.tsx:55; symbol: TableBody; span SHA256: 801b53273aad8674a317aad5fc9fa1ada9a72e7979e6eb1f68e1b43cd655b8e9.
 
 <!-- flowdocs:paragraph:5ba26ea81502b6245fe219f7c080f4a2 -->
 Declared member: source declares TableCaption; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:80; symbol: TableCaption; span SHA256: 1ab0052981d51f30a2c48ed0b8f9e4b95b7cde5ad339a6e75447d8cecbb83925.
+Source: internal/web/app/src/components/ui/table\.tsx:114; symbol: TableCaption; span SHA256: 1ab0052981d51f30a2c48ed0b8f9e4b95b7cde5ad339a6e75447d8cecbb83925.
 
 <!-- flowdocs:paragraph:934c1c455514d296b91572b38bf10701 -->
 Declared member: source declares TableCell; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:67; symbol: TableCell; span SHA256: c4aeeb45d44cd6268a3fcb092b769ce23b86394d87f8e7ecaf7f3675e54a16a3.
+Source: internal/web/app/src/components/ui/table\.tsx:101; symbol: TableCell; span SHA256: c4aeeb45d44cd6268a3fcb092b769ce23b86394d87f8e7ecaf7f3675e54a16a3.
 
 <!-- flowdocs:paragraph:08f4d698735058fd8496583487db8829 -->
 Declared member: source declares TableFooter; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:31; symbol: TableFooter; span SHA256: c363f195f966b13894be1e7ad1ccab726c1cd00228e998467853de3e287f37e5.
+Source: internal/web/app/src/components/ui/table\.tsx:65; symbol: TableFooter; span SHA256: c363f195f966b13894be1e7ad1ccab726c1cd00228e998467853de3e287f37e5.
 
 <!-- flowdocs:paragraph:b96dcaff8bd88cf52cf9668ef4058922 -->
 Declared member: source declares TableHead; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:54; symbol: TableHead; span SHA256: 8261d90268c9fbae7bf0522a29e998024415d929107bd01cc03b2a267b444f2c.
+Source: internal/web/app/src/components/ui/table\.tsx:88; symbol: TableHead; span SHA256: 8261d90268c9fbae7bf0522a29e998024415d929107bd01cc03b2a267b444f2c.
 
 <!-- flowdocs:paragraph:81aa90158595de50a879b6e316ae76dc -->
 Declared member: source declares TableHeader; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:17; symbol: TableHeader; span SHA256: c7473a4d2094e425b3ba5b1163f2ff6fe505e31985a65376993c5bda9e61d718.
+Source: internal/web/app/src/components/ui/table\.tsx:51; symbol: TableHeader; span SHA256: c7473a4d2094e425b3ba5b1163f2ff6fe505e31985a65376993c5bda9e61d718.
 
 <!-- flowdocs:paragraph:7faa9b81a47b61f68dcdd44abf3778b8 -->
 Declared member: source declares TableRow; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/ui/table\.tsx:41; symbol: TableRow; span SHA256: 895e07e87f1c14195563ef5be7d9254790f253b3e3ce5be44f9018376dc21623.
+Source: internal/web/app/src/components/ui/table\.tsx:75; symbol: TableRow; span SHA256: 895e07e87f1c14195563ef5be7d9254790f253b3e3ce5be44f9018376dc21623.
 
 <!-- flowdocs:paragraph:553495375ffea70ad3419a3f98c695e8 -->
 Declared member: source declares Tabs; membership is caller\-declared, not runtime evidence\.

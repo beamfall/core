@@ -1,11 +1,11 @@
 # Manage profile page — readme
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:0f67f37b433ea68edf8807416e03668d -->
 Generated source documentation for a declared inventory flow\. Priority: unassigned\. Confidence: lexical candidate\. Trust: generated; membership is caller\-declared and accepted intent is not established\.
 
-Source: internal/web/app/src/areas/manage/pages/ProfilePage\.tsx:12; symbol: ProfilePage; span SHA256: 8352e86aab9b2df2d8cd9db9436977b6fe453d18647faf91fedb9b916b31b79d.
+Source: internal/web/app/src/areas/manage/pages/ProfilePage\.tsx:24; symbol: ProfilePage; span SHA256: 4ba868beed16d5e1b0a3312a29108effc7ac5ec88745f35e968b9ad7c00be57b.
 
 
 Security summaries: not collected; absence is not a clean security finding.
@@ -13,6 +13,8 @@ Security summaries: not collected; absence is not a clean security finding.
 - Accepted variation denominator and runtime coverage are unknown unless separately supplied by revalidated corpus evidence\.
 
 - Declared inventory flows: structural and lexical relations between flows are not derived\.
+
+- Declared inventory members that do not resolve are listed in generation\.json inventory\.flows\[\]\.unresolved and in their flow README\.
 
 - Gitlinks are opaque superproject identities; their contents are not inspected\.
 
@@ -30,4 +32,6 @@ Security summaries: not collected; absence is not a clean security finding.
 
 - template has no supported literal Angular bindings
 
-Declared inventory flow manage\.profile: 6 resolved, 0 unresolved members.
+Declared inventory flow manage\.profile: 5 resolved, 1 unresolved members.
+
+- Unresolved member internal/web/app/src/areas/manage/pages/ProfilePage\.tsx onSwitch: symbol is not a top\-level declaration in this path at this revision; name a class or object member&\#39;s enclosing declaration.

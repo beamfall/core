@@ -1,6 +1,6 @@
 # UI primitives: button, dialog, alert dialog, select, table, tabs, tree and form controls — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:c807f657be23d446e9b8bcab2bb7d537 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
@@ -67,14 +67,16 @@ sequenceDiagram
     Note over S,U: Source contains call cn in internal/web/app/src/components/ui/skeleton.tsx at line 9 - order unresolved
     Note over S,U: Source contains call cn in internal/web/app/src/components/ui/switch.tsx at line 10 - order unresolved
     Note over S,U: Source contains call cn in internal/web/app/src/components/ui/switch.tsx at line 18 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 10 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 25 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 84 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 71 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 35 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 58 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 18 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 45 - order unresolved
+    Note over S,U: Source contains call useT in internal/web/app/src/components/ui/table.tsx at line 31 - order unresolved
+    Note over S,U: Source contains call t in internal/web/app/src/components/ui/table.tsx at line 40 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 44 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 59 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 118 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 105 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 69 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 92 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 52 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/ui/table.tsx at line 79 - order unresolved
     Note over S,U: Source contains call cn in internal/web/app/src/components/ui/tabs.tsx at line 20 - order unresolved
     Note over S,U: Source contains call className in internal/web/app/src/components/ui/tabs.tsx at line 20 - order unresolved
     Note over S,U: Source contains call cn in internal/web/app/src/components/ui/tabs.tsx at line 21 - order unresolved

@@ -1,6 +1,6 @@
 # Service worker registration and reload\-on\-controller\-change — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:62a046ea75e29ecfc6e24b3db601f901 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.

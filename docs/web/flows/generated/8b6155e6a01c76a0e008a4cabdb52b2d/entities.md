@@ -1,9 +1,9 @@
 # Player auto\-skip of intro/credits segments with skipped toast — entities
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:354e2414401f4f1776394efbca3dc1fb -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.
 
-Source: internal/web/app/src/areas/viewer/lib/transport\.ts:248; symbol: AUTO\_SKIP\_SEGMENT\_KINDS; span SHA256: 519db138d4e94f43eaab0dfd646f015da47f1acb9e06f0829aa2b9e0c001d6c9.
+Source: internal/web/app/src/areas/viewer/lib/transport\.ts:276; symbol: AUTO\_SKIP\_SEGMENT\_KINDS; span SHA256: 2e633e03c2e4350e761a44c3004dc3188aa3f7905718c7e9dfa7924147ecc96a.
 

@@ -1,6 +1,6 @@
 # Viewer who&\#39;s\-watching Profile picker with PIN prompt — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:8dbf2b040d7e71d2cd950e4eb4ed6fe8 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
@@ -27,10 +27,11 @@ sequenceDiagram
     Note over S,U: Source contains call useEffect in internal/web/app/src/areas/viewer/pages/ProfilePickerPage.tsx at line 75 - order unresolved
     Note over S,U: Source contains call includes in internal/web/app/src/areas/viewer/pages/ProfilePickerPage.tsx at line 49 - order unresolved
     Note over S,U: Source contains call includes in internal/web/app/src/areas/viewer/pages/ProfilePickerPage.tsx at line 50 - order unresolved
-    Note over S,U: Source contains call resolveAvatar in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 23 - order unresolved
-    Note over S,U: Source contains call find in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 24 - order unresolved
-    Note over S,U: Source contains call cn in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 31 - order unresolved
-    Note over S,U: Source contains call profileInitial in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 33 - order unresolved
+    Note over S,U: Source contains call resolveAvatar in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 25 - order unresolved
+    Note over S,U: Source contains call find in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 26 - order unresolved
+    Note over S,U: Source contains call cn in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 39 - order unresolved
+    Note over S,U: Source contains call setFailedURL in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 48 - order unresolved
+    Note over S,U: Source contains call profileInitial in internal/web/app/src/components/beamfall/profile/ProfileAvatar.tsx at line 53 - order unresolved
     Note over S,U: Source contains call charCodeAt in internal/web/app/src/components/beamfall/profile/avatar.ts at line 72 - order unresolved
     Note over S,U: Source contains call from in internal/web/app/src/components/beamfall/profile/avatar.ts at line 96 - order unresolved
     Note over S,U: Source contains call trim in internal/web/app/src/components/beamfall/profile/avatar.ts at line 96 - order unresolved

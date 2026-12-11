@@ -1,6 +1,6 @@
 # Server event stream \(/api/events\) with reconnect backoff — related-flows
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:733ccb24c6b8989b7d8f0f3bee6b465d -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

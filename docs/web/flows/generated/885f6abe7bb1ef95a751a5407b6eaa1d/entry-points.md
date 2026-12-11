@@ -1,14 +1,14 @@
 # Console operations: resource governor, job queue and job log — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:4fd01d681bc2b0b6a85ba73516bc2105 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/console/sections/OperationsControls\.tsx:159; symbol: GovernorSettings; span SHA256: abc1dc8faca9781de3fb18b37fb9703e88f622dd772866977a585ed5dcf4a906.
+Source: internal/web/app/src/areas/console/sections/OperationsControls\.tsx:155; symbol: GovernorSettings; span SHA256: abc1dc8faca9781de3fb18b37fb9703e88f622dd772866977a585ed5dcf4a906.
 
 <!-- flowdocs:paragraph:fd51a2159e8717385b250c779b6e5a3e -->
 Declared entry point: source declares OperationsControls; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/console/sections/OperationsControls\.tsx:487; symbol: OperationsControls; span SHA256: 83a3a5280072d7bdb1420809e403f7631e0cda56829191e7612c899623e9fcc6.
+Source: internal/web/app/src/areas/console/sections/OperationsControls\.tsx:639; symbol: OperationsControls; span SHA256: 83a3a5280072d7bdb1420809e403f7631e0cda56829191e7612c899623e9fcc6.
 

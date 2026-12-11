@@ -1,6 +1,6 @@
 # Localization: locale resolution, ICU formatting and string catalogs — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:23fc2f8a0cddc8c1d4327c7486d06752 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

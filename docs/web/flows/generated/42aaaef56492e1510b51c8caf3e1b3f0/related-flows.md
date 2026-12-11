@@ -1,9 +1,9 @@
 # App routing: /web basename, area code\-splitting, initial\-route preload — related-flows
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:60273c4df4d30abdcab45b43ebf50fca -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.
 
-Source: internal/web/app/src/App\.tsx:84; symbol: App; span SHA256: 85c130fae59b090533bc933b93a59e21e0235c72161a524b22ade1ce4a0b10fe.
+Source: internal/web/app/src/App\.tsx:92; symbol: App; span SHA256: 85c130fae59b090533bc933b93a59e21e0235c72161a524b22ade1ce4a0b10fe.
 

@@ -1,6 +1,6 @@
 # Setup: pick a library type and folder, create the first Library and scan — entities
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:4f86d8ec6fa9ca9b71b7c8160969b16a -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

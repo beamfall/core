@@ -1,9 +1,9 @@
 # Server activity indicator \(running jobs and rescans\) in the shell — related-flows
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:aac8a0253d0d0720b1d07512cad2ab36 -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.
 
-Source: internal/web/app/src/components/beamfall/ServerActivity\.tsx:19; symbol: ACTIVE\_POLL\_MS; span SHA256: 15aee462f01638cfa092a2b1c1be144490603ce140d97ff5961dfcbedeaf4d7f.
+Source: internal/web/app/src/components/beamfall/ServerActivity\.tsx:25; symbol: ACTIVE\_POLL\_MS; span SHA256: 15aee462f01638cfa092a2b1c1be144490603ce140d97ff5961dfcbedeaf4d7f.
 

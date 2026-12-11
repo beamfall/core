@@ -1,14 +1,14 @@
 # Player OS media\-session integration \(lock\-screen controls\) — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:9f9bdd632e0ea6ba1e63d9486058d661 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/viewer/player/useMediaSession\.ts:23; symbol: MediaSessionOptions; span SHA256: 95576f28669ad505c5392f40a89e0b690355ee7fe776f9c634f395d223406529.
+Source: internal/web/app/src/areas/viewer/player/useMediaSession\.ts:27; symbol: MediaSessionOptions; span SHA256: 95576f28669ad505c5392f40a89e0b690355ee7fe776f9c634f395d223406529.
 
 <!-- flowdocs:paragraph:a5cf785aabd185fddd3dfc52269c3fb5 -->
 Declared entry point: source declares useMediaSession; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/viewer/player/useMediaSession\.ts:51; symbol: useMediaSession; span SHA256: ff8020ab582e5523fcf9b66f119ab9318c22b59e45a5ec9e95812fc057cbcfa6.
+Source: internal/web/app/src/areas/viewer/player/useMediaSession\.ts:62; symbol: useMediaSession; span SHA256: ff8020ab582e5523fcf9b66f119ab9318c22b59e45a5ec9e95812fc057cbcfa6.
 

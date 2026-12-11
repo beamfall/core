@@ -1,14 +1,14 @@
 # Console libraries: add a library, roots, preview clips, skip detection — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:94b9bd9af512885bbdb567d3d3046ab9 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/console/sections/AddLibrary\.tsx:28; symbol: AddLibrary; span SHA256: ab9e95397d7ea3dbc166cab13fb5e5af59c6450dda53e1165bc373941260ee2f.
+Source: internal/web/app/src/areas/console/sections/AddLibrary\.tsx:42; symbol: AddLibrary; span SHA256: ab9e95397d7ea3dbc166cab13fb5e5af59c6450dda53e1165bc373941260ee2f.
 
 <!-- flowdocs:paragraph:fc6a4b19f19d20259bd2210df3ade786 -->
 Declared entry point: source declares Libraries; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/console/sections/Libraries\.tsx:475; symbol: Libraries; span SHA256: dcacd18f36956aa52c5168ebf0196dd16fafd6bb483c3909245351f3fcd05dc3.
+Source: internal/web/app/src/areas/console/sections/Libraries\.tsx:578; symbol: Libraries; span SHA256: dcacd18f36956aa52c5168ebf0196dd16fafd6bb483c3909245351f3fcd05dc3.
 

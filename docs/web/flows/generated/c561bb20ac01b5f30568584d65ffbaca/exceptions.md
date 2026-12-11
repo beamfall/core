@@ -1,6 +1,6 @@
 # Console live sessions and host graphs — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:f523375aa83d428e5c2ef54cf6a921b1 -->
 Error reachability, rescue behavior and completeness are unresolved\.

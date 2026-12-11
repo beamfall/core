@@ -1,6 +1,6 @@
 # Localization: locale resolution, ICU formatting and string catalogs — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:dd858b44bb1ea9adee3dbd9a0a776496 -->
 Error reachability, rescue behavior and completeness are unresolved\.

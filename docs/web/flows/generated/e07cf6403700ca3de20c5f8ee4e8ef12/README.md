@@ -1,11 +1,11 @@
 # Manage subscriptions and retention kinds — readme
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:72fc3d13fed5a5c6d16b58c22f5f27ef -->
 Generated source documentation for a declared inventory flow\. Priority: unassigned\. Confidence: lexical candidate\. Trust: generated; membership is caller\-declared and accepted intent is not established\.
 
-Source: internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx:43; symbol: RETENTION\_KINDS; span SHA256: 5dd4f70d180d5a5bf45e288263059770089c15c92e9c9ebac0706e8f2e0321a6.
+Source: internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx:38; symbol: SubscriptionsPage; span SHA256: 882acfccc430b9f86b4a21317df8134e7852ba52a286af6b19fec9c98fcf38ad.
 
 
 Security summaries: not collected; absence is not a clean security finding.
@@ -13,6 +13,8 @@ Security summaries: not collected; absence is not a clean security finding.
 - Accepted variation denominator and runtime coverage are unknown unless separately supplied by revalidated corpus evidence\.
 
 - Declared inventory flows: structural and lexical relations between flows are not derived\.
+
+- Declared inventory members that do not resolve are listed in generation\.json inventory\.flows\[\]\.unresolved and in their flow README\.
 
 - Gitlinks are opaque superproject identities; their contents are not inspected\.
 
@@ -30,4 +32,12 @@ Security summaries: not collected; absence is not a clean security finding.
 
 - template has no supported literal Angular bindings
 
-Declared inventory flow manage\.subscriptions: 14 resolved, 0 unresolved members.
+Declared inventory flow manage\.subscriptions: 10 resolved, 4 unresolved members.
+
+- Unresolved member internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx RETENTION\_KINDS: symbol is not a top\-level declaration in this path at this revision; name a class or object member&\#39;s enclosing declaration.
+
+- Unresolved member internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx SubscriptionRow: symbol is not a top\-level declaration in this path at this revision; name a class or object member&\#39;s enclosing declaration.
+
+- Unresolved member internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx onAdd: symbol is not a top\-level declaration in this path at this revision; name a class or object member&\#39;s enclosing declaration.
+
+- Unresolved member internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx onSaveRetention: symbol is not a top\-level declaration in this path at this revision; name a class or object member&\#39;s enclosing declaration.

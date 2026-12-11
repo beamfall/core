@@ -1,6 +1,6 @@
 # Viewer who&\#39;s\-watching Profile picker with PIN prompt — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:e8cbe093ceea6be83baf49d16aaaaa14 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
@@ -40,12 +40,12 @@ Source: internal/web/app/src/areas/viewer/pages/ProfilePickerPage\.tsx:39; symbo
 <!-- flowdocs:paragraph:47da4585db8c5f8be7731d45b381016b -->
 Declared member: source declares AvatarSize; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/beamfall/profile/ProfileAvatar\.tsx:5; symbol: AvatarSize; span SHA256: 501662ddfa1fd381642a845cd432a5d7f7209f756e24ceb9208e07c1de611ad4.
+Source: internal/web/app/src/components/beamfall/profile/ProfileAvatar\.tsx:6; symbol: AvatarSize; span SHA256: 501662ddfa1fd381642a845cd432a5d7f7209f756e24ceb9208e07c1de611ad4.
 
 <!-- flowdocs:paragraph:1ae38c777dd7b507ffa083d4e6d99364 -->
 Declared member: source declares ProfileAvatar; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/components/beamfall/profile/ProfileAvatar\.tsx:12; symbol: ProfileAvatar; span SHA256: 4d97af950c27a62df588bc3e465891483c94b5e26de48989d283f9d642a20f03.
+Source: internal/web/app/src/components/beamfall/profile/ProfileAvatar\.tsx:14; symbol: ProfileAvatar; span SHA256: 4d97af950c27a62df588bc3e465891483c94b5e26de48989d283f9d642a20f03.
 
 <!-- flowdocs:paragraph:ffaafadcbe59024c9e8a60ff16fa012d -->
 Declared member: source declares AVATAR\_PICTURES; membership is caller\-declared, not runtime evidence\.
@@ -115,22 +115,22 @@ Source: internal/web/app/src/components/beamfall/profile/entry\.ts:13; symbol: p
 <!-- flowdocs:paragraph:48cebc4f0bc34455054086bbcce2e309 -->
 Declared member: source declares PROFILES\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/viewer\.ts:76; symbol: PROFILES\_QUERY; span SHA256: afea04a7b095a38903ed99b6d38ab40e9d25ad3c5613e2a10a82f8a484955285.
+Source: internal/web/app/src/lib/graphql/viewer\.ts:174; symbol: PROFILES\_QUERY; span SHA256: 9cffa81cd1fef053ea68cd23d46cb384598b13279b59ecf2d6e185c1a8c49b12.
 
 <!-- flowdocs:paragraph:7db131039326ad093e096429cf90bf4a -->
 Declared member: source declares SWITCH\_PROFILE\_MUTATION; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/viewer\.ts:84; symbol: SWITCH\_PROFILE\_MUTATION; span SHA256: 8deacfde38957976f70ab2861be0cbbaf4c86a5566207cc62a48b60616fc73db.
+Source: internal/web/app/src/lib/graphql/viewer\.ts:182; symbol: SWITCH\_PROFILE\_MUTATION; span SHA256: 8deacfde38957976f70ab2861be0cbbaf4c86a5566207cc62a48b60616fc73db.
 
 <!-- flowdocs:paragraph:063d5cb68bba58bd30882a3cbbc06d76 -->
 Declared member: source declares fetchProfiles; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/viewer\.ts:79; symbol: fetchProfiles; span SHA256: 9858e7e681100359f6d87c1dca7279b59328c5e8c71f7f08c2787694c63e5629.
+Source: internal/web/app/src/lib/graphql/viewer\.ts:177; symbol: fetchProfiles; span SHA256: 9858e7e681100359f6d87c1dca7279b59328c5e8c71f7f08c2787694c63e5629.
 
 <!-- flowdocs:paragraph:5fc7c39b95d7120c0a070902aca0fccf -->
 Declared member: source declares switchProfile; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/viewer\.ts:92; symbol: switchProfile; span SHA256: 8af66a65bec999c2320d0ad276774537b365471d314c64bc26fe96d7f3adfb7a.
+Source: internal/web/app/src/lib/graphql/viewer\.ts:190; symbol: switchProfile; span SHA256: 8af66a65bec999c2320d0ad276774537b365471d314c64bc26fe96d7f3adfb7a.
 
 <!-- flowdocs:paragraph:6d709016ef24fc7ebb115aafdc0bfe6b -->
 Declared member: source declares done; membership is caller\-declared, not runtime evidence\.

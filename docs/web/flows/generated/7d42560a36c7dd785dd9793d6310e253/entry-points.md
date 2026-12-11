@@ -1,6 +1,6 @@
 # Service worker registration and reload\-on\-controller\-change — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:dd6f33cc1cb6fb10c7f3880674299ea7 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

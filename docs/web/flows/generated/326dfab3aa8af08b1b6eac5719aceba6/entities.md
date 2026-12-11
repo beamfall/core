@@ -1,6 +1,6 @@
 # Shell and per\-area error boundaries with reload panel — entities
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:11d0c59448b3463334a19e787b2d30cf -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

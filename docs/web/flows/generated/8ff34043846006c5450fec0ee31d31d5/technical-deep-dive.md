@@ -1,6 +1,6 @@
 # Localization: locale resolution, ICU formatting and string catalogs — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:754800b9f9bea5b43d3c9fb842dbb5ba -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
@@ -140,27 +140,27 @@ Source: internal/web/app/src/strings/backup\-retention\.ts:1; symbol: backupRete
 <!-- flowdocs:paragraph:c5476b854c7d3b083e3aea3e4eb692b6 -->
 Declared member: source declares de; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/catalog\.ts:233; symbol: de; span SHA256: bc388bfc92f57f404c5b58d111906b45818182337e4304e14afb4b8cec7a7b3d.
+Source: internal/web/app/src/strings/catalog\.ts:278; symbol: de; span SHA256: bc388bfc92f57f404c5b58d111906b45818182337e4304e14afb4b8cec7a7b3d.
 
 <!-- flowdocs:paragraph:d8560d59cd0babd68ab6199c7db1b58a -->
 Declared member: source declares en; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/catalog\.ts:77; symbol: en; span SHA256: e65db136999d05392d1d1b17ea1e72a3a62e82e53d133f5cc73c23a757ed2461.
+Source: internal/web/app/src/strings/catalog\.ts:92; symbol: en; span SHA256: e65db136999d05392d1d1b17ea1e72a3a62e82e53d133f5cc73c23a757ed2461.
 
 <!-- flowdocs:paragraph:b51ff324b7e5c588f080248ffcb4d942 -->
 Declared member: source declares es; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/catalog\.ts:311; symbol: es; span SHA256: f32d997c5a23950f9e8287ccd17f64cf7aef89ed267c04ae160060c6cfbac137.
+Source: internal/web/app/src/strings/catalog\.ts:371; symbol: es; span SHA256: f32d997c5a23950f9e8287ccd17f64cf7aef89ed267c04ae160060c6cfbac137.
 
 <!-- flowdocs:paragraph:83a35a65e3a5687e71750af1feeaea53 -->
 Declared member: source declares fr; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/catalog\.ts:155; symbol: fr; span SHA256: 51d4db578c97599c2d1695e3fdcc831e6acc9e2645e8105db248530c18e760f3.
+Source: internal/web/app/src/strings/catalog\.ts:185; symbol: fr; span SHA256: 51d4db578c97599c2d1695e3fdcc831e6acc9e2645e8105db248530c18e760f3.
 
 <!-- flowdocs:paragraph:119bfed01cbb4222dbd8279d0e6fb15b -->
 Declared member: source declares pt; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/catalog\.ts:389; symbol: pt; span SHA256: 266485028f4d0bb4488fa67cb59057d5f91433b8d4b5cadfc456b2c8be2e4ae0.
+Source: internal/web/app/src/strings/catalog\.ts:464; symbol: pt; span SHA256: 266485028f4d0bb4488fa67cb59057d5f91433b8d4b5cadfc456b2c8be2e4ae0.
 
 <!-- flowdocs:paragraph:e87593965cb3dabb4a4cf9df9fbd9c70 -->
 Declared member: source declares collectionMarkerStrings; membership is caller\-declared, not runtime evidence\.
@@ -170,7 +170,7 @@ Source: internal/web/app/src/strings/collections\-markers\.ts:1; symbol: collect
 <!-- flowdocs:paragraph:0122c055f95a06ffc013f3414cdbfa31 -->
 Declared member: source declares consoleAccessStrings; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/console\-access\.ts:1; symbol: consoleAccessStrings; span SHA256: 5c8a0ab1c8714741cad71e737d496dfab6254fedff0c6eb10b5c7304784308cb.
+Source: internal/web/app/src/strings/console\-access\.ts:3; symbol: consoleAccessStrings; span SHA256: 5c8a0ab1c8714741cad71e737d496dfab6254fedff0c6eb10b5c7304784308cb.
 
 <!-- flowdocs:paragraph:86156f30b89e70127df6399fe2461f5d -->
 Declared member: source declares consoleOperationsStrings; membership is caller\-declared, not runtime evidence\.
@@ -225,7 +225,7 @@ Source: internal/web/app/src/strings/path\-picker\.ts:1; symbol: pathPickerStrin
 <!-- flowdocs:paragraph:a2aea1753453cf49088837fba1964551 -->
 Declared member: source declares playbackStrings; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/playback\.ts:1; symbol: playbackStrings; span SHA256: 8686635c05560491d7be4f7eda59fdfc31bcb92cb74cdd207ea320183a246d0f.
+Source: internal/web/app/src/strings/playback\.ts:3; symbol: playbackStrings; span SHA256: 8686635c05560491d7be4f7eda59fdfc31bcb92cb74cdd207ea320183a246d0f.
 
 <!-- flowdocs:paragraph:8bda73fc96a47f7b57b073c156eff514 -->
 Declared member: source declares playerRecoveryStrings; membership is caller\-declared, not runtime evidence\.
@@ -275,7 +275,7 @@ Source: internal/web/app/src/strings/shared\-states\.ts:1; symbol: sharedStateSt
 <!-- flowdocs:paragraph:c3b16be75c8b592d3bad1b5d46c1a7f5 -->
 Declared member: source declares viewerAccountStrings; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/strings/viewer\-account\.ts:1; symbol: viewerAccountStrings; span SHA256: c6772cf08331393c6dd83faff091a22e4e5402085f5cfc47ade14868fc866341.
+Source: internal/web/app/src/strings/viewer\-account\.ts:3; symbol: viewerAccountStrings; span SHA256: c6772cf08331393c6dd83faff091a22e4e5402085f5cfc47ade14868fc866341.
 
 <!-- flowdocs:paragraph:2a2d272df21026ad480f4d872c55d3af -->
 Declared member: source declares whosWatchingStrings; membership is caller\-declared, not runtime evidence\.

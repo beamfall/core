@@ -1,14 +1,14 @@
 # Manage area shell: route table, nav groups, admin lock — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:2e668df73f59ac8962ab18b63381291b -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/manage/index\.tsx:279; symbol: AdminUnlocked; span SHA256: 2fbb9c781a0203abe431258f0a69e258cc97a537c32fb8a006ec511fe1ae2a91.
+Source: internal/web/app/src/areas/manage/index\.tsx:330; symbol: AdminUnlocked; span SHA256: 2fbb9c781a0203abe431258f0a69e258cc97a537c32fb8a006ec511fe1ae2a91.
 
 <!-- flowdocs:paragraph:efecb9144c66f7229308dd211c4510fe -->
 Declared entry point: source declares ManageArea; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/manage/index\.tsx:287; symbol: ManageArea; span SHA256: 6347117a3815f1590a5b8fe306c4aa7506982494994bcbc28d022b41318199fd.
+Source: internal/web/app/src/areas/manage/index\.tsx:338; symbol: ManageArea; span SHA256: 6347117a3815f1590a5b8fe306c4aa7506982494994bcbc28d022b41318199fd.
 

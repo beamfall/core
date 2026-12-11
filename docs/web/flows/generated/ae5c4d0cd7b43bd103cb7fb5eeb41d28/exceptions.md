@@ -1,6 +1,6 @@
 # Admin Session unlock gate \(admin password\) reused by Console — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:f64673d509debf916be4d94ab83e9dd4 -->
 Error reachability, rescue behavior and completeness are unresolved\.

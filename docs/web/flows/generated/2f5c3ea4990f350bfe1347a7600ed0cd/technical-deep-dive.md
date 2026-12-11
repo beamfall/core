@@ -1,16 +1,16 @@
 # Setup: choose sign\-in security mode and create the owner Profile — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:578eceea91ad250e00cd8afcc5b59a75 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
 
-Source: internal/web/app/src/areas/setup/SetupWizard\.tsx:131; symbol: SECURITY\_MODES; span SHA256: 009350b6896c002518fa268b58f8440741d9067009d6d86cabe95062b7ec28f7.
+Source: internal/web/app/src/areas/setup/SetupWizard\.tsx:132; symbol: SECURITY\_MODES; span SHA256: 009350b6896c002518fa268b58f8440741d9067009d6d86cabe95062b7ec28f7.
 
 <!-- flowdocs:paragraph:5facf3bc3e66fc4451f3332e0b32f6d3 -->
 Declared member: source declares SECURITY\_MODES; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/setup/SetupWizard\.tsx:131; symbol: SECURITY\_MODES; span SHA256: 009350b6896c002518fa268b58f8440741d9067009d6d86cabe95062b7ec28f7.
+Source: internal/web/app/src/areas/setup/SetupWizard\.tsx:132; symbol: SECURITY\_MODES; span SHA256: 009350b6896c002518fa268b58f8440741d9067009d6d86cabe95062b7ec28f7.
 
 <!-- flowdocs:paragraph:b3ceba53f8c0d1f6df9c690134af5301 -->
 Declared member: source declares SetupBootstrapResult; membership is caller\-declared, not runtime evidence\.
@@ -40,20 +40,20 @@ Source: internal/web/app/src/areas/setup/orchestrate\.ts:318; symbol: classifySe
 <!-- flowdocs:paragraph:877a48e68a018f32e8158b4f201f0d81 -->
 Declared member: source declares LIBRARIES\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:83; symbol: LIBRARIES\_QUERY; span SHA256: 65bf15c326193e30a3a53d948eb6f5e5664d2b9bbf29e2359a95b66f56bd612e.
+Source: internal/web/app/src/lib/graphql/manage\.ts:94; symbol: LIBRARIES\_QUERY; span SHA256: 65bf15c326193e30a3a53d948eb6f5e5664d2b9bbf29e2359a95b66f56bd612e.
 
 <!-- flowdocs:paragraph:ebd3110b94ab2fd729fd8c5467114b4a -->
 Declared member: source declares SETUP\_STATE\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:1768; symbol: SETUP\_STATE\_QUERY; span SHA256: cbd25ff48f1f9070420edb60a98ef01f850e2780ab1a09f2657ae95a04e4e0e4.
+Source: internal/web/app/src/lib/graphql/manage\.ts:2372; symbol: SETUP\_STATE\_QUERY; span SHA256: cbd25ff48f1f9070420edb60a98ef01f850e2780ab1a09f2657ae95a04e4e0e4.
 
 <!-- flowdocs:paragraph:ead6664c371d97c366092b5b7fbb30c2 -->
 Declared member: source declares fetchLibraries; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:87; symbol: fetchLibraries; span SHA256: 0c03cc7cbf8f14c88723f102436a0d578a5823acaf69a7e777c6207282cb096e.
+Source: internal/web/app/src/lib/graphql/manage\.ts:98; symbol: fetchLibraries; span SHA256: 0c03cc7cbf8f14c88723f102436a0d578a5823acaf69a7e777c6207282cb096e.
 
 <!-- flowdocs:paragraph:ed30b2173f3e213eb4a368efd65d91c1 -->
 Declared member: source declares fetchSetupState; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:1772; symbol: fetchSetupState; span SHA256: 74e2b5caaaf82309706c1a98de69d9dd224b3e5f673e683072a96720a887507a.
+Source: internal/web/app/src/lib/graphql/manage\.ts:2376; symbol: fetchSetupState; span SHA256: 74e2b5caaaf82309706c1a98de69d9dd224b3e5f673e683072a96720a887507a.
 

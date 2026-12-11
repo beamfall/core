@@ -1,11 +1,11 @@
 # Manage subscriptions and retention kinds — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:3812876bea2833d22454b7951b6e7f21 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
 
-Source: internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx:43; symbol: RETENTION\_KINDS; span SHA256: 5dd4f70d180d5a5bf45e288263059770089c15c92e9c9ebac0706e8f2e0321a6.
+Source: internal/web/app/src/areas/manage/pages/SubscriptionsPage\.tsx:38; symbol: SubscriptionsPage; span SHA256: 882acfccc430b9f86b4a21317df8134e7852ba52a286af6b19fec9c98fcf38ad.
 
 ```mermaid
 sequenceDiagram
@@ -13,73 +13,12 @@ sequenceDiagram
     participant U as Unresolved runtime
     Note over S,U: Lexical inventory only - no witnessed order
     Note over S: Flow e07cf6403700ca3de20c5f8ee4e8ef12
-    Note over S,U: Source contains call useT at line 254 - order unresolved
-    Note over S,U: Source contains call useState at line 255 - order unresolved
-    Note over S,U: Source contains call useState at line 256 - order unresolved
-    Note over S,U: Source contains call String at line 257 - order unresolved
-    Note over S,U: Source contains call t at line 271 - order unresolved
-    Note over S,U: Source contains call t at line 272 - order unresolved
-    Note over S,U: Source contains call map at line 277 - order unresolved
-    Note over S,U: Source contains call t at line 279 - order unresolved
-    Note over S,U: Source contains call t at line 290 - order unresolved
-    Note over S,U: Source contains call t at line 291 - order unresolved
-    Note over S,U: Source contains call setN at line 293 - order unresolved
-    Note over S,U: Source contains call onSaveRetention at line 301 - order unresolved
-    Note over S,U: Source contains call Number at line 301 - order unresolved
-    Note over S,U: Source contains call t at line 303 - order unresolved
-    Note over S,U: Source contains call t at line 311 - order unresolved
-    Note over S,U: Source contains call t at line 316 - order unresolved
-    Note over S,U: Source contains call t at line 322 - order unresolved
-    Note over S,U: Source contains call onRemove at line 323 - order unresolved
-    Note over S,U: Source contains call t at line 324 - order unresolved
-    Note over S,U: Source contains call useT at line 55 - order unresolved
-    Note over S,U: Source contains call useSession at line 56 - order unresolved
-    Note over S,U: Source contains call useState at line 59 - order unresolved
-    Note over S,U: Source contains call useState at line 61 - order unresolved
-    Note over S,U: Source contains call useState at line 62 - order unresolved
-    Note over S,U: Source contains call useState at line 63 - order unresolved
-    Note over S,U: Source contains call useState at line 64 - order unresolved
-    Note over S,U: Source contains call useRef at line 65 - order unresolved
-    Note over S,U: Source contains call useRef at line 66 - order unresolved
-    Note over S,U: Source contains call useEffect at line 70 - order unresolved
-    Note over S,U: Source contains call setLibraryID at line 71 - order unresolved
-    Note over S,U: Source contains call useCallback at line 74 - order unresolved
-    Note over S,U: Source contains call async at line 75 - order unresolved
-    Note over S,U: Source contains call setError at line 77 - order unresolved
-    Note over S,U: Source contains call setSubscriptions at line 78 - order unresolved
-    Note over S,U: Source contains call fetchSubscriptions at line 81 - order unresolved
-    Note over S,U: Source contains call setSubscriptions at line 82 - order unresolved
-    Note over S,U: Source contains call setError at line 84 - order unresolved
-    Note over S,U: Source contains call t at line 84 - order unresolved
-    Note over S,U: Source contains call useEffect at line 90 - order unresolved
-    Note over S,U: Source contains call load at line 91 - order unresolved
-    Note over S,U: Source contains call useCallback at line 97 - order unresolved
-    Note over S,U: Source contains call async at line 98 - order unresolved
-    Note over S,U: Source contains call load at line 100 - order unresolved
-    Note over S,U: Source contains call async at line 106 - order unresolved
-    Note over S,U: Source contains call setError at line 107 - order unresolved
-    Note over S,U: Source contains call trim at line 108 - order unresolved
-    Note over S,U: Source contains call setError at line 111 - order unresolved
-    Note over S,U: Source contains call t at line 111 - order unresolved
-    Note over S,U: Source contains call addSubscription at line 115 - order unresolved
-    Note over S,U: Source contains call trim at line 118 - order unresolved
-    Note over S,U: Source contains call trim at line 119 - order unresolved
-    Note over S,U: Source contains call setFeedURL at line 122 - order unresolved
-    Note over S,U: Source contains call setRoot at line 123 - order unresolved
-    Note over S,U: Source contains call setAuthHeader at line 124 - order unresolved
-    Note over S,U: Source contains call refreshMutationLibrary at line 125 - order unresolved
-    Note over S,U: Source contains call setError at line 129 - order unresolved
-    Note over S,U: Source contains call t at line 129 - order unresolved
-    Note over S,U: Source contains call async at line 147 - order unresolved
-    Note over S,U: Source contains call setError at line 149 - order unresolved
-    Note over S,U: Source contains call removeSubscription at line 151 - order unresolved
-    Note over S,U: Source contains call refreshMutationLibrary at line 152 - order unresolved
-    Note over S,U: Source contains call setError at line 154 - order unresolved
-    Note over S,U: Source contains call t at line 154 - order unresolved
-    Note over S,U: Source contains call async at line 134 - order unresolved
-    Note over S,U: Source contains call setError at line 136 - order unresolved
-    Note over S,U: Source contains call setSubscriptionRetention at line 138 - order unresolved
-    Note over S,U: Source contains call refreshMutationLibrary at line 139 - order unresolved
-    Note over S,U: Source contains call setError at line 142 - order unresolved
-    Note over S,U: Source contains call t at line 142 - order unresolved
+    Note over S,U: Source contains call useT at line 39 - order unresolved
+    Note over S,U: Source contains call useSession at line 40 - order unresolved
+    Note over S,U: Source contains call async at line 145 - order unresolved
+    Note over S,U: Source contains call setError at line 146 - order unresolved
+    Note over S,U: Source contains call removeSubscription at line 148 - order unresolved
+    Note over S,U: Source contains call load at line 149 - order unresolved
+    Note over S,U: Source contains call setError at line 151 - order unresolved
+    Note over S,U: Source contains call t at line 151 - order unresolved
 ```

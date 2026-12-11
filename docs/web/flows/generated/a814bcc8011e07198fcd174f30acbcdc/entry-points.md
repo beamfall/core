@@ -1,6 +1,6 @@
 # Display helpers: activity, job, provider\-key and string formatting — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:6afc535507229116c97540ae21fb15cb -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
@@ -10,5 +10,5 @@ Source: internal/web/app/src/lib/activityDisplay\.ts:24; symbol: ACTIVITY\_CATEG
 <!-- flowdocs:paragraph:3f22514aba30cc375e96a554602f4946 -->
 Declared entry point: source declares jobStatusLabel; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/lib/jobDisplay\.ts:133; symbol: jobStatusLabel; span SHA256: eab858df1ebbd3f5927a0448a61820148aa5bef1baf9a4b6d998b91efcbe33d3.
+Source: internal/web/app/src/lib/jobDisplay\.ts:150; symbol: jobStatusLabel; span SHA256: eab858df1ebbd3f5927a0448a61820148aa5bef1baf9a4b6d998b91efcbe33d3.
 

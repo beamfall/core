@@ -1,11 +1,11 @@
 # Player auto\-skip of intro/credits segments with skipped toast — functional-overview
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:c321f4e6711e5392d7e0ff2e98b5c647 -->
 Accepted variations: unknown\. Runtime covered variations: unknown\. Denominator: no accepted variation inventory supplied by this generator\.
 
-Source: internal/web/app/src/areas/viewer/lib/transport\.ts:248; symbol: AUTO\_SKIP\_SEGMENT\_KINDS; span SHA256: 519db138d4e94f43eaab0dfd646f015da47f1acb9e06f0829aa2b9e0c001d6c9.
+Source: internal/web/app/src/areas/viewer/lib/transport\.ts:276; symbol: AUTO\_SKIP\_SEGMENT\_KINDS; span SHA256: 2e633e03c2e4350e761a44c3004dc3188aa3f7905718c7e9dfa7924147ecc96a.
 
 | Variation inventory | Runtime coverage | Denominator rule |
 | --- | --- | --- |

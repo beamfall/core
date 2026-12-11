@@ -1,9 +1,9 @@
 # Manage convert: enqueue conversion presets and watch the queue — entities
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:be39f9a86a793b249867c36738fd1758 -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:18; symbol: CONVERT\_JOB\_KIND; span SHA256: e042b52eed121b3b5f20b7f6a006f0f2babd4d3f7aa0ac4d5adb534a2e0a1658.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:19; symbol: CONVERT\_JOB\_KIND; span SHA256: e042b52eed121b3b5f20b7f6a006f0f2babd4d3f7aa0ac4d5adb534a2e0a1658.
 

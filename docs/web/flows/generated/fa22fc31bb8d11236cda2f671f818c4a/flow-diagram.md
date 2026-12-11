@@ -1,6 +1,6 @@
 # Player up\-next countdown and play queue navigation — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:b5b269684b9427142beb259b4bb203d8 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
@@ -13,27 +13,29 @@ sequenceDiagram
     participant U as Unresolved runtime
     Note over S,U: Lexical inventory only - no witnessed order
     Note over S: Flow fa22fc31bb8d11236cda2f671f818c4a
-    Note over S,U: Source contains call getIdentityEpochSignal in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 39 - order unresolved
-    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 141 - order unresolved
-    Note over S,U: Source contains call fetchLibraryItems in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 102 - order unresolved
-    Note over S,U: Source contains call max in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 107 - order unresolved
-    Note over S,U: Source contains call Set in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 111 - order unresolved
-    Note over S,U: Source contains call filter in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 112 - order unresolved
-    Note over S,U: Source contains call playable in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 112 - order unresolved
-    Note over S,U: Source contains call has in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 112 - order unresolved
-    Note over S,U: Source contains call push in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 114 - order unresolved
-    Note over S,U: Source contains call set in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 115 - order unresolved
-    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 128 - order unresolved
-    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 133 - order unresolved
-    Note over S,U: Source contains call get in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 133 - order unresolved
-    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 161 - order unresolved
-    Note over S,U: Source contains call positionOf in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 163 - order unresolved
-    Note over S,U: Source contains call get in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 166 - order unresolved
-    Note over S,U: Source contains call finiteNumber in internal/web/app/src/areas/viewer/lib/transport.ts at line 394 - order unresolved
-    Note over S,U: Source contains call finiteNumber in internal/web/app/src/areas/viewer/lib/transport.ts at line 398 - order unresolved
-    Note over S,U: Source contains call isArray in internal/web/app/src/areas/viewer/lib/watchQueue.ts at line 135 - order unresolved
-    Note over S,U: Source contains call filter in internal/web/app/src/areas/viewer/lib/watchQueue.ts at line 137 - order unresolved
-    Note over S,U: Source contains call map in internal/web/app/src/areas/viewer/lib/watchQueue.ts at line 144 - order unresolved
+    Note over S,U: Source contains call getIdentityEpochSignal in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 42 - order unresolved
+    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 185 - order unresolved
+    Note over S,U: Source contains call fetchLibraryItems in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 107 - order unresolved
+    Note over S,U: Source contains call max in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 112 - order unresolved
+    Note over S,U: Source contains call filter in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 116 - order unresolved
+    Note over S,U: Source contains call playable in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 116 - order unresolved
+    Note over S,U: Source contains call has in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 116 - order unresolved
+    Note over S,U: Source contains call add in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 118 - order unresolved
+    Note over S,U: Source contains call push in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 119 - order unresolved
+    Note over S,U: Source contains call set in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 120 - order unresolved
+    Note over S,U: Source contains call set in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 121 - order unresolved
+    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 172 - order unresolved
+    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 177 - order unresolved
+    Note over S,U: Source contains call get in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 177 - order unresolved
+    Note over S,U: Source contains call activeQueue in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 205 - order unresolved
+    Note over S,U: Source contains call positionOf in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 207 - order unresolved
+    Note over S,U: Source contains call get in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 210 - order unresolved
+    Note over S,U: Source contains call finiteNumber in internal/web/app/src/areas/viewer/lib/transport.ts at line 463 - order unresolved
+    Note over S,U: Source contains call finiteNumber in internal/web/app/src/areas/viewer/lib/transport.ts at line 467 - order unresolved
+    Note over S,U: Source contains call isArray in internal/web/app/src/areas/viewer/lib/watchQueue.ts at line 234 - order unresolved
+    Note over S,U: Source contains call filter in internal/web/app/src/areas/viewer/lib/watchQueue.ts at line 236 - order unresolved
+    Note over S,U: Source contains call map in internal/web/app/src/areas/viewer/lib/watchQueue.ts at line 243 - order unresolved
+    Note over S,U: Source contains call readStartTracks in internal/web/app/src/areas/viewer/lib/watchQueue.ts at line 250 - order unresolved
     Note over S,U: Source contains call useT in internal/web/app/src/areas/viewer/player/UpNextCard.tsx at line 19 - order unresolved
     Note over S,U: Source contains call t in internal/web/app/src/areas/viewer/player/UpNextCard.tsx at line 21 - order unresolved
     Note over S,U: Source contains call t in internal/web/app/src/areas/viewer/player/UpNextCard.tsx at line 22 - order unresolved
@@ -49,7 +51,7 @@ sequenceDiagram
     Note over S,U: Source contains call useRef in internal/web/app/src/areas/viewer/player/useUpNext.ts at line 39 - order unresolved
     Note over S,U: Source contains call useRef in internal/web/app/src/areas/viewer/player/useUpNext.ts at line 41 - order unresolved
     Note over S,U: Source contains call useRef in internal/web/app/src/areas/viewer/player/useUpNext.ts at line 43 - order unresolved
-    Note over S,U: Source contains call getIdentityEpochSignal in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 79 - order unresolved
+    Note over S,U: Source contains call getIdentityEpochSignal in internal/web/app/src/areas/viewer/lib/playQueue.ts at line 84 - order unresolved
     Note over S,U: Source contains call useCallback in internal/web/app/src/areas/viewer/player/useUpNext.ts at line 53 - order unresolved
     Note over S,U: Source contains call clearTimer in internal/web/app/src/areas/viewer/player/useUpNext.ts at line 55 - order unresolved
     Note over S,U: Source contains call current in internal/web/app/src/areas/viewer/player/useUpNext.ts at line 57 - order unresolved

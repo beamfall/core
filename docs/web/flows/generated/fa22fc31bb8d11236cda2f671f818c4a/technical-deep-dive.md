@@ -1,6 +1,6 @@
 # Player up\-next countdown and play queue navigation — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: e8606de658db375d2e9d544dc14083849ac0ec26. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:d3c5a539ef601cb9f5c3f7c7a71d80a2 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
@@ -20,7 +20,7 @@ Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:18; symbol: PlayQueu
 <!-- flowdocs:paragraph:1683cc9d1b28584aef88072268b9d032 -->
 Declared member: source declares PlayQueueStart; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:44; symbol: PlayQueueStart; span SHA256: 75b294b8ec1d59629063b89928f60883a7b9566a4dfed3410dc678aaa90caf3e.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:47; symbol: PlayQueueStart; span SHA256: 75b294b8ec1d59629063b89928f60883a7b9566a4dfed3410dc678aaa90caf3e.
 
 <!-- flowdocs:paragraph:610248e186c31a66011f44bc518bc4c5 -->
 Declared member: source declares QUEUE\_PAGE; membership is caller\-declared, not runtime evidence\.
@@ -30,97 +30,97 @@ Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:15; symbol: QUEUE\_P
 <!-- flowdocs:paragraph:57635e082cc478a5e2c2458acbb176e2 -->
 Declared member: source declares activeQueue; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:38; symbol: activeQueue; span SHA256: 156d08e1411f0c5295a544e371ec2c766c57837a66aeabe9536310216fb87ab8.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:41; symbol: activeQueue; span SHA256: 156d08e1411f0c5295a544e371ec2c766c57837a66aeabe9536310216fb87ab8.
 
 <!-- flowdocs:paragraph:3158f556577fb3bcae33a045fde17fe0 -->
 Declared member: source declares current; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:32; symbol: current; span SHA256: 6ab08dfd49a4e625f9c0757319e76a3ff0d9e140afaf3130839c2d81f686d5d9.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:35; symbol: current; span SHA256: 6ab08dfd49a4e625f9c0757319e76a3ff0d9e140afaf3130839c2d81f686d5d9.
 
 <!-- flowdocs:paragraph:bbb649ce37f42c62c79117f06af6fe9d -->
 Declared member: source declares leavePlayQueue; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:140; symbol: leavePlayQueue; span SHA256: 7373079ca7d9927dc684466658f4ed595aff0f3c4d9d4ceffa04d28423532a1a.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:184; symbol: leavePlayQueue; span SHA256: 7373079ca7d9927dc684466658f4ed595aff0f3c4d9d4ceffa04d28423532a1a.
 
 <!-- flowdocs:paragraph:01e2a2901623efdc76f11a5fde89e515 -->
 Declared member: source declares loadMore; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:95; symbol: loadMore; span SHA256: aaab8528891b250345a8c440c4a5268e38d9a968c5c0a1d79ab021a64841d492.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:100; symbol: loadMore; span SHA256: aaab8528891b250345a8c440c4a5268e38d9a968c5c0a1d79ab021a64841d492.
 
 <!-- flowdocs:paragraph:fbe74575eacb568104a90606ba084a7b -->
 Declared member: source declares nextInPlayQueue; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:176; symbol: nextInPlayQueue; span SHA256: 13268c1301e6d0848d319fa49ccb224023a51d8ee1ee3514d7dec77825beb00a.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:220; symbol: nextInPlayQueue; span SHA256: 13268c1301e6d0848d319fa49ccb224023a51d8ee1ee3514d7dec77825beb00a.
 
 <!-- flowdocs:paragraph:a1721fa47e341cb247d937ca1e311bc3 -->
 Declared member: source declares playQueueHandle; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:127; symbol: playQueueHandle; span SHA256: 460af057cf3ff01a3846c3b96356191e84f69bec7bb32ac86314aabc68cec424.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:171; symbol: playQueueHandle; span SHA256: 460af057cf3ff01a3846c3b96356191e84f69bec7bb32ac86314aabc68cec424.
 
 <!-- flowdocs:paragraph:3168c85e3be28b46110666c5247d427a -->
 Declared member: source declares playQueueTitle; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:132; symbol: playQueueTitle; span SHA256: 77239b7a8c7595bc609c38a53cce821e5d85eee234a36f0a554c119830b5843e.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:176; symbol: playQueueTitle; span SHA256: 77239b7a8c7595bc609c38a53cce821e5d85eee234a36f0a554c119830b5843e.
 
 <!-- flowdocs:paragraph:474c0e63f8116299eb894c53c74cd00d -->
 Declared member: source declares playable; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:34; symbol: playable; span SHA256: ee79a2cd8a07a67462e2d772de37a4dff93cdb27196112e2cf08099f4d560ad0.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:37; symbol: playable; span SHA256: ee79a2cd8a07a67462e2d772de37a4dff93cdb27196112e2cf08099f4d560ad0.
 
 <!-- flowdocs:paragraph:d5b395d21fd8ac86f044c7e0765c5973 -->
 Declared member: source declares positionOf; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:148; symbol: positionOf; span SHA256: 1e043846e13877e672915ba57e86fcb14b0076af026b390f46fee2e94fcde6db.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:192; symbol: positionOf; span SHA256: 1e043846e13877e672915ba57e86fcb14b0076af026b390f46fee2e94fcde6db.
 
 <!-- flowdocs:paragraph:07fbfc818e71a201607ef7ae73fd849a -->
 Declared member: source declares previousInPlayQueue; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:160; symbol: previousInPlayQueue; span SHA256: a93ea43eb7445ff0eb584a35def836857944726e3d433bbcc931fbe0877485e5.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:204; symbol: previousInPlayQueue; span SHA256: a93ea43eb7445ff0eb584a35def836857944726e3d433bbcc931fbe0877485e5.
 
 <!-- flowdocs:paragraph:75a3fcaa3e3b1af7e8bd4c643e909b89 -->
 Declared member: source declares startPlayQueue; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:54; symbol: startPlayQueue; span SHA256: 245b501cd539550508e2e801139e4069bf0c22ab7162a3c48cba7b80c0c5e0e1.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:57; symbol: startPlayQueue; span SHA256: 245b501cd539550508e2e801139e4069bf0c22ab7162a3c48cba7b80c0c5e0e1.
 
 <!-- flowdocs:paragraph:9aac4fdb9f5f756a5038f9ce74c958a4 -->
 Declared member: source declares shouldShowUpNext; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/transport\.ts:381; symbol: shouldShowUpNext; span SHA256: 2c57f0680e306e2be448ebb229acd11cc6cb381b084f8e37d0b2c1b8b9952efe.
+Source: internal/web/app/src/areas/viewer/lib/transport\.ts:450; symbol: shouldShowUpNext; span SHA256: 2c57f0680e306e2be448ebb229acd11cc6cb381b084f8e37d0b2c1b8b9952efe.
 
 <!-- flowdocs:paragraph:06013216d06cb3c6b293836163724a06 -->
 Declared member: source declares MAX\_QUEUE; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:35; symbol: MAX\_QUEUE; span SHA256: ba7fc5a5527ea6e2a6a4145ba00bf496142188022a7ff9a00b0d22b4b443bec4.
+Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:86; symbol: MAX\_QUEUE; span SHA256: ba7fc5a5527ea6e2a6a4145ba00bf496142188022a7ff9a00b0d22b4b443bec4.
 
 <!-- flowdocs:paragraph:81aaa05a0665a6103928ac75410c3bf7 -->
 Declared member: source declares PlayQueueItem; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:14; symbol: PlayQueueItem; span SHA256: 38fae66ec0ccc0af6e7c8ef31275f9720f3b188afb065b3c60e3ce53104961c0.
+Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:18; symbol: PlayQueueItem; span SHA256: 38fae66ec0ccc0af6e7c8ef31275f9720f3b188afb065b3c60e3ce53104961c0.
 
 <!-- flowdocs:paragraph:fb376961b1f61fadc7253090748fb9a2 -->
 Declared member: source declares PlayerNavState; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:25; symbol: PlayerNavState; span SHA256: caa6a9395bf5b9c05e7247e312c6ed41a1314ae2ff97ef11e7db514fa77f6525.
+Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:51; symbol: PlayerNavState; span SHA256: caa6a9395bf5b9c05e7247e312c6ed41a1314ae2ff97ef11e7db514fa77f6525.
 
 <!-- flowdocs:paragraph:c150397e86c57937b13a7ce81a8ce645 -->
 Declared member: source declares playQueueOf; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:42; symbol: playQueueOf; span SHA256: 3f637bb1f7d9ad5120387735f068f1bece29e01a312a2b47052586aa14f13cf7.
+Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:110; symbol: playQueueOf; span SHA256: 3f637bb1f7d9ad5120387735f068f1bece29e01a312a2b47052586aa14f13cf7.
 
 <!-- flowdocs:paragraph:b6ffe8dc09f7613db5b0d76b1b769cd8 -->
 Declared member: source declares queueNeighbours; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:115; symbol: queueNeighbours; span SHA256: fb43b6685c66031a5130da3593e0d12d623f14b9a42cbfda48bc74b5c2548045.
+Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:207; symbol: queueNeighbours; span SHA256: fb43b6685c66031a5130da3593e0d12d623f14b9a42cbfda48bc74b5c2548045.
 
 <!-- flowdocs:paragraph:d6c96e05a9b6ae7bf02b5bc152a98901 -->
 Declared member: source declares queueWindow; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:100; symbol: queueWindow; span SHA256: a53917ed33b5dbb4240a53d34a5f4bca6016ad2e34136a98baffa47c629f679d.
+Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:192; symbol: queueWindow; span SHA256: a53917ed33b5dbb4240a53d34a5f4bca6016ad2e34136a98baffa47c629f679d.
 
 <!-- flowdocs:paragraph:5f16b141d058b3612b56699c488820e1 -->
 Declared member: source declares readPlayerNavState; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:129; symbol: readPlayerNavState; span SHA256: c2ea4386a0279ec85bbd3b270491930c6550245a06fde89c798fa6ee4efe6c3d.
+Source: internal/web/app/src/areas/viewer/lib/watchQueue\.ts:221; symbol: readPlayerNavState; span SHA256: c2ea4386a0279ec85bbd3b270491930c6550245a06fde89c798fa6ee4efe6c3d.
 
 <!-- flowdocs:paragraph:3881566878ab4b91ef8c293814f629ac -->
 Declared member: source declares UpNextCard; membership is caller\-declared, not runtime evidence\.
@@ -135,7 +135,7 @@ Source: internal/web/app/src/areas/viewer/player/useUpNext\.ts:13; symbol: COUNT
 <!-- flowdocs:paragraph:0c968d535581ad5cddf9fe0480ae7e91 -->
 Declared member: source declares live; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:79; symbol: live; span SHA256: f0c1cdb95e76e12a74c760e8c1165f78424363379507c2bdd8121479e0109ffb.
+Source: internal/web/app/src/areas/viewer/lib/playQueue\.ts:84; symbol: live; span SHA256: f0c1cdb95e76e12a74c760e8c1165f78424363379507c2bdd8121479e0109ffb.
 
 <!-- flowdocs:paragraph:802788e0fb1caec6eb7443e6921ea95d -->
 Declared member: source declares advance; membership is caller\-declared, not runtime evidence\.
