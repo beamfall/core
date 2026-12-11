@@ -31,6 +31,9 @@
 #             First-pass estimate from the 2026-06-13 survey; the coverage
 #             ledger — not this field — is the source of truth for "is it tested".
 #   adr       the governing ADR(s).
+#   graphql   schema-manifest GraphQL fields the feature owns (one-line list). Each field
+#             belongs to one feature or to testing/graphql-internal-fields.json (reason + date);
+#             maxUnmappedFields in feature-coverage-ratchet.json caps the rest (CORE-2611).
 #
 # ── surface decisions (ADR-0237) ─────────────────────────────────────────────
 #   A surface is any target but `server`. Every (feature x surface) cell is one of:
@@ -227,6 +230,7 @@ features:
       tvos: CORE-4339
       iphone: CORE-4370
       ipad: CORE-4393
+    graphql: [reveal]
     release:
       web: "1.0"
       tvos: "1.0"
@@ -243,6 +247,7 @@ features:
       iphone: CORE-4370
       ipad: CORE-4393
       androidmobile: CORE-4402
+    graphql: [relock]
     release:
       web: "1.0"
       tvos: "1.0"

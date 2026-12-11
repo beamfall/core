@@ -365,6 +365,9 @@ func formatRatchetFile(ratchet ratchetFile, targets []string) ([]byte, error) {
 	}
 	b.WriteString(strings.Join(lines, ",\n"))
 	b.WriteString("\n  }")
+	if ratchet.MaxUnmappedFields != nil {
+		fmt.Fprintf(&b, ",\n  \"maxUnmappedFields\": %d", *ratchet.MaxUnmappedFields)
+	}
 	if section := ratchet.Release; section != nil {
 		fmt.Fprintf(&b, ",\n  \"release\": {\n    \"version\": %q,\n    \"surfaces\": {\n", section.Version)
 		lines = lines[:0]
