@@ -313,16 +313,14 @@ async function servePseudoBundle(page: Page, dist: string): Promise<void> {
 }
 
 // The setup wizard's Library step, with one extra plugin whose manifest display
-// name is a locale map: the positive manifest-string case. A resumed wizard
-// reads its plugins from ConsoleConfig, else from Plugins; either real answer
-// gets the fixture plugin appended, active and with no preset types, so the
-// Library type list shows its display name.
+// name is a locale map: the positive manifest-string case. A bootstrapped
+// server resumes at the Library step (CORE-1605), which reads its plugins from
+// Plugins; a ConsoleConfig answer is patched the same way. The fixture plugin
+// is appended, active and with no preset types, so the Library type list
+// shows its display name.
 const MANIFEST_PLUGIN_NAME = "Fixture manifest library type";
 
 async function routeSetupLibraryStep(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    window.sessionStorage.setItem("beamfall.setup.resumeStep", "library");
-  });
   await page.route("**/api/setup", (route) =>
     route.fulfill({ contentType: "application/json", body: JSON.stringify({ required: false }) }),
   );
