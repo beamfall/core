@@ -47,6 +47,11 @@ type prefixHandler struct {
 type Result struct {
 	Checkpoint []byte
 	RunAfter   time.Time
+	// Refused marks a yield whose handler never ran because the resource
+	// governor refused it admission. The governed wrapper logs those with
+	// their reason, rate-limited per job (CORE-4040), so the runner logs them
+	// at debug instead of once per retry.
+	Refused bool
 }
 
 type Registry struct {
@@ -196,7 +201,11 @@ func (r *Registry) RunOne(ctx context.Context, classes []store.JobClass, now tim
 		if runAfter.IsZero() {
 			runAfter = now
 		}
-		r.logger.InfoContext(ctx, "job yielded", "id", job.ID, "kind", job.Kind)
+		if result.Refused {
+			r.logger.DebugContext(ctx, "job refused admission", "id", job.ID, "kind", job.Kind)
+		} else {
+			r.logger.InfoContext(ctx, "job yielded", "id", job.ID, "kind", job.Kind)
+		}
 		return job, r.store.YieldJob(bookCtx, job.ID, job.LeaseOwner, result.Checkpoint, runAfter, finishedAt)
 	}
 	if err != nil {

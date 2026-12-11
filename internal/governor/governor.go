@@ -248,7 +248,7 @@ func (g *Governor) BeginGeneration(parent context.Context) (*GenerationLease, bo
 func (g *Governor) BeginGenerationFor(parent context.Context, kind string) (*GenerationLease, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.takeSlotLocked(kind, g.activeTranscodes != 0) {
+	if !g.takeSlotLocked(kind, g.blockerLocked(false)) {
 		return nil, false
 	}
 	return g.budgetedLeaseLocked(parent, kind, false), true
@@ -303,7 +303,7 @@ func (g *Governor) BeginSweep(parent context.Context) (*GenerationLease, bool) {
 func (g *Governor) BeginSweepFor(parent context.Context, kind string) (*GenerationLease, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.takeSlotLocked(kind, g.activeTranscodes != 0 || g.activeScans != 0) {
+	if !g.takeSlotLocked(kind, g.blockerLocked(true)) {
 		return nil, false
 	}
 	return g.budgetedLeaseLocked(parent, kind, true), true

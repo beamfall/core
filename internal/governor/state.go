@@ -23,6 +23,11 @@ type KindState struct {
 	WaitingSince time.Time
 	// Yields counts the kind's refused admissions and preemptions.
 	Yields int64
+	// Position is the kind's 1-based place in the waiting order and Reason
+	// why it was last refused; 0 and empty when it is not waiting. Neither is
+	// saved: a restored waiter keeps its order, not its reason (CORE-4040).
+	Position int
+	Reason   Reason
 }
 
 // StateStore saves per-kind state. Save replaces every saved row.
@@ -59,8 +64,11 @@ func (g *Governor) kindStatesLocked() []KindState {
 			state(kind).Holding = t.leases
 		}
 	}
-	for _, w := range g.waiters {
-		state(w.kind).WaitingSince = w.since
+	for i, w := range g.waiters {
+		s := state(w.kind)
+		s.WaitingSince = w.since
+		s.Position = i + 1
+		s.Reason = w.reason
 	}
 	states := make([]KindState, 0, len(byKind))
 	for _, s := range byKind {

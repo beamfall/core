@@ -2,6 +2,7 @@ package governor
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -185,4 +186,71 @@ func TestUnkeyedAdmissionSkipsFairness(t *testing.T) {
 		t.Fatal("unkeyed sweep refused a free slot")
 	}
 	plain.Release()
+}
+
+// TestRefusalExplainsReasonHoldersAndWaitingOrder covers the refusal
+// explanation the job runner logs (CORE-4040): each refused kind records why
+// (budget spent, transcode active, scan active, waiting its turn), and the
+// explanation names the holders and the waiting order.
+func TestRefusalExplainsReasonHoldersAndWaitingOrder(t *testing.T) {
+	clock := newFakeClock()
+	g := NewWithOptions(Options{BackgroundCPUBudget: 1, Now: clock.Now})
+	ctx := context.Background()
+	holder, ok := g.BeginSweepFor(ctx, "asset-catch-up")
+	if !ok {
+		t.Fatal("first sweep not admitted")
+	}
+	if _, ok := g.BeginSweepFor(ctx, "artwork-sweep"); ok {
+		t.Fatal("second kind admitted past a one-slot budget")
+	}
+	r := g.Refusal("artwork-sweep")
+	if r.Reason != ReasonBudget || r.Position != 1 || !slices.Equal(r.Holders, []string{"asset-catch-up"}) || !slices.Equal(r.Waiting, []string{"artwork-sweep"}) {
+		t.Fatalf("budget refusal = %+v", r)
+	}
+
+	transcode := g.BeginTranscode()
+	if _, ok := g.BeginGenerationFor(ctx, "convert"); ok {
+		t.Fatal("generation admitted during a transcode")
+	}
+	if r := g.Refusal("convert"); r.Reason != ReasonTranscode || r.Position != 2 || !slices.Equal(r.Waiting, []string{"artwork-sweep", "convert"}) {
+		t.Fatalf("transcode refusal = %+v", r)
+	}
+	transcode.Release()
+	holder.Release()
+
+	// The slot is free, but artwork-sweep and convert waited first.
+	if _, ok := g.BeginSweepFor(ctx, "decode-verify"); ok {
+		t.Fatal("new kind took the slot ahead of earlier waiters")
+	}
+	if r := g.Refusal("decode-verify"); r.Reason != ReasonTurn || r.Position != 3 || len(r.Holders) != 0 {
+		t.Fatalf("turn refusal = %+v", r)
+	}
+	states := g.KindStates()
+	if s := stateFor(states, "convert"); s.Position != 2 || s.Reason != ReasonTranscode {
+		t.Fatalf("convert state = %+v", s)
+	}
+	if s := stateFor(states, "asset-catch-up"); s.Position != 0 || s.Reason != "" {
+		t.Fatalf("idle state = %+v", s)
+	}
+}
+
+// TestRefusalReportsActiveScanForSweep covers a sweep refused behind a scan
+// with budget to spare, and an unqueued kind falling back to the live blocker.
+func TestRefusalReportsActiveScanForSweep(t *testing.T) {
+	g := NewWithOptions(Options{BackgroundCPUBudget: 3, Now: newFakeClock().Now})
+	ctx := context.Background()
+	scan, ok := g.BeginScan(ctx)
+	if !ok {
+		t.Fatal("scan not admitted")
+	}
+	defer scan.Release()
+	if _, ok := g.BeginSweepFor(ctx, "artwork-sweep"); ok {
+		t.Fatal("sweep admitted during a scan")
+	}
+	if r := g.Refusal("artwork-sweep"); r.Reason != ReasonScan || r.Position != 1 {
+		t.Fatalf("scan refusal = %+v", r)
+	}
+	if r := g.Refusal(""); r.Reason != ReasonScan || r.Position != 0 {
+		t.Fatalf("unqueued refusal = %+v", r)
+	}
 }

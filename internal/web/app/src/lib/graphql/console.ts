@@ -33,6 +33,7 @@ import type {
   DeviceInfo,
   EnforcedFilterPlugin,
   EnforcedFilterProfile,
+  GovernorStateInfo,
   HostMetricsInfo,
   JellyfinCompatInfo,
   JellyfinCompatKeyInfo,
@@ -367,6 +368,19 @@ export async function fetchOperationsGovernor(
     signal,
   );
   return data.operationsGovernor;
+}
+
+const GOVERNOR_STATE_QUERY =
+  "query GovernorState { governorState { available kinds { kind state holding yields waitingPosition waitingSince reason } } }";
+
+/** GovernorState — per-kind admission state: who runs, who waits and why (CORE-4040). */
+export async function fetchGovernorState(signal?: AbortSignal): Promise<GovernorStateInfo> {
+  const data = await graphql<{ governorState: GovernorStateInfo }>(
+    GOVERNOR_STATE_QUERY,
+    {},
+    signal,
+  );
+  return data.governorState;
 }
 
 const JOB_EVENTS_QUERY =

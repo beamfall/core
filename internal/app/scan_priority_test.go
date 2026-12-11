@@ -86,7 +86,7 @@ func TestGovernedSweepYieldsToScanAndResumes(t *testing.T) {
 
 func TestGovernedGenerationIsNotCancelledByScan(t *testing.T) {
 	g := governor.New()
-	generation := governedGeneration(g, func(ctx context.Context, _ store.Job) (jobs.Result, error) {
+	generation := governedGeneration(g, nil, func(ctx context.Context, _ store.Job) (jobs.Result, error) {
 		scan := scanYieldsToPlayback(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
 			if ctx.Err() != nil {
 				t.Fatalf("ordinary generation cancelled during scan: %v", context.Cause(ctx))

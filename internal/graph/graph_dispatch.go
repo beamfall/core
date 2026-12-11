@@ -755,6 +755,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"offlinepacks":                       newFieldHandler("offlinePacks", "offlinePacks", fieldRead, roleSession, 117),
 	"offlinepackestimate":                newFieldHandler("offlinePackEstimate", "offlinePackEstimate", fieldRead, roleSession, 117),
 	"operationsgovernor":                 newFieldHandler("operationsGovernor", "operationsGovernor", fieldRead, roleSession|roleAdmin, 63),
+	"governorstate":                      newFieldHandler("governorState", "governorState", fieldRead, roleSession|roleAdmin, 63),
 	"operatordeleteprofiledata":          newFieldHandler("operatorDeleteProfileData", "operatorDeleteProfileData", fieldMutation, roleSession|roleAdmin, 143),
 	"organizeapply":                      newFieldHandler("organizeApply", "organizeApply", fieldMutation, roleSession|roleManager, 110),
 	"organizepreview":                    newFieldHandler("organizePreview", "organizePreview", fieldRead, roleSession|roleManager, 110),
@@ -2707,7 +2708,7 @@ func dispatchFieldBlock063(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	req := dispatch.req
 	fields := dispatch.fields
-	if fields["jobs"] || fields["job"] || fields["jobevents"] || fields["operationsgovernor"] || fields["jobcancel"] || fields["jobretry"] || fields["runjob"] || fields["runeventscompaction"] {
+	if fields["jobs"] || fields["job"] || fields["jobevents"] || fields["operationsgovernor"] || fields["governorstate"] || fields["jobcancel"] || fields["jobretry"] || fields["runjob"] || fields["runeventscompaction"] {
 		if fields["jobs"] {
 			jobs, err := h.jobs(ctx, scope)
 			if resp := resolveField(dispatch, "jobs", jobs, err); len(resp.Errors) > 0 {
@@ -2729,6 +2730,11 @@ func dispatchFieldBlock063(dispatch *fieldDispatchContext) response {
 		if fields["operationsgovernor"] {
 			status, err := h.operationsGovernor(ctx)
 			if resp := resolveField(dispatch, "operationsgovernor", status, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["governorstate"] {
+			if resp := resolveField(dispatch, "governorstate", h.governorState(), nil); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

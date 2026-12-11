@@ -623,6 +623,11 @@
       "tier": "session"
     },
     {
+      "field": "governorstate",
+      "effect": "read",
+      "tier": "admin"
+    },
+    {
       "field": "homeconfig",
       "effect": "read",
       "tier": "session"
@@ -14476,6 +14481,92 @@
             },
             {
               "name": "sessionID",
+              "kind": "scalar"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "field": "governorstate",
+      "kind": "object",
+      "children": [
+        {
+          "name": "available",
+          "kind": "scalar"
+        },
+        {
+          "name": "kinds",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "holding",
+                "kind": "scalar"
+              },
+              {
+                "name": "kind",
+                "kind": "scalar"
+              },
+              {
+                "name": "reason",
+                "kind": "scalar",
+                "optional": true,
+                "nullable": true
+              },
+              {
+                "name": "state",
+                "kind": "scalar"
+              },
+              {
+                "name": "waitingPosition",
+                "kind": "scalar"
+              },
+              {
+                "name": "waitingSince",
+                "kind": "scalar",
+                "optional": true,
+                "nullable": true
+              },
+              {
+                "name": "yields",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "holding",
+              "kind": "scalar"
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar",
+              "optional": true,
+              "nullable": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            },
+            {
+              "name": "waitingPosition",
+              "kind": "scalar"
+            },
+            {
+              "name": "waitingSince",
+              "kind": "scalar",
+              "optional": true,
+              "nullable": true
+            },
+            {
+              "name": "yields",
               "kind": "scalar"
             }
           ]
@@ -88574,6 +88665,10 @@
       },
       {
         "field": "fetchpluginregistrykeys",
+        "effect": "read"
+      },
+      {
+        "field": "governorstate",
         "effect": "read"
       },
       {

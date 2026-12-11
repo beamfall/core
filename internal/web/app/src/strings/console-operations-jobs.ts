@@ -1,4 +1,5 @@
 import { consoleOperationsJobKindsStrings } from "./console-operations-job-kinds";
+import { consoleOperationsJobWaitStrings } from "./console-operations-job-wait";
 
 // CORE-2109 — Console job queue: what each job does, where it runs, and Scan now.
 export const consoleOperationsJobsStrings = {
@@ -57,6 +58,7 @@ export const consoleOperationsJobsStrings = {
     jobHistorySummary:
       "{count, plural, one {Finished work (# kind of job)} other {Finished work (# kinds of job)}}",
     jobNothingActive: "Nothing is running or waiting, and nothing has failed.",
+    ...consoleOperationsJobWaitStrings.en,
   },
   fr: {
     ...consoleOperationsJobKindsStrings.fr,
@@ -119,6 +121,7 @@ export const consoleOperationsJobsStrings = {
     jobHistorySummary:
       "{count, plural, one {Travail terminé (# type de tâche)} other {Travail terminé (# types de tâche)}}",
     jobNothingActive: "Rien n’est en cours ni en attente, et rien n’a échoué.",
+    ...consoleOperationsJobWaitStrings.fr,
   },
   de: {
     ...consoleOperationsJobKindsStrings.de,
@@ -179,6 +182,7 @@ export const consoleOperationsJobsStrings = {
     jobHistorySummary:
       "{count, plural, one {Erledigte Arbeit (# Auftragsart)} other {Erledigte Arbeit (# Auftragsarten)}}",
     jobNothingActive: "Nichts läuft oder wartet, und nichts ist fehlgeschlagen.",
+    ...consoleOperationsJobWaitStrings.de,
   },
   es: {
     ...consoleOperationsJobKindsStrings.es,
@@ -241,6 +245,7 @@ export const consoleOperationsJobsStrings = {
     jobHistorySummary:
       "{count, plural, one {Trabajo terminado (# tipo de tarea)} other {Trabajo terminado (# tipos de tarea)}}",
     jobNothingActive: "Nada está en curso ni en espera, y nada ha fallado.",
+    ...consoleOperationsJobWaitStrings.es,
   },
   pt: {
     ...consoleOperationsJobKindsStrings.pt,
@@ -300,5 +305,6 @@ export const consoleOperationsJobsStrings = {
     jobHistorySummary:
       "{count, plural, one {Trabalho concluído (# tipo de tarefa)} other {Trabalho concluído (# tipos de tarefa)}}",
     jobNothingActive: "Nada está em execução ou aguardando, e nada falhou.",
+    ...consoleOperationsJobWaitStrings.pt,
   },
 } as const;

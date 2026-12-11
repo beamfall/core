@@ -162,6 +162,11 @@ func TestYieldedJobKeepsCheckpointAndRunsAgain(t *testing.T) {
 	if string(again.Checkpoint) != `{"cursor":"b"}` {
 		t.Fatalf("again checkpoint = %s", again.Checkpoint)
 	}
+	// CORE-4040: the yield is counted apart, so the shown attempts leave it
+	// out while the claim count (the fencing generation) keeps rising.
+	if again.Attempts != 2 || again.Yields != 1 || again.RealAttempts() != 1 {
+		t.Fatalf("attempts = %d, yields = %d, real = %d; want 2, 1, 1", again.Attempts, again.Yields, again.RealAttempts())
+	}
 }
 
 func TestResumeInterruptedJobsYieldsRunningJobs(t *testing.T) {

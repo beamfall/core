@@ -134,6 +134,17 @@ type Job struct {
 	StartedAt       time.Time
 	FinishedAt      time.Time
 	CanceledAt      time.Time
+	// Yields counts the claims that ended in a yield (refused admission,
+	// preemption or a batch checkpoint) rather than an outcome (CORE-4040).
+	// Attempts counts every claim because it is also the lease fencing
+	// generation; Attempts minus Yields is the number of real tries.
+	Yields int
+}
+
+// RealAttempts is the number of claims that were real tries: every claim
+// except those that ended in a yield (CORE-4040).
+func (j Job) RealAttempts() int {
+	return max(j.Attempts-j.Yields, 0)
 }
 
 type JobStatsRow struct {
@@ -686,6 +697,7 @@ func scanJob(scanner interface {
 		&started,
 		&finished,
 		&canceled,
+		&job.Yields,
 	); err != nil {
 		return Job{}, err
 	}
@@ -732,7 +744,8 @@ const jobColumns = `
   COALESCE(c.checkpoint_json, '{}'), COALESCE(c.version, 0),
   j.attempt_count, j.available_at_ms, j.lease_owner, j.lease_expires_at_ms,
   j.last_error, j.progress_current, j.progress_total, j.progress_unit, j.progress_message,
-  j.created_at_ms, j.updated_at_ms, j.started_at_ms, j.finished_at_ms, j.cancel_requested_at_ms
+  j.created_at_ms, j.updated_at_ms, j.started_at_ms, j.finished_at_ms, j.cancel_requested_at_ms,
+  j.yield_count
 `
 
 func (s *Store) enqueueJobSQL(ctx context.Context, job Job) (Job, error) {
@@ -1047,7 +1060,8 @@ func (s *Store) yieldJobSQL(ctx context.Context, id JobID, leaseOwner string, ch
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE job
-		SET status = ?, available_at_ms = ?, lease_owner = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?
+		SET status = ?, available_at_ms = ?, lease_owner = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?,
+		    yield_count = yield_count + 1
 		WHERE id = ?`+jobLiveLeaseClause,
 		JobStatusYielded, timeToMillis(runAfter), timeToMillis(now), id, leaseOwner, timeToMillis(leaseNow()))
 	if err := jobMutationResult(result, err, ErrJobLeaseLost); err != nil {

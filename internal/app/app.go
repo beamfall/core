@@ -844,9 +844,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// store. Generation-class, so an interactive transcode/playback preempts it
 	// through the governor like the other FFmpeg-driven jobs.
 	convertService := convert.NewService(st, convert.NewFFmpegConverter(ffmpegRunner))
-	jobRegistry.Register(convert.JobKind, governedGeneration(resourceGovernor, convert.Handler(convertService)))
-	jobRegistry.Register(copyPeakScanJobKind, governedGeneration(resourceGovernor, copyPeakScanHandler(st, ffmpegRunner, readClock)))
-	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, LabelMapHandler(st, plugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
+	jobRegistry.Register(convert.JobKind, governedGeneration(resourceGovernor, logger, convert.Handler(convertService)))
+	jobRegistry.Register(copyPeakScanJobKind, governedGeneration(resourceGovernor, logger, copyPeakScanHandler(st, ffmpegRunner, readClock)))
+	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, logger, LabelMapHandler(st, plugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
 	jobRegistry.Register(PluginFileMutationJobKind, pluginFileMutationJobHandler(st, logger))
 	var workerActionRunner atomic.Pointer[integrationActionRunnerHolder]
 	jobRegistry.RegisterPrefix("plugin:", pluginWorkerJobHandler(st, func() integrationhost.ActionRunner {
@@ -878,7 +878,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		Admission: precomputeAdmission,
 		Now:       time.Now,
 	}
-	jobRegistry.Register(playback.PrecomputeJobKind, governedGeneration(resourceGovernor, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+	jobRegistry.Register(playback.PrecomputeJobKind, governedGeneration(resourceGovernor, logger, func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		err := precomputeHandler.Handle(ctx, job)
 		if errors.Is(err, playback.ErrPrecomputeAdmission) {
 			return jobs.Result{RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
@@ -2184,14 +2184,14 @@ const generationRetryDelay = 30 * time.Second
 // mid-run the context is cancelled with governor.ErrPreempted and the job yields
 // with its checkpoint preserved — a durable, resumable yield, never a failure.
 // Any unrelated error or cancellation keeps its normal semantics.
-func governedGeneration(g *governor.Governor, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginGenerationFor, nil, handler)
+func governedGeneration(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
+	return yieldsToPlayback(g, g.BeginGenerationFor, logger, handler)
 }
 
 // governedSweep wraps a generation sweep so both realtime playback and library
 // scans can preempt it, preserving its checkpoint for a later retry (CORE-2571).
 func governedSweep(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginSweepFor, logger, handler)
+	return yieldsToPlayback(g, g.BeginSweepFor, logger, handler)
 }
 
 // scanYieldsToPlayback lets realtime transcodes preempt a library scan
@@ -2199,7 +2199,7 @@ func governedSweep(g *governor.Governor, logger *slog.Logger, handler jobs.Handl
 // they finish (CORE-2571). Scans take no background-CPU budget slot and resume
 // from their checkpoints after playback ends.
 func scanYieldsToPlayback(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(func(ctx context.Context, _ string) (*governor.GenerationLease, bool) {
+	return yieldsToPlayback(g, func(ctx context.Context, _ string) (*governor.GenerationLease, bool) {
 		return g.BeginScan(ctx)
 	}, logger, handler)
 }
@@ -2212,12 +2212,18 @@ var slowYieldThreshold = 5 * time.Second
 // the job's kind, so the governor passes the budget slot between waiting kinds
 // in turns (CORE-4040). Refused admission re-queues without running. Playback
 // or scan preemption yields with the latest checkpoint and a bounded retry
-// delay. A non-nil logger records each mid-run yield.
-func yieldsToPlayback(begin func(context.Context, string) (*governor.GenerationLease, bool), logger *slog.Logger, handler jobs.Handler) jobs.Handler {
+// delay. A non-nil logger records each mid-run yield and each refusal with its
+// reason, refusals rate-limited per job (CORE-4040).
+func yieldsToPlayback(g *governor.Governor, begin func(context.Context, string) (*governor.GenerationLease, bool), logger *slog.Logger, handler jobs.Handler) jobs.Handler {
+	var refusals *refusalLog
+	if logger != nil {
+		refusals = newRefusalLog(logger, g.Refusal)
+	}
 	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		lease, ok := begin(ctx, string(job.Kind))
 		if !ok {
-			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
+			refusals.refused(job)
+			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay), Refused: true}, jobs.ErrYielded
 		}
 		defer lease.Release()
 		var preemptedAt atomic.Int64

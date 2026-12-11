@@ -124,6 +124,7 @@ var resultTypes = map[string]any{
 	"jobevents":                     JobEventInfo{},
 	"runeventscompaction":           JobInfo{},
 	"operationsgovernor":            OperationsGovernorInfo{},
+	"governorstate":                 GovernorStateInfo{},
 	"schedules":                     ScheduleInfo{},
 	"apitokens":                     APITokenInfo{},
 	"adminsession":                  AdminSessionInfo{},
