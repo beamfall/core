@@ -309,6 +309,12 @@ const (
 	// §2.4 pre-authorization. TargetType is "profile", TargetID the managed
 	// Profile id; the on/off value rides the preauth row, not the audit entry.
 	ActivityExtensionPreauth = "extension.preauth"
+	// ActivityMediaUploadGrantCreate / ActivityMediaUploadGrantRevoke audit a
+	// Device upload grant (CORE-3807): an Admin Session minting an upload-only
+	// grant for its own Device and one Library, and revoking one. TargetType
+	// "media_upload_grant", TargetID the grant ID; neither carries the secret.
+	ActivityMediaUploadGrantCreate = "media_upload_grant.create"
+	ActivityMediaUploadGrantRevoke = "media_upload_grant.revoke"
 )
 
 // ActivityEntry is one append-only activity-log record. The

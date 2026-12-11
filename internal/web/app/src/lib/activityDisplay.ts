@@ -88,6 +88,8 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "signin_security.mode": label("security", "activityEventSigninSecurityMode"),
   "token.create": label("security", "activityEventTokenCreate"),
   "token.revoke": label("security", "activityEventTokenRevoke"),
+  "media_upload_grant.create": label("security", "activityEventMediaUploadGrantCreate"),
+  "media_upload_grant.revoke": label("security", "activityEventMediaUploadGrantRevoke"),
   "key.create": label("security", "activityEventKeyCreate"),
   "key.revoke": label("security", "activityEventKeyRevoke"),
   "pairing.code": label("security", "activityEventPairingCode"),

@@ -168,7 +168,7 @@ func decodeMediaUploadJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) createMediaUpload(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
-	scope, uploads, ok := s.mediaUploadScope(w, r)
+	access, ok := s.mediaUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
@@ -181,21 +181,41 @@ func (s *Server) createMediaUpload(w http.ResponseWriter, r *http.Request) {
 	if !decodeMediaUploadJSON(w, r, &req) {
 		return
 	}
-	upload, err := uploads.CreateMediaUpload(r.Context(), store.LibraryID(strings.TrimSpace(req.LibraryID)),
-		req.FileName, req.RelativeDir, req.Size, scope.LibraryFilter(), time.Now().UTC())
+	libraryID := store.LibraryID(strings.TrimSpace(req.LibraryID))
+	if access.grant != nil {
+		if libraryID != access.grant.libraryID {
+			writeError(w, r, http.StatusForbidden, "upload grant is for another library")
+			return
+		}
+		if err := s.deviceGrants.reserve(access.grant.id); err != nil {
+			writeError(w, r, http.StatusForbidden, "upload grant refused")
+			return
+		}
+	}
+	upload, err := access.uploads.CreateMediaUpload(r.Context(), libraryID,
+		req.FileName, req.RelativeDir, req.Size, access.scope.LibraryFilter(), time.Now().UTC())
 	if err != nil {
 		writeMediaUploadError(w, r, err)
 		return
+	}
+	if access.grant != nil {
+		if err := s.deviceGrants.track(access.grant.id, upload.ID); err != nil {
+			if cancelErr := access.uploads.CancelMediaUpload(r.Context(), upload.ID, access.scope.LibraryFilter(), time.Now().UTC()); cancelErr != nil {
+				slog.Error("media upload grant cleanup failed", "upload", upload.ID, "error", cancelErr)
+			}
+			writeError(w, r, http.StatusForbidden, "upload grant refused")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, mediaUploadStatusOf(upload))
 }
 
 func (s *Server) mediaUploadStatus(w http.ResponseWriter, r *http.Request) {
-	scope, uploads, ok := s.mediaUploadScope(w, r)
+	access, ok := s.mediaUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
-	upload, err := uploads.MediaUploadStatus(r.Context(), r.PathValue("id"), scope.LibraryFilter(), time.Now().UTC())
+	upload, err := access.upload(r, s.deviceGrants, r.PathValue("id"), time.Now().UTC())
 	if err != nil {
 		writeMediaUploadError(w, r, err)
 		return
@@ -206,7 +226,7 @@ func (s *Server) mediaUploadStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) appendMediaUpload(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, MediaUploadChunkBytes)
-	scope, uploads, ok := s.mediaUploadScope(w, r)
+	access, ok := s.mediaUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
@@ -216,6 +236,12 @@ func (s *Server) appendMediaUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
+	if access.grant != nil {
+		if _, err := access.upload(r, s.deviceGrants, r.PathValue("id"), now.UTC()); err != nil {
+			writeMediaUploadError(w, r, err)
+			return
+		}
+	}
 	body := mediaUploadChunkReader{
 		Reader:     r.Body,
 		controller: http.NewResponseController(w),
@@ -228,7 +254,7 @@ func (s *Server) appendMediaUpload(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "media upload deadline failed", err)
 		return
 	}
-	upload, err := uploads.AppendMediaUploadChunk(r.Context(), r.PathValue("id"), offset, chunk, scope.LibraryFilter(), now.UTC())
+	upload, err := access.uploads.AppendMediaUploadChunk(r.Context(), r.PathValue("id"), offset, chunk, access.scope.LibraryFilter(), now.UTC())
 	if errors.Is(err, store.ErrMediaUploadOffset) {
 		writeJSON(w, http.StatusConflict, mediaUploadStatusOf(upload))
 		return
@@ -269,20 +295,31 @@ func (r *mediaUploadChunkReader) Read(p []byte) (int, error) {
 }
 
 func (s *Server) cancelMediaUpload(w http.ResponseWriter, r *http.Request) {
-	scope, uploads, ok := s.mediaUploadScope(w, r)
+	access, ok := s.mediaUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
-	if err := uploads.CancelMediaUpload(r.Context(), r.PathValue("id"), scope.LibraryFilter(), time.Now().UTC()); err != nil {
+	id := r.PathValue("id")
+	now := time.Now().UTC()
+	if access.grant != nil {
+		if _, err := access.upload(r, s.deviceGrants, id, now); err != nil {
+			writeMediaUploadError(w, r, err)
+			return
+		}
+	}
+	if err := access.uploads.CancelMediaUpload(r.Context(), id, access.scope.LibraryFilter(), now); err != nil {
 		writeMediaUploadError(w, r, err)
 		return
+	}
+	if access.grant != nil {
+		s.deviceGrants.release(access.grant.id, id)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
 }
 
 func (s *Server) proposeMediaUploads(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
-	scope, uploads, ok := s.mediaUploadScope(w, r)
+	access, ok := s.mediaUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
@@ -302,11 +339,11 @@ func (s *Server) proposeMediaUploads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	libraryID := store.LibraryID(strings.TrimSpace(req.LibraryID))
-	filter := scope.LibraryFilter()
+	filter := access.scope.LibraryFilter()
 	now := time.Now().UTC()
 	staged := make([]store.MediaUpload, 0, len(req.UploadIDs))
 	for _, id := range req.UploadIDs {
-		upload, err := uploads.MediaUploadStatus(r.Context(), id, filter, now)
+		upload, err := access.upload(r, s.deviceGrants, id, now)
 		if err != nil {
 			writeMediaUploadError(w, r, err)
 			return
@@ -327,7 +364,7 @@ func (s *Server) proposeMediaUploads(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) searchMediaUploadTargets(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
-	scope, _, ok := s.mediaUploadScope(w, r)
+	access, ok := s.mediaUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
@@ -342,13 +379,17 @@ func (s *Server) searchMediaUploadTargets(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusServiceUnavailable, "media upload planning unavailable")
 		return
 	}
+	libraryID := store.LibraryID(strings.TrimSpace(req.LibraryID))
+	if access.grant != nil && libraryID != access.grant.libraryID {
+		writeError(w, r, http.StatusForbidden, "upload grant is for another library")
+		return
+	}
 	query, err := searchquery.Normalize(req.Query)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	targets, err := s.mediaUploadPlanner.SearchMediaUploadTargets(r.Context(), scope.LibraryFilter(),
-		store.LibraryID(strings.TrimSpace(req.LibraryID)), query)
+	targets, err := s.mediaUploadPlanner.SearchMediaUploadTargets(r.Context(), access.scope.LibraryFilter(), libraryID, query)
 	if err != nil {
 		writeMediaUploadError(w, r, err)
 		return
@@ -369,13 +410,15 @@ type mediaUploadCommitResult struct {
 
 // commitMediaUploads places each upload independently, so one refused item
 // does not undo the others; every placed file and every replaced file is
-// audited, and each touched root is scanned once.
+// audited, and each touched root is scanned once. A device upload grant may
+// only add files: it cannot replace one already in the Library.
 func (s *Server) commitMediaUploads(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
-	scope, uploads, ok := s.mediaUploadScope(w, r)
+	access, ok := s.mediaUploadGrantScope(w, r)
 	if !ok {
 		return
 	}
+	scope, uploads := access.scope, access.uploads
 	var req struct {
 		Items []struct {
 			UploadID    string `json:"uploadID"`
@@ -403,11 +446,17 @@ func (s *Server) commitMediaUploads(w http.ResponseWriter, r *http.Request) {
 	for _, item := range req.Items {
 		result := mediaUploadCommitResult{UploadID: item.UploadID}
 		now := time.Now().UTC()
-		upload, err := uploads.MediaUploadStatus(ctx, item.UploadID, filter, now)
+		conflict := store.MediaUploadConflict(strings.TrimSpace(item.Conflict))
+		upload, err := access.upload(r.WithContext(ctx), s.deviceGrants, item.UploadID, now)
+		if err == nil && access.grant != nil && conflict == store.MediaUploadReplace {
+			err = store.ValidationError("an upload grant cannot replace a file")
+		}
 		if err == nil {
 			var commit store.MediaUploadCommit
-			commit, err = uploads.CommitMediaUpload(ctx, item.UploadID, item.Destination,
-				store.MediaUploadConflict(strings.TrimSpace(item.Conflict)), filter, now)
+			commit, err = uploads.CommitMediaUpload(ctx, item.UploadID, item.Destination, conflict, filter, now)
+			if err == nil && access.grant != nil {
+				s.deviceGrants.release(access.grant.id, item.UploadID)
+			}
 			if err == nil {
 				result.Path = commit.Path
 				if commit.Trashed != nil {
