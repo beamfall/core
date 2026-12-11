@@ -427,7 +427,9 @@ func (s *Service) bestCandidate(ctx context.Context, pluginID string, scraper pl
 // one — an unambiguous bundle still auto-identifies; an ambiguous one defers to
 // the manual flow rather than guess a class. A scraper whose
 // RequiredSearchHints the parsed hints do not all supply is skipped for this
-// item, so a later scraper for the class (a broader search) can serve it.
+// item, so a later scraper for the class (a broader search) can serve it. A
+// scraper whose lookups name {parent} is manual-only: only an operator's
+// chosen parent row can feed it.
 func (s *Service) searchableScraperForClass(pluginID string, bundle plugin.Bundle, class string, hints map[string]string) (plugin.ScraperSpec, bool) {
 	class = strings.TrimSpace(class)
 	var (
@@ -435,7 +437,7 @@ func (s *Service) searchableScraperForClass(pluginID string, bundle plugin.Bundl
 		searchableCount int
 	)
 	for _, scraper := range bundle.Scrapers {
-		if scraper.SearchTemplate == "" || scraper.CandidateIDPath == "" || !scrape.RequiredSearchHintsPresent(scraper, hints) {
+		if scraper.SearchTemplate == "" || scraper.CandidateIDPath == "" || scrape.NamesParent(scraper) || !scrape.RequiredSearchHintsPresent(scraper, hints) {
 			continue
 		}
 		if scraper.OptionalAuth && !s.credentialAvailable(scraper.AuthRef) {
