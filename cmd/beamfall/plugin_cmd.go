@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/beamfall/core/internal/app"
 	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/plugin"
 )
@@ -116,10 +117,12 @@ func openCLIAddonManagerWithCoreOnly(dataDir string, coreOnly bool) (*plugin.Add
 	cleaned = filepath.Clean(cleaned)
 	invDir := filepath.Join(cleaned, "plugins", "inventory")
 	var builtins []plugin.Bundle
+	var hooks app.Hooks
 	if !coreOnly {
 		builtins = firstPartyBundles()
+		hooks = firstPartyHooks()
 	}
-	inv, err := plugin.OpenInventory(invDir, builtins)
+	inv, err := plugin.OpenInventory(invDir, builtins, app.ScrobbleCredentialRefOption(hooks.ScrobbleAdapters))
 	if err != nil {
 		return nil, err
 	}

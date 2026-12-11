@@ -375,7 +375,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	jobWake := newJobWake()
 	st.SetJobEnqueueObserver(jobWake.notify)
-	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles)
+	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles,
+		ScrobbleCredentialRefOption(hooks.ScrobbleAdapters))
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -1725,9 +1726,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		// (CORE-4017).
 		graphHandler.SetLibraryMediaDir(filepath.Join(cfg.DataDir, "library-media"))
 	}
-	// Setup credential fields keep the feed directory's key pair rule: both
-	// halves are entered together (CORE-4277).
-	graphHandler.SetSetupCredentialPairs(podcastIndexCredentialPairs)
+	// Setup credential fields keep the feed directory's and each scrobble
+	// adapter's key pair rule: both halves are entered together (CORE-4277,
+	// CORE-4278).
+	graphHandler.SetSetupCredentialPairs(setupCredentialPairs(hooks.ScrobbleAdapters))
 	graphHandler.SetAgentAccess(agentAccess, cfg.AgentAllowProfiles)
 	if lh := activeLibrarySetupHooks(executablePlugins, hooks.LibrarySetupHooks); len(lh) > 0 {
 		graphHandler.SetLibrarySetupHooks(lh)
@@ -3553,10 +3555,14 @@ func enqueueArtworkSweep(ctx context.Context, st *store.Store, logger *slog.Logg
 // — no core schema for the volatile delivery state (invariant #3). Outbound
 // requests use a timeout-bounded client that refuses origin-changing redirects,
 // wrapped by scrobble.LoadAdapters with each adapter's declared-endpoint
-// allowlist so an adapter cannot dispatch outside its declared origins.
+// allowlist so an adapter cannot dispatch outside its declared origins. An
+// active plugin's hook whose service the file does not list activates from the
+// operator app credentials saved as that plugin's server setup credentials
+// instead (CORE-4278), through the same origin allowlist.
 func buildScrobbleDispatcher(cfg config.Config, st *store.Store, logger *slog.Logger, plugins *plugin.Registry, hooks []ScrobbleAdapterHook) (*scrobble.Dispatcher, error) {
 	registry := map[scrobble.Service]scrobble.AdapterFactory{}
 	inactive := map[scrobble.Service]bool{}
+	var setup []scrobbleSetupAdapter
 	for _, hook := range hooks {
 		if hook.Service == "" || hook.Factory == nil {
 			continue
@@ -3566,6 +3572,9 @@ func buildScrobbleDispatcher(cfg config.Config, st *store.Store, logger *slog.Lo
 		}
 		if _, ok := activeBundle(plugins, hook.PluginID); ok {
 			registry[hook.Service] = hook.Factory
+			refs := hook.SetupRefs
+			refs.Service, refs.BaseURL = hook.Service, ""
+			setup = append(setup, scrobbleSetupAdapter{pluginID: plugin.ID(hook.PluginID), refs: refs, factory: hook.Factory})
 			continue
 		}
 		service := hook.Service
@@ -3574,7 +3583,7 @@ func buildScrobbleDispatcher(cfg config.Config, st *store.Store, logger *slog.Lo
 		}
 		inactive[service] = true
 	}
-	return buildScrobbleDispatcherWithRegistryAndInactive(cfg, st, logger, newScrobbleHTTPClient(), registry, inactive)
+	return buildScrobbleDispatcherWithSetupAdapters(cfg, st, logger, newScrobbleHTTPClient(), registry, inactive, setup)
 }
 
 func newScrobbleHTTPClient() *http.Client {
@@ -3600,19 +3609,28 @@ func buildScrobbleDispatcherWithRegistry(cfg config.Config, st *store.Store, log
 }
 
 func buildScrobbleDispatcherWithRegistryAndInactive(cfg config.Config, st *store.Store, logger *slog.Logger, client scrobble.Doer, registry map[scrobble.Service]scrobble.AdapterFactory, inactive map[scrobble.Service]bool) (*scrobble.Dispatcher, error) {
+	return buildScrobbleDispatcherWithSetupAdapters(cfg, st, logger, client, registry, inactive, nil)
+}
+
+func buildScrobbleDispatcherWithSetupAdapters(cfg config.Config, st *store.Store, logger *slog.Logger, client scrobble.Doer, registry map[scrobble.Service]scrobble.AdapterFactory, inactive map[scrobble.Service]bool, setup []scrobbleSetupAdapter) (*scrobble.Dispatcher, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	secrets := secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}
 	adapters, scrobbleCfg, err := scrobble.LoadAdapters(
 		filepath.Join(cfg.DataDir, "scrobble-adapters.json"), secrets, client, registry)
 	if err != nil {
 		return nil, fmt.Errorf("scrobble dispatcher: %w", err)
 	}
+	listed := make(map[scrobble.Service]bool, len(adapters))
 	active := adapters[:0]
 	for _, adapter := range adapters {
+		listed[adapter.Service()] = true
 		if !inactive[adapter.Service()] {
 			active = append(active, adapter)
 		}
 	}
-	adapters = active
+	adapters = append(active, buildScrobbleSetupAdapters(secrets, client, listed, setup, logger)...)
 	if len(adapters) == 0 {
 		return nil, nil // dormant: no adapters activated
 	}
