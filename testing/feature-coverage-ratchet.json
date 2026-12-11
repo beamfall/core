@@ -11,6 +11,7 @@
     "macos": { "minProven": 0, "maxUndecided": 122, "maxUnticketed": 0 },
     "windows": { "minProven": 0, "maxUndecided": 152, "maxUnticketed": 0 }
   },
+  "maxUnmappedFields": 494,
   "release": {
     "version": "1.0",
     "surfaces": {
