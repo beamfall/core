@@ -596,7 +596,9 @@ func (s *Service) ApplyFixMatch(ctx context.Context, mediaID store.MediaID, plug
 // visibility, re-checked inside the commit. PlanToken is the planned apply's
 // token, bound into the request's intent; CheckPlan, when set, runs under the
 // Media's write lock after a replay is ruled out and before anything is
-// written, so a stale plan is refused with nothing committed (CORE-0707).
+// written, and returns the store.MediaIdentificationState the plan was made
+// against. The commit compares that state again inside its transaction, so a
+// writer that does not take this lock still stales the plan (CORE-0707).
 type FixMatchRequest struct {
 	RequestID                        string
 	MediaID                          store.MediaID
@@ -606,7 +608,8 @@ type FixMatchRequest struct {
 	Actor                            store.ProfileID
 	Filter                           store.LibraryFilter
 	PlanToken                        string
-	CheckPlan                        func(context.Context) error
+	CheckPlan                        func(context.Context) (expectState string, err error)
+	expectState                      string
 }
 
 // fixMatchCommitter commits the identification, match pin, Unmatched-queue
@@ -643,9 +646,11 @@ func (s *Service) applyFixMatch(ctx context.Context, req FixMatchRequest, atomic
 		return nil
 	}
 	if req.CheckPlan != nil {
-		if err := req.CheckPlan(ctx); err != nil {
+		state, err := req.CheckPlan(ctx)
+		if err != nil {
 			return err
 		}
+		req.expectState = state
 	}
 	clearOrdinal, err := s.shouldClearOrdinal(ctx, mediaID, candidateID, clearLocks, ordinal)
 	if err != nil {
@@ -691,22 +696,6 @@ func (s *Service) shouldClearOrdinal(ctx context.Context, mediaID store.MediaID,
 
 type identificationRevisionReader interface {
 	MediaIdentificationRevisions(context.Context, store.MediaID) ([]store.IdentificationRevision, error)
-}
-
-// LatestIdentificationRevision is the Media's newest identification revision,
-// or the zero revision when none is recorded or the store keeps none. A Fix
-// Match plan binds it, so any identification committed after planning stales
-// the plan (CORE-0707).
-func (s *Service) LatestIdentificationRevision(ctx context.Context, mediaID store.MediaID) (store.IdentificationRevision, error) {
-	reader, ok := s.store.(identificationRevisionReader)
-	if !ok {
-		return store.IdentificationRevision{}, nil
-	}
-	revisions, err := reader.MediaIdentificationRevisions(ctx, mediaID)
-	if err != nil || len(revisions) == 0 {
-		return store.IdentificationRevision{}, err
-	}
-	return revisions[len(revisions)-1], nil
 }
 
 type mediaVisibilityChecker interface {
@@ -896,6 +885,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		if _, err := committer.CommitFixMatch(ctx, mediaID, store.FixMatchCommit{
 			IdentificationCommit: store.IdentificationCommit{
 				RequestID: fix.RequestID, Metadata: metadata, Provenance: provenance, Fields: fields,
+				ExpectState: fix.expectState,
 			},
 			Filter:       fix.Filter,
 			IntentDigest: fixMatchIntentDigest(*fix),

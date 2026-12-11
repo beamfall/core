@@ -189,7 +189,7 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	if err := vars.Err(); err != nil {
 		return MediaInfo{}, err
 	}
-	var checkPlan func(context.Context) error
+	var checkPlan func(context.Context) (string, error)
 	if planToken != "" {
 		checkPlan, err = h.fixMatchPlannedApply(scope, req, planToken, requestID, keepLocks, clearLocks)
 		if err != nil {
@@ -217,6 +217,9 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	}); err != nil {
 		if errors.Is(err, store.ValidationError("unknown lockable field")) {
 			return MediaInfo{}, clientError("unknown lockable field")
+		}
+		if errors.Is(err, store.ErrIdentificationStale) {
+			return MediaInfo{}, errFixMatchPlanStale
 		}
 		return MediaInfo{}, err
 	}
@@ -896,7 +899,8 @@ func (h *Handler) fixMatchPlan(ctx context.Context, scope auth.Scope, req reques
 	if _, err := h.fixMatchMedia(ctx, scope, store.MediaID(intent.MediaID)); err != nil {
 		return FixMatchPlanInfo{}, err
 	}
-	return h.computeFixMatchPlan(ctx, scope, req, intent)
+	plan, err := h.computeFixMatchPlan(ctx, scope, req, intent)
+	return plan.FixMatchPlanInfo, err
 }
 
 // computeFixMatchPlan reads the item's current state and derives its plan.
@@ -905,21 +909,28 @@ func (h *Handler) fixMatchPlan(ctx context.Context, scope auth.Scope, req reques
 // lock, the operator ordinal, each decision target's value and the latest
 // identification revision. It binds local state only, so a provider changing
 // its record between plan and apply does not stale the plan.
-func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req request, intent fixMatchPlanIntent) (FixMatchPlanInfo, error) {
+// fixMatchPlan is a computed plan plus the store state it binds, which the
+// apply hands to the commit for its in-transaction compare.
+type fixMatchPlan struct {
+	FixMatchPlanInfo
+	state string
+}
+
+func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req request, intent fixMatchPlanIntent) (fixMatchPlan, error) {
 	media, err := h.store.Media(ctx, store.MediaID(intent.MediaID), scope.LibraryFilter())
 	if err != nil {
-		return FixMatchPlanInfo{}, clientError("unknown media")
+		return fixMatchPlan{}, clientError("unknown media")
 	}
 	targets, locks, ordinal, err := h.fixMatchLockTargets(ctx, scope, req, media, true)
 	if err != nil {
-		return FixMatchPlanInfo{}, err
+		return fixMatchPlan{}, err
 	}
 	if len(targets) > fixMatchPlanMaxDecisions {
-		return FixMatchPlanInfo{}, errFixMatchPlanTooLarge
+		return fixMatchPlan{}, errFixMatchPlanTooLarge
 	}
-	latest, err := h.identify.LatestIdentificationRevision(ctx, media.ID)
+	state, err := h.store.MediaIdentificationState(ctx, media.ID, scope.LibraryFilter())
 	if err != nil {
-		return FixMatchPlanInfo{}, err
+		return fixMatchPlan{}, err
 	}
 	sortedLocks := slices.Clone(locks)
 	slices.SortFunc(sortedLocks, func(a, b store.MediaFieldLock) int { return strings.Compare(a.Field, b.Field) })
@@ -930,14 +941,16 @@ func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req
 		Locks           []store.MediaFieldLock
 		OperatorOrdinal *store.MediaOrdinal
 		Targets         []FixMatchLockedFieldInfo
-		Revision        int64
-		RevisionRequest string
-	}{intent, media.Title, media.Summary, media.Year, sortedLocks, ordinal, targets, latest.Revision, latest.RequestID})
+		State           string
+	}{intent, media.Title, media.Summary, media.Year, sortedLocks, ordinal, targets, state})
 	if err != nil {
-		return FixMatchPlanInfo{}, err
+		return fixMatchPlan{}, err
 	}
 	sum := sha256.Sum256(payload)
-	return FixMatchPlanInfo{PlanToken: fixMatchPlanTokenPrefix + hex.EncodeToString(sum[:]), Decisions: targets}, nil
+	return fixMatchPlan{
+		FixMatchPlanInfo: FixMatchPlanInfo{PlanToken: fixMatchPlanTokenPrefix + hex.EncodeToString(sum[:]), Decisions: targets},
+		state:            state,
+	}, nil
 }
 
 // fixMatchPlannedApply validates a planned apply's arguments and returns the
@@ -945,7 +958,7 @@ func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req
 // refuse a stale token, then require exactly one keep-or-clear decision per
 // planned field. The check runs only after a replayed requestID is ruled out,
 // so an identical retry of a committed apply still replays.
-func (h *Handler) fixMatchPlannedApply(scope auth.Scope, req request, planToken, requestID string, keepLocks, clearLocks []string) (func(context.Context) error, error) {
+func (h *Handler) fixMatchPlannedApply(scope auth.Scope, req request, planToken, requestID string, keepLocks, clearLocks []string) (func(context.Context) (string, error), error) {
 	if len(planToken) != len(fixMatchPlanTokenPrefix)+sha256.Size*2 || !strings.HasPrefix(planToken, fixMatchPlanTokenPrefix) {
 		return nil, errFixMatchPlanToken
 	}
@@ -963,22 +976,22 @@ func (h *Handler) fixMatchPlannedApply(scope auth.Scope, req request, planToken,
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context) error {
+	return func(ctx context.Context) (string, error) {
 		plan, err := h.computeFixMatchPlan(ctx, scope, req, intent)
 		if errors.Is(err, errFixMatchPlanTooLarge) || (err == nil && plan.PlanToken != planToken) {
-			return errFixMatchPlanStale
+			return "", errFixMatchPlanStale
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if len(plan.Decisions) != len(decided) {
-			return errFixMatchPlanDecisions
+			return "", errFixMatchPlanDecisions
 		}
 		for _, target := range plan.Decisions {
 			if !decided[target.Field] {
-				return errFixMatchPlanDecisions
+				return "", errFixMatchPlanDecisions
 			}
 		}
-		return nil
+		return plan.state, nil
 	}, nil
 }

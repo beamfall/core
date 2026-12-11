@@ -626,6 +626,8 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "pluginID", Kind: "string"},
 		{Name: "scraperID", Kind: "string"},
 	},
+	// fixMatch without planToken is kept for current clients; deprecate the
+	// tokenless form once web, apple and android send planToken (CORE-0707).
 	"fixmatch": {
 		{Name: "candidateID", Kind: "string", Optional: true},
 		{Name: "clearLocks", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
