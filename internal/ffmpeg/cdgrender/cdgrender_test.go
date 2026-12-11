@@ -223,3 +223,32 @@ func TestRenderRunsWellAboveRealTime(t *testing.T) {
 		t.Fatalf("presenter draws %.0f fps at %dx%d, want at least %d (twice real time)", got, w, h, 2*fps)
 	}
 }
+
+// TestRenderAllocationsDoNotGrowWithFrames: the presenter draws every frame
+// into guest memory and writes it straight to the output, so a long render
+// makes no more Go heap allocations than a short one (CORE-3262). Measured on
+// 2026-12-11 at 960x540: about 270 allocations and 39 MB per Render (the guest
+// instance), the same for 60 and 240 frames, so live composed churn is not here.
+func TestRenderAllocationsDoNotGrowWithFrames(t *testing.T) {
+	if testing.Short() {
+		t.Skip("renders 600 frames: skipped under -short")
+	}
+	const w, h, fps = 960, 540, 30
+	stream := lyricTrack(30)
+	if _, _, err := compile(); err != nil {
+		t.Fatal(err)
+	}
+	allocs := func(frames int) float64 {
+		return testing.AllocsPerRun(2, func() {
+			err := Render(context.Background(), bytes.NewReader(stream), &frameCounter{n: frames * w * h * 4}, Options{Width: w, Height: h, FPS: fps, Start: 10, Tempo: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	short, long := allocs(60), allocs(240)
+	t.Logf("allocations per Render: %.0f for 60 frames, %.0f for 240", short, long)
+	if long-short > 30 {
+		t.Fatalf("Render allocates %.0f more times for 180 more frames; want frame drawing allocation-free", long-short)
+	}
+}
