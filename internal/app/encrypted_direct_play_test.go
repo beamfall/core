@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +43,11 @@ const encryptedDirectPlayLibraryID = store.LibraryID("library-local")
 
 func newEncryptedDirectPlayFixture(t *testing.T, legacy bool) encryptedDirectPlayFixture {
 	t.Helper()
+	return newEncryptedDirectPlayFixtureWith(t, legacy, []byte("0123456789"))
+}
+
+func newEncryptedDirectPlayFixtureWith(t *testing.T, legacy bool, plaintext []byte) encryptedDirectPlayFixture {
+	t.Helper()
 	const libraryID = encryptedDirectPlayLibraryID
 	const mediaID = store.MediaID("media-alpha")
 	const sessionID = store.SessionID("session-default")
@@ -72,7 +79,6 @@ func newEncryptedDirectPlayFixture(t *testing.T, legacy bool) encryptedDirectPla
 	// Ingest order, as in production: the plaintext object is cataloged first —
 	// the persisted content fingerprint is the PLAINTEXT identity — and the
 	// object is then encrypted in place under that identity as its AAD.
-	plaintext := []byte("0123456789")
 	root := t.TempDir()
 	if err := st.SetLibraryRoots(ctx, libraryID, []string{root}); err != nil {
 		t.Fatalf("SetLibraryRoots: %v", err)
@@ -246,6 +252,89 @@ func useLegacyDirectPlayKeyBundle(t *testing.T, secrets memSecretStore) {
 		return
 	}
 	t.Fatal("provisioning did not write a key bundle")
+}
+
+// atRestV2ChunkSize mirrors libencrypt's v2 plaintext chunk size, which the
+// package keeps unexported; the ranges below are placed against it.
+const atRestV2ChunkSize = 64 << 10
+
+// TestEncryptedLibraryDirectPlayRangesCrossChunkBoundaries drives real v2
+// ciphertext through the production adapter with ranges that straddle a chunk
+// boundary and that end in the short final chunk (CORE-0598). A reader that
+// mis-indexes frames, drops a chunk tail, or miscounts the final frame's length
+// returns the wrong bytes or the wrong Content-Range here.
+func TestEncryptedLibraryDirectPlayRangesCrossChunkBoundaries(t *testing.T) {
+	plaintext := make([]byte, 2*atRestV2ChunkSize+1000)
+	for i := range plaintext {
+		plaintext[i] = byte(i*7 + i/251)
+	}
+	fixture := newEncryptedDirectPlayFixtureWith(t, false, plaintext)
+	size := len(plaintext)
+
+	for _, tc := range []struct {
+		name       string
+		header     string
+		start, end int
+	}{
+		{name: "straddles first boundary", header: "bytes=65530-65545", start: 65530, end: 65545},
+		{name: "spans a whole chunk into the final one", header: "bytes=65535-131080", start: 65535, end: 131080},
+		{name: "ends on the final byte", header: fmt.Sprintf("bytes=131000-%d", size-1), start: 131000, end: size - 1},
+		{name: "open-ended from inside the final chunk", header: "bytes=131072-", start: 131072, end: size - 1},
+		{name: "suffix crossing into the final chunk", header: "bytes=-1500", start: size - 1500, end: size - 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/media/direct/"+fixture.token, nil)
+			req.Header.Set("Range", tc.header)
+			rec := httptest.NewRecorder()
+
+			fixture.handler.Direct(rec, req)
+
+			if rec.Code != http.StatusPartialContent {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusPartialContent, rec.Body.String())
+			}
+			if !bytes.Equal(rec.Body.Bytes(), plaintext[tc.start:tc.end+1]) {
+				t.Fatalf("body is %d bytes and differs from plaintext[%d:%d]", rec.Body.Len(), tc.start, tc.end+1)
+			}
+			if got, want := rec.Header().Get("Content-Range"), fmt.Sprintf("bytes %d-%d/%d", tc.start, tc.end, size); got != want {
+				t.Fatalf("Content-Range = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestEncryptedLibraryDirectPlayRevalidatesWithLastModified pins the
+// conditional-GET arm (CORE-0598): an encrypted whole-object response carries
+// Last-Modified from the opened file, as a plaintext one does, so a client
+// revalidating with If-Modified-Since gets 304 instead of the object again.
+func TestEncryptedLibraryDirectPlayRevalidatesWithLastModified(t *testing.T) {
+	fixture := newEncryptedDirectPlayFixture(t, false)
+	// Move the file's date away from the catalog row's, so the header can only
+	// match if it is read from the opened file.
+	opened := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(fixture.mediaPath, opened, opened); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	fixture.handler.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+fixture.token, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	lastModified := rec.Header().Get("Last-Modified")
+	if want := opened.Format(http.TimeFormat); lastModified != want {
+		t.Fatalf("Last-Modified = %q, want the opened file's mod time %q", lastModified, want)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/media/direct/"+fixture.token, nil)
+	req.Header.Set("If-Modified-Since", lastModified)
+	revalidated := httptest.NewRecorder()
+	fixture.handler.Direct(revalidated, req)
+	if revalidated.Code != http.StatusNotModified {
+		t.Fatalf("revalidation status = %d, want %d", revalidated.Code, http.StatusNotModified)
+	}
+	if revalidated.Body.Len() != 0 {
+		t.Fatalf("revalidation body = %d bytes, want none", revalidated.Body.Len())
+	}
 }
 
 // TestEncryptedLibraryDirectPlayServesWholeObjectThroughProductionAdapter

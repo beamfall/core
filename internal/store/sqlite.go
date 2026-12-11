@@ -234,7 +234,7 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 
 	catalogPath := filepath.Join(dbDir, "catalog.db")
 	eventsPath := filepath.Join(dbDir, "events.db")
-	backupDir := filepath.Join(dataDir, "backups", "pre-migration")
+	backupDir := preMigrationSnapshotDir(dataDir)
 
 	st := &Store{
 		dataDir:                    dataDir,

@@ -555,7 +555,7 @@ func TestRunRecordsMigrationBootOnlyAfterListenerBinds(t *testing.T) {
 	cfg.Addr = "127.0.0.1:0"
 	cfg.Discovery.Enabled = false
 	ctx := t.Context()
-	soakPath := filepath.Join(cfg.DataDir, "backups", "pre-migration", ".soak.json")
+	soakPath := filepath.Join(cfg.DataDir, ".pre-migration", ".soak.json")
 	failed, err := New(ctx, cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)

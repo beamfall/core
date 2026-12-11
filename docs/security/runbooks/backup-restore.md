@@ -18,6 +18,17 @@ host action; stop Core before starting.
    its original absolute set path before running `beamfall restore`. Location-independent moved-set
    restore is not yet a supported claim.
 
+Pre-migration snapshots are not Backup Sets and stay out of the backup destination. Before a schema
+upgrade, Core writes plaintext copies of the catalog and events databases (encrypted-library
+databases stay ciphertext) to `<data-dir>/.pre-migration/session-<id>/`, mode 0700, outside
+`<data-dir>/backups`. Releases before CORE-0595 wrote them to
+`<data-dir>/backups/pre-migration/session-<id>/`. Core leaves those older sessions in place as
+rollback material, still offers them to `beamfall restore --rollback-manifest`, and ages them out
+with the new ones: after three successful boots on the newest session, only the two newest sessions
+across both locations are kept. `<data-dir>/backups/pre-migration/encrypted-library/` also holds
+per-library ciphertext backups. **When copying `<data-dir>/backups` off-host, exclude
+`backups/pre-migration/**`**: it can hold plaintext database copies from older releases.
+
 The built-in `database-backup` schedule runs daily by default. Retention pruning removes only older
 backup copies, never the live data directory or server-side trash, and always preserves at least one
 set.

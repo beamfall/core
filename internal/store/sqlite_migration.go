@@ -276,9 +276,16 @@ func ensureMigrationSessionSnapshot(ctx context.Context, logger *slog.Logger, db
 	}
 	toVersions := migrationTargetVersions()
 	toVersions[name] = targetVersion
-	_, found, err := findMigrationSessionSnapshot(backupDir, fromVersions, toVersions)
-	if err != nil || found {
-		return true, err
+	// A session interrupted before CORE-0595 resumes from its snapshot in the
+	// legacy location rather than writing a second plaintext copy.
+	for _, dir := range []string{backupDir, legacyPreMigrationSnapshotDir(dataDir)} {
+		_, found, err := findMigrationSessionSnapshot(dir, fromVersions, toVersions)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || found {
+			return true, err
+		}
 	}
 	finalDir, err := publishMigrationSessionSnapshot(ctx, db, dbPath, dataDir, backupDir, fromVersions, toVersions)
 	if err != nil {
@@ -301,7 +308,7 @@ func canonicalMigrationLayout(dbPath, name, backupDir string) (string, bool) {
 	}
 	dataDir := filepath.Dir(filepath.Dir(filepath.Clean(dbPath)))
 	canonicalDB := filepath.Join(dataDir, "db", name+".db")
-	canonicalBackups := filepath.Join(dataDir, "backups", "pre-migration")
+	canonicalBackups := preMigrationSnapshotDir(dataDir)
 	return dataDir, filepath.Clean(dbPath) == canonicalDB && filepath.Clean(backupDir) == canonicalBackups
 }
 
