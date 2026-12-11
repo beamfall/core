@@ -585,6 +585,11 @@
     "tier": "session"
   },
   {
+    "field": "governorstate",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "homeconfig",
     "effect": "read",
     "tier": "session"

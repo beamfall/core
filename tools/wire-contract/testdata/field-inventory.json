@@ -1659,6 +1659,15 @@
       ]
     },
     {
+      "field": "governorstate",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "available",
+        "kinds"
+      ]
+    },
+    {
       "field": "homeconfig",
       "effect": "read",
       "tier": "session",

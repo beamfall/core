@@ -186,6 +186,10 @@
       "effect": "read"
     },
     {
+      "field": "governorstate",
+      "effect": "read"
+    },
+    {
       "field": "hostmetrics",
       "effect": "read"
     },
