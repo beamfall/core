@@ -230,7 +230,7 @@ type packBuildSource struct {
 	storageSize     int64
 	encrypted       bool
 	// transcode marks a video item to transcode before hashing; after the
-	// transcode, path names the temporary MP4 in the pack directory, or, for
+	// transcode, path names the temporary MP4 in the staging directory, or, for
 	// an Encrypted Library, staged holds the encrypted derivative instead.
 	transcode  bool
 	transcoded bool
@@ -343,10 +343,10 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 	return sources, nil
 }
 
-// transcodeSources replaces each marked source with its transcode in packDir
+// transcodeSources replaces each marked source with its transcode in stageDir
 // and records the transcoded size. An item in an Encrypted Library is staged
 // encrypted instead, under the scope that asked for the pack.
-func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, sources []packBuildSource, packDir, quality string, progress *buildProgress) error {
+func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, sources []packBuildSource, stageDir, quality string, progress *buildProgress) error {
 	defer s.clearBuildTranscodeSpeed(progress.packID())
 	for i := range sources {
 		if !sources[i].transcode {
@@ -354,7 +354,7 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 		}
 		if sources[i].encrypted || s.isEncrypted(sources[i].libraryID) {
 			sources[i].encrypted = true
-			if err := s.transcodeEncrypted(ctx, scope, &sources[i], packDir, i, quality); err != nil {
+			if err := s.transcodeEncrypted(ctx, scope, &sources[i], stageDir, i, quality); err != nil {
 				return err
 			}
 			progress.transcodeStep()
@@ -363,7 +363,7 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 		if s.transcode == nil {
 			return fmt.Errorf("%w: transcoder is not configured", ErrTranscode)
 		}
-		dst := filepath.Join(packDir, fmt.Sprintf("%04d.src.mp4", i))
+		dst := filepath.Join(stageDir, fmt.Sprintf("%04d.src.mp4", i))
 		if err := s.transcode(ctx, sources[i].path, dst, quality, sources[i].streams, progress.transcodeReporter(sources[i].duration)); err != nil {
 			_ = os.Remove(dst)
 			// A transcoder may flatten a cancellation into its own error. Keep
@@ -404,14 +404,14 @@ func (s *Service) isEncrypted(libraryID store.LibraryID) bool {
 // duration probe measures from those same bytes first. The build re-checks the
 // scope's authorization throughout, and a Seal or a lost grant ends the
 // transcode.
-func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, source *packBuildSource, packDir string, index int, quality string) error {
+func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, source *packBuildSource, stageDir string, index int, quality string) error {
 	if s.pipeTranscode == nil {
 		return fmt.Errorf("%w: encrypted-library transcoder is not configured", ErrTranscode)
 	}
 	if s.pipeProbe == nil {
 		return fmt.Errorf("%w: encrypted-library duration probe is not configured", ErrTranscode)
 	}
-	stageDir, err := filepath.Abs(packDir)
+	absStageDir, err := filepath.Abs(stageDir)
 	if err != nil {
 		return err
 	}
@@ -427,7 +427,7 @@ func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, sour
 	result, err := encderiv.Run(ctx, encderiv.Job{
 		Open:          func() (io.ReadSeekCloser, error) { return s.openBuildContent(ctx, libraryID, path, true) },
 		Size:          size,
-		StageDir:      stageDir,
+		StageDir:      absStageDir,
 		StageName:     fmt.Sprintf("%04d", index),
 		MaxBytes:      int64(MaxItemSize),
 		ProbeDuration: s.pipeProbe,
