@@ -422,7 +422,9 @@ var ErrOrdinalNotUnderParent = errors.New("ordinal is not a row under parentKey"
 
 // VerifyParentOrdinal checks a parent-keyed Fix Match against the scraper's
 // deepest listing (CORE-3814): parentKey must be a row the previous level
-// returned, and the ordinal must be one of the rows it opens. Listing errors
+// returned, and the ordinal must be one of the rows it opens. A row the
+// source lists without an index (CORE-4142) accepts any index the operator
+// enters on its sequence. Listing errors
 // are the scrape package's child-listing errors.
 func (s *Service) VerifyParentOrdinal(ctx context.Context, pluginID, scraperID, candidateID string, ordinal store.MediaOrdinal) error {
 	_, spec, err := s.spec(pluginID, scraperID)
@@ -434,12 +436,18 @@ func (s *Service) VerifyParentOrdinal(ctx context.Context, pluginID, scraperID, 
 	if err != nil {
 		return err
 	}
+	want := strings.TrimSpace(ordinal.Sequence)
 	for _, row := range rows {
 		sequence := ""
 		if row.Sequence != nil {
 			sequence = strings.TrimSpace(*row.Sequence)
 		}
-		if row.Index != nil && *row.Index == ordinal.Index && sequence == strings.TrimSpace(ordinal.Sequence) {
+		if sequence != want {
+			continue
+		}
+		// A row the source left unnumbered takes the number the operator
+		// entered for it; a numbered row must match it.
+		if row.Index == nil || *row.Index == ordinal.Index {
 			return nil
 		}
 	}
