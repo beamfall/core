@@ -711,11 +711,11 @@ export async function markNotificationRead(id: string): Promise<NotificationRead
 }
 
 const MY_ENGAGEMENT_QUERY =
-  "query MyEngagement { myEngagement { schema exportedAt playbackProgress { mediaID positionSeconds durationSeconds watched playCount updatedAt } favorites { mediaID favoritedAt } queue { mediaID addedAt } watchlist { targetKind targetID addedAt } ratings { targetKind targetID rating ratedAt } } }";
+  "query MyEngagement($pin: String) { myEngagement(pin: $pin) { schema exportedAt playbackProgress { mediaID positionSeconds durationSeconds watched playCount updatedAt } favorites { mediaID favoritedAt } queue { mediaID addedAt } watchlist { targetKind targetID addedAt } ratings { targetKind targetID rating ratedAt } } }";
 
 /** MyEngagement — the download-as-JSON engagement export. */
-export async function fetchMyEngagement(): Promise<MyEngagementExport> {
-  const data = await graphql<{ myEngagement: MyEngagementExport }>(MY_ENGAGEMENT_QUERY, {});
+export async function fetchMyEngagement(pin = ""): Promise<MyEngagementExport> {
+  const data = await graphql<{ myEngagement: MyEngagementExport }>(MY_ENGAGEMENT_QUERY, { pin });
   return data.myEngagement;
 }
 

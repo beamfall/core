@@ -377,3 +377,59 @@ describe("MyDataPage watch history", () => {
     expect(screen.queryByText("Morning Ferry")).not.toBeInTheDocument();
   });
 });
+
+// feature:my-data-export (ADR-0117: export is Reveal PIN confirmed)
+describe("MyDataPage export Reveal PIN", () => {
+  const payload = { schema: "x" } as unknown as Awaited<ReturnType<typeof fetchMyEngagement>>;
+  let clickSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  });
+
+  async function openExport() {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByText("Export my engagement"));
+    await user.click(await screen.findByRole("button", { name: "Download my data" }));
+    return user;
+  }
+  async function submitPin(user: ReturnType<typeof userEvent.setup>, pin: string) {
+    await user.type(await screen.findByLabelText("PIN"), pin);
+    await user.click(
+      screen.getByRole("dialog").querySelector('button[type="submit"]') as HTMLElement,
+    );
+  }
+
+  it("downloads without a dialog when no PIN is required", async () => {
+    vi.mocked(fetchMyEngagement).mockResolvedValueOnce(payload);
+    await openExport();
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledOnce());
+    expect(fetchMyEngagement).toHaveBeenCalledWith();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("prompts for the Reveal PIN when the server requires it, then downloads", async () => {
+    vi.mocked(fetchMyEngagement)
+      .mockRejectedValueOnce(new Error("reveal PIN required to export your data"))
+      .mockResolvedValueOnce(payload);
+    const user = await openExport();
+    await submitPin(user, "1234");
+    await waitFor(() => expect(fetchMyEngagement).toHaveBeenLastCalledWith("1234"));
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledOnce());
+  });
+
+  it("keeps the dialog open with an error on a wrong PIN", async () => {
+    vi.mocked(fetchMyEngagement)
+      .mockRejectedValueOnce(new Error("reveal PIN required to export your data"))
+      .mockRejectedValueOnce(new Error("reveal PIN required to export your data"));
+    const user = await openExport();
+    await submitPin(user, "0000");
+    await waitFor(() => expect(fetchMyEngagement).toHaveBeenLastCalledWith("0000"));
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("That PIN is not right.")).toBeInTheDocument();
+  });
+});
