@@ -88,13 +88,17 @@ export interface FolderHint {
   /** The name with the year, qualifier and any id tag removed. */
   title: string;
   year?: number;
-  /** A bracketed non-year word such as "US" that can lower a title match. */
+  /**
+   * A bracketed country or edition code such as "US" that can lower a title
+   * match. A bracketed word that is part of the name ("Dogs Behaving (Very)
+   * Badly") stays in the title.
+   */
   qualifier?: string;
 }
 
 const YEAR = /[([]\s*((?:18|19|20)\d{2})\s*[)\]]/;
 const BARE_TRAILING_YEAR = /[\s._-]((?:18|19|20)\d{2})$/;
-const QUALIFIER = /[([]\s*([^()[\]\d][^()[\]]{0,15}?)\s*[)\]]/;
+const QUALIFIER = /[([]\s*(\p{Lu}{2,4})\s*[)\]]/u;
 const ID_TAG = /[{[][a-z]+[-=][^}\]]+[}\]]/gi;
 // "Alien 3", "Disc 2": a short word and a number. Such a folder may be a
 // title of its own or may only number its siblings, so it is skipped only
