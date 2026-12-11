@@ -308,9 +308,13 @@ func fixMatchOrdinal(req request) (*store.MediaOrdinal, error) {
 // verifyParentOrdinal refuses a parentKey the candidate's listings did not
 // return, or an ordinal that is not a row under it.
 func (h *Handler) verifyParentOrdinal(ctx context.Context, pluginID, scraperID, candidateID string, ordinal store.MediaOrdinal) error {
-	err := h.identify.VerifyParentOrdinal(ctx, pluginID, scraperID, candidateID, ordinal)
+	return parentOrdinalError(h.identify.VerifyParentOrdinal(ctx, pluginID, scraperID, candidateID, ordinal))
+}
+
+// parentOrdinalError gives each VerifyParentOrdinal refusal its own key.
+func parentOrdinalError(err error) error {
 	if errors.Is(err, identify.ErrOrdinalNotUnderParent) {
-		return &l10n.Error{Key: l10n.FixMatchInvalidParentOrdinal, Err: clientError(err.Error())}
+		return &l10n.Error{Key: l10n.FixMatchOrdinalNotUnderParent, Err: clientError(err.Error())}
 	}
 	return fixMatchChildError(err)
 }
@@ -319,7 +323,7 @@ func (h *Handler) verifyParentOrdinal(ctx context.Context, pluginID, scraperID, 
 // did not choose.
 func fixMatchLookupError(err error) error {
 	if errors.Is(err, scrape.ErrLookupParentRequired) {
-		return &l10n.Error{Key: l10n.FixMatchMissingParent, Err: clientError(err.Error())}
+		return &l10n.Error{Key: l10n.FixMatchParentRequired, Err: clientError(err.Error())}
 	}
 	return err
 }

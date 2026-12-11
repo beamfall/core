@@ -1,6 +1,8 @@
 package graph
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -8,6 +10,7 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 
 	"github.com/beamfall/core/internal/identify"
+	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
@@ -83,7 +86,7 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 		{name: "unknown parent", parent: "missing", sequence: "2", index: 1, message: "parentKey was not returned by the previous level"},
 		{name: "invalid parent", parent: "a/b", sequence: "2", index: 1, message: "invalid parentKey"},
 		{name: "empty parent", parent: "", sequence: "2", index: 1, message: "invalid parentKey"},
-		{name: "ordinal not under parent", parent: "0", sequence: "2", index: 9, message: "parent row has no valid ordinal for this level"},
+		{name: "ordinal not under parent", parent: "0", sequence: "2", index: 9, message: "the chosen parent row lists no item with that sequence and index"},
 		{name: "parent without ordinal", parent: "0", message: "parent row has no valid ordinal for this level"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,5 +125,28 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 	ordinal, err = st.MediaOperatorOrdinal(t.Context(), media.ID)
 	if want := (store.MediaOrdinal{Sequence: "5", Index: 12, Parent: "0"}); err != nil || ordinal == nil || *ordinal != want {
 		t.Fatalf("stored unnumbered-row ordinal = %+v, %v; want %+v", ordinal, err, want)
+	}
+}
+
+// Each apply-time parentKey refusal carries its own l10n key, so Assign can
+// say whether the release, the track or the source is at fault (CORE-4143).
+func TestFixMatchParentRefusalsCarryTheirOwnKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want l10n.Key
+	}{
+		{"unknown parent", parentOrdinalError(scrape.ErrChildParentRow), l10n.FixMatchUnknownParent},
+		{"ordinal not under parent", parentOrdinalError(identify.ErrOrdinalNotUnderParent), l10n.FixMatchOrdinalNotUnderParent},
+		{"parent required", fixMatchLookupError(fmt.Errorf("lookup: %w", scrape.ErrLookupParentRequired)), l10n.FixMatchParentRequired},
+	} {
+		var le *l10n.Error
+		if !errors.As(tc.err, &le) || le.Key != tc.want {
+			t.Errorf("%s: error = %v, want key %s", tc.name, tc.err, tc.want)
+			continue
+		}
+		if en := le.Localize("en"); en == string(tc.want) || en == "" {
+			t.Errorf("%s: English text = %q, want catalog text", tc.name, en)
+		}
 	}
 }
