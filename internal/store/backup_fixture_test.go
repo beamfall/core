@@ -1102,6 +1102,12 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"collection_share.grantee_kind":       "profile",
 		"live_source_identity_key.key_check":  []byte("fixture-live-source-id-key-check"),
 		"live_source_identity_alias.identity": []byte("fixture-live-source-id-alias-001"),
+		"home_layout_document.scope":          "profile",
+		"home_layout_revision.scope":          "profile",
+		"home_layout_revision.revision":       int64(2),
+		"home_layout_revision.kind":           "save",
+		"home_layout_lock.scope":              "profile",
+		"home_layout_lock.mode":               "rows",
 	}[table+"."+column]; ok {
 		return value
 	}
