@@ -10722,6 +10722,11 @@
         "kind": "string"
       },
       {
+        "name": "parentKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
         "name": "pluginID",
         "kind": "string",
         "optional": true
@@ -11173,6 +11178,15 @@
         "nullable": true
       },
       {
+        "name": "detail",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
         "name": "index",
         "kind": "scalar",
         "optional": true,
@@ -11264,6 +11278,11 @@
       {
         "name": "mediaID",
         "kind": "string"
+      },
+      {
+        "name": "parentKey",
+        "kind": "string",
+        "optional": true
       },
       {
         "name": "pluginID",

@@ -1437,6 +1437,7 @@
       "tier": "session",
       "children": [
         "artworkURL",
+        "detail",
         "index",
         "key",
         "label",
