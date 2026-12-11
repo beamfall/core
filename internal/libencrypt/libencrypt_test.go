@@ -3,6 +3,7 @@ package libencrypt
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -932,14 +933,25 @@ func assertSecretAbsent(t *testing.T, store *memStore, needle []byte) {
 	if len(needle) == 0 {
 		t.Fatal("empty needle — test bug")
 	}
+	// Unpadded base64 also matches a padded field, and encoding/json writes
+	// []byte fields as standard base64.
+	encoded := map[string]string{
+		"base64":    base64.RawStdEncoding.EncodeToString(needle),
+		"base64url": base64.RawURLEncoding.EncodeToString(needle),
+		"hex":       hex.EncodeToString(needle),
+		"base32":    base32Encode(needle),
+	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	for ref, val := range store.values {
 		if bytes.Contains([]byte(val), needle) {
 			t.Fatalf("raw key material found in stored secret %q", ref)
 		}
-		if strings.Contains(val, base32Encode(needle)) {
-			t.Fatalf("base32 key material found in stored secret %q", ref)
+		lower := strings.ToLower(val)
+		for form, enc := range encoded {
+			if strings.Contains(val, enc) || (form == "hex" && strings.Contains(lower, enc)) {
+				t.Fatalf("%s key material found in stored secret %q", form, ref)
+			}
 		}
 	}
 }
