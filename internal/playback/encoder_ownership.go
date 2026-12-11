@@ -148,7 +148,7 @@ func (s *Sessions) handoffEncoder(key SessionKey, start *encoderStart, proc *ffm
 	live := s.liveStartLocked(start)
 	if live {
 		h.run, h.proc = run, proc
-		h.currentRung = rung.ID
+		h.currentRung, h.pairRung = rung.ID, run.pair
 		h.baseSegment, h.frontier = segment, segment-1
 		h.started = true
 		h.resumeSeconds = 0
@@ -223,11 +223,22 @@ func (s *Sessions) acceptEndpointFailureLocked(run *encoderRun) bool {
 	}
 }
 
+// notePairFailureLocked turns pairing off for run's session when its
+// second rung's upload failed (CORE-0025). The endpoint failure has already
+// ended the process; the restart that follows runs one rung. It runs before
+// childReapedLocked, so no request can start a paired encoder in between.
+func (s *Sessions) notePairFailureLocked(run *encoderRun) {
+	if run.pair == "" || run.live == nil || run.session == nil || run.live.PairErr() == nil {
+		return
+	}
+	run.session.pairOff = true
+}
+
 func (s *Sessions) childReapedLocked(run *encoderRun) {
 	h := run.session
 	if h.run == run {
 		h.proc = nil
-		h.currentRung = ""
+		h.currentRung, h.pairRung = "", ""
 	}
 	if run.carry == nil || !s.liveStartLocked(run.carry) || run.carry.ctx.Err() != nil {
 		s.releaseEncoderLocked(h)
@@ -437,6 +448,15 @@ reserve:
 	if h.durationSeconds > 0 && h.keyframeTimeline(rung) == nil {
 		segment = h.primed.restartSegment(segment)
 	}
+	// Before the run writes anything: the previous writer has exited and this
+	// run now owns the rung, so the snapshot holds only earlier runs' output.
+	// It covers the pair the process may also emit (CORE-0025), so a request
+	// on either rung sees the run's own frontier. handoffEncoder publishes run
+	// under s.mu after this (CORE-0022).
+	s.mu.Lock()
+	pair := h.pairForLocked(rung).ID
+	s.mu.Unlock()
+	run.preexisting = h.snapshotSegmentsIn(h.dir, segment, rung.ID, pair)
 	// A request abandoning its wait must not kill an encoder that already
 	// serves the session. The run context lifetime belongs to the instance.
 	handoff := func(proc *ffmpeg.HLSProcess) { s.handoffEncoder(key, start, proc, rung, segment) }

@@ -250,6 +250,7 @@ func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSess
 	newL.start = oldL.start
 	newL.writing = oldL.writing
 	newL.currentRung = oldL.currentRung
+	newL.pairRung = oldL.pairRung
 	newL.deliveredRung = oldL.deliveredRung
 	newL.baseSegment = oldL.baseSegment
 	newL.frontier = oldL.frontier
