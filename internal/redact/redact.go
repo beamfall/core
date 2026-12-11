@@ -6,6 +6,7 @@ package redact
 import (
 	"net/netip"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -141,4 +142,128 @@ func isAddress(s string) bool {
 	}
 	_, err := netip.ParseAddrPort(s)
 	return err == nil
+}
+
+// LibraryMarker replaces a path inside a Library root folder.
+const LibraryMarker = "[LIBRARY]"
+
+// LibraryPaths returns s with every path inside one of roots replaced by
+// LibraryMarker, root and remainder together: folder and file names in a
+// Library are the operator's own data and stay on the server (CORE-2015).
+// A root is matched as written, as LogLine leaves it (a home folder root
+// keeps only [USER]), and with the doubled backslashes of a quoted log value.
+// Inside a quoted value the path runs to the closing quote, so a name with
+// spaces is removed whole; elsewhere it runs to the next space or quote. It
+// fails closed: text after a path in the same quoted value goes too.
+func LibraryPaths(s string, roots []string) string {
+	needles := libraryNeedles(roots)
+	if len(needles) == 0 {
+		return s
+	}
+	var b strings.Builder
+	done := 0
+	for {
+		start, needle := nextLibraryPath(s, done, needles)
+		if start < 0 {
+			break
+		}
+		b.WriteString(s[done:start])
+		b.WriteString(LibraryMarker)
+		done = libraryPathEnd(s, start, start+len(needle))
+	}
+	if done == 0 {
+		return s
+	}
+	b.WriteString(s[done:])
+	return b.String()
+}
+
+// libraryNeedles returns every form a root may take in a kept log line,
+// longest first so a nested root never leaves its parent's tail behind. A
+// root that trims to nothing (the filesystem root) is skipped: it would match
+// every absolute path, URL paths included.
+func libraryNeedles(roots []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(v string) {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	for _, root := range roots {
+		root = strings.TrimRight(root, `/\`)
+		if len(root) < 2 || (len(root) == 2 && root[1] == ':') {
+			continue
+		}
+		for _, form := range []string{root, LogLine(root)} {
+			add(form)
+			add(strings.ReplaceAll(form, `\`, `\\`))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
+
+// nextLibraryPath finds the earliest needle at or after from that ends on a
+// path boundary, so /media/tv never matches inside /media/tv2.
+func nextLibraryPath(s string, from int, needles []string) (int, string) {
+	best, bestNeedle := -1, ""
+	for _, needle := range needles {
+		for at := from; at < len(s); {
+			i := strings.Index(s[at:], needle)
+			if i < 0 {
+				break
+			}
+			i += at
+			if end := i + len(needle); end == len(s) || !pathNameByte(s[end]) {
+				if best < 0 || i < best {
+					best, bestNeedle = i, needle
+				}
+				break
+			}
+			at = i + 1
+		}
+	}
+	return best, bestNeedle
+}
+
+func pathNameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '-' || c == '_' || c == '.' || c == '~' || c >= 0x80
+}
+
+// libraryPathEnd returns where the path that starts at start ends: at the
+// closing quote when start sits inside a quoted value, else at the next space
+// or quote.
+func libraryPathEnd(s string, start, from int) int {
+	if insideQuote(s[:start]) {
+		for i := from; i < len(s); i++ {
+			switch s[i] {
+			case '\\':
+				i++
+			case '"':
+				return i
+			}
+		}
+		return len(s)
+	}
+	if i := strings.IndexAny(s[from:], " \t\r\n\"'"); i >= 0 {
+		return from + i
+	}
+	return len(s)
+}
+
+// insideQuote reports whether prefix leaves a double-quoted value open.
+func insideQuote(prefix string) bool {
+	open := false
+	for i := 0; i < len(prefix); i++ {
+		switch {
+		case open && prefix[i] == '\\':
+			i++
+		case prefix[i] == '"':
+			open = !open
+		}
+	}
+	return open
 }

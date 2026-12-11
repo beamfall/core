@@ -5033,7 +5033,8 @@ func dispatchFieldBlock151(dispatch *fieldDispatchContext) response {
 	req := dispatch.req
 	fields := dispatch.fields
 	if fields["serverlogs"] {
-		if resp := resolveField(dispatch, "serverlogs", h.serverLogs(req), nil); len(resp.Errors) > 0 {
+		logs, err := h.serverLogs(dispatch.ctx, req)
+		if resp := resolveField(dispatch, "serverlogs", logs, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -5088,7 +5089,7 @@ func dispatchFieldBlock153(dispatch *fieldDispatchContext) response {
 		}
 	}
 	if fields["diagnosticsbundle"] {
-		bundle, err := h.diagnosticsBundle(req)
+		bundle, err := h.diagnosticsBundle(dispatch.ctx, req)
 		if resp := resolveField(dispatch, "diagnosticsbundle", bundle, err); len(resp.Errors) > 0 {
 			return resp
 		}
