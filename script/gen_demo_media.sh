@@ -69,11 +69,24 @@ probe_text() {
   ffprobe -v error "$@" -of default=noprint_wrappers=1:nokey=1 | awk 'NR == 1 { print $0 }'
 }
 
+# Each demo Library has its own root (matches demoLibraryRoot in sqlite.go).
+media_dir() {
+  local dir
+  case "$1" in
+    media-demo-orbit|media-demo-aurora) dir="$out_dir/library-demo-archive" ;;
+    media-demo-guarded-*) dir="$out_dir/library-demo-guarded" ;;
+    *) dir="$out_dir/library-demo-open" ;;
+  esac
+  mkdir -p "$dir"
+  printf '%s' "$dir"
+}
+
 generate_direct() {
   local media_id="$1"
   local frequency="$2"
   local duration="$3"
-  local path="$out_dir/$media_id.mp4"
+  local path
+  path="$(media_dir "$media_id")/$media_id.mp4"
   ffmpeg -v error \
     -f lavfi -i "testsrc2=size=640x360:rate=24:duration=$duration" \
     -f lavfi -i "sine=frequency=$frequency:duration=$duration" \
@@ -90,7 +103,8 @@ generate_transcode_only() {
   local media_id="$1"
   local frequency="$2"
   local duration="$3"
-  local path="$out_dir/$media_id.ts"
+  local path
+  path="$(media_dir "$media_id")/$media_id.ts"
   ffmpeg -v error \
     -f lavfi -i "smptebars=size=640x360:rate=24:duration=$duration" \
     -f lavfi -i "sine=frequency=$frequency:duration=$duration" \

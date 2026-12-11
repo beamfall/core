@@ -276,3 +276,41 @@ func TestAcceptanceSeedRegistersPlayableAssetsUnderLibraryRoots(t *testing.T) {
 		}
 	}
 }
+
+func TestDemoSeedGivesEachLibraryItsOwnNonOverlappingRoot(t *testing.T) {
+	ctx := context.Background()
+	dataDir := migratedDataDir(t)
+	st, err := Open(ctx, dataDir, Options{SeedProfile: SeedProfileDemo})
+	if err != nil {
+		t.Fatalf("Open(demo): %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	seed := demoSeed(dataDir, time.Now())
+	inside := func(root, path string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	rootOf := make(map[LibraryID]string, len(seed.libraries))
+	for _, library := range seed.libraries {
+		roots, err := libraryRootsSQL(ctx, st.catalogR, library.ID)
+		if err != nil || len(roots) != 1 {
+			t.Fatalf("library %s roots = %v, %v; want exactly one", library.ID, roots, err)
+		}
+		rootOf[library.ID] = roots[0]
+		for other, root := range rootOf {
+			if other != library.ID && (inside(root, roots[0]) || inside(roots[0], root)) {
+				t.Errorf("roots of %s (%s) and %s (%s) overlap", library.ID, roots[0], other, root)
+			}
+		}
+	}
+	libraryOf := make(map[MediaID]LibraryID, len(seed.media))
+	for _, m := range seed.media {
+		libraryOf[m.ID] = m.LibraryID
+	}
+	for _, file := range seed.mediaFiles {
+		if !inside(rootOf[libraryOf[file.MediaID]], file.Path) {
+			t.Errorf("%s at %s is outside its Library root %s", file.MediaID, file.Path, rootOf[libraryOf[file.MediaID]])
+		}
+	}
+}
