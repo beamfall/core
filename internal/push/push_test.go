@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -159,5 +161,22 @@ func TestPayloadCarriesOnlyTypeAndEventID(t *testing.T) {
 	}
 	if _, ok := m["eventId"]; !ok {
 		t.Fatal("payload missing eventId")
+	}
+}
+
+type goneBackend struct{}
+
+func (goneBackend) Send(context.Context, string, Payload) error { return ErrPushTokenGone }
+
+func TestFanoutRunsOnGoneForGoneTokenOnly(t *testing.T) {
+	d := NewDispatcher(map[PushPlatform]Backend{PlatformAPNs: goneBackend{}, PlatformFCM: &recordingBackend{}})
+	var gone atomic.Int32
+	onGone := func(context.Context) { gone.Add(1) }
+	_ = d.Fanout(t.Context(), []Target{
+		{Platform: PlatformAPNs, Token: "a", OnGone: onGone},
+		{Platform: PlatformFCM, Token: "b", OnGone: onGone},
+	}, Payload{Type: "x", EventID: strings.Repeat("A", 26)})
+	if gone.Load() != 1 {
+		t.Fatalf("OnGone ran %d times, want 1", gone.Load())
 	}
 }

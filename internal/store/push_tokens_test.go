@@ -119,3 +119,31 @@ func TestDevicePushTokensForProfileEmpty(t *testing.T) {
 		t.Fatalf("expected empty, got %+v", tokens)
 	}
 }
+
+func TestDeleteDevicePushTokenIsScopedToDeviceProfileAndToken(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	if err := st.UpsertDevicePushToken(ctx, DevicePushToken{
+		DeviceID: "device-tv", ProfileID: "profile-default", Platform: "apns", Token: "tok-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		dev  DeviceID
+		prof ProfileID
+		tok  string
+	}{{"device-other", "profile-default", "tok-1"}, {"device-tv", "profile-other", "tok-1"}, {"device-tv", "profile-default", "tok-old"}} {
+		if ok, err := st.DeleteDevicePushToken(ctx, c.dev, c.prof, c.tok); err != nil || ok {
+			t.Fatalf("out-of-scope delete %+v: ok=%v err=%v", c, ok, err)
+		}
+	}
+	if got, _ := st.DevicePushTokensForProfile(ctx, "profile-default"); len(got) != 1 {
+		t.Fatalf("out-of-scope delete removed the row: %+v", got)
+	}
+	if ok, err := st.DeleteDevicePushToken(ctx, "device-tv", "profile-default", "tok-1"); err != nil || !ok {
+		t.Fatalf("scoped delete: ok=%v err=%v", ok, err)
+	}
+	if got, _ := st.DevicePushTokensForProfile(ctx, "profile-default"); len(got) != 0 {
+		t.Fatalf("row survived: %+v", got)
+	}
+}

@@ -60,7 +60,15 @@ func sendSubscriptionNotifications(ctx context.Context, st *store.Store, dispatc
 		}
 		targets := make([]push.Target, 0, len(tokens))
 		for _, token := range tokens {
-			targets = append(targets, push.Target{Platform: push.PushPlatform(token.Platform), Token: token.Token})
+			targets = append(targets, push.Target{
+				Platform: push.PushPlatform(token.Platform),
+				Token:    token.Token,
+				OnGone: func(ctx context.Context) {
+					if _, err := st.DeleteDevicePushToken(ctx, token.DeviceID, token.ProfileID, token.Token); err != nil {
+						logger.Warn("gone push token removal failed", "event", n.ID)
+					}
+				},
+			})
 		}
 		if err := dispatcher.Fanout(ctx, targets, push.Payload{Type: string(n.Kind), EventID: n.ID}); err != nil {
 			// Delivery errors stay out of the log; the event ID identifies the miss.

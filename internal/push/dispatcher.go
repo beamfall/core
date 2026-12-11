@@ -127,6 +127,9 @@ func (d *Dispatcher) SendTo(ctx context.Context, platform PushPlatform, token st
 type Target struct {
 	Platform PushPlatform
 	Token    string
+	// OnGone, when set, runs after the proxy answers 410 (ErrPushTokenGone) so
+	// the owner can forget the token and never retry it.
+	OnGone func(ctx context.Context)
 }
 
 // Fanout dispatches one payload to every target, best-effort: a failure to one
@@ -146,6 +149,9 @@ func (d *Dispatcher) Fanout(ctx context.Context, targets []Target, payload Paylo
 		go func(i int, t Target) {
 			defer wg.Done()
 			if err := d.SendTo(ctx, t.Platform, t.Token, payload); err != nil {
+				if errors.Is(err, ErrPushTokenGone) && t.OnGone != nil {
+					t.OnGone(ctx)
+				}
 				errs[i] = fmt.Errorf("platform %s: %w", t.Platform, err)
 			}
 		}(i, t)

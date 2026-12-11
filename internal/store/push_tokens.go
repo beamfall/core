@@ -66,6 +66,36 @@ func (s *Store) UpsertDevicePushToken(ctx context.Context, t DevicePushToken) er
 	return err
 }
 
+// DeleteDevicePushToken removes the registration for one device when it still
+// holds token and belongs to profileID. Scoping to (device, profile, token)
+// means a stale 410 for an old token cannot delete a token the device has since
+// refreshed, and one profile's device cannot clear another's. It returns
+// whether a row was removed; a missing row is not an error.
+func (s *Store) DeleteDevicePushToken(ctx context.Context, deviceID DeviceID, profileID ProfileID, token string) (bool, error) {
+	if deviceID == "" {
+		return false, ValidationError("device ID is required")
+	}
+	if profileID == "" {
+		return false, ValidationError("profile ID is required")
+	}
+	if token == "" {
+		return false, ValidationError("push token is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	res, err := s.catalogW.ExecContext(ctx,
+		`DELETE FROM device_push_token WHERE device_id = ? AND profile_id = ? AND token = ?`,
+		string(deviceID), string(profileID), token)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // DevicePushTokensForProfile returns every current push token registered to the
 // given Profile's enrolled devices — the dispatch fan-out read (ADR-0039 §2.3:
 // "fanned out as a push notification to all enrolled devices of every adult
