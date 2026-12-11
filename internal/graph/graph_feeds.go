@@ -430,6 +430,17 @@ func (h *Handler) visibleSubscription(ctx context.Context, scope auth.Scope, id 
 
 const activitySubscriptionDownloadPolicy = "subscription.download_policy"
 
+// subscriptionActivityTarget is the activity-log target ID for a
+// Subscription. The log lives in the shared events DB, which never names an
+// Encrypted Library Subscription (CORE-3811), so such an entry carries only
+// its Library.
+func subscriptionActivityTarget(subscription store.Subscription) string {
+	if subscription.Encrypted {
+		return ""
+	}
+	return string(subscription.ID)
+}
+
 // setSubscriptionDownloadPolicy changes the policy (manager-gated in
 // dispatch, like setSubscriptionRetention).
 func (h *Handler) setSubscriptionDownloadPolicy(ctx context.Context, scope auth.Scope, req request) (SubscriptionInfo, error) {
@@ -454,7 +465,7 @@ func (h *Handler) setSubscriptionDownloadPolicy(ctx context.Context, scope auth.
 		}
 		return SubscriptionInfo{}, err
 	}
-	if err := h.logActivity(ctx, scope, activitySubscriptionDownloadPolicy, "subscription", string(subscription.ID), subscription.LibraryID); err != nil {
+	if err := h.logActivity(ctx, scope, activitySubscriptionDownloadPolicy, "subscription", subscriptionActivityTarget(subscription), subscription.LibraryID); err != nil {
 		return SubscriptionInfo{}, err
 	}
 	h.pollSubscription(ctx, subscription.ID)

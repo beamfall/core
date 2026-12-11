@@ -1,7 +1,10 @@
 package graph
 
 import (
+	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/beamfall/core/internal/libencrypt"
@@ -71,5 +74,67 @@ func TestEncryptedLibrarySubscriptionsThroughGraph(t *testing.T) {
 	}
 	if resp := postGraphJSON(t, handler, authorizeManager, list, vars); len(resp.Errors) == 0 {
 		t.Fatal("subscriptions of a sealed plane succeeded, want a refusal")
+	}
+}
+
+// TestEncryptedLibrarySubscriptionActivityOmitsItsID changes an Encrypted
+// Library Subscription's retention and download policy through the graph and
+// proves both mutations are audited against the Library alone: the shared
+// events DB never holds the Subscription ID (CORE-3811).
+func TestEncryptedLibrarySubscriptionActivityOmitsItsID(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	handler := newTestHandlerWithStore(st)
+	mgr := libencrypt.NewManagerWithParams(newMemSecretStore(), libencrypt.TestArgon2Params)
+	handler.SetLibEncrypt(mgr)
+	libraryID := newEncryptedLibrary(t, st)
+	if _, err := mgr.Provision(libraryID, libencrypt.UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, store.LibraryID(libraryID), handler.libEncryptDBCipher()); err != nil {
+		t.Fatal(err)
+	}
+	var added SubscriptionInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation Add($library: String!) { addSubscription(libraryID: $library, feedURL: "https://feeds.example.com/private") { id } }`,
+		map[string]any{"library": libraryID}, "addSubscription", &added)
+	var updated SubscriptionInfo
+	execGraph(t, handler, authorizeManager,
+		`mutation Retention($id: String!) { setSubscriptionRetention(id: $id, kind: "keep-last-n", n: 2) { id } }`,
+		map[string]any{"id": added.ID}, "setSubscriptionRetention", &updated)
+	execGraph(t, handler, authorizeManager,
+		`mutation Policy($id: String!) { setSubscriptionDownloadPolicy(id: $id, downloadPolicy: "new-only") { id } }`,
+		map[string]any{"id": added.ID}, "setSubscriptionDownloadPolicy", &updated)
+
+	entries, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: store.LibraryFilter{AllLibraries: true, Revealed: true}, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := map[string]bool{}
+	for _, entry := range entries {
+		if entry.TargetType == "subscription" && entry.LibraryID == store.LibraryID(libraryID) {
+			audited[entry.Action] = true
+		}
+	}
+	if !audited[store.ActivitySubscriptionRetention] || !audited[activitySubscriptionDownloadPolicy] {
+		t.Fatalf("activity entries = %+v, want retention and download-policy entries for the Library", entries)
+	}
+	events, err := filepath.Glob(filepath.Join(dataDir, "db", "events.db*"))
+	if err != nil || len(events) == 0 {
+		t.Fatalf("events DB files = %v, %v", events, err)
+	}
+	for _, path := range events {
+		raw, err := os.ReadFile(path) // #nosec G304 -- test-owned file
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(added.ID)) {
+			t.Errorf("%s holds the Encrypted Library Subscription ID %q", path, added.ID)
+		}
 	}
 }

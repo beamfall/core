@@ -26,6 +26,8 @@ func (h feedHooks) ProbeFeed(ctx context.Context, feedURL string) (graph.FeedPro
 
 func (h feedHooks) PollSubscriptionNow(ctx context.Context, id store.SubscriptionID) {
 	if err := h.poller.PollSubscriptionNow(ctx, id); err != nil && h.logger != nil {
-		h.logger.WarnContext(ctx, "subscription refresh could not start", "subscription", string(id))
+		// The ID is not logged: a refresh that cannot start may name an
+		// Encrypted Library Subscription whose plane is sealed (CORE-3811).
+		h.logger.WarnContext(ctx, "subscription refresh could not start", "error", err)
 	}
 }

@@ -4586,7 +4586,7 @@ func (h *Handler) setSubscriptionRetention(ctx context.Context, scope auth.Scope
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}
-	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionRetention, "subscription", string(id), updated.LibraryID); err != nil {
+	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionRetention, "subscription", subscriptionActivityTarget(subscription), updated.LibraryID); err != nil {
 		return SubscriptionInfo{}, err
 	}
 	return h.subscriptionInfo(ctx, scope, updated)
@@ -4624,7 +4624,7 @@ func (h *Handler) associateSubscriptionEntry(ctx context.Context, scope auth.Sco
 	if err != nil {
 		return SubscriptionEntryAssociationInfo{}, err
 	}
-	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionEntryAssociation, "subscription", string(id), subscription.LibraryID); err != nil {
+	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionEntryAssociation, "subscription", subscriptionActivityTarget(subscription), subscription.LibraryID); err != nil {
 		return SubscriptionEntryAssociationInfo{}, err
 	}
 	return SubscriptionEntryAssociationInfo{
