@@ -193,6 +193,11 @@ var originalScopedFields = []string{
 	"savetheme",             // CORE-1178
 	"deletetheme",           // CORE-1178
 	"setserverdefaulttheme", // CORE-1178
+	"bookmarks",             // CORE-3671
+	"createbookmark",        // CORE-3671
+	"updatebookmark",        // CORE-3671
+	"deletebookmark",        // CORE-3671
+	"mediasharelinks",       // CORE-3671
 	"navoverride",           // WEB-5J (ADR-0061 §Layout editor): current nav/layout override blob
 	"navoverridehistory",    // WEB-5J (ADR-0061 §Layout editor): audit log of prior overrides
 	"setnavoverride",        // WEB-5J (ADR-0061 §Layout editor): apply partial override patch

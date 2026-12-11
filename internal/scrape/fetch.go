@@ -533,6 +533,10 @@ type FeedEntry struct {
 	DurationSeconds int64
 	// ArtworkURL is the entry's own itunes:image ("" when absent).
 	ArtworkURL string
+	// Link is the entry's own web page: RSS <link>, or the Atom alternate
+	// link ("" when absent). It is raw feed text; run it through
+	// PublicShareLink before storing or showing it.
+	Link string
 }
 
 // FeedDocument is a parsed feed: channel metadata plus its entries in
@@ -748,6 +752,7 @@ func rssEntryOf(item *xmlNode) FeedEntry {
 		PublishedAt:     parseFeedTime(childText(item, "pubDate")),
 		DurationSeconds: parseFeedDuration(childText(item, "itunes:duration")),
 		ArtworkURL:      directChildAttr(item, "itunes:image", "href"),
+		Link:            strings.TrimSpace(childText(item, "link")),
 	}
 	if entry.Description == "" {
 		entry.Description = childText(item, "itunes:summary")
@@ -773,6 +778,7 @@ func atomEntryOf(item *xmlNode) FeedEntry {
 		PublishedAt:     parseFeedTime(childText(item, "published")),
 		DurationSeconds: parseFeedDuration(childText(item, "itunes:duration")),
 		ArtworkURL:      directChildAttr(item, "itunes:image", "href"),
+		Link:            atomEntryLink(item),
 	}
 	if entry.PublishedAt.IsZero() {
 		entry.PublishedAt = parseFeedTime(childText(item, "updated"))

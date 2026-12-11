@@ -478,6 +478,15 @@
       ]
     },
     {
+      "field": "bookmarks",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "items",
+        "total"
+      ]
+    },
+    {
       "field": "browseserverfolders",
       "effect": "read",
       "tier": "admin",
@@ -836,6 +845,19 @@
       ]
     },
     {
+      "field": "createbookmark",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "createdAt",
+        "id",
+        "mediaID",
+        "note",
+        "positionSeconds",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "createchannel",
       "effect": "write",
       "tier": "session",
@@ -1097,6 +1119,11 @@
         "subtitleLanguages",
         "subtitleMode"
       ]
+    },
+    {
+      "field": "deletebookmark",
+      "effect": "write",
+      "tier": "session"
     },
     {
       "field": "deletechannel",
@@ -2529,6 +2556,16 @@
       ]
     },
     {
+      "field": "mediasharelinks",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "feedURL",
+        "itemURL",
+        "websiteURL"
+      ]
+    },
+    {
       "field": "mediatracks",
       "effect": "read",
       "tier": "session",
@@ -2621,6 +2658,7 @@
       "effect": "read",
       "tier": "session",
       "children": [
+        "bookmarks",
         "collections",
         "complete",
         "connections",
@@ -6928,6 +6966,19 @@
         "provisioned",
         "sealed",
         "unsealMode"
+      ]
+    },
+    {
+      "field": "updatebookmark",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "createdAt",
+        "id",
+        "mediaID",
+        "note",
+        "positionSeconds",
+        "updatedAt"
       ]
     },
     {

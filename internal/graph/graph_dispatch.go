@@ -542,6 +542,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	171: dispatchFieldBlock171,
 	172: dispatchFieldBlock172,
 	173: dispatchFieldBlock173,
+	174: dispatchFieldBlock174,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -611,6 +612,11 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"savetheme":                          newFieldHandler("saveTheme", "saveTheme", fieldMutation, roleSession, 173),
 	"deletetheme":                        newFieldHandler("deleteTheme", "deleteTheme", fieldMutation, roleSession, 173),
 	"setserverdefaulttheme":              newFieldHandler("setServerDefaultTheme", "setServerDefaultTheme", fieldMutation, roleSession|roleAdmin, 173),
+	"bookmarks":                          newFieldHandler("bookmarks", "bookmarks", fieldRead, roleSession, 174),
+	"mediasharelinks":                    newFieldHandler("mediaShareLinks", "mediaShareLinks", fieldRead, roleSession, 174),
+	"createbookmark":                     newFieldHandler("createBookmark", "createBookmark", fieldMutation, roleSession, 174),
+	"updatebookmark":                     newFieldHandler("updateBookmark", "updateBookmark", fieldMutation, roleSession, 174),
+	"deletebookmark":                     newFieldHandler("deleteBookmark", "deleteBookmark", fieldMutation, roleSession, 174),
 	"homelayout":                         newFieldHandler("homeLayout", "homeLayout", fieldRead, roleSession, 158),
 	"homefocus":                          newFieldHandler("homeFocus", "homeFocus", fieldRead, roleSession, 158),
 	"savehomefocus":                      newFieldHandler("saveHomeFocus", "saveHomeFocus", fieldMutation, roleSession, 158),
@@ -5692,6 +5698,44 @@ func dispatchFieldBlock173(dispatch *fieldDispatchContext) response {
 	if fields["resolvedtheme"] {
 		result, err := h.resolvedTheme(ctx, scope)
 		if resp := resolveField(dispatch, "resolvedtheme", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock174 resolves the session Profile's bookmarks and a Media's
+// public share links (CORE-3671).
+func dispatchFieldBlock174(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["createbookmark"] {
+		result, err := h.createBookmark(ctx, scope, req)
+		if resp := resolveField(dispatch, "createbookmark", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["updatebookmark"] {
+		result, err := h.updateBookmark(ctx, scope, req)
+		if resp := resolveField(dispatch, "updatebookmark", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["deletebookmark"] {
+		result, err := h.deleteBookmark(ctx, scope, req)
+		if resp := resolveField(dispatch, "deletebookmark", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["bookmarks"] {
+		result, err := h.bookmarks(ctx, scope, req)
+		if resp := resolveField(dispatch, "bookmarks", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["mediasharelinks"] {
+		result, err := h.mediaShareLinks(ctx, scope, req)
+		if resp := resolveField(dispatch, "mediasharelinks", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

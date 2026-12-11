@@ -140,6 +140,11 @@
     "tier": "session"
   },
   {
+    "field": "bookmarks",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "browseserverfolders",
     "effect": "read",
     "tier": "admin"
@@ -305,6 +310,11 @@
     "tier": "admin"
   },
   {
+    "field": "createbookmark",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "createchannel",
     "effect": "write",
     "tier": "session"
@@ -372,6 +382,11 @@
   {
     "field": "currentsession",
     "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "deletebookmark",
+    "effect": "write",
     "tier": "session"
   },
   {
@@ -866,6 +881,11 @@
   },
   {
     "field": "mediarelations",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "mediasharelinks",
     "effect": "read",
     "tier": "session"
   },
@@ -2198,6 +2218,11 @@
     "field": "unsealencryptedlibrary",
     "effect": "write",
     "tier": "admin"
+  },
+  {
+    "field": "updatebookmark",
+    "effect": "write",
+    "tier": "session"
   },
   {
     "field": "updatechannel",

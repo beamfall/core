@@ -68,7 +68,25 @@ type FeedCatalogEntry struct {
 	Position int
 	// FeedTitle is the channel title, used for the Media's grouping metadata.
 	FeedTitle string
+	// Link is the entry's public web page and FeedLink the channel website
+	// (CORE-3671). The poller passes only links that already cleared the
+	// public-share check, or ""; the store keeps them for mediaShareLinks.
+	Link     string
+	FeedLink string
 }
+
+// shareLinkColumnValue keeps a link inside the link_url column cap; a longer
+// one is dropped rather than truncated into a different URL.
+func shareLinkColumnValue(link string) string {
+	link = strings.TrimSpace(link)
+	if len(link) > maxShareLinkColumnBytes {
+		return ""
+	}
+	return link
+}
+
+// maxShareLinkColumnBytes matches the link_url CHECK in catalog 0193.
+const maxShareLinkColumnBytes = 2048
 
 // SubscriptionEntry is a catalogued feed entry bound to its Media.
 type SubscriptionEntry struct {
@@ -223,6 +241,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 	created := []SubscriptionEntry{}
 	minted := []MediaID{}
 	feedTitle := ""
+	feedLink, sawEntry := "", false
 	// Insert oldest first so rowid DESC (the recently-added order) lists the
 	// newest entry first; feeds publish newest-first, so ties keep feed order.
 	ordered := slices.Clone(entries)
@@ -239,6 +258,9 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 		}
 		if feedTitle == "" {
 			feedTitle = strings.TrimSpace(entry.FeedTitle)
+		}
+		if !sawEntry {
+			feedLink, sawEntry = shareLinkColumnValue(entry.FeedLink), true
 		}
 		title := strings.TrimSpace(entry.Title)
 		if mediaID, ok := known[guid]; ok {
@@ -302,11 +324,11 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO subscription_entry(subscription_id, guid, media_id, feed_position, published_at_ms,
-			  first_seen_at_ms, enclosure_url, enclosure_type, enclosure_length, download_state, download_path)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			  first_seen_at_ms, enclosure_url, enclosure_type, enclosure_length, download_state, download_path, link_url)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, row.SubscriptionID, row.GUID, row.MediaID, row.FeedPosition, unixMilliOrZero(row.PublishedAt),
 			row.FirstSeenAt.UnixMilli(), row.EnclosureURL, row.EnclosureType, row.EnclosureLength,
-			row.DownloadState, row.DownloadPath); err != nil {
+			row.DownloadState, row.DownloadPath, shareLinkColumnValue(entry.Link)); err != nil {
 			return nil, nil, nil, err
 		}
 		if rebound {
@@ -318,6 +340,13 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 	}
 	// Callers see the feed's own order regardless of insertion order.
 	slices.SortStableFunc(created, func(a, b SubscriptionEntry) int { return a.FeedPosition - b.FeedPosition })
+	if sawEntry {
+		// The channel website follows the feed on every poll that lists an
+		// entry, so a removed or newly credentialed link stops being shared.
+		if _, err := tx.ExecContext(ctx, `UPDATE subscription SET link_url = ? WHERE id = ? AND link_url <> ?`, feedLink, subscription.ID, feedLink); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	if subscription.Title == "" && feedTitle != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE subscription SET title = ? WHERE id = ? AND title = ''`, feedTitle, subscription.ID); err != nil {
 			return nil, nil, nil, err
@@ -356,10 +385,10 @@ func refreshSubscriptionEntryTx(ctx context.Context, tx *sql.Tx, id Subscription
 		UPDATE subscription_entry
 		SET feed_position = ?,
 		    published_at_ms = CASE WHEN ? > 0 THEN ? ELSE published_at_ms END,
-		    enclosure_url = ?, enclosure_type = ?, enclosure_length = ?
+		    enclosure_url = ?, enclosure_type = ?, enclosure_length = ?, link_url = ?
 		WHERE subscription_id = ? AND guid = ?
 	`, entry.Position, pubMS, pubMS, entry.EnclosureURL, entry.EnclosureType,
-		max(0, entry.EnclosureLength), id, guid); err != nil {
+		max(0, entry.EnclosureLength), shareLinkColumnValue(entry.Link), id, guid); err != nil {
 		return err
 	}
 	if title != "" {

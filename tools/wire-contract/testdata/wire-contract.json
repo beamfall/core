@@ -158,6 +158,11 @@
       "tier": "session"
     },
     {
+      "field": "bookmarks",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "browseserverfolders",
       "effect": "read",
       "tier": "admin"
@@ -328,6 +333,11 @@
       "tier": "admin"
     },
     {
+      "field": "createbookmark",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "createchannel",
       "effect": "write",
       "tier": "session"
@@ -400,6 +410,11 @@
     {
       "field": "currentsession",
       "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "deletebookmark",
+      "effect": "write",
       "tier": "session"
     },
     {
@@ -924,6 +939,11 @@
     },
     {
       "field": "mediarelations",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "mediasharelinks",
       "effect": "read",
       "tier": "session"
     },
@@ -2351,6 +2371,11 @@
       "field": "unsealencryptedlibrary",
       "effect": "write",
       "tier": "admin"
+    },
+    {
+      "field": "updatebookmark",
+      "effect": "write",
+      "tier": "session"
     },
     {
       "field": "updatechannel",
@@ -5143,6 +5168,76 @@
         },
         {
           "name": "kind",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "bookmarks",
+      "kind": "object",
+      "children": [
+        {
+          "name": "items",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaID",
+                "kind": "scalar"
+              },
+              {
+                "name": "note",
+                "kind": "scalar"
+              },
+              {
+                "name": "positionSeconds",
+                "kind": "scalar"
+              },
+              {
+                "name": "updatedAt",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "note",
+              "kind": "scalar"
+            },
+            {
+              "name": "positionSeconds",
+              "kind": "scalar"
+            },
+            {
+              "name": "updatedAt",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "total",
           "kind": "scalar"
         }
       ]
@@ -9360,6 +9455,36 @@
       ]
     },
     {
+      "field": "createbookmark",
+      "kind": "object",
+      "children": [
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "note",
+          "kind": "scalar"
+        },
+        {
+          "name": "positionSeconds",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "createchannel",
       "kind": "object",
       "children": [
@@ -10677,6 +10802,10 @@
           "optional": true
         }
       ]
+    },
+    {
+      "field": "deletebookmark",
+      "kind": "scalar"
     },
     {
       "field": "deletechannel",
@@ -26193,6 +26322,27 @@
       ]
     },
     {
+      "field": "mediasharelinks",
+      "kind": "object",
+      "children": [
+        {
+          "name": "feedURL",
+          "kind": "scalar",
+          "nullable": true
+        },
+        {
+          "name": "itemURL",
+          "kind": "scalar",
+          "nullable": true
+        },
+        {
+          "name": "websiteURL",
+          "kind": "scalar",
+          "nullable": true
+        }
+      ]
+    },
+    {
       "field": "mediatracks",
       "kind": "object",
       "arguments": [
@@ -27715,6 +27865,66 @@
       "field": "myengagement",
       "kind": "object",
       "children": [
+        {
+          "name": "bookmarks",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaID",
+                "kind": "scalar"
+              },
+              {
+                "name": "note",
+                "kind": "scalar"
+              },
+              {
+                "name": "positionSeconds",
+                "kind": "scalar"
+              },
+              {
+                "name": "updatedAt",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "note",
+              "kind": "scalar"
+            },
+            {
+              "name": "positionSeconds",
+              "kind": "scalar"
+            },
+            {
+              "name": "updatedAt",
+              "kind": "scalar"
+            }
+          ]
+        },
         {
           "name": "collections",
           "kind": "list",
@@ -86508,6 +86718,36 @@
           "name": "unsealMode",
           "kind": "scalar",
           "optional": true
+        }
+      ]
+    },
+    {
+      "field": "updatebookmark",
+      "kind": "object",
+      "children": [
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "note",
+          "kind": "scalar"
+        },
+        {
+          "name": "positionSeconds",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar"
         }
       ]
     },

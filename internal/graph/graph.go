@@ -7983,6 +7983,8 @@ var queryFields = map[string]bool{
 	"themes":                 true, // CORE-1178: the session Profile's custom themes
 	"serverdefaulttheme":     true, // CORE-1178: the server-default theme layer
 	"resolvedtheme":          true, // CORE-1178: the session Profile's resolved theme
+	"bookmarks":              true, // CORE-3671: the session Profile's bookmarks, per Media or all
+	"mediasharelinks":        true, // CORE-3671: a visible Media's public, credential-free share links
 	"homefocus":              true, // CORE-3664: read the session Profile's Focus settings
 	"homelayout":             true, // CORE-1972: the session Profile's Home layout
 	"homeconfig":             true, // Home customization: read effective Home config or owner template
@@ -8188,6 +8190,9 @@ var mutationFields = map[string]bool{
 	"setclientpref":                      true,
 	"savetheme":                          true, // CORE-1178: create or replace an own-Profile theme
 	"deletetheme":                        true, // CORE-1178: delete an own-Profile theme
+	"createbookmark":                     true, // CORE-3671: bookmark a moment in a visible Media
+	"updatebookmark":                     true, // CORE-3671: edit an own-Profile bookmark
+	"deletebookmark":                     true, // CORE-3671: delete an own-Profile bookmark
 	"setserverdefaulttheme":              true, // CORE-1178: owner sets the server default theme
 	"savehomefocus":                      true, // CORE-3664: save modes and the schedule
 	"switchhomefocus":                    true, // CORE-3664: switch the active mode
