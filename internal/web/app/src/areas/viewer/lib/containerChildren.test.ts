@@ -57,6 +57,50 @@ describe("nextUpChild", () => {
   });
 });
 
+describe("nextUpChild with a sequence-0 group (CORE-3081)", () => {
+  // The server omits a stored sequence of 0, so an S00 item arrives with an
+  // index and no sequence beside siblings numbered 1 and up.
+  const s00e01 = item("s00e01", { index: 1 });
+  const s01e01 = item("s01e01", { sequence: 1, index: 1 });
+  const s01e02 = item("s01e02", { sequence: 1, index: 2 });
+  const done = { engagement: { completed: true } } as Partial<SourceItem>;
+
+  it("starts with nothing finished at S01E01, not S00E01", () => {
+    expect(nextUpChild([s00e01, s01e01, s01e02])).toEqual({
+      item: expect.objectContaining({ id: "s01e01" }),
+      resume: false,
+    });
+    // A sequence of 0 sent explicitly reads the same.
+    const sent = item("s00e01", { sequence: 0, index: 1 });
+    expect(nextUpChild([sent, s01e01, s01e02])?.item.id).toBe("s01e01");
+  });
+
+  it("moves on to the next unfinished numbered item", () => {
+    expect(nextUpChild([s00e01, { ...s01e01, ...done }, s01e02])?.item.id).toBe("s01e02");
+  });
+
+  it("keeps the sequence-0 items reachable: last unfinished, in progress, or replay", () => {
+    const watched = [
+      { ...s01e01, ...done },
+      { ...s01e02, ...done },
+    ];
+    expect(nextUpChild([s00e01, ...watched])?.item.id).toBe("s00e01");
+    const resuming = { ...s00e01, engagement: { positionSeconds: 120, durationSeconds: 1800 } };
+    expect(nextUpChild([resuming, s01e01])).toEqual({
+      item: expect.objectContaining({ id: "s00e01" }),
+      resume: true,
+    });
+    expect(nextUpChild([{ ...s00e01, ...done }, ...watched])?.item.id).toBe("s01e01");
+  });
+
+  it("leaves a list with no numbered item, or unindexed items, in server order", () => {
+    expect(nextUpChild([s00e01, item("s00e02", { index: 2 })])?.item.id).toBe("s00e01");
+    expect(nextUpChild([item("a"), item("b")])?.item.id).toBe("a");
+    // An item with no ordinals at all (a Book 0, say) is not set aside.
+    expect(nextUpChild([item("book0"), item("book1", { sequence: 1 })])?.item.id).toBe("book0");
+  });
+});
+
 describe("childThumbURL", () => {
   it("uses the thumb slot, then the backdrop, then the poster", () => {
     expect(childThumbURL(item("a", { artworkSlots: { thumb: "/t", backdrop: "/b" } }))).toBe("/t");
