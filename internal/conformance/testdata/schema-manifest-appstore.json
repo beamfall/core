@@ -750,6 +750,11 @@
     "tier": "session"
   },
   {
+    "field": "librarytypes",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "linkmediarelation",
     "effect": "write",
     "tier": "session"

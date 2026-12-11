@@ -268,9 +268,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"createlibrary": {
 		{Name: "familyScope", Kind: "string", Optional: true},
+		{Name: "libraryType", Kind: "string", Optional: true},
 		{Name: "pluginID", Kind: "string", Optional: true},
 		{Name: "restricted", Kind: "boolean", Optional: true},
 		{Name: "roots", Kind: "list", Optional: true},
+		{Name: "setup", Kind: "list", Optional: true},
 		{Name: "title", Kind: "string"},
 	},
 	"createmanagedfolder": {
@@ -739,6 +741,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"playerdisplays": {},
 	"playerprofiles": {},
 	"plugins":        {},
+	"librarytypes":   {},
 	"plugincatalog": {
 		{Name: "refresh", Kind: "boolean", Optional: true},
 		{Name: "registryID", Kind: "string", Optional: true},

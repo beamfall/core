@@ -1572,6 +1572,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
 	graphHandler.SetConfigChangeBus(configBus)
+	if cfg.DataDir != "" {
+		// A feed Library created without folders keeps what it saves here
+		// (CORE-4017).
+		graphHandler.SetLibraryMediaDir(filepath.Join(cfg.DataDir, "library-media"))
+	}
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}

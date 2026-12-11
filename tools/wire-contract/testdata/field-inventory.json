@@ -877,6 +877,7 @@
         "previewClips",
         "restricted",
         "roots",
+        "setupRefused",
         "showOnHome",
         "title"
       ]
@@ -2126,6 +2127,21 @@
         "letters",
         "offset",
         "total"
+      ]
+    },
+    {
+      "field": "librarytypes",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "description",
+        "displayName",
+        "familyScope",
+        "group",
+        "icon",
+        "id",
+        "pluginID",
+        "setup"
       ]
     },
     {

@@ -7129,6 +7129,43 @@
         }
       },
       {
+        "name": "setupRefused",
+        "kind": "list",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "code",
+              "kind": "scalar"
+            },
+            {
+              "name": "field",
+              "kind": "scalar"
+            },
+            {
+              "name": "index",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "code",
+            "kind": "scalar"
+          },
+          {
+            "name": "field",
+            "kind": "scalar"
+          },
+          {
+            "name": "index",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
         "name": "showOnHome",
         "kind": "scalar"
       },
@@ -17603,6 +17640,665 @@
       {
         "name": "total",
         "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "librarytypes",
+    "kind": "list",
+    "elem": {
+      "kind": "object",
+      "children": [
+        {
+          "name": "description",
+          "kind": "map",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "displayName",
+          "kind": "map",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "familyScope",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "group",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "icon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "pluginID",
+          "kind": "scalar"
+        },
+        {
+          "name": "setup",
+          "kind": "object",
+          "children": [
+            {
+              "name": "fields",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "object",
+                "children": [
+                  {
+                    "name": "advanced",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "default",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "description",
+                    "kind": "map",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "label",
+                    "kind": "map",
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "maxItems",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "maxLength",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "options",
+                    "kind": "list",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "object",
+                      "children": [
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "value",
+                          "kind": "scalar"
+                        }
+                      ]
+                    },
+                    "children": [
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "value",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "pattern",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "required",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "search",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "secret",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "type",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "visibleWhen",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "equals",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "field",
+                        "kind": "scalar"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "name": "advanced",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "default",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "description",
+                  "kind": "map",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
+                  "name": "label",
+                  "kind": "map",
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
+                  "name": "maxItems",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "maxLength",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "options",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "value",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "label",
+                      "kind": "map",
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "value",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
+                  "name": "pattern",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "required",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "search",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "secret",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "type",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "visibleWhen",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "equals",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "field",
+                      "kind": "scalar"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "folderHelp",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "folderLabel",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "folders",
+              "kind": "object",
+              "children": [
+                {
+                  "name": "max",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "min",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            }
+          ]
+        }
+      ]
+    },
+    "children": [
+      {
+        "name": "description",
+        "kind": "map",
+        "optional": true,
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "displayName",
+        "kind": "map",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "familyScope",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "group",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "icon",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "pluginID",
+        "kind": "scalar"
+      },
+      {
+        "name": "setup",
+        "kind": "object",
+        "children": [
+          {
+            "name": "fields",
+            "kind": "list",
+            "nullable": true,
+            "elem": {
+              "kind": "object",
+              "children": [
+                {
+                  "name": "advanced",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "default",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "description",
+                  "kind": "map",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
+                  "name": "label",
+                  "kind": "map",
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
+                  "name": "maxItems",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "maxLength",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "options",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "value",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "label",
+                      "kind": "map",
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "value",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
+                  "name": "pattern",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "required",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "search",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "secret",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "type",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "visibleWhen",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "equals",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "field",
+                      "kind": "scalar"
+                    }
+                  ]
+                }
+              ]
+            },
+            "children": [
+              {
+                "name": "advanced",
+                "kind": "scalar"
+              },
+              {
+                "name": "default",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "description",
+                "kind": "map",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "label",
+                "kind": "map",
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "maxItems",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "maxLength",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "name",
+                "kind": "scalar"
+              },
+              {
+                "name": "options",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "label",
+                      "kind": "map",
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "value",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "label",
+                    "kind": "map",
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "value",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "pattern",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "required",
+                "kind": "scalar"
+              },
+              {
+                "name": "search",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "secret",
+                "kind": "scalar"
+              },
+              {
+                "name": "type",
+                "kind": "scalar"
+              },
+              {
+                "name": "visibleWhen",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "equals",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "field",
+                    "kind": "scalar"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "folderHelp",
+            "kind": "map",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "folderLabel",
+            "kind": "map",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "folders",
+            "kind": "object",
+            "children": [
+              {
+                "name": "max",
+                "kind": "scalar"
+              },
+              {
+                "name": "min",
+                "kind": "scalar"
+              }
+            ]
+          },
+          {
+            "name": "kind",
+            "kind": "scalar"
+          }
+        ]
       }
     ]
   },

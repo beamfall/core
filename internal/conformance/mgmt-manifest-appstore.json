@@ -222,6 +222,10 @@
       "effect": "read"
     },
     {
+      "field": "librarytypes",
+      "effect": "read"
+    },
+    {
       "field": "livesessions",
       "effect": "read"
     },

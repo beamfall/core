@@ -202,6 +202,7 @@ var originalScopedFields = []string{
 	"libraryindexstatus",
 	"libraryentities", // CORE-2362: a Library's Entities by browse kind
 	"libraryitems",    // CORE-1190: full library browse read
+	"librarytypes",    // ADR-0248: plugin-declared library types
 	"livesessions",
 	"managedlivesessions", // ADR-0242 §2.3: adult-Profile read of managed-Profile live sessions
 	"offlineowner",        // CORE-3619 C8: session Profile's owner ID and history token
@@ -585,6 +586,7 @@ func TestFieldHandlerRegistryMatchesDispatch(t *testing.T) {
 		"connectionendpoints": true,
 		"currentsession":      true,
 		"importers":           true,
+		"librarytypes":        true,
 		"plugins":             true,
 		"scrobblestatus":      true,
 		"serverinfo":          true,
