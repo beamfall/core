@@ -246,9 +246,11 @@ func runCheck() int {
 var releaseInventoryTSV string
 
 // releaseMarker is one release id's marker declaration: the Test* functions
-// carrying it and the repo-relative package that declares them.
+// carrying it and the repo-relative package that declares them. vacuous names
+// the declaring tests whose body executes nothing, so a PASS proves nothing.
 type releaseMarker struct {
 	testNames []string
+	vacuous   []string
 	pkg       string
 }
 
@@ -410,8 +412,9 @@ func runReleaseCheck(path string) int {
 	}
 
 	// For each marked, non-ignored id, find testcases that name it and require at
-	// least one to have passed.
-	var failures []string
+	// least one to have passed. A marker on a test that executes nothing is not
+	// evidence: an empty test always passes, so it fails the id outright.
+	failures := vacuousMarkerFailures(markerTests, ids)
 	for _, id := range ids {
 		var named, passed int
 		for _, tc := range cases {
@@ -442,6 +445,21 @@ func runReleaseCheck(path string) int {
 	}
 	fmt.Fprintf(os.Stderr, "ioe2e: %d marked io id(s) were not proven to pass\n", len(failures))
 	return 1
+}
+
+// vacuousMarkerFailures reports each id declared on a Test* function whose body
+// executes nothing. Any such declaration fails its id, even beside a real test:
+// the marker claims evidence the empty test cannot give.
+func vacuousMarkerFailures(markerTests map[string]releaseMarker, ids []string) []string {
+	var failures []string
+	for _, id := range ids {
+		marker := markerTests[id]
+		if len(marker.vacuous) > 0 {
+			failures = append(failures, fmt.Sprintf("io:%s — %s/%s executes nothing; a marker on an empty test is not evidence",
+				id, marker.pkg, strings.Join(marker.vacuous, ",")))
+		}
+	}
+	return failures
 }
 
 // checkReleaseFloor reports every way the committed inventory is no longer
@@ -536,6 +554,7 @@ func suiteIsPackage(suite, module, pkg string) bool {
 // a smaller, easier release obligation.
 func scanReleaseMarkerTests() (map[string]releaseMarker, error) {
 	markerTests := map[string]map[string]bool{}
+	vacuousTests := map[string]map[string]bool{}
 	markerPkg := map[string]string{}
 	for _, root := range scanRoots {
 		if _, err := os.Stat(root.dir); err != nil {
@@ -560,7 +579,7 @@ func scanReleaseMarkerTests() (map[string]releaseMarker, error) {
 			if parseErr != nil {
 				return fmt.Errorf("parsing %s: %w", path, parseErr)
 			}
-			collectMarkerTests(file, filepath.ToSlash(filepath.Dir(path)), markerTests, markerPkg)
+			collectMarkerTests(file, filepath.ToSlash(filepath.Dir(path)), markerTests, vacuousTests, markerPkg)
 			return nil
 		})
 		if walkErr != nil {
@@ -575,14 +594,19 @@ func scanReleaseMarkerTests() (map[string]releaseMarker, error) {
 			marker.testNames = append(marker.testNames, name)
 		}
 		sort.Strings(marker.testNames)
+		for name := range vacuousTests[id] {
+			marker.vacuous = append(marker.vacuous, name)
+		}
+		sort.Strings(marker.vacuous)
 		out[id] = marker
 	}
 	return out, nil
 }
 
 // collectMarkerTests records every `// io:<id>` marker on a Test* doc comment in
-// one parsed file, together with the package directory that declares it.
-func collectMarkerTests(file *ast.File, pkgDir string, markerTests map[string]map[string]bool, markerPkg map[string]string) {
+// one parsed file, together with the package directory that declares it, and
+// separately the marked tests whose body executes nothing.
+func collectMarkerTests(file *ast.File, pkgDir string, markerTests, vacuousTests map[string]map[string]bool, markerPkg map[string]string) {
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Doc == nil || !strings.HasPrefix(fn.Name.Name, "Test") {
@@ -599,9 +623,62 @@ func collectMarkerTests(file *ast.File, pkgDir string, markerTests map[string]ma
 				}
 				markerTests[id][fn.Name.Name] = true
 				markerPkg[id] = pkgDir
+				if vacuousTestBody(fn) {
+					if vacuousTests[id] == nil {
+						vacuousTests[id] = map[string]bool{}
+					}
+					vacuousTests[id][fn.Name.Name] = true
+				}
 			}
 		}
 	}
+}
+
+// inertTestCalls are *testing.T methods that neither exercise code nor assert:
+// a body made only of them passes (or skips) without proving anything.
+var inertTestCalls = map[string]bool{
+	"Parallel": true, "Helper": true, "Log": true, "Logf": true,
+	"Skip": true, "Skipf": true, "SkipNow": true,
+}
+
+// vacuousTestBody reports whether a Test* function executes nothing: an empty
+// body, or one made only of inert calls on its *testing.T parameter. It is a
+// floor, not a proof of assertion quality — it stops the marker-plus-empty-test
+// pattern, the one shape that is certain to pass without executing the op.
+func vacuousTestBody(fn *ast.FuncDecl) bool {
+	if fn.Body == nil {
+		return true
+	}
+	param := ""
+	if params := fn.Type.Params.List; len(params) > 0 && len(params[0].Names) > 0 {
+		param = params[0].Names[0].Name
+	}
+	for _, stmt := range fn.Body.List {
+		if _, empty := stmt.(*ast.EmptyStmt); empty {
+			continue
+		}
+		if !inertTestCall(stmt, param) {
+			return false
+		}
+	}
+	return true
+}
+
+func inertTestCall(stmt ast.Stmt, param string) bool {
+	expr, ok := stmt.(*ast.ExprStmt)
+	if !ok || param == "" || param == "_" {
+		return false
+	}
+	call, ok := expr.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	recv, ok := sel.X.(*ast.Ident)
+	return ok && recv.Name == param && inertTestCalls[sel.Sel.Name]
 }
 
 func releaseCheckFile(data []byte) bool {
