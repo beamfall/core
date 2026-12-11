@@ -68687,6 +68687,26 @@
     ]
   },
   {
+    "field": "setmediaordinal",
+    "kind": "scalar",
+    "arguments": [
+      {
+        "name": "index",
+        "kind": "int",
+        "optional": true
+      },
+      {
+        "name": "mediaID",
+        "kind": "string"
+      },
+      {
+        "name": "sequence",
+        "kind": "string",
+        "optional": true
+      }
+    ]
+  },
+  {
     "field": "setmediarelation",
     "kind": "object",
     "arguments": [

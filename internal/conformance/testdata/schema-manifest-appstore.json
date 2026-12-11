@@ -1890,6 +1890,11 @@
     "tier": "session"
   },
   {
+    "field": "setmediaordinal",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setmediarelation",
     "effect": "write",
     "tier": "session"

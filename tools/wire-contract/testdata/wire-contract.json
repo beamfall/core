@@ -2008,6 +2008,11 @@
       "tier": "session"
     },
     {
+      "field": "setmediaordinal",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "setmediarelation",
       "effect": "write",
       "tier": "session"
@@ -73359,6 +73364,26 @@
         {
           "name": "locked",
           "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setmediaordinal",
+      "kind": "scalar",
+      "arguments": [
+        {
+          "name": "index",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "sequence",
+          "kind": "string",
+          "optional": true
         }
       ]
     },
