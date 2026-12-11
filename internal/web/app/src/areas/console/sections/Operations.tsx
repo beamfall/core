@@ -47,7 +47,7 @@ function updateStateDisplay(state: string | undefined) {
   return UPDATE_STATE_DISPLAY[state as UpdateCheckState] ?? UPDATE_STATE_DISPLAY.unavailable;
 }
 
-type GateStepState = "done" | "pending" | "blocked";
+type GateStepState = "done" | "pending" | "blocked" | "unknown";
 
 /**
  * The backup gate a Core update passes (CORE-0778 BKUP-14, ADR-0192 §6), to
@@ -78,6 +78,13 @@ export function backupGateState(status: BackupStatusInfo | null): {
     },
   };
 }
+
+const GATE_STEP_STATE_LABEL: Record<GateStepState, StringKey> = {
+  done: "updateBackupGateStepStateDone",
+  pending: "updateBackupGateStepStatePending",
+  blocked: "updateBackupGateStepStateBlocked",
+  unknown: "updateBackupGateStepStateUnknown",
+};
 
 function BackupUpdateGate({
   backup,
@@ -135,7 +142,10 @@ function BackupUpdateGate({
   const gate = backupGateState(backup.data);
   const verifiedAt = backup.data.lastIntegrityPass?.at || backup.data.lastSuccess?.at || "";
   const steps: [string, StringKey, GateStepState][] = [
-    ["boundary", "updateBackupGateStepBoundary", "done"],
+    // Release metadata does not yet say whether this update crosses a migration
+    // boundary (UpdateAvailableGuidance reports the impact as unknown), so the
+    // step never claims it was detected.
+    ["boundary", "updateBackupGateStepBoundary", "unknown"],
     ["backup", "updateBackupGateStepBackup", gate.steps.backup],
     ["verify", "updateBackupGateStepVerify", gate.steps.verify],
     ["install", "updateBackupGateStepInstall", gate.steps.install],
@@ -153,10 +163,15 @@ function BackupUpdateGate({
         {steps.map(([id, label, state]) => (
           <li key={id} data-gate-step={id} data-gate-step-state={state}>
             {t(label)}
+            {": "}
+            <span data-gate-step-status className="font-medium">
+              {t(GATE_STEP_STATE_LABEL[state])}
+            </span>
           </li>
         ))}
       </ol>
-      <p className="m-0">
+      {/* The chip text is a full sentence: let it wrap instead of clipping at narrow widths. */}
+      <p className="m-0 [&_.status-chip]:items-start! [&_.status-chip]:whitespace-normal! [&_.status-chip-dot]:mt-[5px]! [&_.status-chip-dot]:shrink-0!">
         <StatusChip tone={tone}>
           {gate.clear
             ? t("updateBackupGateClear", {
