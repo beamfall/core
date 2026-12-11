@@ -37,3 +37,16 @@ export function artworkSrcSet(url: string, buckets: readonly `w${number}`[]): st
   }
   return buckets.map((bucket) => `${artworkBucketURL(url, bucket)} ${bucket.slice(1)}w`).join(", ");
 }
+
+/**
+ * A child container drawn with its parent's poster when it has no artwork of
+ * its own (CORE-3083): a season without a poster reads as its series. The
+ * order is the item's own poster, its own thumb, then the parent's poster; the
+ * placeholder shows only when none exists. Anything but an entity is returned
+ * as given.
+ */
+export function withFallbackPoster(item: SourceItem, parentPoster: string | undefined): SourceItem {
+  if (!parentPoster || item.kind !== "entity") return item;
+  if (artworkSlotURL(item, "poster") || artworkSlotURL(item, "thumb")) return item;
+  return { ...item, artworkSlots: { ...item.artworkSlots, poster: parentPoster } };
+}

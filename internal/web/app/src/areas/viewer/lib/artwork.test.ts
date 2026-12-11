@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { artworkBucketURL, artworkSrcSet } from "./artwork";
+import type { SourceItem } from "@/lib/graphql/types";
+import { artworkBucketURL, artworkSrcSet, withFallbackPoster } from "./artwork";
 
 describe("artworkBucketURL", () => {
   it("appends the bucket query, joining an existing query with &", () => {
@@ -24,5 +25,35 @@ describe("artworkSrcSet", () => {
 
   it("returns empty for missing artwork", () => {
     expect(artworkSrcSet("", ["w320", "w640"])).toBe("");
+  });
+});
+
+describe("withFallbackPoster (CORE-3083)", () => {
+  const season = (extra: Partial<SourceItem> = {}): SourceItem => ({
+    id: "s2",
+    kind: "entity",
+    title: "Season 2",
+    ...extra,
+  });
+
+  it("draws a season with no art of its own with the series poster", () => {
+    expect(withFallbackPoster(season(), "/art/series").artworkSlots?.poster).toBe("/art/series");
+  });
+
+  it("keeps the season's own poster, then its own thumb, ahead of the series", () => {
+    const own = season({ artworkSlots: { poster: "/art/s2" } });
+    expect(withFallbackPoster(own, "/art/series")).toBe(own);
+    const thumb = season({ artworkSlots: { thumb: "/art/s2-thumb" } });
+    expect(withFallbackPoster(thumb, "/art/series")).toBe(thumb);
+    const legacy = season({ artwork: { poster: "/art/s2-legacy" } });
+    expect(withFallbackPoster(legacy, "/art/series")).toBe(legacy);
+  });
+
+  it("leaves the placeholder when neither has art, and Media untouched", () => {
+    const bare = season();
+    expect(withFallbackPoster(bare, "")).toBe(bare);
+    expect(withFallbackPoster(bare, undefined)).toBe(bare);
+    const media = season({ kind: "media" });
+    expect(withFallbackPoster(media, "/art/series")).toBe(media);
   });
 });

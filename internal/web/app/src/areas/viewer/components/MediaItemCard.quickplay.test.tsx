@@ -124,4 +124,17 @@ describe("MediaItemCard one-click Play", () => {
       screen.getByRole("button", { name: "Play Orbit, S1 · E3, Reunion" }),
     ).toBeInTheDocument();
   });
+
+  it("does not repeat the episode code when the item's title is only its code (CORE-3082)", () => {
+    renderCard({
+      item: item({
+        title: "S01E01 · Part 1",
+        subtitle: "S1 · E1 · Part 1",
+        container: { id: "e-intro", title: "Synthetic Intro Show" },
+      }),
+    });
+    expect(
+      screen.getByRole("button", { name: "Play Synthetic Intro Show, S1 · E1 · Part 1" }),
+    ).toBeInTheDocument();
+  });
 });

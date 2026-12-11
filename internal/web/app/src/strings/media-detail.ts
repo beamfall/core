@@ -69,7 +69,7 @@ export const mediaDetailStrings = {
     entityDetailOnDeck: "On deck",
     entityDetailUpNext: "Up next",
     entityDetailUnwatched: "{count} unwatched",
-    entityDetailItemCount: "{count} items",
+    entityDetailItemCount: "{count, plural, one {# item} other {# items}}",
   },
   fr: {
     entityChildSearch: "Rechercher dans {title}",
@@ -129,7 +129,7 @@ export const mediaDetailStrings = {
     entityDetailOnDeck: "Au programme",
     entityDetailUpNext: "À suivre",
     entityDetailUnwatched: "{count} non vus",
-    entityDetailItemCount: "{count} éléments",
+    entityDetailItemCount: "{count, plural, one {# élément} other {# éléments}}",
   },
   de: {
     entityChildSearch: "In {title} suchen",
@@ -190,7 +190,7 @@ export const mediaDetailStrings = {
     entityDetailOnDeck: "Als Nächstes dran",
     entityDetailUpNext: "Als Nächstes",
     entityDetailUnwatched: "{count} ungesehen",
-    entityDetailItemCount: "{count} Einträge",
+    entityDetailItemCount: "{count, plural, one {# Eintrag} other {# Einträge}}",
   },
   es: {
     entityChildSearch: "Buscar en {title}",
@@ -249,7 +249,7 @@ export const mediaDetailStrings = {
     entityDetailOnDeck: "A continuación",
     entityDetailUpNext: "A continuación",
     entityDetailUnwatched: "{count} sin ver",
-    entityDetailItemCount: "{count} elementos",
+    entityDetailItemCount: "{count, plural, one {# elemento} other {# elementos}}",
   },
   pt: {
     entityChildSearch: "Pesquisar em {title}",
@@ -308,6 +308,6 @@ export const mediaDetailStrings = {
     entityDetailOnDeck: "A seguir",
     entityDetailUpNext: "A seguir",
     entityDetailUnwatched: "{count} não vistos",
-    entityDetailItemCount: "{count} itens",
+    entityDetailItemCount: "{count, plural, one {# item} other {# itens}}",
   },
 };
