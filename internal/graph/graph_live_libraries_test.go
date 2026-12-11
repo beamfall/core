@@ -206,6 +206,53 @@ func TestLiveLibrariesListsOnlyUsableLibraries(t *testing.T) {
 	}
 }
 
+// TestLiveLibrariesNeverListsAnotherProfilesLibrary is CORE-4128: a live
+// Library granted only to another Profile never appears in a session's
+// projection, even when that session is revealed, and is never probed against
+// the tune path. Each scope is derived from the Profile's stored grants, the
+// way a session of that Profile resolves it.
+func TestLiveLibrariesNeverListsAnotherProfilesLibrary(t *testing.T) {
+	// feature:live-source-seam
+	f := newLiveLibrariesFixture(t)
+	other, err := f.st.CreateProfile(t.Context(), "Other", store.ProfileAdult, store.LibraryFilter{})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	theirs, err := f.st.CreateLibrary(t.Context(), "Theirs", false, liveGraphPlugin, other.ID)
+	if err != nil {
+		t.Fatalf("CreateLibrary Theirs: %v", err)
+	}
+	f.ids["Theirs"] = theirs.ID
+	sources := []livesource.Source{{Key: "k1", Number: "1", Title: "Theirs One", Locator: liveFixtureLocator}}
+	if _, err := f.st.ReplaceLiveLineup(t.Context(), theirs.ID, sources, nil, livesource.RollingWindow(liveGraphNow)); err != nil {
+		t.Fatalf("ReplaceLiveLineup Theirs: %v", err)
+	}
+	profileScope := func(id store.ProfileID) auth.Scope {
+		profile, err := f.st.Profile(t.Context(), id)
+		if err != nil {
+			t.Fatalf("Profile %s: %v", id, err)
+		}
+		return auth.Scope{ProfileID: profile.ID, Profile: profile.Kind, LibraryIDs: profile.Library}
+	}
+
+	mine := profileScope("profile-default")
+	revealed := mine
+	revealed.Revealed = true
+	for name, scope := range map[string]auth.Scope{"default": mine, "revealed": revealed} {
+		if got := f.titles(t, scope); slices.Contains(got, "Theirs") || !slices.Contains(got, "Live") {
+			t.Fatalf("%s liveLibraries = %v, want Live and never another Profile's Library", name, got)
+		}
+	}
+	if f.server.wasAsked(theirs.ID) {
+		t.Fatal("tune path was asked about another Profile's Library")
+	}
+
+	// The other Profile sees its own Library and none of profile-default's.
+	if got := f.titles(t, profileScope(other.ID)); !slices.Equal(got, []string{"Theirs"}) {
+		t.Fatalf("other Profile liveLibraries = %v, want [Theirs]", got)
+	}
+}
+
 // TestLiveLibrariesHonoursCertification drops a Library whose every Live
 // Source the session's ceiling hides, and keeps one whose sources are only
 // locked, since the surface shows a locked source.
