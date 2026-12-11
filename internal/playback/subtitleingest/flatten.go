@@ -25,7 +25,7 @@ import (
 // document when the input carries no [Events] section or no dialogue.
 func FlattenASS(raw string) string {
 	events := assEventsSection(raw)
-	textIdx, ok := assTextFieldIndex(events.formatLine)
+	layout, ok := assEventLayoutFor(events.formatLine)
 	if !ok {
 		return "WEBVTT\n"
 	}
@@ -37,16 +37,16 @@ func FlattenASS(raw string) string {
 	}
 	var cues []cue
 	for _, dialogue := range events.dialogueLines {
-		fields := strings.SplitN(dialogue, ",", textIdx+1)
-		if len(fields) <= textIdx {
+		fields := strings.SplitN(dialogue, ",", layout.text+1)
+		if len(fields) <= layout.text {
 			continue
 		}
-		start, startKey, okS := assTimeToVTT(strings.TrimSpace(fields[assStartField]))
-		end, _, okE := assTimeToVTT(strings.TrimSpace(fields[assEndField]))
+		start, startKey, okS := assTimeToVTT(strings.TrimSpace(fields[layout.start]))
+		end, _, okE := assTimeToVTT(strings.TrimSpace(fields[layout.end]))
 		if !okS || !okE {
 			continue
 		}
-		text := flattenASSText(fields[textIdx])
+		text := flattenASSText(fields[layout.text])
 		if text == "" {
 			continue
 		}
@@ -68,14 +68,18 @@ func FlattenASS(raw string) string {
 	return b.String()
 }
 
-// ASS Dialogue fields are positionally fixed for Start and End regardless of the
-// declared Format order in practice, but the Text field position varies (it is
-// always last and may contain commas). Start/End sit at indices 1 and 2 of the
-// canonical v4+ Format.
-const (
-	assStartField = 1
-	assEndField   = 2
-)
+// assEventLayout holds the zero-based Dialogue field positions declared by the
+// [Events] Format line. Text is always the final field (it may contain commas),
+// so it is the highest index and bounds every other lookup.
+type assEventLayout struct {
+	start int
+	end   int
+	text  int
+}
+
+// assCanonicalLayout is the ASS v4+ Dialogue layout, used when the Format line
+// is absent.
+var assCanonicalLayout = assEventLayout{start: 1, end: 2, text: 9}
 
 type assEvents struct {
 	formatLine    string
@@ -103,20 +107,38 @@ func assEventsSection(raw string) assEvents {
 	return out
 }
 
-// assTextFieldIndex returns the zero-based index of the Text field in the
-// [Events] Format line, defaulting to the canonical v4+ position (9) when the
-// Format line is absent. Text is always the final field.
-func assTextFieldIndex(formatLine string) (int, bool) {
+// assEventLayoutFor resolves the Start, End and Text positions declared by the
+// [Events] Format line, defaulting to the canonical v4+ layout when the line is
+// absent. A layout missing any of the three, declaring one twice, or with Text
+// anywhere but last is refused, so cue fields are never indexed past the split
+// (a short "Format: Text" layout used to panic here).
+func assEventLayoutFor(formatLine string) (assEventLayout, bool) {
 	if formatLine == "" {
-		return 9, true // canonical ASS v4+ Dialogue Text position
+		return assCanonicalLayout, true
 	}
+	layout := assEventLayout{start: -1, end: -1, text: -1}
 	fields := strings.Split(formatLine, ",")
 	for i, f := range fields {
-		if strings.EqualFold(strings.TrimSpace(f), "Text") {
-			return i, true
+		var slot *int
+		switch name := strings.TrimSpace(f); {
+		case strings.EqualFold(name, "Start"):
+			slot = &layout.start
+		case strings.EqualFold(name, "End"):
+			slot = &layout.end
+		case strings.EqualFold(name, "Text"):
+			slot = &layout.text
+		default:
+			continue
 		}
+		if *slot >= 0 {
+			return assEventLayout{}, false
+		}
+		*slot = i
 	}
-	return 0, false
+	if layout.start < 0 || layout.end < 0 || layout.text != len(fields)-1 {
+		return assEventLayout{}, false
+	}
+	return layout, true
 }
 
 // assTimeToVTT converts an ASS timestamp (H:MM:SS.cc, centisecond precision) to

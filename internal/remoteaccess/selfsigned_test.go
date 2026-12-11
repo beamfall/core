@@ -89,25 +89,95 @@ func TestSelfSignedRecoversAfterInterruptedInitialWrite(t *testing.T) {
 	}
 }
 
-func TestSelfSignedTightensPreexistingKeyFileMode(t *testing.T) {
+// A stale or malformed key with no certificate is existing private state, not
+// first boot: startup fails closed and leaves the key bytes untouched.
+func TestSelfSignedFailsClosedOnStaleKeyWithoutCert(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tls")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	keyPath := filepath.Join(dir, selfSignedKeyFile)
-	if err := os.WriteFile(keyPath, []byte("stale"), 0o644); err != nil {
+	if err := os.WriteFile(keyPath, []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := LoadOrCreateSelfSigned(dir); err != nil {
-		t.Fatalf("LoadOrCreateSelfSigned: %v", err)
+	if _, err := LoadOrCreateSelfSigned(dir); err == nil {
+		t.Fatal("expected malformed key without cert to fail closed")
 	}
-	info, err := os.Stat(keyPath)
+	got, err := os.ReadFile(keyPath) // #nosec G304 -- test-owned temp path.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("key mode = %o, want 600", got)
+	if string(got) != "stale" {
+		t.Fatalf("existing key was overwritten: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, selfSignedCertFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed recovery wrote a certificate: %v", err)
+	}
+}
+
+// feature:client-cert-pinning — CORE-0764: losing only the public certificate
+// re-issues it from the surviving private key. The key bytes and the SPKI pin
+// are unchanged, and the next restart loads the repaired pair.
+func TestSelfSignedRecoversMissingCertFromExistingKey(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tls")
+	first, err := LoadOrCreateSelfSigned(dir)
+	if err != nil {
+		t.Fatalf("first boot: %v", err)
+	}
+	pin1, err := first.ServerSPKIPin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, selfSignedKeyFile)
+	keyBefore, err := os.ReadFile(keyPath) // #nosec G304 -- test-owned temp path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, selfSignedCertFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := LoadOrCreateSelfSigned(dir)
+	if err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
+	pin2, err := recovered.ServerSPKIPin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pin2 != pin1 {
+		t.Fatalf("SPKI pin changed on cert recovery: %q -> %q", pin1, pin2)
+	}
+	keyAfter, err := os.ReadFile(keyPath) // #nosec G304 -- test-owned temp path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(keyAfter) != string(keyBefore) {
+		t.Fatal("private key bytes changed on cert recovery")
+	}
+
+	restarted, err := LoadOrCreateSelfSigned(dir)
+	if err != nil {
+		t.Fatalf("restart after recovery: %v", err)
+	}
+	pin3, err := restarted.ServerSPKIPin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pin3 != pin1 {
+		t.Fatalf("SPKI pin changed on restart after recovery: %q -> %q", pin1, pin3)
+	}
+
+	// A certificate whose key is gone must not mint a new identity either.
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateSelfSigned(dir); err == nil {
+		t.Fatal("expected cert-without-key to fail closed")
+	}
+	if _, err := os.Stat(keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cert-without-key minted a new key: %v", err)
 	}
 }
 
