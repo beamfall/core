@@ -6,7 +6,7 @@ export const whosWatchingStrings = {
     whosWatchingCurrent: "Current profile",
     whosWatchingPinNeeded: "PIN",
     whosWatchingPinMissing:
-      "This Profile needs an Entry PIN. Ask the owner to set one in Profiles & access.",
+      "This Profile isn't ready yet. Ask the owner to finish setting it up in Profiles & access.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, watching now",
     whosWatchingTileAriaPin: "{name}, needs a PIN",
@@ -62,7 +62,7 @@ export const whosWatchingStrings = {
     whosWatchingCurrent: "Profil actuel",
     whosWatchingPinNeeded: "PIN",
     whosWatchingPinMissing:
-      "Ce profil a besoin d'un code PIN d'entrée. Demandez au propriétaire d'en définir un dans Profils et accès.",
+      "Ce profil n'est pas encore prêt. Demandez au propriétaire de terminer sa configuration dans Profils et accès.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, profil en cours",
     whosWatchingTileAriaPin: "{name}, code PIN requis",
@@ -119,7 +119,7 @@ export const whosWatchingStrings = {
     whosWatchingCurrent: "Aktuelles Profil",
     whosWatchingPinNeeded: "PIN",
     whosWatchingPinMissing:
-      "Dieses Profil benötigt eine Eintritts-PIN. Bitten Sie den Inhaber, unter Profile und Zugriff eine festzulegen.",
+      "Dieses Profil ist noch nicht bereit. Bitten Sie den Inhaber, die Einrichtung unter Profile und Zugriff abzuschließen.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, aktives Profil",
     whosWatchingTileAriaPin: "{name}, PIN erforderlich",
@@ -176,7 +176,7 @@ export const whosWatchingStrings = {
     whosWatchingCurrent: "Perfil actual",
     whosWatchingPinNeeded: "PIN",
     whosWatchingPinMissing:
-      "Este perfil necesita un PIN de entrada. Pide al propietario que lo establezca en Perfiles y acceso.",
+      "Este perfil aún no está listo. Pide al propietario que termine de configurarlo en Perfiles y acceso.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, perfil en uso",
     whosWatchingTileAriaPin: "{name}, requiere PIN",
@@ -233,7 +233,7 @@ export const whosWatchingStrings = {
     whosWatchingCurrent: "Perfil atual",
     whosWatchingPinNeeded: "PIN",
     whosWatchingPinMissing:
-      "Este perfil precisa de um PIN de entrada. Peça ao proprietário que defina um em Perfis e acesso.",
+      "Este perfil ainda não está pronto. Peça ao proprietário que conclua a configuração em Perfis e acesso.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, perfil em uso",
     whosWatchingTileAriaPin: "{name}, exige PIN",

@@ -116,7 +116,7 @@ describe("ProfilePickerPage", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /Salon/ }));
     expect(screen.getByRole("status")).toHaveTextContent(
-      "This Profile needs an Entry PIN. Ask the owner to set one in Profiles & access.",
+      "This Profile isn't ready yet. Ask the owner to finish setting it up in Profiles & access.",
     );
     expect(screen.queryByLabelText("PIN")).not.toBeInTheDocument();
     expect(switchProfile).not.toHaveBeenCalled();
@@ -127,7 +127,7 @@ describe("ProfilePickerPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Choose another profile" }));
     expect(
       screen.queryByText(
-        "This Profile needs an Entry PIN. Ask the owner to set one in Profiles & access.",
+        "This Profile isn't ready yet. Ask the owner to finish setting it up in Profiles & access.",
       ),
     ).not.toBeInTheDocument();
   });
