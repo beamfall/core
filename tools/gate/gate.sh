@@ -1811,7 +1811,7 @@ run_step "race-short" make race-short
 # ADR-0121 §5 (TEST-CORE-4): E2E smoke — io-ops ledger completeness check.
 # Runs `cmd/ioe2e check`: cross-references every exported *ffmpeg.Runner method,
 # `// io:<id>` markers in test sources, and testing/io-ops.yaml; fails if any
-# op is uncovered, un-ignored, and undocumented-blocked. No ffmpeg or network
+# op is neither covered nor ignored (a blocked: reason does not exempt it). No ffmpeg or network
 # required — pure static analysis + YAML. Fast (<2 s). A missing marker or
 # undocumented gap reds this step and therefore reds the gate.
 run_step "E2E smoke (io-ops ledger)" go run ./cmd/ioe2e check

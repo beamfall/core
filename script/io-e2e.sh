@@ -22,7 +22,7 @@
 #               doubles (-tags io ./internal/ioe2e). Needs ffmpeg + fixtures
 #               for the probe leg; excludes the slow io_e2e lifecycle journeys.
 #   gate        fast inner-loop tier: the `fast` io tier + io-ops ledger        [D8]
-#               completeness check (every op covered/ignored/documented-blocked).
+#               completeness check (every op covered or ignored).
 #   smoke       built-binary boot smoke: build cmd/beamfall, boot it on a        [D1]
 #               loopback port over the conformance seed, prove /health 200, tear
 #               down. Fail-loud, no live network. In release-gate, not `gate`.
@@ -262,8 +262,8 @@ cmd_fast() {
 
 # ── gate: the fast inner-loop tier (D8 + E2E-IO-FAST-TIER). Runs the fast `io`
 # execution tier (probe + loopback doubles, see `fast`) AND the io-ops ledger
-# completeness check — every io-op must be covered by a marker, //io:ignore'd,
-# or documented-blocked in testing/io-ops.yaml. The slow `io_e2e` lifecycle
+# completeness check — every io-op must be covered by a marker or //io:ignore'd
+# in testing/io-ops.yaml. The slow `io_e2e` lifecycle
 # journeys (D5 depth) stay OUT of this gate; run them via `journeys`. The
 # executed-not-just-marked cross-check is `ledger release-check <junit>`.
 cmd_gate() {

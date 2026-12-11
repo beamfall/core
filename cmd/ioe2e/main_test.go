@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -525,5 +526,28 @@ func TestStaleBlockedReasons(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("staleBlockedReasons = %q, want %q", got, want)
+	}
+}
+
+// TestCheckGapsReportsBlockedOps proves a `blocked:` reason does not exempt an
+// uncovered op: check fails while any ledger op is blocked or uncovered.
+func TestCheckGapsReportsBlockedOps(t *testing.T) {
+	ops := []op{
+		{id: "fs-done", kind: "fs", pkg: "internal/a"},
+		{id: "fs-skip", kind: "fs", pkg: "internal/b"},
+		{id: "fs-gap", kind: "fs", pkg: "internal/c"},
+		{id: "fs-wait", kind: "fs", pkg: "internal/d", blocked: "needs a double"},
+	}
+	statuses := map[string]status{
+		"fs-done": {covered: true},
+		"fs-skip": {ignored: true},
+		"fs-wait": {blocked: true},
+	}
+	uncovered, blocked := checkGaps(ops, statuses)
+	if want := []string{"io:fs-gap (fs, internal/c)"}; !slices.Equal(uncovered, want) {
+		t.Fatalf("uncovered = %q, want %q", uncovered, want)
+	}
+	if want := []string{"io:fs-wait — needs a double"}; !slices.Equal(blocked, want) {
+		t.Fatalf("blocked = %q, want %q", blocked, want)
 	}
 }

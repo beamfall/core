@@ -13,6 +13,7 @@
 package apptest
 
 import (
+	"context"
 	"log/slog"
 	"net/http/httptest"
 	"testing"
@@ -43,6 +44,7 @@ type options struct {
 	plugins   []plugin.Bundle
 	configFns []func(*config.Config)
 	logger    *slog.Logger
+	ctxWrap   func(context.Context) context.Context
 }
 
 // Option configures a Boot/BootSeeded call.
@@ -99,7 +101,11 @@ func boot(t testing.TB, conformance bool, opts ...Option) *Harness {
 		fn(&cfg)
 	}
 
-	beamfall, err := app.New(t.Context(), cfg, o.logger, o.plugins)
+	bootCtx := t.Context()
+	if o.ctxWrap != nil {
+		bootCtx = o.ctxWrap(bootCtx)
+	}
+	beamfall, err := app.New(bootCtx, cfg, o.logger, o.plugins)
 	if err != nil {
 		t.Fatalf("apptest.Boot: app.New: %v", err)
 	}

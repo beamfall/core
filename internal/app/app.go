@@ -703,11 +703,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Scraper credentials: the owner's saved secrets, then any defaults an
 	// official build bundled (BundledCredentials).
 	scraperCredentials := withBundledCredentials(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, BundledCredentials)
-	scrapeEngine := newScrapeEngine(
+	scrapeOpts := append([]scrape.Option{
 		scrape.WithReleaseVersion(capabilities.ReleaseVersion),
 		scrape.WithCredentials(scraperCredentials),
 		scrape.WithConfigSource(pluginConfigWithDefaults{saved: st, bundles: plugins}),
-	)
+	}, scrapeEngineTestOptions(ctx)...)
+	scrapeEngine := newScrapeEngine(scrapeOpts...)
 	// Compiled filename-parser hooks, keyed by active plugin ID.
 	// Hook implementations live in first-party plugin modules; Core only wires
 	// hooks for bundles admitted by plugin.NewRegistry above.

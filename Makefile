@@ -281,7 +281,7 @@ io-fast:
 
 # io-gate: the fast I/O inner-loop tier — the fast `io` execution tier (probe +
 # loopback doubles) plus the io-ops ledger completeness check. Every io-op must
-# be covered by a marker, //io:ignore'd, or documented-blocked in
+# be covered by a marker or //io:ignore'd in
 # testing/io-ops.yaml. The slow io_e2e lifecycle journeys stay out (see io-journeys).
 io-gate:
 	@script/io-e2e.sh gate

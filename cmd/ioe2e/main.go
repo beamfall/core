@@ -79,7 +79,7 @@ type op struct {
 	pkg     string
 	kind    string // "ffmpeg" | "egress" | "fs"
 	ignore  bool   // ffmpeg method excluded via //io:ignore
-	blocked string // ledger op with a documented, accepted coverage gap (reason); empty = expected covered
+	blocked string // why a ledger op is still uncovered; documents the gap, never exempts it (check fails)
 }
 
 type status struct {
@@ -198,20 +198,6 @@ func runCheck() int {
 		fmt.Fprintln(os.Stderr, "ioe2e:", err)
 		return 2
 	}
-	var uncovered, blockedList []string
-	for _, o := range ops {
-		st := statuses[o.id]
-		if st.ignored || st.covered {
-			continue
-		}
-		if st.blocked {
-			blockedList = append(blockedList, fmt.Sprintf("io:%s — %s", o.id, o.blocked))
-			continue
-		}
-		uncovered = append(uncovered, fmt.Sprintf("io:%s (%s, %s)", o.id, o.kind, o.pkg))
-	}
-	sort.Strings(uncovered)
-	sort.Strings(blockedList)
 
 	if stale := staleBlockedReasons(ops, statuses, fileExists); len(stale) > 0 {
 		fmt.Printf("ioe2e check: FAIL — %d stale blocked reason(s) in %s:\n", len(stale), ledgerPath)
@@ -221,27 +207,46 @@ func runCheck() int {
 		return 1
 	}
 
-	// Blocked ops are a documented, accepted coverage gap — surfaced (never
-	// silent) but not a failure. They keep `check` green so it can gate while
-	// the residual work is tracked in lifecycle_fs_blocked_test.go.
-	if len(blockedList) > 0 {
-		fmt.Printf("ioe2e check: %d blocked io-op(s) (documented gaps, not failing):\n", len(blockedList))
-		for _, b := range blockedList {
-			fmt.Printf("  blk %s\n", b)
-		}
-		fmt.Println()
-	}
-
-	if len(uncovered) == 0 {
-		fmt.Printf("ioe2e check: OK — all %d io-op(s) covered, ignored, or documented-blocked\n", len(ops))
+	uncovered, blocked := checkGaps(ops, statuses)
+	if len(uncovered) == 0 && len(blocked) == 0 {
+		fmt.Printf("ioe2e check: OK — all %d io-op(s) covered or ignored\n", len(ops))
 		return 0
 	}
-	fmt.Printf("ioe2e check: FAIL — %d uncovered io-op(s):\n", len(uncovered))
-	for _, u := range uncovered {
-		fmt.Printf("  --  %s\n", u)
+	// A `blocked:` reason documents why an op is uncovered; it is not an
+	// exemption, so a blocked op fails check like any other gap.
+	if len(blocked) > 0 {
+		fmt.Printf("ioe2e check: FAIL — %d blocked io-op(s):\n", len(blocked))
+		for _, b := range blocked {
+			fmt.Printf("  blk %s\n", b)
+		}
 	}
-	fmt.Fprintf(os.Stderr, "ioe2e: %d io-op(s) lack a `// io:<id>` marker (and are not //io:ignore)\n", len(uncovered))
+	if len(uncovered) > 0 {
+		fmt.Printf("ioe2e check: FAIL — %d uncovered io-op(s):\n", len(uncovered))
+		for _, u := range uncovered {
+			fmt.Printf("  --  %s\n", u)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "ioe2e: %d io-op(s) lack a `// io:<id>` marker (and are not //io:ignore)\n", len(uncovered)+len(blocked))
 	return 1
+}
+
+// checkGaps lists the ledger ops that are neither covered by a `// io:<id>`
+// marker nor ignored, split into plain gaps and gaps with a `blocked:` reason.
+func checkGaps(ops []op, statuses map[string]status) (uncovered, blocked []string) {
+	for _, o := range ops {
+		st := statuses[o.id]
+		if st.ignored || st.covered {
+			continue
+		}
+		if st.blocked {
+			blocked = append(blocked, fmt.Sprintf("io:%s — %s", o.id, o.blocked))
+			continue
+		}
+		uncovered = append(uncovered, fmt.Sprintf("io:%s (%s, %s)", o.id, o.kind, o.pkg))
+	}
+	sort.Strings(uncovered)
+	sort.Strings(blocked)
+	return uncovered, blocked
 }
 
 // blockedCitation matches a repo-relative Go source path cited in a blocked reason.

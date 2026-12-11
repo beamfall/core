@@ -23,10 +23,11 @@ like `SetGenerationNiceness` / `SetHardeningShim`, which are not I/O). A method
 that is neither covered nor ignored fails `ioe2e check`. A ledger op with no
 marker is reported MISSING.
 
-A ledger op may also be **blocked**: a documented, accepted coverage gap that
-`ioe2e check` surfaces but does not fail on. Add a `blocked:` reason to the
-entry (see below); cite the residual-work doc so the gap is tracked, never
-silent. Closing the gap = land the journey + delete the `blocked:` line.
+A ledger op may also carry a **blocked** reason: why it is still uncovered.
+The reason documents the gap; it is not an exemption, so `ioe2e check` fails
+while any op is blocked, the same as for any uncovered op. Cite the
+residual-work doc in the reason. Closing the gap = land the journey + delete
+the `blocked:` line.
 
 ## Adding an op
 
@@ -37,7 +38,7 @@ Append a block to the `ops:` list:
     desc: One-line description of the I/O the op performs
     pkg: internal/yourpkg          # package path that owns it
     kind: egress                   # egress | fs
-    # blocked: <reason + cite the residual-work doc>   # optional; documented gap, not failing
+    # blocked: <reason + cite the residual-work doc>   # optional; documents an open gap, check still fails
 ```
 
 Then add `// io:egress-newsource-search` to the test that exercises it. The id

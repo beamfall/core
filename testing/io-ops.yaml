@@ -111,7 +111,6 @@ ops:
     desc: Atomically rename ingested media into its managed target path
     pkg: internal/ingest
     kind: fs
-    blocked: the rename runs only inside the subscription-poll job, which needs a loopback feed/enclosure double (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-managed-rename
     desc: Rename a managed Library file path through the server and update catalog paths
     pkg: internal/store
@@ -128,12 +127,10 @@ ops:
     desc: Write content-addressed artwork into the artwork cache directory
     pkg: internal/artwork
     kind: fs
-    blocked: the cache write follows a network fetch of a seeded artwork candidate; the local sweep skips unidentified media (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-transcode-output
     desc: Write HLS/segment + generated-asset output files for transcode jobs
     pkg: internal/genassets
     kind: fs
-    blocked: no journey yet reads the scanned mediaID via sourceItems, runs precomputePlaybackRenditions and asserts segments (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-secrets-0600
     desc: Write operator secrets to 0600 files under <DataDir>/secrets
     pkg: internal/app
