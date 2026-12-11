@@ -349,3 +349,47 @@ func TestBuildEncryptedTranscodeUsesPerAttemptStagingDir(t *testing.T) {
 	}
 	assertNoStageResidue(t, fx.svc.packRoot)
 }
+
+func TestSweepStagingRemovesCrashedStageDirs(t *testing.T) {
+	root := t.TempDir()
+	svc := &Service{packRoot: root}
+	stale := filepath.Join(root, ".stage-x-123")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "0000.src.mp4"), []byte("transcode"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packID, err := NewPackID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	packDir := filepath.Join(root, string(packID))
+	if err := os.MkdirAll(packDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(packDir, "0000.bfop")
+	if err := os.WriteFile(kept, []byte("pack"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	marker := filepath.Join(outside, "marker")
+	if err := os.WriteFile(marker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, ".stage-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SweepStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("crashed staging dir survived the sweep: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("valid pack dir was touched: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("sweep followed a symlink out of the pack root: %v", err)
+	}
+}

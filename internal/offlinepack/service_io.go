@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
@@ -45,7 +46,47 @@ func (s *Service) SweepStaging() error {
 	if s.packRoot == "" {
 		return nil
 	}
-	return encderiv.SweepStaging(s.packRoot)
+	if err := encderiv.SweepStaging(s.packRoot); err != nil {
+		return err
+	}
+	return s.sweepStageDirs()
+}
+
+// stageDirPrefix names a build attempt's private staging directory under the
+// pack root (see BuildPack). A crash leaves one behind with its transcodes.
+const stageDirPrefix = ".stage-"
+
+// sweepStageDirs removes the staging directories a crashed build left directly
+// under the pack root. It works through an os.Root so a symlink cannot point
+// the removal outside the pack root.
+func (s *Service) sweepStageDirs() error {
+	root, err := os.OpenRoot(s.packRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), stageDirPrefix) {
+			continue
+		}
+		if err := root.RemoveAll(entry.Name()); err != nil {
+			errs = append(errs, fmt.Errorf("sweep offline pack staging %s: %w", entry.Name(), err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // sweepTerminalPackFiles retries reclamation for every expired or revoked

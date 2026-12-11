@@ -678,7 +678,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err := os.MkdirAll(s.packRoot, 0o700); err != nil {
 		return store.OfflinePack{}, err
 	}
-	stageDir, err := os.MkdirTemp(s.packRoot, ".stage-"+string(packID)+"-*")
+	stageDir, err := os.MkdirTemp(s.packRoot, stageDirPrefix+string(packID)+"-*")
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
