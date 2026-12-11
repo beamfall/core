@@ -111,6 +111,63 @@ export function matchSelectedCaption(
   return best;
 }
 
+/** An audio pick apart from its stream index, which is per file (CORE-0484). */
+export interface AudioTrackIdentity {
+  language?: string;
+  commentary: boolean;
+  visualImpaired: boolean;
+  channels?: number;
+}
+
+export function audioTrackIdentity(track: PlaybackAudioTrack): AudioTrackIdentity {
+  return {
+    language: track.language,
+    commentary: !!track.commentary,
+    visualImpaired: !!track.visualImpaired,
+    channels: track.channels,
+  };
+}
+
+/**
+ * The audio track of another file that carries a pick: same language and
+ * commentary and described roles, the same channel count first; undefined
+ * when the file has none.
+ */
+export function matchAudioTrack(
+  tracks: readonly PlaybackAudioTrack[] | undefined,
+  identity: AudioTrackIdentity,
+): PlaybackAudioTrack | undefined {
+  let best: PlaybackAudioTrack | undefined;
+  for (const track of tracks ?? []) {
+    if (!sameLanguage(track.language, identity.language)) continue;
+    if (!!track.commentary !== identity.commentary) continue;
+    if (!!track.visualImpaired !== identity.visualImpaired) continue;
+    if (!best || (track.channels === identity.channels && best.channels !== identity.channels)) {
+      best = track;
+    }
+  }
+  return best;
+}
+
+/**
+ * A caption pick apart from its per-file id and stream index (CORE-0484), in
+ * the shape of the server's start pick so matchSelectedCaption finds it again.
+ */
+export function captionIdentity(track: PlaybackCaptionTrack): PlaybackSelectedSubtitle {
+  return {
+    track: {
+      language: track.language,
+      kind: captionKind(track),
+      roles: {
+        forced: !!track.forced,
+        sdh: !!track.sdh,
+        visualImpaired: !!track.visualImpaired,
+        commentary: !!track.commentary,
+      },
+    },
+  };
+}
+
 /**
  * The display name of a language tag, or "" when it has none. A region or
  * script follows the language ("Spanish (Latin America)", "Chinese

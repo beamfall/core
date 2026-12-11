@@ -2,14 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { PlaybackAudioTrack, PlaybackCaptionTrack } from "../lib/playback";
 import {
   attachCaptionElements,
+  audioTrackIdentity,
   audioTrackLabel,
   CAPTION_TRACK_ATTRIBUTE,
   captionElement,
+  captionIdentity,
   captionTrackLabel,
   captionTrackLabels,
   distinctLabels,
   isBurnInCaption,
   languageName,
+  matchAudioTrack,
   matchSelectedCaption,
   orderCaptionTracks,
   preferredLanguageIndex,
@@ -332,5 +335,52 @@ describe("reloadCaptionElement (CORE-2315)", () => {
     expect(fresh).not.toBe(failed);
     expect(fresh?.getAttribute("src")).toBe("/api/media/subtitle/one");
     expect(video.querySelectorAll("track")).toHaveLength(1);
+  });
+});
+
+describe("track identity across a Version switch (CORE-0484)", () => {
+  const audio = (streamIndex: number, extra: Partial<PlaybackAudioTrack>): PlaybackAudioTrack => ({
+    streamIndex,
+    codec: "aac",
+    ...extra,
+  });
+
+  it("matches audio by language and role, the same channel count first", () => {
+    const picked = audioTrackIdentity(audio(2, { language: "fra", channels: 6 }));
+    const tracks = [
+      audio(1, { language: "eng", channels: 6 }),
+      audio(3, { language: "fr", commentary: true, channels: 6 }),
+      audio(4, { language: "fr", channels: 2 }),
+      audio(5, { language: "fra", channels: 6 }),
+    ];
+    expect(matchAudioTrack(tracks, picked)?.streamIndex).toBe(5);
+    expect(matchAudioTrack(tracks.slice(0, 3), picked)?.streamIndex).toBe(4);
+    expect(matchAudioTrack(tracks.slice(0, 2), picked)).toBeUndefined();
+  });
+
+  it("matches a caption by language, kind and forced role, never by id", () => {
+    const picked = captionIdentity({
+      id: "muxed-a-6",
+      format: "subrip",
+      streamIndex: 6,
+      language: "deu",
+      forced: true,
+      url: "/a/6.vtt",
+    });
+    const tracks: PlaybackCaptionTrack[] = [
+      { id: "muxed-a-6", format: "subrip", streamIndex: 6, language: "eng", url: "/b/6.vtt" },
+      { id: "sidecar-b-0", format: "srt", language: "deu", forced: true, url: "/b/s.vtt" },
+      { id: "muxed-b-7", format: "subrip", streamIndex: 7, language: "deu", url: "/b/7.vtt" },
+      {
+        id: "muxed-b-9",
+        format: "subrip",
+        streamIndex: 9,
+        language: "de",
+        forced: true,
+        url: "/b/9.vtt",
+      },
+    ];
+    expect(matchSelectedCaption(tracks, picked)?.id).toBe("muxed-b-9");
+    expect(matchSelectedCaption(tracks.slice(0, 3), picked)).toBeUndefined();
   });
 });
