@@ -59,6 +59,35 @@ func TestIntegrationGrantStoreRoundTrip(t *testing.T) {
 	}
 }
 
+// TestIntegrationWorkerStatusNeverWritesLifecycleState pins CORE-0738: a
+// worker reporting a lifecycle kind while disabled leaves the host-owned
+// lifecycle state and identity untouched and lands only in the status field.
+func TestIntegrationWorkerStatusNeverWritesLifecycleState(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
+		PluginID: "p", Version: "1.0", ArtifactSHA256: "abc", State: "disabled",
+	}, time.Now()); err != nil {
+		t.Fatalf("seed worker row: %v", err)
+	}
+	writer := integrationStatusWriter{st: st}
+	for _, kind := range []string{"enabled", "update-staged"} {
+		if err := writer.WriteStatus(ctx, "p", kind, "spoofed"); err != nil {
+			t.Fatalf("WriteStatus(%q): %v", kind, err)
+		}
+	}
+	worker, ok, err := st.IntegrationWorker(ctx, "p")
+	if err != nil || !ok {
+		t.Fatalf("worker row: ok=%v err=%v", ok, err)
+	}
+	if worker.State != "disabled" || worker.Version != "1.0" || worker.ArtifactSHA256 != "abc" {
+		t.Fatalf("worker row = %+v, want disabled 1.0/abc untouched by status writes", worker)
+	}
+	if worker.LastError != "update-staged: spoofed" {
+		t.Fatalf("worker status = %q, want the latest reported status", worker.LastError)
+	}
+}
+
 func TestIntegrationGrantStoreRequiresCurrentManifestBinding(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
