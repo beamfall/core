@@ -18,6 +18,28 @@ import (
 // nested-field declaration; both are what agents and the committed nested
 // schema already advertise.
 
+// legacyNativeArguments are undeclared arguments that shipped native clients
+// still bind. Each is accepted and ignored, exactly as before CORE-2878, so
+// the request runs; any other undeclared argument on the field is refused.
+// Remove an entry once its clients repin (CORE-4262).
+var legacyNativeArguments = map[string]map[string]bool{
+	// apple-ui Sources/BeamfallKit/BeamfallClient+PluginSurfaces.swift
+	// (PluginSurfaceQuery) and android-ui kit BeamfallClient.kt
+	// (pluginSurfaceQuery) bind cursor; core never pages plugin surfaces by it.
+	"pluginsurfacequery": {"cursor": true},
+}
+
+// legacyNativeSelections are undeclared nested fields, keyed by selection
+// path, that shipped native clients still select. Each is accepted and
+// answers nothing, exactly as before CORE-2878. Remove an entry once its
+// clients repin (CORE-4262).
+var legacyNativeSelections = map[string]map[string]bool{
+	// beamfall-apple Sources/BeamfallMobile/MobileExperienceMode.swift
+	// (ExperienceManifestSupplement) selects filters { id }; a section filter
+	// declares field, label and value.
+	"navigationManifest.layouts.sections.filters": {"id": true},
+}
+
 // resultShapes reflects every resultTypes entry once.
 var resultShapes = sync.OnceValue(func() map[string]graphshape.Field {
 	shapes := make(map[string]graphshape.Field, len(resultTypes))
@@ -44,6 +66,9 @@ func validateDeclaredArguments(field, wireName string, arguments map[string]any)
 	declared := fieldArgumentRegistry[field]
 	for _, name := range slices.Sorted(maps.Keys(arguments)) {
 		argument, ok := declaredArgument(declared, name)
+		if !ok && legacyNativeArguments[field][name] {
+			continue
+		}
 		if !ok {
 			return clientError(fmt.Sprintf("undeclared argument %q on field %q", name, wireName))
 		}
@@ -137,6 +162,9 @@ func validateDeclaredSelections(path string, shape graphshape.Field, selections 
 			continue
 		}
 		index := slices.IndexFunc(shape.Children, func(child graphshape.Field) bool { return child.Name == selection.Name })
+		if index < 0 && legacyNativeSelections[path][selection.Name] {
+			continue
+		}
 		if index < 0 {
 			return clientError(fmt.Sprintf("undeclared field %q selected on %q", selection.Name, path))
 		}
