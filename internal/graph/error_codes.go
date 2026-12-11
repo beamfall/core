@@ -322,6 +322,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"managed profiles require guardian or operator data delete":      ErrorCodeForbidden,
 	"This item is locked.":                                           ErrorCodeForbidden,
 	"not a member of this group":                                     ErrorCodeForbidden,
+	"the group shows no slides":                                      ErrorCodeConflict,
 	"not a member of this party":                                     ErrorCodeForbidden,
 	"not the party host":                                             ErrorCodeForbidden,
 	"this party has no lead":                                         ErrorCodeInvalid,

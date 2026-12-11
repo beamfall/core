@@ -49,7 +49,7 @@ func TestControlSlidesSkipsPausesAndResumesFromAnyProfileSession(t *testing.T) {
 	*now = now.Add(time.Hour)
 	held, _, _ := r.SlideTransition(g.ID, "p1")
 	if held.Slide.Index != 3 || !held.Paused {
-		t.Fatalf("a paused show moved: %+v", held.Slide)
+		t.Fatalf("a paused slideshow moved: %+v", held.Slide)
 	}
 	resumed, err := r.ControlSlides(g.ID, "p1", SlideResume, "")
 	if err != nil || resumed.Paused || resumed.Slide.Index != 3 || !resumed.PresentAt.Equal(*now) {

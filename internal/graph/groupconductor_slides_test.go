@@ -41,7 +41,7 @@ func slideSyncPayloads(t *testing.T, st *store.Store) []store.GroupSyncPayload {
 // TestGroupSlideTransitionCarriesTheTimeline is the CORE-2989 acceptance at
 // the graph seam: a slide transition broadcasts the slide index, interval,
 // fade and queue anchored one pre-buffer window ahead on the server clock, and
-// a member that (re)joins is re-sent the anchor so it syncs in mid-show.
+// a member that (re)joins is re-sent the anchor so it syncs in mid-slideshow.
 //
 // feature:ambient-group-conductor
 func TestGroupSlideTransitionCarriesTheTimeline(t *testing.T) {
