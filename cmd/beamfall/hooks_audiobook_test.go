@@ -7,6 +7,7 @@ import (
 
 	"github.com/beamfall/core/internal/app"
 	books "github.com/beamfall/plugin-audiobook"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 func TestAudiobookHooksRegisterHydration(t *testing.T) {
@@ -82,3 +83,33 @@ func TestAudiobookHydrationMapsCreditsSeriesAndGenre(t *testing.T) {
 		t.Fatalf("untagged plan = %+v", empty)
 	}
 }
+
+// CORE-3483: the released folder-name grammar reaches the scan parser. An
+// untagged book's folder name gives its title, year and position, its ASIN
+// and ISBN go to identification as search hints, never into the title, and
+// its "{Narrator}" and ISBN fill the narrator and isbn Media fields.
+func TestAudiobookScanParserReadsFolderNameGrammar(t *testing.T) {
+	parser := firstPartyHooks().Parsers[books.PluginID]
+	if parser == nil {
+		t.Fatal("audiobook parser hook missing")
+	}
+	const path = "/books/Erikson, Thomas -- Surrounded by Idiots {Sam Devereaux} [B01N2ZZ0YN] (2019)/book.m4b"
+	parsed, ok := parser.Parse(path, sdk.ParseProbe{HasAudio: true})
+	if !ok || parsed.Title != "Surrounded by Idiots" || parsed.Year != 2019 || parsed.Hints["asin"] != "B01N2ZZ0YN" {
+		t.Fatalf("Parse = (%+v, %v), want title, year and ASIN hint from the folder name", parsed, ok)
+	}
+	fields, ok := parser.(interface {
+		ParseMediaFields(string, sdk.ParseProbe) []sdk.ParsedTextField
+	})
+	if !ok {
+		t.Fatal("audiobook parser does not supply Media fields")
+	}
+	got := map[string]string{}
+	for _, field := range fields.ParseMediaFields("/books/Atomic Habits {Jim Clear} [9780735211292]/01.m4b", sdk.ParseProbe{HasAudio: true}) {
+		got[field.Name] = field.Text
+	}
+	if got["narrator"] != "Jim Clear" || got["isbn"] != "9780735211292" {
+		t.Fatalf("folder Media fields = %v, want narrator and isbn from the folder name", got)
+	}
+}
+
