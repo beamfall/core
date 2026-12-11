@@ -12,8 +12,9 @@ import (
 // aggregates (the surface is classed reveal.Aggregate): a bare total, never a
 // title or id, so it leaks no per-Library existence.
 
-// Ready reports whether the store is serviceable: both backing databases are
-// reachable and their migrations have been applied. A nil error means ready; a
+// Ready reports whether the store is serviceable: neither backing database has
+// been found corrupt (a *DatabaseCorruptedError, CORE-0483), and both are
+// reachable with their migrations applied. A nil error means ready; a
 // non-nil error names which database failed and why, for the /health readiness
 // probe (Docker HEALTHCHECK, uptime-kuma). Liveness — the process being up — is
 // answered by the handler responding at all, so it needs no store call.
@@ -28,6 +29,9 @@ func (s *Store) Ready(ctx context.Context) error {
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
+	}
+	if corrupt := s.health.corruption(); corrupt != nil {
+		return corrupt
 	}
 	for _, db := range []struct {
 		name   string

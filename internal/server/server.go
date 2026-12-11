@@ -1227,8 +1227,16 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ready := false
 	reason := "readiness_unwired"
 	if s.readiness != nil {
-		ready = s.readiness.Ready(r.Context()) == nil
+		err := s.readiness.Ready(r.Context())
+		ready = err == nil
 		reason = "store_not_ready"
+		// A corrupt database is named apart from a transient not-ready so a
+		// probe can tell the operator to restore (CORE-0483). The path and
+		// restore command stay in the server log; this probe is public.
+		var corrupt *store.DatabaseCorruptedError
+		if errors.As(err, &corrupt) {
+			reason = "database_corrupt"
+		}
 	}
 	status := http.StatusOK
 	if !ready {

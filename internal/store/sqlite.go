@@ -237,6 +237,7 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 		encryptedDBLifecycleEnable: opts.EnableEncryptedLibraryDBLifecycle,
 		mountCapabilityProbe:       newMountCapabilityProbe(filepath.Join(dataDir, "cache", "mount-capabilities.json")),
 		role:                       opts.Role,
+		health:                     newSQLiteHealth(dataDir, logger),
 	}
 	allowedRoots, err := loadPathPickerAllowedRoots(dataDir, opts.AllowedRoots)
 	if err != nil {
@@ -251,18 +252,18 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 	if err := st.reconcileEncryptedLibraryDBs(ctx); err != nil {
 		return nil, err
 	}
-	if st.catalogW, err = openSQLiteWriter(catalogPath); err != nil {
+	if st.catalogW, err = openMonitoredSQLiteWriter(catalogPath, "catalog", st.health); err != nil {
 		return nil, err
 	}
-	if err := checkSQLiteIntegrity(ctx, st.catalogW, "catalog", catalogPath); err != nil {
+	if err := st.health.checkIntegrity(ctx, st.catalogW, "catalog", catalogPath); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	if st.eventsW, err = openSQLiteWriter(eventsPath); err != nil {
+	if st.eventsW, err = openMonitoredSQLiteWriter(eventsPath, "events", st.health); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	if err := checkSQLiteIntegrity(ctx, st.eventsW, "events", eventsPath); err != nil {
+	if err := st.health.checkIntegrity(ctx, st.eventsW, "events", eventsPath); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
@@ -293,11 +294,11 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 		}
 		st.registerSeedKindPolicies(profile)
 	}
-	if st.catalogR, err = openSQLiteReader(catalogPath); err != nil {
+	if st.catalogR, err = openMonitoredSQLiteReader(catalogPath, "catalog", st.health); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	if st.eventsR, err = openSQLiteReader(eventsPath); err != nil {
+	if st.eventsR, err = openMonitoredSQLiteReader(eventsPath, "events", st.health); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
