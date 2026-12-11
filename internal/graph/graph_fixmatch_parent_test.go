@@ -126,6 +126,29 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 	if want := (store.MediaOrdinal{Sequence: "5", Index: 12, Parent: "0"}); err != nil || ordinal == nil || *ordinal != want {
 		t.Fatalf("stored unnumbered-row ordinal = %+v, %v; want %+v", ordinal, err, want)
 	}
+
+	// A planned apply binds the parent: fixMatchPlan takes the same
+	// parentKey, so its token matches the apply's (CORE-0707).
+	const planQuery = `query($mediaID: String!, $parentKey: String, $sequence: String, $index: Int) {
+		fixMatchPlan(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey) { planToken }
+	}`
+	const plannedApply = `mutation($mediaID: String!, $parentKey: String, $sequence: String, $index: Int, $planToken: String, $requestID: String, $clearLocks: [String!]) {
+		fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey, planToken: $planToken, requestID: $requestID, clearLocks: $clearLocks) { title }
+	}`
+	var plan FixMatchPlanInfo
+	execGraph(t, handler, authorizeManager, planQuery, vars("0", "2", 1), "fixMatchPlan", &plan)
+	planned := vars("0", "2", 1)
+	planned["planToken"], planned["requestID"] = plan.PlanToken, "parent-planned-0001"
+	// The stored ordinal is the one planned decision; the new pick replaces it.
+	if len(plan.Decisions) != 1 || plan.Decisions[0].Field != store.MediaOrdinalLockField {
+		t.Fatalf("plan decisions = %+v, want the stored ordinal", plan.Decisions)
+	}
+	planned["clearLocks"] = []string{store.MediaOrdinalLockField}
+	execGraph(t, handler, authorizeManager, plannedApply, planned, "fixMatch", &applied)
+	ordinal, err = st.MediaOperatorOrdinal(t.Context(), media.ID)
+	if want := (store.MediaOrdinal{Sequence: "2", Index: 1, Parent: "0"}); applied.Title != "Opening" || err != nil || ordinal == nil || *ordinal != want {
+		t.Fatalf("planned parent apply = %q, ordinal %+v, %v; want Opening, %+v", applied.Title, ordinal, err, want)
+	}
 }
 
 // Each apply-time parentKey refusal carries its own l10n key, so Assign can
