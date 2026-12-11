@@ -1490,6 +1490,8 @@ export function PlayerTransport({
                   stream={state.stream}
                   manualRenditionID={manualRenditionID}
                   hlsActive={state.hlsActive}
+                  videoRef={videoRef}
+                  hlsRef={hlsRef}
                   open={openKey === "info"}
                   onOpenChange={(open) => setOpen("info", open)}
                 />

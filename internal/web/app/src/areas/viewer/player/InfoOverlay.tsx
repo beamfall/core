@@ -1,17 +1,19 @@
+import type Hls from "hls.js";
 import { ChevronLeft, ChevronRight, Info } from "lucide-react";
-import { Fragment, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { MetadataAttributionText } from "@/components/beamfall/MetadataAttributionText";
 import { Dialog } from "@/components/ui/astryx-primitives";
 import type { MetadataAttribution } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { ItemActions } from "../actions/ItemActions";
 import type { PlaybackInfo, PlaybackStream } from "../lib/playback";
-import { buildRouteDetailModel } from "../lib/transport";
+import { buildRouteDetailModel, type PlayingDetails } from "../lib/transport";
 
 // The info drill-in overlay, ported from renderInfoOverlay / togglePlayerDialog
 // (app.js): a role="dialog" panel of honest raw route detail (route, engine,
-// quality/bitrate, transcode reason). Codec/container are not on the web wire,
-// so only server-reported fields appear — the model never invents them. The
+// container, codecs, quality/bitrate, dropped frames, transcode reason). The
+// codecs and dropped frames are what the browser reports playing (CORE-1686),
+// refreshed each second while open; the model never invents a value. The
 // dialog holds plain content, so Tab moves naturally; Escape closes and returns
 // focus to the trigger (the a11y gate, matching the vanilla dialog pattern).
 export function InfoOverlay({
@@ -21,6 +23,8 @@ export function InfoOverlay({
   stream,
   manualRenditionID,
   hlsActive,
+  videoRef,
+  hlsRef,
   open,
   onOpenChange,
   metadataAttribution,
@@ -33,6 +37,10 @@ export function InfoOverlay({
   stream: PlaybackStream | null;
   manualRenditionID: string;
   hlsActive: boolean;
+  /** The playing element, read for dropped frames. */
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  /** The hls.js instance, read for the playing level's codecs and bitrate. */
+  hlsRef?: React.RefObject<Hls | null>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The plugin-declared credit for this Media's metadata, when it has one. */
@@ -40,11 +48,28 @@ export function InfoOverlay({
 }) {
   const t = useT();
   const anchorRef = useRef<HTMLDivElement | null>(null);
+  const [playing, setPlaying] = useState<PlayingDetails>({});
+  const countFrames = info?.mediaClass !== "audio";
+  useEffect(() => {
+    if (!open) return;
+    const read = () =>
+      setPlaying(
+        readPlayingDetails(
+          videoRef?.current ?? null,
+          hlsActive ? (hlsRef?.current ?? null) : null,
+          countFrames,
+        ),
+      );
+    read();
+    const timer = window.setInterval(read, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, videoRef, hlsRef, hlsActive, countFrames]);
   const rows = buildRouteDetailModel({
     stream,
     info,
     manualRenditionID,
     hlsActive,
+    playing,
     labels: {
       directPlay: t("directPlay"),
       directStream: t("directStream"),
@@ -102,4 +127,20 @@ export function InfoOverlay({
       </div>
     </Dialog.Root>
   );
+}
+
+// The playing hls.js level's codecs and bitrate, and the video's dropped frames.
+function readPlayingDetails(
+  video: HTMLVideoElement | null,
+  hls: Hls | null,
+  countFrames: boolean,
+): PlayingDetails {
+  const level = hls && hls.currentLevel >= 0 ? hls.levels[hls.currentLevel] : undefined;
+  const quality = countFrames ? video?.getVideoPlaybackQuality?.() : undefined;
+  return {
+    videoCodec: level?.videoCodec || undefined,
+    audioCodec: level?.audioCodec || undefined,
+    bitrate: level?.bitrate || undefined,
+    droppedFrames: quality?.droppedVideoFrames,
+  };
 }
