@@ -182,6 +182,42 @@ func TestTerminateWhilePausedReapsEncoder(t *testing.T) {
 	})
 }
 
+// TestCloseWhilePausedReleasesLeaseAndReapsEncoder proves a paused session
+// stays live for the governor (its transcode lease is held while stopped) and
+// that Close() of the whole Sessions tears the stopped group down within the
+// reap bound and releases the lease, leaving no stuck process.
+func TestCloseWhilePausedReleasesLeaseAndReapsEncoder(t *testing.T) {
+	t.Parallel()
+	transcoder := pacingTranscoder(t, func(int) int { return encodeAheadHighWater + 4 })
+	sessions := stallSessions(t, transcoder)
+	g := governor.New()
+	sessions.SetGovernor(g)
+	key := SessionKey{SessionID: "session-pace-close", MediaID: "media-pace-close"}
+	_, pid := pauseAhead(t, sessions, transcoder, key)
+
+	if got := g.ActiveTranscodes(); got != 1 {
+		t.Fatalf("paused session ActiveTranscodes = %d, want 1 (lease kept)", got)
+	}
+	if !processStopped(t, pid) {
+		t.Fatal("encoder not in job-control stop before Close")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- sessions.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(pacingBound):
+		t.Fatalf("Close of a paused session did not return within %v", pacingBound)
+	}
+	waitUntil(t, "paused encoder reaped after Close", func() bool { return processGone(pid) })
+	if got := g.ActiveTranscodes(); got != 0 {
+		t.Fatalf("ActiveTranscodes after Close = %d, want 0 (lease released)", got)
+	}
+}
+
 // TestBackwardSeekIgnoresEarlierRunsSegments proves the frontier belongs to
 // the encoder run: after a backward seek, segments an earlier run left ahead
 // of the new start do not count as the new run's lead, so it is not paused
