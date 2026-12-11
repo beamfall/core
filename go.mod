@@ -9,7 +9,7 @@ require (
 	github.com/beamfall/plugin-filmtv v0.1.33
 	github.com/beamfall/plugin-karaoke v0.1.18
 	github.com/beamfall/plugin-livetv v0.0.6
-	github.com/beamfall/plugin-music v0.1.24
+	github.com/beamfall/plugin-music v0.1.25
 	github.com/beamfall/plugin-photos v0.1.18
 	github.com/beamfall/plugin-podcasts v0.1.21
 	github.com/beamfall/plugin-sdk v0.7.6

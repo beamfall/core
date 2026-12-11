@@ -10,8 +10,8 @@ github.com/beamfall/plugin-karaoke v0.1.18 h1:10kTE7Oa1Pi/J2Qu4AnuMZ2Fu4JHry0Czy
 github.com/beamfall/plugin-karaoke v0.1.18/go.mod h1:JuSo0o9alqSwANGis+fOhZibhW1xrA5bBYc3QUZnT7A=
 github.com/beamfall/plugin-livetv v0.0.6 h1:mzWJrb+2YYN+B5SK8V3yQ6ziYSY8eOLuFW+bb/VLWSs=
 github.com/beamfall/plugin-livetv v0.0.6/go.mod h1:p2Asz7QsP+O1dDLjBTcudSPi0vUmpUuv4BTV6ndzQH0=
-github.com/beamfall/plugin-music v0.1.24 h1:Y0p2vBz+6mLiWmcyGQykcb3t4AKtJ0OuSxMYy2WDgxQ=
-github.com/beamfall/plugin-music v0.1.24/go.mod h1:mhE8Fq5cnh8tUz3ZSD30al92U4KzbuVy0vkeZzdNNBg=
+github.com/beamfall/plugin-music v0.1.25 h1:qk2jMRoRCs6+rwhfSimXXYvjJtOy6YrGgp3KPkS+8kQ=
+github.com/beamfall/plugin-music v0.1.25/go.mod h1:/Fz9rZNRe07DWsL2mpmNQIANNCaCQr9v2e1c8p5L0FI=
 github.com/beamfall/plugin-photos v0.1.18 h1:hX+FqBSTMVdf7WrUDnDRqEQ89ngoAK60Xp9RQ+CdNho=
 github.com/beamfall/plugin-photos v0.1.18/go.mod h1:XVuJKc5GCshIdJXtBBYbdjyIPZfFfGjiAvKnGCfiWxA=
 github.com/beamfall/plugin-podcasts v0.1.21 h1:H4HKvRbd3pJCvpcderW8IUp3WYanrtRmifHyeuvsARw=
