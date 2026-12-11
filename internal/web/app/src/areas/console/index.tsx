@@ -46,6 +46,7 @@ import { useSession } from "@/lib/session";
 import { APP_STORE_FIREWALL_PATHS } from "@/lib/settingsIndex";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
+import { enrollPathFor, enrollReturnPath } from "../enroll/returnTo";
 import { BackupExportPage } from "../manage/pages/BackupExportPage";
 import { AdminGate } from "./AdminGate";
 import { AdminSessionBadge, type AdminSessionState } from "./AdminSessionBadge";
@@ -621,7 +622,10 @@ export function ConsoleArea() {
   // however, must NOT be silently bounced (ADR-0085 §30): it falls through to
   // the AdminGate, which renders the explicit "not adult" locked reason.
   if (needsEnroll) {
-    return <Navigate to="/" replace />;
+    // A TV's sign-in QR (CORE-3710) goes straight to the enroll gate, which
+    // brings the phone back to this approval once it has signed in.
+    const next = enrollReturnPath(location.pathname, location.search);
+    return <Navigate to={next ? enrollPathFor(location.pathname, location.search) : "/"} replace />;
   }
 
   return (
