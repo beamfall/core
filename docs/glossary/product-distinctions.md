@@ -263,6 +263,22 @@ _Avoid_: operator-wide or default-on scrobbling, scrobbling restricted content, 
 matching, treating it as telemetry (it is the Profile's own explicit choice — invariant #5),
 conflating with the domain-blind **Webhook Emitter** (ADR-0040).
 
+**Device**:
+A paired screen: a phone, TV, Mac or browser holding its own enrolled device key (CORE-2117). The
+Device is the machine and the **Profile** is the person, so copy never says "account" for either.
+Unenrolling a Device reads **Remove this device**, not "Sign out" or "Sign in again": the only
+"sign in" is the **Admin Session**'s admin password in a browser. A Device's **Device Role**
+(VIEWER or MANAGER) says what the machine may do; user-facing copy may call a MANAGER Device a
+"trusted device" so it does not sit beside a **managed** (kid) Profile.
+_Avoid_: "account" for a Device, "Sign Out of This Device", "sign in" for pairing or unenrolling.
+
+**Owner**:
+The one adult **Profile** flagged as able to administer the server; an **Admin Session** needs an
+owner-flagged Profile plus the admin password. Other adult Profiles are adults, not owners, and
+copy must not label them "Owner".
+_Avoid_: calling any adult Profile the owner, "admin" for a person (the admin password and Admin
+Session are the unlock, not a role a Profile holds).
+
 **Device Role**:
 The transport-level capability of an enrolled device key: **VIEWER** or **MANAGER**.
 Destructive and file-touching mutations are accepted only from MANAGER devices —
@@ -337,7 +353,7 @@ access list, Layout overrides, default filters, **enforced filters** and **acces
 (server-applied policy — blocked tags, plugin-provided rating ceilings, time windows; the
 managed-profile hardening of default filters), and all Engagement. (Deliberately reverses
 the predecessor's single-user vault, 2026-06-10.)
-_Avoid_: "account"/"login" (no per-person credentials — devices authenticate, people pick;
+_Avoid_: bare "Account" for a Profile (one word per concept, CORE-2117), "account"/"login" (no per-person credentials — devices authenticate, people pick;
 a **Beamfall Account** is a cloud purchase identity, unrelated to Profiles), "user" in
 schema names (the wire term is Profile).
 
@@ -585,7 +601,7 @@ accounts — and knows *what you bought, never what you watch*: no library, play
 engagement data ever reaches it. Never required: per-store purchases work accountless; the
 account's pitch is "unlock your other devices." One account per household is tolerated by
 design.
-_Avoid_: confusing with **Profile** (a person on a server; no credentials), any account
+_Avoid_: shortening to "Account" in copy (always "Beamfall Account", in full), confusing with **Profile** (a person on a server; no credentials), any account
 awareness in the AGPL server, account-mandatory flows.
 
 **Beta Access**:
