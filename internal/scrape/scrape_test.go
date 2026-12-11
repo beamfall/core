@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -948,6 +949,108 @@ func TestLoginBearerSendsEverySecretField(t *testing.T) {
 	if logins != 3 {
 		t.Fatalf("login ran with a missing SecretFields secret (%d exchanges)", logins)
 	}
+}
+
+// TestLoginBearerRotatedSecretForcesFreshExchange pins CORE-1472: a cached
+// login-bearer token is reused only while every secret it was exchanged for is
+// unchanged. Rotating the AuthRef secret (single-field) or only a SecretFields
+// extra (multi-field) re-runs the exchange with the new body even when nothing
+// called InvalidateCredential, and an extra that goes missing fails closed.
+func TestLoginBearerRotatedSecretForcesFreshExchange(t *testing.T) {
+	var bodies []map[string]string
+	current := ""
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if err := jsonDecode(r, &body); err != nil {
+			t.Error(err)
+			return
+		}
+		bodies = append(bodies, body)
+		current = fmt.Sprintf("jwt-%d", len(bodies))
+		fmt.Fprintf(w, `{"data": {"token": %q}}`, current)
+	})
+	mux.HandleFunc("/series/9", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+current {
+			t.Errorf("Authorization = %q, want Bearer %s", got, current)
+		}
+		fmt.Fprint(w, `{"data": {"name": "Beacon Drift"}}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	spec := func(extras map[string]string) plugin.ScraperSpec {
+		return plugin.ScraperSpec{
+			ID: "tokensource", Kind: "http-json", Endpoint: server.URL,
+			AuthRef: "user-pin-ref", AuthStyle: "login-bearer",
+			Login:          &plugin.LoginSpec{Path: "/login", SecretField: "pin", TokenPath: "data.token", SecretFields: extras},
+			LookupTemplate: "/series/{id}",
+			FieldMap:       map[string]string{"title": "data.name"},
+		}
+	}
+	lookup := func(t *testing.T, engine *Engine, spec plugin.ScraperSpec) error {
+		t.Helper()
+		_, err := engine.Lookup(context.Background(), spec, "9")
+		return err
+	}
+	wantLogins := func(t *testing.T, want int, last map[string]string) {
+		t.Helper()
+		if len(bodies) != want {
+			t.Fatalf("login ran %d times, want %d", len(bodies), want)
+		}
+		if got := bodies[len(bodies)-1]; !maps.Equal(got, last) {
+			t.Fatalf("last login body = %v, want %v", got, last)
+		}
+	}
+
+	t.Run("single-field", func(t *testing.T) {
+		bodies = nil
+		creds := staticCredentials{"user-pin-ref": "pin-1"}
+		engine := New(WithInsecureLoopback(), WithCredentials(creds))
+		single := spec(nil)
+		for range 2 {
+			if err := lookup(t, engine, single); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wantLogins(t, 1, map[string]string{"pin": "pin-1"})
+		creds["user-pin-ref"] = "pin-2"
+		if err := lookup(t, engine, single); err != nil {
+			t.Fatal(err)
+		}
+		wantLogins(t, 2, map[string]string{"pin": "pin-2"})
+	})
+
+	t.Run("multi-field", func(t *testing.T) {
+		bodies = nil
+		creds := staticCredentials{"user-pin-ref": "pin-1", "project-key": "key-1", "tenant-ref": "tenant-1"}
+		engine := New(WithInsecureLoopback(), WithCredentials(creds))
+		multi := spec(map[string]string{"apikey": "project-key", "tenant": "tenant-ref"})
+		for range 2 {
+			if err := lookup(t, engine, multi); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wantLogins(t, 1, map[string]string{"pin": "pin-1", "apikey": "key-1", "tenant": "tenant-1"})
+		creds["tenant-ref"] = "tenant-2"
+		if err := lookup(t, engine, multi); err != nil {
+			t.Fatal(err)
+		}
+		wantLogins(t, 2, map[string]string{"pin": "pin-1", "apikey": "key-1", "tenant": "tenant-2"})
+		if err := lookup(t, engine, multi); err != nil {
+			t.Fatal(err)
+		}
+		wantLogins(t, 2, map[string]string{"pin": "pin-1", "apikey": "key-1", "tenant": "tenant-2"})
+
+		delete(creds, "project-key")
+		err := lookup(t, engine, multi)
+		if err == nil || !strings.Contains(err.Error(), `"project-key"`) {
+			t.Fatalf("lookup with a cached token and a missing SecretFields secret = %v, want a resolving-credential error", err)
+		}
+		if len(bodies) != 2 {
+			t.Fatalf("login ran with a missing SecretFields secret (%d exchanges)", len(bodies))
+		}
+	})
 }
 
 // TestLoginBearerReloginOn401 pins the expired-token path: a 401 on an
