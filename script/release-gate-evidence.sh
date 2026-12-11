@@ -172,6 +172,7 @@ run_step io-smoke "$ROOT/script/io-e2e.sh" smoke
 run_step io-journeys-junit "$ROOT/script/io-e2e.sh" journeys-junit "$junit"
 run_step ioe2e-release-check "$ROOT/script/io-e2e.sh" ledger release-check "$junit"
 run_step web-e2e-full make -C "$ROOT" web-e2e-full
+run_step web-text-expansion-gate make -C "$ROOT" web-text-expansion-gate
 
 python3 - "$dir/release-identity.json" "$stamp" "${VERSION:-}" "${CHANNEL:-}" "${COMMIT:-}" "${INVOCATION_ID:-}" <<'PY'
 import json

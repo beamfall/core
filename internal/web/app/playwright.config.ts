@@ -127,11 +127,31 @@ const config = defineConfig({
     {
       name: "text-expansion",
       testMatch: /text-expansion\.spec\.ts/,
+      grepInvert: /STRESS pseudo-locale/,
       use: {
         ...devices["Desktop Chrome"],
         storageState: join(authDir, "console.json"),
       },
     },
+    // GCR-011-C-WEB: the browse, detail, player, setup and Console surfaces under the
+    // pseudo-stress bundle. The project exists only when BEAMFALL_WEB_PSEUDO_DIST names
+    // that bundle (script/web-text-expansion-gate.sh, `make web-text-expansion-gate`),
+    // so the smoke and full suites never pick it up. Service workers are blocked so
+    // the spec's /web/ routing sees every request.
+    ...(process.env.BEAMFALL_WEB_PSEUDO_DIST
+      ? [
+          {
+            name: "text-expansion-stress",
+            testMatch: /text-expansion\.spec\.ts/,
+            grep: /STRESS pseudo-locale/,
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: join(authDir, "console.json"),
+              serviceWorkers: "block" as const,
+            },
+          },
+        ]
+      : []),
     {
       name: "a11y-browser",
       testMatch: /a11y-browser\.spec\.ts/,
