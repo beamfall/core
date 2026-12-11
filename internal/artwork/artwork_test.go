@@ -3,6 +3,7 @@ package artwork
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -1606,5 +1607,47 @@ func TestRotateImageStoresOverrideRebuildsDerivativesAndKeepsOriginal(t *testing
 	}
 	if want := []int{0, 0, 0, 1, 1, 1, 0, 0, 0}; !slices.Equal(scaler.turns, want) {
 		t.Fatalf("scale turns = %v, want %v", scaler.turns, want)
+	}
+}
+
+// TestRotateThenRescanKeepsOverrideAndOriginalHash covers CORE-2991: after a
+// rotate, a real rescan (the importer upserting the same file again, with a
+// newer mtime) keeps the Media and its override, and the original file's
+// SHA-256 is identical before the rotate, after it and after the rescan.
+func TestRotateThenRescanKeepsOverrideAndOriginalHash(t *testing.T) {
+	st := storetest.Open(t)
+	id, path := importImageFile(t, st, "scan", "jpg")
+	hash := func() [sha256.Size]byte {
+		t.Helper()
+		b, err := os.ReadFile(path) // #nosec G304 -- fixture path.
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sha256.Sum256(b)
+	}
+	original := hash()
+	svc := NewService(st, &turnScaler{}, t.TempDir())
+	if total, err := svc.RotateImage(t.Context(), id, 1); err != nil || total != 1 {
+		t.Fatalf("rotate = %d, %v; want 1", total, err)
+	}
+	if hash() != original {
+		t.Fatal("rotate changed the original file bytes")
+	}
+	rescanned, _, err := st.ImportMediaFile(t.Context(), store.ImportMediaFile{
+		LibraryID: "library-local", Path: path, Title: "scan", Container: "jpg",
+		Class: store.MediaClassImage, ContentFingerprint: store.HashMediaFilePath(path),
+		SizeBytes: 1, ModTime: time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rescanned.ID != id {
+		t.Fatalf("rescan produced Media %s, want %s", rescanned.ID, id)
+	}
+	if got, err := st.MediaOrientationOverride(t.Context(), id); err != nil || got != 1 {
+		t.Fatalf("override after rescan = %d, %v; want 1", got, err)
+	}
+	if hash() != original {
+		t.Fatal("rescan changed the original file bytes")
 	}
 }
