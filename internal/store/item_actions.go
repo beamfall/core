@@ -91,6 +91,32 @@ func (s *Store) itemTargetMediaLocked(ctx context.Context, target ItemTarget, fi
 	return s.entityTreeMediaLocked(ctx, target.EntityID, target.ParentRelations, target.ContainerNests, filter)
 }
 
+// liveItemTargetMediaLocked is itemTargetMediaLocked for a write holding the
+// catalog writer: only Media both the request and the live policy admit.
+func (s *Store) liveItemTargetMediaLocked(ctx context.Context, target ItemTarget, request, live LibraryFilter) ([]itemMedia, error) {
+	media, err := s.itemTargetMediaLocked(ctx, target, profileStateWriteFilter(request, live))
+	if err != nil || !request.writeScope.bound() {
+		return media, err
+	}
+	admitted, err := s.itemTargetMediaLocked(ctx, target, request)
+	if err != nil {
+		return nil, err
+	}
+	keep := make(map[MediaID]bool, len(admitted))
+	for _, item := range admitted {
+		keep[item.id] = true
+	}
+	return slices.DeleteFunc(media, func(item itemMedia) bool { return !keep[item.id] }), nil
+}
+
+// liveItemTargetVisibleLocked is itemTargetVisibleLocked for a write holding
+// the catalog writer, under the request and the live policy.
+func (s *Store) liveItemTargetVisibleLocked(ctx context.Context, target ItemTarget, request, live LibraryFilter) error {
+	return checkLibraryWritePolicies(request, profileStateWriteFilter(request, live), func(policy LibraryFilter) error {
+		return s.itemTargetVisibleLocked(ctx, target, policy)
+	})
+}
+
 // itemTargetVisibleLocked is the visibility check for actions that store the
 // target itself (watchlist, rating) rather than its Media.
 func (s *Store) itemTargetVisibleLocked(ctx context.Context, target ItemTarget, filter LibraryFilter) error {
@@ -318,7 +344,12 @@ func (s *Store) SetItemWatched(ctx context.Context, profileID ProfileID, target 
 	if err := s.ensureNotPlayerProfileLocked(ctx, profileID); err != nil {
 		return nil, err
 	}
-	media, err := s.itemTargetMediaLocked(ctx, target, filter)
+	_, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	media, err := s.liveItemTargetMediaLocked(ctx, target, filter, live)
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +393,9 @@ func (s *Store) SetItemWatched(ctx context.Context, profileID ProfileID, target 
 		if watched {
 			changed = append(changed, item.id)
 		}
+	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -425,7 +459,15 @@ func (s *Store) SetItemWatchlisted(ctx context.Context, profileID ProfileID, tar
 	if err := s.ensureNotPlayerProfileLocked(ctx, profileID); err != nil {
 		return err
 	}
-	if err := s.itemTargetVisibleLocked(ctx, target, filter); err != nil {
+	_, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.liveItemTargetVisibleLocked(ctx, target, filter, live); err != nil {
+		return err
+	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return err
 	}
 	if listed {
@@ -470,7 +512,15 @@ func (s *Store) SetItemRating(ctx context.Context, profileID ProfileID, target I
 	if err := s.ensureNotPlayerProfileLocked(ctx, profileID); err != nil {
 		return err
 	}
-	if err := s.itemTargetVisibleLocked(ctx, target, filter); err != nil {
+	_, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.liveItemTargetVisibleLocked(ctx, target, filter, live); err != nil {
+		return err
+	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return err
 	}
 	if rating == 0 {

@@ -733,7 +733,12 @@ func (s *Store) CreateManagedFolder(ctx context.Context, libraryID LibraryID, pa
 	if err := s.guardLocked(); err != nil {
 		return ManagedPath{}, err
 	}
-	parent, root, err := s.managedExistingPathLocked(ctx, libraryID, parentPath, filter)
+	_, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	defer release()
+	parent, root, err := s.managedExistingPathLocked(ctx, libraryID, parentPath, live)
 	if err != nil {
 		return ManagedPath{}, err
 	}
@@ -747,6 +752,9 @@ func (s *Store) CreateManagedFolder(ctx context.Context, libraryID LibraryID, pa
 	if _, err := os.Lstat(target); err == nil {
 		return ManagedPath{}, ValidationError("target already exists")
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return ManagedPath{}, err
+	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return ManagedPath{}, err
 	}
 	if err := os.Mkdir(target, 0o755); err != nil {
@@ -765,7 +773,12 @@ func (s *Store) RenameManagedPath(ctx context.Context, libraryID LibraryID, path
 	if err := s.guardLocked(); err != nil {
 		return ManagedPath{}, err
 	}
-	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, filter)
+	tx, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	defer release()
+	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, live)
 	if err != nil {
 		return ManagedPath{}, err
 	}
@@ -773,7 +786,7 @@ func (s *Store) RenameManagedPath(ctx context.Context, libraryID LibraryID, path
 		return ManagedPath{}, ValidationError("library root cannot be renamed")
 	}
 	target := filepath.Join(filepath.Dir(source.Path), name)
-	return s.renameManagedPathLocked(ctx, source, root, target)
+	return s.renameManagedPathLocked(ctx, tx, live, source, root, target)
 }
 
 // BatchRenameManagedPaths renames cataloged managed files as one journaled undo
@@ -789,12 +802,19 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 	if err := s.guardLocked(); err != nil {
 		return BulkOpBatch{}, err
 	}
-	plan := make([]organizeMove, 0, len(renames))
 	for _, rename := range renames {
 		if err := validateManagedName(rename.Name); err != nil {
 			return BulkOpBatch{}, err
 		}
-		source, root, err := s.managedExistingPathLocked(ctx, libraryID, rename.Path, filter)
+	}
+	tx, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	defer release()
+	plan := make([]organizeMove, 0, len(renames))
+	for _, rename := range renames {
+		source, root, err := s.managedExistingPathLocked(ctx, libraryID, rename.Path, live)
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
@@ -820,16 +840,11 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 	if len(plan) == 0 {
 		return BulkOpBatch{ID: "", Kind: opKindMove, Affected: 0}, nil
 	}
-	plan, err := s.prepareFileMoves(plan)
+	plan, err = s.prepareFileMoves(plan)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
 
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		return BulkOpBatch{}, err
-	}
-	defer tx.Rollback()
 	batchID, err := newBatchID()
 	if err != nil {
 		return BulkOpBatch{}, err
@@ -841,7 +856,7 @@ func (s *Store) BatchRenameManagedPaths(ctx context.Context, libraryID LibraryID
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return BulkOpBatch{}, compensateFileMoves(err, plan[:moved])
 	}
 	for _, item := range plan[:moved] {
@@ -860,14 +875,19 @@ func (s *Store) MoveManagedPath(ctx context.Context, libraryID LibraryID, path, 
 	if err := s.guardLocked(); err != nil {
 		return ManagedPath{}, err
 	}
-	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, filter)
+	tx, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	defer release()
+	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, live)
 	if err != nil {
 		return ManagedPath{}, err
 	}
 	if source.Path == root {
 		return ManagedPath{}, ValidationError("library root cannot be moved")
 	}
-	parent, parentRoot, err := s.managedExistingPathLocked(ctx, libraryID, destinationParentPath, filter)
+	parent, parentRoot, err := s.managedExistingPathLocked(ctx, libraryID, destinationParentPath, live)
 	if err != nil {
 		return ManagedPath{}, err
 	}
@@ -881,7 +901,7 @@ func (s *Store) MoveManagedPath(ctx context.Context, libraryID LibraryID, path, 
 		return ManagedPath{}, ValidationError("folder cannot be moved into itself")
 	}
 	target := filepath.Join(parent.Path, filepath.Base(source.Path))
-	return s.renameManagedPathLocked(ctx, source, root, target)
+	return s.renameManagedPathLocked(ctx, tx, live, source, root, target)
 }
 
 // DeleteManagedPath moves one folder/file into the Library-root-local managed
@@ -893,7 +913,12 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	if err := s.guardLocked(); err != nil {
 		return ManagedTrash{}, err
 	}
-	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, filter)
+	tx, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
+	if err != nil {
+		return ManagedTrash{}, err
+	}
+	defer release()
+	source, root, err := s.managedExistingPathLocked(ctx, libraryID, path, live)
 	if err != nil {
 		return ManagedTrash{}, err
 	}
@@ -909,6 +934,9 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	trashPath := filepath.Join(trashDir, "entry")
 	move, err := s.prepareManagedMove(source.Path, trashPath)
 	if err != nil {
+		return ManagedTrash{}, err
+	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return ManagedTrash{}, err
 	}
 	if err := os.MkdirAll(trashDir, 0o700); err != nil {
@@ -952,17 +980,11 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 			moved = false
 		}
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		unwind()
-		return ManagedTrash{}, err
-	}
-	defer tx.Rollback()
 	if err := markManagedMediaMissingTx(ctx, tx, source.Path, source.Kind, s.managedPathFoldsCase(source.Path), now); err != nil {
 		unwind()
 		return ManagedTrash{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		unwind()
 		return ManagedTrash{}, err
 	}
@@ -1105,7 +1127,12 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err := s.guardLocked(); err != nil {
 		return ManagedPath{}, err
 	}
-	roots, err := s.visibleLibraryRootsLocked(ctx, libraryID, filter)
+	tx, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
+	if err != nil {
+		return ManagedPath{}, err
+	}
+	defer release()
+	roots, err := s.visibleLibraryRootsLocked(ctx, libraryID, live)
 	if err != nil {
 		return ManagedPath{}, err
 	}
@@ -1140,23 +1167,21 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err != nil {
 		return ManagedPath{}, err
 	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
+		return ManagedPath{}, err
+	}
+	//nolint:gosec // G301: a restored parent is an ordinary Library folder, so it keeps the traversable mode it had before deletion.
 	if err := os.MkdirAll(filepath.Dir(manifest.OriginalPath), 0o755); err != nil {
 		return ManagedPath{}, err
 	}
 	if err := executeManagedMove(move, manifest.TrashPath, manifest.OriginalPath); err != nil {
 		return ManagedPath{}, err
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
-		return ManagedPath{}, err
-	}
-	defer tx.Rollback()
 	if err := restoreManagedMediaTx(ctx, tx, manifest.OriginalPath, manifest.Kind, s.managedPathFoldsCase(manifest.OriginalPath), now); err != nil {
 		_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
 		return ManagedPath{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
 		return ManagedPath{}, err
 	}
@@ -1164,7 +1189,10 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	return ManagedPath{Path: manifest.OriginalPath, Kind: manifest.Kind}, nil
 }
 
-func (s *Store) renameManagedPathLocked(ctx context.Context, source ManagedPath, root, target string) (ManagedPath, error) {
+// renameManagedPathLocked moves source to target and repoints its catalog
+// paths in tx, the live write already holding the catalog writer, so a policy
+// change cannot land between the move and the commit.
+func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live LibraryFilter, source ManagedPath, root, target string) (ManagedPath, error) {
 	if source.Path == target {
 		return source, nil
 	}
@@ -1175,24 +1203,48 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, source ManagedPath,
 	if err != nil {
 		return ManagedPath{}, err
 	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
+		return ManagedPath{}, err
+	}
 	if err := executeManagedMove(move, source.Path, target); err != nil {
 		return ManagedPath{}, err
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		_ = executeManagedMove(move, target, source.Path)
-		return ManagedPath{}, err
-	}
-	defer tx.Rollback()
 	if err := updateManagedMediaPathsTx(ctx, tx, source.Path, target, source.Kind, s.managedPathFoldsCase(source.Path)); err != nil {
 		_ = executeManagedMove(move, target, source.Path)
 		return ManagedPath{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		_ = executeManagedMove(move, target, source.Path)
 		return ManagedPath{}, err
 	}
 	return ManagedPath{Path: target, Kind: source.Kind}, nil
+}
+
+// beginManagedLibraryWrite reserves the catalog writer and resolves the live
+// write scope before any filesystem step of a managed-path mutation. The
+// Library must stay visible under the request and the live policy; callers
+// resolve paths with the returned live policy and hold the reservation across
+// the filesystem step and the catalog commit.
+func (s *Store) beginManagedLibraryWrite(ctx context.Context, libraryID LibraryID, filter LibraryFilter) (*sql.Tx, LibraryFilter, func(), error) {
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return nil, LibraryFilter{}, nil, err
+	}
+	err = checkLibraryWritePolicies(filter, live, func(policy LibraryFilter) error {
+		visible, err := s.libraryVisibleLocked(ctx, libraryID, policy)
+		if err != nil {
+			return err
+		}
+		if !visible {
+			return ValidationError("unknown library")
+		}
+		return nil
+	})
+	if err != nil {
+		release()
+		return nil, LibraryFilter{}, nil, err
+	}
+	return tx, live, release, nil
 }
 
 func (s *Store) managedExistingPathLocked(ctx context.Context, libraryID LibraryID, path string, filter LibraryFilter) (ManagedPath, string, error) {

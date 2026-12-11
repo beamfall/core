@@ -846,7 +846,7 @@ func (h *Handler) acceptPendingAITag(ctx context.Context, scope auth.Scope, req 
 	if tagID == "" {
 		return nil, clientError("tagID is required")
 	}
-	if err := h.store.PromotePendingAITag(ctx, tagID, scope.LibraryFilter()); err != nil {
+	if err := h.store.PromotePendingAITag(ctx, tagID, scope.LibraryWriteFilter(store.LibraryWriteAdmin)); err != nil {
 		return nil, err
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityAITagAccept, "media", tagID, ""); err != nil {

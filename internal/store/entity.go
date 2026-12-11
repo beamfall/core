@@ -2060,21 +2060,22 @@ func (s *Store) PlaceEntityRelation(ctx context.Context, relation EntityRelation
 	if err != nil {
 		return err
 	}
-	visible, visibleArgs, err := s.entityRelationVisibleSQLLocked(ctx, plane, filter)
+	catalog, tx, release, err := s.beginCatalogPlaneWrite(ctx, plane)
 	if err != nil {
 		return err
 	}
-	if visible == "" {
-		visible = "0"
-	}
-	tx, err := plane.writer.BeginTx(ctx, nil)
+	defer release()
+	live, err := s.liveLibraryWriteFilter(ctx, catalog, filter)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	// Recheck inside the transaction that the filter still sees the source
-	// and the target: one hidden or trashed since the resolver's check must
-	// not be moved.
+	visible, visibleArgs, err := s.liveEntityRelationVisibleSQLLocked(ctx, plane, filter, live)
+	if err != nil {
+		return err
+	}
+	// Recheck inside the transaction that the request and the live policy
+	// still see the source and the target: one hidden, trashed or revoked
+	// since the resolver's check must not be moved.
 	seen := func(toEntity, toMedia string) (bool, error) {
 		var ok bool
 		seenArgs := append(append([]any{}, visibleArgs...), nullableString(toEntity), nullableString(toMedia))
@@ -2207,7 +2208,32 @@ func (s *Store) PlaceEntityRelation(ctx context.Context, relation EntityRelation
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.commitLibraryWrite(tx, live)
+}
+
+// liveEntityRelationVisibleSQLLocked is entityRelationVisibleSQLLocked for a
+// write holding the catalog writer: a row is visible only when the live
+// policy and, for a bound request, the request policy both see it.
+func (s *Store) liveEntityRelationVisibleSQLLocked(ctx context.Context, plane catalogPlane, request, live LibraryFilter) (string, []any, error) {
+	policies := []LibraryFilter{live}
+	if request.writeScope.bound() {
+		request.PlaybackGate = true
+		policies = append(policies, request)
+	}
+	clauses := make([]string, 0, len(policies))
+	var args []any
+	for _, policy := range policies {
+		clause, clauseArgs, err := s.entityRelationVisibleSQLLocked(ctx, plane, policy)
+		if err != nil {
+			return "", nil, err
+		}
+		if clause == "" {
+			clause = "0"
+		}
+		clauses = append(clauses, "("+clause+")")
+		args = append(args, clauseArgs...)
+	}
+	return strings.Join(clauses, " AND "), args, nil
 }
 
 func libraryIDPlaceholders(ids []LibraryID) (string, []any) {

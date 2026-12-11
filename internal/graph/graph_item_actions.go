@@ -100,7 +100,7 @@ func (h *Handler) setWatched(ctx context.Context, scope auth.Scope, req request)
 	if !ok {
 		return ItemStateInfo{}, clientError("watched is required")
 	}
-	changed, err := h.store.SetItemWatched(ctx, scope.ProfileID, target, watched, scope.LibraryFilter())
+	changed, err := h.store.SetItemWatched(ctx, scope.ProfileID, target, watched, scope.LibraryWriteFilter(0))
 	if err != nil {
 		return ItemStateInfo{}, itemActionError(err)
 	}
@@ -125,7 +125,7 @@ func (h *Handler) setWatchlisted(ctx context.Context, scope auth.Scope, req requ
 	if !ok {
 		return ItemStateInfo{}, clientError("watchlisted is required")
 	}
-	if err := h.store.SetItemWatchlisted(ctx, scope.ProfileID, target, listed, scope.LibraryFilter()); err != nil {
+	if err := h.store.SetItemWatchlisted(ctx, scope.ProfileID, target, listed, scope.LibraryWriteFilter(0)); err != nil {
 		return ItemStateInfo{}, itemActionError(err)
 	}
 	return h.itemActionDone(ctx, scope, target)
@@ -173,7 +173,7 @@ func (h *Handler) setContinueWatchingHidden(ctx context.Context, scope auth.Scop
 	var state store.ItemState
 	err := h.withExpectedProfile(ctx, scope, req, func() error {
 		var err error
-		state, err = h.store.SetContinueWatchingHidden(ctx, scope.ProfileID, mediaID, hidden, scope.LibraryFilter())
+		state, err = h.store.SetContinueWatchingHidden(ctx, scope.ProfileID, mediaID, hidden, scope.LibraryWriteFilter(0))
 		if err != nil {
 			return itemActionError(err)
 		}
@@ -199,7 +199,7 @@ func (h *Handler) setRating(ctx context.Context, scope auth.Scope, req request) 
 	if rating != math.Trunc(rating) || rating < 0 || rating > store.ItemRatingMax {
 		return ItemStateInfo{}, clientError("rating must be a whole number between 0 and 10")
 	}
-	if err := h.store.SetItemRating(ctx, scope.ProfileID, target, int(rating), scope.LibraryFilter()); err != nil {
+	if err := h.store.SetItemRating(ctx, scope.ProfileID, target, int(rating), scope.LibraryWriteFilter(0)); err != nil {
 		return ItemStateInfo{}, itemActionError(err)
 	}
 	return h.itemActionDone(ctx, scope, target)

@@ -56,12 +56,66 @@ func (scope libraryWriteScope) checkDeadline(now time.Time) error {
 // commitLibraryWrite checks time-based policy while the catalog writer still
 // excludes concurrent credential and policy changes.
 func (s *Store) commitLibraryWrite(tx *sql.Tx, live LibraryFilter) error {
-	if live.writeScope.session != "" {
-		if err := live.writeScope.checkDeadline(s.serverNow()); err != nil {
-			return err
-		}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
+		return err
 	}
 	return tx.Commit()
+}
+
+// checkLibraryWriteDeadline is commitLibraryWrite's time check for a write
+// that commits on another writer while the catalog writer is still reserved.
+func (s *Store) checkLibraryWriteDeadline(live LibraryFilter) error {
+	if live.writeScope.session != "" {
+		return live.writeScope.checkDeadline(s.serverNow())
+	}
+	return nil
+}
+
+// beginLiveLibraryWrite reserves the catalog writer and resolves the live
+// write policy under it. The caller writes through catalog, or through a
+// second writer reserved after it, and settles that write before release.
+func (s *Store) beginLiveLibraryWrite(ctx context.Context, filter LibraryFilter) (catalog *sql.Tx, live LibraryFilter, release func(), err error) {
+	catalog, release, err = beginCatalogPolicyTx(ctx, s.catalogW)
+	if err != nil {
+		return nil, LibraryFilter{}, nil, err
+	}
+	live, err = s.liveLibraryWriteFilter(ctx, catalog, filter)
+	if err != nil {
+		release()
+		return nil, LibraryFilter{}, nil, err
+	}
+	return catalog, live, release, nil
+}
+
+// checkLibraryWritePolicies runs check under the live policy and, for a bound
+// request, under the request policy too, so neither widens the other.
+func checkLibraryWritePolicies(request, live LibraryFilter, check func(LibraryFilter) error) error {
+	if err := check(live); err != nil {
+		return err
+	}
+	if !request.writeScope.bound() {
+		return nil
+	}
+	return check(request)
+}
+
+// liveWriteMediaReaders reads shared Media under the reserved catalog writer
+// and private Media from the open Encrypted Library planes.
+func (s *Store) liveWriteMediaReaders(catalog *sql.Tx) mediaReaders {
+	return mediaReaders{catalog: catalog, encrypted: s.encryptedMediaReaderLocked}
+}
+
+// liveWriteMedia returns id when both the request and the live policy admit it.
+func (s *Store) liveWriteMedia(ctx context.Context, catalog *sql.Tx, id MediaID, request, live LibraryFilter) (Media, error) {
+	visible, err := visibleLibraryWriteMedia(ctx, s.liveWriteMediaReaders(catalog), []MediaID{id}, request, live)
+	if err != nil {
+		return Media{}, err
+	}
+	media, ok := visible[id]
+	if !ok {
+		return Media{}, errPlaneMediaNotFound
+	}
+	return media, nil
 }
 
 // SnapshotLibraryWriteFilter resolves policy before a Profile-bound worker
@@ -164,11 +218,29 @@ func (s *Store) liveLibraryWriteFilter(ctx context.Context, catalog *sql.Tx, fil
 // visibleLibraryWriteMedia checks the two policies independently. A grant in
 // one policy cannot bypass a ceiling applied by the other.
 func visibleLibraryWriteMedia(ctx context.Context, readers mediaReaders, ids []MediaID, request, live LibraryFilter) (map[MediaID]Media, error) {
+	request.PlaybackGate = true
+	return visibleScopedWriteMedia(ctx, readers, ids, request, live)
+}
+
+// profileStateWriteFilter keeps the request's playback gate for a write of
+// the caller's own state (favorites, watch state, own Collections): Media its
+// ceiling shows locked stays markable, as the request read admitted it.
+func profileStateWriteFilter(request, live LibraryFilter) LibraryFilter {
+	live.PlaybackGate = request.PlaybackGate
+	return live
+}
+
+// visibleProfileStateWriteMedia is visibleLibraryWriteMedia for a write of
+// the caller's own state, under profileStateWriteFilter.
+func visibleProfileStateWriteMedia(ctx context.Context, readers mediaReaders, ids []MediaID, request, live LibraryFilter) (map[MediaID]Media, error) {
+	return visibleScopedWriteMedia(ctx, readers, ids, request, profileStateWriteFilter(request, live))
+}
+
+func visibleScopedWriteMedia(ctx context.Context, readers mediaReaders, ids []MediaID, request, live LibraryFilter) (map[MediaID]Media, error) {
 	visible, err := visibleMediaBatch(ctx, readers, ids, live)
 	if err != nil || len(visible) == 0 || !request.writeScope.bound() {
 		return visible, err
 	}
-	request.PlaybackGate = true
 	original, err := visibleMediaBatch(ctx, readers, ids, request)
 	if err != nil {
 		return nil, err

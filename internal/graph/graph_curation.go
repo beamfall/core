@@ -259,7 +259,7 @@ func (h *Handler) upsertEntityRelation(ctx context.Context, scope auth.Scope, re
 	if position != nil {
 		// Place among the rows this caller can see and renumber the whole
 		// relation in one transaction (CORE-2913).
-		err = h.store.PlaceEntityRelation(ctx, row, *position, scope.LibraryFilter())
+		err = h.store.PlaceEntityRelation(ctx, row, *position, scope.LibraryWriteFilter(store.LibraryWriteManager))
 	} else {
 		err = h.store.UpsertEntityRelation(ctx, row)
 	}

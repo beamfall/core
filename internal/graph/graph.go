@@ -6589,7 +6589,7 @@ func (h *Handler) setFavorite(ctx context.Context, scope auth.Scope, req request
 	if !ok {
 		return MediaInfo{}, clientError("favorite is required")
 	}
-	if err := h.store.SetMediaFavorite(ctx, scope.ProfileID, mediaID, favorite, scope.LibraryFilter()); err != nil {
+	if err := h.store.SetMediaFavorite(ctx, scope.ProfileID, mediaID, favorite, scope.LibraryWriteFilter(0)); err != nil {
 		return MediaInfo{}, clientError("unknown media")
 	}
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
@@ -7306,7 +7306,7 @@ func (h *Handler) createMarker(ctx context.Context, scope auth.Scope, req reques
 	}
 	marker.MediaID = store.MediaID(mediaID)
 	marker.CreatedByProfile = scope.ProfileID // ADR-0036: stamp authorship so My-Data export/disown is live
-	created, err := h.store.CreateMarker(ctx, marker, scope.LibraryFilter(), time.Now().UTC())
+	created, err := h.store.CreateMarker(ctx, marker, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return MarkerInfo{}, err
 	}
@@ -7327,7 +7327,7 @@ func (h *Handler) updateMarker(ctx context.Context, scope auth.Scope, req reques
 		return MarkerInfo{}, err
 	}
 	marker.ID = store.MarkerID(markerID)
-	updated, err := h.store.UpdateMarker(ctx, marker, scope.LibraryFilter(), time.Now().UTC())
+	updated, err := h.store.UpdateMarker(ctx, marker, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if errors.Is(err, store.ErrMarkerNotFound) {
 		return MarkerInfo{}, clientError(err.Error())
 	}
@@ -7346,7 +7346,7 @@ func (h *Handler) deleteMarker(ctx context.Context, scope auth.Scope, req reques
 	if markerID == "" {
 		return MarkerInfo{}, clientError("markerID is required")
 	}
-	removed, err := h.store.DeleteMarker(ctx, store.MarkerID(markerID), scope.LibraryFilter())
+	removed, err := h.store.DeleteMarker(ctx, store.MarkerID(markerID), scope.LibraryWriteFilter(store.LibraryWriteManager))
 	if err != nil {
 		return MarkerInfo{}, clientError("unknown marker")
 	}
@@ -7365,7 +7365,7 @@ func (h *Handler) restoreMarker(ctx context.Context, scope auth.Scope, req reque
 	if markerID == "" {
 		return MarkerInfo{}, clientError("markerID is required")
 	}
-	restored, err := h.store.RestoreMarker(ctx, store.MarkerID(markerID), scope.LibraryFilter(), time.Now().UTC())
+	restored, err := h.store.RestoreMarker(ctx, store.MarkerID(markerID), scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return MarkerInfo{}, clientError("unknown marker")
 	}

@@ -28,12 +28,19 @@ func (s *Store) SetMediaFavorite(ctx context.Context, profileID ProfileID, media
 	if err := s.ensureNotPlayerProfileLocked(ctx, profileID); err != nil {
 		return err
 	}
-	catalog, err := s.catalogW.BeginTx(ctx, nil)
+	catalog, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
 	if err != nil {
 		return err
 	}
-	defer catalog.Rollback()
-	if _, err := s.visibleMediaSQL(ctx, mediaID, filter); err != nil {
+	defer release()
+	visible, err := visibleProfileStateWriteMedia(ctx, s.liveWriteMediaReaders(catalog), []MediaID{mediaID}, filter, live)
+	if err != nil {
+		return err
+	}
+	if _, ok := visible[mediaID]; !ok {
+		return errPlaneMediaNotFound
+	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return err
 	}
 	if favorite {
