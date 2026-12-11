@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { reasonLabel } from "@/components/assign/matchLabels";
-import { EmptyLine, ErrorLine, ManageSection } from "@/components/beamfall/workbench";
+import { EmptyLine, ErrorLine, ErrorState, ManageSection } from "@/components/beamfall/workbench";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,7 +38,7 @@ export function RecordInbox({
   const [suppressions, setSuppressions] = useState<UnmatchedSuppressionInfo[]>([]);
   const [activeID, setActiveID] = useState("");
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [resetError, setResetError] = useState("");
   const [busyReset, setBusyReset] = useState(false);
 
@@ -50,11 +50,11 @@ export function RecordInbox({
       ]);
       setRecords(pending);
       setSuppressions(active);
-      setError("");
+      setLoadFailed(false);
     } catch {
-      setError(t("unmatchedUnavailable"));
+      setLoadFailed(true);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -68,10 +68,10 @@ export function RecordInbox({
     void load();
   };
 
-  if (error) {
+  if (loadFailed) {
     return (
       <ManageSection title={t("unmatchedHeading")}>
-        <ErrorLine message={error} />
+        <ErrorState message="unmatchedUnavailable" onRetry={() => void load()} />
       </ManageSection>
     );
   }

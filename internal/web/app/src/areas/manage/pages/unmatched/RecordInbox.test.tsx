@@ -416,4 +416,19 @@ describe("RecordInbox", () => {
       candidateID: "cand-9",
     });
   });
+
+  // CORE-0060: a failed load is a shared Error with a working retry, not a
+  // dead-end line.
+  it("offers Try again when the inbox fails to load, and reloads on it", async () => {
+    vi.mocked(fetchUnmatchedRecords).mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderInbox();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load unmatched records.");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("button", { name: /Family Reel/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchUnmatchedRecords).toHaveBeenCalledTimes(2);
+  });
 });

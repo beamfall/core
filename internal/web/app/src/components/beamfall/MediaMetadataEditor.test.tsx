@@ -240,4 +240,19 @@ describe("MediaMetadataEditor", () => {
     expect(onInfoLoaded).toHaveBeenCalledWith(expect.objectContaining({ mediaID: "media-2" }));
     expect(onInfoLoaded).not.toHaveBeenCalledWith(expect.objectContaining({ mediaID: "media-1" }));
   });
+
+  // CORE-0060: a failed read is a shared Error with a working retry, not a
+  // dead-end line.
+  it("offers Try again when the metadata read fails, and reloads on it", async () => {
+    vi.mocked(fetchMediaMetadata).mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderEditor();
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByDisplayValue("Edited Title")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchMediaMetadata).toHaveBeenCalledTimes(2);
+  });
 });
