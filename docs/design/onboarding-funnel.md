@@ -28,8 +28,8 @@ first value**.
 ## 2. The funnel spine (ordered flow)
 
 ```
-Setup (0080) → Owner profile (0080) → [Seam A] Migrate (0037) → First scan (0080 §scan)
-            → [Seam B] Post-setup checklist → First successful browse (0083)
+Setup: password + owner (0080) → First library + scan (0080 §scan)
+            → [Seam B] Post-setup checklist → [Seam A] Migrate (0037) → First successful browse (0083)
 ```
 
 - The funnel is a single product experience with one definition of done; stations are stages of it,
@@ -42,8 +42,8 @@ Setup (0080) → Owner profile (0080) → [Seam A] Migrate (0037) → First scan
 
 | Station | Owner ADR | Funnel responsibility added here |
 |---|---|---|
-| Unlock + admin + first library + owner profile + plugins | ADR-0080 | Setup is a stage, and its final step MUST present Seam A (not end the flow). |
-| Migrate from another server | ADR-0037 | Reached via Seam A; lifecycle (discover/dry-run/abandon/resume/recover) per §3–§4. |
+| Unlock + admin password + owner name + first library | ADR-0080 | Setup is a stage of three steps; it ends on the scan and hands off to the checklist, never an inert end-screen. Sign-in security (default Home), plugins (default all installed on), provider keys (default none), update awareness (default off) and migration are checklist steps, each naming its default (CORE-1605). |
+| Migrate from another server | ADR-0037 | Reached via Seam A from the checklist; lifecycle (discover/dry-run/abandon/resume/recover) per §3–§4. |
 | First scan | ADR-0080 §scan | The funnel guarantees a scan is started or explicitly queued before "done"; scan-in-progress browse is Loading→activation (§6). |
 | Post-setup checklist | this spec / ADR-0080 | Is the funnel **spine** (§5), not a dead-end list. |
 | Enroll a device/browser | ADR-0081 | The funnel introduces it as a checklist step (operator learns pairing exists). |
@@ -55,9 +55,10 @@ Setup (0080) → Owner profile (0080) → [Seam A] Migrate (0037) → First scan
 This is the contract's core. It governs the boundary, not the importer mechanics (ADR-0037 owns
 those).
 
-### 3.1 Discovery — offered inline, never rediscovered
-- Migration MUST be **offered inline as the final step of first-run setup** (after plugins activate,
-  before/with first scan), framed around switching servers ("Bring your library with you").
+### 3.1 Discovery — offered on the checklist, never rediscovered
+- Migration MUST be **offered on the post-setup checklist** the moment first-run setup ends (the
+  scan screen points there), framed around switching servers ("Bring your library with you").
+  First-run setup itself asks only for a password, an owner name and a folder (CORE-1605).
 - The offer lists what the *active plugins* declare (Plex/Emby/Jellyfin, OPML/Overcast/AntennaPod,
   Last.fm CSV, …) — Core never hardcodes a source name (ADR-0037 §2.1).
 - The deep `/web/console/migrate` entry point still exists for later runs, but a first-run operator
@@ -137,7 +138,7 @@ This contract decides **which Empty instances are activation surfaces** vs which
 
 ## 7. Verification implications
 
-- A funnel test proves first-run setup's final step presents the migration offer (Seam A §3.1) and
+- A funnel test proves the post-setup checklist presents the migration offer (Seam A §3.1) and
   that **skipping** pins both the checklist item and the owner empty-state CTA (§3.2).
 - A trust-copy test asserts the additive-only / report-first / source-untouched statements appear
   before the first import write (§3.3) and that match reports are privacy-filtered.
@@ -166,7 +167,7 @@ This contract decides **which Empty instances are activation surfaces** vs which
 
 ## 9. Cross-references
 
-- ADR-0080 — first-run setup & bootstrap (station + Seam A final step + first-scan).
+- ADR-0080 — first-run setup & bootstrap (station + first-scan; Seam A moved to the checklist by CORE-1605).
 - ADR-0037 — Migration Wizard (importer/dry-run/re-run mechanics this seam communicates).
 - ADR-0081 — enrollment/pairing (checklist station; where the operator learns pairing exists).
 - ADR-0082 — profile switcher/settings (checklist station; product-copy review).
