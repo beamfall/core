@@ -19,6 +19,7 @@ import { ApiError } from "@/lib/api";
 import {
   cancelJob,
   fetchConsoleConfig,
+  fetchGovernorState,
   fetchJobEvents,
   fetchLibraries,
   fetchOperationsGovernor,
@@ -26,7 +27,7 @@ import {
   runEventsCompaction,
   setConsoleConfig,
 } from "@/lib/graphql";
-import type { JobEventInfo, JobInfo } from "@/lib/graphql/types";
+import type { GovernorKindStateInfo, JobEventInfo, JobInfo } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import {
   jobEventDetail,
@@ -423,8 +424,43 @@ function jobWhen(job: JobInfo, now: number, locale: string, t: ReturnType<typeof
   return parts.join(" · ");
 }
 
+const WAIT_REASON_KEYS = {
+  transcode: "jobWaitReasonTranscode",
+  scan: "jobWaitReasonScan",
+  budget: "jobWaitReasonBudget",
+  turn: "jobWaitReasonTurn",
+} as const satisfies Record<NonNullable<GovernorKindStateInfo["reason"]>, StringKey>;
+
+// A job not running because the governor refused its kind a background CPU
+// slot (CORE-4040): why, since when and its place in line, instead of a paused
+// note and an attempt count. Null unless the job is queued or yielded and its
+// kind waits.
+function jobWaiting(
+  job: JobInfo,
+  waiting: GovernorKindStateInfo | undefined,
+  now: number,
+  locale: string,
+  t: ReturnType<typeof useT>,
+): string | null {
+  if (!waiting || (job.status !== "queued" && job.status !== "yielded")) return null;
+  const parts: string[] = [
+    t(waiting.reason ? WAIT_REASON_KEYS[waiting.reason] : "jobStatusWaiting"),
+  ];
+  const since = Date.parse(waiting.waitingSince ?? "");
+  if (!Number.isNaN(since)) {
+    parts.push(
+      t("jobWaitingStarted", { when: formatRelativeTime(new Date(since), new Date(now), locale) }),
+    );
+  }
+  if (waiting.waitingPosition > 0) {
+    parts.push(t("jobWaitingPosition", { position: waiting.waitingPosition }));
+  }
+  return parts.join(" · ");
+}
+
 function JobRow({
   job,
+  waiting,
   count,
   countLabel,
   now,
@@ -435,6 +471,7 @@ function JobRow({
   onRetry,
 }: {
   job: JobInfo;
+  waiting?: GovernorKindStateInfo;
   count: number;
   countLabel: "jobRunCount" | "jobFailureCount";
   now: number;
@@ -463,7 +500,8 @@ function JobRow({
   const live = isLive(job.status);
   const description = jobKindDescription(job, t);
   const target = jobTargetDetail(job);
-  const when = jobWhen(job, now, locale, t);
+  const waitNote = jobWaiting(job, waiting, now, locale, t);
+  const when = waitNote ?? jobWhen(job, now, locale, t);
   const progress = jobProgressRead(job.progress, t, locale);
   // Only work under way with a known total gets a bar (CORE-2352): a finished
   // job's bar says nothing its status does not, and work with no total shows
@@ -476,7 +514,9 @@ function JobRow({
     <div className="console-job-row console-job-row-ops">
       <div className="console-job-head">
         <span className="console-job-name">{jobKindLabel(job.kind, t)}</span>
-        <StatusChip tone={tone}>{jobStatusLabel(job.status, t)}</StatusChip>
+        <StatusChip tone={waitNote ? "amber" : tone}>
+          {waitNote ? t("jobStatusWaiting") : jobStatusLabel(job.status, t)}
+        </StatusChip>
         {count > 1 && <StatusChip tone="neutral">{t(countLabel, { count })}</StatusChip>}
         <span className="console-job-actions">
           <Button variant="ghost" size="sm" onClick={onToggleLog}>
@@ -548,16 +588,29 @@ function JobRow({
 function JobQueue() {
   const t = useT();
   const { data, loading, failed, refresh } = useAsync(fetchConsoleJobs);
+  // The governor's waiting kinds, so a job held back for the CPU budget reads
+  // as waiting with its reason (CORE-4040). Optional: the queue shows without.
+  const governor = useAsync(fetchGovernorState);
+  const refreshGovernor = governor.refresh;
   const libraries = useAsync(fetchLibraries);
   const [openLog, setOpenLog] = useState<string | null>(null);
   const [logRefresh, setLogRefresh] = useState(0);
   const view = useMemo(() => arrangeJobQueue(data ?? []), [data]);
+  const waitingKinds = useMemo(
+    () =>
+      new Map(
+        (governor.data?.kinds ?? [])
+          .filter((kind) => kind.state === "waiting")
+          .map((kind) => [kind.kind, kind]),
+      ),
+    [governor.data],
+  );
   const now = Date.now();
 
   const refreshWithLog = useCallback(async () => {
-    await refresh();
+    await Promise.all([refresh(), refreshGovernor()]);
     setLogRefresh((n) => n + 1);
-  }, [refresh]);
+  }, [refresh, refreshGovernor]);
   useEventRefresh(refreshWithLog);
 
   async function onCancel(id: string) {
@@ -579,6 +632,7 @@ function JobQueue() {
       <JobRow
         key={job.id}
         job={job}
+        waiting={waitingKinds.get(job.kind)}
         count={count}
         countLabel={countLabel}
         now={now}
@@ -598,7 +652,11 @@ function JobQueue() {
       actions={
         <>
           <RescanAllButton libraries={libraries.data ?? []} variant="outline" />
-          <Button variant="outline" size="sm" onClick={() => void refresh()}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void Promise.all([refresh(), refreshGovernor()])}
+          >
             <RefreshCw className="console-nav-icon" aria-hidden />
             {t("jobQueueRefresh")}
           </Button>

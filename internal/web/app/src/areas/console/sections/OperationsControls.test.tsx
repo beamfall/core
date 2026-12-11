@@ -8,6 +8,7 @@ import { ApiError } from "@/lib/api";
 import {
   cancelJob,
   fetchConsoleConfig,
+  fetchGovernorState,
   fetchJobEvents,
   fetchLibraries,
   fetchOperationsGovernor,
@@ -33,6 +34,7 @@ globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObse
 vi.mock("./PlaybackCache", () => ({ PlaybackCache: () => <div>playback-cache-panel</div> }));
 vi.mock("@/lib/graphql", () => ({
   fetchOperationsGovernor: vi.fn(),
+  fetchGovernorState: vi.fn(),
   fetchConsoleConfig: vi.fn(),
   setConsoleConfig: vi.fn(),
   fetchJobs: vi.fn(),
@@ -96,6 +98,7 @@ beforeEach(() => {
   setAdvancedSettings(true);
   eventObservers = [];
   vi.mocked(fetchOperationsGovernor).mockReset().mockResolvedValue(governorAvailable);
+  vi.mocked(fetchGovernorState).mockReset().mockResolvedValue({ available: true, kinds: [] });
   vi.mocked(fetchConsoleConfig).mockReset().mockResolvedValue(config);
   vi.mocked(setConsoleConfig).mockReset().mockResolvedValue(config);
   vi.mocked(fetchConsoleJobs).mockReset().mockResolvedValue([job()]);
@@ -125,9 +128,9 @@ async function openGovernor() {
   await userEvent.setup().click(await screen.findByRole("heading", { name: "Resource governor" }));
 }
 
-function renderPanel() {
+function renderPanel(locale?: "fr", displayLocale?: string) {
   return render(
-    <I18nProvider>
+    <I18nProvider initialLocale={locale} initialDisplayLocale={displayLocale}>
       <OperationsControls />
     </I18nProvider>,
   );
@@ -723,6 +726,83 @@ describe("OperationsControls", () => {
     );
     expect(row.textContent).not.toContain("since first start");
     expect(row.textContent).not.toContain("Yielded");
+  });
+
+  it("shows a job held back for the CPU budget as waiting, with why, since when and its place (CORE-4040)", async () => {
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    vi.mocked(fetchConsoleJobs).mockResolvedValue([
+      job({
+        id: "job-art",
+        kind: "artwork-sweep",
+        status: "yielded",
+        attempts: 1,
+        startedAt: at(90),
+      }),
+      job({ id: "job-scan", kind: "scan", status: "running" }),
+    ]);
+    vi.mocked(fetchGovernorState).mockResolvedValue({
+      available: true,
+      kinds: [
+        {
+          kind: "artwork-sweep",
+          state: "waiting",
+          holding: 0,
+          yields: 12,
+          waitingPosition: 2,
+          waitingSince: at(5),
+          reason: "budget",
+        },
+        { kind: "scan", state: "running", holding: 1, yields: 0, waitingPosition: 0 },
+      ],
+    });
+    const { container } = renderPanel();
+    await waitFor(() => expect(container).toHaveTextContent("Waiting for a background CPU slot"));
+
+    const rows = Array.from(container.querySelectorAll(".console-job-row")) as HTMLElement[];
+    const waiting = rows.find((row) => row.textContent?.includes("Waiting")) as HTMLElement;
+    expect(within(waiting).getByText("Waiting")).toBeVisible();
+    expect(waiting.querySelector(".console-job-when")).toHaveTextContent(
+      "Waiting for a background CPU slot · began waiting 5 minutes ago · number 2 in line",
+    );
+    expect(waiting.textContent).not.toContain("Paused");
+    expect(waiting.textContent).not.toContain("attempt");
+    const running = rows.find((row) => row !== waiting) as HTMLElement;
+    expect(within(running).getByText("Running")).toBeVisible();
+  });
+
+  it("shows the waiting state in fr-CA (CORE-4040)", async () => {
+    vi.mocked(fetchConsoleJobs).mockResolvedValue([
+      job({ kind: "artwork-sweep", status: "queued" }),
+    ]);
+    vi.mocked(fetchGovernorState).mockResolvedValue({
+      available: true,
+      kinds: [
+        {
+          kind: "artwork-sweep",
+          state: "waiting",
+          holding: 0,
+          yields: 1,
+          waitingPosition: 1,
+          reason: "transcode",
+        },
+      ],
+    });
+    const { container } = renderPanel("fr", "fr-CA");
+    await waitFor(() =>
+      expect(container.querySelector(".console-job-row")).toHaveTextContent("En attente"),
+    );
+    expect(container.querySelector(".console-job-when")).toHaveTextContent(
+      "En attente pendant le transcodage d’une lecture · rang 1 dans la file",
+    );
+  });
+
+  it("keeps the queue when the governor state cannot be read (CORE-4040)", async () => {
+    vi.mocked(fetchGovernorState).mockRejectedValue(new ApiError("boom", 500));
+    vi.mocked(fetchConsoleJobs).mockResolvedValue([job({ status: "yielded" })]);
+    const { container } = renderPanel();
+    await waitFor(() =>
+      expect(container.querySelector(".console-job-row")).toHaveTextContent("Paused"),
+    );
   });
 
   it("lays every job row out as head, progress, when, then folder (CORE-2352)", async () => {

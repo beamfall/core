@@ -983,6 +983,26 @@ export interface OperationsGovernorInfo {
   transcodePreemptingBackground: boolean;
 }
 
+/** Why a waiting job kind is held back by the governor (CORE-4040). */
+export type GovernorWaitReason = "transcode" | "scan" | "budget" | "turn";
+
+/** One background job kind's admission state (graph.GovernorKindStateInfo). */
+export interface GovernorKindStateInfo {
+  kind: string;
+  state: "running" | "waiting" | "idle";
+  holding: number;
+  yields: number;
+  waitingPosition: number;
+  waitingSince?: string;
+  reason?: GovernorWaitReason;
+}
+
+/** Live per-kind governor admission state (graph.GovernorStateInfo, CORE-4040). */
+export interface GovernorStateInfo {
+  available: boolean;
+  kinds: GovernorKindStateInfo[];
+}
+
 /** A Schedule's structured trigger (graph.ScheduleTriggerInfo). */
 export interface ScheduleTriggerInfo {
   kind: string;
