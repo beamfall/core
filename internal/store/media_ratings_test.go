@@ -83,3 +83,19 @@ func TestMediaRatingFromDropsZeroAndVotelessScores(t *testing.T) {
 		t.Fatalf("voted score = %v, want 7.5", got)
 	}
 }
+
+func TestDemoSeedDesignatesOwnerProfile(t *testing.T) {
+	st, err := Open(context.Background(), t.TempDir(), Options{SeedProfile: SeedProfileDemo})
+	if err != nil {
+		t.Fatalf("Open demo: %v", err)
+	}
+	defer st.Close()
+
+	owner, err := st.OwnerProfile(context.Background())
+	if err != nil {
+		t.Fatalf("OwnerProfile: %v", err)
+	}
+	if owner.ID != "profile-demo-default" {
+		t.Fatalf("owner = %q, want profile-demo-default", owner.ID)
+	}
+}
