@@ -28,6 +28,8 @@
   "notification.invalid_quiet_hours": "Enter different start and end times and a valid time zone.",
   "notification.access_request.title": "Access requested",
   "notification.extension_request.title": "More time requested",
+  "notification.item_report.title": "Update on your problem report",
+  "notification.item_report.resolved": "The problem you reported was marked as resolved.",
   "notification.watch_party_invite.title": "Watch Party invitation",
   "notification.watch_party_request.title": "Watch Party seek request",
   "queue.media_locked": "This item is locked.",

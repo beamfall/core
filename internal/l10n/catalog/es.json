@@ -28,6 +28,8 @@
   "notification.invalid_quiet_hours": "Introduce horas de inicio y fin diferentes y una zona horaria válida.",
   "notification.access_request.title": "Acceso solicitado",
   "notification.extension_request.title": "Más tiempo solicitado",
+  "notification.item_report.title": "Novedades sobre tu reporte de problema",
+  "notification.item_report.resolved": "El problema que reportaste se marcó como resuelto.",
   "notification.watch_party_invite.title": "Invitación Watch Party",
   "notification.watch_party_request.title": "Solicitud de salto en Watch Party",
   "queue.media_locked": "Este elemento está bloqueado.",

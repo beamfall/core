@@ -184,6 +184,9 @@ const (
 	KindDeviceEnrolled    = "device.enrolled"
 	KindDeviceRevoked     = "device.revoked"
 	KindSessionTerminated = "session.terminated"
+	// KindItemReported is a Profile reporting a problem with a Media item
+	// (CORE-4256).
+	KindItemReported = "item.reported"
 	// KindTest is the synthetic event a test-send delivers. No endpoint
 	// subscribes to it; it is only ever sent to the endpoint under test.
 	KindTest = "webhook.test"
@@ -193,7 +196,7 @@ const (
 var DerivedKinds = []string{
 	KindMediaAdded, KindPlaybackStarted, KindPlaybackStopped, KindProfileSwitched,
 	KindAdminSignedIn, KindAdminSignInFailed, KindDeviceEnrolled, KindDeviceRevoked,
-	KindSessionTerminated,
+	KindSessionTerminated, KindItemReported,
 }
 
 func isDerivedKind(kind string) bool {
@@ -293,6 +296,8 @@ func (n Notification) headline() string {
 		return "Device revoked"
 	case KindSessionTerminated:
 		return "Session ended by an admin"
+	case KindItemReported:
+		return "Problem reported"
 	case KindTest:
 		return "Beamfall test notification"
 	}
@@ -322,6 +327,8 @@ func (n Notification) message() string {
 		return fmt.Sprintf("%s was revoked.", orDefault(n.DeviceName, "A device"))
 	case KindSessionTerminated:
 		return fmt.Sprintf("An admin ended the session on %s.", device)
+	case KindItemReported:
+		return fmt.Sprintf("%s reported a problem with %s.", profile, n.titleWithYear())
 	case KindTest:
 		return "This endpoint is set up correctly."
 	}
@@ -530,7 +537,7 @@ func ntfyTags(kind string) string {
 		return "arrow_forward"
 	case KindPlaybackStopped:
 		return "stop_button"
-	case KindAdminSignInFailed:
+	case KindAdminSignInFailed, KindItemReported:
 		return "warning"
 	case KindDeviceRevoked, KindSessionTerminated:
 		return "no_entry"

@@ -136,6 +136,7 @@ kinds it received before formats existed (such as `session.control`):
 | `admin.signed_in`, `admin.sign_in_failed` | an owner signs in to the console, or a sign-in is refused |
 | `device.enrolled`, `device.revoked` | a device is paired or its access is revoked |
 | `session.terminated` | an owner ends a live session |
+| `item.reported` | a profile reports a problem with an item (the reporter's comment is not sent) |
 
 Item events carry the title, the media class and year (where known) and an
 artwork URL. The artwork URL is built from the **Public server URL** set on the
