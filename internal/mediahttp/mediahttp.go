@@ -783,8 +783,11 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing stream token", http.StatusUnauthorized)
 		return
 	}
-	index, ext, ok := parseSidecarName(name)
-	if !ok {
+	// "<index>.ass/fonts[/<n>]" is the selected media file's font manifest and
+	// attachments for a raw-ASS sidecar (CORE-2907).
+	trackName, resource, hasResource := strings.Cut(name, "/")
+	index, ext, ok := parseSidecarName(trackName)
+	if !ok || hasResource && (ext != "ass" || resource == "") {
 		http.Error(w, "unknown subtitle", http.StatusNotFound)
 		return
 	}
@@ -819,6 +822,14 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caption := captions[index]
+	if hasResource {
+		if caption.Format != "ass" && caption.Format != "ssa" {
+			http.Error(w, "unknown subtitle", http.StatusNotFound)
+			return
+		}
+		h.serveSidecarFont(w, r, grant, scope, token, file, resource)
+		return
+	}
 	path, ok := sidecarFilePath(file.Path, caption.RelPath)
 	if !ok {
 		// A rel_path that does not re-confine to the media file's directory is

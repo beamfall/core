@@ -23,11 +23,20 @@ export async function startStyledCaption(
     subContent = new TextDecoder("windows-1252").decode(bytes);
   }
   const fonts: string[] = [];
-  if (url.pathname.includes("/api/media/subtitle/")) {
+  // A muxed track and a raw ASS sidecar both take the fonts attached to the
+  // selected media file (CORE-2907).
+  const sidecar = url.pathname.includes("/api/media/sidecar/");
+  if (sidecar || url.pathname.includes("/api/media/subtitle/")) {
     url.pathname += "/fonts";
-    const indexes: number[] = await (await fetchCaption(url, signal)).json();
-    for (const index of indexes) {
-      fonts.push(new URL(`${url.pathname}/${index}`, url).href);
+    // A sidecar's file may have no font route (no converter, encrypted library):
+    // render it without fonts, as before.
+    const manifest = await fetch(url, { signal, credentials: "same-origin", cache: "no-store" });
+    if (!(sidecar && manifest.status === 404)) {
+      if (!manifest.ok) throw new Error("Could not load styled subtitle resource");
+      const indexes: number[] = await manifest.json();
+      for (const index of indexes) {
+        fonts.push(new URL(`${url.pathname}/${index}`, url).href);
+      }
     }
   }
   signal.throwIfAborted();
