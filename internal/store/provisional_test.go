@@ -357,11 +357,11 @@ func TestRegistrationCompensationIsExact(t *testing.T) {
 	}); err != nil || gotPrevious != previousPath {
 		t.Fatalf("refresh previousPath=%q err=%v", gotPrevious, err)
 	}
-	compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, registeredPath+".stale", previousPath)
+	compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, registeredPath+".stale", previousPath, false)
 	if err != nil || compensated {
 		t.Fatalf("stale compensation updated=%v err=%v", compensated, err)
 	}
-	compensated, err = st.CompensateProvisionalMediaRegistration(ctx, mediaID, registeredPath, previousPath)
+	compensated, err = st.CompensateProvisionalMediaRegistration(ctx, mediaID, registeredPath, previousPath, false)
 	if err != nil || !compensated {
 		t.Fatalf("exact compensation updated=%v err=%v", compensated, err)
 	}
@@ -378,7 +378,7 @@ func TestRegistrationCompensationIsExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	compensated, err = st.CompensateProvisionalMediaRegistration(ctx, createdID, createdPath, "")
+	compensated, err = st.CompensateProvisionalMediaRegistration(ctx, createdID, createdPath, "", false)
 	if err != nil || !compensated {
 		t.Fatalf("new-row compensation updated=%v err=%v", compensated, err)
 	}
@@ -491,7 +491,7 @@ func TestRegisterProvisionalAttachesToFilelessCataloguedMedia(t *testing.T) {
 	}
 
 	// Compensation removes only the file; the catalogued Media stays.
-	compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, teePath, "")
+	compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, teePath, "", false)
 	if err != nil || !compensated {
 		t.Fatalf("compensation = %v, %v", compensated, err)
 	}
@@ -533,10 +533,10 @@ func TestRegisterProvisionalCompensationRemovesUnboundAttachedRow(t *testing.T) 
 		t.Fatal(err)
 	}
 	// A stale path compensates nothing.
-	if compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, "/tmp/other.partial", ""); err != nil || compensated {
+	if compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, "/tmp/other.partial", "", false); err != nil || compensated {
 		t.Fatalf("stale compensation = %v, %v", compensated, err)
 	}
-	if compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, "/tmp/y.partial", ""); err != nil || !compensated {
+	if compensated, err := st.CompensateProvisionalMediaRegistration(ctx, mediaID, "/tmp/y.partial", "", false); err != nil || !compensated {
 		t.Fatalf("compensation = %v, %v", compensated, err)
 	}
 	if _, err := st.Media(ctx, mediaID, LibraryFilter{AllLibraries: true, Revealed: true}); err == nil {
