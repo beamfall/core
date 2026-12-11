@@ -1461,6 +1461,35 @@ describe("EntityPage hero (CORE-2441)", () => {
     expect(screen.getByText("1 unwatched")).toBeInTheDocument();
   });
 
+  it("draws a child container without a poster with the parent's poster (CORE-3083)", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({
+      ...show,
+      relatedEntities: [
+        {
+          kind: "season",
+          direction: "child",
+          archetype: "container",
+          items: [
+            { id: "s1", kind: "entity", title: "Season 1", artworkSlots: { poster: "/a/s1" } },
+            { id: "s2", kind: "entity", title: "Season 2" },
+          ],
+        },
+      ],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([]);
+    renderEntity();
+    await act(async () => {});
+
+    const src = (title: string) =>
+      screen
+        .getAllByRole("link")
+        .find((link) => link.textContent?.includes(title))
+        ?.querySelector("img")
+        ?.getAttribute("src");
+    expect(src("Season 1")).toBe("/a/s1?bucket=w320");
+    expect(src("Season 2")).toBe("/a/poster?bucket=w320");
+  });
+
   it("pluralises the child count heading for a single child (CORE-3082)", async () => {
     vi.mocked(fetchEntity).mockResolvedValue({ ...show, relatedEntities: [] });
     vi.mocked(fetchMediaForEntity).mockResolvedValue([
