@@ -394,6 +394,9 @@ func (s *Service) ScopeFromRequest(ctx context.Context, r *http.Request) (Scope,
 	if err == nil && ProfileMismatch(r, scope) {
 		return Scope{}, ErrProfileMismatch
 	}
+	if err == nil {
+		noteResolvedScope(ctx, scope)
+	}
 	return scope, err
 }
 
@@ -514,7 +517,11 @@ func (s *Service) ScopeFromScopedKeyID(ctx context.Context, id string) (Scope, e
 		noteCredentialRefusal(ctx, RefusalScopedKeyInvalid)
 		return Scope{}, err
 	}
-	return s.scopeFromVerifiedKey(ctx, verified)
+	scope, err := s.scopeFromVerifiedKey(ctx, verified)
+	if err == nil {
+		noteResolvedScope(ctx, scope)
+	}
+	return scope, err
 }
 
 func (s *Service) scopeFromVerifiedKey(ctx context.Context, verified store.ScopedAPIKey) (Scope, error) {
