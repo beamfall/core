@@ -21,11 +21,16 @@ var excludedScanDirectoryNames = map[string]struct{}{
 	".HomeTheater": {},
 }
 
+// incomingFolderName is the ADR-0020 Incoming Folder under a Library root. It
+// is hidden by name but holds imports the scan must index. The qbittorrent
+// package owns the same literal; scan does not import it.
+const incomingFolderName = ".incoming"
+
 func skipExcludedScanDirectory(name string, isDir bool) error {
 	if !isDir {
 		return nil
 	}
-	if strings.HasPrefix(name, ".") {
+	if strings.HasPrefix(name, ".") && name != incomingFolderName {
 		return fs.SkipDir
 	}
 	if _, excluded := excludedScanDirectoryNames[name]; excluded {

@@ -48,3 +48,37 @@ func TestScanAndEstimateSkipHiddenSidecarDirectories(t *testing.T) {
 		})
 	}
 }
+
+func TestScanAndEstimateIndexIncomingFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		want     int
+		scanRoot func(root string) string
+	}{
+		{name: "root is .incoming", want: 1, scanRoot: func(root string) string { return filepath.Join(root, ".incoming") }},
+		{name: "library root descends into .incoming", want: 2, scanRoot: func(root string) string { return root }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeScanFile(t, root, "movie.mp4", []byte("video bytes"))
+			writeScanFile(t, root, ".incoming/import.mp4", []byte("imported bytes"))
+			writeScanFile(t, root, ".incoming/.git/x.mp4", []byte("still hidden"))
+			writeScanFile(t, root, ".git/y.mp4", []byte("hidden"))
+			writeScanFile(t, root, ".Trash-1000/z.mp4", []byte("hidden"))
+			scanRoot := tc.scanRoot(root)
+			estimate, err := EstimateRoots(context.Background(), []string{scanRoot}, ImagesBesideMedia)
+			if err != nil {
+				t.Fatalf("EstimateRoots: %v", err)
+			}
+			for _, workers := range []WorkerGovernor{nil, fixedGovernor(4)} {
+				result, err := ScanWithWorkerGovernor(context.Background(), storetest.Open(t), nil, nil, nil, nil, nil, nil, nil, workers, Request{LibraryID: "library-local", Root: scanRoot})
+				if err != nil {
+					t.Fatalf("scan: %v", err)
+				}
+				if result.FilesSeen != tc.want || result.MediaImported != tc.want || estimate.EstimatedFiles != tc.want {
+					t.Fatalf("seen/imported/estimate = %d/%d/%d, want %d", result.FilesSeen, result.MediaImported, estimate.EstimatedFiles, tc.want)
+				}
+			}
+		})
+	}
+}

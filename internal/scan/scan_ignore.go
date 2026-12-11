@@ -12,17 +12,22 @@ import (
 // the rescan preview and the first-scan estimate each make one per walk.
 type scanIgnores struct {
 	matcher *scanignore.Matcher
+	root    string
 }
 
 func newScanIgnores(root string) scanIgnores {
-	return scanIgnores{matcher: scanignore.New(root)}
+	return scanIgnores{matcher: scanignore.New(root), root: root}
 }
 
 // skip reports whether the walk leaves entry out, and the error WalkDir must
 // get for it: fs.SkipDir for a folder, nil for a file.
 func (g scanIgnores) skip(path string, entry fs.DirEntry) (bool, error) {
-	if err := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); err != nil {
-		return true, err
+	// A walk never skips its own root: a scan rooted at the Incoming Folder
+	// (a dot directory) must index it.
+	if path != g.root {
+		if err := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); err != nil {
+			return true, err
+		}
 	}
 	if !g.matcher.Skip(path, entry.IsDir()) {
 		return false, nil
