@@ -63,7 +63,7 @@ func smashFrom(t *testing.T, path string, offset int64) {
 
 func preMigrationSessions(t *testing.T, dataDir string) int {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(dataDir, "backups", "pre-migration"))
+	entries, err := os.ReadDir(preMigrationSnapshotDir(dataDir))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}

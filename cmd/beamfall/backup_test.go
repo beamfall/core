@@ -408,7 +408,7 @@ func TestRollbackMigrationCommandVerifiesBeforeCreatingMissingTarget(t *testing.
 	if err := source.Close(); err != nil {
 		t.Fatal(err)
 	}
-	manifests, err := filepath.Glob(filepath.Join(sourceDir, "backups", "pre-migration", "session-*", "manifest.json"))
+	manifests, err := filepath.Glob(filepath.Join(sourceDir, ".pre-migration", "session-*", "manifest.json"))
 	if err != nil || len(manifests) != 1 {
 		t.Fatalf("migration manifests = %v, err = %v", manifests, err)
 	}

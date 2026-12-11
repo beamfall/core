@@ -1085,7 +1085,7 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 
 func TestPendingMigrationsBackupBeforeApplying(t *testing.T) {
 	dir := t.TempDir()
-	backupDir := filepath.Join(dir, "backups", "pre-migration")
+	backupDir := preMigrationSnapshotDir(dir)
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

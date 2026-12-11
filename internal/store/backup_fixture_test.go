@@ -252,7 +252,7 @@ func TestBackupRestoreDrillDetectsRowChecksumCorruption(t *testing.T) {
 		"9999_test_only_corrupting_row_update.sql",
 		"UPDATE library SET title = title || '-corrupted' WHERE id = (SELECT id FROM library ORDER BY id LIMIT 1);\n",
 	)
-	backupDir := filepath.Join(restoreDir, "backups", "pre-migration")
+	backupDir := preMigrationSnapshotDir(restoreDir)
 	if err := migrate(ctx, restored.logger, restored.catalogW, restored.catalogPath, "catalog", corrupting, "migrate/catalog", backupDir); err != nil {
 		t.Fatalf("apply test-only corrupting migration: %v", err)
 	}
