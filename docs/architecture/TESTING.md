@@ -321,10 +321,10 @@ to a gate; run core preflights on wsl.
 Other repositories share the slot by starting their gate through core's script
 (`python3 <core>/script/gate-slot.py -- make gate`). beamfall-apple (CORE-1581), beamfall-apple-ui
 (CORE-1582), beamfall-android-ui and beamfall-android do this inside their own `make gate`, and every
-plugin repository inside its `script/gate.sh` (a full gate only; named steps and self-test runs do
+plugin repository inside its own `<plugin>/script/gate.sh` (a full gate only; named steps and self-test runs do
 not queue): the cheap checks run first and stop at the first red, then the rest runs under the slot,
 and without a core checkout the gate says so and runs without it. beamfall-android takes its own
-repository gate capacity inside the slot. Each proves that with `script/gate_slot_test.sh`.
+repository gate capacity inside the slot. Each proves that with its own `<repo>/script/gate_slot_test.sh`.
 `script/gate_slot_test.py` proves the order,
 the refusal, the reclaim of a dead holder and the coordinator's use of the slot.
 
