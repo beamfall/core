@@ -3,12 +3,14 @@ package artwork
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"image"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -101,7 +103,38 @@ func (c posterCandidate) usable() (os.FileInfo, bool) {
 	if c.media && regularFileExists(generatedMarkerPath(c.path)) {
 		return nil, false
 	}
+	if c.media && posterPublicationPending(c.path) {
+		return nil, false
+	}
 	return info, true
+}
+
+// posterPublicationPending reports whether a Media poster slot has a
+// publication in flight: a selection journal not yet marked applied, or the
+// marker an interrupted local import leaves. The file on disk may still be
+// the replaced poster then, and only that Media's own recovery settles it,
+// so inheritance and mosaics must not copy it (CORE-3742). A journal
+// directory that cannot be read counts as pending.
+func posterPublicationPending(slotPath string) bool {
+	if lock, locked := readSlotLock(slotPath); locked && pendingSlotLock(lock) {
+		return true
+	}
+	entries, err := os.ReadDir(filepath.Join(filepath.Dir(slotPath), selectionDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	for _, entry := range entries {
+		// A pending journal is "poster-<owner digest>"; an applied one
+		// carries appliedSelectionSuffix and is already published.
+		owner, ok := strings.CutPrefix(entry.Name(), SlotPoster+"-")
+		if ok && len(owner) == sha256.Size*2 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) posterCandidates(ctx context.Context, id store.EntityID, source EntityPosterSource, offset int) ([]posterCandidate, error) {
