@@ -114,7 +114,7 @@ func FeedItemResults(data []byte, spec plugin.ScraperSpec) (map[string]Result, e
 			continue
 		}
 		scope := &xmlNode{children: []*xmlNode{item}}
-		result := mapResult(spec, fieldMap, nil, nil, func(path string) (any, bool) {
+		result := mapResult(spec, fieldMap, nil, Variables{}, nil, func(path string) (any, bool) {
 			value, ok := resolveXMLPath(scope, path)
 			return value, ok
 		})
