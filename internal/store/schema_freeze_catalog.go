@@ -243,4 +243,4 @@ package store
 // CORE-0410 adds 0184_media_file_stream_sar_field_order, two defaulted text
 // columns on media_file_stream read with the existing fingerprint-keyed stream
 // inventory once per playback decision; no index, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 175
+const schemaFreezeCatalogMigrations = 176
