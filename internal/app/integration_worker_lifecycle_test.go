@@ -383,3 +383,144 @@ func TestIntegrationWorkerRewiresExtensionsForReloadedManifest(t *testing.T) {
 		t.Fatalf("parent bindings = %+v (err=%v), want %s", bindings, err, childID)
 	}
 }
+
+func extensionTestManifests(t *testing.T, parentID, childID string) (plugin.PackageManifest, []byte, []byte) {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("..", "plugin", "testdata", "package-integration.json")) // #nosec G304 -- fixed test fixture path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentManifest, err := plugin.ParsePackageManifest(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentManifest.ID = parentID
+	parentManifest.ExtensionPoints = []plugin.ExtensionPointSpec{{
+		ID: "slot", Interface: "beamfall.media.slot", APIFloor: "1.0.0", APICeiling: "2.0.0",
+		DisplayName: plugin.L("Slot"), PermissionCeiling: []string{integrationhost.PermStatusWrite},
+		MaxChildren: 1, MaxPayloadBytes: 4096, CallTimeoutSeconds: 5, MaxConcurrentCalls: 2,
+	}}
+	var doc map[string]any
+	if err := json.Unmarshal(fixture, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["id"] = childID
+	plain, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc["extends"] = []map[string]any{{
+		"parentPluginID": parentID, "extensionPointID": "slot", "interface": "beamfall.media.slot",
+		"interfaceVersion": "1.5.0", "requestedPermissions": []string{integrationhost.PermStatusWrite},
+	}}
+	extending, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parentManifest, extending, plain
+}
+
+func TestIntegrationWorkerRewireRemovesDroppedExtensionBindings(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	const childID = "child-ext"
+	parentManifest, extendingRaw, plainRaw := extensionTestManifests(t, "parent-ext", childID)
+	childManifest, err := plugin.ParsePackageManifest(extendingRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &integrationManager{
+		st: st, pluginID: parentManifest.ID, manifest: parentManifest, hasManifest: true,
+		permissions: []string{integrationhost.PermStatusWrite},
+	}
+	child := &integrationManager{
+		st: st, pluginID: childID, lifecycle: integrationLifecycle(st), manifest: childManifest, hasManifest: true,
+		permissions: []string{integrationhost.PermStatusWrite},
+		artifact:    integrationhost.Artifact{PluginID: childID, VerifiedSHA256: "boot"},
+	}
+	workers := map[string]*integrationManager{parent.pluginID: parent, childID: child}
+	if err := wireIntegrationExtensions(ctx, st, []string{parent.pluginID, childID}, workers, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if bindings, err := parent.deps.Extensions.ListExtensions(ctx, parent.pluginID); err != nil || len(bindings) != 1 {
+		t.Fatalf("boot bindings = %+v (err=%v), want the child", bindings, err)
+	}
+
+	content := []byte("child worker v2")
+	sum := sha256.Sum256(content)
+	digest := hex.EncodeToString(sum[:])
+	objectPath := filepath.Join(st.IntegrationArtifactRoot(), "sha256", digest)
+	if err := os.MkdirAll(filepath.Dir(objectPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(objectPath, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(integrationhost.VerifiedUpdateManifestPath(objectPath), plainRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
+		PluginID: childID, Version: "2.0", State: "installed", ArtifactSHA256: digest,
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := child.reloadArtifact(ctx, digest); err != nil || !ready {
+		t.Fatalf("reloadArtifact ready=%v err=%v", ready, err)
+	}
+	bindings, err := parent.deps.Extensions.ListExtensions(ctx, parent.pluginID)
+	if err != nil || len(bindings) != 0 {
+		t.Fatalf("parent bindings after the child dropped its extension = %+v (err=%v), want none", bindings, err)
+	}
+}
+
+func TestIntegrationWorkerParentFirstLaunchReadmitsHeldChild(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	const childID = "child-ext"
+	parentManifest, extendingRaw, _ := extensionTestManifests(t, "parent-ext", childID)
+	childManifest, err := plugin.ParsePackageManifest(extendingRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The parent is held at boot; its deferred build yields its manifest.
+	parent := &integrationManager{st: st, pluginID: parentManifest.ID}
+	parent.build = func(context.Context) (*integrationManager, error) {
+		return &integrationManager{
+			manifest: parentManifest, hasManifest: true,
+			permissions: []string{integrationhost.PermStatusWrite},
+			artifact:    integrationhost.Artifact{PluginID: parentManifest.ID, VerifiedSHA256: "parent"},
+		}, nil
+	}
+	child := &integrationManager{
+		st: st, pluginID: childID, manifest: childManifest, hasManifest: true,
+		permissions: []string{integrationhost.PermStatusWrite},
+		artifact:    integrationhost.Artifact{PluginID: childID, VerifiedSHA256: "child"},
+	}
+	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
+		PluginID: childID, Version: "1.0", State: "installed", ArtifactSHA256: "child",
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	workers := map[string]*integrationManager{parent.pluginID: parent, childID: child}
+	if err := wireIntegrationExtensions(ctx, st, []string{parent.pluginID, childID}, workers, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if row, _, err := st.IntegrationWorker(ctx, childID); err != nil || row.State != "failed" {
+		t.Fatalf("child row at boot = %+v (err=%v), want quarantined for the held parent", row, err)
+	}
+
+	if ready, err := parent.completeDeferredBuild(ctx); err != nil || !ready {
+		t.Fatalf("parent first launch ready=%v err=%v", ready, err)
+	}
+	row, _, err := st.IntegrationWorker(ctx, childID)
+	if err != nil || row.State != "installed" || row.LastError != "" {
+		t.Fatalf("child row after parent launch = %+v (err=%v), want re-admitted", row, err)
+	}
+	if workers[childID] != child || !child.buildPending() {
+		t.Fatal("held child is not supervised as a deferred worker")
+	}
+	bindings, err := parent.deps.Extensions.ListExtensions(ctx, parent.pluginID)
+	if err != nil || len(bindings) != 1 || bindings[0].ChildPluginID != childID {
+		t.Fatalf("parent bindings = %+v (err=%v), want %s", bindings, err, childID)
+	}
+}

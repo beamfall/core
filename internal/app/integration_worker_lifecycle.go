@@ -25,6 +25,7 @@ func (m *integrationManager) Run(ctx context.Context) error {
 		return errIntegrationManagerRunning
 	}
 	defer m.releaseRun()
+	defer m.dropExtensionBindings()
 	runnable, _, err := m.workerRunnable(ctx)
 	if err != nil {
 		return err
@@ -183,6 +184,10 @@ func (m *integrationManager) reloadArtifact(ctx context.Context, artifactSHA256 
 		return m.completeDeferredBuild(ctx)
 	}
 	if !m.artifactReplaced(artifactSHA256) {
+		// Retirement dropped this worker's bindings; restore them.
+		if err := m.rewireExtensions(); err != nil {
+			return false, err
+		}
 		return true, nil
 	}
 	if m.lifecycle == nil {
@@ -264,6 +269,9 @@ func (m *integrationManager) completeDeferredBuild(ctx context.Context) (bool, e
 	m.mu.Unlock()
 	if err := m.rewireExtensions(); err != nil {
 		return false, err
+	}
+	if self := m.manifestSnapshot(); m.extensions != nil && self.hasManifest && len(self.manifest.ExtensionPoints) > 0 {
+		m.extensions.readmitChildren(ctx, m.pluginID, m.logger)
 	}
 	return true, nil
 }

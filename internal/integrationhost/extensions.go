@@ -384,6 +384,20 @@ func (b *LocalExtensionBroker) RegisterBinding(binding ExtensionBinding) error {
 	return nil
 }
 
+// RemoveBindings unregisters every binding in which childPluginID is the
+// child, so a retired or rewired worker generation leaves no stale bindings
+// behind. Slot semaphores stay, since other children may share them.
+func (b *LocalExtensionBroker) RemoveBindings(childPluginID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for key, binding := range b.bindings {
+		if binding.ChildPluginID == childPluginID {
+			delete(b.bindings, key)
+		}
+	}
+	delete(b.children, childPluginID)
+}
+
 // SetInvoker attaches or clears the live ExtensionInvoker for childPluginID.
 func (b *LocalExtensionBroker) SetInvoker(childPluginID string, invoker ExtensionInvoker) {
 	b.mu.Lock()

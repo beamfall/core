@@ -572,9 +572,16 @@ func wireIntegrationExtensions(ctx context.Context, st *store.Store, order []str
 	}
 
 	var acceptedChildren []plugin.PackageManifest
+	heldChildren := map[string]bool{}
 	for _, id := range order {
 		m := workers[id]
 		if m == nil || !m.hasManifest || len(m.manifest.Extends) == 0 {
+			continue
+		}
+		if held, err := holdChildOfHeldParent(ctx, st, wiring, id, m, logger); err != nil {
+			return err
+		} else if held {
+			heldChildren[id] = true
 			continue
 		}
 		checkSet := make([]plugin.PackageManifest, 0, len(acceptedChildren)+len(m.manifest.Extends)+1)
@@ -621,7 +628,7 @@ func wireIntegrationExtensions(ctx context.Context, st *store.Store, order []str
 	}
 	for _, id := range order {
 		m := workers[id]
-		if m == nil || !m.hasManifest || len(m.manifest.Extends) == 0 {
+		if m == nil || !m.hasManifest || len(m.manifest.Extends) == 0 || heldChildren[id] {
 			continue
 		}
 		var childSource integrationhost.ManifestGrantSource = integrationGrantStore{
@@ -639,6 +646,7 @@ func wireIntegrationExtensions(ctx context.Context, st *store.Store, order []str
 					return qErr
 				}
 				logger.Error("integration extension quarantined", "plugin_id", id, "error", err)
+				broker.RemoveBindings(id)
 				delete(workers, id)
 				failed = true
 				break
@@ -687,6 +695,30 @@ func wireIntegrationExtensions(ctx context.Context, st *store.Store, order []str
 		m.attenuatedGrant = childSource
 	}
 	return nil
+}
+
+// holdChildOfHeldParent quarantines a child at boot whose parent is held, as
+// a missing parent, but keeps it supervised so the parent's first launch can
+// re-admit it. It reports whether the child was held.
+func holdChildOfHeldParent(ctx context.Context, st *store.Store, wiring *integrationExtensionWiring, id string, m *integrationManager, logger *slog.Logger) (bool, error) {
+	for _, ext := range m.manifest.Extends {
+		parent := wiring.workers[ext.ParentPluginID]
+		if parent == nil || !parent.buildPending() {
+			continue
+		}
+		row, ok, err := st.IntegrationWorker(ctx, id)
+		if err != nil || !ok {
+			return false, err
+		}
+		cause := fmt.Errorf("integrationhost: missing parent %q extension point %q", ext.ParentPluginID, ext.ExtensionPointID)
+		if err := quarantineIntegrationWorker(ctx, st, id, cause); err != nil {
+			return false, err
+		}
+		logger.Error("integration extension quarantined", "plugin_id", id, "error", cause)
+		wiring.holdForParent(m, parent.pluginID, row.State, cause)
+		return true, nil
+	}
+	return false, nil
 }
 
 type integrationWorkerQuarantineError struct {
