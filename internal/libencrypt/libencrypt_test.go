@@ -132,7 +132,7 @@ func (*notFoundErr) Unwrap() error { return fs.ErrNotExist }
 type diskSecretStore struct{ dir string }
 
 func (s diskSecretStore) Secret(ref string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(s.dir, ref))
+	b, err := os.ReadFile(filepath.Join(s.dir, ref)) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if os.IsNotExist(err) {
 		return "", errNotFound
 	}
@@ -337,7 +337,7 @@ func TestRewrapRotatesDEKAndRecoveryKey(t *testing.T) {
 	if err := m.EncryptFile(testLib, plainPath, ctPath, testObj); err != nil {
 		t.Fatalf("EncryptFile: %v", err)
 	}
-	before, err := os.ReadFile(ctPath)
+	before, err := os.ReadFile(ctPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestRewrapRotatesDEKAndRecoveryKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rewrap: %v", err)
 	}
-	after, err := os.ReadFile(ctPath)
+	after, err := os.ReadFile(ctPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestRewrapRotatesDEKAndRecoveryKey(t *testing.T) {
 	if err := m.DecryptFile(testLib, ctPath, outPath, testObj); err != nil {
 		t.Fatalf("DecryptFile with new DEK: %v", err)
 	}
-	got, err := os.ReadFile(outPath)
+	got, err := os.ReadFile(outPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestRewrapPersistenceFailureKeepsOldCiphertextReadable(t *testing.T) {
 	if err := m.EncryptFile(testLib, plainPath, ctPath, testObj); err != nil {
 		t.Fatalf("EncryptFile: %v", err)
 	}
-	before, err := os.ReadFile(ctPath)
+	before, err := os.ReadFile(ctPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestRewrapPersistenceFailureKeepsOldCiphertextReadable(t *testing.T) {
 	if !called {
 		t.Fatal("rewrite callback did not run")
 	}
-	after, err := os.ReadFile(ctPath)
+	after, err := os.ReadFile(ctPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +450,7 @@ func TestRewrapPersistenceFailureKeepsOldCiphertextReadable(t *testing.T) {
 	if err := m.DecryptFile(testLib, ctPath, outPath, testObj); err != nil {
 		t.Fatalf("DecryptFile with old DEK: %v", err)
 	}
-	got, err := os.ReadFile(outPath)
+	got, err := os.ReadFile(outPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestRewrapMidSwapFailureDoesNotCommitNewKeyMaterial(t *testing.T) {
 		if err := m.DecryptFile(testLib, ctPath, outPath, testObj); err != nil {
 			t.Fatalf("DecryptFile %d with old DEK: %v", i, err)
 		}
-		got, err := os.ReadFile(outPath)
+		got, err := os.ReadFile(outPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -635,7 +635,7 @@ func assertEncryptedPayloads(t *testing.T, m *Manager, paths []string) {
 		if err := m.DecryptFile(testLib, ctPath, outPath, testObj); err != nil {
 			t.Fatalf("DecryptFile %d: %v", i, err)
 		}
-		got, err := os.ReadFile(outPath)
+		got, err := os.ReadFile(outPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -986,7 +986,7 @@ func assertFileTreeLacksBytes(t *testing.T, root, label string, needle []byte, a
 		if allowed[rel] {
 			return nil
 		}
-		b, err := os.ReadFile(path)
+		b, err := os.ReadFile(path) // #nosec G304 G122 -- path is a test temp path built by the test, not external input
 		if err != nil {
 			return err
 		}

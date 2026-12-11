@@ -96,7 +96,7 @@ func TestV1RequiresMatchingScope(t *testing.T) {
 
 	// read-catalog key is forbidden on the ingest trigger.
 	scanRoot := filepath.Join(t.TempDir(), "scan-root")
-	if err := os.MkdirAll(scanRoot, 0o755); err != nil {
+	if err := os.MkdirAll(scanRoot, 0o750); err != nil {
 		t.Fatalf("mkdir scan root: %v", err)
 	}
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{scanRoot}); err != nil {
@@ -155,7 +155,7 @@ func TestV1RequiresMatchingScope(t *testing.T) {
 func TestV1ScanRequiresPersistedLibraryRoot(t *testing.T) {
 	srv, st := newTestServerWithStore(t)
 	scanRoot := filepath.Join(t.TempDir(), "scan-root")
-	if err := os.MkdirAll(scanRoot, 0o755); err != nil {
+	if err := os.MkdirAll(scanRoot, 0o750); err != nil {
 		t.Fatalf("mkdir scan root: %v", err)
 	}
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{scanRoot}); err != nil {
@@ -1061,7 +1061,7 @@ func writePNGChunk(t *testing.T, body *bytes.Buffer, kind string, data []byte) {
 	if len(kind) != 4 {
 		t.Fatalf("png chunk kind %q must be four bytes", kind)
 	}
-	_ = binary.Write(body, binary.BigEndian, uint32(len(data)))
+	_ = binary.Write(body, binary.BigEndian, uint32(len(data))) // #nosec G115 -- test fixture payload is a few bytes
 	body.WriteString(kind)
 	body.Write(data)
 	sum := crc32.NewIEEE()
@@ -1107,7 +1107,7 @@ func sessionControlActivity(t *testing.T, st *store.Store) []store.ActivityEntry
 // accepts a scoped key, the scope its handler enforces.
 func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 	specPath := filepath.Join("..", "..", "docs", "api", "openapi.json")
-	raw, err := os.ReadFile(specPath)
+	raw, err := os.ReadFile(specPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read spec: %v", err)
 	}

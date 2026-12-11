@@ -123,3 +123,20 @@ func noteLookupRefusal(ctx context.Context, reason RefusalReason, err error) {
 	}
 	noteCredentialRefusal(ctx, reason)
 }
+
+// plainHTTPPublicWarningKey is the typed context key for the plain-HTTP public
+// reach warning, so the server (writer) and graph (reader) agree without a
+// shared bare string key.
+type plainHTTPPublicWarningKey struct{}
+
+// WithPlainHTTPPublicWarning marks ctx as a request that reached the server over
+// plain HTTP from a non-LAN address.
+func WithPlainHTTPPublicWarning(ctx context.Context) context.Context {
+	return context.WithValue(ctx, plainHTTPPublicWarningKey{}, true)
+}
+
+// PlainHTTPPublicWarning reports whether ctx carries the plain-HTTP public warning.
+func PlainHTTPPublicWarning(ctx context.Context) bool {
+	warning, _ := ctx.Value(plainHTTPPublicWarningKey{}).(bool)
+	return warning
+}

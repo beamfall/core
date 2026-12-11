@@ -109,11 +109,8 @@ type RemoteAccessInfo struct {
 	Reachability *ReachabilityReport `json:"reachability,omitempty"`
 }
 
-const plainHTTPPublicWarningContextKey = "beamfall.plainHTTPPublicWarning"
-
 func plainHTTPPublicWarning(ctx context.Context) bool {
-	warning, _ := ctx.Value(plainHTTPPublicWarningContextKey).(bool)
-	return warning
+	return auth.PlainHTTPPublicWarning(ctx)
 }
 
 // SetRemoteAccess wires the remote-access status provider. Nil (the default)

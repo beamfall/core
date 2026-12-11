@@ -150,9 +150,9 @@ func assertLibraryIDs(t *testing.T, doc manifest.Document, want ...string) {
 	if len(doc.Libraries) != len(want) {
 		t.Fatalf("Libraries = %#v, want IDs %v", doc.Libraries, want)
 	}
-	for i, library := range doc.Libraries {
-		if library.ID != want[i] {
-			t.Fatalf("Libraries[%d].ID = %q, want %q", i, library.ID, want[i])
+	for i, id := range want {
+		if library := doc.Libraries[i]; library.ID != id {
+			t.Fatalf("Libraries[%d].ID = %q, want %q", i, library.ID, id)
 		}
 	}
 }

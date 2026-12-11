@@ -1741,9 +1741,9 @@ func authorizeViewer(req *http.Request) {
 }
 
 func addViewerCookies(req *http.Request) {
-	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: "session-default"})
-	req.AddCookie(&http.Cookie{Name: auth.DeviceCookie, Value: "device-tv"})
-	req.AddCookie(&http.Cookie{Name: auth.DeviceSecretCookie, Value: "dev-tv-secret"})
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: "session-default"})    // #nosec G124 -- cookie is a test request fixture
+	req.AddCookie(&http.Cookie{Name: auth.DeviceCookie, Value: "device-tv"})           // #nosec G124 -- cookie is a test request fixture
+	req.AddCookie(&http.Cookie{Name: auth.DeviceSecretCookie, Value: "dev-tv-secret"}) // #nosec G124 -- cookie is a test request fixture
 }
 
 func authorizeRevealed(req *http.Request) {

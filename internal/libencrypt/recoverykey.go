@@ -191,7 +191,7 @@ func base32Decode(s string) ([]byte, error) {
 		bits += 5
 		if bits >= 8 {
 			bits -= 8
-			out = append(out, byte(buffer>>bits))
+			out = append(out, byte((buffer>>bits)&0xff))
 		}
 	}
 	return out, nil

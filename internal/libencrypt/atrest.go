@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 )
 
 // ENC-3 at-rest cipher. This is the DEK consumer libencrypt's
@@ -319,7 +320,11 @@ func writeChunk(dst io.Writer, gcm cipher.AEAD, plain []byte, index uint64, fina
 	}
 	ciphertext := gcm.Seal(nil, nonce, plain, chunkAAD(index, final))
 	frame := make([]byte, 4+gcmNonceLen+len(ciphertext))
-	binary.BigEndian.PutUint32(frame, uint32(gcmNonceLen+len(ciphertext)))
+	if frameLen := gcmNonceLen + len(ciphertext); frameLen <= math.MaxUint32 {
+		binary.BigEndian.PutUint32(frame, uint32(frameLen))
+	} else {
+		return errors.New("libencrypt: chunk exceeds the 32-bit frame length")
+	}
 	copy(frame[4:], nonce)
 	copy(frame[4+gcmNonceLen:], ciphertext)
 	_, err = dst.Write(frame)

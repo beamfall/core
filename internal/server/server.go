@@ -51,8 +51,6 @@ import (
 // applied to byte/stream routes served through mediahttp.
 const maxControlBody = 1 << 20 // 1 MiB
 
-const plainHTTPPublicWarningContextKey = "beamfall.plainHTTPPublicWarning"
-
 // Route is a mounted HTTP route.
 type Route struct {
 	Method      string
@@ -191,7 +189,7 @@ const requestIDHeader = "X-Beamfall-Request-Id"
 // newRequestID generates a short opaque hex correlation ID. 8 bytes of randomness
 // gives 1-in-2^64 collision odds per server restart — sufficient for local ops logs.
 func newRequestID() string {
-	return fmt.Sprintf("%016x", rand.Uint64())
+	return fmt.Sprintf("%016x", rand.Uint64()) // #nosec G404 -- request ID is a non-secret log correlation token
 }
 
 // JobStatsProvider supplies ops counters for /metrics.
@@ -1081,7 +1079,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if !requestIsHTTPS(r) && !requestIsLAN(r) {
-		ctx = context.WithValue(ctx, plainHTTPPublicWarningContextKey, true)
+		ctx = auth.WithPlainHTTPPublicWarning(ctx)
 	}
 	r = r.WithContext(ctx)
 	s.handler.ServeHTTP(w, r)
@@ -1833,7 +1831,7 @@ func setWebCredentialCookie(w http.ResponseWriter, r *http.Request, name, value 
 	if base := baseURLFromRequest(r); base != nil && base.Path != "" {
 		path = base.Path + "/"
 	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure follows the request scheme so plain-HTTP LAN setups still work
 		Name:     name,
 		Value:    value,
 		Path:     path,
