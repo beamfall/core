@@ -345,6 +345,11 @@ jobs:
       - name: Full web E2E
         run: script/run-with-evidence.sh --label web-e2e-full -- make web-e2e-full
 
+      # GCR-011-C-WEB: the pseudo-stress build in Chromium across browse, detail, player,
+      # setup and Console. Its record lands beside the full suite's in the same artifact.
+      - name: Web text-expansion STRESS gate
+        run: script/run-with-evidence.sh --label web-text-expansion-gate -- make web-text-expansion-gate
+
       - name: Upload web E2E evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

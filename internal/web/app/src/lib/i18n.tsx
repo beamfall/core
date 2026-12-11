@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { OFFERED_LOCALE_TAGS, SOURCE_LOCALE } from "@/l10n/locales";
 import { isCatalogLocale, type Locale, STRINGS, type StringKey } from "@/strings";
+import { expandText } from "@/test/pseudo";
 
 // Localization (ADR-0034). Strings render as TEXT ONLY, never HTML
 // (ADR-0012 §5) — React's default {expression} escaping enforces this, so a
@@ -259,7 +260,13 @@ export function I18nProvider({
       setLocale,
       t: (key, vars) => {
         const raw = table[key] ?? STRINGS[FALLBACK_LOCALE][key] ?? String(key);
-        return formatMessage(raw, vars, preference.displayLocale);
+        const text = formatMessage(raw, vars, preference.displayLocale);
+        // GCR-011-C-WEB: the pseudo-stress build (`vite build --mode pseudo-stress`,
+        // script/web-text-expansion-gate.sh) renders every keyed string at the
+        // STRESS ratio. Vite replaces MODE at build time, so a normal production
+        // build folds this to `text` and drops the pseudo module: there is no
+        // runtime, query or storage switch.
+        return import.meta.env.MODE === "pseudo-stress" ? expandText(text) : text;
       },
     };
   }, [preference]);
