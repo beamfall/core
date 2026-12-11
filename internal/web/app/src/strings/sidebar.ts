@@ -2,6 +2,9 @@
 // its "Your stuff" group and the phone tab bar (CORE-2827).
 export const sidebarStrings = {
   en: {
+    // The header's Viewer/Manage/Console switch (CORE-0058).
+    areaSwitchLabel: "Areas",
+    areaViewer: "Viewer",
     sidebarEdit: "Edit libraries",
     sidebarDone: "Done",
     sidebarCancel: "Cancel",
@@ -42,6 +45,8 @@ export const sidebarStrings = {
     tabHome: "Home",
   },
   fr: {
+    areaSwitchLabel: "Espaces",
+    areaViewer: "Visionneuse",
     sidebarEdit: "Modifier les bibliothèques",
     sidebarDone: "Terminé",
     sidebarCancel: "Annuler",
@@ -83,6 +88,8 @@ export const sidebarStrings = {
     tabHome: "Accueil",
   },
   de: {
+    areaSwitchLabel: "Bereiche",
+    areaViewer: "Viewer",
     sidebarEdit: "Bibliotheken bearbeiten",
     sidebarDone: "Fertig",
     sidebarCancel: "Abbrechen",
@@ -124,6 +131,8 @@ export const sidebarStrings = {
     tabHome: "Start",
   },
   es: {
+    areaSwitchLabel: "Áreas",
+    areaViewer: "Visor",
     sidebarEdit: "Editar bibliotecas",
     sidebarDone: "Listo",
     sidebarCancel: "Cancelar",
@@ -164,6 +173,8 @@ export const sidebarStrings = {
     tabHome: "Inicio",
   },
   pt: {
+    areaSwitchLabel: "Áreas",
+    areaViewer: "Visualizador",
     sidebarEdit: "Editar bibliotecas",
     sidebarDone: "Concluído",
     sidebarCancel: "Cancelar",

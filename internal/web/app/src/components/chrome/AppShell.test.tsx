@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchClientPrefs } from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
@@ -533,6 +533,164 @@ describe("AppShell library sidebar", () => {
       reportEventStreamState("live");
       await waitFor(() => expect(screen.queryByText("Reconnecting…")).toBeNull());
       resetServerConnectionForTest();
+    });
+  });
+});
+
+// CORE-0058: the approved Viewer / Manage / Console switch in the header.
+describe("AppShell area switch", () => {
+  const AREAS = [
+    ["Viewer", "/"],
+    ["Manage", "/manage"],
+    ["Console", "/console"],
+  ] as const;
+  const STARTS = [
+    ["Viewer", "/"],
+    ["Viewer", "/n/space"],
+    ["Manage", "/manage/tags"],
+    ["Console", "/console"],
+    ["Console", "/console/operations"],
+  ] as const;
+
+  function PathProbe() {
+    return <output data-testid="path">{useLocation().pathname}</output>;
+  }
+
+  function renderAt(path: string) {
+    return render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <AppShell>
+            <PathProbe />
+          </AppShell>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+
+  function areaNav() {
+    return within(screen.getByRole("banner")).getByRole("navigation", { name: "Areas" });
+  }
+
+  beforeEach(() => {
+    sessionState.signedIn = true;
+    sessionState.isManager = true;
+  });
+
+  it.each(STARTS)(
+    "marks %s current at %s and reaches every area from there",
+    async (area, path) => {
+      for (const [target, href] of AREAS) {
+        const user = userEvent.setup();
+        const view = renderAt(path);
+        const nav = areaNav();
+        const links = within(nav).getAllByRole("link");
+        expect(links.map((link) => link.textContent)).toEqual(AREAS.map(([name]) => name));
+        for (const link of links) {
+          const current = link.textContent === area ? "true" : null;
+          expect(link.getAttribute("aria-current")).toBe(current);
+        }
+        await user.click(within(nav).getByRole("link", { name: target }));
+        expect(screen.getByTestId("path")).toHaveTextContent(href);
+        expect(
+          within(areaNav()).getByRole("link", { name: target }).getAttribute("aria-current"),
+        ).toBe("true");
+        view.unmount();
+      }
+    },
+  );
+
+  it("offers the Viewer and Console to an adult Profile on a viewer-role device", () => {
+    sessionState.isManager = false;
+    renderAt("/");
+    const names = within(areaNav())
+      .getAllByRole("link")
+      .map((link) => link.textContent);
+    expect(names).toEqual(["Viewer", "Console"]);
+  });
+
+  it("shows no switch to a managed Profile, who has only the Viewer", () => {
+    sessionState.profileKind = "managed";
+    renderAt("/");
+    expect(screen.queryByRole("navigation", { name: "Areas" })).toBeNull();
+  });
+
+  it("has no axe violations on desktop", async () => {
+    const { container } = renderAt("/manage/tags");
+    await expectNoAxeViolations(container);
+  });
+
+  describe("on a phone", () => {
+    const originalMatchMedia = window.matchMedia;
+
+    beforeEach(() => {
+      window.matchMedia = ((query: string) => ({
+        matches: query === "(max-width: 760px)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as unknown as typeof window.matchMedia;
+    });
+
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia;
+    });
+
+    function toggle() {
+      return within(areaNav()).getByRole("button", { name: "Manage" });
+    }
+
+    it("folds the areas behind one button naming the current area", async () => {
+      const user = userEvent.setup();
+      renderAt("/manage/tags");
+      expect(toggle()).toHaveAttribute("aria-expanded", "false");
+      expect(within(areaNav()).queryAllByRole("link")).toHaveLength(0);
+
+      await user.click(toggle());
+      expect(toggle()).toHaveAttribute("aria-expanded", "true");
+      expect(toggle()).toHaveFocus();
+      const links = within(areaNav()).getAllByRole("link");
+      expect(links.map((link) => link.textContent)).toEqual(["Viewer", "Manage", "Console"]);
+      expect(within(areaNav()).getByRole("link", { name: "Manage" })).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      await expectNoAxeViolations(areaNav());
+
+      await user.click(toggle());
+      expect(toggle()).toHaveAttribute("aria-expanded", "false");
+      expect(toggle()).toHaveFocus();
+    });
+
+    it("closes on Escape and returns focus to the toggle", async () => {
+      const user = userEvent.setup();
+      renderAt("/manage/tags");
+      await user.click(toggle());
+      await user.tab();
+      expect(within(areaNav()).getByRole("link", { name: "Viewer" })).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      expect(toggle()).toHaveAttribute("aria-expanded", "false");
+      expect(toggle()).toHaveFocus();
+    });
+
+    it("closes on a press outside", async () => {
+      const user = userEvent.setup();
+      renderAt("/manage/tags");
+      await user.click(toggle());
+      await user.click(screen.getByTestId("path"));
+      expect(toggle()).toHaveAttribute("aria-expanded", "false");
+      expect(within(areaNav()).queryAllByRole("link")).toHaveLength(0);
+    });
+
+    it("closes once an area is chosen and names the new area", async () => {
+      const user = userEvent.setup();
+      renderAt("/manage/tags");
+      await user.click(toggle());
+      await user.click(within(areaNav()).getByRole("link", { name: "Console" }));
+      expect(screen.getByTestId("path")).toHaveTextContent("/console");
+      const consoleToggle = within(areaNav()).getByRole("button", { name: "Console" });
+      expect(consoleToggle).toHaveAttribute("aria-expanded", "false");
     });
   });
 });

@@ -1161,6 +1161,187 @@
   }
 }
 
+/* The Viewer / Manage / Console switch (AppShell AreaSwitch, CORE-0058): the
+ * contract's top-bar row beside the brand, the current area raised with an
+ * accent keyline. The links are 44px tall for touch and give back 2px above
+ * and below so the bar keeps its height. */
+.bf-area-switch {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin-block: -2px;
+}
+
+.bf-area-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bf-area-list[hidden] {
+  display: none;
+}
+
+.bf-area-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.bf-area-link:hover {
+  color: var(--text-primary);
+  background: var(--control-bg-hover);
+}
+
+.bf-area-link[aria-current="true"] {
+  color: var(--text-primary);
+  font-weight: 700;
+  background: var(--bg-raised);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.bf-area-link:focus-visible,
+.bf-area-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The phone toggle exists only in the phone layout (AppShell renders it). */
+.bf-area-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 44px;
+  max-width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.bf-area-toggle:hover,
+.bf-area-switch[data-open] .bf-area-toggle {
+  background: var(--control-bg-hover);
+}
+
+.bf-area-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.bf-area-toggle-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bf-area-switch[data-open] .bf-area-chevron {
+  transform: rotate(180deg);
+}
+
+/* Phone: the areas drop down as one full-width list under the header, like
+ * the account panel, each row a 44px target. */
+@media (max-width: 760px) {
+  .bf-area-switch {
+    margin-block: 0;
+  }
+  .bf-area-list {
+    position: fixed;
+    top: 56px;
+    right: 12px;
+    left: 12px;
+    z-index: 50;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 6px;
+    max-height: calc(100vh - 68px);
+    max-height: calc(100dvh - 68px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    background: var(--bg-surface);
+    box-shadow: 0 18px 44px color-mix(in oklab, var(--shadow-color) 45%, transparent);
+  }
+  .bf-area-link {
+    font-size: 15px;
+  }
+}
+
+/* Narrow phones: the toggle keeps the area's icon and chevron, its name stays
+ * for assistive tech, and the header closes up so the Viewer's controls still
+ * fit one row at 320px. */
+@media (max-width: 440px) {
+  .bf-header {
+    gap: 4px;
+  }
+  .bf-area-toggle {
+    gap: 2px;
+    padding: 0 6px;
+  }
+  .bf-area-chevron {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+/* Below 380px the Viewer header has no room left for the name, so the
+ * toggle keeps only the area's icon; the name stays its accessible label. */
+@media (max-width: 379px) {
+  .bf-area-toggle-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-area-link,
+  .bf-area-toggle,
+  .bf-area-chevron {
+    transition: none;
+  }
+}
+
+/* Forced colors drop the raised fill and keyline, so the current area is
+ * underlined instead. */
+@media (forced-colors: active) {
+  .bf-area-link[aria-current="true"] {
+    text-decoration: underline;
+    text-underline-offset: 6px;
+  }
+}
+
 /* The Device Role + Reveal chips: StatusBadge idiom. Role state never borrows
  * the accent (design system accent non-use); the revealed session is the
  * sanctioned iris Restrictions tint. */
@@ -4434,6 +4615,21 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
     padding: 0;
     border: 0;
     background: none;
+  }
+}
+
+/* Phone: an open section menu scrolls inside itself rather than pushing the
+ * page a screen down, and the Manage rail's links are 44px touch targets
+ * (CORE-0058). */
+@media (max-width: 767px) {
+  .section-menu[data-open] .section-menu-body {
+    max-height: 60vh;
+    max-height: 60dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .section-menu-body .manage-nav-link {
+    min-height: 44px;
   }
 }
 
