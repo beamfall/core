@@ -14,7 +14,9 @@ hash), never by path — a rename outside the server is a move, not a delete. Ca
 probed stream inventory and quality attributes. Multiple files of one Media are **Versions**
 (same cut, different encodes — 4K DV + 1080p SDR; playback picks per client); ordered files
 within a Version are **Parts** (CD1/CD2, one logical timeline). A vanished fingerprint goes
-**missing** (health report), never silently deleted.
+**missing** (health report), never silently deleted. New bytes at a path whose live file
+they replace (a re-tag or remux edited in place) keep that file's Media and Version/Part slot;
+the old bytes go missing, and if they later turn up at another path that copy is a new Media.
 _Avoid_: path-keyed identity, treating Versions as duplicates.
 
 **Edition**:
