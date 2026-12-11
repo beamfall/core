@@ -632,6 +632,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		GenerationWorkers:   consoleConfig.BackgroundWorkers,
 		BackgroundCPUBudget: cfg.BackgroundCPUBudget,
 	})
+	restoreGovernorState(ctx, resourceGovernor, st, logger)
 	observabilityController := observability.New(observability.DefaultRingSize)
 	if err := observabilityController.SetEnabled(ctx, consoleConfig.ObservabilityEnabled); err != nil {
 		_ = st.Close()
@@ -2087,13 +2088,13 @@ const generationRetryDelay = 30 * time.Second
 // with its checkpoint preserved — a durable, resumable yield, never a failure.
 // Any unrelated error or cancellation keeps its normal semantics.
 func governedGeneration(g *governor.Governor, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginGeneration, nil, handler)
+	return yieldsToPlayback(g.BeginGenerationFor, nil, handler)
 }
 
 // governedSweep wraps a generation sweep so both realtime playback and library
 // scans can preempt it, preserving its checkpoint for a later retry (CORE-2571).
 func governedSweep(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginSweep, logger, handler)
+	return yieldsToPlayback(g.BeginSweepFor, logger, handler)
 }
 
 // scanYieldsToPlayback lets realtime transcodes preempt a library scan
@@ -2101,15 +2102,19 @@ func governedSweep(g *governor.Governor, logger *slog.Logger, handler jobs.Handl
 // they finish (CORE-2571). Scans take no background-CPU budget slot and resume
 // from their checkpoints after playback ends.
 func scanYieldsToPlayback(g *governor.Governor, logger *slog.Logger, handler jobs.Handler) jobs.Handler {
-	return yieldsToPlayback(g.BeginScan, logger, handler)
+	return yieldsToPlayback(func(ctx context.Context, _ string) (*governor.GenerationLease, bool) {
+		return g.BeginScan(ctx)
+	}, logger, handler)
 }
 
-// yieldsToPlayback is the shared preemption wrapper. Refused admission re-queues
-// without running. Playback or scan preemption yields with the latest checkpoint
-// and a bounded retry delay. A non-nil logger records each mid-run yield.
-func yieldsToPlayback(begin func(context.Context) (*governor.GenerationLease, bool), logger *slog.Logger, handler jobs.Handler) jobs.Handler {
+// yieldsToPlayback is the shared preemption wrapper. It asks for admission as
+// the job's kind, so the governor passes the budget slot between waiting kinds
+// in turns (CORE-4040). Refused admission re-queues without running. Playback
+// or scan preemption yields with the latest checkpoint and a bounded retry
+// delay. A non-nil logger records each mid-run yield.
+func yieldsToPlayback(begin func(context.Context, string) (*governor.GenerationLease, bool), logger *slog.Logger, handler jobs.Handler) jobs.Handler {
 	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
-		lease, ok := begin(ctx)
+		lease, ok := begin(ctx, string(job.Kind))
 		if !ok {
 			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
 		}
@@ -2328,6 +2333,10 @@ func (a *App) Close() error {
 // harness pattern — replays it harmlessly.
 func (a *App) checkpointRuntimeState() error {
 	var err error
+	// Best effort: a lost save costs only yield history and waiting order.
+	if saveErr := a.saveGovernorState(); saveErr != nil {
+		a.logger.Warn("governor: saving job kind state failed", "error", saveErr.Error())
+	}
 	if a.watcher != nil {
 		if closeErr := a.watcher.Close(); closeErr != nil {
 			a.logger.Warn("watcher close failed", "error", closeErr)
@@ -2424,6 +2433,13 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		defer jobsDone.Done()
 		a.stallSampler.Run(jobsCtx)
 	}()
+	if a.governor != nil {
+		jobsDone.Add(1)
+		go func() {
+			defer jobsDone.Done()
+			a.runGovernorStateSaver(jobsCtx)
+		}()
+	}
 	// Artwork actions an identification committed before the last stop but
 	// never fetched complete now, each exactly once (CORE-0706). A failed
 	// fetch is deferred with backoff, so the replay repeats on a timer and
