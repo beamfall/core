@@ -581,6 +581,7 @@ export function usePlayer(
     playbackUnavailable: string;
     transcodedPlaybackUnsupported: string;
     playbackUnsupportedCodec: string;
+    playbackStreamUnreadable: string;
     playbackFailed: string;
     terminalUnavailable: string;
     /** The item's file is missing on the server (reason media-file-unavailable). */
@@ -1582,7 +1583,8 @@ export function usePlayer(
                   return;
                 }
                 if (code !== 2) {
-                  showMessage(messagesRef.current.playbackUnsupportedCodec);
+                  // A Part probe that is not a refusal: the stream failed, not the codec.
+                  showMessage(messagesRef.current.playbackStreamUnreadable);
                   return;
                 }
                 if (offline) {

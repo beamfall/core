@@ -39,6 +39,7 @@ export const sharedStateStrings = {
     playbackUnsupportedCodec:
       "This browser can't play this file's format. Try another browser or device.",
     playbackFailed: "Playback failed. Please try again.",
+    playbackStreamUnreadable: "This stream could not be read. Please try again.",
     couldNotSwitchProfile: "Could not switch the profile.",
     couldNotCreateLibrary: "Could not create the library.",
     couldNotUpdateLibrary: "Could not update the library.",
@@ -97,6 +98,7 @@ export const sharedStateStrings = {
     playbackUnsupportedCodec:
       "Ce navigateur ne peut pas lire le format de ce fichier. Essayez un autre navigateur ou un autre appareil.",
     playbackFailed: "La lecture a échoué. Veuillez réessayer.",
+    playbackStreamUnreadable: "Ce flux n'a pas pu être lu. Veuillez réessayer.",
     couldNotSwitchProfile: "Impossible de changer de profil.",
     couldNotCreateLibrary: "Impossible de créer la bibliothèque.",
     couldNotUpdateLibrary: "Impossible de mettre à jour la bibliothèque.",
@@ -157,6 +159,7 @@ export const sharedStateStrings = {
     playbackUnsupportedCodec:
       "Dieser Browser kann das Format dieser Datei nicht abspielen. Versuchen Sie einen anderen Browser oder ein anderes Gerät.",
     playbackFailed: "Wiedergabe fehlgeschlagen. Bitte erneut versuchen.",
+    playbackStreamUnreadable: "Dieser Stream konnte nicht gelesen werden. Bitte erneut versuchen.",
     couldNotSwitchProfile: "Das Profil konnte nicht gewechselt werden.",
     couldNotCreateLibrary: "Die Bibliothek konnte nicht erstellt werden.",
     couldNotUpdateLibrary: "Die Bibliothek konnte nicht aktualisiert werden.",
@@ -214,6 +217,7 @@ export const sharedStateStrings = {
     playbackUnsupportedCodec:
       "Este navegador no puede reproducir el formato de este archivo. Prueba con otro navegador o dispositivo.",
     playbackFailed: "Error de reproducción. Inténtalo de nuevo.",
+    playbackStreamUnreadable: "No se pudo leer esta transmisión. Inténtalo de nuevo.",
     couldNotSwitchProfile: "No se pudo cambiar el perfil.",
     couldNotCreateLibrary: "No se pudo crear la biblioteca.",
     couldNotUpdateLibrary: "No se pudo actualizar la biblioteca.",
@@ -271,6 +275,7 @@ export const sharedStateStrings = {
     playbackUnsupportedCodec:
       "Este navegador não consegue reproduzir o formato deste arquivo. Tente outro navegador ou dispositivo.",
     playbackFailed: "Falha na reprodução. Tente novamente.",
+    playbackStreamUnreadable: "Não foi possível ler este fluxo. Tente novamente.",
     couldNotSwitchProfile: "Não foi possível trocar o perfil.",
     couldNotCreateLibrary: "Não foi possível criar a biblioteca.",
     couldNotUpdateLibrary: "Não foi possível atualizar a biblioteca.",
