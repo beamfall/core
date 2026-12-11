@@ -675,25 +675,21 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	// A pre-assigned ID with no pack row may name the directory of a crashed
-	// earlier attempt; nothing references it, so start clean.
-	if err := os.RemoveAll(packDir); err != nil {
+	if err := os.MkdirAll(s.packRoot, 0o700); err != nil {
 		return store.OfflinePack{}, err
 	}
-	if err := os.MkdirAll(packDir, 0o700); err != nil {
+	stageDir, err := os.MkdirTemp(s.packRoot, ".stage-"+string(packID)+"-*")
+	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	keepPackDir := false
 	defer func() {
-		if !keepPackDir {
-			_ = os.RemoveAll(packDir)
-		}
+		_ = os.RemoveAll(stageDir)
 	}()
 	progress := s.newBuildProgress(ctx, req.PackID, sources)
 	// Registered first so a failure part-way through the transcodes still
 	// releases the ones already staged.
 	defer removeTranscodes(sources)
-	if err := s.transcodeSources(ctx, scope, sources, packDir, quality, progress); err != nil {
+	if err := s.transcodeSources(ctx, scope, sources, stageDir, quality, progress); err != nil {
 		return store.OfflinePack{}, err
 	}
 	bytesTotal, err := s.checkBuildBytes(sources)
@@ -770,6 +766,20 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
+	// A pre-assigned ID with no pack row may name the directory of a crashed
+	// earlier attempt; nothing references it, so start clean.
+	if err := os.RemoveAll(packDir); err != nil {
+		return store.OfflinePack{}, err
+	}
+	if err := os.MkdirAll(packDir, 0o700); err != nil {
+		return store.OfflinePack{}, err
+	}
+	keepPackDir := false
+	defer func() {
+		if !keepPackDir {
+			_ = os.RemoveAll(packDir)
+		}
+	}()
 	for i, source := range sources {
 		reader, err := s.openPackSource(ctx, scope, source)
 		if err != nil {
