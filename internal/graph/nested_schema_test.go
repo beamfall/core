@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -410,6 +411,38 @@ func TestNestedSchemaOfflinePackMutationArguments(t *testing.T) {
 		}
 		if got := topLevel(t, field).Arguments; !reflect.DeepEqual(got, declared) {
 			t.Errorf("%s wire arguments = %v, want declared %v", field, argumentNames(got), argumentNames(declared))
+		}
+	}
+}
+
+// TestNestedSchemaPluginsListsEveryMarshaledKey proves the plugins shape
+// covers what PluginInfo.MarshalJSON writes, including the libraryDefaults
+// object it emits only for a restricted default.
+func TestNestedSchemaPluginsListsEveryMarshaledKey(t *testing.T) {
+	info := PluginInfo{ID: "p", Presentation: &PluginPresentationInfo{}}
+	info.libraryDefaults.Restricted = true
+	raw, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]bool{}
+	for _, field := range NestedSchema() {
+		if field.Field == "plugins" {
+			for _, child := range field.Children {
+				declared[child.Name] = true
+			}
+		}
+	}
+	if _, ok := wire["libraryDefaults"]; !ok {
+		t.Fatalf("restricted plugin JSON %s lacks libraryDefaults", raw)
+	}
+	for key := range wire {
+		if !declared[key] {
+			t.Errorf("plugins shape omits marshaled key %q", key)
 		}
 	}
 }

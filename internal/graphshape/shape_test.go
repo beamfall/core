@@ -72,3 +72,57 @@ func TestShapeRespectsNonNullListContract(t *testing.T) {
 		t.Fatalf("levels shape = %+v, want a required list of non-null elements", levels)
 	}
 }
+
+type hiddenEmbed struct {
+	Promoted string `json:"promoted"`
+}
+
+type Label string
+
+type wireForm struct {
+	hiddenEmbed
+	Label
+	Digest [2]byte `json:"digest"`
+	Extra  *string `json:"extra,omitempty"`
+}
+
+type declaredShape struct {
+	Promoted string `json:"promoted"`
+}
+
+func (declaredShape) WireShape() any { return wireForm{} }
+
+// TestShapeFollowsEncodingJSONFieldRules pins the encoding/json rules the
+// reflection mirrors: fields of an unexported embedded struct are promoted, an
+// embedded non-struct keeps its Go name, a byte ARRAY is a list, and a
+// WireShaper publishes its declared wire type.
+func TestShapeFollowsEncodingJSONFieldRules(t *testing.T) {
+	shape := Shape(declaredShape{})
+	var names []string
+	for _, child := range shape.Children {
+		names = append(names, child.Name)
+	}
+	if want := []string{"Label", "digest", "extra", "promoted"}; !slices.Equal(names, want) {
+		t.Fatalf("children = %v, want %v", names, want)
+	}
+	digest := shape.Children[1]
+	if digest.Kind != "list" || digest.Elem == nil || digest.Elem.Kind != "scalar" {
+		t.Fatalf("digest = %+v, want list of scalars", digest)
+	}
+	if extra := shape.Children[2]; !extra.Optional || !extra.Nullable {
+		t.Fatalf("extra = %+v, want optional nullable", extra)
+	}
+}
+
+type loopingShape struct{}
+
+func (loopingShape) WireShape() any { return loopingShape{} }
+
+func TestShapeRefusesSelfDeclaredWireShape(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Shape accepted a WireShape that returns another WireShaper")
+		}
+	}()
+	Shape(loopingShape{})
+}
