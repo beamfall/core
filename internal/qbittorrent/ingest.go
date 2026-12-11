@@ -267,6 +267,13 @@ func (i *Ingestor) Run(ctx context.Context) (RunResult, error) {
 		if item.ID == "" || i.ledger.Processed(item.ID) {
 			continue
 		}
+		if item.FileListErr != nil {
+			// Retryable and local to this torrent: nothing is recorded, so a
+			// later pass lists its files again.
+			i.logger.WarnContext(runCtx, "qbittorrent: file list failed; will retry", "item", item.ID, "error", item.FileListErr)
+			result.Errors++
+			continue
+		}
 		libraryID, routed := routing[item.Category]
 		if !routed {
 			if err := i.recordUnrouted(item); err != nil {

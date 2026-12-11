@@ -205,3 +205,42 @@ func TestNewClientRejectsBadURL(t *testing.T) {
 		}
 	}
 }
+
+// TestAuditFileAPIErrorStarvesUnrelatedTorrent: one torrent's file-list HTTP
+// 500 is reported on that Item alone; the other torrent still lists (CORE-0760).
+func TestAuditFileAPIErrorStarvesUnrelatedTorrent(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v2/auth/login", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "SID", Value: "s", Path: "/"})
+		_, _ = w.Write([]byte("Ok."))
+	})
+	mux.HandleFunc("/api/v2/torrents/info", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"hash":"aaa","name":"a","progress":1,"content_path":"/dl/a"},{"hash":"bbb","name":"b","progress":1,"content_path":"/dl/b"}]`))
+	})
+	mux.HandleFunc("/api/v2/torrents/files", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("hash") == "aaa" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"name":"x.mkv","size":1},{"name":"y.mkv","size":2}]`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	client, err := NewClient(Credentials{BaseURL: srv.URL, Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := NewSource(client).CompletedItems(context.Background())
+	if err != nil {
+		t.Fatalf("CompletedItems: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want 2", len(items))
+	}
+	if items[0].ID != "aaa" || items[0].FileListErr == nil || len(items[0].Files) != 0 {
+		t.Fatalf("failing item = %+v, want FileListErr and no files", items[0])
+	}
+	if items[1].ID != "bbb" || items[1].FileListErr != nil || len(items[1].Files) != 2 {
+		t.Fatalf("healthy item = %+v, want 2 files and no error", items[1])
+	}
+}
