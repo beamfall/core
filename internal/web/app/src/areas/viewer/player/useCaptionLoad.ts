@@ -108,6 +108,10 @@ export function useCaptionLoad(
     // Bumped on every pick, so a probe answering for an earlier pick is dropped.
     let generation = 0;
     let styled: { element: HTMLTrackElement; controller: AbortController } | undefined;
+    // A styled track shown through WebVTT because the video is in picture-in-picture
+    // (CORE-2908): the renderer's canvas sits beside the video, outside the PiP window.
+    let pipNative: HTMLTrackElement | undefined;
+    const inPictureInPicture = () => document.pictureInPictureElement === video;
     const clearTimers = () => {
       if (timer !== undefined) clearTimeout(timer);
       if (retryTimer !== undefined) clearTimeout(retryTimer);
@@ -139,16 +143,19 @@ export function useCaptionLoad(
         }, timeoutMS);
       };
       const source = element.getAttribute(STYLED_CAPTION_SOURCE_ATTRIBUTE);
-      if (
-        !source ||
-        element.src ||
-        typeof WebAssembly === "undefined" ||
-        typeof Worker === "undefined" ||
-        typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== "function"
-      ) {
+      const canStyle =
+        !!source &&
+        (!element.src || pipNative === element) &&
+        typeof WebAssembly !== "undefined" &&
+        typeof Worker !== "undefined" &&
+        typeof HTMLCanvasElement.prototype.transferControlToOffscreen === "function";
+      if (!canStyle || inPictureInPicture()) {
+        if (canStyle) pipNative = element;
         startNativeCaption(element);
         return watchNative();
       }
+      if (pipNative === element && element.track) element.track.mode = "hidden";
+      pipNative = undefined;
       const controller = new AbortController();
       styled = { element, controller };
       const fallback = () => {
@@ -203,10 +210,25 @@ export function useCaptionLoad(
       const id = shownRef.current;
       if (element && id !== null) onFailed(id, element);
     };
+    const onPictureInPicture = () => {
+      const id = shownRef.current;
+      if (id === null) return;
+      if (inPictureInPicture()) {
+        // Entering: the styled renderer gives way to the WebVTT track.
+        if (!styled) return;
+        styled.controller.abort();
+        styled = undefined;
+      } else if (!pipNative || pipNative !== captionElement(video, id)) {
+        return;
+      }
+      watchSelection(id);
+    };
     const onShown = (event: Event) => watchSelection((event as CustomEvent<string | null>).detail);
     video.addEventListener(CAPTION_SHOWN_EVENT, onShown);
     video.addEventListener("load", onLoad, true);
     video.addEventListener("error", onError, true);
+    video.addEventListener("enterpictureinpicture", onPictureInPicture);
+    video.addEventListener("leavepictureinpicture", onPictureInPicture);
     watchSelection(shownCaptionElement(video));
     return () => {
       generation++;
@@ -215,6 +237,8 @@ export function useCaptionLoad(
       video.removeEventListener(CAPTION_SHOWN_EVENT, onShown);
       video.removeEventListener("load", onLoad, true);
       video.removeEventListener("error", onError, true);
+      video.removeEventListener("enterpictureinpicture", onPictureInPicture);
+      video.removeEventListener("leavepictureinpicture", onPictureInPicture);
     };
   }, [video, timeoutMS, maxRetries, probe]);
 
