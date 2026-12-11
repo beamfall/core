@@ -124,6 +124,12 @@ func JobLibraryDeleted(ctx context.Context, st *store.Store, job store.Job) (boo
 	return !live, err
 }
 
+// JobLibraryID names the Library a scan job walks, read from its payload.
+func JobLibraryID(job store.Job) (store.LibraryID, error) {
+	req, err := requestFromJobPayload(job.Payload)
+	return req.LibraryID, err
+}
+
 // Scan walks a Library root and imports regular files by content fingerprint.
 func Scan(ctx context.Context, st *store.Store, prober Prober, grabber FrameGrabber, parsers map[string]FilenameParser, interactiveSidecarExts []string, identifier Identifier, req Request) (Result, error) {
 	return ScanWithLocalExtractors(ctx, st, prober, grabber, parsers, interactiveSidecarExts, identifier, nil, req)

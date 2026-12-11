@@ -719,7 +719,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	metadataHydrators := newHydrationAdapters(executablePlugins, st, hooks.HydrationMappers)
 	setHydrationFoldArtwork(metadataHydrators, artworkService)
 	splitAmbiguousHydrationScopes(ctx, st, metadataHydrators, hooks.HydrationMappers, logger)
-	scanHandler := scanHandlerWithWorkerGovernor(st, observingProber{inner: ffmpegRunner, observability: observabilityController}, ffmpegRunner, parsers, interactiveSidecarExts, autoIdentifier, localExtractors, metadataHydrators, resourceGovernor, artworkService)
+	// The scan records what to identify and its Library's identify job does
+	// the provider calls, so no scan waits on one (CORE-1205).
+	scanIdentify := &deferredScanIdentifier{scanIdentifier: autoIdentifier, requests: st}
+	scanHandler := scanHandlerWithWorkerGovernor(st, observingProber{inner: ffmpegRunner, observability: observabilityController}, ffmpegRunner, parsers, interactiveSidecarExts, scanIdentify, localExtractors, metadataHydrators, resourceGovernor, artworkService)
 	// First-party EmbeddingProvider seam. The flag records
 	// operator intent and is read at process start. The bundled provider contains
 	// non-semantic fingerprints, so it remains unavailable and indexes nothing
@@ -762,6 +765,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		// start until the scan is done (CORE-2570, CORE-2571).
 		if floorErr == nil && (err == nil || errors.Is(err, jobs.ErrYielded)) {
 			enqueueAssetCatchUp(ctx, st, logger, jobWake, floor)
+		}
+		// Items this invocation recorded for identification start on the
+		// Library's identify job now, a yielded scan included; every scan of
+		// the Library shares that one deduped job (CORE-1205).
+		if err == nil || errors.Is(err, jobs.ErrYielded) {
+			enqueueIdentifyAfterScan(ctx, st, logger, jobWake, job)
 		}
 		if err == nil {
 			enqueueArtworkSweep(ctx, st, logger, jobWake)
@@ -1129,6 +1138,21 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Library-wide metadata refresh (CORE-1136): network-bound provider
 	// lookups, paced per item, so it stays outside the resource governor.
 	jobRegistry.Register(identify.RefreshJobKind, identify.RefreshJobHandler(st, identifyService, identify.RefreshJobPace))
+	// The identify job's finish hooks run once per job, after its last item:
+	// identified Media get their vectors, artwork and entity enrichment, and
+	// the Console's health counts are refreshed (CORE-1205).
+	jobRegistry.Register(IdentifyJobKind, identifyJobHandler(st, autoIdentifier, func(ctx context.Context, _ store.LibraryID) {
+		if n, embedErr := indexEmbeddings(ctx, st, embeddingProvider); embedErr != nil {
+			logger.Warn("enrichment indexing failed", "error", embedErr)
+		} else if n > 0 {
+			logger.Info("enrichment indexed media", "count", n)
+		}
+		enqueueArtworkSweep(ctx, st, logger, jobWake)
+		enqueueEntityEnrichment(ctx, st, logger, jobWake, entityEnrichments)
+		if cacheErr := st.RefreshLibraryHealthCache(ctx, time.Now().UTC()); cacheErr != nil {
+			logger.Warn("library health cache refresh failed", "error", cacheErr)
+		}
+	}))
 	// Network-bound and paced by the scraper, so it takes no generation slot.
 	jobRegistry.Register(identify.EnrichmentJobKind, identify.EnrichmentHandler(st, scrapeEngine, entityEnrichments, logger))
 	// Construct the confined proxy archive before native root observation starts.
