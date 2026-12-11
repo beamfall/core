@@ -117,29 +117,17 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	var (
 		found      bool
 		restricted bool
-		reader     = s.catalogR
-		certify    = func() (string, []any) {
-			return certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-		}
+		reader     *sql.DB
+		certClause string
+		certArgs   []any
 	)
 	for _, library := range libraries {
 		if library.ID != query.LibraryID || !libraryVisible(library, filter) {
 			continue
 		}
-		if library.Encrypted {
-			// A sealed Encrypted Library has no readable plane: it lists nothing.
-			db := s.encryptedDBs[library.ID]
-			if db == nil || db.state != "unsealed-registered" || db.reader == nil {
-				continue
-			}
-			reader = db.reader
-			pluginID := ""
-			if library.PluginID != nil {
-				pluginID = *library.PluginID
-			}
-			certify = func() (string, []any) {
-				return planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-			}
+		var ok bool
+		if reader, certClause, certArgs, ok = s.libraryCeilingLocked(library, filter); !ok {
+			continue
 		}
 		found = true
 		restricted = library.IsRestricted
@@ -147,8 +135,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if !found {
 		return empty, nil
 	}
-	certClause, certArgs := certify()
-	hidden, err := libraryEntitiesHiddenByCeiling(ctx, reader, certClause, certArgs, query)
+	hidden, err := libraryEntitiesHiddenByCeiling(ctx, reader, certClause, certArgs, query.LibraryID, libraryEntityReachKinds(query))
 	if err != nil {
 		return empty, err
 	}
@@ -193,6 +180,9 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	}
 	children, err := libraryEntityLinks(ctx, reader, query, hidden, index, &result)
 	if err != nil {
+		return empty, err
+	}
+	if err := libraryEntityDescendants(ctx, reader, query.LibraryID, libraryEntityReachKinds(query), index, children); err != nil {
 		return empty, err
 	}
 	if err := libraryEntityMediaCounts(ctx, reader, certClause, certArgs, query.LibraryID, index, children, &result); err != nil {
@@ -321,7 +311,7 @@ func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntiti
 }
 
 // libraryEntityMediaCounts sets each listed Entity's count of distinct visible
-// Media linked to it or to one of its children.
+// Media linked to it or to one of the Entities it reaches.
 func libraryEntityMediaCounts(ctx context.Context, reader *sql.DB, certClause string, certArgs []any, libraryID LibraryID, index map[EntityID]int, children map[EntityID][]EntityID, result *LibraryEntitiesResult) error {
 	owners := map[EntityID][]EntityID{}
 	for id := range index {

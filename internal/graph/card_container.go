@@ -16,10 +16,11 @@ import (
 // plugin's declared container relations the way the container chain does
 // (CORE-2524). A card can then name what an item belongs to without a detail
 // read. Core reads relation and kind names from the plugin, never its words.
-// The Entities walked share the visible Media's Library, so naming them
-// reveals nothing the caller cannot already reach.
-func (h *Handler) annotateContainers(ctx context.Context, items []store.SourceItem) error {
-	outer, _, err := h.outermostContainers(ctx, items)
+// The Entities walked share the visible Media's Library, and the store omits
+// any whose Media filter hides entirely (CORE-3833), so naming them reveals
+// nothing the caller cannot already reach.
+func (h *Handler) annotateContainers(ctx context.Context, filter store.LibraryFilter, items []store.SourceItem) error {
+	outer, _, err := h.outermostContainers(ctx, filter, items)
 	if err != nil {
 		return err
 	}
@@ -34,7 +35,7 @@ func (h *Handler) annotateContainers(ctx context.Context, items []store.SourceIt
 // outermostContainers maps each media-kind item, by position, to the
 // outermost container Entity holding it, and to every container Entity on the
 // way there. Items no declared container holds are absent from both maps.
-func (h *Handler) outermostContainers(ctx context.Context, items []store.SourceItem) (map[int]store.TitledEntityLink, map[int]map[store.EntityID]bool, error) {
+func (h *Handler) outermostContainers(ctx context.Context, filter store.LibraryFilter, items []store.SourceItem) (map[int]store.TitledEntityLink, map[int]map[store.EntityID]bool, error) {
 	if h.store == nil {
 		return nil, nil, nil
 	}
@@ -110,7 +111,7 @@ func (h *Handler) outermostContainers(ctx context.Context, items []store.SourceI
 				next = append(next, id)
 			}
 		}
-		targets, err := h.store.EntityTargetLinksBatch(ctx, next)
+		targets, err := h.store.EntityTargetLinksBatch(ctx, filter, next)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -157,7 +158,7 @@ func (h *Handler) rollUpContainers(ctx context.Context, filter store.LibraryFilt
 	if len(candidates) == 0 {
 		return items, nil
 	}
-	found, foundSeen, err := h.outermostContainers(ctx, candidates)
+	found, foundSeen, err := h.outermostContainers(ctx, filter, candidates)
 	if err != nil {
 		return nil, err
 	}
@@ -283,8 +284,8 @@ const (
 // not fit keeps its container and its best-matching items, still read in
 // ordinal order, so an exact title match is never cut for a sibling that only
 // matched through the container (CORE-2547).
-func (h *Handler) orderKeywordResults(ctx context.Context, text string, results []store.SourceItem, limit, offset int) ([]store.SourceItem, error) {
-	if err := h.annotateContainers(ctx, results); err != nil {
+func (h *Handler) orderKeywordResults(ctx context.Context, filter store.LibraryFilter, text string, results []store.SourceItem, limit, offset int) ([]store.SourceItem, error) {
+	if err := h.annotateContainers(ctx, filter, results); err != nil {
 		return nil, err
 	}
 	var ids []store.MediaID

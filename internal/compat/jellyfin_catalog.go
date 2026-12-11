@@ -294,7 +294,7 @@ func (h *Handler) readIndex(ctx context.Context, filter store.LibraryFilter, lib
 			return index, nil
 		}
 	}
-	index, err := h.buildIndex(ctx, media, lib)
+	index, err := h.buildIndex(ctx, filter, media, lib)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +551,7 @@ func visibleFingerprint(media []store.VisibleMedia) [sha256.Size]byte {
 // buildIndex reads one Library's visible Media and arranges the mapped ones
 // under their mapped containers. Visibility is decided by the store before
 // anything here counts or pages.
-func (h *Handler) buildIndex(ctx context.Context, media []store.VisibleMedia, lib catalogLibrary) (*catalogIndex, error) {
+func (h *Handler) buildIndex(ctx context.Context, filter store.LibraryFilter, media []store.VisibleMedia, lib catalogLibrary) (*catalogIndex, error) {
 	index := &catalogIndex{byID: map[string]*catalogNode{}}
 	if len(media) == 0 {
 		return index, nil
@@ -588,7 +588,7 @@ func (h *Handler) buildIndex(ctx context.Context, media []store.VisibleMedia, li
 		index.leaves = append(index.leaves, node)
 		mapped = append(mapped, m.ID)
 	}
-	if err := h.attachContainers(ctx, lib, index, mapped, sequence); err != nil {
+	if err := h.attachContainers(ctx, filter, lib, index, mapped, sequence); err != nil {
 		return nil, err
 	}
 	if err := h.attachProviderIDs(ctx, lib, index, mapped); err != nil {
@@ -599,7 +599,7 @@ func (h *Handler) buildIndex(ctx context.Context, media []store.VisibleMedia, li
 
 // attachContainers links each leaf to the mapped container holding it, climbs
 // to each container's mapped parent, and sorts the resulting tree.
-func (h *Handler) attachContainers(ctx context.Context, lib catalogLibrary, index *catalogIndex, mapped []store.MediaID, sequence map[*catalogNode]int) error {
+func (h *Handler) attachContainers(ctx context.Context, filter store.LibraryFilter, lib catalogLibrary, index *catalogIndex, mapped []store.MediaID, sequence map[*catalogNode]int) error {
 	interop := lib.interop
 	holders, err := h.store.MediaHolderLinksBatch(ctx, mapped)
 	if err != nil {
@@ -640,7 +640,7 @@ func (h *Handler) attachContainers(ctx context.Context, lib catalogLibrary, inde
 		}
 	}
 	for depth := 0; depth < catalogParentDepth && len(frontier) > 0; depth++ {
-		targets, err := h.store.EntityTargetLinksBatch(ctx, frontier)
+		targets, err := h.store.EntityTargetLinksBatch(ctx, filter, frontier)
 		if err != nil {
 			return err
 		}
