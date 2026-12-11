@@ -34,6 +34,7 @@ type hydrationStore interface {
 	UpsertEntity(ctx context.Context, entity store.Entity) error
 	UpsertHydratedEntityRelation(ctx context.Context, relation store.EntityRelation) error
 	ReplaceMediaRelations(ctx context.Context, mediaID store.MediaID, relations []store.EntityRelation) error
+	ReplaceUnwrittenMediaRelations(ctx context.Context, mediaID store.MediaID, relations []store.EntityRelation) error
 	AddMediaExternalID(ctx context.Context, mediaID store.MediaID, scheme string, value string) error
 	EntityRelationTargets(ctx context.Context, libraryID store.LibraryID, id store.EntityID, relation string) ([]store.EntityID, bool, error)
 }
@@ -64,6 +65,15 @@ type HydrationRehydrator interface {
 	DecideHydrationWrite(recordedFingerprint, currentFingerprint string) HydrationWrite
 }
 
+// HydrationAdditiveMapper is the optional HydrationRehydrator companion that
+// makes a re-hydration additive: the replace rewrites only the rows hydration
+// wrote, so a credit a scraper wrote survives a re-tag (audiobooks design
+// §3.2 and §9, decision 7). A rehydrator without it replaces every unlocked
+// row the plan's relation names carry, except a local sidecar's.
+type HydrationAdditiveMapper interface {
+	KeepsWrittenRelations()
+}
+
 // hydrationAdapter validates a plugin-supplied write plan against the active
 // bundle before adapting it to scan's local-metadata seam.
 type hydrationAdapter struct {
@@ -73,6 +83,9 @@ type hydrationAdapter struct {
 
 	rehydrator       HydrationRehydrator
 	fingerprintField string
+	// keepWritten makes a re-hydration replace keep written rows
+	// (HydrationAdditiveMapper).
+	keepWritten bool
 	// sidecars is set when the mapper reads sidecar files; sidecarField is
 	// the Media field recording their signature.
 	sidecars     HydrationSidecarMapper
@@ -140,6 +153,7 @@ func newHydrationAdapters(registry *plugin.Registry, st hydrationStore, mappers 
 		if rehydrator, ok := mapper.(HydrationRehydrator); ok {
 			adapter.rehydrator = rehydrator
 			adapter.fingerprintField = rehydrator.FingerprintField()
+			_, adapter.keepWritten = mapper.(HydrationAdditiveMapper)
 		}
 		if tagged, ok := mapper.(HydrationTagMapper); ok {
 			tag := tagged.HydrationTag()
@@ -711,7 +725,11 @@ func (a *hydrationAdapter) writeRelations(ctx context.Context, mediaID store.Med
 		}
 	}
 	if len(mediaRelations) > 0 {
-		if err := a.store.ReplaceMediaRelations(ctx, mediaID, mediaRelations); err != nil {
+		replaceRelations := a.store.ReplaceMediaRelations
+		if a.keepWritten {
+			replaceRelations = a.store.ReplaceUnwrittenMediaRelations
+		}
+		if err := replaceRelations(ctx, mediaID, mediaRelations); err != nil {
 			return err
 		}
 	}

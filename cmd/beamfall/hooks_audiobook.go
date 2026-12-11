@@ -12,10 +12,12 @@ func (audiobookScanParser) UseFolderPoster() {}
 // relationHydrationMapper turns the plugin's tag-and-folder plan
 // into Core's hydration plan: Person credits, Series membership and Genre
 // links on the Media (ADR-0055 amendment A). Every plan is marked
-// complete. Like every hydration mapper, it runs again only when a file
-// changes on disk, and a fresh write adds missing relations without replacing
-// fields. Titles do not fold: folding would let two credits for one person
-// land on one credited-on row, the later role overwriting the earlier.
+// complete. A re-tagged file re-hydrates (CORE-3021): the replace is
+// additive, so the credits the old tags wrote are rewritten and a credit a
+// scraper wrote survives (audiobooks design §3.2 and §9, decision 7).
+// Titles do not fold: folding would let
+// two credits for one person land on one credited-on row, the later role
+// overwriting the earlier.
 type relationHydrationMapper struct{}
 
 func (relationHydrationMapper) MarkerField() string { return tagFolderPlugin.HydratedField }
@@ -38,3 +40,25 @@ func (relationHydrationMapper) MapHydration(tags map[string]string, path string)
 	}
 	return plan
 }
+
+// FingerprintField names the field recording the content fingerprint a
+// book's tags were last hydrated from, so a re-tagged file is re-hydrated.
+func (relationHydrationMapper) FingerprintField() string {
+	return tagFolderPlugin.HydratedFingerprintField
+}
+
+// DecideHydrationWrite delegates the Fresh/Skip/Replace rule to the plugin.
+func (relationHydrationMapper) DecideHydrationWrite(recorded, current string) app.HydrationWrite {
+	switch tagFolderPlugin.DecideHydrationWrite(recorded, current) {
+	case tagFolderPlugin.HydrationWriteSkip:
+		return app.HydrationWriteSkip
+	case tagFolderPlugin.HydrationWriteReplace:
+		return app.HydrationWriteReplace
+	default:
+		return app.HydrationWriteFresh
+	}
+}
+
+// KeepsWrittenRelations makes the re-hydration replace additive: tags never
+// delete a scraper's credits (audiobooks design §9, decision 7).
+func (relationHydrationMapper) KeepsWrittenRelations() {}

@@ -113,3 +113,32 @@ func TestAudiobookScanParserReadsFolderNameGrammar(t *testing.T) {
 	}
 }
 
+// CORE-3021: the audiobook mapper keys hydration on the plugin's fingerprint
+// field and rule, so a re-tagged book re-hydrates, and opts in to the additive
+// replace so scraper credits survive it (audiobooks design §9, decision 7).
+func TestAudiobookHooksRehydrateRetaggedBooks(t *testing.T) {
+	mapper := firstPartyHooks().HydrationMappers[books.PluginID]
+	rehydrator, ok := mapper.(app.HydrationRehydrator)
+	if !ok {
+		t.Fatal("audiobook mapper does not re-hydrate re-tagged books")
+	}
+	if rehydrator.FingerprintField() != books.HydratedFingerprintField {
+		t.Fatalf("fingerprint field = %q, want %q", rehydrator.FingerprintField(), books.HydratedFingerprintField)
+	}
+	for _, tc := range []struct {
+		recorded, current string
+		want              app.HydrationWrite
+	}{
+		{"", "k1", app.HydrationWriteFresh},
+		{"k1", "k1", app.HydrationWriteSkip},
+		{"k1", "", app.HydrationWriteSkip},
+		{"k1", "k2", app.HydrationWriteReplace},
+	} {
+		if got := rehydrator.DecideHydrationWrite(tc.recorded, tc.current); got != tc.want {
+			t.Errorf("DecideHydrationWrite(%q, %q) = %v, want %v", tc.recorded, tc.current, got, tc.want)
+		}
+	}
+	if _, ok := mapper.(app.HydrationAdditiveMapper); !ok {
+		t.Fatal("audiobook replace is not additive: it would drop scraper credits")
+	}
+}
