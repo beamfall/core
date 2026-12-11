@@ -62,7 +62,7 @@ func (s *scanWalkState) completeFirst() error {
 		}
 	}
 	if held {
-		s.held = append(s.held, heldCompletion{path: completed.path, mediaID: completed.mediaID, tally: tally, newMedia: newMedia})
+		s.held = append(s.held, heldCompletion{path: completed.path, mediaID: completed.mediaID, fingerprint: completed.fingerprint, tally: tally, newMedia: newMedia})
 	}
 	// A held completion reports no progress: each report counts toward the
 	// job's batch, and a batch that yields with the checkpoint held would
@@ -177,15 +177,18 @@ type fileTally struct {
 	// re-read it; modifiedInPlace records that the import kept it (CORE-0369).
 	replaced        store.MediaID
 	modifiedInPlace bool
+	// fingerprint is the bytes the scan read at the path (recountedOnResume).
+	fingerprint string
 }
 
 // heldCompletion is a file completed while the resume point was held below a
 // pending part group: a resume from there walks it again.
 type heldCompletion struct {
-	path     string
-	mediaID  store.MediaID
-	tally    fileTally
-	newMedia bool
+	path        string
+	mediaID     store.MediaID
+	fingerprint string
+	tally       fileTally
+	newMedia    bool
 }
 
 // releaseHeld moves the resume point past the held completions once no part
@@ -229,7 +232,11 @@ func (s *scanWalkState) noteFile(path string, note func(*fileTally)) {
 func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	checkpoint := s.result.checkpoint("scanning")
 	checkpoint.SplitVersionDirs = pendingIDs(s.splitVersionDirs)
+	recounted := s.recountedOnResume(checkpoint.LastPath)
 	carry := func(path string) {
+		if recounted[path] {
+			return
+		}
 		tally := s.tallies[path]
 		if tally.added {
 			checkpoint.FilesAdded++
@@ -249,10 +256,21 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 	}
 	// A held completion past the resume point is walked again on resume, so
 	// the checkpoint keeps only its added or changed count, as for a pending
-	// completion.
+	// completion, and not even that when the resume counts it again.
 	for _, held := range s.held {
 		if compareWalkOrder(s.req.Root, held.path, checkpoint.LastPath) <= 0 {
 			continue
+		}
+		if recounted[held.path] {
+			if held.tally.added {
+				checkpoint.FilesAdded--
+			}
+			if held.tally.changed {
+				checkpoint.FilesChanged--
+			}
+			if held.tally.modifiedInPlace {
+				checkpoint.FilesModifiedInPlace--
+			}
 		}
 		checkpoint.FilesSeen--
 		if held.newMedia {
@@ -274,6 +292,48 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 		}
 	}
 	return checkpoint
+}
+
+// recountedOnResume returns the files a resume from lastPath walks again and
+// counts again. Importing bytes at a path takes the file row of every other
+// file with the same bytes (movedFingerprints). A resume that walks a file
+// whose row another file took, or walks it after another file with its bytes,
+// finds no row of its own at its path and imports and counts it again, so
+// the checkpoint must not count it too. Otherwise a run of identical-byte
+// images held below a part group counts them again on every resume
+// (CORE-2200).
+func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
+	walkedAgain := map[string][]string{}
+	note := func(path, fingerprint string) {
+		if fingerprint != "" {
+			walkedAgain[fingerprint] = append(walkedAgain[fingerprint], path)
+		}
+	}
+	if s.committed != "" {
+		note(s.committed, s.tallies[s.committed].fingerprint)
+	}
+	for _, pending := range s.pendingCompletions {
+		note(pending.path, pending.fingerprint)
+	}
+	for _, held := range s.held {
+		if compareWalkOrder(s.req.Root, held.path, lastPath) > 0 {
+			note(held.path, held.fingerprint)
+		}
+	}
+	for _, path := range s.unreportedParts {
+		note(path, s.tallies[path].fingerprint)
+	}
+	recounted := map[string]bool{}
+	for fingerprint, paths := range walkedAgain {
+		owner := s.movedFingerprints[fingerprint]
+		if owner == "" || (len(paths) == 1 && paths[0] == owner) {
+			continue
+		}
+		for _, path := range paths {
+			recounted[path] = true
+		}
+	}
+	return recounted
 }
 
 // stopped ends a scan that failed or yielded. A cancelled scan returns its
