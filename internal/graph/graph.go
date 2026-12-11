@@ -7886,6 +7886,7 @@ func formatOptionalTime(value time.Time) string {
 var queryFields = map[string]bool{
 	"notification":                     true,
 	"subscriptionnotificationsettings": true,
+	"notificationpreferences":          true, // CORE-4257
 
 	"connectionendpoints":    true,
 	"navigationmanifest":     true,
@@ -8094,6 +8095,7 @@ var mutationFields = map[string]bool{
 
 	"setfollownotifications":              true,
 	"setsubscriptionnotificationsettings": true,
+	"setnotificationpreference":           true, // CORE-4257
 
 	"switchprofile":                true,
 	"precomputeplaybackrenditions": true,

@@ -38,6 +38,7 @@
   "notification.item_report.resolved": "Das gemeldete Problem wurde als behoben markiert.",
   "notification.watch_party_invite.title": "Watch-Party-Einladung",
   "notification.watch_party_request.title": "Watch-Party-Spulanfrage",
+  "notification.watchlist_arrival.title": "Neues in einem Titel auf der Merkliste",
   "queue.media_locked": "Dieses Element ist gesperrt.",
   "setup.lan_hint.finish_setup": "Öffne Beamfall über seine IP-Adresse, um die Einrichtung ohne Einrichtungstoken abzuschließen.",
   "setup.lan_hint.sign_in": "Öffne Beamfall über seine IP-Adresse, um dich mit dem Admin-Passwort anzumelden.",

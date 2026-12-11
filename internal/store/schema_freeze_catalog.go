@@ -250,4 +250,9 @@ package store
 // CORE-4256 adds 0186_item_reports, Profile problem reports on Media and their
 // admin comments, read only by the report surfaces, off the entity-query hot
 // path.
-const schemaFreezeCatalogMigrations = 178
+// CORE-4257 adds 0187_notification_preferences, a per-Profile kind × delivery
+// matrix read when a notification is created, and the watchlist arrival
+// container and seen tables written by a background pass. A partial index and
+// a media delete trigger cover watchlist-arrival rows only; neither table is
+// read on the entity-query hot path.
+const schemaFreezeCatalogMigrations = 179

@@ -555,6 +555,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"subscriptionnotificationsettings":    newFieldHandler("subscriptionNotificationSettings", "subscriptionNotificationSettings", fieldRead, roleSession, 162),
 	"setfollownotifications":              newFieldHandler("setFollowNotifications", "setFollowNotifications", fieldMutation, roleSession, 162),
 	"setsubscriptionnotificationsettings": newFieldHandler("setSubscriptionNotificationSettings", "setSubscriptionNotificationSettings", fieldMutation, roleSession, 162),
+	"notificationpreferences":             newFieldHandler("notificationPreferences", "notificationPreferences", fieldRead, roleSession, 162),
+	"setnotificationpreference":           newFieldHandler("setNotificationPreference", "setNotificationPreference", fieldMutation, roleSession, 162),
 	"pluginsurfaces":                      newFieldHandler("pluginSurfaces", "pluginSurfaces", fieldRead, roleSession, 168),
 	"pluginsurfacequery":                  newFieldHandler("pluginSurfaceQuery", "pluginSurfaceQuery", fieldRead, roleSession, 168),
 	"invokepluginsurfaceaction":           newFieldHandler("invokePluginSurfaceAction", "invokePluginSurfaceAction", fieldMutation, roleSession, 168),
@@ -5505,6 +5507,14 @@ func dispatchFieldBlock162(dispatch *fieldDispatchContext) response {
 	if fields["setsubscriptionnotificationsettings"] {
 		settings, err := h.setSubscriptionNotificationSettings(ctx, scope, req)
 		return resolveField(dispatch, "setsubscriptionnotificationsettings", settings, err)
+	}
+	if fields["notificationpreferences"] {
+		prefs, err := h.notificationPreferences(ctx, scope)
+		return resolveField(dispatch, "notificationpreferences", prefs, err)
+	}
+	if fields["setnotificationpreference"] {
+		prefs, err := h.setNotificationPreference(ctx, scope, req)
+		return resolveField(dispatch, "setnotificationpreference", prefs, err)
 	}
 	if fields["setfollownotifications"] {
 		info, err := h.setFollowNotifications(ctx, scope, req)

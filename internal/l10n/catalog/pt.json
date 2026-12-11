@@ -38,6 +38,7 @@
   "notification.item_report.resolved": "O problema que você relatou foi marcado como resolvido.",
   "notification.watch_party_invite.title": "Convite Watch Party",
   "notification.watch_party_request.title": "Pedido de salto na Watch Party",
+  "notification.watchlist_arrival.title": "Novidades em um título da sua lista",
   "queue.media_locked": "Este item está bloqueado.",
   "setup.lan_hint.finish_setup": "Abra o Beamfall pelo endereço IP para concluir a configuração sem o token de configuração.",
   "setup.lan_hint.sign_in": "Abra o Beamfall pelo endereço IP para entrar com a senha de administrador.",

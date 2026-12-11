@@ -2807,6 +2807,16 @@
       ]
     },
     {
+      "field": "notificationpreferences",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "inbox",
+        "kind",
+        "push"
+      ]
+    },
+    {
       "field": "notifications",
       "effect": "read",
       "tier": "session",
@@ -5856,6 +5866,16 @@
         "nodeLabelOverrides",
         "nodeOrder",
         "themeAccentColor"
+      ]
+    },
+    {
+      "field": "setnotificationpreference",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "inbox",
+        "kind",
+        "push"
       ]
     },
     {

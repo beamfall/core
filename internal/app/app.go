@@ -120,6 +120,9 @@ type App struct {
 	// management surface. Endpoints are opt-in (ADR-0003): with none enabled
 	// the emitter idles. Run drives it as a long-lived goroutine.
 	webhook *webhook.Manager
+	// watchlistArrivals runs one watchlist-arrival pass and pushes what it
+	// recorded (CORE-4257). Run drives it on a ticker.
+	watchlistArrivals func(context.Context)
 	// scrobble is the Scrobble Integration Plugin dispatcher, nil when
 	// no adapters are configured (the plugin is dormant — opt-in, ADR-0003). When
 	// non-nil, Run drives its queue-drain goroutine and the graph playback path
@@ -2076,6 +2079,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		liveTune:               liveTune,
 		feedPreviews:           previewer,
 		webhook:                webhookManager,
+		watchlistArrivals:      watchlistArrivalPass(graphHandler, st, pushDispatcher, logger),
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,
 		wasmHost:               wasmHost,
@@ -2615,6 +2619,13 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 				case <-ticker.C:
 				}
 			}
+		}()
+	}
+	if a.watchlistArrivals != nil {
+		jobsDone.Add(1)
+		go func() {
+			defer jobsDone.Done()
+			runWatchlistArrivals(jobsCtx, watchlistArrivalInterval, a.watchlistArrivals)
 		}()
 	}
 	// Webhook Emitter: a long-lived consumer of the event outbox. It idles

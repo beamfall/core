@@ -133,6 +133,8 @@ vi.mock("@/lib/graphql/subscriptionNotifications", () => ({
   fetchNotification: vi.fn(() => new Promise(() => {})),
   fetchSubscriptionNotificationSettings: vi.fn(() => new Promise(() => {})),
   saveSubscriptionNotificationSettings: vi.fn(),
+  fetchNotificationPreferences: vi.fn(() => new Promise(() => {})),
+  saveNotificationPreference: vi.fn(),
   registerBrowserPush: vi.fn(),
 }));
 vi.mock("../lib/mediaDetail", async (importOriginal) => ({

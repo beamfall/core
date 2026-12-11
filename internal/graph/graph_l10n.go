@@ -45,6 +45,7 @@ var notificationTitleKeys = map[store.NotificationKind]l10n.Key{
 	store.NotificationWatchPartyInvite:  l10n.NotificationWatchPartyInviteTitle,
 	store.NotificationWatchPartyRequest: l10n.NotificationWatchPartySeekTitle,
 	store.NotificationItemReport:        l10n.NotificationItemReportTitle,
+	store.NotificationWatchlistArrival:  l10n.NotificationWatchlistArrivalTitle,
 }
 
 // storedNotificationTitle is the source-locale title saved with a new
