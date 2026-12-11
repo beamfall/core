@@ -62,8 +62,8 @@ var serverFilter = store.LibraryFilter{Revealed: true, AllLibraries: true}
 // pin it), mirroring how the rest of the job substrate threads `now`.
 type timeNow func() time.Time
 
-// VerifyMedia sample-decodes one Media item's primary file and records the
-// result on its file row(s): broken=true on a decode error/truncation,
+// VerifyMedia sample-decodes each available file of one Media item and records
+// each result on its own file row: broken=true on a decode error/truncation,
 // broken=false when it decodes cleanly (self-healing). ok=false means the item
 // was skipped — not a decodable class (image), or no available file (already
 // broken on the "bytes are gone" branch) — so there was nothing for the
@@ -83,18 +83,36 @@ func (s *Service) VerifyMedia(ctx context.Context, id store.MediaID, now timeNow
 	if media.Class != store.MediaClassVideo && media.Class != store.MediaClassAudio {
 		return false, false, nil
 	}
-	file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
-	if err != nil || file.Path == "" {
+	files, err := s.store.MediaFilesForMedia(ctx, id, serverFilter)
+	if err != nil || len(files) == 0 {
 		// No available (non-missing) file: the Media is already broken on the
 		// "bytes are gone" branch; nothing for decode-verify to do.
 		return false, false, nil
 	}
-	broken, err = s.verifier.DecodeVerify(ctx, file.Path, media.DurationSeconds)
-	if err != nil {
-		return false, false, mediaVerifyError{id: id, err: err}
+	// Every Version/Part is verified and stamped on its own row, so a healthy
+	// primary never clears an untested sibling's failure. A run failure on one
+	// file leaves that file's prior verdict and is returned after the rest.
+	var runErr error
+	verified := false
+	for _, file := range files {
+		if file.Path == "" || file.ContentFingerprint == "" {
+			continue
+		}
+		fileBroken, err := s.verifier.DecodeVerify(ctx, file.Path, media.DurationSeconds)
+		if err != nil {
+			if runErr == nil {
+				runErr = mediaVerifyError{id: id, err: err}
+			}
+			continue
+		}
+		if _, err := s.store.SetMediaFileDecodeBrokenFile(ctx, id, file.ContentFingerprint, fileBroken, now()); err != nil {
+			return false, false, err
+		}
+		verified = true
+		broken = broken || fileBroken
 	}
-	if _, err := s.store.SetMediaFileDecodeBroken(ctx, id, broken, now()); err != nil {
-		return false, false, err
+	if runErr != nil {
+		return false, false, runErr
 	}
-	return broken, true, nil
+	return broken, verified, nil
 }

@@ -318,3 +318,36 @@ func TestSweepHandlerCompletesExactFinalBatchWithoutExtraInvocation(t *testing.T
 		t.Fatalf("handler invocations = %d, want %d", invocations, want)
 	}
 }
+
+// TestAuditDecodeChecksAllParts: a healthy primary file must not mask a corrupt
+// sibling Version, and each file keeps its own verdict (CORE-0751).
+func TestAuditDecodeChecksAllParts(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	id := seedVideo(t, st, "multi", "/m/multi-a.mp4")
+	if _, err := st.ImportMediaFileVersion(ctx, store.MediaVersionImport{
+		MediaID: id,
+		File: store.ImportMediaFile{
+			LibraryID: "library-local", Path: "/m/multi-b.mp4", Title: "multi",
+			Container: "mp4", Codec: "h264", Class: store.MediaClassVideo,
+			ContentFingerprint: "sha256:multi-b", DurationSecondsHint: 100,
+		},
+		Label: "b",
+	}); err != nil {
+		t.Fatalf("ImportMediaFileVersion: %v", err)
+	}
+	baseline := brokenCount(t, st)
+
+	verifier := &fakeVerifier{broken: map[string]bool{"/m/multi-b.mp4": true}}
+	svc := NewService(st, verifier)
+	gotBroken, ok, err := svc.VerifyMedia(ctx, id, func() time.Time { return time.Unix(1000, 0).UTC() })
+	if err != nil || !ok || !gotBroken {
+		t.Fatalf("VerifyMedia = broken %v ok %v err %v, want broken ok", gotBroken, ok, err)
+	}
+	if len(verifier.calls) != 2 {
+		t.Fatalf("decoded %v, want both files", verifier.calls)
+	}
+	if got := brokenCount(t, st) - baseline; got != 1 {
+		t.Fatalf("broken delta = %d, want 1", got)
+	}
+}
