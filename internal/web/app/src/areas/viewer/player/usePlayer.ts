@@ -43,7 +43,11 @@ import {
   freshRecoveryBudget,
   HLS_FRAG_LOAD_ERROR,
   HLS_NETWORK_ERROR,
+  isManifestError,
+  MEDIA_BUDGET_RESET_MS,
+  NO_PROGRESS_DEADLINE_MS,
   nextRecoveryStep,
+  resetNetworkBudget,
   resetRecoveryBudget,
 } from "./hlsRecovery";
 import { listenerMuted } from "./listenerMute";
@@ -985,6 +989,8 @@ export function usePlayer(
     let boundVideo: HTMLVideoElement | null = null;
     let disposeParts: (() => void) | undefined;
     let recoveryTimer: number | null = null;
+    // Deadline after a re-armed load: no progress by then spends budget.
+    let noProgressTimer: number | null = null;
     // Point the reporting listeners at this load's element before anything
     // can play on it.
     setLoadedVideo({ element: videoRef.current });
@@ -1296,6 +1302,10 @@ export function usePlayer(
           clearTimeout(recoveryTimer);
           recoveryTimer = null;
         }
+        if (noProgressTimer !== null) {
+          clearTimeout(noProgressTimer);
+          noProgressTimer = null;
+        }
         destroyHls();
         if (videoErrorHandler) video.removeEventListener("error", videoErrorHandler);
         if (videoCanPlayHandler) video.removeEventListener("canplay", videoCanPlayHandler);
@@ -1461,6 +1471,10 @@ export function usePlayer(
           // recoverMediaError path, and only an exhausted budget ends playback.
           // The "recovering" flag drives the non-modal reconnecting state.
           const recovery = freshRecoveryBudget();
+          // The URL a manifest-error recovery reloads: the renegotiated one once
+          // a refusal has refreshed it.
+          let sourceURL = streamURL;
+          let mediaRecoveredAt: number | null = null;
           const failPlayback = () => {
             destroyHls();
             showMessage(messagesRef.current.playbackFailed);
@@ -1470,7 +1484,7 @@ export function usePlayer(
             if (!alive || hlsRef.current !== hls) return;
             resetRecoveryBudget(recovery);
             setRecovering(true);
-            hls.startLoad();
+            restartLoad(false);
           };
           // A refused segment/playlist request renegotiates the stream (see
           // renegotiate) and reloads it in this instance at the playhead,
@@ -1488,7 +1502,46 @@ export function usePlayer(
             // The reload re-parses the manifest: carry the viewer's current manual
             // rendition (Auto is -1, so nothing is re-pinned) onto the new parse.
             if (hls.manualLevel >= 0) pendingLevelPins.set(hls, hls.manualLevel);
-            hls.loadSource(fresh.url ?? "");
+            sourceURL = fresh.url ?? "";
+            hls.loadSource(sourceURL);
+          };
+          // Re-arms loading. A failed playlist is never re-requested by
+          // startLoad(), so a manifest error reloads the source instead. Either
+          // way a deadline spends budget if nothing buffers or plays after it.
+          const restartLoad = (manifest: boolean) => {
+            if (manifest) hls.loadSource(sourceURL);
+            else hls.startLoad();
+            if (noProgressTimer !== null) clearTimeout(noProgressTimer);
+            const armedAt = video.currentTime;
+            noProgressTimer = window.setTimeout(() => {
+              noProgressTimer = null;
+              if (!alive || hlsRef.current !== hls) return;
+              if (video.currentTime > armedAt || bufferedAhead(video) > 0) {
+                setRecovering(false);
+                return;
+              }
+              recoverFatal(HLS_NETWORK_ERROR, manifest);
+            }, NO_PROGRESS_DEADLINE_MS);
+          };
+          const recoverFatal = (type: unknown, manifest: boolean) => {
+            const step = nextRecoveryStep(recovery, type);
+            if (step.kind === "destroy") {
+              failPlayback();
+              return;
+            }
+            setRecovering(true);
+            if (step.kind === "network") {
+              recoveryTimer = window.setTimeout(() => {
+                recoveryTimer = null;
+                if (!alive || hlsRef.current !== hls) return;
+                if (offline) waitForNetwork(resumeLoad);
+                else restartLoad(manifest);
+              }, step.delayMs);
+              return;
+            }
+            mediaRecoveredAt = Date.now();
+            if (step.swapAudioCodec) hls.swapAudioCodec();
+            hls.recoverMediaError();
           };
           // HTTP-status routing runs before the in-place budget: a refusal
           // renegotiates without consuming a startLoad/recoverMediaError
@@ -1513,23 +1566,10 @@ export function usePlayer(
               waitForNetwork(resumeLoad);
               return;
             }
-            const step = nextRecoveryStep(recovery, data.type);
-            if (step.kind === "destroy") {
-              failPlayback();
-              return;
-            }
-            setRecovering(true);
-            if (step.kind === "network") {
-              recoveryTimer = window.setTimeout(() => {
-                recoveryTimer = null;
-                if (!alive || hlsRef.current !== hls) return;
-                if (offline) waitForNetwork(resumeLoad);
-                else hls.startLoad();
-              }, step.delayMs);
-              return;
-            }
-            if (step.swapAudioCodec) hls.swapAudioCodec();
-            hls.recoverMediaError();
+            // One backoff at a time: a second fatal network error inside the
+            // window is the same outage, not another retry.
+            if (data.type === HLS_NETWORK_ERROR && recoveryTimer !== null) return;
+            recoverFatal(data.type, isManifestError(data.details));
           });
           // Only forward progress refills the budget: a fragment buffered past
           // the furthest point reached since the last seek. A recovery that
@@ -1542,10 +1582,37 @@ export function usePlayer(
               if (span.end <= progressMark) return;
               progressMark = span.end;
             }
-            resetRecoveryBudget(recovery);
+            resetNetworkBudget(recovery);
+            // The media budget refills only after sustained playback.
+            if (
+              mediaRecoveredAt === null ||
+              Date.now() - mediaRecoveredAt >= MEDIA_BUDGET_RESET_MS
+            ) {
+              recovery.media = 0;
+              mediaRecoveredAt = null;
+            }
             renegotiatedSinceProgress = false;
-            setRecovering(false);
+            clearRecovery();
           });
+          // The badge also clears when the playhead moves again, for an error
+          // that lands with the rest of the stream already buffered.
+          let recoveryPlayhead = 0;
+          const clearRecovery = () => {
+            if (noProgressTimer !== null) {
+              clearTimeout(noProgressTimer);
+              noProgressTimer = null;
+            }
+            setRecovering(false);
+          };
+          const onPlaybackAdvanced = () => {
+            if (video.currentTime > recoveryPlayhead && !video.paused) clearRecovery();
+          };
+          hls.on(Hls.Events.ERROR, () => {
+            recoveryPlayhead = video.currentTime;
+          });
+          videoListeners.push(["playing", onPlaybackAdvanced], ["timeupdate", onPlaybackAdvanced]);
+          video.addEventListener("playing", onPlaybackAdvanced);
+          video.addEventListener("timeupdate", onPlaybackAdvanced);
           // A fragment 404 is the server saying the source has no media there
           // (a truncated or damaged file; past-the-end segments are refused
           // with 404). hls.js would step down every rendition and then fail
@@ -1999,6 +2066,10 @@ export function usePlayer(
       if (recoveryTimer !== null) {
         clearTimeout(recoveryTimer);
         recoveryTimer = null;
+      }
+      if (noProgressTimer !== null) {
+        clearTimeout(noProgressTimer);
+        noProgressTimer = null;
       }
       if (progressTimerRef.current) {
         clearInterval(progressTimerRef.current);

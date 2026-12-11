@@ -12,6 +12,25 @@ export const HLS_NETWORK_ERROR = "networkError";
 // hls.js ErrorDetails.FRAG_LOAD_ERROR: a media segment request failed.
 export const HLS_FRAG_LOAD_ERROR = "fragLoadError";
 export const HLS_MEDIA_ERROR = "mediaError";
+// hls.js ErrorDetails for a master/media playlist that failed to load or parse.
+// startLoad() does not re-request these, so recovery reloads the source.
+export const HLS_MANIFEST_ERROR_DETAILS: readonly string[] = [
+  "manifestLoadError",
+  "manifestLoadTimeOut",
+  "manifestParsingError",
+];
+
+export function isManifestError(details: unknown): boolean {
+  return typeof details === "string" && HLS_MANIFEST_ERROR_DETAILS.includes(details);
+}
+
+// After a recovery re-arms loading, no fragment buffering and no playhead
+// movement for this long counts as a failed attempt and spends budget.
+export const NO_PROGRESS_DEADLINE_MS = 15_000;
+// The media budget refills only once playback has run this long since the last
+// media recovery, so a decode fault that recurs after re-buffering still
+// reaches the codec swap and then destroy.
+export const MEDIA_BUDGET_RESET_MS = 30_000;
 
 export const NETWORK_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 export const MEDIA_RECOVERY_ATTEMPTS = 2;
@@ -33,6 +52,10 @@ export function freshRecoveryBudget(): RecoveryBudget {
 export function resetRecoveryBudget(budget: RecoveryBudget): void {
   budget.network = 0;
   budget.media = 0;
+}
+
+export function resetNetworkBudget(budget: RecoveryBudget): void {
+  budget.network = 0;
 }
 
 // Consumes one attempt from the budget and names the step to take for it.
