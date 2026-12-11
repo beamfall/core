@@ -145,6 +145,7 @@ func (s *Sessions) handoffEncoder(key SessionKey, start *encoderStart, proc *ffm
 	s.mu.Lock()
 	h := start.session
 	run.proc = proc
+	run.stage.attach(proc)
 	live := s.liveStartLocked(start)
 	if live {
 		h.run, h.proc = run, proc

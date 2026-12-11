@@ -21,7 +21,8 @@ import (
 // stage directory. The server moves each committed fragment into a
 // server-only verify directory, validates it from a checked file descriptor,
 // and renames it into the public rung directory only when its segment number
-// is within the demand limit at that moment. No production path calls it yet.
+// is within the demand limit at that moment. Encoder launch reaches it only
+// with staged output switched on (hls_stage.go), which production leaves off.
 
 // maxInitSegmentBytes caps the initialization segment the server copies out of
 // a stage.
@@ -54,7 +55,8 @@ type stageCommit struct {
 }
 
 // stagePublisher publishes one encoder generation's output into a rung
-// directory. It is not safe for concurrent use: callers hold session.mu.
+// directory. It is not safe for concurrent use: its encoderStage's watcher
+// goroutine owns it until finish (hls_stage.go).
 type stagePublisher struct {
 	root    *os.Root // the public rung directory
 	gen     int
