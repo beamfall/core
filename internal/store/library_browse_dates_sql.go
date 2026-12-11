@@ -38,12 +38,12 @@ type libraryBrowseDay struct {
 
 // libraryBrowseDatesSQLEligible reports whether a browse is a plain date-field
 // browse the SQL path answers: no filter that reads keys outside the catalog
-// row, and no text field facets. Anything else stays on the Go path.
+// row, no text field facets and no photo stacking. Anything else stays on the Go path.
 func libraryBrowseDatesSQLEligible(query LibraryBrowseQuery) bool {
 	return query.Sort == LibraryBrowseSortFieldDate && query.SortField != "" &&
 		query.Text == "" && len(query.EntityFilters) == 0 && query.Watch == "" &&
 		query.YearFrom == 0 && query.YearTo == 0 && query.Quality == "" && query.MinRating == 0 &&
-		len(query.FieldFilters) == 0 && len(query.FacetFields) == 0
+		len(query.FieldFilters) == 0 && len(query.FacetFields) == 0 && !query.PhotoStacks
 }
 
 // libraryBrowseDatesSQLLocked answers a plain date-field browse (CORE-2984)

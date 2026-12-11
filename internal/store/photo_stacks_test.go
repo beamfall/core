@@ -303,3 +303,60 @@ func countLiveMedia(t *testing.T, st *Store) int {
 	}
 	return n
 }
+
+// TestLibraryBrowsePhotoStacksCollapse: a timeline browse asked for stacks
+// shows each stack as one card, its primary, with the stack's photo count;
+// a duplicate stack and an edited-copy stack sharing a photo are one card,
+// and the total and date histogram count cards (CORE-0308).
+func TestLibraryBrowsePhotoStacksCollapse(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	all := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
+	t0 := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
+	orig := seedPhoto(t, st, "/photos/IMG_0001.JPG", "a5a5f0f012345678", t0, 4032)
+	reenc := seedPhoto(t, st, "/photos/copy/IMG_0001-80.jpg", "a5a5f0f012345679", time.Time{}, 1024)
+	edit := seedPhoto(t, st, "/photos/IMG_E0001.JPG", "", t0, 4032)
+	distinct := seedPhoto(t, st, "/photos/dog.jpg", "5a5a0f0fedcba987", time.Time{}, 4032)
+	var burst []MediaID
+	for i := range 5 {
+		burst = append(burst, seedPhoto(t, st, fmt.Sprintf("/photos/burst/IMG_%04d.JPG", 100+i), "", t0.Add(time.Hour+time.Duration(i)*250*time.Millisecond), 4032))
+	}
+	query := LibraryBrowseQuery{
+		LibraryID: "library-local", Sort: LibraryBrowseSortFieldDate, SortField: "capture-date",
+		Descending: true, Limit: 200,
+	}
+	flat, err := st.LibraryBrowse(ctx, all, query)
+	if err != nil {
+		t.Fatalf("LibraryBrowse: %v", err)
+	}
+	query.PhotoStacks = true
+	stacked, err := st.LibraryBrowse(ctx, all, query)
+	if err != nil {
+		t.Fatalf("LibraryBrowse with stacks: %v", err)
+	}
+	if want := flat.Total - 6; stacked.Total != want || len(stacked.Items) != want {
+		t.Fatalf("stacked Total = %d with %d items, want %d (flat %d less 6 folded photos)", stacked.Total, len(stacked.Items), want, flat.Total)
+	}
+	counts := map[MediaID]int{}
+	for _, item := range stacked.Items {
+		counts[item.ID] = item.StackCount
+	}
+	for id, want := range map[MediaID]int{orig: 3, burst[0]: 5, distinct: 0} {
+		if got, ok := counts[id]; !ok || got != want {
+			t.Errorf("card %s StackCount = %d (shown %v), want %d", id, got, ok, want)
+		}
+	}
+	for _, id := range append([]MediaID{reenc, edit}, burst[1:]...) {
+		if _, ok := counts[id]; ok {
+			t.Errorf("stacked photo %s is its own card", id)
+		}
+	}
+	if len(stacked.Dates) != 1 || stacked.Dates[0].Key != "2026-07" || stacked.Dates[0].Count != 2 {
+		t.Errorf("stacked Dates = %+v, want one 2026-07 bucket of 2 cards", stacked.Dates)
+	}
+	for _, item := range flat.Items {
+		if item.StackCount != 0 {
+			t.Fatalf("a browse without stacks set StackCount on %s", item.ID)
+		}
+	}
+}

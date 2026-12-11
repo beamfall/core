@@ -183,6 +183,10 @@ type SourceItem struct {
 	// Media are picked by title to play: a client starts it on Select rather
 	// than opening its detail. Absent otherwise (CORE-3307).
 	SelectPlays bool `json:"selectPlays,omitempty"`
+	// StackCount is the number of photos a stacked photo-timeline card stands
+	// for, its own included, on a libraryItems browse asked for stacks.
+	// Absent on an unstacked item (CORE-0308).
+	StackCount int `json:"stackCount,omitempty"`
 	// Byline names the person-archetype Entities linked to audio Media or
 	// audio containers, in link order, so a card credits them under its title
 	// (CORE-2362). Absent for every other item.
@@ -1573,6 +1577,7 @@ func basicSourceItem(item store.SourceItem, revealed bool) SourceItem {
 		PlaysAlone:         item.PlaysAlone,
 		PlaceholderIcon:    item.PlaceholderIcon,
 		SelectPlays:        item.SelectPlays,
+		StackCount:         item.StackCount,
 	}
 	if revealed {
 		resp.Restricted = item.Restricted

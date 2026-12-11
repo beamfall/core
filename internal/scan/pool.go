@@ -176,13 +176,7 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 	t.oshash = oshash
 	t.probeFile(ctx, prober)
 	if imageClassForPath(t.path) {
-		// Still images hash their own pixels in pure Go, no FFmpeg needed
-		// (CORE-0308); an undecodable container leaves phash empty.
-		if phash, phashErr := ImagePHash(ctx, t.path); phashErr == nil {
-			t.phash = phash
-		} else {
-			slog.Debug("scan: image perceptual hash failed", "path", t.path, "error", phashErr.Error())
-		}
+		t.hashImage(ctx)
 	} else if grabber != nil && t.probe.hasVideo {
 		// Best-effort, like the probe fallback: a failed grab (no FFmpeg,
 		// corrupt frame) leaves phash empty for a later scan — the store never
@@ -223,6 +217,16 @@ func (t *workerTask) movedFile(ctx context.Context, libraryID store.LibraryID, s
 		return store.MovedMediaFile{}, nil
 	}
 	return moved, nil
+}
+
+// hashImage fills phash from a still image's own pixels in pure Go, no FFmpeg
+// needed (CORE-0308); an undecodable container leaves it empty.
+func (t *workerTask) hashImage(ctx context.Context) {
+	if phash, err := ImagePHash(ctx, t.path); err == nil {
+		t.phash = phash
+	} else {
+		slog.Debug("scan: image perceptual hash failed", "path", t.path, "error", err.Error())
+	}
 }
 
 // Fingerprint reads share a slot across all scan runs, including the legacy

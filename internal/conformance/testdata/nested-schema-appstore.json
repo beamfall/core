@@ -1791,6 +1791,11 @@
         "optional": true
       },
       {
+        "name": "stackCount",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "subtitle",
         "kind": "map",
         "optional": true,
@@ -8995,6 +9000,11 @@
                     "optional": true
                   },
                   {
+                    "name": "stackCount",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "subtitle",
                     "kind": "map",
                     "optional": true,
@@ -9206,6 +9216,11 @@
                 },
                 {
                   "name": "sequence",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "stackCount",
                   "kind": "scalar",
                   "optional": true
                 },
@@ -9512,6 +9527,11 @@
                   "optional": true
                 },
                 {
+                  "name": "stackCount",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "subtitle",
                   "kind": "map",
                   "optional": true,
@@ -9723,6 +9743,11 @@
               },
               {
                 "name": "sequence",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "stackCount",
                 "kind": "scalar",
                 "optional": true
               },
@@ -15164,6 +15189,11 @@
               "optional": true
             },
             {
+              "name": "stackCount",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "subtitle",
               "kind": "map",
               "optional": true,
@@ -15439,6 +15469,11 @@
           },
           {
             "name": "sequence",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "stackCount",
             "kind": "scalar",
             "optional": true
           },
@@ -15852,6 +15887,11 @@
               "optional": true
             },
             {
+              "name": "stackCount",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "subtitle",
               "kind": "map",
               "optional": true,
@@ -16063,6 +16103,11 @@
           },
           {
             "name": "sequence",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "stackCount",
             "kind": "scalar",
             "optional": true
           },
@@ -16320,6 +16365,11 @@
         "prefixes": [
           "field:"
         ]
+      },
+      {
+        "name": "stacks",
+        "kind": "boolean",
+        "optional": true
       },
       {
         "name": "watch",
@@ -16758,6 +16808,11 @@
               "optional": true
             },
             {
+              "name": "stackCount",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "subtitle",
               "kind": "map",
               "optional": true,
@@ -16969,6 +17024,11 @@
           },
           {
             "name": "sequence",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "stackCount",
             "kind": "scalar",
             "optional": true
           },
@@ -22110,6 +22170,11 @@
       },
       {
         "name": "sequence",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "stackCount",
         "kind": "scalar",
         "optional": true
       },
@@ -52951,6 +53016,11 @@
               "optional": true
             },
             {
+              "name": "stackCount",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "subtitle",
               "kind": "map",
               "optional": true,
@@ -53162,6 +53232,11 @@
           },
           {
             "name": "sequence",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "stackCount",
             "kind": "scalar",
             "optional": true
           },
@@ -53700,6 +53775,11 @@
         "optional": true
       },
       {
+        "name": "stackCount",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "subtitle",
         "kind": "map",
         "optional": true,
@@ -53991,6 +54071,11 @@
         "optional": true
       },
       {
+        "name": "stackCount",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "subtitle",
         "kind": "map",
         "optional": true,
@@ -54205,6 +54290,11 @@
       },
       {
         "name": "sequence",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "stackCount",
         "kind": "scalar",
         "optional": true
       },
@@ -54551,6 +54641,11 @@
       },
       {
         "name": "sequence",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "stackCount",
         "kind": "scalar",
         "optional": true
       },
@@ -55338,6 +55433,11 @@
       },
       {
         "name": "sequence",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "stackCount",
         "kind": "scalar",
         "optional": true
       },
@@ -61657,6 +61757,11 @@
         "optional": true
       },
       {
+        "name": "stackCount",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "subtitle",
         "kind": "map",
         "optional": true,
@@ -61878,6 +61983,11 @@
       },
       {
         "name": "sequence",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "stackCount",
         "kind": "scalar",
         "optional": true
       },
@@ -62212,6 +62322,11 @@
               "optional": true
             },
             {
+              "name": "stackCount",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "subtitle",
               "kind": "map",
               "optional": true,
@@ -62460,6 +62575,11 @@
           },
           {
             "name": "sequence",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "stackCount",
             "kind": "scalar",
             "optional": true
           },
@@ -74990,6 +75110,11 @@
         "optional": true
       },
       {
+        "name": "stackCount",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "subtitle",
         "kind": "map",
         "optional": true,
@@ -75465,6 +75590,11 @@
       },
       {
         "name": "sequence",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "stackCount",
         "kind": "scalar",
         "optional": true
       },
@@ -76186,6 +76316,11 @@
       },
       {
         "name": "sequence",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "stackCount",
         "kind": "scalar",
         "optional": true
       },

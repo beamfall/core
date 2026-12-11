@@ -130,6 +130,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 		state.durationlessPaths = durationless
 	}
+	phashless, err := st.LibraryImagePathsWithoutPHash(ctx, req.LibraryID)
+	if err != nil {
+		return Result{}, err
+	}
+	state.phashlessPaths = phashless
 	extrasRoot, err := extrasRootFor(ctx, st, req.LibraryID, req.Root)
 	if err != nil {
 		return Result{}, err

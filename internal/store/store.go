@@ -1024,6 +1024,9 @@ type SourceItem struct {
 	// SelectPlays is true when a media-kind item's Library plugin declares
 	// that its Media play on Select, set by the graph layer (CORE-3307).
 	SelectPlays bool
+	// StackCount is the number of photos a stacked photo-timeline card
+	// stands for, its own included; 0 is an unstacked item (CORE-0308).
+	StackCount int
 	// Locked is true when the item is visible in browse but blocked by a
 	// certification ceiling whose FilterVisibility is "locked" (ACCESS-1,
 	// ADR-0113 §2.1). Set by annotateLockedLocked; absent means not-locked.
@@ -3678,6 +3681,44 @@ func (s *Store) LibraryFilePathsWithoutDuration(ctx context.Context, libraryID L
 		FROM media m
 		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL AND f.part_ordinal = 0
 		WHERE m.library_id = ? AND m.duration_seconds <= 0 AND m.media_class <> ?
+	`, libraryID, MediaClassImage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out[path] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+// LibraryImagePathsWithoutPHash returns the available file paths of the
+// Library's live image Media with no stored perceptual hash. Scan hashes these
+// even on its fast path, so photos imported before images were hashed, or
+// whose hash once failed, get one without a content change (CORE-0308).
+func (s *Store) LibraryImagePathsWithoutPHash(ctx context.Context, libraryID LibraryID) (map[string]struct{}, error) {
+	if libraryID == "" {
+		return nil, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
+		SELECT f.path
+		FROM media m
+		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
+		WHERE m.library_id = ? AND m.media_class = ? AND COALESCE(f.phash, '') = ''
 	`, libraryID, MediaClassImage)
 	if err != nil {
 		return nil, err

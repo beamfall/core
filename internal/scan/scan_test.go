@@ -2736,6 +2736,46 @@ func TestScanStoresImagePHash(t *testing.T) {
 	}
 }
 
+// TestRescanBackfillsMissingImagePHash: an unchanged photo whose stored
+// perceptual hash is empty is hashed on the next scan's fast path (CORE-0308).
+func TestRescanBackfillsMissingImagePHash(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "photo.jpg")
+	writeImageFile(t, path, photoImage(320, 240, 1.0), 90)
+	settled := time.Now().Add(-time.Hour) // past the file-stability window
+	if err := os.Chtimes(path, settled, settled); err != nil {
+		t.Fatal(err)
+	}
+	want, err := ImagePHash(ctx, path)
+	if err != nil {
+		t.Fatalf("ImagePHash: %v", err)
+	}
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	req := Request{LibraryID: "library-local", Root: root}
+	result, err := Scan(ctx, st, nil, nil, nil, nil, nil, req)
+	if err != nil || len(result.Files) != 1 {
+		t.Fatalf("first scan = %d files, %v; want 1", len(result.Files), err)
+	}
+	id := result.Files[0].MediaID
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
+	storetest.ClearMediaFilePHash(t, dataDir)
+	if file, err := st.PrimaryMediaFile(ctx, id, filter); err != nil || file.PHash != "" {
+		t.Fatalf("after clearing, PHash = %q, %v; want empty", file.PHash, err)
+	}
+	if _, err := Scan(ctx, st, nil, nil, nil, nil, nil, req); err != nil {
+		t.Fatalf("rescan: %v", err)
+	}
+	file, err := st.PrimaryMediaFile(ctx, id, filter)
+	if err != nil {
+		t.Fatalf("PrimaryMediaFile: %v", err)
+	}
+	if file.PHash != want {
+		t.Fatalf("after an unchanged rescan PHash = %q, want %q", file.PHash, want)
+	}
+}
+
 func TestScanWithoutGrabberStillStoresOSHash(t *testing.T) {
 	root := t.TempDir()
 	writeScanFile(t, root, "clip.mp4", []byte{0xFF, 0x01, 0x02})

@@ -241,6 +241,20 @@ func MoveMediaToLibrary(t testing.TB, dataDir string, id store.MediaID, to store
 	}
 }
 
+// ClearMediaFilePHash empties every stored perceptual hash, as on a catalog
+// whose photos were imported before images were hashed (CORE-0308).
+func ClearMediaFilePHash(t testing.TB, dataDir string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `UPDATE media_file SET phash = ''`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // RemoveMediaPart removes a Part from the local fixture catalog to model a
 // Version changing while a playback probe is running.
 func RemoveMediaPart(t testing.TB, dataDir string, file store.MediaFile) {

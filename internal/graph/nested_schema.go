@@ -915,8 +915,9 @@ func libraryItemsArguments() []NestedArgument {
 // libraryItemsFieldArguments is libraryItems' declaration: the shared browse
 // arguments plus categoryCounts, a sort that also takes "field:<name>" for a
 // Sortable text or date field of the Library's plugin (libraryEntities
-// refuses that form, so it keeps the closed sort enum), and a date sort's
-// histogram unit and seek key (CORE-2984).
+// refuses that form, so it keeps the closed sort enum), a date sort's
+// histogram unit and seek key (CORE-2984), and stacks, which collapses photo
+// stacks into one card each (CORE-0308).
 func libraryItemsFieldArguments() []NestedArgument {
 	args := append([]NestedArgument{
 		{Name: "categoryCounts", Kind: "boolean", Optional: true},
@@ -926,6 +927,7 @@ func libraryItemsFieldArguments() []NestedArgument {
 			store.LibraryBrowseDateYear,
 		}},
 		{Name: "seek", Kind: "string", Optional: true},
+		{Name: "stacks", Kind: "boolean", Optional: true},
 		{Name: "facetFields", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 		{Name: "fieldFilters", Kind: "map", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 	}, libraryItemsArguments()...)
