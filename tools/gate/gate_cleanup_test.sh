@@ -686,4 +686,43 @@ if kill -0 "$residual_pid" 2>/dev/null; then
   exit 1
 fi
 
+# CORE-0845: run_step must not return while its RSS sampler is still running.
+# The sampler is disowned, so `wait` returned at once and the sampler outlived
+# every step in its own process group, still sampling after the step's peak
+# was read and its file removed.
+python3 - "$ROOT/tools/gate/gate.sh" "$TMP/sampler-outlives.sh" <<'PY'
+from pathlib import Path
+import sys
+
+gate = Path(sys.argv[1]).read_text()
+start = gate.index("gate_signal_group() {")
+end = gate.index("\nrun_parallel_step() {", start)
+Path(sys.argv[2]).write_text(
+    "#!/usr/bin/env bash\nset -euo pipefail\nexport GATE_PROCESS_GROUP_OWNED=0\n"
+    + gate[start:end]
+    + r"""
+gate_metric() { :; }
+gate_step_reuse_enabled() { return 1; }
+own_pgid="$(ps -o pgid= -p $$ | tr -d ' ')"
+for i in 1 2 3; do
+  run_step "sampled step $i" sleep 0.3 >/dev/null
+  # Command substitution children stay in this shell's group; anything in
+  # another group is a step or sampler that outlived run_step.
+  stray="$(ps -ax -o ppid=,pid=,pgid=,command= | awk -v p=$$ -v g="$own_pgid" '$1 == p && $3 != g')"
+  if [ -n "$stray" ]; then
+    printf 'step %s left children behind:\n%s\n' "$i" "$stray"
+    exit 1
+  fi
+done
+"""
+)
+PY
+chmod +x "$TMP/sampler-outlives.sh"
+for sampler_bash in /bin/bash bash; do
+  "$sampler_bash" "$TMP/sampler-outlives.sh" >"$TMP/sampler-outlives.out" 2>&1 || {
+    echo "$sampler_bash: run_step returned before its RSS sampler exited: $(cat "$TMP/sampler-outlives.out")" >&2
+    exit 1
+  }
+done
+
 echo "gate cleanup test: passed"

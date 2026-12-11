@@ -402,26 +402,35 @@ gate_rss_track_start() {  # gate_rss_track_start <target> <pid_var> <file_var> [
     done
   ) >/dev/null 2>&1 &
   printf -v "$pid_var" '%s' "$!"
-  # Still waitable by PID, but absent from the job table: an interrupted gate
-  # retires the watched group and lets the sampler exit without Bash emitting a
-  # misleading asynchronous "Terminated" notice. The outer process supervisor
-  # remains the fallback containment boundary if group retirement itself fails.
+  # Absent from the job table: an interrupted gate retires the watched group
+  # and lets the sampler exit without Bash emitting a misleading asynchronous
+  # "Terminated" notice. A disowned PID is no longer waitable (`wait` returns
+  # at once), so gate_rss_track_stop polls it instead. The outer process
+  # supervisor remains the fallback containment boundary.
   disown "$!" 2>/dev/null || true
   set +m
   printf -v "$file_var" '%s' "$outfile"
 }
 
-# Reaps the tracker. No explicit kill: by the time a caller stops the tracker
-# the group it watches is already dead, so its own loop is about to exit on
-# its own; killing it here would just make bash print an async "Terminated"
-# job notice that has nothing to do with the gate's own status.
-#
-# MUST be called as a plain statement, never via `$(...)`: `wait` only reaps a
-# PID that is a direct child of the shell calling it, and a command
-# substitution runs in its own forked subshell.
+# Waits for the tracker to exit. By the time a caller stops it, the group it
+# watches is dead (or its stop file is written), so its loop exits after the
+# current sample. The tracker is disowned, so `wait` cannot block on it: poll
+# until it is gone (CORE-0845). Before this, every step's sampler outlived the
+# step, its last sample could land after the peak was read and the file
+# removed, and the final step's sampler could still be running at gate exit.
+# One sample can take seconds under host load (CORE-0940), so the default
+# bound is 30s. A sampler still alive after that is killed (it is the only
+# member of its own group) and the call returns 1.
 gate_rss_track_stop() {  # gate_rss_track_stop <tracker_pid>
-  local tpid="$1"
-  wait "$tpid" 2>/dev/null || true
+  local tpid="$1" ticks="${GATE_RSS_STOP_TICKS:-600}"
+  case "$ticks" in ''|*[!0-9]*) ticks=600 ;; esac
+  while [ "$ticks" -gt 0 ] && kill -0 "$tpid" 2>/dev/null; do
+    sleep 0.05
+    ticks=$((ticks - 1))
+  done
+  kill -0 "$tpid" 2>/dev/null || return 0
+  gate_signal_group KILL "$tpid"
+  return 1
 }
 
 # gate_rss_read_peak <outfile> -> peak KB. Safe to call via `$(...)`: it only
@@ -562,12 +571,7 @@ gate_full_rss_stop() {  # gate_full_rss_stop <gate-status>
   [ -n "$GATE_FULL_RSS_TRACKER_PID" ] || return 0
   case "$ticks" in ''|*[!0-9]*) ticks=600 ;; esac
   printf 'stop\n' >"$GATE_FULL_RSS_STOP_FILE"
-  gate_rss_track_stop "$GATE_FULL_RSS_TRACKER_PID"
-  while [ "$ticks" -gt 0 ] && kill -0 "$GATE_FULL_RSS_TRACKER_PID" 2>/dev/null; do
-    sleep 0.05
-    ticks=$((ticks - 1))
-  done
-  if kill -0 "$GATE_FULL_RSS_TRACKER_PID" 2>/dev/null; then
+  if ! GATE_RSS_STOP_TICKS="$ticks" gate_rss_track_stop "$GATE_FULL_RSS_TRACKER_PID"; then
     echo "ERROR full-gate RSS sampler did not stop" >&2
     return 1
   fi
@@ -1074,7 +1078,8 @@ run_step() {
     fi
   fi
   if [ -n "$rss_tracker_pid" ]; then
-    gate_rss_track_stop "$rss_tracker_pid"
+    gate_rss_track_stop "$rss_tracker_pid" ||
+      echo "WARN gate step RSS sampler did not stop; killed pid=$rss_tracker_pid" >>"$log"
     peak_rss_kb="$(gate_rss_read_peak "$rss_tracker_file")"
     rm -f "$rss_tracker_file" "$rss_tracker_file.partial"
   elif [ -n "$rss_tracker_file" ]; then
@@ -1184,7 +1189,9 @@ wait_parallel() {
     rss_tracker_pid="${!tracker_var:-}"
     rss_tracker_file="${!file_var:-}"
     if ! gate_group_alive "$pid"; then
-      [ -z "$rss_tracker_pid" ] || gate_rss_track_stop "$rss_tracker_pid"
+      if [ -n "$rss_tracker_pid" ] && ! gate_rss_track_stop "$rss_tracker_pid"; then
+        echo "WARN parallel gate lane RSS sampler did not stop; killed pid=$rss_tracker_pid" >&2
+      fi
       [ -z "$rss_tracker_file" ] || rm -f "$rss_tracker_file" "$rss_tracker_file.partial"
       unset "$tracker_var" "$file_var"
     fi
@@ -1319,14 +1326,14 @@ retire_lane() {  # retire_lane <slot>
   if gate_group_is_registered "$pid"; then
     gate_retire_group "$pid" || retire_status=$?
   fi
-  # The RSS sampler is this shell's own background job (prestart_lane forked it
-  # here, not inside the lane's group), so it is reaped the same way run_step
-  # reaps its own tracker: wait for its natural exit, never kill -> no bogus
-  # "Terminated" notice, and no zombie left for gate_cleanup_children to flag
-  # as a residual process group.
+  # The RSS sampler is this shell's own background process (prestart_lane forked
+  # it here, not inside the lane's group), so it is stopped the same way run_step
+  # stops its own tracker: wait for its natural exit, killing it only if it hangs.
   if [ -f "$GATE_LANE_DIR/$slot.rss_tracker_pid" ]; then
     rss_tracker_pid="$(cat "$GATE_LANE_DIR/$slot.rss_tracker_pid" 2>/dev/null)"
-    [ -n "$rss_tracker_pid" ] && gate_rss_track_stop "$rss_tracker_pid"
+    if [ -n "$rss_tracker_pid" ] && ! gate_rss_track_stop "$rss_tracker_pid"; then
+      echo "WARN gate lane RSS sampler did not stop; killed pid=$rss_tracker_pid" >&2
+    fi
   fi
   # The lane's handoff files are scratch, and a gate that leaked one mktemp dir
   # per run would quietly fill TMPDIR on a host that runs this gate all day.
