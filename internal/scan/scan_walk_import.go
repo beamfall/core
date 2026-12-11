@@ -166,11 +166,14 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		}
 		return s.ctx.Err()
 	}
-	media, _, err := s.st.ImportMediaFile(s.ctx, imported)
+	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
 	if err != nil {
 		return skipManagedAdmissionInFlight(err, path)
 	}
 	s.rememberVersionAnchor(versionKey, media.ID, stored.ContentFingerprint, parsed)
+	if groupedStillVersion(imported, file) {
+		return s.completeGroupedStill(media.ID, path, stored.ContentFingerprint)
+	}
 	if err := s.refreshParserFields(media.ID, refresh); err != nil {
 		return err
 	}
@@ -392,7 +395,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		}
 		pathChanged = !prior.OK || prior.ModTime.IsZero() || prior.ContentFingerprint != fingerprint
 	}
-	media, _, err := s.st.ImportMediaFile(s.ctx, imported)
+	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
 	if err != nil {
 		s.dropTallies(path)
 		return skipManagedAdmissionInFlight(err, path)
@@ -405,6 +408,9 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	}
 	s.committed = path
 	s.rememberVersionAnchor(versionKey, media.ID, fingerprint, parsed)
+	if groupedStillVersion(imported, file) {
+		return s.completeGroupedStill(media.ID, path, fingerprint)
+	}
 	if err := s.applyLocalExtraction(media.ID, fingerprint, task); err != nil {
 		return err
 	}
@@ -466,6 +472,26 @@ func (s *scanWalkState) hydrateUnchanged(media store.Media, path, fingerprint st
 		slog.Warn("scan: metadata backfill probe failed, skipping hydration", "path", path, "error", probeErr.Error())
 	}
 	return s.refreshSidecars(media.ID, media.Class, path, fingerprint)
+}
+
+// groupedStillVersion reports whether a rescan found a still image that a
+// still Version grouping (CORE-4204) put in a non-default Version. Its Media's
+// title, facts, fields and derivatives describe the default Version, so the
+// file is completed like an attached version, not hydrated as the Media.
+func groupedStillVersion(imported store.ImportMediaFile, file store.MediaFile) bool {
+	return imported.Class == store.MediaClassImage && file.VersionLabel != ""
+}
+
+// completeGroupedStill completes a grouped still the way an attached version
+// completes: its Media's sidecar is refreshed and nothing is derived from it.
+func (s *scanWalkState) completeGroupedStill(mediaID store.MediaID, path, fingerprint string) error {
+	if err := s.refreshAttachedSidecars(mediaID, path, fingerprint); err != nil {
+		return err
+	}
+	if err := s.queueCompletion(path, mediaID, fingerprint, false); err != nil {
+		return err
+	}
+	return s.ctx.Err()
 }
 
 // refreshAttachedSidecars refreshes the sidecar of the Media a version was
