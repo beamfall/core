@@ -124,9 +124,15 @@ type playlistSlot struct {
 	published int // the highest segment a published copy listed
 }
 
-// startUnixOutput binds ep's Unix socket output and starts receiving.
-func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.UnixConn) (int, error), gate <-chan struct{}) error {
+// startUnixOutput binds ep's Unix socket output and starts receiving. With
+// parent set, the socket directory is parent/<sub> (a two-rung run's second
+// rung, inside the first rung's directory and so inside the confinement the
+// encoder already holds for it).
+func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.UnixConn) (int, error), gate <-chan struct{}, parent string) error {
 	dir, err := unixSocketDir()
+	if parent != "" {
+		dir, err = unixNestedSocketDir(parent)
+	}
 	if err != nil {
 		return err
 	}
@@ -188,6 +194,23 @@ func unixSocketDir() (string, error) {
 		lastErr = fmt.Errorf("encderiv: socket directory %q is too long for a Unix socket path", dir)
 	}
 	return "", lastErr
+}
+
+// unixPairSubdir names a two-rung run's second socket directory inside the
+// first's.
+const unixPairSubdir = "pair"
+
+// unixNestedSocketDir makes parent/pair, refusing a path too long for a
+// Unix socket.
+func unixNestedSocketDir(parent string) (string, error) {
+	dir := filepath.Join(parent, unixPairSubdir)
+	if len(dir)+1+unixLongestName >= sunPathMax {
+		return "", fmt.Errorf("encderiv: socket directory %q is too long for a Unix socket path", dir)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", fmt.Errorf("encderiv: pair socket directory: %w", err)
+	}
+	return dir, nil
 }
 
 func (o *unixOutput) listen(name string) (*net.UnixListener, error) {

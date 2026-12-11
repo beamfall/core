@@ -101,6 +101,10 @@ type endpoint struct {
 	// failed is closed by the first failure, so a live run's owner can kill the
 	// encoder at once instead of waiting for it to exit.
 	failed chan struct{}
+	// link, when set, is the primary endpoint of a two-rung run: this
+	// endpoint's first failure fails it too, so one Failed covers the
+	// whole process (see LiveRunConfig.PairRung).
+	link *endpoint
 
 	mu            sync.Mutex
 	open          Opener
@@ -291,6 +295,10 @@ func (e *endpoint) failLocked(err error) {
 	if e.failErr == nil {
 		e.failErr = err
 		close(e.failed)
+		if e.link != nil {
+			// Lock order is pair before primary; a primary never locks its pair.
+			e.link.fail(err)
+		}
 	}
 }
 

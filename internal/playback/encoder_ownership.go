@@ -223,6 +223,17 @@ func (s *Sessions) acceptEndpointFailureLocked(run *encoderRun) bool {
 	}
 }
 
+// notePairFailureLocked turns pairing off for run's session when its
+// second rung's upload failed (CORE-0025). The endpoint failure has already
+// ended the process; the restart that follows runs one rung. It runs before
+// childReapedLocked, so no request can start a paired encoder in between.
+func (s *Sessions) notePairFailureLocked(run *encoderRun) {
+	if run.pair == "" || run.live == nil || run.session == nil || run.live.PairErr() == nil {
+		return
+	}
+	run.session.pairOff = true
+}
+
 func (s *Sessions) childReapedLocked(run *encoderRun) {
 	h := run.session
 	if h.run == run {

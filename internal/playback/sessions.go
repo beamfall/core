@@ -41,12 +41,13 @@ type Transcoder interface {
 	StartHLSSegments(ctx context.Context, src, dir string, startSegment, segmentSeconds int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
 }
 
-// multiRungTranscoder is a transcoder that emits a rung and its ladder
-// neighbour from one process (CORE-0025). It returns
-// ffmpeg.ErrMultiRungUnsupported, before spawning anything, for renditions
-// that cannot share a decode. *ffmpeg.Runner satisfies it.
+// multiRungTranscoder emits a rung and its ladder neighbour from one
+// uploaded process (CORE-0025). SharesEncode answers, before any endpoint is
+// opened, whether two renditions can share that process. *ffmpeg.Runner
+// satisfies it.
 type multiRungTranscoder interface {
-	StartHLSSegmentsMulti(ctx context.Context, src string, outputs []ffmpeg.RungOutput, startSegment, segmentSeconds int) (*ffmpeg.HLSProcess, error)
+	SharesEncode(ctx context.Context, src string, renditions []ffmpeg.Rendition) bool
+	StartUploadedHLSSegmentsMulti(ctx context.Context, src string, outputs []ffmpeg.UploadedRungOutput, startSegment, segmentSeconds int) (*ffmpeg.HLSProcess, error)
 }
 
 // styledSubtitleExtractor is a transcoder that can pull a styled (ASS/SSA)
@@ -405,6 +406,9 @@ type hlsSession struct {
 	// process does not emit replaces it). See emitsRungLocked.
 	currentRung string
 	pairRung    string
+	// pairOff stops pairing for the rest of the session once a paired
+	// process's second rung failed an upload: the next encoder runs one rung.
+	pairOff bool
 	// deliveredRung is the rendition whose media the viewer was last served,
 	// from a running encoder or from segments already on disk. Unlike
 	// currentRung it outlives the encoder: a finished encode is still what the
@@ -2268,46 +2272,9 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 		return s.transcoder.(keyframeTranscoder).StartHLSKeyframeSegments(ctx, session.src, rungDir, segment, timeline.segmentStart(segment), session.rendition(rung))
 	}
 	if session.durationSeconds > 0 {
-		if proc, tried, err := s.launchPairedEncoder(ctx, start, rung, segment); tried {
-			return proc, err
-		}
 		return s.transcoder.StartHLSSegments(ctx, session.src, rungDir, segment, rungSegmentSeconds(rung), session.rendition(rung))
 	}
 	return s.transcoder.StartHLS(ctx, session.src, rungDir, session.rendition(rung))
-}
-
-// launchPairedEncoder starts one process that emits rung and its ladder
-// neighbour (CORE-0025), so a switch between the two is a file switch. tried
-// is false when the session has no neighbour to pair, the transcoder cannot
-// pair, or the renditions cannot share a decode; the caller then starts rung
-// alone. The pair is recorded on the run before spawn, so the handoff
-// publishes it with the process.
-func (s *Sessions) launchPairedEncoder(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, bool, error) {
-	multi, ok := s.transcoder.(multiRungTranscoder)
-	if !ok {
-		return nil, false, nil
-	}
-	s.mu.Lock()
-	session := start.session
-	pair := session.pairForLocked(rung)
-	if pair.ID == "" {
-		s.mu.Unlock()
-		return nil, false, nil
-	}
-	outputs := []ffmpeg.RungOutput{
-		{Dir: filepath.Join(session.dir, rung.ID), Rendition: session.rendition(rung)},
-		{Dir: filepath.Join(session.dir, pair.ID), Rendition: session.rendition(pair)},
-	}
-	start.run.pair = pair.ID
-	s.mu.Unlock()
-	proc, err := multi.StartHLSSegmentsMulti(ctx, session.src, outputs, segment, rungSegmentSeconds(rung))
-	if errors.Is(err, ffmpeg.ErrMultiRungUnsupported) {
-		s.mu.Lock()
-		start.run.pair = ""
-		s.mu.Unlock()
-		return nil, false, nil
-	}
-	return proc, true, err
 }
 
 // emitsRungLocked reports whether the session's live process writes id.
@@ -2319,9 +2286,10 @@ func (session *hlsSession) emitsRungLocked(id string) bool {
 // emits: the next lower rung, or the next higher when rung is the lowest. It
 // is the zero Rung when the session cannot pair: a copied or audio-only rung,
 // a keyframe timeline, a composed picture, an audio adjustment, an encrypted
-// or uploaded session, a segment length that differs, or a one-rung ladder.
+// session, a segment length that differs, a one-rung ladder, or a session
+// whose earlier pair upload failed (pairOff).
 func (session *hlsSession) pairForLocked(rung Rung) Rung {
-	if session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
+	if session.pairOff || session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
 		return Rung{}
 	}
 	i := slices.IndexFunc(session.rungs, func(r Rung) bool { return r.ID == rung.ID })
@@ -2510,6 +2478,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		waitErr := run.proc.Wait()
 		s.mu.Lock()
 		s.acceptEndpointFailureLocked(run)
+		s.notePairFailureLocked(run)
 		s.childReapedLocked(run)
 		s.mu.Unlock()
 		if run.live != nil {
@@ -2517,6 +2486,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		}
 		s.mu.Lock()
 		s.acceptEndpointFailureLocked(run)
+		s.notePairFailureLocked(run)
 		outcome := exitCrashed
 		switch {
 		case run.hasReason:
@@ -3109,24 +3079,35 @@ func (s *Sessions) evictBehind(h *hlsSession, rung Rung, segment int) {
 	if g := h.sharedGroup; g != nil && (g.leader != h || len(g.leases) > 1) {
 		return
 	}
-	if h.state != sessionRunning || first <= h.evictedBelow[rung.ID] {
+	if h.state != sessionRunning {
 		return
 	}
-	if h.evictedBelow == nil {
-		h.evictedBelow = make(map[string]int)
+	ids := []string{rung.ID}
+	if h.emitsRungLocked(rung.ID) && h.pairRung != "" {
+		// The process also uploads its pair rung on the same grid (CORE-0025);
+		// unserved, those segments would stay in memory for the whole run.
+		ids = []string{h.currentRung, h.pairRung}
 	}
-	h.evictedBelow[rung.ID] = first
-	h.segMem.EvictIf(filepath.Join(h.mediaDir(), rung.ID), func(name string) bool {
-		if match := segmentName.FindStringSubmatch(name); match != nil {
-			n, _ := strconv.Atoi(match[1])
-			return n < first
+	for _, id := range ids {
+		if first <= h.evictedBelow[id] {
+			continue
 		}
-		if match := joinedSegmentName.FindStringSubmatch(name); match != nil {
-			n, _ := strconv.Atoi(match[1])
-			return n < keep
+		if h.evictedBelow == nil {
+			h.evictedBelow = make(map[string]int)
 		}
-		return false
-	})
+		h.evictedBelow[id] = first
+		h.segMem.EvictIf(filepath.Join(h.mediaDir(), id), func(name string) bool {
+			if match := segmentName.FindStringSubmatch(name); match != nil {
+				n, _ := strconv.Atoi(match[1])
+				return n < first
+			}
+			if match := joinedSegmentName.FindStringSubmatch(name); match != nil {
+				n, _ := strconv.Atoi(match[1])
+				return n < keep
+			}
+			return false
+		})
+	}
 }
 
 // SetSegmentMemory makes new plaintext live sessions hold their media segments
