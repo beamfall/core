@@ -62,9 +62,26 @@ import { formatDateTime } from "../lib/schedule";
 // server CHECK rejects anything else.
 const SEGMENT_KINDS = ["intro", "recap", "credits"] as const;
 
-// A blank draft for a new Marker on the loaded Media item.
-function blankDraft(): MarkerInput {
-  return { title: "", startSeconds: 0, endSeconds: null, segmentKind: "", tags: [] };
+// A draft for a new Marker on the loaded Media item. The server rejects a
+// Marker with no title, kind or tag, so a new row starts with a placeholder
+// title the manager then edits.
+function newDraft(title: string): MarkerInput {
+  return { title, startSeconds: 0, endSeconds: null, segmentKind: "", tags: [] };
+}
+
+// The server stores a range only when end > start; a point Marker has no end.
+function rangeInvalid(draft: MarkerInput): boolean {
+  return draft.endSeconds != null && draft.endSeconds <= draft.startSeconds;
+}
+
+// Runs one mutation per Marker and settles them all, so one failure neither
+// hides the others' results nor leaves the list stale. Returns the failures.
+async function countFailures(
+  markers: MarkerInfo[],
+  run: (marker: MarkerInfo) => Promise<unknown>,
+): Promise<number> {
+  const results = await Promise.allSettled(markers.map(run));
+  return results.filter((r) => r.status === "rejected").length;
 }
 
 function toDraft(marker: MarkerInfo): MarkerInput {
@@ -174,7 +191,7 @@ export function MarkersPage() {
     setError("");
     setCreating(true);
     try {
-      await createMarker(id, blankDraft());
+      await createMarker(id, newDraft(t("markersNewTitle")));
       // Reload even if another reload ran meanwhile: it may have read before this create committed.
       if (targetRef.current === id) await load(id);
     } catch {
@@ -400,6 +417,14 @@ function MarkerRow({
     }
   };
 
+  // A detector-authored kind (ADR-0193 `ad`) is not offered for authoring but
+  // must still show as the row's current value.
+  const kindOptions: readonly string[] =
+    draft.segmentKind && !(SEGMENT_KINDS as readonly string[]).includes(draft.segmentKind)
+      ? [...SEGMENT_KINDS, draft.segmentKind]
+      : SEGMENT_KINDS;
+  const invalidRange = rangeInvalid(draft);
+
   const kindLabel = marker.segmentKind || t("markersChapter");
   const timeSummary =
     marker.endSeconds != null
@@ -470,6 +495,8 @@ function MarkerRow({
                 id={`end-${marker.id}`}
                 type="number"
                 min={0}
+                aria-invalid={invalidRange || undefined}
+                aria-describedby={invalidRange ? `end-error-${marker.id}` : undefined}
                 value={draft.endSeconds ?? ""}
                 onChange={(e) =>
                   set({
@@ -478,6 +505,11 @@ function MarkerRow({
                   })
                 }
               />
+              {invalidRange && (
+                <p id={`end-error-${marker.id}`} className="text-xs text-destructive">
+                  {t("markersEndBeforeStart")}
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label htmlFor={`kind-${marker.id}`}>{t("markersKind")}</Label>
@@ -490,7 +522,7 @@ function MarkerRow({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__none__">{t("markersKindNone")}</SelectItem>
-                  {SEGMENT_KINDS.map((kind) => (
+                  {kindOptions.map((kind) => (
                     <SelectItem key={kind} value={kind}>
                       {kind}
                     </SelectItem>
@@ -564,7 +596,7 @@ function MarkerRow({
             )}
             <span className="grow" />
             <ConfirmDelete label={marker.title || marker.id} disabled={busy} onConfirm={onDelete} />
-            <Button type="button" size="sm" disabled={busy} onClick={onSave}>
+            <Button type="button" size="sm" disabled={busy || invalidRange} onClick={onSave}>
               {busy ? t("loading") : t("save")}
             </Button>
           </div>
@@ -669,36 +701,26 @@ function BulkSection({
       setTags(nextTags);
       setTagInput("");
     }
-    try {
-      await Promise.all(
-        selected.map((m) => {
-          const draft = toDraft(m);
-          const merged =
-            mode === "replace" ? nextTags : [...new Set([...(draft.tags ?? []), ...nextTags])];
-          return updateMarker(m.id, { ...draft, tags: merged });
-        }),
-      );
-      setApplied(count);
-      onApplied();
-    } catch {
-      setError(t("markersSaveFailed"));
-    } finally {
-      setBusy(false);
-    }
+    const failed = await countFailures(selected, (m) => {
+      const draft = toDraft(m);
+      const merged =
+        mode === "replace" ? nextTags : [...new Set([...(draft.tags ?? []), ...nextTags])];
+      return updateMarker(m.id, { ...draft, tags: merged });
+    });
+    setBusy(false);
+    setApplied(count - failed);
+    if (failed > 0) setError(t("markersBulkPartialFailed", { failed, count }));
+    onApplied();
   };
 
   const onBulkDelete = async () => {
     setError("");
     if (count === 0 || busy) return;
     setBusy(true);
-    try {
-      await Promise.all(selected.map((m) => deleteMarker(m.id)));
-      onApplied();
-    } catch {
-      setError(t("markersDeleteFailed"));
-    } finally {
-      setBusy(false);
-    }
+    const failed = await countFailures(selected, (m) => deleteMarker(m.id));
+    setBusy(false);
+    if (failed > 0) setError(t("markersBulkPartialFailed", { failed, count }));
+    onApplied();
   };
 
   return (

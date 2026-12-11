@@ -208,6 +208,87 @@ describe("MarkersPage", () => {
   });
 });
 
+describe("MarkersPage editor guards (CORE-2221)", () => {
+  // The server rejects a Marker with no title, kind or tag, so New must not
+  // send a blank draft.
+  it("creates a new marker with a placeholder title the server accepts", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await loadMedia(user);
+
+    await user.click(screen.getByRole("button", { name: "New marker" }));
+
+    await waitFor(() =>
+      expect(createMarker).toHaveBeenCalledWith(
+        "media-7f3a",
+        expect.objectContaining({ title: "Untitled marker", startSeconds: 0 }),
+      ),
+    );
+  });
+
+  it("blocks Save and names the problem when a range ends before it starts", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await loadMedia(user);
+
+    const introRow = screen.getByDisplayValue("Opening titles").closest(".manage-section")!;
+    const row = within(introRow as HTMLElement);
+    const end = row.getByLabelText("End (s)");
+    await user.clear(end);
+    await user.type(end, "0");
+
+    expect(row.getByText("End must be after start.")).toBeVisible();
+    expect(end).toHaveAttribute("aria-invalid", "true");
+    expect(row.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(end);
+    await user.type(end, "40");
+    expect(row.queryByText("End must be after start.")).not.toBeInTheDocument();
+    expect(row.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("reloads and counts failures when part of a bulk delete fails", async () => {
+    vi.mocked(deleteMarker).mockImplementation(async (id) => {
+      if (id === "marker-2") throw new Error("denied");
+      return intro;
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await loadMedia(user);
+
+    await user.click(screen.getByRole("button", { name: "Select all (2)" }));
+    vi.mocked(fetchMarkers).mockResolvedValue([recap]);
+    await user.click(screen.getByRole("button", { name: "Delete 2" }));
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete 2" }),
+    );
+
+    expect(await screen.findByText("1 of 2 markers could not be changed.")).toBeVisible();
+    expect(deleteMarker).toHaveBeenCalledTimes(2);
+    // The marker that did go is gone from the editor after the reload.
+    await waitFor(() =>
+      expect(screen.queryByDisplayValue("Opening titles")).not.toBeInTheDocument(),
+    );
+    expect(fetchMarkers).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a detector-authored kind it does not offer for authoring", async () => {
+    vi.mocked(fetchMarkers).mockResolvedValue([
+      { ...intro, id: "marker-ad", title: "Sponsor", segmentKind: "ad" },
+    ]);
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Media item"), "media-7f3a{Enter}");
+    await screen.findByDisplayValue("Sponsor");
+
+    const kind = screen.getByRole("combobox", { name: "Kind" });
+    expect(kind).toHaveTextContent(/^ad/);
+    kind.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("option", { name: "ad" })).toBeInTheDocument();
+  });
+});
+
 describe("MarkersPage recovery", () => {
   it("offers Try again when markers fail to load (CORE-0060)", async () => {
     vi.mocked(fetchMarkers).mockRejectedValueOnce(new Error("down"));
