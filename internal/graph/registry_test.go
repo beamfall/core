@@ -173,6 +173,7 @@ var originalScopedFields = []string{
 	"fixmatchchildren",
 	"fixmatchcurrent",
 	"fixmatchlockedfields",
+	"fixmatchplan",
 	"fixmatchpreview",
 	"fixmatchsources",
 	"clearmediaordinal",

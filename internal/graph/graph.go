@@ -7873,6 +7873,7 @@ var queryFields = map[string]bool{
 	"fixmatchchildren":       true,
 	"fixmatchcurrent":        true,
 	"fixmatchlockedfields":   true,
+	"fixmatchplan":           true, // CORE-0707: stale-safe Fix Match plan token, writes nothing
 	"fixmatchpreview":        true, // METAPARITY-4 (ADR-0068 §A): preview-before-apply diff, writes nothing
 	"fixmatchsources":        true,
 	"unmatchedqueue":         true,

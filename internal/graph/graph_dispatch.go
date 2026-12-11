@@ -675,6 +675,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"fixmatchchildren":                   newFieldHandler("fixMatchChildren", "fixMatchChildren", fieldRead, roleSession|roleManager, 60),
 	"fixmatchcurrent":                    newFieldHandler("fixMatchCurrent", "fixMatchCurrent", fieldRead, roleSession|roleManager, 60),
 	"fixmatchlockedfields":               newFieldHandler("fixMatchLockedFields", "fixMatchLockedFields", fieldRead, roleSession|roleManager, 60),
+	"fixmatchplan":                       newFieldHandler("fixMatchPlan", "fixMatchPlan", fieldRead, roleSession|roleManager, 60),
 	"fixmatchpreview":                    newFieldHandler("fixMatchPreview", "fixMatchPreview", fieldRead, roleSession|roleManager, 60),
 	"fixmatchsources":                    newFieldHandler("fixMatchSources", "fixMatchSources", fieldRead, roleSession|roleManager, 60),
 	"foldertree":                         newFieldHandler("folderTree", "folderTree", fieldRead, roleSession|roleManager, 110),
@@ -2523,7 +2524,8 @@ func dispatchFieldBlock060(dispatch *fieldDispatchContext) response {
 		}
 	}
 	if fields["identifysearch"] || fields["identifyapply"] || fields["fixmatch"] ||
-		fields["identifylookup"] || fields["fixmatchcandidates"] || fields["fixmatchchildren"] || fields["fixmatchpreview"] || fields["clearmediaordinal"] {
+		fields["identifylookup"] || fields["fixmatchcandidates"] || fields["fixmatchchildren"] || fields["fixmatchpreview"] || fields["clearmediaordinal"] ||
+		fields["fixmatchplan"] {
 		if h.identify == nil {
 			return response{Errors: []graphError{newGraphError(ErrorCodeInternal, "identification unavailable")}}
 		}
@@ -2557,6 +2559,12 @@ func dispatchFieldBlock060(dispatch *fieldDispatchContext) response {
 		if fields["identifylookup"] {
 			candidate, err := h.identifyLookup(ctx, scope, req)
 			if resp := resolveField(dispatch, "identifylookup", candidate, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["fixmatchplan"] {
+			plan, err := h.fixMatchPlan(ctx, scope, req)
+			if resp := resolveField(dispatch, "fixmatchplan", plan, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

@@ -104,6 +104,7 @@ var resultTypes = map[string]any{
 	"fixmatchchildren":              scrape.ChildRow{},
 	"fixmatchcurrent":               FixMatchCurrentInfo{},
 	"fixmatchlockedfields":          FixMatchLockedFieldInfo{},
+	"fixmatchplan":                  FixMatchPlanInfo{},
 	"fixmatchpreview":               FixMatchFieldDiff{},
 	"fixmatchsources":               FixMatchSourceInfo{},
 	"unmatchedqueue":                UnmatchedItemInfo{},
@@ -642,16 +643,28 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "pluginID", Kind: "string"},
 		{Name: "scraperID", Kind: "string"},
 	},
+	// fixMatch without planToken is kept for current clients; deprecate the
+	// tokenless form once web, apple and android send planToken (CORE-0707).
 	"fixmatch": {
 		{Name: "candidateID", Kind: "string", Optional: true},
 		{Name: "clearLocks", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 		{Name: "importRunID", Kind: "string", Optional: true},
 		{Name: "index", Kind: "int", Optional: true},
+		{Name: "keepLocks", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 		{Name: "mediaID", Kind: "string"},
+		{Name: "planToken", Kind: "string", Optional: true},
 		{Name: "pluginID", Kind: "string", Optional: true},
 		{Name: "recordID", Kind: "string", Optional: true},
 		{Name: "requestID", Kind: "string", Optional: true},
 		{Name: "scraperID", Kind: "string", Optional: true},
+		{Name: "sequence", Kind: "string", Optional: true},
+	},
+	"fixmatchplan": {
+		{Name: "candidateID", Kind: "string"},
+		{Name: "index", Kind: "int", Optional: true},
+		{Name: "mediaID", Kind: "string"},
+		{Name: "pluginID", Kind: "string"},
+		{Name: "scraperID", Kind: "string"},
 		{Name: "sequence", Kind: "string", Optional: true},
 	},
 	"fixmatchpreview": {

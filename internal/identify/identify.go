@@ -593,7 +593,12 @@ func (s *Service) ApplyFixMatch(ctx context.Context, mediaID store.MediaID, plug
 
 // FixMatchRequest is one operator Fix Match. RequestID makes a retry replay
 // the original commit instead of applying it twice; Filter is the caller's
-// visibility, re-checked inside the commit.
+// visibility, re-checked inside the commit. PlanToken is the planned apply's
+// token, bound into the request's intent; CheckPlan, when set, runs under the
+// Media's write lock after a replay is ruled out and before anything is
+// written, and returns the store.MediaIdentificationState the plan was made
+// against. The commit compares that state again inside its transaction, so a
+// writer that does not take this lock still stales the plan (CORE-0707).
 type FixMatchRequest struct {
 	RequestID                        string
 	MediaID                          store.MediaID
@@ -602,6 +607,9 @@ type FixMatchRequest struct {
 	Ordinal                          *store.MediaOrdinal
 	Actor                            store.ProfileID
 	Filter                           store.LibraryFilter
+	PlanToken                        string
+	CheckPlan                        func(context.Context) (expectState string, err error)
+	expectState                      string
 }
 
 // fixMatchCommitter commits the identification, match pin, Unmatched-queue
@@ -636,6 +644,13 @@ func (s *Service) applyFixMatch(ctx context.Context, req FixMatchRequest, atomic
 	} else if replayed {
 		slog.Info("identify: fixed match", "operatorOrdinal", disposition, "replayed", true)
 		return nil
+	}
+	if req.CheckPlan != nil {
+		state, err := req.CheckPlan(ctx)
+		if err != nil {
+			return err
+		}
+		req.expectState = state
 	}
 	clearOrdinal, err := s.shouldClearOrdinal(ctx, mediaID, candidateID, clearLocks, ordinal)
 	if err != nil {
@@ -697,6 +712,9 @@ func fixMatchIntentDigest(req FixMatchRequest) string {
 		HasClearLocks bool
 		Ordinal       *store.MediaOrdinal
 		Actor         store.ProfileID
+		// omitempty keeps an unplanned request's digest byte-identical to
+		// the digests committed before planned applies existed.
+		PlanToken string `json:",omitempty"`
 	}{
 		MediaID:       req.MediaID,
 		PluginID:      req.PluginID,
@@ -706,6 +724,7 @@ func fixMatchIntentDigest(req FixMatchRequest) string {
 		HasClearLocks: req.ClearLocks != nil,
 		Ordinal:       req.Ordinal,
 		Actor:         req.Actor,
+		PlanToken:     req.PlanToken,
 	})
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
@@ -866,6 +885,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		if _, err := committer.CommitFixMatch(ctx, mediaID, store.FixMatchCommit{
 			IdentificationCommit: store.IdentificationCommit{
 				RequestID: fix.RequestID, Metadata: metadata, Provenance: provenance, Fields: fields,
+				ExpectState: fix.expectState,
 			},
 			Filter:       fix.Filter,
 			IntentDigest: fixMatchIntentDigest(*fix),

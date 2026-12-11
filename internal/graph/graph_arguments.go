@@ -434,6 +434,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"fixmatchchildren":     fieldArguments["fixmatchchildren"],
 	"fixmatchcurrent":      {{Name: "mediaID", Kind: "string"}},
 	"fixmatchlockedfields": {{Name: "mediaID", Kind: "string"}},
+	"fixmatchplan":         fieldArguments["fixmatchplan"],
 	"fixmatchpreview":      fieldArguments["fixmatchpreview"],
 	"fixmatchsources":      {{Name: "mediaID", Kind: "string"}},
 	"foldertree": {

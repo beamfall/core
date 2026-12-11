@@ -25,11 +25,17 @@ const ErrIdentificationRequestConflict = ValidationError("identification request
 // is the idempotency receipt: a replay with the same content returns the
 // committed revision without writing; "" mints a fresh ID, so the commit is
 // never deduplicated.
+//
+// ExpectState, when set, is a MediaIdentificationState digest the commit
+// re-reads inside its transaction after a replay is ruled out: a mismatch
+// refuses it with ErrIdentificationStale. It is a precondition, not content,
+// so it stays out of the request digest.
 type IdentificationCommit struct {
-	RequestID  string
-	Metadata   MediaMetadata
-	Provenance MediaMetadataProvenance
-	Fields     []MediaField
+	RequestID   string
+	Metadata    MediaMetadata
+	Provenance  MediaMetadataProvenance
+	Fields      []MediaField
+	ExpectState string
 }
 
 // IdentificationReceipt is the committed revision of an identification.
@@ -185,6 +191,15 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 	receipt, done, err := identificationReceiptTx(ctx, tx, id, commit.RequestID, digest)
 	if err != nil || done {
 		return receipt, err
+	}
+	if commit.ExpectState != "" {
+		state, err := mediaIdentificationStateFrom(ctx, tx, id)
+		if err != nil {
+			return IdentificationReceipt{}, err
+		}
+		if state != commit.ExpectState {
+			return IdentificationReceipt{}, ErrIdentificationStale
+		}
 	}
 	now := s.serverNow().UTC()
 	if err := applyIdentificationTx(ctx, tx, id, commit, now); err != nil {
