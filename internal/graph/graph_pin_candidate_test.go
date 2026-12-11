@@ -526,7 +526,7 @@ func TestManualArtworkPickOverridesSidecarLock(t *testing.T) {
 				t.Fatalf("ImportLocalArtwork = %v, %v; want true, nil", changed, err)
 			}
 			path := svc.ArtworkPath("media-alpha", artwork.SlotPoster)
-			local, err := os.ReadFile(path)
+			local, err := os.ReadFile(path) // #nosec G304 -- artwork path beneath t.TempDir.
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -536,7 +536,7 @@ func TestManualArtworkPickOverridesSidecarLock(t *testing.T) {
 
 			tc.pick(t, handler, st, data)
 
-			got, err := os.ReadFile(path)
+			got, err := os.ReadFile(path) // #nosec G304 -- artwork path beneath t.TempDir.
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -548,7 +548,7 @@ func TestManualArtworkPickOverridesSidecarLock(t *testing.T) {
 			}
 			// An automatic scrape still cannot replace the operator's pick.
 			_ = svc.ImportArtwork(ctx, "media-alpha", artwork.SlotPoster, testPNG(t))
-			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, got) {
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, got) { // #nosec G304 -- artwork path beneath t.TempDir.
 				t.Fatalf("scrape replaced the manual pick: err=%v", err)
 			}
 		})
