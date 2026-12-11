@@ -78,6 +78,9 @@ func (s *scanWalkState) relinkMovedFile(task *workerTask) error {
 // its unchanged check and moved-file relink on them (CORE-0701). An unchanged
 // identity writes nothing.
 func (s *scanWalkState) recordFileIdentity(task *workerTask) error {
+	if task.stored.FromCopy {
+		return nil
+	}
 	identity := task.info.identity
 	if !identity.Known() {
 		return nil
@@ -214,6 +217,11 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			return err
 		}
 		return s.ctx.Err()
+	}
+	if s.checkpoint.LastPath != "" && !s.result.seenMedia[stored.MediaID] {
+		if err := s.keepCountedMediaBeforeMove(path, stored.ContentFingerprint); err != nil {
+			return err
+		}
 	}
 	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
 	if err != nil {
@@ -466,12 +474,12 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 				return err
 			}
 		}
-		if after.OK {
+		if after.OK && !after.FromCopy {
 			if s.movedFingerprints == nil {
 				s.movedFingerprints = map[string]string{}
 			}
 			s.movedFingerprints[fingerprint] = path
-		} else {
+		} else if after.FromCopy {
 			if s.copiedPaths == nil {
 				s.copiedPaths = map[string]bool{}
 			}

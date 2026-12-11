@@ -3228,6 +3228,9 @@ func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time
 		`, file.Path, file.ContentFingerprint, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(now))
 		return true, err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy_sidecar WHERE path = ?`, file.Path); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, file.Path); err != nil {
 		return false, err
 	}
@@ -3342,6 +3345,35 @@ func mediaFileSidecarCaptionsFromPlane(ctx context.Context, db *sql.DB, fingerpr
 	return captions, rows.Err()
 }
 
+func (s *Store) mediaFileCopySidecarsSQL(ctx context.Context, path string) ([]MediaFileSidecarCaption, error) {
+	return mediaFileCopySidecarsFromPlane(ctx, s.catalogR, path)
+}
+
+func mediaFileCopySidecarsFromPlane(ctx context.Context, db *sql.DB, path string) ([]MediaFileSidecarCaption, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT rel_path, kind, format, language, is_forced, is_sdh
+		FROM media_file_copy_sidecar
+		WHERE path = ?
+		ORDER BY rel_path
+	`, path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var captions []MediaFileSidecarCaption
+	for rows.Next() {
+		var c MediaFileSidecarCaption
+		var isForced, isSDH int
+		if err := rows.Scan(&c.RelPath, &c.Kind, &c.Format, &c.Language, &isForced, &isSDH); err != nil {
+			return nil, err
+		}
+		c.Forced = isForced != 0
+		c.SDH = isSDH != 0
+		captions = append(captions, c)
+	}
+	return captions, rows.Err()
+}
+
 func replaceMediaFileInventoryTx(ctx context.Context, tx *sql.Tx, encrypted bool, fingerprint string, streams []MediaFileStream, attachments []MediaFileFontAttachment) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM media_file_stream WHERE content_fingerprint = ?", fingerprint); err != nil {
 		return err
@@ -3422,6 +3454,32 @@ func replaceMediaFileSidecarsTx(ctx context.Context, tx *sql.Tx, fingerprint str
 			  kind = excluded.kind, format = excluded.format, language = excluded.language,
 			  is_forced = excluded.is_forced, is_sdh = excluded.is_sdh
 		`, fingerprint, sc.RelPath, kind, sc.Format, sc.Language, boolInt(sc.Forced), boolInt(sc.SDH)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replaceMediaFileCopySidecarsTx full-replaces the sidecar rows for one copy
+// path in media_file_copy_sidecar: delete-then-insert, matching
+// replaceMediaFileSidecarsTx (CORE-4299).
+func replaceMediaFileCopySidecarsTx(ctx context.Context, tx *sql.Tx, path string, sidecars []MediaFileSidecarCaption) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM media_file_copy_sidecar WHERE path = ?", path); err != nil {
+		return err
+	}
+	for _, sc := range sidecars {
+		kind := sc.Kind
+		if kind == "" {
+			kind = SidecarKindCaption
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO media_file_copy_sidecar(
+			  path, rel_path, kind, format, language, is_forced, is_sdh)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(path, rel_path) DO UPDATE SET
+			  kind = excluded.kind, format = excluded.format, language = excluded.language,
+			  is_forced = excluded.is_forced, is_sdh = excluded.is_sdh
+		`, path, sc.RelPath, kind, sc.Format, sc.Language, boolInt(sc.Forced), boolInt(sc.SDH)); err != nil {
 			return err
 		}
 	}
@@ -3677,11 +3735,18 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	// refresh — a removed sidecar drops, a new one appears). A nil slice (the
 	// cheap-triple fast-path, which does not re-walk the directory) leaves the
 	// stored sidecars intact, like the empty-never-clobbers inventory above.
-	// Sidecar paths are relative to the recorded copy's folder, so a further
-	// copy leaves them alone.
-	if imported.Sidecars != nil && !copied {
-		if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
-			return Media{}, MediaFile{}, false, nil, err
+	// Sidecar paths are relative to the file's folder, so a further copy stores
+	// its own sidecars against its path in media_file_copy_sidecar, while the
+	// recorded copy keeps its sidecars in media_file_sidecar_caption (CORE-4299).
+	if imported.Sidecars != nil {
+		if copied {
+			if err := replaceMediaFileCopySidecarsTx(ctx, tx, imported.Path, imported.Sidecars); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+		} else {
+			if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

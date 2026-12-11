@@ -109,3 +109,91 @@ func TestMediaFileCopyMigrationKeepsExistingFiles(t *testing.T) {
 		})
 	}
 }
+
+// TestMediaFileCopySidecarMigrationKeepsExistingFiles: catalog 0191 and
+// encrypted-library 0037 add media_file_copy_sidecar without touching existing
+// media_file, media_file_copy or media_file_sidecar_caption rows (CORE-4299).
+func TestMediaFileCopySidecarMigrationKeepsExistingFiles(t *testing.T) {
+	for _, plane := range []struct {
+		name       string
+		migrations fs.FS
+		ordinal    string
+	}{
+		{"catalog", catalogMigrations, "0191"},
+		{"encrypted_library", encryptedLibraryMigrations, "0037"},
+	} {
+		t.Run(plane.name, func(t *testing.T) {
+			ctx := context.Background()
+			dbPath := filepath.Join(t.TempDir(), "catalog.db")
+			backupDir := t.TempDir()
+			db, err := openSQLite(dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			dir := "migrate/" + plane.name
+			before := migrationsBefore(t, plane.migrations, dir, plane.ordinal)
+			if err := migrate(ctx, slog.Default(), db, dbPath, plane.name, before, dir, backupDir); err != nil {
+				t.Fatal(err)
+			}
+			if plane.name == "catalog" {
+				if _, err := db.ExecContext(ctx, `INSERT INTO library(id, title) VALUES ('library-test', 'Test')`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := db.ExecContext(ctx, `
+				INSERT INTO media(id, library_id, title, duration_seconds, container, codec) VALUES
+				  ('media-a', 'library-test', 'Song', 200, 'mp4', 'aac');
+				INSERT INTO media_file(id, content_fingerprint, media_id, path, size_bytes, mtime_ms) VALUES
+				  ('sha256:a', 'sha256:a', 'media-a', '/music/A/song.mp4', 10, 20);
+				INSERT INTO media_file_sidecar_caption(content_fingerprint, rel_path, format, language) VALUES
+				  ('sha256:a', 'song.en.srt', 'srt', 'en');
+				INSERT INTO media_file_copy(path, content_fingerprint, size_bytes, mtime_ms, last_seen_at_ms) VALUES
+				  ('/music/B/song.mp4', 'sha256:a', 10, 20, 1);
+			`); err != nil {
+				t.Fatal(err)
+			}
+			if err := migrate(ctx, slog.Default(), db, dbPath, plane.name, plane.migrations, dir, backupDir); err != nil {
+				t.Fatal(err)
+			}
+
+			var summary string
+			if err := db.QueryRowContext(ctx, `
+				SELECT f.path
+				  || '|' || (SELECT count(*) FROM media_file_sidecar_caption s WHERE s.content_fingerprint = f.content_fingerprint)
+				  || '|' || (SELECT count(*) FROM media_file_copy c WHERE c.content_fingerprint = f.content_fingerprint)
+				FROM media_file f WHERE f.content_fingerprint = 'sha256:a' AND f.missing_at_ms IS NULL
+			`).Scan(&summary); err != nil || summary != "/music/A/song.mp4|1|1" {
+				t.Fatalf("after migration = %q, %v; want %q", summary, err, "/music/A/song.mp4|1|1")
+			}
+
+			// A copy sidecar hangs off its copy path, one row per (path, rel_path),
+			// and cascades away with the copy row.
+			if _, err := db.ExecContext(ctx, `
+				INSERT INTO media_file_copy_sidecar(path, rel_path, format, language)
+				VALUES ('/music/B/song.mp4', 'song.fr.srt', 'srt', 'fr')
+			`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, `
+				INSERT INTO media_file_copy_sidecar(path, rel_path, format, language)
+				VALUES ('/music/B/song.mp4', 'song.fr.srt', 'srt', 'fr')
+			`); err == nil {
+				t.Fatal("a duplicate copy sidecar row was accepted")
+			}
+			if _, err := db.ExecContext(ctx, `
+				INSERT INTO media_file_copy_sidecar(path, rel_path, format, language)
+				VALUES ('/music/C/missing.mp4', 'song.de.srt', 'srt', 'de')
+			`); err == nil {
+				t.Fatal("a sidecar for an unrecorded copy path was accepted")
+			}
+			if _, err := db.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = '/music/B/song.mp4'`); err != nil {
+				t.Fatal(err)
+			}
+			var copySidecars int
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM media_file_copy_sidecar`).Scan(&copySidecars); err != nil || copySidecars != 0 {
+				t.Fatalf("copy sidecars after their copy was dropped = %d, %v", copySidecars, err)
+			}
+		})
+	}
+}

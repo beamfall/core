@@ -3631,6 +3631,9 @@ type StoredFingerprint struct {
 	// Identity is the file-system identity the last scan recorded for the
 	// file; zero when none was recorded (CORE-0701).
 	Identity FileIdentity
+	// FromCopy reports whether the lookup fell back to media_file_copy
+	// (CORE-4297).
+	FromCopy bool
 	OK       bool
 }
 
@@ -3939,7 +3942,26 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 	err := reader.QueryRowContext(ctx, query, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS,
 		&fp.Identity.Device, &fp.Identity.Inode, &fp.Identity.CtimeNS)
 	if errors.Is(err, sql.ErrNoRows) {
-		return StoredFingerprint{}, nil
+		copyQuery := `
+			SELECT f.media_id, c.content_fingerprint, c.size_bytes, c.mtime_ms
+			FROM media_file_copy c
+			JOIN media_file f ON f.content_fingerprint = c.content_fingerprint AND f.missing_at_ms IS NULL
+			WHERE c.path = ?
+		`
+		if libraryID != "" {
+			copyQuery += " AND (SELECT library_id FROM media WHERE id = f.media_id) = ?"
+		}
+		err = reader.QueryRowContext(ctx, copyQuery, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS)
+		if errors.Is(err, sql.ErrNoRows) {
+			return StoredFingerprint{}, nil
+		}
+		if err != nil {
+			return StoredFingerprint{}, err
+		}
+		fp.ModTime = mediaFileMillisToTime(mtimeMS)
+		fp.FromCopy = true
+		fp.OK = true
+		return fp, nil
 	}
 	if err != nil {
 		return StoredFingerprint{}, err
@@ -4273,6 +4295,18 @@ func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID
 	// Copies the scan did not see are gone; a file that is gone moves onto a
 	// copy that remains before the rest is marked missing (CORE-2775).
 	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy_sidecar
+		WHERE path IN (
+		  SELECT c.path FROM media_file_copy c
+		  WHERE c.last_seen_at_ms < ?
+		    AND (c.path = ? OR c.path LIKE ? ESCAPE '\')
+		    AND c.content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		      JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+		)
+	`, timeToMillis(since), root, likePrefix, libraryID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM media_file_copy
 		WHERE last_seen_at_ms < ?
 		  AND (path = ? OR path LIKE ? ESCAPE '\')
@@ -4340,6 +4374,21 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 		return err
 	}
 	for _, p := range promotions {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ?`, p.fingerprint); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO media_file_sidecar_caption(
+			  content_fingerprint, rel_path, kind, format, language, is_forced, is_sdh)
+			SELECT ?, rel_path, kind, format, language, is_forced, is_sdh
+			FROM media_file_copy_sidecar
+			WHERE path = ?
+		`, p.fingerprint, p.path); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy_sidecar WHERE path = ?`, p.path); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, p.path); err != nil {
 			return err
 		}
@@ -4384,6 +4433,17 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 	defer tx.Rollback()
 	// A copy at path just stops being one; a file at path moves onto a copy
 	// that remains (CORE-2775).
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy_sidecar
+		WHERE path IN (
+		  SELECT c.path FROM media_file_copy c
+		  WHERE c.path = ?
+		    AND c.content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		      JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+		)
+	`, path, libraryID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM media_file_copy
 		WHERE path = ?
@@ -4502,6 +4562,23 @@ func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string
 		return nil, err
 	}
 	return s.mediaFileSidecarCaptionsSQL(ctx, fingerprint)
+}
+
+// MediaFileCopySidecars returns the sidecar tracks recorded for one copy path
+// in media_file_copy_sidecar, ordered by relative path so the track list is
+// stable across reads. Like MediaFileSidecarCaptions, this is a server-internal
+// read — visibility gating belongs to the caller. An empty path, or one with
+// no recorded sidecars, returns an empty slice.
+func (s *Store) MediaFileCopySidecars(ctx context.Context, path string) ([]MediaFileSidecarCaption, error) {
+	if path == "" {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	return s.mediaFileCopySidecarsSQL(ctx, path)
 }
 
 // FingerprintOwnedByOtherLibraryError reports the incoming paths refused

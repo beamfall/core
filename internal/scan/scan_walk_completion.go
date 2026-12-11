@@ -295,13 +295,12 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 }
 
 // recountedOnResume returns the files a resume from lastPath walks again and
-// counts again. A file recorded in media_file_copy has no media_file row at
-// its path (copiedPaths), and importing bytes into a media_file row at another
-// path takes the row of any other file with the same bytes
-// (movedFingerprints). A resume that walks such a file finds no row of its own
-// at its path and imports and counts it again, so the checkpoint must not count
-// it too. Otherwise a run of identical-byte images held below a part group
-// counts them again on every resume (CORE-2200, CORE-2775).
+// counts again. Importing bytes into a media_file row at another path takes
+// the row of any earlier file with the same bytes (movedFingerprints): a resume
+// that walks that earlier file finds no row at its path and imports and counts
+// it again, so the checkpoint must not count it too. A path recorded in
+// media_file_copy (copiedPaths) keeps its own copy row and hits the fast path on
+// resume, so it is not recounted (CORE-2200, CORE-2775, CORE-4297).
 func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
 	walkedAgain := map[string][]string{}
 	note := func(path, fingerprint string) {
@@ -327,7 +326,7 @@ func (s *scanWalkState) recountedOnResume(lastPath string) map[string]bool {
 	for fingerprint, paths := range walkedAgain {
 		owner := s.movedFingerprints[fingerprint]
 		for _, path := range paths {
-			if s.copiedPaths[path] || (owner != "" && path != owner) {
+			if !s.copiedPaths[path] && owner != "" && path != owner {
 				recounted[path] = true
 			}
 		}
