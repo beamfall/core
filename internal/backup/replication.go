@@ -223,14 +223,13 @@ func (r *Replicator) Restore(ctx context.Context, handle func(ReplicationManifes
 	if err != nil {
 		return err
 	}
-	svc := NewService(r.opts.Bucket)
 	for _, object := range manifest.Objects {
 		if err := r.verifyCiphertext(ctx, object); err != nil {
 			return err
 		}
 		object := object
 		if err := r.retry(ctx, func() error {
-			return r.restoreObjectStream(ctx, svc, object, handle)
+			return r.restoreObjectStream(ctx, object, handle)
 		}); err != nil {
 			return err
 		}
@@ -240,11 +239,11 @@ func (r *Replicator) Restore(ctx context.Context, handle func(ReplicationManifes
 
 // restoreObjectStream decrypts one object through a pipe into handle — the
 // streaming replacement for the historical whole-plaintext bytes.Buffer.
-func (r *Replicator) restoreObjectStream(ctx context.Context, svc *Service, object ReplicationManifestObject, handle func(ReplicationManifestObject, io.Reader) error) error {
+func (r *Replicator) restoreObjectStream(ctx context.Context, object ReplicationManifestObject, handle func(ReplicationManifestObject, io.Reader) error) error {
 	pr, pw := io.Pipe()
 	restoreDone := make(chan error, 1)
 	go func() {
-		err := svc.Restore(ctx, r.opts.Key, object.BackupID, pw)
+		err := r.restoreVerifiedObject(ctx, object, pw)
 		pw.CloseWithError(err)
 		restoreDone <- err
 	}()
@@ -262,6 +261,32 @@ func (r *Replicator) restoreObjectStream(ctx context.Context, svc *Service, obje
 		return handleErr
 	}
 	return restoreErr
+}
+
+// restoreVerifiedObject decrypts object from a single bucket read and checks
+// that same read against the manifest row (CORE-3964). Restore's verifyCiphertext
+// pass rejects a wrong object before any plaintext flows; this check covers an
+// object replaced between that pass and this read. Objects stream, so the
+// verdict lands at end of stream: a mismatch fails the restore and the pipe
+// reader sees ErrManifestIntegrity instead of a clean EOF.
+func (r *Replicator) restoreVerifiedObject(ctx context.Context, object ReplicationManifestObject, dst io.Writer) error {
+	rc, err := r.opts.Bucket.Get(ctx, object.ObjectKey)
+	if err != nil {
+		return fmt.Errorf("backup: get ciphertext: %w", err)
+	}
+	defer rc.Close()
+	hash := sha256.New()
+	src := &countingReader{reader: io.TeeReader(rc, hash)}
+	if _, err := inspectEnvelope(r.opts.Key, object.BackupID, src, dst); err != nil {
+		return err
+	}
+	if _, err := copyContext(ctx, io.Discard, src); err != nil {
+		return fmt.Errorf("backup: read ciphertext: %w", err)
+	}
+	if src.n != object.SizeBytes || hex.EncodeToString(hash.Sum(nil)) != object.SHA256 {
+		return ErrManifestIntegrity
+	}
+	return nil
 }
 
 // Copy moves a completed replication set between buckets using only the sealed
@@ -553,14 +578,17 @@ func (r *Replicator) manifestService() (*Service, error) {
 }
 
 func (r *Replicator) loadManifest(ctx context.Context) (ReplicationManifest, error) {
+	var receipt *Receipt
 	if r.opts.Receipts != nil {
 		svc, err := r.manifestService()
 		if err != nil {
 			return ReplicationManifest{}, err
 		}
-		if err := svc.checkFreshness(ctx, r.manifestBackupID()); err != nil {
+		got, err := svc.requireReceipt(ctx, r.manifestBackupID())
+		if err != nil {
 			return ReplicationManifest{}, err
 		}
+		receipt = &got
 	}
 	var data []byte
 	if err := r.retry(ctx, func() error {
@@ -573,6 +601,17 @@ func (r *Replicator) loadManifest(ctx context.Context) (ReplicationManifest, err
 		return err
 	}); err != nil {
 		return ReplicationManifest{}, err
+	}
+	if receipt != nil {
+		// Check the bytes just fetched, not a second read: the manifest that is
+		// decrypted below is exactly the one the receipt vouched for (CORE-3964).
+		digest, version, err := digestEnvelope(ctx, bytes.NewReader(data), io.Discard)
+		if err != nil {
+			return ReplicationManifest{}, err
+		}
+		if err := receipt.vouchesFor(digest, version); err != nil {
+			return ReplicationManifest{}, err
+		}
 	}
 	var plaintext bytes.Buffer
 	if _, err := InspectEnvelopeWithID(r.opts.Key, r.manifestBackupID(), bytes.NewReader(data), &plaintext); err != nil {
