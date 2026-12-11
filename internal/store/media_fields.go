@@ -418,6 +418,11 @@ func upsertMediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, fields []M
 		if err := recordFieldProvenanceTx(ctx, tx, id, field.Name, source); err != nil {
 			return false, err
 		}
+		if !clear && source == MutationSourceManual {
+			if err := syncOrdinalFromTrackTx(ctx, tx, id, field); err != nil {
+				return false, err
+			}
+		}
 		wrote = true
 	}
 	return wrote, nil
