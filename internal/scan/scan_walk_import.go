@@ -35,6 +35,9 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if err := s.refreshMovedRow(task); err != nil {
 		return err
 	}
+	if refreshed, err := s.refreshPinnedPart(task); err != nil || refreshed {
+		return err
+	}
 	if task.fastPath {
 		return s.consumeFastTask(task)
 	}
@@ -536,4 +539,37 @@ func skipManagedAdmissionInFlight(err error, path string) error {
 		return nil
 	}
 	return err
+}
+
+// refreshPinnedPart keeps a file an operator Part edit pinned (combine,
+// split or reorder, CORE-3137) where the operator put it: the scan refreshes
+// the file's path and on-disk facts and reports it, but neither groups it
+// with its folder's Parts nor rewrites its Media's title, runtime or Markers.
+// It reports false for any other file, which imports as usual.
+func (s *scanWalkState) refreshPinnedPart(task *workerTask) (bool, error) {
+	fingerprint := task.fingerprint
+	if task.fastPath {
+		fingerprint = task.stored.ContentFingerprint
+	}
+	mediaID, err := s.st.PinnedPartMedia(s.ctx, s.req.LibraryID, fingerprint)
+	if err != nil || mediaID == "" {
+		return false, err
+	}
+	imported := store.ImportMediaFile{
+		LibraryID:          s.req.LibraryID,
+		Path:               task.path,
+		ContentFingerprint: fingerprint,
+		OSHash:             task.oshash,
+		PHash:              task.phash,
+		SizeBytes:          task.info.size,
+		ModTime:            task.info.modTime.UTC(),
+	}
+	refreshed, err := s.st.RefreshPinnedPart(s.ctx, imported, now())
+	if err != nil || !refreshed {
+		return false, err
+	}
+	if err := s.queueCompletion(task.path, mediaID, fingerprint, false); err != nil {
+		return true, err
+	}
+	return true, s.ctx.Err()
 }

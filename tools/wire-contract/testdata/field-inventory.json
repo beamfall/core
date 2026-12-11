@@ -704,6 +704,16 @@
       ]
     },
     {
+      "field": "combinemedia",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "kind"
+      ]
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write",
       "tier": "admin",
@@ -4192,6 +4202,16 @@
       ]
     },
     {
+      "field": "reorderparts",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "kind"
+      ]
+    },
+    {
       "field": "reorderprofiles",
       "effect": "write",
       "tier": "admin",
@@ -6020,6 +6040,16 @@
         "summary",
         "title",
         "year"
+      ]
+    },
+    {
+      "field": "splitmedia",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "kind"
       ]
     },
     {

@@ -260,6 +260,11 @@
     "tier": "session"
   },
   {
+    "field": "combinemedia",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "commitscanpreview",
     "effect": "write",
     "tier": "admin"
@@ -1350,6 +1355,11 @@
     "tier": "session"
   },
   {
+    "field": "reorderparts",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "reorderprofiles",
     "effect": "write",
     "tier": "admin"
@@ -1907,6 +1917,11 @@
   {
     "field": "sourceitems",
     "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "splitmedia",
+    "effect": "write",
     "tier": "session"
   },
   {
