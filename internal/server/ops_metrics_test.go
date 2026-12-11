@@ -330,6 +330,13 @@ func TestHealthDistinguishesReadyFromLive(t *testing.T) {
 	if notReady["status"] != "not_ready" {
 		t.Fatalf("not-ready body status = %v, want not_ready", notReady["status"])
 	}
+	// The reason is a stable code, never the readiness error's text.
+	if notReady["reason"] != "store_not_ready" || strings.Contains(notReadyRec.Body.String(), context.DeadlineExceeded.Error()) {
+		t.Fatalf("not-ready body reason = %v, want store_not_ready without the error text", notReady["reason"])
+	}
+	if _, ok := ready["reason"]; ok {
+		t.Fatalf("ready body carries reason %v", ready["reason"])
+	}
 }
 
 func TestHealthReportsBuildIdentity(t *testing.T) {

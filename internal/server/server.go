@@ -1199,14 +1199,19 @@ func (s *Server) healthFeatures(ffmpegResolves bool) []string {
 // we can only attest liveness), ready is false. A not-ready result returns 503 so
 // a Docker HEALTHCHECK / uptime probe sheds the instance until the store recovers,
 // while a live-but-not-ready process is still distinguishable in the body.
-// status follows ready ("ok" or "not_ready"). ffmpeg and ffprobe report whether
+// status follows ready ("ok" or "not_ready"). A not-ready body also carries
+// reason, a stable code that never echoes the readiness error (which can name
+// databases and paths): "store_not_ready" when the store probe failed and
+// "readiness_unwired" when no readiness source is wired. ffmpeg and ffprobe report whether
 // each binary resolves on PATH; they are informational and never gate
 // readiness, because a server without FFmpeg still serves direct play.
 // features lists the optional endpoints this server offers (healthFeatures).
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ready := false
+	reason := "readiness_unwired"
 	if s.readiness != nil {
 		ready = s.readiness.Ready(r.Context()) == nil
+		reason = "store_not_ready"
 	}
 	status := http.StatusOK
 	if !ready {
@@ -1235,6 +1240,9 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		"features":     s.healthFeatures(ffmpegErr == nil),
 		"version":      s.buildIdentity.Version,
 		"commit":       s.buildIdentity.Commit,
+	}
+	if !ready {
+		body["reason"] = reason
 	}
 	// buildDate is omitted, never invented, when the binary carries none.
 	if s.buildIdentity.BuildDate != "" {

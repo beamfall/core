@@ -39,11 +39,11 @@ func contentFingerprint(t *testing.T, path string) string {
 
 func importFromOutside(t *testing.T, st *store.Store, root string, filter store.LibraryFilter, name, payload string) store.ManagedPath {
 	t.Helper()
-	token, err := st.RegisterImportSource(writeOutOfLibrarySource(t, name, payload))
+	token, err := st.RegisterImportSource("session-import", writeOutOfLibrarySource(t, name, payload))
 	if err != nil {
 		t.Fatalf("RegisterImportSource: %v", err)
 	}
-	imported, err := st.ImportManagedFile(context.Background(), "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
+	imported, err := st.ImportManagedFile(context.Background(), "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
 	if err != nil {
 		t.Fatalf("ImportManagedFile(%s): %v", name, err)
 	}
@@ -66,11 +66,11 @@ func TestManagedImportIdentityFollowsContent(t *testing.T) {
 			t.Fatalf("Media: %v", err)
 		}
 
-		token, err := st.RegisterImportSource(writeOutOfLibrarySource(t, "second.mkv", "identical-bytes"))
+		token, err := st.RegisterImportSource("session-import", writeOutOfLibrarySource(t, "second.mkv", "identical-bytes"))
 		if err != nil {
 			t.Fatalf("RegisterImportSource: %v", err)
 		}
-		_, err = st.ImportManagedFile(context.Background(), "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
+		_, err = st.ImportManagedFile(context.Background(), "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
 		var validation store.ValidationError
 		if !errors.As(err, &validation) {
 			t.Fatalf("duplicate import err = %v, want ValidationError", err)
@@ -110,11 +110,11 @@ func TestManagedImportIdentityFollowsContent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		source, err := st.RegisterImportSource(writeOutOfLibrarySource(t, "duplicate.mkv", payload))
+		source, err := st.RegisterImportSource("session-import", writeOutOfLibrarySource(t, "duplicate.mkv", payload))
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = st.ImportManagedFile(ctx, "library-local", source, root, "mkv", "h264", store.MediaClassVideo, filter)
+		_, err = st.ImportManagedFile(ctx, "session-import", "library-local", source, root, "mkv", "h264", store.MediaClassVideo, filter)
 		var validation store.ValidationError
 		if !errors.As(err, &validation) {
 			t.Fatalf("duplicate of legacy file: %v, want validation error", err)
@@ -136,11 +136,11 @@ func TestManagedImportIdentityFollowsContent(t *testing.T) {
 			t.Fatalf("DeleteManagedPath: %v", err)
 		}
 
-		token, err := st.RegisterImportSource(writeOutOfLibrarySource(t, "second.mkv", "trashed-bytes"))
+		token, err := st.RegisterImportSource("session-import", writeOutOfLibrarySource(t, "second.mkv", "trashed-bytes"))
 		if err != nil {
 			t.Fatalf("RegisterImportSource: %v", err)
 		}
-		_, err = st.ImportManagedFile(context.Background(), "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
+		_, err = st.ImportManagedFile(context.Background(), "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
 		var validation store.ValidationError
 		if !errors.As(err, &validation) {
 			t.Fatalf("import of trashed content err = %v, want ValidationError", err)

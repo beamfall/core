@@ -362,6 +362,7 @@ func (s *Store) TerminateSession(ctx context.Context, id SessionID) error {
 	if affected == 0 {
 		return ValidationError("session not found")
 	}
+	s.invalidateSessionImportTokens(id)
 	// Clear the terminated session's ledger rows so the live dashboard reflects
 	// the kill at once rather than waiting for token expiry. Best-effort: a
 	// failure here does not un-terminate the session (the auth row is already

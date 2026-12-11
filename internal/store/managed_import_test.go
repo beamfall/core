@@ -55,11 +55,11 @@ func TestImportManagedFileImportsThenConverts(t *testing.T) {
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "drag-in.mkv", "payload-bytes")
 
-	token, err := st.RegisterImportSource(src)
+	token, err := st.RegisterImportSource("session-import", src)
 	if err != nil {
 		t.Fatalf("RegisterImportSource: %v", err)
 	}
-	imported, err := st.ImportManagedFile(ctx, "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
+	imported, err := st.ImportManagedFile(ctx, "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
 	if err != nil {
 		t.Fatalf("ImportManagedFile: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestImportManagedFileImportsThenConverts(t *testing.T) {
 func TestImportManagedFileRefusesForgedToken(t *testing.T) {
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
-	_, err := st.ImportManagedFile(ctx, "library-local", "forged-token-never-minted", root, "mkv", "h264", store.MediaClassVideo, filter)
+	_, err := st.ImportManagedFile(ctx, "session-import", "library-local", "forged-token-never-minted", root, "mkv", "h264", store.MediaClassVideo, filter)
 	if err == nil || !containsMsg(err, "unknown import token") {
 		t.Fatalf("forged token error = %v, want unknown import token", err)
 	}
@@ -103,12 +103,12 @@ func TestImportManagedFileRefusesAfterInvalidate(t *testing.T) {
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "drag-in.mkv", "x")
-	token, err := st.RegisterImportSource(src)
+	token, err := st.RegisterImportSource("session-import", src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.InvalidateImportTokens()
-	_, err = st.ImportManagedFile(ctx, "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
+	_, err = st.ImportManagedFile(ctx, "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
 	if err == nil || !containsMsg(err, "unknown import token") {
 		t.Fatalf("post-invalidate error = %v, want unknown import token", err)
 	}
@@ -120,12 +120,12 @@ func TestImportManagedFileRefusesEscapeDestParent(t *testing.T) {
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "drag-in.mkv", "x")
-	token, err := st.RegisterImportSource(src)
+	token, err := st.RegisterImportSource("session-import", src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	escape := filepath.Join(root, "..", "outside")
-	_, err = st.ImportManagedFile(ctx, "library-local", token, escape, "mkv", "h264", store.MediaClassVideo, filter)
+	_, err = st.ImportManagedFile(ctx, "session-import", "library-local", token, escape, "mkv", "h264", store.MediaClassVideo, filter)
 	if err == nil {
 		t.Fatal("expected `..`-escape dest parent to be refused")
 	}
@@ -141,11 +141,11 @@ func TestImportManagedFileRefusesNonRegularSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := st.RegisterImportSource(canonical)
+	token, err := st.RegisterImportSource("session-import", canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = st.ImportManagedFile(ctx, "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
+	_, err = st.ImportManagedFile(ctx, "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
 	if err == nil || !containsMsg(err, "not a regular file") {
 		t.Fatalf("non-regular source error = %v, want not a regular file", err)
 	}
@@ -169,7 +169,7 @@ func TestImportManagedFileRefusesSymlinkFinalComponent(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	token, err := st.RegisterImportSource(link)
+	token, err := st.RegisterImportSource("session-import", link)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestImportManagedFileRefusesSymlinkFinalComponent(t *testing.T) {
 	// containment check uses the resolved physical path and the open is
 	// O_NOFOLLOW — a symlinked source is not silently followed into the library.
 	// The registered locator's final component IS a symlink: it must be refused.
-	if _, err := st.ImportManagedFile(ctx, "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter); err == nil {
+	if _, err := st.ImportManagedFile(ctx, "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter); err == nil {
 		// Defensive: if the platform resolved the symlink before O_NOFOLLOW saw
 		// it, the import still must not have created an out-of-policy file.
 		t.Fatal("expected symlink-final-component source to be refused (secure default)")
@@ -194,11 +194,11 @@ func TestImportManagedFileRefusesSourceInDestLibrary(t *testing.T) {
 	if err := os.WriteFile(insrc, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	token, err := st.RegisterImportSource(insrc)
+	token, err := st.RegisterImportSource("session-import", insrc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = st.ImportManagedFile(ctx, "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
+	_, err = st.ImportManagedFile(ctx, "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter)
 	if err == nil || !containsMsg(err, "already in the destination library") {
 		t.Fatalf("in-library source error = %v, want already in the destination library", err)
 	}
@@ -215,11 +215,11 @@ func TestImportManagedFileRefusesDestCollision(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := writeOutOfLibrarySource(t, "drag-in.mkv", "NEW")
-	token, err := st.RegisterImportSource(src)
+	token, err := st.RegisterImportSource("session-import", src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ImportManagedFile(ctx, "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter); err == nil {
+	if _, err := st.ImportManagedFile(ctx, "session-import", "library-local", token, root, "mkv", "h264", store.MediaClassVideo, filter); err == nil {
 		t.Fatal("expected dest collision to be refused")
 	}
 	if data, err := os.ReadFile(existing); err != nil || string(data) != "ORIGINAL" {
@@ -233,11 +233,11 @@ func TestImportManagedFileCarriesClass(t *testing.T) {
 	ctx := context.Background()
 	st, root, filter := importStageHarness(t)
 	src := writeOutOfLibrarySource(t, "track.flac", "audio-bytes")
-	token, err := st.RegisterImportSource(src)
+	token, err := st.RegisterImportSource("session-import", src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	imported, err := st.ImportManagedFile(ctx, "library-local", token, root, "flac", "flac", store.MediaClassAudio, filter)
+	imported, err := st.ImportManagedFile(ctx, "session-import", "library-local", token, root, "flac", "flac", store.MediaClassAudio, filter)
 	if err != nil {
 		t.Fatalf("ImportManagedFile (audio): %v", err)
 	}

@@ -65,7 +65,7 @@ func (fx managedScanRaceFixture) token(t *testing.T, name, payload string) strin
 	if err := os.WriteFile(src, []byte(payload), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	token, err := fx.st.RegisterImportSource(src)
+	token, err := fx.st.RegisterImportSource("session-import", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func (fx managedScanRaceFixture) token(t *testing.T, name, payload string) strin
 }
 
 func (fx managedScanRaceFixture) importManaged(ctx context.Context, token string) (ManagedPath, error) {
-	return fx.st.ImportManagedFile(ctx, "library-local", token, fx.root, "mkv", "h264", MediaClassVideo, fx.filter)
+	return fx.st.ImportManagedFile(ctx, "session-import", "library-local", token, fx.root, "mkv", "h264", MediaClassVideo, fx.filter)
 }
 
 // scanImport is what a scan does with a file it finds: hash the bytes and

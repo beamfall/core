@@ -1294,10 +1294,12 @@ type Store struct {
 	role serverrole.Role
 	// importTokens is the session-scoped server-side import-token registry
 	// (apple ADR-0003 §1): it maps an opaque server-minted token to the
-	// registered out-of-Library source reference. RegisterImportSource mints a
-	// token; ImportManagedFile resolves it and refuses any token the store did
-	// not vend. Guarded by importTokenMu (a dedicated mutex so token
-	// registration never contends on s.mu). Lazily allocated.
+	// registered out-of-Library source reference, the session that minted it
+	// and its expiry. RegisterImportSource mints a token; ImportManagedFile
+	// consumes it once and refuses any token the store did not vend, another
+	// session's token, a spent token and an expired one. Guarded by
+	// importTokenMu (a dedicated mutex so token registration never contends on
+	// s.mu). Lazily allocated.
 	importTokens  map[string]managedImportToken
 	importTokenMu sync.Mutex
 	// managedInflight counts the holds on each Library path an
@@ -1314,30 +1316,58 @@ type Store struct {
 // token resolves to (apple ADR-0003 §1). sourcePath is the registered locator
 // the native layer couriered to the server; ImportManagedFile binds it to an fd
 // at import time so a path-level symlink swap after registration is inert.
+// sessionID is the session that minted the token, the only one that may spend
+// it, and expiresAt bounds how long an unspent token stays valid.
 type managedImportToken struct {
 	sourcePath string
+	sessionID  SessionID
+	expiresAt  time.Time
 }
 
+// importTokenTTL bounds an unspent import token. Registration and import are
+// one native drag-in flow, so a token that waits longer than this was
+// abandoned; the expiry also purges tokens of sessions that lapsed without
+// logging out.
+const importTokenTTL = 10 * time.Minute
+
+// errUnknownImportToken is the one refusal for every token that cannot be
+// spent: never minted, minted for another session, already spent or expired.
+// A single message keeps the import surface from being an oracle for another
+// session's tokens.
+const errUnknownImportToken = ValidationError("unknown import token")
+
 // RegisterImportSource mints an unforgeable opaque token (crypto/rand) bound to
-// an out-of-Library source locator and records it in the session-scoped
-// import-token registry (apple ADR-0003 §1). The native authority calls this
-// (over the authorized loopback bearer, ADR-0003 §3) AFTER it resolves its
+// an out-of-Library source locator and to the calling session, and records it
+// in the import-token registry (apple ADR-0003 §1). The native authority calls
+// this (over the authorized loopback bearer, ADR-0003 §3) AFTER it resolves its
 // security-scoped URL: it hands the SERVER the locator and gets back the opaque
 // token the JS realm uses. The JS realm never sees a path and cannot self-mint
-// a token. ImportManagedFile is the only consumer and rejects any token not in
-// this registry. The map is lazily allocated under importTokenMu so a nil-map
-// access is impossible regardless of constructor path.
-func (s *Store) RegisterImportSource(sourcePath string) (string, error) {
+// a token. ImportManagedFile is the only consumer: it spends the token once,
+// for the same session, before importTokenTTL elapses. The map is lazily
+// allocated under importTokenMu so a nil-map access is impossible regardless of
+// constructor path.
+func (s *Store) RegisterImportSource(sessionID SessionID, sourcePath string) (string, error) {
+	if sessionID == "" {
+		return "", ValidationError("session ID is required")
+	}
 	token, err := newManagedTrashID()
 	if err != nil {
 		return "", err
 	}
+	now := s.serverNow()
 	s.importTokenMu.Lock()
 	defer s.importTokenMu.Unlock()
 	if s.importTokens == nil {
 		s.importTokens = map[string]managedImportToken{}
 	}
-	s.importTokens[token] = managedImportToken{sourcePath: sourcePath}
+	// Abandoned tokens never reach ImportManagedFile, so registration sweeps
+	// them; the registry stays bounded by what was minted within one TTL.
+	for key, entry := range s.importTokens {
+		if !now.Before(entry.expiresAt) {
+			delete(s.importTokens, key)
+		}
+	}
+	s.importTokens[token] = managedImportToken{sourcePath: sourcePath, sessionID: sessionID, expiresAt: now.Add(importTokenTTL)}
 	return token, nil
 }
 
@@ -1350,14 +1380,39 @@ func (s *Store) InvalidateImportTokens() {
 	s.importTokens = nil
 }
 
-// resolveImportToken returns the registered source locator for a server-minted
-// token, or false if the store did not vend it (the ADR's server-side
-// provenance refusal). Looked up under importTokenMu.
-func (s *Store) resolveImportToken(token string) (string, bool) {
+// invalidateSessionImportTokens drops every import token the session minted.
+// TerminateSession calls it, so logout leaves nothing of the session's to
+// spend.
+func (s *Store) invalidateSessionImportTokens(sessionID SessionID) {
+	s.importTokenMu.Lock()
+	defer s.importTokenMu.Unlock()
+	for key, entry := range s.importTokens {
+		if entry.sessionID == sessionID {
+			delete(s.importTokens, key)
+		}
+	}
+}
+
+// consumeImportToken spends a server-minted token and returns its registered
+// source locator. It refuses with errUnknownImportToken a token the store did
+// not vend (the ADR's server-side provenance refusal), one minted for another
+// session, an expired one, and a spent one: the lookup and the delete happen
+// under one importTokenMu hold, so two concurrent imports cannot both spend a
+// token. Another session's token is left in place, so a guessed or leaked token
+// cannot be burned by a session that does not own it.
+func (s *Store) consumeImportToken(sessionID SessionID, token string) (string, error) {
+	now := s.serverNow()
 	s.importTokenMu.Lock()
 	defer s.importTokenMu.Unlock()
 	entry, ok := s.importTokens[token]
-	return entry.sourcePath, ok
+	if !ok || sessionID == "" || entry.sessionID != sessionID {
+		return "", errUnknownImportToken
+	}
+	delete(s.importTokens, token)
+	if !now.Before(entry.expiresAt) {
+		return "", errUnknownImportToken
+	}
+	return entry.sourcePath, nil
 }
 
 // guardAuthority returns serverrole.ErrAttachedAuthorityRefused when this store

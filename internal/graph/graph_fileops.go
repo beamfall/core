@@ -274,7 +274,7 @@ func (h *Handler) registerImportSource(ctx context.Context, scope auth.Scope, re
 	if sourcePath == "" {
 		return "", clientError("sourcePath is required")
 	}
-	token, err := h.store.RegisterImportSource(sourcePath)
+	token, err := h.store.RegisterImportSource(scope.SessionID, sourcePath)
 	if err != nil {
 		return "", err
 	}
@@ -299,7 +299,7 @@ func (h *Handler) importManagedFile(ctx context.Context, scope auth.Scope, req r
 	if libraryID == "" || importToken == "" || destParentPath == "" {
 		return ManagedPathInfo{}, clientError("libraryID, importToken, and destinationParentPath are required")
 	}
-	imported, err := h.store.ImportManagedFile(ctx, store.LibraryID(libraryID), importToken, destParentPath, container, codec, store.MediaClass(class), scope.LibraryFilter())
+	imported, err := h.store.ImportManagedFile(ctx, scope.SessionID, store.LibraryID(libraryID), importToken, destParentPath, container, codec, store.MediaClass(class), scope.LibraryFilter())
 	if err != nil {
 		return ManagedPathInfo{}, err
 	}

@@ -890,11 +890,11 @@ func TestScanLegacyFingerprintCompatibility(t *testing.T) {
 						t.Fatalf("missing fixture still live: %t, %v", live, err)
 					}
 				}
-				source, err := st.RegisterImportSource(writeScanFile(t, t.TempDir(), filepath.Base(path), payload))
+				source, err := st.RegisterImportSource("session-import", writeScanFile(t, t.TempDir(), filepath.Base(path), payload))
 				if err != nil {
 					t.Fatal(err)
 				}
-				admitted, err := st.ImportManagedFile(ctx, req.LibraryID, source, root, "mp4", "h264", store.MediaClassVideo, store.LibraryFilter{AllLibraries: true})
+				admitted, err := st.ImportManagedFile(ctx, "session-import", req.LibraryID, source, root, "mp4", "h264", store.MediaClassVideo, store.LibraryFilter{AllLibraries: true})
 				if err != nil || admitted.Path != path {
 					t.Fatalf("managed reimport = %+v, %v, want %q", admitted, err, path)
 				}
@@ -1034,11 +1034,11 @@ func testScanAndManagedImportShareSampleIdentity(t *testing.T, prober Prober) {
 	importFile := func(name, content string) (store.ManagedPath, error) {
 		t.Helper()
 		path := writeScanFile(t, outside, name, []byte(content))
-		source, err := st.RegisterImportSource(path)
+		source, err := st.RegisterImportSource("session-import", path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return st.ImportManagedFile(ctx, req.LibraryID, source, root, "mp4", "h264", store.MediaClassVideo, store.LibraryFilter{AllLibraries: true})
+		return st.ImportManagedFile(ctx, "session-import", req.LibraryID, source, root, "mp4", "h264", store.MediaClassVideo, store.LibraryFilter{AllLibraries: true})
 	}
 	var validation store.ValidationError
 	if _, err := importFile("duplicate.mp4", "already scanned"); !errors.As(err, &validation) {
