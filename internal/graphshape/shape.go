@@ -7,7 +7,18 @@ import (
 	"time"
 )
 
-var timeType = reflect.TypeOf(time.Time{})
+var (
+	timeType   = reflect.TypeOf(time.Time{})
+	shaperType = reflect.TypeOf((*WireShaper)(nil)).Elem()
+)
+
+// WireShaper is implemented by a type whose own JSON marshaler writes a shape
+// its exported fields do not reveal. WireShape returns a value whose type has
+// exactly the shape that marshaler writes, and Shape reflects that type in its
+// place. The returned type must not itself be a WireShaper.
+type WireShaper interface {
+	WireShape() any
+}
 
 // Field is one node in a JSON-shaped reflection tree.
 type Field struct {
@@ -31,7 +42,9 @@ func shape(t reflect.Type, stack []reflect.Type) Field {
 	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
-		if t.Elem().Kind() == reflect.Uint8 {
+		// encoding/json writes only byte SLICES as base64 strings; byte
+		// arrays stay JSON arrays of numbers.
+		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
 			return Field{Kind: "scalar"}
 		}
 		elem := shape(t.Elem(), stack)
@@ -46,17 +59,39 @@ func shape(t reflect.Type, stack []reflect.Type) Field {
 		if slices.Contains(stack, t) {
 			return Field{Kind: "object", Recursive: true}
 		}
+		if wire, ok := wireShape(t); ok {
+			return shape(wire, append(stack, t))
+		}
 		return Field{Kind: "object", Children: structFields(t, append(stack, t))}
 	default:
 		return Field{Kind: "scalar"}
 	}
 }
 
+// wireShape returns the declared wire type of a WireShaper, refusing a declared
+// type that is itself a WireShaper so the substitution cannot loop.
+func wireShape(t reflect.Type) (reflect.Type, bool) {
+	var shaper WireShaper
+	switch {
+	case t.Implements(shaperType):
+		shaper, _ = reflect.Zero(t).Interface().(WireShaper)
+	case reflect.PointerTo(t).Implements(shaperType):
+		shaper, _ = reflect.New(t).Interface().(WireShaper)
+	default:
+		return nil, false
+	}
+	wire := reflect.TypeOf(shaper.WireShape())
+	if wire == nil || wire.Implements(shaperType) || reflect.PointerTo(wire).Implements(shaperType) {
+		panic("graphshape: " + t.String() + " WireShape must return a non-nil type that is not a WireShaper")
+	}
+	return wire, true
+}
+
 func structFields(t reflect.Type, stack []reflect.Type) []Field {
 	var fields []Field
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if f.PkgPath != "" {
+		if f.PkgPath != "" && !embeddedStruct(f) {
 			continue
 		}
 		name, optional, omit := jsonField(f)
@@ -72,7 +107,6 @@ func structFields(t reflect.Type, stack []reflect.Type) []Field {
 				fields = append(fields, structFields(ft, stack)...)
 				continue
 			}
-			name = strings.ToLower(ft.Name())
 		}
 		if name == "" {
 			name = f.Name
@@ -89,6 +123,19 @@ func structFields(t reflect.Type, stack []reflect.Type) []Field {
 		return strings.Compare(a.Name, b.Name)
 	})
 	return fields
+}
+
+// embeddedStruct reports an embedded struct (or pointer to one), whose exported
+// fields encoding/json promotes even when the embedded type is unexported.
+func embeddedStruct(f reflect.StructField) bool {
+	if !f.Anonymous {
+		return false
+	}
+	t := f.Type
+	if t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Struct
 }
 
 func nullableJSON(t reflect.Type) bool {

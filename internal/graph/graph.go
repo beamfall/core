@@ -6631,12 +6631,23 @@ type PluginInfo struct {
 	libraryDefaults plugin.LibraryDefaults
 }
 
+// pluginInfoFields is PluginInfo without its methods, so pluginInfoJSON can
+// embed it without recursing into PluginInfo.MarshalJSON.
+type pluginInfoFields PluginInfo
+
+// pluginInfoJSON is the exact wire form of PluginInfo: its exported fields plus
+// libraryDefaults, present only for a restricted default. MarshalJSON writes it
+// and WireShape publishes it, so the nested schema cannot drift from the wire.
+type pluginInfoJSON struct {
+	pluginInfoFields
+	LibraryDefaults *plugin.LibraryDefaults `json:"libraryDefaults,omitempty"`
+}
+
+// WireShape implements graphshape.WireShaper.
+func (PluginInfo) WireShape() any { return pluginInfoJSON{} }
+
 func (p PluginInfo) MarshalJSON() ([]byte, error) {
-	type pluginInfo PluginInfo
-	out := struct {
-		pluginInfo
-		LibraryDefaults *plugin.LibraryDefaults `json:"libraryDefaults,omitempty"`
-	}{pluginInfo: pluginInfo(p)}
+	out := pluginInfoJSON{pluginInfoFields: pluginInfoFields(p)}
 	if p.libraryDefaults.Restricted {
 		out.LibraryDefaults = &p.libraryDefaults
 	}
