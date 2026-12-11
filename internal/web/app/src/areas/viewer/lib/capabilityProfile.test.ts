@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { probeCapabilityProfile } from "./capabilityProfile";
+import { probeCapabilityProfile, resetCapabilityProbeCache } from "./capabilityProfile";
 
 function fakeVideo(supportedSubstrings: string[]) {
   return {
@@ -213,5 +213,29 @@ describe("probeCapabilityProfile", () => {
     const strings = decodingInfo.mock.calls.map(([c]) => c.video?.contentType).filter(Boolean);
     expect(strings).toContain('video/mp4; codecs="dvh1.05.06"');
     expect(strings).toContain('video/mp4; codecs="dvhe.08.06"');
+  });
+
+  it("probes the device once and reuses it for the next play", async () => {
+    resetCapabilityProbeCache();
+    const decodingInfo = vi.fn(async (configuration: MediaDecodingConfiguration) => ({
+      supported: true,
+      smooth: true,
+      powerEfficient: true,
+      keySystemAccess: null,
+      configuration,
+    }));
+    vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
+    try {
+      const first = await probeCapabilityProfile({ clientPrefs: [] });
+      const callsAfterFirst = decodingInfo.mock.calls.length;
+      expect(callsAfterFirst).toBeGreaterThan(0);
+      const second = await probeCapabilityProfile({ clientPrefs: [] });
+      expect(decodingInfo.mock.calls.length).toBe(callsAfterFirst);
+      expect(second).toEqual(first);
+      expect(second.audioCodecs).not.toBe(first.audioCodecs);
+    } finally {
+      vi.unstubAllGlobals();
+      resetCapabilityProbeCache();
+    }
   });
 });

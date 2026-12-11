@@ -302,7 +302,60 @@ async function downstreamAudioHint(clientPrefs: ClientPref[] | null | undefined)
   return resolvePreferences(prefs ?? []).downstreamAudio === "surround" ? "passthrough" : "stereo";
 }
 
+interface DeviceProbe {
+  containers: string[];
+  videoCodecs: VideoCodecCap[];
+  directCodecs: string[];
+  audioCodecs: AudioCodecCap[];
+  hdrFormats: string[];
+}
+
+async function probeDevice(
+  video: Pick<HTMLVideoElement, "canPlayType"> | null,
+  mediaCapabilities: MediaCapabilities | null,
+): Promise<DeviceProbe> {
+  const containers = CONTAINER_CANDIDATES.filter((candidate) =>
+    canPlayTypeSupported(video, candidate.contentType),
+  ).map((candidate) => candidate.container);
+
+  // No media element means nothing can be played: probe no codec, even when
+  // mediaCapabilities would report decode support.
+  const [videoCaps, audioCaps, hdrFormats] = await Promise.all([
+    Promise.all(
+      (video ? VIDEO_CANDIDATES : []).map((c) => probeVideoCodec(c, video, mediaCapabilities)),
+    ),
+    Promise.all(
+      (video ? AUDIO_CANDIDATES : []).map((c) => probeAudioCodec(c, video, mediaCapabilities)),
+    ),
+    probeHDR(mediaCapabilities),
+  ]);
+  const videoCodecs = videoCaps.filter((cap): cap is VideoCodecCap => cap !== null);
+  return {
+    containers,
+    videoCodecs,
+    directCodecs: videoCodecs.map((cap) => cap.codec),
+    audioCodecs: audioCaps.filter((cap): cap is AudioCodecCap => cap !== null),
+    hdrFormats,
+  };
+}
+
+// The device's codec support does not change during a session, and the probe is
+// about a dozen decodingInfo calls, so the page's own probe runs once and every
+// later play reuses it. A failed probe is dropped so the next play retries.
+// Injected dependencies (tests) always probe fresh.
+let pageDeviceProbe: Promise<DeviceProbe> | null = null;
+
+/** Forgets the page's memoized device probe (tests). */
+export function resetCapabilityProbeCache(): void {
+  pageDeviceProbe = null;
+}
+
 export async function probeCapabilityProfile(deps: ProbeDeps = {}): Promise<CapabilityProfile> {
+  const injected =
+    deps.document !== undefined ||
+    deps.navigator !== undefined ||
+    deps.video !== undefined ||
+    deps.mediaCapabilities !== undefined;
   const doc =
     deps.document !== undefined ? deps.document : typeof document !== "undefined" ? document : null;
   const nav =
@@ -318,46 +371,33 @@ export async function probeCapabilityProfile(deps: ProbeDeps = {}): Promise<Capa
       ? deps.mediaCapabilities
       : (nav?.mediaCapabilities ?? null);
 
-  const containers = CONTAINER_CANDIDATES.filter((candidate) =>
-    canPlayTypeSupported(video, candidate.contentType),
-  ).map((candidate) => candidate.container);
-
-  const videoCodecs: VideoCodecCap[] = [];
-  const directCodecs: string[] = [];
-  // No media element means nothing can be played: probe no codec, even when
-  // mediaCapabilities would report decode support.
-  for (const candidate of video ? VIDEO_CANDIDATES : []) {
-    const cap = await probeVideoCodec(candidate, video, mediaCapabilities);
-    if (cap) {
-      videoCodecs.push(cap);
-      directCodecs.push(cap.codec);
-    }
+  let devicePromise: Promise<DeviceProbe>;
+  if (injected) {
+    devicePromise = probeDevice(video, mediaCapabilities);
+  } else {
+    const started = pageDeviceProbe ?? probeDevice(video, mediaCapabilities);
+    pageDeviceProbe = started;
+    started.catch(() => {
+      if (pageDeviceProbe === started) pageDeviceProbe = null;
+    });
+    devicePromise = started;
   }
-
-  const audioCodecs: AudioCodecCap[] = [];
-  for (const candidate of video ? AUDIO_CANDIDATES : []) {
-    const cap = await probeAudioCodec(candidate, video, mediaCapabilities);
-    if (cap) {
-      audioCodecs.push(cap);
-    }
-  }
-
-  const [hdrFormats, downstreamAudio] = await Promise.all([
-    probeHDR(mediaCapabilities),
+  const [device, downstreamAudio] = await Promise.all([
+    devicePromise,
     downstreamAudioHint(deps.clientPrefs),
   ]);
 
   const profile: CapabilityProfile = {
     client,
-    containers,
-    directCodecs,
-    videoCodecs,
-    audioCodecs,
+    containers: device.containers.slice(),
+    directCodecs: device.directCodecs.slice(),
+    videoCodecs: device.videoCodecs.map((cap) => ({ ...cap })),
+    audioCodecs: device.audioCodecs.map((cap) => ({ ...cap })),
     subtitleFormats: ["srt", "webvtt", "ass"],
     downstreamAudio,
   };
-  if (hdrFormats.length > 0) {
-    profile.hdrFormats = hdrFormats;
+  if (device.hdrFormats.length > 0) {
+    profile.hdrFormats = device.hdrFormats.slice();
   }
   return profile;
 }
