@@ -59,6 +59,7 @@ import { Section } from "./Section";
 import { AccessAdmin, ScheduleAdmin } from "./sections/AccessAdmin";
 import { ActivityLog } from "./sections/ActivityLog";
 import { ApiCredentials } from "./sections/ApiCredentials";
+import { AudiobookHealth } from "./sections/AudiobookHealth";
 import { Capabilities } from "./sections/Capabilities";
 import { Config } from "./sections/Config";
 import { HostGraphs, LiveSessionCount, LiveSessions } from "./sections/Dashboard";
@@ -334,6 +335,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         label: "libraryHealthHeading",
         icon: Stethoscope,
         element: <Health />,
+        placement: "Monitor/Library Health",
+      },
+      {
+        path: "audiobook-health",
+        label: "bookHealthHeading",
+        icon: Stethoscope,
+        element: <AudiobookHealth />,
         placement: "Monitor/Library Health",
       },
       {

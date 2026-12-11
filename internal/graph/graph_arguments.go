@@ -550,6 +550,14 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "libraryID", Kind: "string"},
 	},
 	"libraryhealth": {},
+	"libraryhealthissues": {
+		{Name: "creditRelation", Kind: "string", Optional: true},
+		{Name: "creditRole", Kind: "string", Optional: true},
+		{Name: "kind", Kind: "string"},
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "offset", Kind: "int", Optional: true},
+		{Name: "pluginID", Kind: "string"},
+	},
 	"libraryhealthitems": {
 		{Name: "dimension", Kind: "string"},
 		{Name: "libraryID", Kind: "string"},
@@ -1558,7 +1566,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "limit", Kind: "int", Optional: true},
 		{Name: "offset", Kind: "int", Optional: true},
 	},
-	"unmatchedrecords": {},
+	"unmatchedrecords": {
+		{Name: "recordID", Kind: "string", Optional: true},
+	},
 	"unmatchedsuppressions": {
 		{Name: "recordID", Kind: "string", Optional: true},
 	},

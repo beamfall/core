@@ -8006,6 +8006,7 @@ var queryFields = map[string]bool{
 	"stagedrestore":          true, // CORE-1720: the restore staged for the next start
 	"backupkeystatus":        true, // CORE-2032: whether the backup key still has to be saved
 	"backupstatus":           true, // CORE-0778: backup banners, update gate and last drill
+	"libraryhealthissues":    true,
 	"libraryhealthitems":     true,
 	"libraryduplicategroups": true,
 	"metadataexport":         true,
@@ -8618,6 +8619,7 @@ var adminFields = map[string]bool{
 	"scanestimate": true,
 	// Library Health Dashboard (ADR-0042 §2.1 — Admin Session)
 	"libraryhealth":                      true,
+	"libraryhealthissues":                true,
 	"libraryhealthitems":                 true,
 	"libraryduplicategroups":             true,
 	"bulkrescanunmatched":                true,

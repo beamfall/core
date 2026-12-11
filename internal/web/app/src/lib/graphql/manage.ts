@@ -1921,6 +1921,44 @@ export async function undoBatch(batchID: string): Promise<BatchResultInfo> {
 
 // --- Library health (ADR-0042) --------------------------------------------
 
+export type LibraryIssueKind = "missing-cover" | "unmatched" | "scan-refusal" | "suspected-split";
+
+export interface LibraryHealthIssue {
+  id: string;
+  libraryID: string;
+  title: string;
+  credit?: string;
+  coverURL?: string;
+  reason?: string;
+}
+
+export interface LibraryHealthIssuePage {
+  items: LibraryHealthIssue[];
+  counts: Record<LibraryIssueKind, number>;
+}
+
+const LIBRARY_HEALTH_ISSUES_QUERY =
+  "query LibraryHealthIssues($pluginID: String!, $creditRelation: String, $creditRole: String, $kind: String!, $limit: Int, $offset: Int) { libraryHealthIssues(pluginID: $pluginID, creditRelation: $creditRelation, creditRole: $creditRole, kind: $kind, limit: $limit, offset: $offset) { items { id libraryID title credit coverURL reason } counts } }";
+
+export async function fetchLibraryHealthIssues(
+  variables: {
+    pluginID: string;
+    creditRelation?: string;
+    creditRole?: string;
+    kind: LibraryIssueKind;
+    limit: number;
+    offset: number;
+  },
+  signal?: AbortSignal,
+): Promise<LibraryHealthIssuePage> {
+  const data = await graphql<{ libraryHealthIssues: LibraryHealthIssuePage }>(
+    LIBRARY_HEALTH_ISSUES_QUERY,
+    variables,
+    signal,
+  );
+  return data.libraryHealthIssues;
+}
+
 const LIBRARY_HEALTH_QUERY = "query LibraryHealth { libraryHealth { libraryID title counts } }";
 
 /** LibraryHealth — the per-Library health dimension counts. */
@@ -2383,13 +2421,13 @@ export async function fixMatchPreview(vars: {
 // --- Media-independent record inbox (METAPARITY-6/7, ADR-0068) -------------
 
 const UNMATCHED_RECORDS_QUERY =
-  "query UnmatchedRecords { unmatchedRecords { id origin libraryID mediaID importRunID importerID sourceHandle candidateID candidateTitle confidence failureReason queuedAt } }";
+  "query UnmatchedRecords($recordID: String) { unmatchedRecords(recordID: $recordID) { id origin libraryID mediaID importRunID importerID sourceHandle candidateID candidateTitle confidence failureReason queuedAt } }";
 
 /** UnmatchedRecords — the pending Media-independent review inbox. */
-export async function fetchUnmatchedRecords(): Promise<UnmatchedRecordInfo[]> {
+export async function fetchUnmatchedRecords(recordID?: string): Promise<UnmatchedRecordInfo[]> {
   const data = await graphql<{ unmatchedRecords: UnmatchedRecordInfo[] | null }>(
     UNMATCHED_RECORDS_QUERY,
-    {},
+    { recordID },
   );
   return data.unmatchedRecords ?? [];
 }

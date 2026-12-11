@@ -750,6 +750,11 @@
     "tier": "admin"
   },
   {
+    "field": "libraryhealthissues",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "libraryhealthitems",
     "effect": "read",
     "tier": "admin"

@@ -17094,6 +17094,86 @@
     ]
   },
   {
+    "field": "libraryhealthissues",
+    "kind": "object",
+    "children": [
+      {
+        "name": "counts",
+        "kind": "map",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "items",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "coverURL",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "credit",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "libraryID",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "coverURL",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "credit",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "libraryID",
+            "kind": "scalar"
+          },
+          {
+            "name": "reason",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "title",
+            "kind": "scalar"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "field": "libraryhealthitems",
     "kind": "object",
     "children": [

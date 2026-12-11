@@ -54,10 +54,12 @@ async function loadAssignment(
 export function AssignDialog({
   selection,
   disabled,
+  label,
   onChanged,
 }: {
   selection: readonly Selection[];
   disabled?: boolean;
+  label?: string;
   onChanged?: () => void;
 }) {
   const t = useT();
@@ -104,7 +106,7 @@ export function AssignDialog({
           variant="outline"
           disabled={disabled || selection.length === 0}
         >
-          {t("assignAction")}
+          {label ?? t("assignAction")}
         </Button>
       </DialogTrigger>
       <DialogContent

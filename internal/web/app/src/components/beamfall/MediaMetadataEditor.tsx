@@ -75,6 +75,7 @@ export interface MediaMetadataEditorProps {
   lockArtworkOnPin?: boolean;
   /** Optional actions rendered beside the Details Save button. */
   detailsActions?: ReactNode;
+  focusArtwork?: boolean;
 }
 
 // The per-item metadata editor (CORE-1715, CORE-2905), shared by the Manage
@@ -92,6 +93,7 @@ export function MediaMetadataEditor({
   onInfoLoaded,
   lockArtworkOnPin = false,
   detailsActions,
+  focusArtwork,
 }: MediaMetadataEditorProps) {
   const { t, displayLocale } = useI18n();
   // undefined = loading, null = unavailable.
@@ -111,6 +113,12 @@ export function MediaMetadataEditor({
   const [reload, setReload] = useState(0);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const loadSeq = useRef(0);
+  const artworkHeading = useRef<HTMLHeadingElement>(null);
+  const artworkReady = Boolean(info);
+
+  useEffect(() => {
+    if (focusArtwork && artworkReady) artworkHeading.current?.focus();
+  }, [focusArtwork, artworkReady]);
   const onInfoLoadedRef = useRef(onInfoLoaded);
   onInfoLoadedRef.current = onInfoLoaded;
 
@@ -548,7 +556,7 @@ export function MediaMetadataEditor({
         className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
         aria-labelledby="item-metadata-artwork"
       >
-        <h3 id="item-metadata-artwork" className="font-medium">
+        <h3 id="item-metadata-artwork" ref={artworkHeading} tabIndex={-1} className="font-medium">
           {t("itemMetadataArtworkHeading")}
         </h3>
         <p className="text-muted-foreground text-sm">{t("itemMetadataArtworkLead")}</p>

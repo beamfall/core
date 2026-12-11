@@ -68,6 +68,7 @@ import { TagsPage } from "./pages/TagsPage";
 import { TrashPage } from "./pages/TrashPage";
 import { UnmatchedPage } from "./pages/UnmatchedPage";
 import { UploadPage } from "./pages/UploadPage";
+import { UnmatchedRecordPage } from "./pages/unmatched/RecordInbox";
 
 // MANAGE (ADR-0007 §3): the promoted browser's manager surface, rendered in the
 // Workbench register. Every operation is manager-gated server-side; this area is
@@ -486,6 +487,7 @@ function ManageWorkspace({
               <Route path="field-locks" element={<FieldLocksPage />} />
               <Route path="navigation" element={<NavOverridePage />} />
               <Route path="unmatched" element={<UnmatchedPage />} />
+              <Route path="unmatched/:recordID" element={<UnmatchedRecordPage />} />
               <Route path="restrictions" element={<RestrictionsPage />} />
               <Route
                 path="profile"
