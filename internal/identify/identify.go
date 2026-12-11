@@ -218,8 +218,12 @@ type Service struct {
 	// queue parks below-threshold scan-time matches; pins
 	// reads the FREEZE-3 import match-pin so rescans respect an operator fix. Both
 	// nil until SetAutoStores wires them — the manual flow never touches them.
-	queue             UnmatchedStore
-	pins              MatchPinStore
+	queue UnmatchedStore
+	pins  MatchPinStore
+	// externalIDs and candidateSchemes let an ID embedded in the file pick
+	// the candidate to apply; both empty until the composition root wires them.
+	externalIDs       ExternalIDStore
+	candidateSchemes  map[candidateSchemeKey]string
 	optionalAuthSkips sync.Map
 	// writes serializes ordinal changes, lookups and hydration per Media item.
 	writes mediaWriteLocks

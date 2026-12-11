@@ -499,3 +499,70 @@ func TestAutoIdentifyOutcomeNamesSkipReasonAndScraper(t *testing.T) {
 		t.Fatalf("skip reason = %q, want %q", outcome.SkipReason, identify.SkipNoScorer)
 	}
 }
+
+// fakeExternalIDs returns fixed external IDs for every Media item.
+type fakeExternalIDs []store.MediaExternalID
+
+func (f fakeExternalIDs) MediaExternalIDs(context.Context, store.MediaID) ([]store.MediaExternalID, error) {
+	return f, nil
+}
+
+// An ID embedded in the file, in the scheme the scraper's candidate IDs use,
+// must win over a better-scored candidate with a different ID (CORE-3027).
+func TestAutoIdentifyEmbeddedExternalIDWins(t *testing.T) {
+	t.Parallel()
+	engine := &fakeEngine{
+		searchResults: []scrape.Result{
+			{ID: "rec-other", Fields: map[string]any{"title": "Northern Lights"}},
+			{ID: "rec-embedded", Fields: map[string]any{"title": "Northern Lights (Live)"}},
+		},
+		lookupResult: scrape.Result{Fields: map[string]any{"title": "Northern Lights (Live)"}},
+	}
+	queue := &fakeQueue{}
+	service := newAutoService(t, engine, 0.75, queue, fakePins{})
+	service.BindCandidateIDScheme("demo", "tmdb-movie", "demo-recording")
+	service.SetExternalIDStore(fakeExternalIDs{
+		{Scheme: "other-scheme", Value: "rec-other"},
+		{Scheme: "demo-recording", Value: "REC-EMBEDDED"},
+	})
+
+	outcome, err := service.AutoIdentify(context.Background(), "media-track", "demo", "sha256:track",
+		identify.ParsedMedia{Title: "Northern Lights", Class: "movie"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.Applied || engine.lookedUpID != "rec-embedded" {
+		t.Fatalf("outcome = %#v, applied %q, want the embedded rec-embedded applied", outcome, engine.lookedUpID)
+	}
+	if len(queue.queued) != 0 {
+		t.Fatalf("embedded match also queued: %#v", queue.queued)
+	}
+}
+
+// With no candidate carrying the embedded ID, a confident candidate with a
+// different ID must not apply: it contradicts the file, so it queues.
+func TestAutoIdentifyEmbeddedExternalIDBlocksDifferentCandidate(t *testing.T) {
+	t.Parallel()
+	engine := &fakeEngine{
+		searchResults: []scrape.Result{
+			{ID: "rec-other", Fields: map[string]any{"title": "Northern Lights"}},
+		},
+		lookupResult: scrape.Result{Fields: map[string]any{"title": "Northern Lights"}},
+	}
+	queue := &fakeQueue{}
+	service := newAutoService(t, engine, 0.75, queue, fakePins{})
+	service.BindCandidateIDScheme("demo", "tmdb-movie", "demo-recording")
+	service.SetExternalIDStore(fakeExternalIDs{{Scheme: "demo-recording", Value: "rec-embedded"}})
+
+	outcome, err := service.AutoIdentify(context.Background(), "media-track", "demo", "sha256:track",
+		identify.ParsedMedia{Title: "Northern Lights", Class: "movie"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Applied || !outcome.Queued || engine.lookedUpID != "" {
+		t.Fatalf("outcome = %#v, looked up %q, want a queued item and nothing applied", outcome, engine.lookedUpID)
+	}
+	if len(queue.queued) != 1 || queue.queued[0].CandidateID != "rec-other" {
+		t.Fatalf("queued = %#v, want rec-other parked for review", queue.queued)
+	}
+}

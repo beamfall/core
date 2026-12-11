@@ -72,7 +72,7 @@ func TestFirstPartyParserHooksHaveExactPluginIdentities(t *testing.T) {
 		familyarchive.PluginID: reflect.TypeOf(familyarchive.New()),
 		filmtv.PluginID:        reflect.TypeOf(filmtv.New()),
 		karaoke.PluginID:       reflect.TypeOf(karaoke.New()),
-		music.PluginID:         reflect.TypeOf(music.NewParser()),
+		music.PluginID:         reflect.TypeOf(musicScanParser{}),
 	}
 	hooks := firstPartyHooks()
 	if len(hooks.Parsers) != len(want) {
