@@ -115,7 +115,7 @@ func TestCheckSQLiteIntegrityDetectsCorruption(t *testing.T) {
 	if corruptErr.Name != "catalog" {
 		t.Fatalf("corruption reported for %q, want catalog", corruptErr.Name)
 	}
-	if !strings.Contains(openErr.Error(), "/manage/backups#restore") {
+	if !strings.Contains(openErr.Error(), "/console/backups#restore") {
 		t.Fatalf("Open corruption error = %q, want guided restore route", openErr)
 	}
 }

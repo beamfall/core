@@ -23,16 +23,15 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
-  fetchJobs,
   fetchLibraries,
   fetchSchedules,
   fetchWatcherStatus,
   setScheduleEnabled,
   setScheduleTrigger,
 } from "@/lib/graphql";
-import type { JobInfo, ScheduleInfo, WatcherStatusInfo } from "@/lib/graphql/types";
+import type { ScheduleInfo, WatcherStatusInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
-import { jobKindLabel, jobProgressDetail, jobStatusLabel, jobStatusState } from "@/lib/jobDisplay";
+import { jobKindLabel } from "@/lib/jobDisplay";
 import type { StringKey } from "@/strings";
 import {
   formatDateTime,
@@ -50,14 +49,12 @@ const WATCHER_STATE_LABELS: Record<string, StringKey> = {
   unavailable: "watcherStateUnavailable",
 };
 
-// Operations: the job substrate queue (point-in-time, explicit refresh — no
-// polling, per app.js), the persisted Schedules with enable + structured-trigger
-// editor (ADR-0032), and the read-only per-Library Watcher status. Ported from
-// refreshJobs / refreshSchedules / refreshWatcherStatus.
+// The persisted Schedules with enable + structured-trigger editor (ADR-0032),
+// and the read-only per-Library Watcher status. These render on the Console's
+// Operations page under its job queue: the one page for jobs (CORE-2014).
 export function OperationsPage() {
   return (
     <div className="space-y-4">
-      <JobsSection />
       <SchedulesSection />
       <WatcherSection />
     </div>
@@ -84,95 +81,6 @@ export function scheduleLibraryLabel(
   const libraryID = scheduleLibraryID(scheduleID);
   if (!libraryID) return null;
   return titles.get(libraryID) || scheduleID;
-}
-
-function JobsSection() {
-  const t = useT();
-  const [jobs, setJobs] = useState<JobInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  const load = useCallback(
-    async (quiet = false) => {
-      setLoadFailed(false);
-      if (!quiet) setLoading(true);
-      try {
-        setJobs(await fetchJobs());
-      } catch {
-        setLoadFailed(true);
-      } finally {
-        if (!quiet) setLoading(false);
-      }
-    },
-    [t],
-  );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const hasActive = jobs.some(
-    (j) => j.status === "running" || j.status === "queued" || j.status === "pending",
-  );
-  useEffect(() => {
-    if (!hasActive) return;
-    const timer = window.setInterval(() => {
-      void load(true);
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [hasActive, load]);
-
-  return (
-    <ManageSection
-      actions={
-        <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
-          {t("refresh")}
-        </Button>
-      }
-    >
-      {!loading && jobs.length === 0 ? (
-        <EmptyLine message={t("noJobs")} />
-      ) : (
-        <ManageTable>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("jobs")}</TableHead>
-              <TableHead>{t("consoleOverviewStatus")}</TableHead>
-              <TableHead className="text-right">{t("info")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableSkeletonRows columns={3} />
-            ) : (
-              jobs.map((job) => (
-                <TableRow key={job.id}>
-                  <TableCell>
-                    <div className="manage-cell-primary">{jobKindLabel(job.kind, t)}</div>
-                    {job.target?.libraryTitle && (
-                      <div className="text-xs text-muted-foreground">{job.target.libraryTitle}</div>
-                    )}
-                    {job.error && (
-                      <div className="text-xs text-[var(--state-danger)]">{job.error}</div>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge state={jobStatusState(job.status)}>
-                      {jobStatusLabel(job.status, t)}
-                    </StatusBadge>
-                  </TableCell>
-                  <TableCell className="manage-cell-num text-right">
-                    {jobProgressDetail(job, t)}
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </ManageTable>
-      )}
-      {loadFailed && <ErrorState message="jobsUnavailable" onRetry={() => void load()} />}
-    </ManageSection>
-  );
 }
 
 function SchedulesSection() {
@@ -245,7 +153,7 @@ function SchedulesSection() {
         </Button>
       }
     >
-      <div data-setting="manage.operations.schedules">
+      <div data-setting="console.operations.schedules">
         {loading ? (
           <ManageTable>
             <TableBody>
@@ -342,7 +250,7 @@ function ScheduleRow({
       </p>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className="bf-label-with-tip" data-setting="manage.operations.repeat">
+        <span className="bf-label-with-tip" data-setting="console.operations.scheduleRepeat">
           <Select
             value={kind}
             onValueChange={(v) => {
@@ -405,7 +313,7 @@ function ScheduleRow({
         )}
 
         {(kind === "weekly" || kind === "daily") && (
-          <span data-setting="manage.operations.time">
+          <span data-setting="console.operations.scheduleTime">
             <TimeOfDaySelect
               value={fields.hour * 60 + fields.minute}
               onChange={(minute) => {

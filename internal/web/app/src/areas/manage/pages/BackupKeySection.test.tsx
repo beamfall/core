@@ -175,7 +175,7 @@ describe("BackupKeySection (CORE-2032)", () => {
     await act(async () => resolveReveal(REVEALED));
     expect(screen.queryByText(PLACEHOLDER_KEY)).not.toBeInTheDocument();
   });
-  // /manage/backups publishes no Admin epoch, so these run with none: the key
+  // A route without a published Admin epoch must still work, so these run with none: the key
   // must follow the Admin Session on its own.
   describe("without a published Admin epoch (the Manage route)", () => {
     it("drops the key when the Admin Session window lapses", async () => {

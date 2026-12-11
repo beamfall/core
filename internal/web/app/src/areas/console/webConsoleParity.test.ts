@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { MENU_PAGES } from "@/lib/settingsIndex";
+import { MANAGE_NAV_GROUPS, MOVED_TO_CONSOLE } from "../manage/index";
 import { CONSOLE_NAV_GROUPS } from "./index";
 
 // Core web management parity (ADR-0060/0061, CORE-2014).
@@ -96,6 +98,56 @@ describe("web console parity with the management manifest", () => {
     expect(new Set(paths).size).toBe(paths.length);
     for (const group of CONSOLE_NAV_GROUPS) {
       for (const item of group.items) expect(item.element).toBeTruthy();
+    }
+  });
+});
+
+// One admin area (CORE-2014): the Server console owns every server task, and a
+// task has one page. A Manage page that duplicates a Console page moves there
+// and its old URL redirects (MOVED_TO_CONSOLE). This list is a ratchet like the
+// gap list above: a duplicate may leave it, and a new one fails until merged.
+// Libraries remains: Manage's Libraries page still carries the on-disk file
+// tools (create, rename, move, delete a folder) that the Console page lacks.
+const KNOWN_DUPLICATE_PAGES = ["libraries"];
+
+describe("one admin area: no task has a page in both Console and Manage", () => {
+  const consoleItems = CONSOLE_NAV_GROUPS.flatMap((group) => group.items);
+  const manageItems = MANAGE_NAV_GROUPS.flat();
+  const managePath = (to: string) => to.replace(/^\/manage\//, "");
+  const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
+
+  it("gives no route to both areas", () => {
+    const consolePaths = new Set(consoleItems.map((item) => item.path));
+    const shared = manageItems
+      .map((item) => managePath(item.to))
+      .filter((p) => consolePaths.has(p));
+    expect(sorted(shared)).toEqual(sorted(KNOWN_DUPLICATE_PAGES));
+  });
+
+  it("names no page the same in both areas", () => {
+    const consoleLabels = new Set<string>(consoleItems.map((item) => item.label));
+    const shared = manageItems.flatMap((item) =>
+      item.label && consoleLabels.has(item.label) ? [item.label] : [],
+    );
+    expect(sorted(shared)).toEqual(sorted(KNOWN_DUPLICATE_PAGES));
+  });
+
+  it("lists each page once in the settings search", () => {
+    const seen = new Map<string, number>();
+    for (const page of MENU_PAGES) seen.set(page.label, (seen.get(page.label) ?? 0) + 1);
+    const twice = [...seen].flatMap(([label, count]) => (count > 1 ? [label] : []));
+    expect(sorted(twice)).toEqual(sorted(KNOWN_DUPLICATE_PAGES));
+  });
+
+  it("sends each moved Manage URL to a Console page, never back to a Manage page", () => {
+    const consoleRoutes = new Set(
+      consoleItems.map((item) => (item.path ? `/console/${item.path}` : "/console")),
+    );
+    const managePaths = new Set(manageItems.map((item) => managePath(item.to)));
+    expect(MOVED_TO_CONSOLE.length).toBeGreaterThan(0);
+    for (const route of MOVED_TO_CONSOLE) {
+      expect(managePaths.has(route.path)).toBe(false);
+      expect(consoleRoutes.has(route.to)).toBe(true);
     }
   });
 });

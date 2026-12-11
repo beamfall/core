@@ -137,12 +137,10 @@ development` server `e2e/global-setup.ts` boots, signed in as the console (owner
 | Viewer | `/party/stage/:sessionID` | `PartyScreenRegister`/`PartyStage` stubbed (between songs) |
 | Viewer | `/watch/*` | seeded video `media-alpha` (video player) |
 | Manage | `/manage/libraries` | development seed |
-| Manage | `/manage/operations` | development seed |
 | Manage | `/manage/convert` | development seed |
 | Manage | `/manage/rename` | development seed |
 | Manage | `/manage/upload` | development seed |
 | Manage | `/manage/trash` | development seed |
-| Manage | `/manage/backups` | development seed |
 | Manage | `/manage/subscriptions` | development seed |
 | Manage | `/manage/collections` | development seed |
 | Manage | `/manage/bulk` | development seed |

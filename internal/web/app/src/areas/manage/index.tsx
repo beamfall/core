@@ -1,5 +1,4 @@
 import {
-  Archive,
   Bookmark,
   FileCog,
   FilePen,
@@ -7,7 +6,6 @@ import {
   FolderTree,
   ImageIcon,
   LibraryBig,
-  ListChecks,
   ListTodo,
   Lock,
   type LucideProps,
@@ -47,7 +45,6 @@ import type { StringKey } from "@/strings";
 import { AdminGate, type AdminGateCopy } from "../console/AdminGate";
 import "./manage.css";
 import { ArtworkPage } from "./pages/ArtworkPage";
-import { BackupExportPage } from "./pages/BackupExportPage";
 import { BulkOpsPage } from "./pages/BulkOpsPage";
 import { CollectionsPage } from "./pages/CollectionsPage";
 import { ConvertPage } from "./pages/ConvertPage";
@@ -58,7 +55,6 @@ import { ItemMetadataPage } from "./pages/ItemMetadataPage";
 import { LibrariesPage } from "./pages/LibrariesPage";
 import { MarkersPage } from "./pages/MarkersPage";
 import { NavOverridePage } from "./pages/NavOverridePage";
-import { OperationsPage } from "./pages/OperationsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RenamePage } from "./pages/RenamePage";
 import { RestrictionsPage } from "./pages/RestrictionsPage";
@@ -83,20 +79,16 @@ import { UploadPage } from "./pages/UploadPage";
 // icon, label and one-line `lead` also make the page's heading (CORE-1125).
 // `advanced` items are expert destinations the Normal view leaves out of the nav
 // (CORE-1117); their routes stay registered, so a link or bookmark still works.
-// `hidden` items are never in the nav: an old route kept so a bookmark still
-// opens, whose page now lives in the Console (CORE-2445).
 type NavItem = {
   to: string;
   icon: ComponentType<LucideProps>;
   lead: StringKey;
   advanced?: true;
-  hidden?: true;
 } & ({ label: StringKey; text?: undefined } | { text: string; label?: undefined });
 // Exported so the test can check the settings search's MENU_PAGES against it.
 export const MANAGE_NAV_GROUPS: NavItem[][] = [
   [
     { to: "/manage/libraries", icon: LibraryBig, label: "libraries", lead: "manageLibrariesLead" },
-    { to: "/manage/operations", icon: ListChecks, label: "jobs", lead: "manageJobsLead" },
     {
       to: "/manage/convert",
       icon: FileCog,
@@ -118,13 +110,6 @@ export const MANAGE_NAV_GROUPS: NavItem[][] = [
       advanced: true,
     },
     { to: "/manage/trash", icon: Trash2, label: "navTrash", lead: "manageTrashLead" },
-    {
-      to: "/manage/backups",
-      icon: Archive,
-      label: "backupHeading",
-      lead: "manageBackupsLead",
-      hidden: true,
-    },
     {
       to: "/manage/subscriptions",
       icon: Rss,
@@ -213,6 +198,14 @@ export const MANAGE_NAV_GROUPS: NavItem[][] = [
   ],
 ];
 
+// One admin area (CORE-2014): a task the Server console owns has its one page
+// there, so Manage keeps no copy of it. Each old Manage URL lands on the
+// Console page that now owns the task, so a bookmark still opens it.
+export const MOVED_TO_CONSOLE = [
+  { path: "operations", to: "/console/operations" },
+  { path: "backups", to: "/console/backups" },
+];
+
 // The nav item of the current route: the one whose path the location is on or
 // under, falling back to the area itself.
 const AREA_ROUTE: NavItem = {
@@ -233,7 +226,7 @@ function currentRoute(pathname: string): NavItem {
 
 // The Normal nav drops Advanced items, except the page being viewed, so a deep
 // link never lands on a page missing from its own nav, and drops any group left
-// empty. Advanced shows every group whole, less the hidden items.
+// empty. Advanced shows every group whole.
 function visibleNavGroups(
   advanced: boolean,
   current: NavItem,
@@ -242,9 +235,7 @@ function visibleNavGroups(
   return MANAGE_NAV_GROUPS.map((group) =>
     group.filter(
       (item) =>
-        !item.hidden &&
-        enabled(manageWorkflow(item.to)) &&
-        (advanced || !item.advanced || current === item),
+        enabled(manageWorkflow(item.to)) && (advanced || !item.advanced || current === item),
     ),
   ).filter((group) => group.length > 0);
 }
@@ -466,12 +457,10 @@ function ManageWorkspace({
                   <LibrariesPage renameEnabled={!capabilitiesLoading && enabled("rename")} />
                 }
               />
-              <Route path="operations" element={<OperationsPage />} />
               <Route path="convert" element={<ConvertPage />} />
               <Route path="rename" element={<RenamePage />} />
               <Route path="upload" element={<UploadPage />} />
               <Route path="trash" element={<TrashPage />} />
-              <Route path="backups" element={<BackupExportPage />} />
               <Route path="subscriptions" element={<SubscriptionsPage />} />
               <Route path="collections" element={<CollectionsPage />} />
               <Route path="bulk" element={<BulkOpsPage />} />
@@ -491,6 +480,13 @@ function ManageWorkspace({
                 path="profile"
                 element={<ProfilePage onSwitch={onSwitch} error={switchError} />}
               />
+              {MOVED_TO_CONSOLE.map((route) => (
+                <Route
+                  key={route.path}
+                  path={route.path}
+                  element={<Navigate to={route.to} replace />}
+                />
+              ))}
               <Route path="*" element={<Navigate to="/manage/libraries" replace />} />
             </Routes>
           </ManageAdminLock>

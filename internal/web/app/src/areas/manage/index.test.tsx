@@ -17,7 +17,7 @@ import {
 import type { CapabilityStateInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { MENU_PAGES } from "@/lib/settingsIndex";
-import { MANAGE_NAV_GROUPS, ManageArea } from ".";
+import { MANAGE_NAV_GROUPS, ManageArea, MOVED_TO_CONSOLE } from ".";
 
 const sessionState = vi.hoisted(() => ({
   current: {
@@ -52,7 +52,6 @@ vi.mock("@/lib/graphql", () => ({
   setLibraryRoots: vi.fn(),
 }));
 vi.mock("./pages/ArtworkPage", () => ({ ArtworkPage: () => null }));
-vi.mock("./pages/BackupExportPage", () => ({ BackupExportPage: () => null }));
 vi.mock("./pages/BulkOpsPage", () => ({ BulkOpsPage: () => null }));
 vi.mock("./pages/CollectionsPage", () => ({ CollectionsPage: () => null }));
 vi.mock("./pages/ConvertPage", () => ({ ConvertPage: () => <p>Conversion workflow</p> }));
@@ -61,7 +60,6 @@ vi.mock("./pages/EntityPage", () => ({ EntityPage: () => null }));
 vi.mock("./pages/FieldLocksPage", () => ({ FieldLocksPage: () => null }));
 vi.mock("./pages/MarkersPage", () => ({ MarkersPage: () => null }));
 vi.mock("./pages/NavOverridePage", () => ({ NavOverridePage: () => null }));
-vi.mock("./pages/OperationsPage", () => ({ OperationsPage: () => null }));
 vi.mock("./pages/ProfilePage", () => ({ ProfilePage: () => null }));
 vi.mock("./pages/RenamePage", () => ({ RenamePage: () => <p>Rename workflow</p> }));
 vi.mock("./pages/RestrictionsPage", () => ({ RestrictionsPage: () => null }));
@@ -72,7 +70,6 @@ vi.mock("./pages/UnmatchedPage", () => ({ UnmatchedPage: () => null }));
 
 const MANAGE_NAV = [
   ["Libraries", "/manage/libraries"],
-  ["Jobs", "/manage/operations"],
   ["Convert", "/manage/convert"],
   ["Rename", "/manage/rename"],
   ["Trash", "/manage/trash"],
@@ -483,10 +480,20 @@ describe("Manage navigation in the Normal view (CORE-1117)", () => {
   });
 });
 
+describe("Manage pages that moved to the Console (CORE-2014)", () => {
+  it.each(MOVED_TO_CONSOLE)("redirects /manage/$path to $to", async ({ path, to }) => {
+    const paths: string[] = [];
+    render(manageRouter(`/manage/${path}`, paths));
+
+    await waitFor(() => expect(paths.at(-1)).toBe(to));
+    expect(paths).toEqual([`/manage/${path}`, to]);
+  });
+});
+
 describe("Manage settings search pages", () => {
   it("lists every named Manage menu page, and no other, in MENU_PAGES", () => {
     const nav = MANAGE_NAV_GROUPS.flat().flatMap((item) =>
-      item.hidden || !item.label
+      !item.label
         ? []
         : [{ path: item.to.replace("/manage/", ""), label: item.label, lead: item.lead }],
     );

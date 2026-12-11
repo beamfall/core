@@ -115,6 +115,9 @@ vi.mock("./sections/JellyfinCompat", () => ({
 vi.mock("../manage/pages/BackupExportPage", () => ({
   BackupExportPage: () => <div>backup-export-panel</div>,
 }));
+vi.mock("../manage/pages/OperationsPage", () => ({
+  OperationsPage: () => <div>schedules-panel</div>,
+}));
 
 function setHost(clientClass: "apple-manager-macos-direct" | "ipad-manager-app-store") {
   Object.defineProperty(window, "beamfallHost", {

@@ -52,6 +52,17 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         help: "eventsRetentionDaysTip",
         advanced: true,
       },
+      {
+        id: "console.operations.scheduleRepeat",
+        label: "manageScheduleRepeat",
+        help: "manageScheduleRepeatHelp",
+        opener: "console.operations.schedules",
+      },
+      {
+        id: "console.operations.scheduleTime",
+        label: "manageScheduleTime",
+        opener: "console.operations.schedules",
+      },
     ],
   },
   {
@@ -416,24 +427,6 @@ export const SETTINGS_INDEX: SettingsPage[] = [
   },
   {
     area: "manage",
-    path: "operations",
-    page: "jobs",
-    settings: [
-      {
-        id: "manage.operations.repeat",
-        label: "manageScheduleRepeat",
-        help: "manageScheduleRepeatHelp",
-        opener: "manage.operations.schedules",
-      },
-      {
-        id: "manage.operations.time",
-        label: "manageScheduleTime",
-        opener: "manage.operations.schedules",
-      },
-    ],
-  },
-  {
-    area: "manage",
     path: "rename",
     page: "rename",
     settings: [
@@ -619,7 +612,6 @@ export const MENU_PAGES: SearchablePage[] = [
   ...(
     [
       ["libraries", "libraries", "manageLibrariesLead"],
-      ["operations", "jobs", "manageJobsLead"],
       ["convert", "convert", "convertLead"],
       ["upload", "mediaUpload", "mediaUploadLead"],
       ["rename", "rename", "renameLead"],

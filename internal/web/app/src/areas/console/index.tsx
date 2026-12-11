@@ -48,6 +48,7 @@ import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 import { enrollPathFor, enrollReturnPath } from "../enroll/returnTo";
 import { BackupExportPage } from "../manage/pages/BackupExportPage";
+import { OperationsPage } from "../manage/pages/OperationsPage";
 import { AdminGate } from "./AdminGate";
 import { AdminSessionBadge, type AdminSessionState } from "./AdminSessionBadge";
 import { fetchConsoleJobs, redactJobLogPayload, unresolvedFailedJobs } from "./lib/jobQueue";
@@ -305,7 +306,14 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         path: "operations",
         label: "consoleOperationsDestination",
         icon: Gauge,
-        element: <OperationsControls />,
+        // The one page for jobs (CORE-2014): the queue and governor, then the
+        // schedules and watchers that were Manage's Jobs page.
+        element: (
+          <div className="space-y-8">
+            <OperationsControls />
+            <OperationsPage />
+          </div>
+        ),
         placement: "Monitor/Operations",
       },
       {

@@ -19,9 +19,9 @@ import { useT } from "@/lib/i18n";
 // unmount, on an identity change and the moment the Admin Session ends.
 //
 // The section renders on /console/backups, where AdminGate publishes the
-// Admin-Session epoch, and on /manage/backups, where no epoch is published
-// (the Manage gate only prompts after a refusal). So the revealed key keeps
-// its own session lifecycle on every route: it reads the Admin Session's
+// Admin-Session epoch (/manage/backups now redirects there, CORE-2014). The
+// revealed key still keeps its own session lifecycle and never relies on an
+// epoch being published: it reads the Admin Session's
 // expiry, drops the key when that window lapses, and re-reads the session
 // while the key is on screen so a lock from anywhere drops it too.
 

@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  fetchJobs,
   fetchLibraries,
   fetchSchedules,
   fetchWatcherStatus,
@@ -15,7 +14,6 @@ import { I18nProvider } from "@/lib/i18n";
 import { OperationsPage, scheduleLibraryID, scheduleLibraryLabel } from "./OperationsPage";
 
 vi.mock("@/lib/graphql", () => ({
-  fetchJobs: vi.fn().mockResolvedValue([]),
   fetchLibraries: vi.fn(),
   fetchSchedules: vi.fn(),
   fetchWatcherStatus: vi.fn().mockResolvedValue([]),
@@ -133,25 +131,6 @@ describe("Schedule times are picked from a list (CORE-2445)", () => {
 });
 
 describe("OperationsPage CORE-0060 recovery", () => {
-  it("offers Try again when jobs fails to load (CORE-0060)", async () => {
-    vi.mocked(fetchSchedules).mockResolvedValue([]);
-    vi.mocked(fetchJobs).mockRejectedValueOnce(new Error("down"));
-    const user = userEvent.setup();
-    render(
-      <I18nProvider>
-        <MemoryRouter>
-          <OperationsPage />
-        </MemoryRouter>
-      </I18nProvider>,
-    );
-    expect(await screen.findByText("Jobs are unavailable right now.")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() =>
-      expect(screen.queryByText("Jobs are unavailable right now.")).not.toBeInTheDocument(),
-    );
-    expect(vi.mocked(fetchJobs).mock.calls.length).toBeGreaterThanOrEqual(2);
-  });
-
   it("offers Try again when schedules fails to load (CORE-0060)", async () => {
     vi.mocked(fetchSchedules).mockResolvedValue([]);
     vi.mocked(fetchSchedules).mockRejectedValueOnce(new Error("down"));
