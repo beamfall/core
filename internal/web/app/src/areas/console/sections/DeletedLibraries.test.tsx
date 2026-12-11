@@ -37,6 +37,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchLibraries: vi.fn(),
   fetchImporters: vi.fn().mockResolvedValue([]),
   fetchPlugins: vi.fn(),
+  fetchSchedules: vi.fn().mockResolvedValue([]),
   fetchSkipDetectionEnabled: vi.fn(),
   fetchTrashedLibraries: vi.fn(),
   fetchWatcherStatus: vi.fn().mockResolvedValue([]),

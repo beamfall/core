@@ -19,7 +19,9 @@ import {
   fetchLiveSourceConfig,
   fetchPathPicker,
   fetchPlugins,
+  fetchSchedules,
   fetchSkipDetectionEnabled,
+  fetchWatcherStatus,
   followFeed,
   refreshLibraryMetadata,
   scanLibrary,
@@ -28,6 +30,8 @@ import {
   setLibraryRoots,
   setLibraryShowOnHome,
   setLiveSourceConfig,
+  setScheduleEnabled,
+  setScheduleTrigger,
   setScraperCredential,
 } from "@/lib/graphql";
 import type {
@@ -39,6 +43,7 @@ import type {
   LibraryTypeInfo,
   PathPickerEntryInfo,
   PathPickerInfo,
+  ScheduleInfo,
 } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { setManifestRefresher } from "@/lib/manifestRefresh";
@@ -81,6 +86,7 @@ vi.mock("@/lib/graphql", async () => ({
   fetchLiveSourceConfig: vi.fn(),
   fetchPathPicker: vi.fn(),
   fetchPlugins: vi.fn(),
+  fetchSchedules: vi.fn().mockResolvedValue([]),
   fetchSkipDetectionEnabled: vi.fn(),
   followFeed: vi.fn(),
   // The refusal parser is pure: the real one reads the mocked errors.
@@ -99,6 +105,8 @@ vi.mock("@/lib/graphql", async () => ({
   setLibraryRestricted: vi.fn(),
   setLibraryRoots: vi.fn(),
   setLiveSourceConfig: vi.fn(),
+  setScheduleEnabled: vi.fn(),
+  setScheduleTrigger: vi.fn(),
   setScraperCredential: vi.fn(),
   setSkipDetectionEnabled: vi.fn(),
   validateScraperCredential: vi.fn(),
@@ -665,6 +673,92 @@ describe("Console Libraries scan", () => {
 
     const card = await screen.findByRole("article", { name: "Library" });
     expect(within(card).getByRole("switch", { name: /Show on Home/ })).not.toBeChecked();
+  });
+
+  describe("scan timer (CORE-1134)", () => {
+    function scanSchedule(overrides: Partial<ScheduleInfo> = {}): ScheduleInfo {
+      return {
+        id: "scan:library-1",
+        jobKind: "scan",
+        enabled: true,
+        orphaned: false,
+        nextDue: "",
+        lastEnqueued: "",
+        trigger: { kind: "every", n: 12, unit: "hours", weekday: 0, hour: 0, minute: 0 },
+        ...overrides,
+      };
+    }
+
+    beforeEach(() => {
+      vi.mocked(fetchSchedules).mockResolvedValue([scanSchedule()]);
+    });
+
+    it("turns a Library's scan timer off and says so on the card", async () => {
+      const user = userEvent.setup();
+      vi.mocked(fetchWatcherStatus).mockResolvedValueOnce([
+        { libraryID: "library-1", title: "Library", state: "unavailable" },
+      ]);
+      vi.mocked(setScheduleEnabled).mockResolvedValue({ id: "scan:library-1", enabled: false });
+      renderLibraries();
+
+      const card = await screen.findByRole("article", { name: "Library" });
+      const toggle = await within(card).findByRole("switch", { name: /Scan on a timer/ });
+      expect(toggle).toBeChecked();
+      expect(within(card).getByText("Rescans every 12 hours")).toBeInTheDocument();
+
+      toggle.focus();
+      await user.keyboard(" ");
+
+      await waitFor(() => expect(setScheduleEnabled).toHaveBeenCalledWith("scan:library-1", false));
+      await waitFor(() =>
+        expect(within(card).getByRole("switch", { name: /Scan on a timer/ })).not.toBeChecked(),
+      );
+      expect(within(card).getByText("Rescan after adding files")).toBeInTheDocument();
+      expect(within(card).queryByLabelText("How often")).toBeNull();
+    });
+
+    it("changes how often a Library's scan timer runs", async () => {
+      const user = userEvent.setup();
+      vi.mocked(setScheduleTrigger).mockResolvedValue(
+        scanSchedule({
+          trigger: { kind: "every", n: 6, unit: "hours", weekday: 0, hour: 0, minute: 0 },
+        }),
+      );
+      renderLibraries();
+
+      const card = await screen.findByRole("article", { name: "Library" });
+      const interval = await within(card).findByLabelText("How often");
+      expect(interval).toHaveTextContent("Every 12 hours");
+      await user.click(interval);
+      await user.click(await screen.findByRole("option", { name: "Every 6 hours" }));
+
+      await waitFor(() =>
+        expect(setScheduleTrigger).toHaveBeenCalledWith("scan:library-1", {
+          kind: "every",
+          n: 6,
+          unit: "hours",
+        }),
+      );
+      await waitFor(() =>
+        expect(within(card).getByLabelText("How often")).toHaveTextContent("Every 6 hours"),
+      );
+    });
+
+    it("keeps the switch where it was when the server refuses the change", async () => {
+      const user = userEvent.setup();
+      vi.mocked(setScheduleEnabled).mockRejectedValue(new Error("admin session required"));
+      renderLibraries();
+
+      const card = await screen.findByRole("article", { name: "Library" });
+      const toggle = await within(card).findByRole("switch", { name: /Scan on a timer/ });
+      toggle.focus();
+      await user.keyboard(" ");
+
+      expect(
+        await within(card).findByText("The scan timer was not saved. Try again."),
+      ).toBeInTheDocument();
+      expect(within(card).getByRole("switch", { name: /Scan on a timer/ })).toBeChecked();
+    });
   });
 
   it("restricts a Library from an unlocked session and reloads the list (CORE-2463)", async () => {
