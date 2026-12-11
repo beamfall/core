@@ -76,6 +76,12 @@ type unixOutput struct {
 	gate    <-chan struct{}
 	done    chan struct{}
 	loops   sync.WaitGroup
+	// slots bounds the uploads handled at once to the endpoint's limit.
+	// FFmpeg finishes a write into the socket buffer and moves on without
+	// waiting for it to be read, so under slow storage more connections can
+	// be waiting than the limit allows: they wait here for a slot instead
+	// of tripping the limit and failing the run (CORE-3963).
+	slots chan struct{}
 
 	mu       sync.Mutex
 	reusable []*net.UnixListener
@@ -137,6 +143,7 @@ func startUnixOutput(ep *endpoint, sink *liveSink, first int, peerUID func(*net.
 		peerUID:    peerUID,
 		gate:       gate,
 		done:       make(chan struct{}),
+		slots:      make(chan struct{}, liveUploadConcurrency),
 		segments:   make(map[int]*net.UnixListener),
 		next:       first,
 		conns:      make(map[*net.UnixConn]struct{}),
@@ -345,6 +352,14 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 		o.e.Abort()
 		return
 	}
+	select {
+	case o.slots <- struct{}{}:
+	case <-o.done:
+		return
+	case <-o.e.Failed():
+		return
+	}
+	defer func() { <-o.slots }()
 	if _, err := o.e.enter(true); err != nil {
 		if err == errUploadConcurrency {
 			o.e.uploadFailure(err)
