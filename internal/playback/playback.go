@@ -586,7 +586,7 @@ type TrackPreferences struct {
 // item. Its tokens follow the current item's target and lifetime rules.
 type NextInfo struct {
 	MediaID string `json:"mediaID"`
-	// Title, Artist and ArtworkURL let a client show an Up Next card
+	// Title, Artist and ArtworkURL let a client render an Up Next card
 	// without a catalog read of its own (CORE-3350). All three are optional:
 	// Artist is filled only when the item's Library plugin declares an artist
 	// relation and one is linked, and ArtworkURL only when the item has stored
