@@ -5,6 +5,7 @@ import { EntityMultiPicker } from "@/components/beamfall/EntityPicker";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   ManageSection,
   ManageTable,
   TableSkeletonRows,
@@ -140,6 +141,7 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
   const [includeTrashed, setIncludeTrashed] = useState(false);
   const [selectedID, setSelectedID] = useState("");
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // New-collection form state.
   const [newName, setNewName] = useState("");
@@ -152,6 +154,7 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
   const load = useCallback(
     async (id: string, trashed: boolean) => {
       const generation = ++loadGeneration.current;
+      setLoadFailed(false);
       setError("");
       if (!id) {
         setCollections([]);
@@ -163,7 +166,7 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
         const next = await fetchCollections(id, trashed);
         if (loadGeneration.current === generation) setCollections(next);
       } catch {
-        if (loadGeneration.current === generation) setError(t("collectionsUnavailable"));
+        if (loadGeneration.current === generation) setLoadFailed(true);
       } finally {
         if (loadGeneration.current === generation) setLoading(false);
       }
@@ -330,6 +333,9 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
               )}
             </TableBody>
           </ManageTable>
+        )}
+        {loadFailed && (
+          <ErrorState message="collectionsUnavailable" onRetry={() => void reload()} />
         )}
         <ErrorLine message={error} />
 
@@ -754,12 +760,14 @@ function SmartCollections({ libraryID }: { libraryID: string }) {
   const [smart, setSmart] = useState<SmartCollectionInfo[]>([]);
   const [loading, setLoading] = useState(Boolean(libraryID));
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selectedID, setSelectedID] = useState<string>("");
   const loadGeneration = useRef(0);
 
   const load = useCallback(
     async (id: string) => {
       const generation = ++loadGeneration.current;
+      setLoadFailed(false);
       setError("");
       if (!id) {
         setSmart([]);
@@ -771,7 +779,7 @@ function SmartCollections({ libraryID }: { libraryID: string }) {
         const next = await fetchSmartCollections(id);
         if (loadGeneration.current === generation) setSmart(next);
       } catch {
-        if (loadGeneration.current === generation) setError(t("collectionsUnavailable"));
+        if (loadGeneration.current === generation) setLoadFailed(true);
       } finally {
         if (loadGeneration.current === generation) setLoading(false);
       }
@@ -857,6 +865,9 @@ function SmartCollections({ libraryID }: { libraryID: string }) {
               )}
             </TableBody>
           </ManageTable>
+        )}
+        {loadFailed && (
+          <ErrorState message="collectionsUnavailable" onRetry={() => void load(libraryID)} />
         )}
         <ErrorLine message={error} />
         <div className="mt-3 border-t pt-3">

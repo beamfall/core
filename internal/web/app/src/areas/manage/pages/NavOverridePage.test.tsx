@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -214,5 +214,23 @@ describe("NavOverridePage", () => {
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Reset all" }));
     expect(resetNavOverride).toHaveBeenCalled();
+  });
+});
+
+describe("NavOverridePage CORE-0060 recovery", () => {
+  it("offers Try again when the override fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchNavOverride).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(
+      await screen.findByText("Navigation overrides are unavailable right now."),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Navigation overrides are unavailable right now."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchNavOverride).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

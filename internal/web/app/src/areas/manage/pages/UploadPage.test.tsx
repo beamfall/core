@@ -210,3 +210,21 @@ describe("UploadPage", () => {
     expect(await lastRow.findByText(/may have been placed/)).toBeInTheDocument();
   });
 });
+
+describe("UploadPage CORE-0060 recovery", () => {
+  it("offers Try again when the Libraries fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchLibraries).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <UploadPage />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Libraries are unavailable.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Libraries are unavailable.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

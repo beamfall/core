@@ -11,6 +11,7 @@ import {
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageField,
   ManageInlineForm,
@@ -88,11 +89,13 @@ export function LibrariesPage({ renameEnabled }: { renameEnabled: boolean }) {
   const [plugins, setPlugins] = useState<PluginSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [createError, setCreateError] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newPlugin, setNewPlugin] = useState(NONE);
 
   const load = useCallback(async () => {
+    setLoadFailed(false);
     setError("");
     setLoading(true);
     try {
@@ -100,7 +103,7 @@ export function LibrariesPage({ renameEnabled }: { renameEnabled: boolean }) {
       setLibraries(libs);
       setPlugins(plugs);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("couldNotUpdateLibrary"));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -176,6 +179,9 @@ export function LibrariesPage({ renameEnabled }: { renameEnabled: boolean }) {
             </div>
           )}
         </div>
+        {loadFailed && (
+          <ErrorState message="convertLibrariesUnavailable" onRetry={() => void load()} />
+        )}
         <ErrorLine message={error} />
       </ManageSection>
 

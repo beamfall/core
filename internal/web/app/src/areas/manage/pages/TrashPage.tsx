@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -120,17 +121,19 @@ export function TrashPage() {
   const [restoringID, setRestoringID] = useState("");
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadGeneration = useRef(0);
 
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
+    setLoadFailed(false);
     setError("");
     setLoading(true);
     try {
       const next = await fetchTrashList();
       if (loadGeneration.current === generation) setEntries(next);
     } catch {
-      if (loadGeneration.current === generation) setError(t("trashUnavailable"));
+      if (loadGeneration.current === generation) setLoadFailed(true);
     } finally {
       if (loadGeneration.current === generation) setLoading(false);
     }
@@ -227,6 +230,7 @@ export function TrashPage() {
             </ManageTable>
           )}
         </div>
+        {loadFailed && <ErrorState message="trashUnavailable" onRetry={() => void load()} />}
         <ErrorLine message={error} />
       </ManageSection>
 
@@ -351,20 +355,20 @@ function DuplicateCopiesSection({ reloadKey }: { reloadKey: number }) {
   const t = useT();
   const [sets, setSets] = useState<DuplicateCopySet[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadGeneration = useRef(0);
 
   // A generation guard keeps a slower, older request (from before an undone
   // merge) from overwriting the latest report.
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
-    setError("");
+    setLoadFailed(false);
     setLoading(true);
     try {
       const next = await fetchDuplicateCopies();
       if (loadGeneration.current === generation) setSets(next);
     } catch {
-      if (loadGeneration.current === generation) setError(t("duplicateCopiesUnavailable"));
+      if (loadGeneration.current === generation) setLoadFailed(true);
     } finally {
       if (loadGeneration.current === generation) setLoading(false);
     }
@@ -388,7 +392,7 @@ function DuplicateCopiesSection({ reloadKey }: { reloadKey: number }) {
         </Button>
       }
     >
-      {!loading && !error && sets.length === 0 ? (
+      {!loading && !loadFailed && sets.length === 0 ? (
         <EmptyLine message={t("duplicateCopiesEmpty")} />
       ) : (
         <ManageTable>
@@ -428,7 +432,9 @@ function DuplicateCopiesSection({ reloadKey }: { reloadKey: number }) {
           </TableBody>
         </ManageTable>
       )}
-      <ErrorLine message={error} />
+      {loadFailed && (
+        <ErrorState message="duplicateCopiesUnavailable" onRetry={() => void load()} />
+      )}
     </ManageSection>
   );
 }
@@ -597,15 +603,15 @@ function ActivitySection({
   const t = useT();
   const [entries, setEntries] = useState<ActivityRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
-    setError("");
+    setLoadFailed(false);
     setLoading(true);
     try {
       setEntries(await fetchActivityRecords(undefined, 0, TRASH_ACTIVITY_LIMIT));
     } catch {
-      setError(t("activityLogUnavailable"));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -683,7 +689,7 @@ function ActivitySection({
           </TableBody>
         </ManageTable>
       )}
-      <ErrorLine message={error} />
+      {loadFailed && <ErrorState message="activityLogUnavailable" onRetry={() => void load()} />}
     </ManageSection>
   );
 }

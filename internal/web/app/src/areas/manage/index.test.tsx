@@ -209,7 +209,7 @@ describe("Manage identity boundary", () => {
       currentLoad.reject(new Error("current load failed"));
       await currentLoad.promise.catch(() => {});
     });
-    expect(await screen.findByText("current load failed")).toBeVisible();
+    expect(await screen.findByText("Libraries are unavailable.")).toBeVisible();
     expect(document.querySelectorAll("[data-library-skeleton]")).toHaveLength(0);
     expect(screen.queryByText("Departed library")).toBeNull();
   });

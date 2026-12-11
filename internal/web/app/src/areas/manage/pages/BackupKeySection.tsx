@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { withAdminEpoch } from "@/areas/console/adminEpoch";
-import { ErrorLine, ManageSection } from "@/components/beamfall/workbench";
+import { ErrorLine, ErrorState, ManageSection } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { ApiError, getIdentityEpochSignal } from "@/lib/api";
 import {
@@ -60,15 +60,17 @@ export function BackupKeySection() {
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState<"" | "reveal" | "confirm">("");
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const loadStatus = useCallback(() => {
     const signal = scope();
+    setLoadFailed(false);
     fetchBackupKeyStatus(signal)
       .then((next) => {
         if (!signal.aborted) setStatus(next);
       })
       .catch(() => {
-        if (!signal.aborted) setError(t("backupKeyUnavailable"));
+        if (!signal.aborted) setLoadFailed(true);
       });
   }, [scope, t]);
 
@@ -175,7 +177,7 @@ export function BackupKeySection() {
     }
   };
 
-  if (!confirmed && !status?.pending && !error) return null;
+  if (!confirmed && !status?.pending && !error && !loadFailed) return null;
 
   return (
     <ManageSection title={t("backupKeyHeading")} lead={t("backupKeyLead")}>
@@ -224,6 +226,7 @@ export function BackupKeySection() {
             )}
           </div>
         ) : null}
+        {loadFailed && <ErrorState message="backupKeyUnavailable" onRetry={() => loadStatus()} />}
         <ErrorLine message={error} />
       </div>
     </ManageSection>

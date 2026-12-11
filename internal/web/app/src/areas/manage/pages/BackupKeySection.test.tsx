@@ -215,3 +215,19 @@ describe("BackupKeySection (CORE-2032)", () => {
     });
   });
 });
+
+describe("BackupKeySection CORE-0060 recovery", () => {
+  it("offers Try again when the key status fails to load (CORE-0060)", async () => {
+    mockStatus.mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderSection();
+    expect(await screen.findByText("The backup key status could not be loaded.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("The backup key status could not be loaded."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(mockStatus.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

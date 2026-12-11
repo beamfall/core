@@ -5,6 +5,7 @@ import { EntityMultiPicker, EntityPicker } from "@/components/beamfall/EntityPic
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   ManageField,
   ManageInlineForm,
   ManageSection,
@@ -136,8 +137,10 @@ export function TagsPage() {
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadFailed(false);
     setError("");
     setLoading(true);
     try {
@@ -145,7 +148,7 @@ export function TagsPage() {
       // share one query; the live filter happens client-side in treeOrder.
       setTags(await fetchTags(true));
     } catch {
-      setError(t("tagsUnavailable"));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -171,6 +174,7 @@ export function TagsPage() {
         }
       >
         <TagTable tags={liveTags} loading={loading} onChanged={load} onError={setError} />
+        {loadFailed && <ErrorState message="tagsUnavailable" onRetry={() => void load()} />}
         <ErrorLine message={error} />
         <CreateTagForm tags={liveTags} onChanged={load} onError={setError} />
       </ManageSection>

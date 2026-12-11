@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EmptyLine, ErrorLine, ManageSection } from "@/components/beamfall/workbench";
+import { EmptyLine, ErrorLine, ErrorState, ManageSection } from "@/components/beamfall/workbench";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,6 +48,7 @@ export function UnmatchedPage() {
   const [libraryID, setLibraryID] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [notice, setNotice] = useState("");
   const [activeKey, setActiveKey] = useState("");
   // The first file path of each group's first item, keyed by mediaID: it
@@ -72,6 +73,7 @@ export function UnmatchedPage() {
   const loads = useRef(0);
   const load = useCallback(async () => {
     const mine = ++loads.current;
+    setLoadFailed(false);
     setLoading(true);
     try {
       const [queue, libs] = await Promise.all([fetchUnmatchedQueuePages(), fetchLibraries()]);
@@ -83,7 +85,7 @@ export function UnmatchedPage() {
       return true;
     } catch {
       if (mine !== loads.current) return true;
-      setError(t("unmatchedUnavailable"));
+      setLoadFailed(true);
       return false;
     } finally {
       if (mine === loads.current) setLoading(false);
@@ -231,6 +233,7 @@ export function UnmatchedPage() {
           </div>
         }
       >
+        {loadFailed && <ErrorState message="unmatchedUnavailable" onRetry={() => void load()} />}
         <ErrorLine message={error} />
         {notice && (
           <p className="mb-2 text-sm text-muted-foreground" role="status">

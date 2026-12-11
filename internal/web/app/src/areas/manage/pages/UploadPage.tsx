@@ -2,6 +2,7 @@ import { type DragEvent, useEffect, useRef, useState } from "react";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   ManageSection,
   ManageTable,
   StatusBadge,
@@ -78,18 +79,21 @@ export function UploadPage() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const [libsFailed, setLibsFailed] = useState(false);
+  const [libsTry, setLibsTry] = useState(0);
 
   useEffect(() => {
+    setLibsFailed(false);
     void (async () => {
       try {
         const libs = await fetchLibraries();
         setLibraries(libs);
         if (libs.length > 0) setLibraryID(libs[0].id);
       } catch {
-        setError(t("convertLibrariesUnavailable"));
+        setLibsFailed(true);
       }
     })();
-  }, [t]);
+  }, [libsTry]);
 
   const patch = (key: string, change: Partial<UploadRow>) =>
     setRows((current) =>
@@ -309,6 +313,12 @@ export function UploadPage() {
                 }}
               />
             </div>
+          )}
+          {libsFailed && (
+            <ErrorState
+              message="convertLibrariesUnavailable"
+              onRetry={() => setLibsTry((n) => n + 1)}
+            />
           )}
           <ErrorLine message={error} />
         </div>

@@ -295,3 +295,45 @@ describe("TrashPage", () => {
     ]);
   });
 });
+
+describe("TrashPage CORE-0060 recovery", () => {
+  it("offers Try again when the trash list fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchTrashList).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Trash is unavailable right now.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Trash is unavailable right now.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchTrashList).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("offers Try again when duplicate copies fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchDuplicateCopies).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Couldn't load duplicate copies.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load duplicate copies.")).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchDuplicateCopies).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("offers Try again when the activity log fails to load (CORE-0060)", async () => {
+    vi.mocked(fetchActivityRecords).mockRejectedValueOnce(new Error("down"));
+    const user = userEvent.setup();
+    renderPage();
+    expect(
+      await screen.findByText("The activity log is unavailable right now."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("The activity log is unavailable right now."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(vi.mocked(fetchActivityRecords).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

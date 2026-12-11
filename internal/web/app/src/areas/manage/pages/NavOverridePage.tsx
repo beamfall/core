@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -113,8 +114,10 @@ export function NavOverridePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadFailed(false);
     setError("");
     setLoading(true);
     try {
@@ -127,7 +130,7 @@ export function NavOverridePage() {
       setOverride(ov);
       setHistory(hist);
     } catch {
-      setError(t("navOverrideUnavailable"));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -227,6 +230,7 @@ export function NavOverridePage() {
           saving={saving}
           onApply={apply}
         />
+        {loadFailed && <ErrorState message="navOverrideUnavailable" onRetry={() => void load()} />}
         <ErrorLine message={error} />
       </ManageSection>
 

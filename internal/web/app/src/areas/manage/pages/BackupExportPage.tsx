@@ -3,6 +3,7 @@ import { withAdminEpoch } from "@/areas/console/adminEpoch";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -169,6 +170,7 @@ function BackupHistorySection({
   const [running, setRunning] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   // Per-row fresh verify result keyed by set directory; the row's own state
   // (valid/error) is the last verify — this is the operator-triggered re-check.
   const [verifying, setVerifying] = useState<string | null>(null);
@@ -187,6 +189,7 @@ function BackupHistorySection({
       return;
     }
     const { current, signal } = beginRequest();
+    setLoadFailed(false);
     setError("");
     setLoading(true);
     try {
@@ -200,7 +203,7 @@ function BackupHistorySection({
       }
     } catch {
       if (!current()) return;
-      setError(t("backupHistoryUnavailable"));
+      setLoadFailed(true);
     } finally {
       if (current()) setLoading(false);
     }
@@ -372,6 +375,9 @@ function BackupHistorySection({
           </div>
         )}
 
+        {loadFailed && (
+          <ErrorState message="backupHistoryUnavailable" onRetry={() => void loadHistory()} />
+        )}
         <ErrorLine message={error} />
       </div>
     </ManageSection>

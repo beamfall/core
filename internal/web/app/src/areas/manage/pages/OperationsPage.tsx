@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   EmptyLine,
   ErrorLine,
+  ErrorState,
   HelpTip,
   ManageSection,
   ManageTable,
@@ -89,16 +90,16 @@ function JobsSection() {
   const t = useT();
   const [jobs, setJobs] = useState<JobInfo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(
     async (quiet = false) => {
-      setError("");
+      setLoadFailed(false);
       if (!quiet) setLoading(true);
       try {
         setJobs(await fetchJobs());
       } catch {
-        setError(t("jobsUnavailable"));
+        setLoadFailed(true);
       } finally {
         if (!quiet) setLoading(false);
       }
@@ -169,7 +170,7 @@ function JobsSection() {
           </TableBody>
         </ManageTable>
       )}
-      <ErrorLine message={error} />
+      {loadFailed && <ErrorState message="jobsUnavailable" onRetry={() => void load()} />}
     </ManageSection>
   );
 }
@@ -180,8 +181,10 @@ function SchedulesSection() {
   const [loading, setLoading] = useState(true);
   const [libraryTitles, setLibraryTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadFailed(false);
     setError("");
     setLoading(true);
     // Titles only label rows; without them a row shows its raw schedule ID.
@@ -193,7 +196,7 @@ function SchedulesSection() {
     try {
       setSchedules(await fetchSchedules());
     } catch {
-      setError(t("schedulesUnavailable"));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -265,6 +268,7 @@ function SchedulesSection() {
           </div>
         )}
       </div>
+      {loadFailed && <ErrorState message="schedulesUnavailable" onRetry={() => void load()} />}
       <ErrorLine message={error} />
     </ManageSection>
   );
@@ -472,15 +476,15 @@ function WatcherSection() {
   const t = useT();
   const [statuses, setStatuses] = useState<WatcherStatusInfo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
-    setError("");
+    setLoadFailed(false);
     setLoading(true);
     try {
       setStatuses(await fetchWatcherStatus());
     } catch {
-      setError(t("watcherStatusUnavailable"));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -530,7 +534,7 @@ function WatcherSection() {
           </TableBody>
         </ManageTable>
       )}
-      <ErrorLine message={error} />
+      {loadFailed && <ErrorState message="watcherStatusUnavailable" onRetry={() => void load()} />}
     </ManageSection>
   );
 }
