@@ -32,6 +32,11 @@ type scanWalkState struct {
 	metadataCapability MetadataHydrationCapability
 	imageDeriver       ImageDeriver
 	libraryPluginID    string
+	// familyScope is the Library's plugin-declared family scope (the
+	// library type's scope, e.g. a TV-shows type), forwarded verbatim in
+	// every ParseContext so the parser, not a folder name, decides by type
+	// (CORE-2433). Opaque to core.
+	familyScope string
 	// imageRule is what the walk does with still images, from the classes
 	// the Library's Plugin declares (CORE-0043, CORE-2361).
 	imageRule ImageRule
@@ -152,7 +157,7 @@ func (s *scanWalkState) directoryContext(path string) ParseContext {
 	if cached, ok := s.directoryContexts[dir]; ok {
 		return cached
 	}
-	parseContext := ParseContext{}
+	parseContext := ParseContext{FamilyScope: s.familyScope}
 	entries, err := os.ReadDir(dir)
 	if err == nil {
 		count := 0

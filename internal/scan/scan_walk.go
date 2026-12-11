@@ -115,6 +115,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			}
 		}
 		if pluginID != "" {
+			familyScope, err := st.LibraryFamilyScope(ctx, req.LibraryID)
+			if err != nil {
+				return Result{}, err
+			}
+			state.familyScope = familyScope
 			state.parser = parsers[pluginID]
 			_, state.folderPosters = state.parser.(folderPosterParser)
 			_, state.parserReadsTags = state.parser.(embeddedTagParser)
