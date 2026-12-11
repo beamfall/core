@@ -93,7 +93,7 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 	st := storetest.Open(t)
 	if err := st.EnrollDevice(t.Context(),
 		store.Device{ID: "device-app-viewer", Name: "App Viewer", Role: store.DeviceRoleViewer, DistributionClass: store.DeviceDistributionAppStore, SecretHash: store.HashDeviceSecret("app-v-secret")},
-		store.Session{ID: "session-app-viewer", DeviceID: "device-app-viewer", ProfileID: "profile-default"},
+		store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-app-viewer", DeviceID: "device-app-viewer", ProfileID: "profile-default"},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 	}
 	if err := st.EnrollDevice(t.Context(),
 		store.Device{ID: "device-surface-managed", Name: "Managed Viewer", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("managed-secret")},
-		store.Session{ID: "session-surface-managed", DeviceID: "device-surface-managed", ProfileID: managedProfile.ID},
+		store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-surface-managed", DeviceID: "device-surface-managed", ProfileID: managedProfile.ID},
 	); err != nil {
 		t.Fatal(err)
 	}

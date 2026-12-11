@@ -712,6 +712,11 @@ const (
 // while staying byte-stable (deterministic) across re-seeds.
 var acceptanceAdminWindowEnd = time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// SeedSessionExpiry is the far-future expiry for seeded and test-built Sessions:
+// a zero ExpiresAt reads as expired (CORE-0556), so a Session that must stay
+// valid names one.
+var SeedSessionExpiry = acceptanceAdminWindowEnd
+
 func acceptanceSeed(dataDir string) seedData {
 	seedTime := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
 
@@ -1293,6 +1298,11 @@ func insertSeedCatalog(ctx context.Context, tx *sql.Tx, seed seedData) error {
 		}
 	}
 	for _, session := range seed.sessions {
+		// A zero expiry reads as expired (CORE-0556); seeded sessions that name
+		// no expiry get the same far-future bound as the Console admin window.
+		if session.ExpiresAt.IsZero() {
+			session.ExpiresAt = SeedSessionExpiry
+		}
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			session.ID, session.DeviceID, session.ProfileID, boolInt(session.Revealed), nullableMillis(session.ExpiresAt), nullableMillis(session.AdminUntil), SessionKindEnrolled,

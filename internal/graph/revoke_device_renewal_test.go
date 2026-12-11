@@ -86,7 +86,7 @@ func TestRevokeDeviceAbortsTranscodeAfterSessionRenewal(t *testing.T) {
 
 	// Renewing the device session deletes session-default and its stream_token_ledger rows,
 	// leaving the running HLS transcode attached only by device ID.
-	if _, err := st.RenewDeviceSession(ctx, oldScope.DeviceID, "session-renewed", time.Now().UTC().Add(time.Hour)); err != nil {
+	if _, err := st.RenewDeviceSession(ctx, oldScope.DeviceID, "session-renewed", store.SeedSessionExpiry.Add(24*time.Hour)); err != nil {
 		t.Fatalf("RenewDeviceSession: %v", err)
 	}
 
@@ -304,7 +304,7 @@ func TestRevokeAllDevicesSignalsBeforeAuditAndDrainsTeardowns(t *testing.T) {
 			// The first encoder must be found by device ID. The second matches
 			// both device and session and must be counted once.
 			const renewedID store.SessionID = "session-first-renewed"
-			renewed, err := st.RenewDeviceSession(ctx, first.deviceID, renewedID, time.Now().Add(time.Hour))
+			renewed, err := st.RenewDeviceSession(ctx, first.deviceID, renewedID, store.SeedSessionExpiry.Add(24*time.Hour))
 			if err != nil || renewed.ID != renewedID {
 				t.Fatalf("first session renewal = %q, %v, want %q", renewed.ID, err, renewedID)
 			}

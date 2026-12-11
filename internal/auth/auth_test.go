@@ -451,6 +451,29 @@ func TestScopeRejectsExpiredSession(t *testing.T) {
 	}
 }
 
+// TestScopeRejectsZeroExpirySession: a session row with no expires_at must
+// read as expired, not as a never-expiring credential (CORE-0556).
+func TestScopeRejectsZeroExpirySession(t *testing.T) {
+	// feature:session-lifecycle
+	st := storetest.Open(t)
+	err := st.EnrollDevice(
+		context.Background(),
+		store.Device{ID: "device-zero", Name: "Zero", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("zero-secret")},
+		store.Session{ID: "session-zero", DeviceID: "device-zero", ProfileID: "profile-default"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewServiceWithClock(st, func() time.Time { return time.Unix(99, 0).UTC() })
+
+	if _, err := service.Scope(context.Background(), "session-zero"); !errors.Is(err, store.ErrSessionExpired) {
+		t.Fatalf("Scope err = %v, want ErrSessionExpired", err)
+	}
+	if _, err := service.ScopeFromRequest(context.Background(), authenticatedRequest("session-zero", "device-zero", "zero-secret")); !errors.Is(err, store.ErrSessionExpired) {
+		t.Fatalf("ScopeFromRequest err = %v, want ErrSessionExpired", err)
+	}
+}
+
 func TestScopeAcceptsUnexpiredSession(t *testing.T) {
 	st := storetest.Open(t)
 	err := st.EnrollDevice(
