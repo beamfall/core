@@ -48,6 +48,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "scheme", Kind: "string"},
 		{Name: "value", Kind: "string"},
 	},
+	"rotatemedia": {
+		{Name: "mediaID", Kind: "string"},
+		{Name: "quarterTurns", Kind: "int"},
+	},
 	"addpathpickerroot": {
 		{Name: "path", Kind: "string"},
 	},

@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
 	"io"
 	"path/filepath"
@@ -55,7 +56,10 @@ type stillSource struct {
 	// FFmpeg's autorotation off; 0 leaves orientation to FFmpeg (HEIF/AVIF
 	// transforms, formats without orientation, unparsed sources).
 	orientation int
-	colour      stillColour
+	// turns is a manager's extra clockwise quarter turns (0 to 3), applied
+	// after orientation (CORE-2991). It comes from the request, not the file.
+	turns  int
+	colour stillColour
 }
 
 func bytesReaderAt(b []byte) io.ReaderAt { return bytes.NewReader(b) }
@@ -684,6 +688,36 @@ func inspectWebP(r io.ReaderAt, size int64) stillSource {
 		}
 	}
 	return src
+}
+
+type quarterTurnsKey struct{}
+
+// WithQuarterTurns asks ScaleImage and ScaleArtwork to rotate the derivative
+// clockwise by n quarter turns after applying the source's own orientation
+// (CORE-2991). The original file is never modified.
+func WithQuarterTurns(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, quarterTurnsKey{}, ((n%4)+4)%4)
+}
+
+func quarterTurnsFrom(ctx context.Context) int {
+	n, _ := ctx.Value(quarterTurnsKey{}).(int)
+	return n
+}
+
+// QuarterTurnsFromContext reads what WithQuarterTurns set (0 when unset).
+func QuarterTurnsFromContext(ctx context.Context) int { return quarterTurnsFrom(ctx) }
+
+// turnFilter returns the filter for n clockwise quarter turns.
+func turnFilter(n int) string {
+	switch n {
+	case 1:
+		return "transpose=clock"
+	case 2:
+		return "hflip,vflip"
+	case 3:
+		return "transpose=cclock"
+	}
+	return ""
 }
 
 // orientationFilter returns the filter that makes an EXIF-oriented image

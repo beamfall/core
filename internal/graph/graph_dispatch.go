@@ -532,6 +532,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	168: dispatchFieldBlock168,
 	169: dispatchFieldBlock169,
 	170: dispatchFieldBlock170,
+	171: dispatchFieldBlock171,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -542,6 +543,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"pluginsurfaces":                      newFieldHandler("pluginSurfaces", "pluginSurfaces", fieldRead, roleSession, 168),
 	"pluginsurfacequery":                  newFieldHandler("pluginSurfaceQuery", "pluginSurfaceQuery", fieldRead, roleSession, 168),
 	"invokepluginsurfaceaction":           newFieldHandler("invokePluginSurfaceAction", "invokePluginSurfaceAction", fieldMutation, roleSession, 168),
+	"rotatemedia":                         newFieldHandler("rotateMedia", "rotateMedia", fieldMutation, roleSession|roleManager, 171),
 	"livesourceconfig":                    newFieldHandler("liveSourceConfig", "liveSourceConfig", fieldRead, roleSession|roleAdmin, 169),
 	"setlivesourceconfig":                 newFieldHandler("setLiveSourceConfig", "setLiveSourceConfig", fieldMutation, roleSession|roleAdmin, 169),
 
@@ -5516,6 +5518,20 @@ func dispatchFieldBlock170(dispatch *fieldDispatchContext) response {
 	if fields["reorderparts"] {
 		result, err := h.reorderParts(ctx, scope, req)
 		if resp := resolveField(dispatch, "reorderparts", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock171 resolves the manager-gated photo orientation override
+// (CORE-2991, resolver in graph_media_rotate.go).
+func dispatchFieldBlock171(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["rotatemedia"] {
+		media, err := h.rotateMedia(ctx, scope, req)
+		if resp := resolveField(dispatch, "rotatemedia", media, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

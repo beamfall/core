@@ -360,6 +360,7 @@ var resultTypes = map[string]any{
 	"fixmatch":                           MediaInfo{},
 	"clearmediaordinal":                  false,
 	"addmediaexternalid":                 MediaInfo{},
+	"rotatemedia":                        MediaInfo{},
 	"dismissunmatched":                   deleteLibraryResult{},
 	"createmediafromunmatched":           MediaInfo{},
 	"suppressunmatched":                  deleteLibraryResult{},

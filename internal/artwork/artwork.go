@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 )
@@ -851,7 +852,16 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 	}
 	defer unlock()
 	marker := poster + ".source-fingerprint"
+	turns, err := s.store.MediaOrientationOverride(ctx, id)
+	if err != nil {
+		return err
+	}
 	stamp := imageDerivativeVersion + ":" + fingerprint
+	if turns != 0 {
+		// A manager's rotation (CORE-2991) is part of what the derivatives
+		// are made from, so changing it regenerates them.
+		stamp += ":r" + strconv.Itoa(turns)
+	}
 	buckets := []string{"w400", "w1920"}
 	// #nosec G304 -- marker is derived from the server-owned artwork root and validated Media ID.
 	data, err := os.ReadFile(marker)
@@ -891,15 +901,21 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 			buckets = missing
 		}
 	} else {
-		data, err := s.scaler.ScaleArtwork(ctx, path, posterWidth, false)
+		data, err := s.scaler.ScaleArtwork(ffmpeg.WithQuarterTurns(ctx, turns), path, posterWidth, false)
 		if err != nil {
 			_ = s.setPreviewUnavailable(ctx, id, true)
 			return fmt.Errorf("decoding image preview for %s: %w", id, err)
 		}
 		outputs = append(outputs, imageOutput{poster, data}, imageOutput{generatedMarkerPath(poster), nil})
 	}
+	bucketCtx := ctx
+	if !keepPoster {
+		// Buckets cut from the original need the rotation too; buckets cut
+		// from a kept poster inherit whatever that poster already shows.
+		bucketCtx = ffmpeg.WithQuarterTurns(ctx, turns)
+	}
 	for _, bucket := range buckets {
-		data, err := s.scaler.ScaleArtwork(ctx, bucketSource, bucketWidths[bucket], false)
+		data, err := s.scaler.ScaleArtwork(bucketCtx, bucketSource, bucketWidths[bucket], false)
 		if err != nil {
 			_ = s.setPreviewUnavailable(ctx, id, true)
 			return fmt.Errorf("generating image derivative %s for %s: %w", bucket, id, err)
@@ -928,6 +944,33 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 		return err
 	}
 	return s.setPreviewUnavailable(ctx, id, false)
+}
+
+// RotateImage turns a photo's derivatives by quarterTurns clockwise (negative
+// is counter-clockwise) without touching the original file (CORE-2991). The
+// override is stored first so a rescan keeps it; the poster and buckets are
+// then rebuilt from the file's primary part. It returns the new total, 0 to 3.
+func (s *Service) RotateImage(ctx context.Context, id store.MediaID, quarterTurns int) (int, error) {
+	serverFilter := store.LibraryFilter{Revealed: true, AllLibraries: true}
+	media, err := s.store.Media(ctx, id, serverFilter)
+	if err != nil {
+		return 0, store.ValidationError("media not found")
+	}
+	if media.Class != store.MediaClassImage {
+		return 0, store.ValidationError("only photos can be rotated")
+	}
+	file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
+	if err != nil {
+		return 0, fmt.Errorf("loading primary file for %s: %w", id, err)
+	}
+	if file.Path == "" || file.ContentFingerprint == "" {
+		return 0, store.ValidationError("photo has no readable file")
+	}
+	total, err := s.store.RotateMediaOrientation(ctx, id, quarterTurns)
+	if err != nil {
+		return 0, err
+	}
+	return total, s.DeriveImage(ctx, id, file.Path, file.ContentFingerprint)
 }
 
 func (s *Service) setPreviewUnavailable(ctx context.Context, id store.MediaID, unavailable bool) error {
@@ -1072,7 +1115,11 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 		if s.scaler == nil {
 			return errors.New("no image scaler configured")
 		}
-		data, err = s.scaler.ScaleArtwork(ctx, file.Path, posterWidth, false)
+		turns, turnsErr := s.store.MediaOrientationOverride(ctx, id)
+		if turnsErr != nil {
+			return turnsErr
+		}
+		data, err = s.scaler.ScaleArtwork(ffmpeg.WithQuarterTurns(ctx, turns), file.Path, posterWidth, false)
 		_ = s.setPreviewUnavailable(ctx, id, err != nil)
 		if err != nil {
 			return fmt.Errorf("decoding image preview for %s: %w", id, err)

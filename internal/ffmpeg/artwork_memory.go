@@ -31,6 +31,7 @@ func (r *Runner) ScaleArtwork(ctx context.Context, src string, width int, png bo
 	if err != nil {
 		return nil, err
 	}
+	still.turns = quarterTurnsFrom(ctx)
 	if still.preview != nil {
 		return r.scaleArtwork(ctx, "pipe:0", "pipe", bytes.NewReader(still.preview), confinement{}, still, width, png)
 	}

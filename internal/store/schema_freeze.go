@@ -180,7 +180,9 @@ package store
 // Encrypted-library 0027 (CORE-3137) mirrors catalog 0167's media_file Part pin.
 // Encrypted-library 0028 (CORE-2988) mirrors catalog 0168's Collection shares,
 // read only by Collection visibility checks.
+// Encrypted-library 0029 (CORE-2991) mirrors catalog 0169's photo orientation
+// override, read by primary key while deriving artwork.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 28
+	schemaFreezeEncryptedLibraryMigrations = 29
 )

@@ -208,4 +208,6 @@ package store
 // operator Part edit sets so a rescan keeps the combined or reordered Parts.
 // CORE-2988 adds 0168_collection_share, read shares of a private Collection to
 // Profiles and shared screens, read only by Collection visibility checks.
-const schemaFreezeCatalogMigrations = 164
+// CORE-2991 adds 0169_media_orientation_override, one optional row per rotated
+// photo read by primary key while deriving artwork, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 165

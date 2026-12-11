@@ -8016,6 +8016,7 @@ var mutationFields = map[string]bool{
 	"suppressunmatched":                  true, // METAPARITY-7 (ADR-0068 §A): one scoped suppression
 	"resetunmatchedsuppression":          true, // METAPARITY-7 (ADR-0068 §A): lift one scope, siblings untouched
 	"addmediaexternalid":                 true,
+	"rotatemedia":                        true, // CORE-2991: per-Media photo orientation override
 	"setnavoverride":                     true, // WEB-5J (ADR-0061 §Layout editor): apply partial override patch
 	"resetnavoverride":                   true, // WEB-5J (ADR-0061 §Layout editor): clear all overrides
 	"restorenavoverride":                 true, // WEB-5J (ADR-0061 §Layout editor): restore a history entry
