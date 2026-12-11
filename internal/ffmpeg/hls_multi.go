@@ -111,6 +111,8 @@ func checkMultiRungCount(n int) error {
 // SharesEncode reports whether renditions of src can come from one
 // StartUploadedHLSSegmentsMulti process, without spawning anything: the
 // check that call makes before it opens a process.
+//
+//io:ignore — in-memory shape check before any spawn, not a server I/O journey.
 func (r *Runner) SharesEncode(ctx context.Context, src string, renditions []Rendition) bool {
 	if checkMultiRungCount(len(renditions)) != nil {
 		return false

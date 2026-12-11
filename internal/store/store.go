@@ -3532,6 +3532,8 @@ func (s *Store) SetMultiPartMediaDuration(ctx context.Context, id MediaID, secon
 // the (size, mtime) that hash was taken at. OK is false when no available
 // (non-missing) row exists for the path.
 type StoredFingerprint struct {
+	// MediaID is the Media the stored file belongs to (CORE-0369).
+	MediaID            MediaID
 	ContentFingerprint string
 	SizeBytes          int64
 	ModTime            time.Time
@@ -3765,7 +3767,7 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 	var mtimeMS int64
 	reader := s.catalogR
 	query := `
-		SELECT content_fingerprint, size_bytes, mtime_ms
+		SELECT media_id, content_fingerprint, size_bytes, mtime_ms
 		FROM media_file
 		WHERE path = ? AND missing_at_ms IS NULL
 	`
@@ -3779,7 +3781,7 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 		query += " AND (SELECT library_id FROM media WHERE id = media_file.media_id) = ?"
 		args = append(args, libraryID)
 	}
-	err := reader.QueryRowContext(ctx, query, args...).Scan(&fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS)
+	err := reader.QueryRowContext(ctx, query, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StoredFingerprint{}, nil
 	}

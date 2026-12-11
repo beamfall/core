@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMultiSegmentArgsSnapshot pins the dual-rung command line (CORE-0025):
@@ -144,4 +145,45 @@ func TestStartUploadedHLSSegmentsMultiRefusesLayout(t *testing.T) {
 	if !errors.Is(err, ErrMultiRungUnsupported) {
 		t.Fatalf("copied video = %v, want ErrMultiRungUnsupported", err)
 	}
+}
+
+// TestStartUploadedHLSSegmentsMultiRealEncode runs one decode into two rungs,
+// the second rung's socket directory nested in the first's, and probes each
+// rung's uploaded playlist.
+//
+// io:ffmpeg-start-uploaded-hls-segments-multi
+func TestStartUploadedHLSSegmentsMultiRealEncode(t *testing.T) {
+	src := uploadedSource(t)
+	top, first := newUnixUploadSink(t)
+	pairDir := filepath.Join(strings.TrimPrefix(first.Output, "unix:"), "pair")
+	if err := os.Mkdir(pairDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pair := listenUnixUploadSink(t, pairDir)
+	proc, err := New().StartUploadedHLSSegmentsMulti(context.Background(), src, []UploadedRungOutput{
+		{Endpoint: first, Rendition: Rendition{Height: 64, VideoKbps: 200}},
+		{Endpoint: UploadedLiveEndpoint{Output: "unix:" + pairDir, Secret: uploadSinkToken}, Rendition: Rendition{Height: 48, VideoKbps: 120}},
+	}, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.Stop()
+	deadline := time.Now().Add(60 * time.Second)
+	uploadedBoth := func() bool {
+		for _, sink := range []*uploadSink{top, pair} {
+			if !sink.uploaded("live.m3u8") || !sink.uploaded("seg00000.m4s") {
+				return false
+			}
+		}
+		return true
+	}
+	for !uploadedBoth() {
+		if time.Now().After(deadline) {
+			t.Fatal("FFmpeg did not upload both rungs' playlist and first segment within the deadline")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	proc.Stop()
+	requireUploadedStreams(t, filepath.Join(top.dir, "live.m3u8"))
+	requireUploadedStreams(t, filepath.Join(pair.dir, "live.m3u8"))
 }

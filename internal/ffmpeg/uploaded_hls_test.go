@@ -64,13 +64,20 @@ func newUnixUploadSink(t *testing.T) (*uploadSink, UploadedLiveEndpoint) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("Unix socket output is used on Linux and macOS only")
 	}
-	s := &uploadSink{dir: t.TempDir(), got: map[string]bool{}}
 	// A short directory, so every socket path fits sun_path.
 	sockets, err := os.MkdirTemp("", "bfup")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockets) })
+	return listenUnixUploadSink(t, sockets), UploadedLiveEndpoint{Output: "unix:" + sockets, Secret: uploadSinkToken}
+}
+
+// listenUnixUploadSink listens on one socket per expected file in sockets and
+// collects what FFmpeg writes to them.
+func listenUnixUploadSink(t *testing.T, sockets string) *uploadSink {
+	t.Helper()
+	s := &uploadSink{dir: t.TempDir(), got: map[string]bool{}}
 	var handlers sync.WaitGroup
 	t.Cleanup(handlers.Wait) // runs after the listeners close below
 	names := []string{"init.mp4", "index.m3u8", "live.m3u8"}
@@ -104,7 +111,7 @@ func newUnixUploadSink(t *testing.T) (*uploadSink, UploadedLiveEndpoint) {
 			}
 		})
 	}
-	return s, UploadedLiveEndpoint{Output: "unix:" + sockets, Secret: uploadSinkToken}
+	return s
 }
 
 // uploadSinks are the outputs the real-encode tests run against.

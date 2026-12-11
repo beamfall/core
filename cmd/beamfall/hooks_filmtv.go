@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/beamfall/core/internal/app"
+	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/store"
 	filmtv "github.com/beamfall/plugin-filmtv"
 )
@@ -195,4 +200,77 @@ func parentTitle(path, parsed string) string {
 		dir = filepath.Dir(dir)
 	}
 	return parsed
+}
+
+// filmtvEpisodeOrder places an absolute-numbered file ("[Group] Show - 13")
+// on its season and episode (CORE-0362). For a candidate found by a scraper
+// whose lookup embeds the show's episodes (TVmaze's embed=episodes), it
+// fetches that list once per show, caches it for filmtvEpisodeOrderTTL so a
+// scan's other files of the show reuse it, and scores the candidate with
+// filmtv's Scorer.WithAbsoluteOrder. A parse that is not absolute, a scraper
+// without the embed, or a failed fetch returns nil, which keeps the plain
+// scorer.
+type filmtvEpisodeOrder struct {
+	now   func() time.Time
+	mu    sync.Mutex
+	cache map[string]filmtvEpisodeOrderEntry
+}
+
+type filmtvEpisodeOrderEntry struct {
+	episodes []filmtv.EpisodeRef
+	expires  time.Time
+}
+
+const (
+	filmtvEpisodeOrderTTL     = 30 * time.Minute
+	filmtvEpisodeOrderMaxShow = 512
+)
+
+func newFilmTVEpisodeOrder() *filmtvEpisodeOrder {
+	return &filmtvEpisodeOrder{now: time.Now, cache: map[string]filmtvEpisodeOrderEntry{}}
+}
+
+func (o *filmtvEpisodeOrder) ScorerFor(ctx context.Context, request identify.CandidateScoring) identify.MatchScorer {
+	if request.Parsed.AbsoluteOrdinal < 1 || request.Parsed.Sequence != "" || request.Candidate.ID == "" ||
+		request.LookupDocument == nil || !strings.Contains(request.Scraper.LookupTemplate, "embed=episodes") {
+		return nil
+	}
+	episodes := o.episodes(ctx, request)
+	if len(episodes) == 0 {
+		return nil
+	}
+	return filmtv.NewScorer().WithAbsoluteOrder(episodes)
+}
+
+// episodes returns the show's cached episode order, fetching it on a miss. A
+// failed fetch or decode is cached empty for the same TTL, so a scan does not
+// refetch it for every file of the show.
+func (o *filmtvEpisodeOrder) episodes(ctx context.Context, request identify.CandidateScoring) []filmtv.EpisodeRef {
+	key := request.Scraper.ID + "\x00" + request.Candidate.ID
+	now := o.now()
+	o.mu.Lock()
+	entry, ok := o.cache[key]
+	o.mu.Unlock()
+	if ok && now.Before(entry.expires) {
+		return entry.episodes
+	}
+	var episodes []filmtv.EpisodeRef
+	document, err := request.LookupDocument(ctx)
+	if err == nil {
+		episodes, err = filmtv.DecodeTVmazeEpisodes(document)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		slog.Warn("filmtv: episode order unavailable; scoring without it", "scraper", request.Scraper.ID, "candidate", request.Candidate.ID, "err", err)
+		episodes = nil
+	}
+	o.mu.Lock()
+	if len(o.cache) >= filmtvEpisodeOrderMaxShow {
+		clear(o.cache)
+	}
+	o.cache[key] = filmtvEpisodeOrderEntry{episodes: episodes, expires: now.Add(filmtvEpisodeOrderTTL)}
+	o.mu.Unlock()
+	return episodes
 }
