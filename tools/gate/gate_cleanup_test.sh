@@ -680,6 +680,13 @@ grep -q "gate residual process inventory for group $residual_pid (owner: step:le
   || { echo "green-exit residual group was not attributed: $(cat "$TMP/residual-green.out")" >&2; exit 1; }
 grep -q 'PID PPID PGID SID COMMAND\|PGID' "$TMP/residual-green.out" \
   || { echo "green-exit residual group printed no inventory" >&2; exit 1; }
+# The failure itself names each survivor (pid, age, command), not a bare count.
+if ! grep -qF "residual process group $residual_pid (owner: step:leaky_step):" \
+    < <(grep -A1 -F 'ERROR gate reached successful exit with residual process groups:' "$TMP/residual-green.out") \
+  || ! grep -Eq "^  pgid=$residual_pid pid=[0-9]+ age=[0-9:-]+ command=.*sleep 30" "$TMP/residual-green.out"; then
+  echo "green-exit residual failure did not name pid, age and command: $(cat "$TMP/residual-green.out")" >&2
+  exit 1
+fi
 if kill -0 "$residual_pid" 2>/dev/null; then
   echo "green-exit residual group was not reaped" >&2
   kill -KILL "$residual_pid" 2>/dev/null || true
