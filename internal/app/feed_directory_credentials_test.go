@@ -20,14 +20,14 @@ func TestFeedDirectoryCredentialsSourceBuildResolvesNoPair(t *testing.T) {
 	}
 }
 
-// TestFeedDirectoryCredentialsOperatorPairOverridesBundled: the bundled pair
-// answers until the operator saves a key; from then on only the operator's
-// secure store counts, so the operator key is never signed with the bundled
-// secret, and clearing the operator's files restores the bundled pair.
-func TestFeedDirectoryCredentialsOperatorPairOverridesBundled(t *testing.T) {
+// TestFeedDirectoryCredentialsIgnoreBundledPair: Podcast Index keys are
+// per-operator only (PI ToS v1.1 4.2.1, CORE-4266). A pair injected through
+// BundledCredentials never resolves; only the operator's secure store counts,
+// so an operator key is never signed with a bundled secret.
+func TestFeedDirectoryCredentialsIgnoreBundledPair(t *testing.T) {
 	files := secretFiles{dir: t.TempDir()}
 	creds := newFeedDirectoryCredentials(withBundledCredentials(files, testPIPairs))
-	assertPair(t, creds, "bundled-key", "bundled-secret")
+	assertNoPair(t, creds)
 
 	if err := files.SetSecret("podcast-index-key", "operator-key"); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,16 @@ func TestFeedDirectoryCredentialsOperatorPairOverridesBundled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assertPair(t, creds, "bundled-key", "bundled-secret")
+	assertNoPair(t, creds)
+}
+
+func assertNoPair(t *testing.T, creds feedDirectoryCredentials) {
+	t.Helper()
+	for _, ref := range []string{"podcast-index-key", "podcast-index-secret"} {
+		if got, err := creds.Secret(ref); !errors.Is(err, fs.ErrNotExist) || got != "" {
+			t.Fatalf("Secret(%s) = %q, %v; want not-exist: no bundled Podcast Index key", ref, got, err)
+		}
+	}
 }
 
 func assertPair(t *testing.T, creds feedDirectoryCredentials, key, secret string) {
