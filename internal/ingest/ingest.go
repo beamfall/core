@@ -370,10 +370,11 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 		if err != nil {
 			return published, err
 		}
-		if p.containers != nil {
+		if containers != nil {
 			// Best-effort like PublishContainer: an error is logged and also
-			// drops the validators so the next poll refetches the feed.
-			missing, err := p.containers.ContainerMissing(ctx, subscription)
+			// drops the validators so the next poll refetches the feed. An
+			// Encrypted Library's feed has no shared container to check.
+			missing, err := containers.ContainerMissing(ctx, subscription)
 			if err != nil {
 				p.logger.Warn("container existence check failed", "subscription", subscription.ID, "error", err)
 			}

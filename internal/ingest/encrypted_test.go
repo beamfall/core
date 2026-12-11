@@ -189,3 +189,44 @@ func TestEncryptedSubscriptionIDStaysOutOfPollCheckpoint(t *testing.T) {
 		t.Fatalf("feed hits = %d, want each encrypted Subscription polled once (%d)", hits, len(ids))
 	}
 }
+
+// TestEncryptedSubscriptionNotModifiedSkipsSharedContainer re-polls an
+// Encrypted Library's unchanged feed: the 304 path never asks the shared
+// container publisher about the Subscription, so its validators survive and
+// nothing names it outside the plane (CORE-3811).
+func TestEncryptedSubscriptionNotModifiedSkipsSharedContainer(t *testing.T) {
+	ctx := t.Context()
+	feeds := newFeedServer(t)
+	dataDir := storetest.MigratedDataDir(t)
+	st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	const libraryID store.LibraryID = "library-local"
+	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+		t.Fatalf("SetLibraryBacking: %v", err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, passthroughDBCipher{}); err != nil {
+		t.Fatalf("UnsealEncryptedLibraryDB: %v", err)
+	}
+	sub, err := st.AddSubscription(ctx, store.Subscription{LibraryID: libraryID, FeedURL: feeds.server.URL + "/feed.xml"}, time.Now().UTC())
+	if err != nil || !sub.Encrypted {
+		t.Fatalf("AddSubscription = %+v, %v; want an encrypted Subscription", sub, err)
+	}
+	feeds.setFeed(feeds.item("g1", "One", "one.mp3"))
+	publisher := &fakeContainerPublisher{missing: true}
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	poller.SetContainerPublisher(publisher)
+	for range 2 {
+		if _, err := poller.pollSubscription(ctx, reloadSubscription(t, st, sub.ID)); err != nil {
+			t.Fatalf("pollSubscription: %v", err)
+		}
+	}
+	if publisher.missingCalls != 0 || publisher.publishCalls != 0 {
+		t.Fatalf("shared container publisher saw the encrypted Subscription: %+v", publisher)
+	}
+	if got := reloadSubscription(t, st, sub.ID).ETag; got == "" {
+		t.Fatal("304 poll dropped the encrypted Subscription's validators")
+	}
+}
