@@ -498,7 +498,7 @@ describe("MediaItemCardMenu queue actions (CORE-2845)", () => {
 describe("MediaItemCardMenu favourite (CORE-3727)", () => {
   it("adds the Media to favourites from the menu", async () => {
     renderMenu(false);
-    const item = await screen.findByRole("menuitem", { name: "Add to favourites" });
+    const item = await screen.findByRole("menuitem", { name: "Add to favorites" });
     await vi.waitFor(() => expect(item).not.toHaveAttribute("aria-disabled", "true"));
     fireEvent.click(item);
     await vi.waitFor(() => expect(setMediaFavorite).toHaveBeenCalledWith("t1", true));
@@ -507,7 +507,7 @@ describe("MediaItemCardMenu favourite (CORE-3727)", () => {
   it("offers to remove a favourite", async () => {
     vi.mocked(fetchMediaDetail).mockResolvedValue({ id: "t1", title: "T", favorited: true });
     renderMenu(false);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favourites" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
     await vi.waitFor(() => expect(setMediaFavorite).toHaveBeenCalledWith("t1", false));
   });
 });

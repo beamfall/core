@@ -180,10 +180,10 @@ describe("ItemActions favourite (CORE-3727)", () => {
         <ItemActions target={{ mediaID: "m1" }} favorite />
       </I18nProvider>,
     );
-    const add = await screen.findByRole("button", { name: "Add to favourites" });
+    const add = await screen.findByRole("button", { name: "Add to favorites" });
     await waitFor(() => expect(add).toBeEnabled());
     fireEvent.click(add);
-    expect(await screen.findByRole("button", { name: "Remove from favourites" })).toHaveAttribute(
+    expect(await screen.findByRole("button", { name: "Remove from favorites" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -197,7 +197,7 @@ describe("ItemActions favourite (CORE-3727)", () => {
         <ItemActions target={{ mediaID: "m1" }} favorite favorited />
       </I18nProvider>,
     );
-    expect(await screen.findByRole("button", { name: "Remove from favourites" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Remove from favorites" })).toBeEnabled();
     expect(fetchMedia).not.toHaveBeenCalled();
   });
 
