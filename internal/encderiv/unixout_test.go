@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -584,11 +585,8 @@ func TestUnixOutputSlotWaitOutlastsIdleWhileStorageProgresses(t *testing.T) {
 // upload slot for the idle timeout expires the run, as a stalled upload
 // does, instead of holding the waiting connections forever (CORE-3963).
 func TestUnixOutputSlotWaitExpiresWhenStorageStalls(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits on real time")
-	}
 	t.Parallel()
-	const idle = time.Second
+	const idle = 500 * time.Millisecond
 	storage := make(chan struct{})
 	var release sync.Once
 	restore := func() { release.Do(func() { close(storage) }) }
@@ -622,6 +620,174 @@ func TestUnixOutputSlotWaitExpiresWhenStorageStalls(t *testing.T) {
 	}
 	restore()
 	waitUntil(t, "stalled uploads released", func() bool { return blocked.Load() == 0 })
+}
+
+// stalledStorage is an AdmitUpload that holds every write until restore,
+// counting the writes it holds.
+type stalledStorage struct {
+	gate    chan struct{}
+	once    sync.Once
+	blocked atomic.Int32
+}
+
+func newStalledStorage() *stalledStorage {
+	return &stalledStorage{gate: make(chan struct{})}
+}
+
+func (s *stalledStorage) admit(int64) error {
+	s.blocked.Add(1)
+	defer s.blocked.Add(-1)
+	<-s.gate
+	return nil
+}
+
+func (s *stalledStorage) restore() { s.once.Do(func() { close(s.gate) }) }
+
+// fillSlots sends init.mp4 and segments 0..segments-1 behind stalled
+// storage and waits until every slot is held and the rest wait for one.
+func (f *unixRunFixture) fillSlots(t *testing.T, storage *stalledStorage, segments int) {
+	t.Helper()
+	f.send(t, liveInitName, testInitSegment())
+	for i := range segments {
+		f.send(t, fmt.Sprintf("seg%05d.m4s", i), testMediaSegment(i))
+	}
+	waiters := 1 + segments - liveUploadConcurrency
+	waitUntil(t, "every slot held and the rest waiting", func() bool {
+		return storage.blocked.Load() == liveUploadConcurrency && goroutinesIn(slotWaitFrame) == waiters
+	})
+}
+
+const slotWaitFrame = "encderiv.(*unixOutput).acquireSlot("
+
+// goroutinesIn counts the goroutines whose stack holds frame. Tests that
+// use it do not run in parallel, so every such goroutine is their run's.
+func goroutinesIn(frame string) int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	count := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, frame) {
+			count++
+		}
+	}
+	return count
+}
+
+// TestUnixOutputSlotWaitEndsAtTokenDeadline: an upload waiting for a slot
+// never outlives the token. The deadline expires the run even though the
+// idle timeout is far off (CORE-3963).
+func TestUnixOutputSlotWaitEndsAtTokenDeadline(t *testing.T) {
+	storage := newStalledStorage()
+	start := time.Now()
+	const ttl = 2 * time.Second
+	f := startUnixRun(t, func(c *LiveRunConfig) {
+		c.TTL = ttl
+		c.IdleTimeout = time.Hour
+		c.AdmitUpload = storage.admit
+	})
+	// Registered after the run's Revoke, so it runs first: a handler held in
+	// storage would keep Revoke waiting.
+	t.Cleanup(storage.restore)
+	f.fillSlots(t, storage, liveUploadConcurrency+1)
+	select {
+	case <-f.run.Failed():
+	case <-time.After(30 * time.Second):
+		t.Fatal("a slot wait outlived the token deadline")
+	}
+	if elapsed := time.Since(start); elapsed < ttl {
+		t.Fatalf("run failed after %v, before the %v deadline", elapsed, ttl)
+	}
+	if err := f.run.Err(); !errors.Is(err, ErrExpired) {
+		t.Fatalf("run error = %v, want ErrExpired", err)
+	}
+	waitUntil(t, "slot waiters gone", func() bool { return goroutinesIn(slotWaitFrame) == 0 })
+}
+
+// TestUnixOutputAbortReleasesSlotWaiters: aborting the run ends every slot
+// wait at once, even while storage still holds the slots, and the handlers
+// all exit once storage lets go: no goroutine leaks and Revoke does not
+// deadlock on a waiter (CORE-3963).
+func TestUnixOutputAbortReleasesSlotWaiters(t *testing.T) {
+	storage := newStalledStorage()
+	f := startUnixRun(t, func(c *LiveRunConfig) { c.AdmitUpload = storage.admit })
+	t.Cleanup(storage.restore)
+	f.fillSlots(t, storage, liveUploadConcurrency+2)
+	f.run.Abort()
+	waitUntil(t, "slot waiters released by Abort", func() bool { return goroutinesIn(slotWaitFrame) == 0 })
+	if n := storage.blocked.Load(); n != liveUploadConcurrency {
+		t.Fatalf("%d writes held in storage after Abort, want %d", n, liveUploadConcurrency)
+	}
+	storage.restore()
+	revoked := make(chan struct{})
+	go func() {
+		f.run.Revoke()
+		close(revoked)
+	}()
+	select {
+	case <-revoked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Revoke deadlocked after Abort")
+	}
+	if n := goroutinesIn("encderiv.(*unixOutput)."); n != 0 {
+		t.Fatalf("%d unixOutput goroutines left after Revoke", n)
+	}
+	if err := f.run.Err(); errors.Is(err, errUploadConcurrency) {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+// TestUnixOutputSlotsUnderChurn runs many uploads through the slots with
+// slow storage: never more than the limit store at once, every segment is
+// published, and the run finishes cleanly (CORE-3963).
+func TestUnixOutputSlotsUnderChurn(t *testing.T) {
+	t.Parallel()
+	const segments = 3 * unixSegmentWindow
+	var active, peak atomic.Int32
+	f := startUnixRun(t, func(c *LiveRunConfig) {
+		c.AdmitUpload = func(int64) error {
+			n := active.Add(1)
+			defer active.Add(-1)
+			for {
+				p := peak.Load()
+				if n <= p || peak.CompareAndSwap(p, n) {
+					break
+				}
+			}
+			time.Sleep(2 * time.Millisecond)
+			return nil
+		}
+	})
+	f.send(t, liveInitName, testInitSegment())
+	for i := range segments {
+		name := fmt.Sprintf("seg%05d.m4s", i)
+		// Sockets are bound a window ahead of the newest admitted segment.
+		waitUntil(t, name+" bound", func() bool {
+			_, err := os.Stat(filepath.Join(f.dir, name))
+			return err == nil || f.run.Err() != nil
+		})
+		if err := f.run.Err(); err != nil {
+			t.Fatalf("run error = %v", err)
+		}
+		f.send(t, name, testMediaSegment(i))
+	}
+	f.send(t, livePlaylistName, testPlaylist(segments-1))
+	for i := range segments {
+		f.waitPublished(t, fmt.Sprintf("seg%05d.m4s", i))
+	}
+	f.run.Finish()
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+	if p := peak.Load(); p > liveUploadConcurrency {
+		t.Fatalf("%d uploads stored at once, want at most %d", p, liveUploadConcurrency)
+	}
 }
 
 // TestUnixOutputPublishesSamplelessSegment: past the end of its source
