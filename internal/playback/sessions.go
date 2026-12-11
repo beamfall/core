@@ -90,8 +90,17 @@ const (
 	// of pretending copied video can honor the re-encode path's 4s cadence.
 	audioCopySegmentSeconds = 10
 	// seekLookaheadSegments is how far past the produced frontier a request
-	// may wait for the running transcode instead of forcing a restart.
+	// may always wait for the running transcode instead of forcing a restart.
+	// Past it, a run with a measured pace waits only when its ETA fits
+	// PostSeekTranscodeLatencyBudget (CORE-0023).
 	seekLookaheadSegments = 3
+	// paceAlpha weights each new frontier-advance sample in a run's
+	// realtime-factor EWMA (CORE-0023).
+	paceAlpha = 0.3
+	// realtimeHeadroom is the realtime factor a video rung's encoder must hold
+	// for a viewer to play it without stalling once the lead is spent; below
+	// it the next lower rung is the warranted start level (CORE-0023).
+	realtimeHeadroom = 1.1
 	// Time-based lookahead for keyframe timelines and short-segment rungs where
 	// segments are 1–2s, preventing unnecessary remux/transcode restarts on
 	// small forward seeks, startup prefetches, or 10s merged-segment prefetches
@@ -206,6 +215,59 @@ type encoderRun struct {
 	paused      atomic.Bool
 	resumedAt   atomic.Int64 // UnixNano of last Resume(); floors stall check
 	live        *encderiv.LiveRun
+	pace        encoderPace
+}
+
+// encoderPace is a run's measured encode speed (CORE-0023): an EWMA of the
+// source time its frontier advances per wall second on the Sessions clock, so
+// 1 is realtime and 0 means no sample yet. anchorPos is the frontier's
+// position at the last advance, anchorAt when it was seen and resumes the
+// run's resumedAt then, so an interval that spans a pause is not sampled. The
+// first advance only anchors, keeping encoder warm-up out of the factor.
+// lowNoted records that the below-realtime decision was logged. Guarded by
+// Sessions.mu.
+type encoderPace struct {
+	factor    float64
+	anchorPos time.Duration
+	anchorAt  time.Time
+	resumes   int64
+	lowNoted  bool
+}
+
+// noteAdvanceLocked folds a frontier advance to source position pos, seen at
+// now, into the run's realtime factor. An interval with no elapsed clock time
+// keeps its anchor so its progress still counts; one that spans a pause
+// re-anchors unsampled.
+func (r *encoderRun) noteAdvanceLocked(pos time.Duration, now time.Time) {
+	p := &r.pace
+	resumes := r.resumedAt.Load()
+	if !p.anchorAt.IsZero() && !r.paused.Load() && resumes == p.resumes {
+		elapsed := now.Sub(p.anchorAt).Seconds()
+		if elapsed <= 0 {
+			return
+		}
+		sample := (pos - p.anchorPos).Seconds() / elapsed
+		if p.factor == 0 {
+			p.factor = sample
+		} else {
+			p.factor += paceAlpha * (sample - p.factor)
+		}
+	}
+	p.anchorPos, p.anchorAt, p.resumes = pos, now, resumes
+}
+
+// advanceFrontierLocked caches a scanned frontier for run and, when it moved,
+// samples run's realtime factor on the manager clock. It reports whether the
+// session accepted the scan as run's.
+func (s *Sessions) advanceFrontierLocked(session *hlsSession, run *encoderRun, rungID string, base, scanned int) bool {
+	prior := session.frontier
+	if !s.transitionLocked(session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: scanned}).accepted {
+		return false
+	}
+	if rung, ok := session.rung(rungID); ok && scanned > prior && scanned >= base {
+		run.noteAdvanceLocked(session.segmentStart(rung, scanned), s.now())
+	}
+	return true
 }
 
 func (r *encoderRun) pauseIfIdle() {
@@ -1623,7 +1685,9 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 // such as a stalled run, a run another request replaced or restarted, or a run
 // started past the segment, fails as before. A run writes its segments in
 // order from its base, and the request is at most seekLookaheadSegments past
-// the frontier when the wait starts, so the number of extra windows is bounded.
+// the frontier, or as far as the run's measured pace covers within
+// PostSeekTranscodeLatencyBudget, when the wait starts, so the number of extra
+// windows is bounded.
 func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, budget time.Duration) (artifactObservation, error) {
 	for {
 		windowStart := time.Now()
@@ -2187,7 +2251,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 				s.mu.Unlock()
 				continue
 			}
-			if scanned && s.transitionLocked(session, advanceFrontier{run: old, rungID: rung.ID, base: base, scanned: frontier}).accepted &&
+			if scanned && s.advanceFrontierLocked(session, old, rung.ID, base, frontier) &&
 				session.withinSeekLookaheadLocked(rung, base, segment) {
 				shouldResume := old != nil && old.paused.Load() &&
 					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
@@ -2351,7 +2415,8 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 
 // maybePauseAhead pauses a live encoder that has raced encodeAheadHighWater
 // segments past the viewer's highest requested segment while no request is
-// waiting on it (CORE-0022).
+// waiting on it (CORE-0022). Each call also caches the run's frontier, which
+// samples its realtime factor (CORE-0023).
 func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	if run == nil || run.proc == nil || run.paused.Load() {
 		return
@@ -2365,21 +2430,28 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	}
 	rungID := session.currentRung
 	base := session.baseSegment
-	req := session.requestedFrontier
 	s.mu.Unlock()
 
 	frontier, scanned := session.scanFrontier(rungID, base)
-	if !scanned || frontier-req < encodeAheadHighWater {
+	if !scanned {
 		return
 	}
 	s.mu.Lock()
 	session = run.session
 	stillActive := session != nil && session.proc == run.proc && session.run == run && session.state == sessionRunning
+	var low paceDecision
 	if stillActive {
-		s.transitionLocked(session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: frontier})
+		// Every tick caches the frontier, so the run's realtime factor is
+		// sampled even while it is well behind the high-water mark (CORE-0023).
+		s.advanceFrontierLocked(session, run, rungID, base, frontier)
 		stillActive = frontier-session.requestedFrontier >= encodeAheadHighWater
+		low = session.notePaceLocked(rungID)
 	}
 	s.mu.Unlock()
+	if low.lower {
+		slog.Info("live transcode is below realtime; a lower start rung is warranted",
+			"session_id", session.key.SessionID, "rung", low.rung, "realtime_factor", low.factor, "hint_rung", low.hintRung)
+	}
 	if !stillActive || run.waiting.Load() > 0 {
 		return
 	}
@@ -2393,6 +2465,11 @@ func (s *hlsSession) withinSeekLookaheadLocked(rung Rung, base, segment int) boo
 	if segment <= s.frontier+seekLookaheadSegments {
 		return true
 	}
+	if eta, ok := s.seekETALocked(rung, base, segment); ok {
+		// Wait when the running encoder reaches segment sooner than a restart
+		// is budgeted to; otherwise a restart at segment is the faster path.
+		return eta < PostSeekTranscodeLatencyBudget
+	}
 	if (s.timeline == nil && rungSegmentSeconds(rung) >= segmentSeconds) || rung.AudioOnly {
 		return false
 	}
@@ -2403,6 +2480,68 @@ func (s *hlsSession) withinSeekLookaheadLocked(rung Rung, base, segment int) boo
 	frontierPos := s.segmentStart(rung, max(s.frontier, base))
 	targetPos := s.segmentStart(rung, segment)
 	return targetPos >= frontierPos && targetPos-frontierPos <= maxAhead
+}
+
+// seekETALocked is how long the running encoder needs to advance from the
+// cached frontier to rung's segment at its measured realtime factor, and false
+// before the run has a sample (CORE-0023).
+func (s *hlsSession) seekETALocked(rung Rung, base, segment int) (time.Duration, bool) {
+	if s.run == nil || s.run.pace.factor <= 0 {
+		return 0, false
+	}
+	ahead := s.segmentStart(rung, segment) - s.segmentStart(rung, max(s.frontier, base))
+	return time.Duration(float64(ahead) / s.run.pace.factor), true
+}
+
+// paceDecision is CORE-0023's rung decision for a running encoder: whether
+// its measured realtime factor on rung is below realtimeHeadroom, and the
+// next lower video rung a client should start on instead. The decision stays
+// server-side until playbackInfo carries a start-rung hint.
+type paceDecision struct {
+	rung     string
+	factor   float64
+	lower    bool
+	hintRung string
+}
+
+// paceDecisionLocked decides whether the current run's pace on rungID warrants
+// a lower start rung. A copy or audio-only rung has no cheaper video rung to
+// fall to, and a run with no sample decides nothing.
+func (s *hlsSession) paceDecisionLocked(rungID string) paceDecision {
+	d := paceDecision{rung: rungID}
+	if s.run == nil {
+		return d
+	}
+	d.factor = s.run.pace.factor
+	if d.factor <= 0 || d.factor >= realtimeHeadroom {
+		return d
+	}
+	for i, rung := range s.rungs {
+		if rung.ID != rungID {
+			continue
+		}
+		if rung.CopyVideo || rung.AudioOnly {
+			return d
+		}
+		for _, lower := range s.rungs[i+1:] {
+			if !lower.CopyVideo && !lower.AudioOnly {
+				d.lower, d.hintRung = true, lower.ID
+				return d
+			}
+		}
+	}
+	return d
+}
+
+// notePaceLocked returns the current run's pace decision the first time it
+// warrants a lower rung, so the caller logs it once per run off-lock.
+func (s *hlsSession) notePaceLocked(rungID string) paceDecision {
+	d := s.paceDecisionLocked(rungID)
+	if !d.lower || s.run.pace.lowNoted {
+		return paceDecision{}
+	}
+	s.run.pace.lowNoted = true
+	return d
 }
 
 // reapProcess waits for run's process to exit, classifies the exit, releases
