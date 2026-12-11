@@ -3786,6 +3786,7 @@ func registerIdentifyScorers(service *identify.Service, registry *plugin.Registr
 			continue
 		}
 		service.RegisterScorer(pluginID, hook.Scorer, hook.Threshold)
+		service.SetCandidateScorerSource(pluginID, hook.CandidateScorers)
 		for scraperID, scheme := range hook.CandidateIDSchemes {
 			service.BindCandidateIDScheme(pluginID, scraperID, scheme)
 		}
@@ -3907,7 +3908,9 @@ func (a *scanIdentifier) AutoIdentifyOutcome(ctx context.Context, mediaID store.
 		Sequence: parsed.Sequence,
 		Index:    parsed.Index,
 		IndexEnd: parsed.IndexEnd,
-		Hints:    parsed.Hints,
+		// An absolute-numbered file is placed by its show's order (CORE-0362).
+		AbsoluteOrdinal: parsed.AbsoluteOrdinal,
+		Hints:           parsed.Hints,
 		// A carried provider ID, including one the parser read from a sidecar
 		// NFO (CORE-0395), is looked up before any search (CORE-0360).
 		ProviderIDs: parsed.ProviderIDs,
