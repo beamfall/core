@@ -7,6 +7,8 @@ export const listeningStrings = {
   en: {
     itemMarkPlayed: "Mark played",
     itemMarkUnplayed: "Mark unplayed",
+    itemMarkAllFinished: "Mark all finished",
+    itemMarkAllUnfinished: "Mark all unfinished",
     addToPlaylist: "Add to playlist",
     addToPlaylistTitle: "Add “{title}” to a playlist",
     addToPlaylistEmpty: "No playlists yet. Create one on the Playlists page.",
@@ -70,6 +72,8 @@ export const listeningStrings = {
   fr: {
     itemMarkPlayed: "Marquer comme écouté",
     itemMarkUnplayed: "Marquer comme non écouté",
+    itemMarkAllFinished: "Tout marquer comme terminé",
+    itemMarkAllUnfinished: "Tout marquer comme non terminé",
     addToPlaylist: "Ajouter à une playlist",
     addToPlaylistTitle: "Ajouter « {title} » à une playlist",
     addToPlaylistEmpty: "Aucune playlist. Créez-en une depuis la page Playlists.",
@@ -133,6 +137,8 @@ export const listeningStrings = {
   de: {
     itemMarkPlayed: "Als gehört markieren",
     itemMarkUnplayed: "Als ungehört markieren",
+    itemMarkAllFinished: "Alle als beendet markieren",
+    itemMarkAllUnfinished: "Alle als nicht beendet markieren",
     addToPlaylist: "Zur Playlist hinzufügen",
     addToPlaylistTitle: "„{title}“ zu einer Playlist hinzufügen",
     addToPlaylistEmpty: "Noch keine Playlists. Erstelle eine auf der Seite Playlists.",
@@ -196,6 +202,8 @@ export const listeningStrings = {
   es: {
     itemMarkPlayed: "Marcar como escuchado",
     itemMarkUnplayed: "Marcar como no escuchado",
+    itemMarkAllFinished: "Marcar todo como terminado",
+    itemMarkAllUnfinished: "Marcar todo como no terminado",
     addToPlaylist: "Añadir a una lista",
     addToPlaylistTitle: "Añadir «{title}» a una lista",
     addToPlaylistEmpty: "Aún no hay listas. Crea una en la página Listas.",
@@ -259,6 +267,8 @@ export const listeningStrings = {
   pt: {
     itemMarkPlayed: "Marcar como ouvido",
     itemMarkUnplayed: "Marcar como não ouvido",
+    itemMarkAllFinished: "Marcar tudo como concluído",
+    itemMarkAllUnfinished: "Marcar tudo como não concluído",
     addToPlaylist: "Adicionar à playlist",
     addToPlaylistTitle: "Adicionar “{title}” a uma playlist",
     addToPlaylistEmpty: "Ainda não há playlists. Crie uma na página Playlists.",

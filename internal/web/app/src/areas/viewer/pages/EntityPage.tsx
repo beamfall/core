@@ -878,6 +878,7 @@ export function EntityPage() {
                   <ItemActions
                     target={{ entityID: entityId }}
                     isAudio={isAudio}
+                    bulk={isAudio}
                     hideTitle={entity.title}
                     watchActions={entityOffersWatchActions(entity.archetype)}
                   />
