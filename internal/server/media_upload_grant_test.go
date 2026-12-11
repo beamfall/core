@@ -56,6 +56,14 @@ func newDeviceUploadGrantFixture(t *testing.T) deviceUploadGrantFixture {
 	if err := st.SetLibraryRoots(ctx, photos.ID, []string{t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
+	// A real Admin Session always sits under a set admin password, and a grant
+	// is bound to it. Setting it closes open windows, so reopen the manager's.
+	if err := st.SetAdminPassword(ctx, "the owner admin passphrase", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSessionAdminUntil(ctx, "session-manager", time.Unix(0, 0).UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	canonical, _ := filepath.EvalSymlinks(root)
 	srv.mediaUploadPlanner = &fakeMediaUploadPlanner{root: canonical}
 	clock := &grantTestClock{now: time.Now()}
@@ -163,6 +171,72 @@ func TestDeviceUploadGrantRefusedForOtherSessionAndDevice(t *testing.T) {
 	minted := f.mint(t, "library-local")
 	serveMediaUpload(t, f.srv, grantRequest(t, http.MethodPost, "/api/media/uploads",
 		`{"libraryID":"library-local","fileName":"a.jpg","size":4}`, minted.Token, authorizeViewer), http.StatusForbidden, nil)
+}
+
+// TestDeviceUploadGrantEndsWithAdminAuthority: a grant outlives the admin
+// window lapsing, not a revocation of the authority that minted it. A password
+// reset, an ownership transfer away from the Profile and demoting the Device
+// to viewer each end every open Admin Session, so each ends the grant too, and
+// restoring the ownership or role afterwards does not revive it.
+func TestDeviceUploadGrantEndsWithAdminAuthority(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]struct {
+		revoke, restore func(*testing.T, *store.Store)
+	}{
+		"password reset": {revoke: func(t *testing.T, st *store.Store) {
+			if err := st.SetAdminPassword(ctx, "a fresh admin passphrase", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"ownership transfer": {
+			revoke: func(t *testing.T, st *store.Store) {
+				other, err := st.CreateProfile(ctx, "Other adult", store.ProfileAdult, store.LibraryFilter{AllLibraries: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SetProfileOwner(ctx, other.ID); err != nil {
+					t.Fatal(err)
+				}
+			},
+			restore: func(t *testing.T, st *store.Store) {
+				if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		"device demoted": {
+			revoke: func(t *testing.T, st *store.Store) {
+				if _, err := st.SetDeviceRole(ctx, "device-mac", store.DeviceRoleViewer); err != nil {
+					t.Fatal(err)
+				}
+			},
+			restore: func(t *testing.T, st *store.Store) {
+				if _, err := st.SetDeviceRole(ctx, "device-mac", store.DeviceRoleManager); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newDeviceUploadGrantFixture(t)
+			minted := f.mint(t, "library-local")
+			f.closeAdminWindow(t)
+			staged := stageWithGrant(t, f, minted.Token, "library-local", "a.jpg")
+			tc.revoke(t, f.st)
+			status := func() {
+				t.Helper()
+				serveMediaUpload(t, f.srv, grantRequest(t, http.MethodGet, "/api/media/uploads/"+staged.UploadID, "", minted.Token, authorizeManager), http.StatusForbidden, nil)
+			}
+			status()
+			serveMediaUpload(t, f.srv, grantRequest(t, http.MethodPost, "/api/media/uploads",
+				`{"libraryID":"library-local","fileName":"b.jpg","size":4}`, minted.Token, authorizeManager), http.StatusForbidden, nil)
+			if tc.restore != nil {
+				tc.restore(t, f.st)
+				status()
+			}
+		})
+	}
 }
 
 // TestDeviceUploadGrantConfinedToOneLibrary: a grant cannot stage into

@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -27,8 +28,10 @@ import (
 // always keeps both files on a name clash. A grant is never an Admin Session:
 // no other route reads it, and minting, listing and revoking grants still need
 // the admin window. A grant expires after deviceUploadGrantLifetime, dies with
-// its session or Device (each request authenticates the session first), and an
-// Admin Session can list and revoke grants. Only the SHA-256 of the secret is
+// its session or Device (each request authenticates the session first), dies
+// when the admin authority that minted it is revoked (a password reset,
+// ownership moving off the Profile, the Device demoted), and an Admin Session
+// can list and revoke grants. Only the SHA-256 of the secret is
 // held, in memory: a restart drops every grant and the Device elevates again
 // to mint another. The secret is never logged or echoed in an error.
 const (
@@ -57,6 +60,8 @@ type deviceUploadGrant struct {
 	deviceID  store.DeviceID
 	profileID store.ProfileID
 	libraryID store.LibraryID
+	// authority is auth.AdminAuthorityStamp at mint; redemption recomputes it.
+	authority string
 	created   time.Time
 	expires   time.Time
 	uploads   map[string]struct{}
@@ -66,6 +71,7 @@ type deviceUploadGrant struct {
 type deviceUploadGrantRef struct {
 	id        string
 	libraryID store.LibraryID
+	authority string
 }
 
 type deviceUploadGrants struct {
@@ -81,8 +87,9 @@ func newDeviceUploadGrants(now func() time.Time) *deviceUploadGrants {
 // issue mints a grant for scope's session and Library, replacing any grant the
 // session already holds; a replaced grant for the same Library hands its
 // unfinished uploads on, so an import that outlives one grant resumes under
-// the next. It returns the grant and its token.
-func (g *deviceUploadGrants) issue(scope auth.Scope, libraryID store.LibraryID) (deviceUploadGrant, string, error) {
+// the next. authority is the minting scope's auth.AdminAuthorityStamp. It
+// returns the grant and its token.
+func (g *deviceUploadGrants) issue(scope auth.Scope, libraryID store.LibraryID, authority string) (deviceUploadGrant, string, error) {
 	var secret [32]byte
 	var id [8]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -110,7 +117,7 @@ func (g *deviceUploadGrants) issue(scope auth.Scope, libraryID store.LibraryID) 
 	}
 	grant := &deviceUploadGrant{
 		id: hex.EncodeToString(id[:]), sessionID: scope.SessionID, deviceID: scope.DeviceID,
-		profileID: scope.ProfileID, libraryID: libraryID, created: now.Truncate(time.Millisecond),
+		profileID: scope.ProfileID, libraryID: libraryID, authority: authority, created: now.Truncate(time.Millisecond),
 		expires: now.Add(deviceUploadGrantLifetime).Truncate(time.Millisecond), uploads: uploads,
 	}
 	g.byHash[sha256.Sum256(secret[:])] = grant
@@ -139,7 +146,7 @@ func (g *deviceUploadGrants) redeem(token string, scope auth.Scope) (deviceUploa
 	if grant.sessionID != scope.SessionID || grant.deviceID != scope.DeviceID || grant.profileID != scope.ProfileID {
 		return deviceUploadGrantRef{}, false
 	}
-	return deviceUploadGrantRef{id: grant.id, libraryID: grant.libraryID}, true
+	return deviceUploadGrantRef{id: grant.id, libraryID: grant.libraryID, authority: grant.authority}, true
 }
 
 func (g *deviceUploadGrants) liveLocked(id string) *deviceUploadGrant {
@@ -280,6 +287,19 @@ func (s *Server) mediaUploadGrantScope(w http.ResponseWriter, r *http.Request) (
 		writeError(w, r, http.StatusForbidden, "upload grant refused")
 		return mediaUploadAccess{}, false
 	}
+	// A grant outlives its Admin Session window, not the authority behind it:
+	// once that is revoked the grant is dropped for good, so restoring the
+	// role or ownership later does not revive it.
+	authority, err := s.auth.AdminAuthorityStamp(r.Context(), scope)
+	if err != nil {
+		writeErrorCause(w, r, http.StatusInternalServerError, "upload grant check failed", err)
+		return mediaUploadAccess{}, false
+	}
+	if authority == "" || subtle.ConstantTimeCompare([]byte(authority), []byte(grant.authority)) != 1 {
+		s.deviceGrants.revoke(grant.id)
+		writeError(w, r, http.StatusForbidden, "upload grant refused")
+		return mediaUploadAccess{}, false
+	}
 	return mediaUploadAccess{scope: scope, uploads: uploads, grant: &grant}, true
 }
 
@@ -349,7 +369,16 @@ func (s *Server) createDeviceUploadGrant(w http.ResponseWriter, r *http.Request)
 		writeError(w, r, http.StatusBadRequest, "libraryID is required")
 		return
 	}
-	grant, token, err := s.deviceGrants.issue(scope, libraryID)
+	authority, err := s.auth.AdminAuthorityStamp(r.Context(), scope)
+	if err != nil {
+		writeErrorCause(w, r, http.StatusInternalServerError, "upload grant failed", err)
+		return
+	}
+	if authority == "" {
+		writeError(w, r, http.StatusForbidden, "an upload grant needs the owner's Admin Session")
+		return
+	}
+	grant, token, err := s.deviceGrants.issue(scope, libraryID, authority)
 	if errors.Is(err, errDeviceUploadGrantsFull) {
 		writeError(w, r, http.StatusServiceUnavailable, "too many live upload grants")
 		return
