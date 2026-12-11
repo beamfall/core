@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { withAdminEpoch } from "@/areas/console/adminEpoch";
-import { EmptyLine, ErrorLine, ManageSection, StatusBadge } from "@/components/beamfall/workbench";
+import {
+  EmptyLine,
+  ErrorLine,
+  ErrorState,
+  ManageSection,
+  StatusBadge,
+} from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,6 +47,7 @@ export function BackupOpsSection({
   const t = useT();
   const [status, setStatus] = useState<BackupStatusInfo | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState<"" | BackupBanner | "gate" | "drill">("");
   const [error, setError] = useState("");
   const [backupKey, setBackupKey] = useState("");
@@ -55,6 +62,7 @@ export function BackupOpsSection({
 
   useEffect(() => {
     void statusRefresh;
+    void reload;
     const controller = new AbortController();
     const signal = withAdminEpoch(controller.signal);
     fetchBackupStatus(signal)
@@ -68,7 +76,7 @@ export function BackupOpsSection({
         if (!signal.aborted) setLoadFailed(true);
       });
     return () => controller.abort();
-  }, [statusRefresh]);
+  }, [statusRefresh, reload]);
 
   const onAcknowledge = async (banner: BackupBanner) => {
     setError("");
@@ -142,7 +150,9 @@ export function BackupOpsSection({
   return (
     <ManageSection title={t("backupOpsHeading")} lead={t("backupOpsLead")}>
       <div className="space-y-4" data-backup-ops>
-        {loadFailed && <ErrorLine message={t("backupOpsUnavailable")} />}
+        {loadFailed && (
+          <ErrorState message="backupOpsUnavailable" onRetry={() => setReload((n) => n + 1)} />
+        )}
 
         <section aria-label={t("backupOpsIncidentsLabel")} className="space-y-2">
           {status?.backupFailedBanner && (

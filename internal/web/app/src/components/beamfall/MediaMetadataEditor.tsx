@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { EmptyLine, ErrorLine, StatusBadge } from "@/components/beamfall/workbench";
+import { EmptyLine, ErrorLine, ErrorState, StatusBadge } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -107,6 +107,8 @@ export function MediaMetadataEditor({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Bumped by the unavailable state's Try again, to rerun the load.
+  const [reload, setReload] = useState(0);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const loadSeq = useRef(0);
   const onInfoLoadedRef = useRef(onInfoLoaded);
@@ -150,6 +152,7 @@ export function MediaMetadataEditor({
   );
 
   useEffect(() => {
+    void reload;
     const seq = ++loadSeq.current;
     setStatus("");
     setError("");
@@ -174,7 +177,7 @@ export function MediaMetadataEditor({
     return () => {
       loadSeq.current += 1;
     };
-  }, [mediaID, applyInfo, loadAll]);
+  }, [mediaID, reload, applyInfo, loadAll]);
 
   const locked = (field: string): boolean =>
     info?.locks.some((lock) => lock.field === field && lock.locked) ?? false;
@@ -442,7 +445,9 @@ export function MediaMetadataEditor({
   const setDraftField = (field: keyof Draft) => (value: string) =>
     setDraft((prev) => ({ ...prev, [field]: value }));
 
-  if (info === null) return <ErrorLine message={t("itemMetadataUnavailable")} />;
+  if (info === null) {
+    return <ErrorState message="itemMetadataUnavailable" onRetry={() => setReload((n) => n + 1)} />;
+  }
   if (info === undefined) return <Skeleton aria-hidden="true" className="h-64 rounded-xl" />;
 
   return (
