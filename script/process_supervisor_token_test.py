@@ -40,7 +40,8 @@ def token_in_guardian_argv(pid: int, token: str) -> bool:
         visible = PROCESS_SUPERVISOR.process_has_token(pid, token.encode("ascii"))
         if visible is None:
             raise AssertionError("guardian argv/environment inspection was indeterminate")
-        return visible
+        # A withheld environment still leaves argv readable in the image.
+        return visible is True
     proc = Path("/proc")
     if proc.is_dir():
         return token.encode("ascii") + b"\0" in (proc / str(pid) / "cmdline").read_bytes()
@@ -752,6 +753,110 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
                 PROCESS_SUPERVISOR.owned_process_ids(100, "d" * 48),
                 ([(200, 2)], False),
             )
+
+    def test_procargs_image_without_environment_is_hidden(self) -> None:
+        def image(argv: list[bytes], env: list[bytes]) -> bytes:
+            return (
+                len(argv).to_bytes(4, sys.byteorder)
+                + b"/bin/sleep\0\0\0"
+                + b"".join(arg + b"\0" for arg in argv)
+                + b"".join(entry + b"\0" for entry in env)
+                + b"\0" * 8
+            )
+
+        hidden = PROCESS_SUPERVISOR.darwin_procargs_environment_hidden
+        self.assertTrue(hidden(image([b"sleep", b"5"], [])))
+        self.assertFalse(hidden(image([b"sleep", b"5"], [b"HOME=/x"])))
+        self.assertTrue(hidden(b"\1\0"))
+
+    def test_environment_hidden_descendant_of_owned_process_is_owned(self) -> None:
+        # CORE-3962: Darwin withholds /bin/bash's and /bin/sleep's environment.
+        # Owned coordinator 200 -> hidden body 300 (own session) -> hidden 400.
+        # Hidden 500 under unowned 600 and hidden 700 under launchd stay peers.
+        parents = {200: 100, 300: 200, 400: 300, 500: 600, 600: 1, 700: 1}
+        tokens = {
+            200: True,
+            300: PROCESS_SUPERVISOR.ENVIRONMENT_HIDDEN,
+            400: PROCESS_SUPERVISOR.ENVIRONMENT_HIDDEN,
+            500: PROCESS_SUPERVISOR.ENVIRONMENT_HIDDEN,
+            600: False,
+            700: PROCESS_SUPERVISOR.ENVIRONMENT_HIDDEN,
+        }
+        with mock.patch.object(
+            PROCESS_SUPERVISOR, "all_process_ids", return_value=list(tokens)
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR, "process_matches_effective_uid", return_value=True
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR,
+            "process_has_token",
+            side_effect=lambda pid, *_: tokens[pid],
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR, "process_parent_id", side_effect=parents.get
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR, "process_identity", side_effect=lambda pid: (pid, 1)
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR, "active_subreaper_identity", return_value=None
+        ), mock.patch("os.getsid", return_value=999):
+            found, indeterminate = PROCESS_SUPERVISOR.owned_process_ids(100, "e" * 48)
+        self.assertEqual(sorted(found), [(200, 1), (300, 1), (400, 1)])
+        self.assertFalse(indeterminate)
+
+    def test_environment_hidden_child_of_reused_owned_pid_is_not_owned(self) -> None:
+        identities = iter([(200, 1), (300, 1), (200, 2)])
+        tokens = {200: True, 300: PROCESS_SUPERVISOR.ENVIRONMENT_HIDDEN}
+        with mock.patch.object(
+            PROCESS_SUPERVISOR, "all_process_ids", return_value=[200, 300]
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR, "process_matches_effective_uid", return_value=True
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR,
+            "process_has_token",
+            side_effect=lambda pid, *_: tokens[pid],
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR, "process_parent_id", return_value=200
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR,
+            "process_identity",
+            side_effect=lambda _pid: next(identities),
+        ), mock.patch.object(
+            PROCESS_SUPERVISOR, "active_subreaper_identity", return_value=None
+        ), mock.patch("os.getsid", return_value=999):
+            self.assertEqual(
+                PROCESS_SUPERVISOR.owned_process_ids(100, "f" * 48),
+                ([(200, 1)], False),
+            )
+
+    def test_detached_platform_binary_under_owned_process_is_owned(self) -> None:
+        # The real shape on the host: a token-carrying process starts
+        # /bin/sleep in a new session. Darwin hides the sleep's environment; Linux shows
+        # it. Either way the sweep must name the sleep as owned.
+        token = secrets.token_hex(24)
+        sleeper = None
+        try:
+            env = os.environ.copy()
+            env[PROCESS_SUPERVISOR.token_env_name(token)] = token
+            sleeper = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import os, subprocess, sys; "
+                 "child = subprocess.Popen(['/bin/sleep', '60'], start_new_session=True); "
+                 "print(child.pid, flush=True); child.wait()"],
+                env=env,
+                stdout=subprocess.PIPE,
+            )
+            assert sleeper.stdout is not None
+            sleep_pid = int(sleeper.stdout.readline())
+            found, _ = PROCESS_SUPERVISOR.owned_process_ids(None, token)
+            self.assertIn(PROCESS_SUPERVISOR.process_identity(sleep_pid), found)
+        finally:
+            if sleeper is not None:
+                for pid, _ in PROCESS_SUPERVISOR.owned_process_ids(None, token)[0]:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                sleeper.wait(timeout=10)
+                assert sleeper.stdout is not None
+                sleeper.stdout.close()
 
     def test_signal_skips_reused_pid_identity(self) -> None:
         with mock.patch.object(

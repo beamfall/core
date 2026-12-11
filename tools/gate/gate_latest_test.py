@@ -1514,6 +1514,71 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
                     "interrupted gate left capacity owned",
                 )
 
+    def test_interruption_with_stalled_coordinator_is_descendant_clean(self) -> None:
+        """CORE-3962: a coordinator descheduled across the interrupt cannot
+        forward it, and the outer supervisors' grace windows then expire. The
+        gate body must still be reached directly. Holding the coordinator
+        stopped until the interrupted gate settles reproduces the worst case of
+        that load without depending on how long the host stalls it."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signal.Signals(signum).name):
+                for path in (self.events, self.pids, Path(f"{self.release}.ready")):
+                    path.unlink(missing_ok=True)
+                process = self.start(self.evidence_wrapped(), self.environment(release=True))
+                self.wait_body_ready(process, "evidence-wrapped gate body never started")
+                body = self.body_pids()[0]
+                coordinator = self.parent_command(body)
+                self.assertIsNotNone(coordinator, "gate body has no parent")
+                coordinator_pid, command = coordinator
+                self.assertIn("gate_latest.py", command, "gate body parent is not the coordinator")
+                identity = PROCESS_SUPERVISOR_MODULE.process_identity(coordinator_pid)
+                self.assertIsNotNone(identity, "coordinator identity unreadable")
+
+                def coordinator_alive() -> bool:
+                    return PROCESS_SUPERVISOR_MODULE.process_identity(coordinator_pid) == identity
+
+                os.kill(coordinator_pid, signal.SIGSTOP)
+                try:
+                    process.send_signal(signum)
+                    # Released only once the gate exits or kills the stopped
+                    # coordinator itself: no elapsed-time window to tune.
+                    self.wait_for(
+                        lambda: process.poll() is not None or not coordinator_alive(),
+                        "stalled coordinator was neither killed nor outlived",
+                    )
+                finally:
+                    if coordinator_alive():
+                        os.kill(coordinator_pid, signal.SIGCONT)
+                self.assertEqual(
+                    self.wait_exit(process, "interrupted gate did not exit"), 128 + signum
+                )
+                self.assertNotIn("end", self.event_lines())
+                self.assert_no_body_survives()
+                self.wait_for(
+                    lambda: not self.capacity_held(),
+                    "interrupted gate left capacity owned",
+                )
+
+    @staticmethod
+    def parent_command(pid: int) -> tuple[int, str] | None:
+        """The live parent of pid and its command, or None once pid is gone."""
+        probe = subprocess.run(
+            ["ps", "-o", "ppid=", "-p", str(pid)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if not probe.stdout.strip():
+            return None
+        parent = int(probe.stdout.strip())
+        command = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(parent)],
+            check=False,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        return (parent, command) if command else None
+
     def test_queued_evidence_wrapped_interruption_is_descendant_clean(self) -> None:
         holder, holder_release = self.start_capacity_holder()
         process = self.start(self.evidence_wrapped(), self.environment())
