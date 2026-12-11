@@ -15,7 +15,7 @@ func TestMasterPlaylistDeclaresNoClosedCaptions(t *testing.T) {
 	audioOnly := Rung{ID: "audio", Bandwidth: 256000, AudioOnly: true}
 	copied := Rung{ID: "copy", Bandwidth: 9000000, CopyVideo: true}
 
-	master := masterPlaylist([]Rung{encoded, audioOnly, copied}, false)
+	master := masterPlaylist([]Rung{encoded, audioOnly, copied}, masterCodecs{})
 	for _, want := range []string{
 		"#EXT-X-STREAM-INF:BANDWIDTH=4256000,RESOLUTION=1280x720,CLOSED-CAPTIONS=NONE\n720p/index.m3u8\n",
 		"#EXT-X-STREAM-INF:BANDWIDTH=256000,CLOSED-CAPTIONS=NONE\naudio/index.m3u8\n",
