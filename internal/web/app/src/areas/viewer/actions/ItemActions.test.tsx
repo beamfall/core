@@ -110,6 +110,27 @@ describe("ItemActions", () => {
     ]);
   });
 
+  it("marks every book in a series finished and unfinished (CORE-3645)", async () => {
+    render(
+      <I18nProvider>
+        <ItemActions target={{ entityID: "series-1" }} isAudio bulk />
+      </I18nProvider>,
+    );
+    const markAll = screen.getByRole("button", { name: "Mark all finished" });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    fireEvent.click(markAll);
+    const unmarkAll = await screen.findByRole("button", {
+      name: "Mark all unfinished",
+      pressed: true,
+    });
+    fireEvent.click(unmarkAll);
+    await screen.findByRole("button", { name: "Mark all finished", pressed: false });
+    expect(server.calls).toEqual([
+      ["setWatched", { entityID: "series-1" }, true],
+      ["setWatched", { entityID: "series-1" }, false],
+    ]);
+  });
+
   it("follows a change made on another client", async () => {
     renderActions();
     await screen.findByRole("button", { name: "Mark watched" });

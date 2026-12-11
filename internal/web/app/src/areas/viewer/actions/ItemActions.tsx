@@ -10,6 +10,12 @@ const STARS = [1, 2, 3, 4, 5];
 interface ItemActionsProps {
   target: ItemTarget;
   isAudio?: boolean;
+  /**
+   * True when the target is a container marked through to every item in it,
+   * such as a book series: the watched control reads "Mark all finished" and
+   * "Mark all unfinished" (CORE-3645).
+   */
+  bulk?: boolean;
   /** The item's title, for the Hide notice; Hide is offered only when set. */
   hideTitle?: string;
   /**
@@ -44,6 +50,7 @@ export function ItemActions({ watchActions = true, ...props }: ItemActionsProps)
 function WatchActions({
   target,
   isAudio = false,
+  bulk = false,
   hideTitle,
   className = "",
   onWatched,
@@ -57,9 +64,11 @@ function WatchActions({
   }, [loadedWatched, onWatched]);
   const disabled = pending || !state;
   const watched = state?.watched ?? false;
-  const watchedLabel = isAudio
-    ? t(watched ? "itemMarkUnplayed" : "itemMarkPlayed")
-    : t(watched ? "itemMarkUnwatched" : "itemMarkWatched");
+  const watchedLabel = bulk
+    ? t(watched ? "itemMarkAllUnfinished" : "itemMarkAllFinished")
+    : isAudio
+      ? t(watched ? "itemMarkUnplayed" : "itemMarkPlayed")
+      : t(watched ? "itemMarkUnwatched" : "itemMarkWatched");
   const watchlisted = state?.watchlisted ?? false;
   const stars = Math.ceil((state?.rating ?? 0) / 2);
 
