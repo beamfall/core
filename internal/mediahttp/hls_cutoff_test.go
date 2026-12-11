@@ -436,3 +436,19 @@ func TestHLSSharedLeaderOpenResponseStopsAfterSessionRevocationWhileFollowerCont
 		t.Fatalf("post-promotion follower status=%d len=%d starts=%d, want 200/%d/1", rec.Code, rec.Body.Len(), starts.Load(), len(payload))
 	}
 }
+
+func TestLiveHLSCapacityRefusalCarriesRetryAfter(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/hls/720p/seg00000.m4s", nil)
+	capacity, failed := httptest.NewRecorder(), httptest.NewRecorder()
+	writeLiveHLSError(capacity, r, fmt.Errorf("start: %w", playback.ErrTranscodeCapacity))
+	writeLiveHLSError(failed, r, errors.New("encoder exited"))
+	if capacity.Code != http.StatusServiceUnavailable || capacity.Header().Get("Retry-After") != capacityRetryAfter {
+		t.Fatalf("capacity refusal = %d Retry-After %q, want 503 with %q", capacity.Code, capacity.Header().Get("Retry-After"), capacityRetryAfter)
+	}
+	if capacity.Body.String() == failed.Body.String() {
+		t.Fatalf("capacity body %q matches a generic failure body; want it distinguishable", capacity.Body.String())
+	}
+	if failed.Header().Get("Retry-After") != "" {
+		t.Fatalf("generic failure carries Retry-After %q, want none", failed.Header().Get("Retry-After"))
+	}
+}

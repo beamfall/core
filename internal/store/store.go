@@ -5123,9 +5123,9 @@ func (s *Store) createLibraryWithRoots(ctx context.Context, title string, restri
 	if err := tx.Commit(); err != nil {
 		return Library{}, err
 	}
-	// PreviewClips and ShowOnHome echo the schema defaults (ON); FamilyScope
-	// echoes the value just written.
-	library := Library{ID: id, Title: title, IsRestricted: restricted, PreviewClips: true, ShowOnHome: true, FamilyScope: familyScope}
+	// PreviewClips, ShowOnHome and AIIndexing echo the schema defaults (ON);
+	// FamilyScope echoes the value just written.
+	library := Library{ID: id, Title: title, IsRestricted: restricted, PreviewClips: true, ShowOnHome: true, AIIndexing: true, FamilyScope: familyScope}
 	if pluginID != "" {
 		library.PluginID = &pluginID
 	}

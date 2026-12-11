@@ -847,3 +847,32 @@ func assertShutdownStoreClosed(t *testing.T, beamfall *App) {
 		t.Fatalf("EnqueueJob after Run = %v, want %v", err, store.ErrClosed)
 	}
 }
+
+// A listener bind failure must release Addr waiters at once with "", not leave
+// them blocked until their own deadline (CORE-0730).
+func TestAddrReturnsEmptyPromptlyAfterListenFailure(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Addr = "127.0.0.1:0"
+	cfg.Discovery.Enabled = false
+	ctx := t.Context()
+	failed, err := New(ctx, cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenFailure := errors.New("injected listener bind failure")
+	originalListen := listenTCP
+	listenTCP = func(_, _ string) (net.Listener, error) { return nil, listenFailure }
+	t.Cleanup(func() { listenTCP = originalListen })
+	if runErr := failed.Run(ctx); !errors.Is(runErr, listenFailure) {
+		t.Fatalf("failed startup returned %v", runErr)
+	}
+	addrCtx, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	start := time.Now()
+	if addr := failed.Addr(addrCtx); addr != "" {
+		t.Fatalf("Addr after listen failure = %q, want empty", addr)
+	}
+	if waited := time.Since(start); waited > 5*time.Second {
+		t.Fatalf("Addr after listen failure blocked %v, want an immediate return", waited)
+	}
+}

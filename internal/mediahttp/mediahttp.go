@@ -2069,7 +2069,7 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		bps := info.Size() / int64(media.DurationSeconds) * 8
 		release, ok := h.hls.ReserveDirect(string(grant.SessionID)+"/"+string(mediaID), bps)
 		if !ok {
-			w.Header().Set("Retry-After", "5")
+			w.Header().Set("Retry-After", capacityRetryAfter)
 			http.Error(w, "playback capacity reached", http.StatusServiceUnavailable)
 			return
 		}
@@ -2305,6 +2305,10 @@ func serveLiveArtifact(w http.ResponseWriter, r *http.Request, name string, open
 	http.ServeContent(w, r, filepath.Base(name), f.ModTime(), requestContextReadSeeker{ctx: r.Context(), ReadSeeker: f})
 }
 
+// capacityRetryAfter is the Retry-After hint, in seconds, on a playback
+// capacity refusal.
+const capacityRetryAfter = "5"
+
 // Live artifact opens can rerun resolution after a seek. Both entry points
 // report the same result for the bound session.
 func writeLiveHLSError(w http.ResponseWriter, r *http.Request, err error) {
@@ -2313,6 +2317,11 @@ func writeLiveHLSError(w http.ResponseWriter, r *http.Request, err error) {
 		http.Error(w, "stream ended", http.StatusGone)
 	case errors.Is(err, playback.ErrNotFound):
 		http.Error(w, "segment does not exist", http.StatusNotFound)
+	case errors.Is(err, playback.ErrTranscodeCapacity):
+		// Capacity is transient: a retry hint and a distinct body let the
+		// player back off instead of treating it as a failed stream.
+		w.Header().Set("Retry-After", capacityRetryAfter)
+		http.Error(w, "playback capacity reached", http.StatusServiceUnavailable)
 	case errors.Is(err, playback.ErrEncryptedLiveUnavailable):
 		http.Error(w, "stream unavailable", http.StatusNotFound)
 	case errors.Is(err, playback.ErrTranscodeFailed):
