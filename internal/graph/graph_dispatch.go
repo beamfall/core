@@ -658,6 +658,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"fixmatchchildren":                   newFieldHandler("fixMatchChildren", "fixMatchChildren", fieldRead, roleSession|roleManager, 60),
 	"fixmatchcurrent":                    newFieldHandler("fixMatchCurrent", "fixMatchCurrent", fieldRead, roleSession|roleManager, 60),
 	"fixmatchlockedfields":               newFieldHandler("fixMatchLockedFields", "fixMatchLockedFields", fieldRead, roleSession|roleManager, 60),
+	"fixmatchplan":                       newFieldHandler("fixMatchPlan", "fixMatchPlan", fieldRead, roleSession|roleManager, 60),
 	"fixmatchpreview":                    newFieldHandler("fixMatchPreview", "fixMatchPreview", fieldRead, roleSession|roleManager, 60),
 	"fixmatchsources":                    newFieldHandler("fixMatchSources", "fixMatchSources", fieldRead, roleSession|roleManager, 60),
 	"foldertree":                         newFieldHandler("folderTree", "folderTree", fieldRead, roleSession|roleManager, 110),
@@ -2498,6 +2499,12 @@ func dispatchFieldBlock060(dispatch *fieldDispatchContext) response {
 	if fields["fixmatchlockedfields"] {
 		locks, err := h.fixMatchLockedFields(ctx, scope, req)
 		if resp := resolveField(dispatch, "fixmatchlockedfields", locks, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["fixmatchplan"] {
+		plan, err := h.fixMatchPlan(ctx, scope, req)
+		if resp := resolveField(dispatch, "fixmatchplan", plan, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
