@@ -1132,6 +1132,12 @@ type LibraryFilter struct {
 	// owner shared it to Ambient, never through ownership or a Profile share,
 	// so private photos never surface on a screen the household walks past.
 	SharedScreen bool
+	// PersonalScreen marks a SharedScreen read from a Device that is not
+	// player-bound: an Ambient queue a Profile asks for from its own session.
+	// It needs the Ambient share and the viewer's own access (owner or Profile
+	// grantee), so the Ambient share never opens an album to a Profile outside
+	// the share (CORE-2988).
+	PersonalScreen bool
 }
 
 // CertificationConstraint is one resolved certification ceiling: inside

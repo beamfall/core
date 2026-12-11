@@ -1362,6 +1362,7 @@ func (s Scope) LibraryFilter() store.LibraryFilter {
 		GrantedMediaIDs: s.GrantedMediaIDs,
 		ViewerProfileID: s.ProfileID,
 		SharedScreen:    s.IsPlayerBound() || s.AmbientPosture,
+		PersonalScreen:  s.AmbientPosture && !s.IsPlayerBound(),
 	}
 }
 
