@@ -932,6 +932,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"settranscodeconfig":                 newFieldHandler("setTranscodeConfig", "setTranscodeConfig", fieldMutation, roleSession|roleAdmin, 69),
 	"setwatched":                         newFieldHandler("setWatched", "setWatched", fieldMutation, roleSession, 146),
 	"setwatchlisted":                     newFieldHandler("setWatchlisted", "setWatchlisted", fieldMutation, roleSession, 146),
+	"setitemfavorite":                    newFieldHandler("setItemFavorite", "setItemFavorite", fieldMutation, roleSession, 146),
 	"setupstate":                         newFieldHandler("setupState", "setupState", fieldRead, roleSession, 80),
 	"skipdetectionenabled":               newFieldHandler("skipDetectionEnabled", "skipDetectionEnabled", fieldRead, roleSession|roleAdmin, 78),
 	"sonicanalysisenabled":               newFieldHandler("sonicAnalysisEnabled", "sonicAnalysisEnabled", fieldRead, roleSession|roleAdmin, 78),
@@ -4786,6 +4787,12 @@ func dispatchFieldBlock146(dispatch *fieldDispatchContext) response {
 	if fields["setwatchlisted"] {
 		state, err := h.setWatchlisted(ctx, scope, req)
 		if resp := resolveField(dispatch, "setwatchlisted", state, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["setitemfavorite"] {
+		state, err := h.setItemFavorite(ctx, scope, req)
+		if resp := resolveField(dispatch, "setitemfavorite", state, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

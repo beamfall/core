@@ -7912,6 +7912,7 @@ var mutationFields = map[string]bool{
 	"revokeaccessgrant":                  true,
 	"setwatched":                         true,
 	"setwatchlisted":                     true,
+	"setitemfavorite":                    true,
 	"setrating":                          true,
 	"setcontinuewatchinghidden":          true,
 	"setfavorite":                        true,

@@ -435,7 +435,7 @@ func (s *Store) deleteProfileEventsLocked(ctx context.Context, state profileDele
 	if err != nil || skip {
 		return err
 	}
-	for _, table := range []string{"playback_progress", "media_favorite", "engagement_event", "watchlist_item", "item_rating", "version_merge_playback", "offline_engagement_event"} {
+	for _, table := range []string{"playback_progress", "media_favorite", "entity_favorite", "engagement_event", "watchlist_item", "item_rating", "version_merge_playback", "offline_engagement_event"} {
 		// #nosec G202 -- table is drawn from the closed literal list above.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE profile_id = ?`, profileID); err != nil {
 			return err

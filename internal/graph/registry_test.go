@@ -391,6 +391,7 @@ var originalScopedFields = []string{
 	"metadatacredits",           // CORE-1126: active plugin scrapers' declared attribution
 	"setwatched",                // CORE-1194: mark a Media or Entity tree watched/unwatched
 	"setwatchlisted",            // CORE-1194: per-Profile watchlist add/remove
+	"setitemfavorite",           // CORE-3322: favourite a Media or Entity (album, artist)
 	"setrating",                 // CORE-1194: personal rating set/clear
 	"setcontinuewatchinghidden", // CORE-2039: remove from / restore to Continue Watching, keeping progress
 	"setfollow",

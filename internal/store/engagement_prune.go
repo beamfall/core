@@ -9,7 +9,9 @@ import (
 
 // EngagementPruneCounts reports rows deleted by the engagement orphan sweep.
 type EngagementPruneCounts struct {
-	QueueRows    int
+	QueueRows int
+	// FavoriteRows is media_favorite and entity_favorite rows erased because
+	// their Media or Entity no longer exists.
 	FavoriteRows int
 	ProgressRows int
 	// EventRows is engagement_event rows erased because their Media target no
@@ -150,6 +152,15 @@ func (s *Store) pruneOrphanedEngagementRowsLocked(ctx context.Context) (Engageme
 			}
 			counts.ItemActionRows += int(affected)
 		}
+		result, err := tx.ExecContext(ctx, `DELETE FROM entity_favorite WHERE entity_id = ?`, id)
+		if err != nil {
+			return EngagementPruneCounts{}, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return EngagementPruneCounts{}, err
+		}
+		counts.FavoriteRows += int(affected)
 	}
 	if err := tx.Commit(); err != nil {
 		return EngagementPruneCounts{}, err
@@ -192,14 +203,16 @@ func (s *Store) catalogReadersLocked(ctx context.Context) (readers []*sql.DB, al
 	return readers, allReadable, nil
 }
 
-// orphanedItemActionEntities returns the Entity targets of watchlist and rating
-// rows that exist in none of the catalog planes. Like the Media sweep it tests
+// orphanedItemActionEntities returns the Entity targets of watchlist, rating
+// and Entity favourite rows that exist in none of the catalog planes. Like the Media sweep it tests
 // raw existence, so a hidden or trashed Entity keeps its rows.
 func (s *Store) orphanedItemActionEntities(ctx context.Context, readers []*sql.DB) ([]string, error) {
 	rows, err := s.eventsR.QueryContext(ctx, `
 		SELECT target_id FROM watchlist_item WHERE target_kind = 'entity'
 		UNION
 		SELECT target_id FROM item_rating WHERE target_kind = 'entity'
+		UNION
+		SELECT entity_id FROM entity_favorite
 	`)
 	if err != nil {
 		return nil, err
