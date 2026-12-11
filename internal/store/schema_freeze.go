@@ -200,7 +200,9 @@ package store
 // sample aspect ratio and field order columns.
 // Encrypted-library 0035 (CORE-0701) mirrors catalog 0185's media_file stat
 // identity columns and partial (device, inode) index.
+// Encrypted-library 0037 (CORE-3814) mirrors catalog 0191's manual ordinal
+// parent key.
 const (
 	schemaFreezeEventsMigrations           = 39
-	schemaFreezeEncryptedLibraryMigrations = 35
+	schemaFreezeEncryptedLibraryMigrations = 36
 )
