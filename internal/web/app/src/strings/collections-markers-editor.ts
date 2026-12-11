@@ -38,6 +38,9 @@ export const collectionMarkerEditorStrings = {
     markersTrashedStart: "Start",
     markersTrashedDeleted: "Deleted",
     markersRestoreFailed: "Could not restore this marker.",
+    markersNewTitle: "Untitled marker",
+    markersEndBeforeStart: "End must be after start.",
+    markersBulkPartialFailed: "{failed} of {count} markers could not be changed.",
   },
   fr: {
     markersHeading: "Repères",
@@ -78,6 +81,9 @@ export const collectionMarkerEditorStrings = {
     markersTrashedStart: "Début",
     markersTrashedDeleted: "Supprimé",
     markersRestoreFailed: "Impossible de restaurer ce repère.",
+    markersNewTitle: "Repère sans titre",
+    markersEndBeforeStart: "La fin doit être après le début.",
+    markersBulkPartialFailed: "{failed} repères sur {count} n’ont pas pu être modifiés.",
   },
   de: {
     markersHeading: "Markierungen",
@@ -118,6 +124,9 @@ export const collectionMarkerEditorStrings = {
     markersTrashedStart: "Start",
     markersTrashedDeleted: "Gelöscht",
     markersRestoreFailed: "Diese Markierung konnte nicht wiederhergestellt werden.",
+    markersNewTitle: "Unbenannte Markierung",
+    markersEndBeforeStart: "Das Ende muss nach dem Anfang liegen.",
+    markersBulkPartialFailed: "{failed} von {count} Markierungen konnten nicht geändert werden.",
   },
   es: {
     markersHeading: "Marcadores",
@@ -157,6 +166,9 @@ export const collectionMarkerEditorStrings = {
     markersTrashedStart: "Inicio",
     markersTrashedDeleted: "Eliminado",
     markersRestoreFailed: "No se pudo restaurar este marcador.",
+    markersNewTitle: "Marcador sin título",
+    markersEndBeforeStart: "El final debe ser posterior al inicio.",
+    markersBulkPartialFailed: "No se pudieron cambiar {failed} de {count} marcadores.",
   },
   pt: {
     markersHeading: "Marcadores",
@@ -196,5 +208,8 @@ export const collectionMarkerEditorStrings = {
     markersTrashedStart: "Início",
     markersTrashedDeleted: "Excluído",
     markersRestoreFailed: "Não foi possível restaurar este marcador.",
+    markersNewTitle: "Marcador sem título",
+    markersEndBeforeStart: "O fim deve ser depois do início.",
+    markersBulkPartialFailed: "Não foi possível alterar {failed} de {count} marcadores.",
   },
 } as const;
