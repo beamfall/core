@@ -1,4 +1,4 @@
-.PHONY: gate gate-linux gate-preflight gate-affected gate-race consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test live-tv-store-policy live-tv-store-policy-blocking image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run dev-plugin-registry orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet release-progress release-feature-gate release-ratchet-record scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-e2e-rerecord-goldens web-ui-e2e-smoke web-ui-e2e-runner-test ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
+.PHONY: gate gate-linux gate-preflight gate-affected gate-race consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test live-tv-store-policy live-tv-store-policy-blocking image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run dev-plugin-registry orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet release-progress release-feature-gate release-ratchet-record scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-e2e-responsive web-e2e-rerecord-goldens web-ui-e2e-smoke web-ui-e2e-runner-test ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
 
 # GATE-WEB-E2E-DEDUP-1 / CORE-0977: gate.sh runs web-ui-e2e-smoke exactly once,
 # first, so browser failures fail fast while every check remains under the same
@@ -161,6 +161,15 @@ web-ui-e2e-smoke:
 # `npx playwright install --with-deps chromium firefox webkit` before running this target.
 web-e2e-full:
 	@script/web-ui-e2e-full.sh
+
+# Responsive sweep (docs/web/responsive-matrix.md): every UI inventory screen and the player
+# surfaces at phone to wide sizes plus a live resize. RESPONSIVE=full runs all nine sizes (the
+# default is the three-size smoke); SHOTS=<dir> saves screenshots and findings, and
+# `node script/web-responsive-sheet.mjs <dir>` turns them into a contact sheet. Not in the gate.
+web-e2e-responsive:
+	@cd internal/web/app && BEAMFALL_WEB_E2E_RESPONSIVE=$(or $(RESPONSIVE),smoke) \
+		$(if $(SHOTS),BEAMFALL_WEB_E2E_RESPONSIVE_SHOTS="$(abspath $(SHOTS))") \
+		npx playwright test --project responsive $(ARGS)
 
 # Re-record macOS-rendered live Playwright goldens (`e2e/goldens/`) without
 # mutating the archived parity baselines. Optional ARGS passes Playwright filters

@@ -14,7 +14,13 @@ const suite = process.env.BEAMFALL_WEB_E2E_SUITE ?? "full";
 // The smoke suite runs in about 9.7 minutes on an idle Mac, so a 10 minute
 // budget timed out under gate load and reported the unrun tests as uncovered
 // UI states (CORE-2788). Twenty minutes leaves room for a loaded host.
-const globalTimeout = suite === "smoke" ? 20 * 60_000 : 30 * 60_000;
+// A full responsive sweep (83 views x 10 sizes) runs about 25 minutes idle and much longer beside a gate.
+const globalTimeout =
+  process.env.BEAMFALL_WEB_E2E_RESPONSIVE === "full"
+    ? 120 * 60_000
+    : suite === "smoke"
+      ? 20 * 60_000
+      : 30 * 60_000;
 
 // Keyed by port so two concurrent runs never overwrite each other's
 // storageStates or harness manifest. global-setup derives the same path.
@@ -179,6 +185,22 @@ const config = defineConfig({
         colorScheme: "dark",
       },
     },
+    // RESPONSIVE (CORE-4059): every inventory screen and the player surfaces across phone to wide
+    // widths and a live resize. The project exists only when BEAMFALL_WEB_E2E_RESPONSIVE is set
+    // (smoke or full), so unfiltered and --grep runs of the suite never pick it up; run it with
+    // `make web-e2e-responsive`.
+    ...(process.env.BEAMFALL_WEB_E2E_RESPONSIVE
+      ? [
+          {
+            name: "responsive",
+            testMatch: /responsive\.spec\.ts/,
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: join(authDir, "console.json"),
+            },
+          },
+        ]
+      : []),
     // AUTH MATRIX: role/profile combinations that need multiple storage states
     // in one spec, so the test creates its own contexts.
     {

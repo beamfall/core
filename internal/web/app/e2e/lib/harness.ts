@@ -30,7 +30,7 @@ const SEED_MANAGER = {
   secret: "dev-manager-secret",
 } as const;
 
-const CSRF_HEADER = "X-Beamfall-Csrf";
+export const CSRF_HEADER = "X-Beamfall-Csrf";
 
 export interface EnrolledCookies {
   session: string;
