@@ -1606,6 +1606,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		PlaybackCache:                graphPlaybackCache,
 		Governor:                     resourceGovernor,
 		FeedSearcher:                 graphFeedSearcher,
+		SubscriptionSeeder:           subscriptionSeeder,
 		RemoteArtwork:                remoteArtwork,
 		PrePlayPolicy:                activePrePlayPolicy(executablePlugins, hooks.PrePlayPolicy, st),
 		AssetSweep:                   func(ctx context.Context) { enqueueAssetSweep(ctx, st, logger, jobWake) },

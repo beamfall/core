@@ -29,6 +29,7 @@ import { AddFeedDialog } from "./AddFeedDialog";
 import type { FeedEdit } from "./EditFeedDialog";
 import { FeedSettingsSection } from "./FeedSettingsSection";
 import { FeedSubscriptionRow, type RefreshOutcome } from "./FeedSubscriptionRow";
+import { SeedFolderSection } from "./SeedFolderSection";
 
 const COLUMNS = 11;
 
@@ -291,6 +292,10 @@ export function SubscriptionsPage() {
       </ManageSection>
 
       {settings && <FeedSettingsSection settings={settings} onChange={setSettings} />}
+
+      {libraries.length > 0 && (
+        <SeedFolderSection key={libraryKey} libraries={libraries} onAccepted={() => void load()} />
+      )}
 
       {adding && (
         <AddFeedDialog

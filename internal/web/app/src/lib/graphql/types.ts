@@ -1315,6 +1315,23 @@ export interface IdentifyCandidate {
   artwork?: Record<string, string>;
 }
 
+/**
+ * One evaluated seed-from-folder proposal (graph.SeedFolderInfo, CORE-2964).
+ * proposedFeedURL may carry private-feed credentials: never echo it in errors.
+ */
+export interface SeedFolderInfo {
+  libraryID: string;
+  folder: string;
+  state: "pending" | "accepted" | "skipped";
+  proposedFeedURL: string;
+  proposedTitle: string;
+  subscriptionID: string;
+  fileCount: number;
+  matchedCount: number;
+  unmatchedCount: number;
+  duplicateCount: number;
+}
+
 /** A subscription (graph.SubscriptionInfo, narrowed to the web selection). */
 export interface SubscriptionInfo extends SubscriptionHealth {
   id: string;

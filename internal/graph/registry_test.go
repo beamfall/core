@@ -41,6 +41,10 @@ var originalScopedFields = []string{
 	"adminsession",
 	"ambientqueue",
 	"associatesubscriptionentry",
+	"seedsubscriptionfolder",       // CORE-2964: Manager seed-from-folder job
+	"subscriptionseedfolders",      // CORE-2964: Manager seed review list
+	"acceptsubscriptionseedfolder", // CORE-2964: Manager review accept
+	"skipsubscriptionseedfolder",   // CORE-2964: Manager review skip
 	"followfeed",
 	"previewfeed", // CORE-3672
 	"refreshsubscription",

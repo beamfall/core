@@ -6,21 +6,30 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import {
+  acceptSubscriptionSeedFolder,
   addSubscription,
   fetchFeedSettings,
+  fetchSubscriptionSeedFolders,
   fetchSubscriptions,
   refreshSubscription,
+  seedSubscriptionFolder,
   setFeedDirectoryCredential,
   setFeedSettings,
   setSubscriptionDownloadPolicy,
   setSubscriptionRetention,
+  skipSubscriptionSeedFolder,
 } from "@/lib/graphql";
-import type { FeedSettingsInfo, SubscriptionInfo } from "@/lib/graphql/types";
+import type { FeedSettingsInfo, SeedFolderInfo, SubscriptionInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { SubscriptionsPage } from "./SubscriptionsPage";
 
 vi.mock("@/lib/graphql", () => ({
+  acceptSubscriptionSeedFolder: vi.fn(),
   addSubscription: vi.fn(),
+  browseServerFolders: vi.fn(),
+  fetchSubscriptionSeedFolders: vi.fn(async () => []),
+  seedSubscriptionFolder: vi.fn(),
+  skipSubscriptionSeedFolder: vi.fn(),
   fetchFeedSettings: vi.fn(),
   fetchSubscriptions: vi.fn(),
   refreshAllSubscriptions: vi.fn(),
@@ -301,5 +310,92 @@ describe("SubscriptionsPage CORE-0060 recovery", () => {
       ).not.toBeInTheDocument(),
     );
     expect(vi.mocked(fetchSubscriptions).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("SubscriptionsPage seed from folder (CORE-2964)", () => {
+  const seed = (overrides: Partial<SeedFolderInfo>): SeedFolderInfo => ({
+    libraryID: "library-a",
+    folder: "/media/a/Alpha",
+    state: "pending",
+    proposedFeedURL: "https://alpha.test/feed",
+    proposedTitle: "Alpha",
+    subscriptionID: "",
+    fileCount: 10,
+    matchedCount: 7,
+    unmatchedCount: 3,
+    duplicateCount: 0,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fetchFeedSettings).mockResolvedValue(SETTINGS);
+    vi.mocked(fetchSubscriptions).mockResolvedValue([]);
+  });
+
+  it("queues a seed of the typed folder for the chosen Library", async () => {
+    vi.mocked(seedSubscriptionFolder).mockResolvedValue({ id: "job-1", status: "queued" });
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("No folders checked yet.")).toBeVisible();
+    const start = screen.getByRole("button", { name: "Check folder" });
+    expect(start).toBeDisabled();
+    await user.type(screen.getByLabelText("Folder"), "/media/a/old-downloads");
+    await user.click(start);
+    await waitFor(() =>
+      expect(seedSubscriptionFolder).toHaveBeenCalledWith("library-a", "/media/a/old-downloads"),
+    );
+    expect(await screen.findByText(/Checking the folder\./)).toBeVisible();
+  });
+
+  it("shows matched and unmatched counts, follows one show and skips another", async () => {
+    const alpha = seed({});
+    const beta = seed({ folder: "/media/a/Beta", proposedTitle: "Beta", matchedCount: 1 });
+    vi.mocked(fetchSubscriptionSeedFolders).mockResolvedValue([alpha, beta]);
+    vi.mocked(acceptSubscriptionSeedFolder).mockResolvedValue({
+      ...alpha,
+      state: "accepted",
+      subscriptionID: "sub-alpha",
+    });
+    vi.mocked(skipSubscriptionSeedFolder).mockResolvedValue({ ...beta, state: "skipped" });
+    const user = userEvent.setup();
+    renderPage();
+
+    const alphaRow = (await screen.findByText("Alpha")).closest("tr") as HTMLElement;
+    expect(within(alphaRow).getByText("7")).toBeVisible();
+    expect(within(alphaRow).getByText("3")).toBeVisible();
+    expect(within(alphaRow).getByText("Needs review")).toBeVisible();
+    expect(screen.queryByText("https://alpha.test/feed")).not.toBeInTheDocument();
+    const feedLoads = vi.mocked(fetchSubscriptions).mock.calls.length;
+
+    await user.click(screen.getByRole("button", { name: "Follow Alpha" }));
+    await waitFor(() =>
+      expect(acceptSubscriptionSeedFolder).toHaveBeenCalledWith("library-a", "/media/a/Alpha"),
+    );
+    expect(await within(alphaRow).findByText("Following")).toBeVisible();
+    expect(within(alphaRow).queryByRole("button")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(vi.mocked(fetchSubscriptions).mock.calls.length).toBeGreaterThan(feedLoads),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Skip Beta" }));
+    await waitFor(() =>
+      expect(skipSubscriptionSeedFolder).toHaveBeenCalledWith("library-a", "/media/a/Beta"),
+    );
+    expect(await screen.findByText("Skipped")).toBeVisible();
+  });
+
+  it("keeps the row pending with a fixed error when accepting fails", async () => {
+    vi.mocked(fetchSubscriptionSeedFolders).mockResolvedValue([seed({})]);
+    vi.mocked(acceptSubscriptionSeedFolder).mockRejectedValue(
+      new Error("feed https://alpha.test/feed refused"),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Follow Alpha" }));
+    expect(await screen.findByText("Could not save that choice.")).toBeVisible();
+    expect(screen.getByText("Needs review")).toBeVisible();
+    expect(screen.queryByText(/alpha\.test/)).not.toBeInTheDocument();
   });
 });
