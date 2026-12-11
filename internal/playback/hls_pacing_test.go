@@ -54,7 +54,7 @@ func assertNoEntry(t *testing.T, path string) {
 
 func assertFileBytes(t *testing.T, path string, want []byte) {
 	t.Helper()
-	got, err := os.ReadFile(path)
+	got, err := os.ReadFile(path) // #nosec G304,G703 -- path is beneath a test-owned temporary directory.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestInitCopyCapsReadWhenFileGrowsAfterStat(t *testing.T) {
 	p, dir := newTestStagePublisher(t, 1)
 	path := writeStagedFile(t, dir, p.stage, initSegmentName, testInitSegment())
 	p.afterInitStat = func() {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0) // #nosec G304,G703 -- path is beneath a test-owned temporary directory.
 		if err != nil {
 			t.Error(err)
 			return
