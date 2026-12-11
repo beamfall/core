@@ -27529,6 +27529,24 @@
     ]
   },
   {
+    "field": "notificationpreferences",
+    "kind": "object",
+    "children": [
+      {
+        "name": "inbox",
+        "kind": "scalar"
+      },
+      {
+        "name": "kind",
+        "kind": "scalar"
+      },
+      {
+        "name": "push",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "notifications",
     "kind": "object",
     "children": [
@@ -67471,6 +67489,24 @@
       },
       {
         "name": "themeAccentColor",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "setnotificationpreference",
+    "kind": "object",
+    "children": [
+      {
+        "name": "inbox",
+        "kind": "scalar"
+      },
+      {
+        "name": "kind",
+        "kind": "scalar"
+      },
+      {
+        "name": "push",
         "kind": "scalar"
       }
     ]

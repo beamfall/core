@@ -905,6 +905,11 @@
     "tier": "session"
   },
   {
+    "field": "notificationpreferences",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "notifications",
     "effect": "read",
     "tier": "session"
@@ -1736,6 +1741,11 @@
   },
   {
     "field": "setnavoverride",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setnotificationpreference",
     "effect": "write",
     "tier": "session"
   },

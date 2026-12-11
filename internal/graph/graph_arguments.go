@@ -575,6 +575,13 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "id", Kind: "string"},
 	},
 	"subscriptionnotificationsettings": {},
+	"notificationpreferences":          {},
+	"setnotificationpreference": {
+		{Name: "kind", Kind: "string"},
+		{Name: "inbox", Kind: "boolean"},
+		{Name: "push", Kind: "boolean"},
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+	},
 	"setfollownotifications": {
 		{Name: "subscriptionID", Kind: "string"},
 		{Name: "on", Kind: "boolean"},

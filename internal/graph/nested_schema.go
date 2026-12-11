@@ -46,6 +46,8 @@ var resultTypes = map[string]any{
 	"subscriptionnotificationsettings":    SubscriptionNotificationSettingsInfo{},
 	"setfollownotifications":              FollowInfo{},
 	"setsubscriptionnotificationsettings": SubscriptionNotificationSettingsInfo{},
+	"notificationpreferences":             NotificationPreferenceInfo{},
+	"setnotificationpreference":           NotificationPreferenceInfo{},
 
 	// Unauthenticated.
 	"serverinfo": ServerInfo{},

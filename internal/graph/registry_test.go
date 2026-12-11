@@ -48,7 +48,8 @@ var originalScopedFields = []string{
 	"subscriptionentries",
 	"notification",
 	"subscriptionnotificationsettings",
-	"subscriptionfollow", // CORE-2959: viewer-safe follow state and route
+	"notificationpreferences", // CORE-4257: the caller's own notification preference matrix
+	"subscriptionfollow",      // CORE-2959: viewer-safe follow state and route
 	"apikeys",
 	"apitokens",
 	"artworkcandidates",
@@ -389,7 +390,8 @@ var originalScopedFields = []string{
 	"setfollow",
 	"setfollownotifications",
 	"setsubscriptionnotificationsettings",
-	"setfollownewentryroute", // CORE-2958: per-follow new-entry route (own Profile)
+	"setnotificationpreference", // CORE-4257: one cell of the caller's own matrix
+	"setfollownewentryroute",    // CORE-2958: per-follow new-entry route (own Profile)
 	"setlibraryaiindexing",
 	"skipdetectionenabled",    // ENR-7 (ADR-0048 Decision 3/6): per-Library skip-detection toggle (read)
 	"setskipdetectionenabled", // ENR-7 (ADR-0048 Decision 3/6): per-Library skip-detection toggle (write)

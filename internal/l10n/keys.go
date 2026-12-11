@@ -42,6 +42,7 @@ const (
 	NotificationExtensionRequestTitle Key = "notification.extension_request.title"
 	NotificationWatchPartyInviteTitle Key = "notification.watch_party_invite.title"
 	NotificationWatchPartySeekTitle   Key = "notification.watch_party_request.title"
+	NotificationWatchlistArrivalTitle Key = "notification.watchlist_arrival.title"
 	WatchPartyParticipantFallback     Key = "watch_party.participant_fallback"
 )
 

@@ -953,6 +953,11 @@
       "tier": "session"
     },
     {
+      "field": "notificationpreferences",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "notifications",
       "effect": "read",
       "tier": "session"
@@ -1844,6 +1849,11 @@
     },
     {
       "field": "setnavoverride",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "setnotificationpreference",
       "effect": "write",
       "tier": "session"
     },
@@ -29829,6 +29839,24 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "notificationpreferences",
+      "kind": "object",
+      "children": [
+        {
+          "name": "inbox",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        },
+        {
+          "name": "push",
           "kind": "scalar"
         }
       ]
@@ -69776,6 +69804,24 @@
         },
         {
           "name": "themeAccentColor",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setnotificationpreference",
+      "kind": "object",
+      "children": [
+        {
+          "name": "inbox",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        },
+        {
+          "name": "push",
           "kind": "scalar"
         }
       ]
