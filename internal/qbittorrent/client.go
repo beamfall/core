@@ -80,7 +80,8 @@ type Torrent struct {
 
 // TorrentFile is one file inside a (possibly multi-file) torrent.
 type TorrentFile struct {
-	// Name is the file path relative to the torrent's content root.
+	// Name is the file path relative to the torrent's save path; it includes
+	// the torrent's root folder for multi-file torrents ("Root/ep1.mkv").
 	Name string `json:"name"`
 	// Size is the file size in bytes.
 	Size int64 `json:"size"`
