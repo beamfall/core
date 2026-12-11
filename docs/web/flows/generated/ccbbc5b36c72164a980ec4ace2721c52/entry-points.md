@@ -1,6 +1,6 @@
 # Console area shell: route table, section nav, host firewall, session bar — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:a4008e56175e332ae423ad5a5b1ba962 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
@@ -10,5 +10,5 @@ Source: internal/web/app/src/areas/console/ConfirmButton\.tsx:23; symbol: Confir
 <!-- flowdocs:paragraph:3bef56e3cbc7aca337866123d6beb4e8 -->
 Declared entry point: source declares ConsoleArea; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/console/index\.tsx:494; symbol: ConsoleArea; span SHA256: 5f77763fc821e44e569577646fb35cee756c31c77eab8d2e699ea7498352d5a9.
+Source: internal/web/app/src/areas/console/index\.tsx:593; symbol: ConsoleArea; span SHA256: 5f77763fc821e44e569577646fb35cee756c31c77eab8d2e699ea7498352d5a9.
 

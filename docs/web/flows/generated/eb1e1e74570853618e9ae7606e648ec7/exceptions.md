@@ -1,9 +1,9 @@
 # Console identification and layout capabilities — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:515d60f15df34bfdad0a3b33db532249 -->
 Error reachability, rescue behavior and completeness are unresolved\.
 
-Source: internal/web/app/src/areas/console/sections/Capabilities\.tsx:18; symbol: Capabilities; span SHA256: 32a8e7803eaa9f383ff15e6655ced66770a6b1877e806367d42975679b21d5a5.
+Source: internal/web/app/src/areas/console/sections/Capabilities\.tsx:40; symbol: Capabilities; span SHA256: 32a8e7803eaa9f383ff15e6655ced66770a6b1877e806367d42975679b21d5a5.
 

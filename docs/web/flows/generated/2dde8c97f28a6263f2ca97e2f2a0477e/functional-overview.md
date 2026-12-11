@@ -1,6 +1,6 @@
 # Viewer entity detail page and not\-available state — functional-overview
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:5e297cb3ac7c3e67fee1179be520310a -->
 Accepted variations: unknown\. Runtime covered variations: unknown\. Denominator: no accepted variation inventory supplied by this generator\.
@@ -10,7 +10,7 @@ Source: internal/web/app/src/areas/viewer/components/NotAvailable\.tsx:12; symbo
 <!-- flowdocs:paragraph:0ddf23f6681c2dd9eaf4e82816961bd8 -->
 Source contains a JSX conditional candidate; accepted variations and runtime branches are unknown\.
 
-Source: internal/web/app/src/lib/graphql/viewer\.ts:171; symbol: ; span SHA256: cbd25c6d89af74d6c8f7b06c7586226787030ab0284cf1e3bb011cb303bc58f8.
+Source: internal/web/app/src/lib/graphql/viewer\.ts:361; symbol: ; span SHA256: cbd25c6d89af74d6c8f7b06c7586226787030ab0284cf1e3bb011cb303bc58f8.
 
 | Variation inventory | Runtime coverage | Denominator rule |
 | --- | --- | --- |

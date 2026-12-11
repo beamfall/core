@@ -1,11 +1,11 @@
 # Console plugins: standing, lifecycle, config editor, provider keys — readme
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:826a68869060badccad2d3bbd0ddb1c6 -->
 Generated source documentation for a declared inventory flow\. Priority: unassigned\. Confidence: lexical candidate\. Trust: generated; membership is caller\-declared and accepted intent is not established\.
 
-Source: internal/web/app/src/areas/console/sections/Plugins\.tsx:808; symbol: ActionRow; span SHA256: 2a20e7df7d8ac823ea677063b20d2017cc11d6c03e2b7774889185c0c031b315.
+Source: internal/web/app/src/areas/console/sections/Plugins\.tsx:1368; symbol: ActionRow; span SHA256: 2a20e7df7d8ac823ea677063b20d2017cc11d6c03e2b7774889185c0c031b315.
 
 
 Security summaries: not collected; absence is not a clean security finding.
@@ -13,6 +13,8 @@ Security summaries: not collected; absence is not a clean security finding.
 - Accepted variation denominator and runtime coverage are unknown unless separately supplied by revalidated corpus evidence\.
 
 - Declared inventory flows: structural and lexical relations between flows are not derived\.
+
+- Declared inventory members that do not resolve are listed in generation\.json inventory\.flows\[\]\.unresolved and in their flow README\.
 
 - Gitlinks are opaque superproject identities; their contents are not inspected\.
 
@@ -30,4 +32,6 @@ Security summaries: not collected; absence is not a clean security finding.
 
 - template has no supported literal Angular bindings
 
-Declared inventory flow console\.plugins: 52 resolved, 0 unresolved members.
+Declared inventory flow console\.plugins: 51 resolved, 1 unresolved members.
+
+- Unresolved member internal/web/app/src/areas/console/sections/Plugins\.tsx BUILT\_IN\_PLUGIN\_IDS: symbol is not a top\-level declaration in this path at this revision; name a class or object member&\#39;s enclosing declaration.

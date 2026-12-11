@@ -1,6 +1,6 @@
 # Native app\-store host bridge: host messages, open in native player — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:9a46164cd4ce384f69cb1d719414785a -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

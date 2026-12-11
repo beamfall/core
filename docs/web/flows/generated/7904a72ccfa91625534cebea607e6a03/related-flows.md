@@ -1,9 +1,9 @@
 # Manage tags: tag tree, assign, bulk, trashed tags — related-flows
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:a6a1c599c7c47f553347424a5480788c -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.
 
-Source: internal/web/app/src/areas/manage/pages/TagsPage\.tsx:356; symbol: AssignSection; span SHA256: ff76541b48b3a2f9b4e7cb4baf150f18989432602ae1aa6b427a1a99ae9c95a4.
+Source: internal/web/app/src/areas/manage/pages/TagsPage\.tsx:531; symbol: AssignSection; span SHA256: 5c8de97fe69eb0243a387088c2c4cbcce6bca2e7aa444e6e68a74e91e069e04e.
 

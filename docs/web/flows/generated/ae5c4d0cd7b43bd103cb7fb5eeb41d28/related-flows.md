@@ -1,6 +1,6 @@
 # Admin Session unlock gate \(admin password\) reused by Console — related-flows
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:aec3fc67a82283b6e96ef07b94851247 -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

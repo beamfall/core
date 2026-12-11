@@ -1,6 +1,6 @@
 # Console live sessions and host graphs — functional-overview
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:f043a23992b5dc9a3b4da3f3aa5bda72 -->
 Accepted variations: unknown\. Runtime covered variations: unknown\. Denominator: no accepted variation inventory supplied by this generator\.
@@ -15,12 +15,12 @@ Source: internal/web/app/src/areas/console/sections/Dashboard\.tsx:310; symbol: 
 <!-- flowdocs:paragraph:fa778c63ea99d9b52f21b9312dae0605 -->
 Source contains a JSX conditional candidate; accepted variations and runtime branches are unknown\.
 
-Source: internal/web/app/src/lib/graphql/console\.ts:420; symbol: ; span SHA256: a311ae1ed25b2e18a7df6a956c98469bd815a657fefe6da39eea492233707985.
+Source: internal/web/app/src/lib/graphql/console\.ts:482; symbol: ; span SHA256: a311ae1ed25b2e18a7df6a956c98469bd815a657fefe6da39eea492233707985.
 
 <!-- flowdocs:paragraph:2bf314e8774ed53dd24f317c63132212 -->
 Source contains a JSX conditional candidate; accepted variations and runtime branches are unknown\.
 
-Source: internal/web/app/src/lib/graphql/console\.ts:405; symbol: ; span SHA256: 3f05f0b7178bbaad55b2ab5abd435cd1259e7893fb6029fcba330b7cfd7dd654.
+Source: internal/web/app/src/lib/graphql/console\.ts:467; symbol: ; span SHA256: 3f05f0b7178bbaad55b2ab5abd435cd1259e7893fb6029fcba330b7cfd7dd654.
 
 | Variation inventory | Runtime coverage | Denominator rule |
 | --- | --- | --- |

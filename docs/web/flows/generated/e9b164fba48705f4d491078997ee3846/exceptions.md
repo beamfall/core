@@ -1,6 +1,6 @@
 # Viewer home and node browse: manifest layout, sections, hero — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:02951f332d3881255b500fa1662d748c -->
 Error reachability, rescue behavior and completeness are unresolved\.

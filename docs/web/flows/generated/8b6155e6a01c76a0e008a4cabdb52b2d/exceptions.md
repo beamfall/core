@@ -1,9 +1,9 @@
 # Player auto\-skip of intro/credits segments with skipped toast — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:bdcfb8e09216de5fb9dd9017c622841c -->
 Error reachability, rescue behavior and completeness are unresolved\.
 
-Source: internal/web/app/src/areas/viewer/lib/transport\.ts:248; symbol: AUTO\_SKIP\_SEGMENT\_KINDS; span SHA256: 519db138d4e94f43eaab0dfd646f015da47f1acb9e06f0829aa2b9e0c001d6c9.
+Source: internal/web/app/src/areas/viewer/lib/transport\.ts:276; symbol: AUTO\_SKIP\_SEGMENT\_KINDS; span SHA256: 2e633e03c2e4350e761a44c3004dc3188aa3f7905718c7e9dfa7924147ecc96a.
 

@@ -1,6 +1,6 @@
 # Promote an enrolled browser to a manager device — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:4e9dde93fcd9f338a9dc234b54dddd72 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
@@ -34,4 +34,8 @@ sequenceDiagram
     Note over S,U: Source contains call showError in internal/web/app/src/areas/enroll/PromotePage.tsx at line 58 - order unresolved
     Note over S,U: Source contains call t in internal/web/app/src/areas/enroll/PromotePage.tsx at line 60 - order unresolved
     Note over S,U: Source contains call pairingCodeErrorMessage in internal/web/app/src/areas/enroll/PromotePage.tsx at line 61 - order unresolved
+    Note over S,U: Source contains call setError in internal/web/app/src/areas/enroll/PromotePage.tsx at line 69 - order unresolved
+    Note over S,U: Source contains call requestAnimationFrame in internal/web/app/src/areas/enroll/PromotePage.tsx at line 70 - order unresolved
+    Note over S,U: Source contains call focus in internal/web/app/src/areas/enroll/PromotePage.tsx at line 71 - order unresolved
+    Note over S,U: Source contains call select in internal/web/app/src/areas/enroll/PromotePage.tsx at line 72 - order unresolved
 ```

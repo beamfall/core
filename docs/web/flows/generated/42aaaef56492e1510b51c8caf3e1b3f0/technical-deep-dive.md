@@ -1,16 +1,16 @@
 # App routing: /web basename, area code\-splitting, initial\-route preload — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:2896eac14fe9033e31bacbe34ee4f9df -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
 
-Source: internal/web/app/src/App\.tsx:84; symbol: App; span SHA256: 85c130fae59b090533bc933b93a59e21e0235c72161a524b22ade1ce4a0b10fe.
+Source: internal/web/app/src/App\.tsx:92; symbol: App; span SHA256: 85c130fae59b090533bc933b93a59e21e0235c72161a524b22ade1ce4a0b10fe.
 
 <!-- flowdocs:paragraph:a5f065aef3d041b5e90950e7079ec2da -->
 Declared member: source declares Area; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/App\.tsx:79; symbol: Area; span SHA256: 8d878130cf6e89ffcee81ef4bc0c61663004c3ad3365a73613e170ee8be13c1a.
+Source: internal/web/app/src/App\.tsx:87; symbol: Area; span SHA256: 8d878130cf6e89ffcee81ef4bc0c61663004c3ad3365a73613e170ee8be13c1a.
 
 <!-- flowdocs:paragraph:19d2ffb006b4e1b1479bb2974f00f26d -->
 Declared member: source declares ConsoleArea; membership is caller\-declared, not runtime evidence\.
@@ -35,7 +35,7 @@ Source: internal/web/app/src/App\.tsx:38; symbol: PromotePage; span SHA256: 2e06
 <!-- flowdocs:paragraph:65f4ccc395b5b061d0daa1abeae351a6 -->
 Declared member: source declares RouteFallback; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/App\.tsx:66; symbol: RouteFallback; span SHA256: 7c844b93a45201422eb9757f1f05409bb19733f1ac8274b22a23f182326735a2.
+Source: internal/web/app/src/App\.tsx:74; symbol: RouteFallback; span SHA256: 7c844b93a45201422eb9757f1f05409bb19733f1ac8274b22a23f182326735a2.
 
 <!-- flowdocs:paragraph:86708adf8d2533b89d975fd922a34005 -->
 Declared member: source declares SetupWizard; membership is caller\-declared, not runtime evidence\.
@@ -50,7 +50,7 @@ Source: internal/web/app/src/App\.tsx:21; symbol: ViewerArea; span SHA256: f597a
 <!-- flowdocs:paragraph:09ba1d72fe0fcd94dfbbba7e6901046b -->
 Declared member: source declares preloadInitialRoute; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/App\.tsx:46; symbol: preloadInitialRoute; span SHA256: d68dbb9aacaeafed1ab256cd81fa1cd9b83218a769c52aa085038942bef37e6c.
+Source: internal/web/app/src/App\.tsx:51; symbol: preloadInitialRoute; span SHA256: d68dbb9aacaeafed1ab256cd81fa1cd9b83218a769c52aa085038942bef37e6c.
 
 <!-- flowdocs:paragraph:c4383733f09d3d204ea3494c2e895e4c -->
 Declared member: source declares AnyProps; membership is caller\-declared, not runtime evidence\.
@@ -70,32 +70,32 @@ Source: internal/web/app/src/lib/lazyRoute\.ts:12; symbol: lazyRoute; span SHA25
 <!-- flowdocs:paragraph:d1370612845afd6bd765e23e4137c6b4 -->
 Declared member: source declares INITIAL\_ROUTE\_WAIT\_MS; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/main\.tsx:23; symbol: INITIAL\_ROUTE\_WAIT\_MS; span SHA256: 184d2a820ab452a78fa79fbfa22f21e26da1c401521ba82079ea1bc082b8a9e2.
+Source: internal/web/app/src/main\.tsx:26; symbol: INITIAL\_ROUTE\_WAIT\_MS; span SHA256: 184d2a820ab452a78fa79fbfa22f21e26da1c401521ba82079ea1bc082b8a9e2.
 
 <!-- flowdocs:paragraph:4ca0e7be29870690f8707198c750ddcf -->
 Declared member: source declares basename; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/main\.tsx:19; symbol: basename; span SHA256: dfbd7bbd1cbf2598d23d1a5e4092538f36d4f2a65a0d3483749f30277c267e57.
+Source: internal/web/app/src/main\.tsx:22; symbol: basename; span SHA256: dfbd7bbd1cbf2598d23d1a5e4092538f36d4f2a65a0d3483749f30277c267e57.
 
 <!-- flowdocs:paragraph:6fde7fc01249ef3451f657bc1131d063 -->
 Declared member: source declares container; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/main\.tsx:14; symbol: container; span SHA256: 72f1ba5c244af571c1d2447df2e74cb1578ef4d877517c67d13e1c8e0498f5a2.
+Source: internal/web/app/src/main\.tsx:17; symbol: container; span SHA256: 72f1ba5c244af571c1d2447df2e74cb1578ef4d877517c67d13e1c8e0498f5a2.
 
 <!-- flowdocs:paragraph:10f6d3e5c4226c6ed2fc4c7cbdbcee08 -->
 Declared member: source declares pathname; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/main\.tsx:54; symbol: pathname; span SHA256: 79b4156a8da192b2e095f316e7b678d9e67033b816966f1a32eb38622e882878.
+Source: internal/web/app/src/main\.tsx:62; symbol: pathname; span SHA256: 79b4156a8da192b2e095f316e7b678d9e67033b816966f1a32eb38622e882878.
 
 <!-- flowdocs:paragraph:feaf110862c7c2957b803d361bd78971 -->
 Declared member: source declares render; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/main\.tsx:29; symbol: render; span SHA256: a8c7b442af5b8f5e71b0baee9424a5664f8c3db8aac078381867dbcec5d65a13.
+Source: internal/web/app/src/main\.tsx:32; symbol: render; span SHA256: a8c7b442af5b8f5e71b0baee9424a5664f8c3db8aac078381867dbcec5d65a13.
 
 <!-- flowdocs:paragraph:fc90478bb95da68c63ad98c18e4f23b8 -->
 Declared member: source declares rendered; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/main\.tsx:48; symbol: rendered; span SHA256: a8a3648c4efa49c6f81439945b43a75c54a76b60dd8ea2e12d47ce8c744023bc.
+Source: internal/web/app/src/main\.tsx:55; symbol: rendered; span SHA256: a8a3648c4efa49c6f81439945b43a75c54a76b60dd8ea2e12d47ce8c744023bc.
 
 <!-- flowdocs:paragraph:7d23c3b74021e25f936a0127acd27dc2 -->
 Declared member: source declares preload; membership is caller\-declared, not runtime evidence\.

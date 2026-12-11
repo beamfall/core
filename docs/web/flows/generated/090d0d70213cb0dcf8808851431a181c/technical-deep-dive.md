@@ -1,6 +1,6 @@
 # Promote an enrolled browser to a manager device — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:b302263363bfe1098fa9cb296b73fc65 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
@@ -16,4 +16,9 @@ Source: internal/web/app/src/lib/graphql/auth\.ts:111; symbol: promote; span SHA
 Declared member: source declares onSubmit; membership is caller\-declared, not runtime evidence\.
 
 Source: internal/web/app/src/areas/enroll/PromotePage\.tsx:44; symbol: onSubmit; span SHA256: c4a9e8d0a8ebbd294495e5961c4b1213cf2d1bf09c741160fc2dcc57383d9e2f.
+
+<!-- flowdocs:paragraph:d33cc55c34040536b6c404910e856ecb -->
+Declared member: source declares showError; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/PromotePage\.tsx:68; symbol: showError; span SHA256: 2197c747a74cd942b9da3dfdb61c5842c545604e15374eebfe586d6bf1375844.
 

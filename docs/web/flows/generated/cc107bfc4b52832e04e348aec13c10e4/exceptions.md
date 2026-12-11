@@ -1,16 +1,16 @@
 # Session spine: compat handshake, session renewal, identity epoch, request guard — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:1d2bea13f9340091de9b2f2d0418f40b -->
 Error reachability, rescue behavior and completeness are unresolved\.
 
-Source: internal/web/app/src/lib/api\.ts:102; symbol: ADMIN\_SESSION\_REQUIRED; span SHA256: fc3499cc96d72c65475ea9616779522bb2676ba3c5790775fa9a1c64e87522a1.
+Source: internal/web/app/src/lib/api\.ts:222; symbol: ADMIN\_SESSION\_REQUIRED; span SHA256: fc3499cc96d72c65475ea9616779522bb2676ba3c5790775fa9a1c64e87522a1.
 
 <!-- flowdocs:paragraph:1997b261ff5a10295cad2350caef3da8 -->
 Source contains a throw statement; runtime reachability is unresolved\.
 
-Source: internal/web/app/src/lib/api\.ts:276; symbol: ; span SHA256: 8833dee6e125c1f6892d13d72ddde77e2c3c3863425ac542878d8d9f5f76af95.
+Source: internal/web/app/src/lib/api\.ts:416; symbol: ; span SHA256: 8833dee6e125c1f6892d13d72ddde77e2c3c3863425ac542878d8d9f5f76af95.
 
 <!-- flowdocs:paragraph:0ffb89ed4df01a51ec0c6d7c269acb02 -->
 Source contains a throw statement; runtime reachability is unresolved\.
@@ -30,5 +30,5 @@ Source: internal/web/app/src/lib/register\.tsx:147; symbol: ; span SHA256: 05290
 <!-- flowdocs:paragraph:620e89dda93127cba44e4852877901e0 -->
 Source contains a throw statement; runtime reachability is unresolved\.
 
-Source: internal/web/app/src/lib/session\.tsx:381; symbol: ; span SHA256: a8df2c2d604080d0ff327f87575556e73af427a8a169f27829b1afee4777e4dc.
+Source: internal/web/app/src/lib/session\.tsx:579; symbol: ; span SHA256: a8df2c2d604080d0ff327f87575556e73af427a8a169f27829b1afee4777e4dc.
 

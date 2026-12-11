@@ -1,6 +1,6 @@
 # Display helpers: activity, job, provider\-key and string formatting — entities
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:e3441fba952a7c83bf951de47e314279 -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

@@ -1,14 +1,14 @@
 # App shell chrome: header, library sidebar, account menu, phone layout — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:f64485e35fd920e541efc9a77c44a8c8 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/components/chrome/AccountMenu\.tsx:25; symbol: AccountMenu; span SHA256: 3ae2d92653644346e79885513d786afc911035dc3291892385bd9270402e1e95.
+Source: internal/web/app/src/components/chrome/AccountMenu\.tsx:26; symbol: AccountMenu; span SHA256: 2421adcc82a8bf626c0fdde81d625b02ae9e586d702913d26e4802e1304afb9c.
 
 <!-- flowdocs:paragraph:31753b520f60ea6084365e3572771967 -->
 Declared entry point: source declares AppShell; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/components/chrome/AppShell\.tsx:61; symbol: AppShell; span SHA256: 31c1e46fdd60759830933678864a2fc922015167777c76317901f9dfbd68c676.
+Source: internal/web/app/src/components/chrome/AppShell\.tsx:209; symbol: AppShell; span SHA256: 31c1e46fdd60759830933678864a2fc922015167777c76317901f9dfbd68c676.
 

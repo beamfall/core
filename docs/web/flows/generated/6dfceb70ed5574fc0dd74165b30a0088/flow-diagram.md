@@ -1,11 +1,11 @@
 # Manage bulk edit and organize with preview and confirm — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:cd6b0423d52695913011c6c64a67c4af -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
 
-Source: internal/web/app/src/areas/manage/pages/BulkOpsPage\.tsx:106; symbol: BulkEditSection; span SHA256: 2fdd3a354bb9959f851d60892c33a2f153d82e32ddbe401be5706fc20f31eb93.
+Source: internal/web/app/src/areas/manage/pages/BulkOpsPage\.tsx:119; symbol: BulkEditSection; span SHA256: db6aa577ed3727de44cd02a2fddc9566e2c559aec93bd596e853da77ea69bd77.
 
 ```mermaid
 sequenceDiagram
@@ -13,36 +13,45 @@ sequenceDiagram
     participant U as Unresolved runtime
     Note over S,U: Lexical inventory only - no witnessed order
     Note over S: Flow 6dfceb70ed5574fc0dd74165b30a0088
-    Note over S,U: Source contains call useT at line 113 - order unresolved
-    Note over S,U: Source contains call useState at line 114 - order unresolved
-    Note over S,U: Source contains call useState at line 115 - order unresolved
-    Note over S,U: Source contains call useState at line 116 - order unresolved
-    Note over S,U: Source contains call useState at line 120 - order unresolved
-    Note over S,U: Source contains call useT at line 59 - order unresolved
-    Note over S,U: Source contains call useState at line 60 - order unresolved
-    Note over S,U: Source contains call useState at line 62 - order unresolved
-    Note over S,U: Source contains call useT at line 382 - order unresolved
-    Note over S,U: Source contains call t at line 394 - order unresolved
-    Note over S,U: Source contains call t at line 398 - order unresolved
-    Note over S,U: Source contains call useT at line 244 - order unresolved
-    Note over S,U: Source contains call useState at line 246 - order unresolved
-    Note over S,U: Source contains call useState at line 247 - order unresolved
-    Note over S,U: Source contains call useState at line 249 - order unresolved
-    Note over S,U: Source contains call useEffect at line 251 - order unresolved
-    Note over S,U: Source contains call async at line 253 - order unresolved
-    Note over S,U: Source contains call fetchLibraries at line 255 - order unresolved
-    Note over S,U: Source contains call setLibraries at line 257 - order unresolved
-    Note over S,U: Source contains call setLibraryID at line 258 - order unresolved
-    Note over S,U: Source contains call map at line 48 - order unresolved
-    Note over S,U: Source contains call join at line 48 - order unresolved
-    Note over S,U: Source contains call trim at line 129 - order unresolved
-    Note over S,U: Source contains call setBatch at line 65 - order unresolved
-    Note over S,U: Source contains call setUndone at line 66 - order unresolved
-    Note over S,U: Source contains call async at line 69 - order unresolved
-    Note over S,U: Source contains call setError at line 71 - order unresolved
-    Note over S,U: Source contains call undoBatch at line 73 - order unresolved
-    Note over S,U: Source contains call setBatch at line 74 - order unresolved
-    Note over S,U: Source contains call setUndone at line 75 - order unresolved
+    Note over S,U: Source contains call useT at line 120 - order unresolved
+    Note over S,U: Source contains call useSession at line 121 - order unresolved
+    Note over S,U: Source contains call useState at line 123 - order unresolved
+    Note over S,U: Source contains call useState at line 124 - order unresolved
+    Note over S,U: Source contains call useState at line 126 - order unresolved
+    Note over S,U: Source contains call useState at line 127 - order unresolved
+    Note over S,U: Source contains call useState at line 130 - order unresolved
+    Note over S,U: Source contains call useT at line 64 - order unresolved
+    Note over S,U: Source contains call useState at line 65 - order unresolved
+    Note over S,U: Source contains call useState at line 67 - order unresolved
+    Note over S,U: Source contains call useState at line 68 - order unresolved
+    Note over S,U: Source contains call useT at line 433 - order unresolved
+    Note over S,U: Source contains call t at line 445 - order unresolved
+    Note over S,U: Source contains call t at line 449 - order unresolved
+    Note over S,U: Source contains call useT at line 275 - order unresolved
+    Note over S,U: Source contains call useState at line 277 - order unresolved
+    Note over S,U: Source contains call useState at line 278 - order unresolved
+    Note over S,U: Source contains call useState at line 280 - order unresolved
+    Note over S,U: Source contains call useState at line 281 - order unresolved
+    Note over S,U: Source contains call useState at line 282 - order unresolved
+    Note over S,U: Source contains call useEffect at line 284 - order unresolved
+    Note over S,U: Source contains call async at line 286 - order unresolved
+    Note over S,U: Source contains call fetchLibraries at line 288 - order unresolved
+    Note over S,U: Source contains call setLibraries at line 290 - order unresolved
+    Note over S,U: Source contains call setLibraryID at line 291 - order unresolved
+    Note over S,U: Source contains call setError at line 293 - order unresolved
+    Note over S,U: Source contains call t at line 293 - order unresolved
+    Note over S,U: Source contains call map at line 53 - order unresolved
+    Note over S,U: Source contains call join at line 53 - order unresolved
+    Note over S,U: Source contains call trim at line 139 - order unresolved
+    Note over S,U: Source contains call setBatch at line 71 - order unresolved
+    Note over S,U: Source contains call setUndone at line 72 - order unresolved
+    Note over S,U: Source contains call async at line 75 - order unresolved
     Note over S,U: Source contains call setError at line 77 - order unresolved
-    Note over S,U: Source contains call t at line 77 - order unresolved
+    Note over S,U: Source contains call setUndoing at line 78 - order unresolved
+    Note over S,U: Source contains call undoBatch at line 80 - order unresolved
+    Note over S,U: Source contains call setBatch at line 81 - order unresolved
+    Note over S,U: Source contains call setUndone at line 82 - order unresolved
+    Note over S,U: Source contains call setError at line 84 - order unresolved
+    Note over S,U: Source contains call t at line 84 - order unresolved
+    Note over S,U: Source contains call setUndoing at line 86 - order unresolved
 ```

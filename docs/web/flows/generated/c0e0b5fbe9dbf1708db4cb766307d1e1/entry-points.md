@@ -1,6 +1,6 @@
 # Manage operations: jobs, schedules, folder watcher — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:7d8134b2bee54c3a9adedcc08c40795a -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
@@ -10,5 +10,5 @@ Source: internal/web/app/src/areas/manage/lib/schedule\.ts:48; symbol: TriggerFi
 <!-- flowdocs:paragraph:7c9a99c69f5234660d731ff366f064d5 -->
 Declared entry point: source declares OperationsPage; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/manage/pages/OperationsPage\.tsx:53; symbol: OperationsPage; span SHA256: 6daf0d8b74b07553440f4ddd8adbc433eae460cbf2b9b82eb5f53d633b4cdea8.
+Source: internal/web/app/src/areas/manage/pages/OperationsPage\.tsx:56; symbol: OperationsPage; span SHA256: 6daf0d8b74b07553440f4ddd8adbc433eae460cbf2b9b82eb5f53d633b4cdea8.
 

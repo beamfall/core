@@ -1,11 +1,11 @@
 # Console admin gate: locked reasons and unlock — functional-overview
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:e6cea650af266a72a0afc657ff77524b -->
 Accepted variations: unknown\. Runtime covered variations: unknown\. Denominator: no accepted variation inventory supplied by this generator\.
 
-Source: internal/web/app/src/areas/console/AdminGate\.tsx:51; symbol: AdminGate; span SHA256: 7fec3f21e920c5b6baebe521f9c0721935304bf74d69e13ad72c3a8769272c45.
+Source: internal/web/app/src/areas/console/AdminGate\.tsx:53; symbol: AdminGate; span SHA256: 7fec3f21e920c5b6baebe521f9c0721935304bf74d69e13ad72c3a8769272c45.
 
 <!-- flowdocs:paragraph:e38551c982d365121132beac445dd91e -->
 Source contains a JSX conditional candidate; accepted variations and runtime branches are unknown\.
@@ -25,7 +25,7 @@ Source: internal/web/app/src/lib/graphql/auth\.ts:40; symbol: ; span SHA256: f0b
 <!-- flowdocs:paragraph:35679f26a63f2e0bfbef9764cd6367a0 -->
 Source contains a JSX conditional candidate; accepted variations and runtime branches are unknown\.
 
-Source: internal/web/app/src/areas/console/AdminGate\.tsx:197; symbol: ; span SHA256: e21aee17cdc9391a399857e0776cffaa2e45701c283b66c7b2f4f3a7a6361715.
+Source: internal/web/app/src/areas/console/AdminGate\.tsx:211; symbol: ; span SHA256: e21aee17cdc9391a399857e0776cffaa2e45701c283b66c7b2f4f3a7a6361715.
 
 | Variation inventory | Runtime coverage | Denominator rule |
 | --- | --- | --- |

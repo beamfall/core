@@ -1,6 +1,6 @@
 # Display helpers: activity, job, provider\-key and string formatting — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:2be4f055260fe96658c7617ba9dda609 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
@@ -34,49 +34,34 @@ sequenceDiagram
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 97 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 98 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 99 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 102 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 103 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 100 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 108 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 109 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 115 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 121 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 127 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 128 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 134 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 110 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 111 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 117 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 123 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 129 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 135 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 136 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 137 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 138 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 146 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 152 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 158 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 159 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 141 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 147 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 153 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 154 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 160 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 161 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 167 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 168 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 174 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 175 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 176 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 177 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 162 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 163 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 164 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 172 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 178 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 179 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 180 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 181 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 182 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 183 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 184 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 185 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 186 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 187 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 188 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 189 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 190 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 191 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 192 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 193 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 194 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 195 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 201 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 200 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 206 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 207 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 208 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 209 - order unresolved
@@ -84,113 +69,143 @@ sequenceDiagram
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 211 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 212 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 213 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 214 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 215 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 216 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 217 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 218 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 219 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 220 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 221 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 222 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 223 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 224 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 225 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 226 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 227 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 228 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 229 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 235 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 236 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 237 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 243 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 230 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 231 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 232 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 233 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 234 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 240 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 246 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 247 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 248 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 249 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 250 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 251 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 252 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 253 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 254 - order unresolved
     Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 255 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 261 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 267 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 273 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 279 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 285 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 291 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 297 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 303 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 311 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 317 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 318 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 321 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 322 - order unresolved
-    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 323 - order unresolved
-    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 336 - order unresolved
-    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 337 - order unresolved
-    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 338 - order unresolved
-    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 339 - order unresolved
-    Note over S,U: Source contains call trim in internal/web/app/src/lib/activityDisplay.ts at line 444 - order unresolved
-    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/activityDisplay.ts at line 444 - order unresolved
-    Note over S,U: Source contains call some in internal/web/app/src/lib/activityDisplay.ts at line 455 - order unresolved
-    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/activityDisplay.ts at line 455 - order unresolved
-    Note over S,U: Source contains call includes in internal/web/app/src/lib/activityDisplay.ts at line 455 - order unresolved
-    Note over S,U: Source contains call get in internal/web/app/src/lib/activityDisplay.ts at line 368 - order unresolved
-    Note over S,U: Source contains call t in internal/web/app/src/lib/activityDisplay.ts at line 370 - order unresolved
-    Note over S,U: Source contains call t in internal/web/app/src/lib/activityDisplay.ts at line 371 - order unresolved
-    Note over S,U: Source contains call t in internal/web/app/src/lib/activityDisplay.ts at line 372 - order unresolved
-    Note over S,U: Source contains call DateTimeFormat in internal/web/app/src/lib/activityDisplay.ts at line 482 - order unresolved
-    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 486 - order unresolved
-    Note over S,U: Source contains call round in internal/web/app/src/lib/activityDisplay.ts at line 470 - order unresolved
-    Note over S,U: Source contains call getTime in internal/web/app/src/lib/activityDisplay.ts at line 470 - order unresolved
-    Note over S,U: Source contains call RelativeTimeFormat in internal/web/app/src/lib/activityDisplay.ts at line 471 - order unresolved
-    Note over S,U: Source contains call abs in internal/web/app/src/lib/activityDisplay.ts at line 472 - order unresolved
-    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 473 - order unresolved
-    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 475 - order unresolved
-    Note over S,U: Source contains call trunc in internal/web/app/src/lib/activityDisplay.ts at line 475 - order unresolved
-    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 477 - order unresolved
-    Note over S,U: Source contains call trim in internal/web/app/src/lib/activityDisplay.ts at line 356 - order unresolved
-    Note over S,U: Source contains call replace in internal/web/app/src/lib/activityDisplay.ts at line 357 - order unresolved
-    Note over S,U: Source contains call replace in internal/web/app/src/lib/activityDisplay.ts at line 358 - order unresolved
-    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/activityDisplay.ts at line 359 - order unresolved
-    Note over S,U: Source contains call sentenceCase in internal/web/app/src/lib/activityDisplay.ts at line 360 - order unresolved
-    Note over S,U: Source contains call Date in internal/web/app/src/lib/activityDisplay.ts at line 496 - order unresolved
-    Note over S,U: Source contains call isNaN in internal/web/app/src/lib/activityDisplay.ts at line 497 - order unresolved
-    Note over S,U: Source contains call getTime in internal/web/app/src/lib/activityDisplay.ts at line 497 - order unresolved
-    Note over S,U: Source contains call charAt in internal/web/app/src/lib/activityDisplay.ts at line 364 - order unresolved
-    Note over S,U: Source contains call toUpperCase in internal/web/app/src/lib/activityDisplay.ts at line 364 - order unresolved
-    Note over S,U: Source contains call slice in internal/web/app/src/lib/activityDisplay.ts at line 364 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 256 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 257 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 258 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 259 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 260 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 263 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 269 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 275 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 276 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 277 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 283 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 289 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 295 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 301 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 307 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 313 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 319 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 325 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 331 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 337 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 343 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 349 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 355 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 361 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 369 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 375 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 376 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 379 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 380 - order unresolved
+    Note over S,U: Source contains call label in internal/web/app/src/lib/activityDisplay.ts at line 381 - order unresolved
+    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 394 - order unresolved
+    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 395 - order unresolved
+    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 396 - order unresolved
+    Note over S,U: Source contains call Map in internal/web/app/src/lib/activityDisplay.ts at line 397 - order unresolved
+    Note over S,U: Source contains call trim in internal/web/app/src/lib/activityDisplay.ts at line 503 - order unresolved
+    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/activityDisplay.ts at line 503 - order unresolved
+    Note over S,U: Source contains call some in internal/web/app/src/lib/activityDisplay.ts at line 514 - order unresolved
+    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/activityDisplay.ts at line 514 - order unresolved
+    Note over S,U: Source contains call includes in internal/web/app/src/lib/activityDisplay.ts at line 514 - order unresolved
+    Note over S,U: Source contains call get in internal/web/app/src/lib/activityDisplay.ts at line 426 - order unresolved
+    Note over S,U: Source contains call t in internal/web/app/src/lib/activityDisplay.ts at line 428 - order unresolved
+    Note over S,U: Source contains call t in internal/web/app/src/lib/activityDisplay.ts at line 429 - order unresolved
+    Note over S,U: Source contains call t in internal/web/app/src/lib/activityDisplay.ts at line 430 - order unresolved
+    Note over S,U: Source contains call t in internal/web/app/src/lib/activityDisplay.ts at line 431 - order unresolved
+    Note over S,U: Source contains call DateTimeFormat in internal/web/app/src/lib/activityDisplay.ts at line 541 - order unresolved
+    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 545 - order unresolved
+    Note over S,U: Source contains call round in internal/web/app/src/lib/activityDisplay.ts at line 529 - order unresolved
+    Note over S,U: Source contains call getTime in internal/web/app/src/lib/activityDisplay.ts at line 529 - order unresolved
+    Note over S,U: Source contains call RelativeTimeFormat in internal/web/app/src/lib/activityDisplay.ts at line 530 - order unresolved
+    Note over S,U: Source contains call abs in internal/web/app/src/lib/activityDisplay.ts at line 531 - order unresolved
+    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 532 - order unresolved
+    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 534 - order unresolved
+    Note over S,U: Source contains call trunc in internal/web/app/src/lib/activityDisplay.ts at line 534 - order unresolved
+    Note over S,U: Source contains call format in internal/web/app/src/lib/activityDisplay.ts at line 536 - order unresolved
+    Note over S,U: Source contains call trim in internal/web/app/src/lib/activityDisplay.ts at line 414 - order unresolved
+    Note over S,U: Source contains call replace in internal/web/app/src/lib/activityDisplay.ts at line 415 - order unresolved
+    Note over S,U: Source contains call replace in internal/web/app/src/lib/activityDisplay.ts at line 416 - order unresolved
+    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/activityDisplay.ts at line 417 - order unresolved
+    Note over S,U: Source contains call sentenceCase in internal/web/app/src/lib/activityDisplay.ts at line 418 - order unresolved
+    Note over S,U: Source contains call Date in internal/web/app/src/lib/activityDisplay.ts at line 555 - order unresolved
+    Note over S,U: Source contains call isNaN in internal/web/app/src/lib/activityDisplay.ts at line 556 - order unresolved
+    Note over S,U: Source contains call getTime in internal/web/app/src/lib/activityDisplay.ts at line 556 - order unresolved
+    Note over S,U: Source contains call charAt in internal/web/app/src/lib/activityDisplay.ts at line 422 - order unresolved
+    Note over S,U: Source contains call toUpperCase in internal/web/app/src/lib/activityDisplay.ts at line 422 - order unresolved
+    Note over S,U: Source contains call slice in internal/web/app/src/lib/activityDisplay.ts at line 422 - order unresolved
     Note over S,U: Source contains call split in internal/web/app/src/lib/display.ts at line 12 - order unresolved
     Note over S,U: Source contains call values in internal/web/app/src/lib/display.ts at line 15 - order unresolved
-    Note over S,U: Source contains call String in internal/web/app/src/lib/jobDisplay.ts at line 84 - order unresolved
-    Note over S,U: Source contains call trim in internal/web/app/src/lib/jobDisplay.ts at line 85 - order unresolved
-    Note over S,U: Source contains call replace in internal/web/app/src/lib/jobDisplay.ts at line 86 - order unresolved
-    Note over S,U: Source contains call replace in internal/web/app/src/lib/jobDisplay.ts at line 87 - order unresolved
-    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/jobDisplay.ts at line 88 - order unresolved
-    Note over S,U: Source contains call charAt in internal/web/app/src/lib/jobDisplay.ts at line 90 - order unresolved
-    Note over S,U: Source contains call toUpperCase in internal/web/app/src/lib/jobDisplay.ts at line 90 - order unresolved
-    Note over S,U: Source contains call slice in internal/web/app/src/lib/jobDisplay.ts at line 90 - order unresolved
-    Note over S,U: Source contains call mappedLabel in internal/web/app/src/lib/jobDisplay.ts at line 112 - order unresolved
-    Note over S,U: Source contains call jobProgressMessageLabel in internal/web/app/src/lib/jobDisplay.ts at line 178 - order unresolved
-    Note over S,U: Source contains call exec in internal/web/app/src/lib/jobDisplay.ts at line 142 - order unresolved
-    Note over S,U: Source contains call lookup in internal/web/app/src/lib/jobDisplay.ts at line 144 - order unresolved
-    Note over S,U: Source contains call replace in internal/web/app/src/lib/jobDisplay.ts at line 145 - order unresolved
-    Note over S,U: Source contains call mappedDiagnostic in internal/web/app/src/lib/jobDisplay.ts at line 147 - order unresolved
-    Note over S,U: Source contains call mappedLabel in internal/web/app/src/lib/jobDisplay.ts at line 138 - order unresolved
-    Note over S,U: Source contains call mappedLabel in internal/web/app/src/lib/jobDisplay.ts at line 134 - order unresolved
-    Note over S,U: Source contains call labels in internal/web/app/src/lib/jobDisplay.ts at line 80 - order unresolved
-    Note over S,U: Source contains call URL in internal/web/app/src/lib/providerKeys.ts at line 42 - order unresolved
-    Note over S,U: Source contains call get in internal/web/app/src/lib/providerKeys.ts at line 53 - order unresolved
-    Note over S,U: Source contains call push in internal/web/app/src/lib/providerKeys.ts at line 54 - order unresolved
-    Note over S,U: Source contains call set in internal/web/app/src/lib/providerKeys.ts at line 55 - order unresolved
-    Note over S,U: Source contains call entries in internal/web/app/src/lib/providerKeys.ts at line 57 - order unresolved
-    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 57 - order unresolved
-    Note over S,U: Source contains call providerKeyLabel in internal/web/app/src/lib/providerKeys.ts at line 61 - order unresolved
+    Note over S,U: Source contains call String in internal/web/app/src/lib/jobDisplay.ts at line 100 - order unresolved
+    Note over S,U: Source contains call trim in internal/web/app/src/lib/jobDisplay.ts at line 100 - order unresolved
+    Note over S,U: Source contains call test in internal/web/app/src/lib/jobDisplay.ts at line 101 - order unresolved
+    Note over S,U: Source contains call replace in internal/web/app/src/lib/jobDisplay.ts at line 103 - order unresolved
+    Note over S,U: Source contains call replace in internal/web/app/src/lib/jobDisplay.ts at line 104 - order unresolved
+    Note over S,U: Source contains call toLowerCase in internal/web/app/src/lib/jobDisplay.ts at line 105 - order unresolved
+    Note over S,U: Source contains call charAt in internal/web/app/src/lib/jobDisplay.ts at line 107 - order unresolved
+    Note over S,U: Source contains call toUpperCase in internal/web/app/src/lib/jobDisplay.ts at line 107 - order unresolved
+    Note over S,U: Source contains call slice in internal/web/app/src/lib/jobDisplay.ts at line 107 - order unresolved
+    Note over S,U: Source contains call mappedLabel in internal/web/app/src/lib/jobDisplay.ts at line 129 - order unresolved
+    Note over S,U: Source contains call jobProgressMessageLabel in internal/web/app/src/lib/jobDisplay.ts at line 196 - order unresolved
+    Note over S,U: Source contains call exec in internal/web/app/src/lib/jobDisplay.ts at line 160 - order unresolved
+    Note over S,U: Source contains call lookup in internal/web/app/src/lib/jobDisplay.ts at line 162 - order unresolved
+    Note over S,U: Source contains call replace in internal/web/app/src/lib/jobDisplay.ts at line 163 - order unresolved
+    Note over S,U: Source contains call mappedDiagnostic in internal/web/app/src/lib/jobDisplay.ts at line 165 - order unresolved
+    Note over S,U: Source contains call mappedDiagnostic in internal/web/app/src/lib/jobDisplay.ts at line 156 - order unresolved
+    Note over S,U: Source contains call mappedLabel in internal/web/app/src/lib/jobDisplay.ts at line 151 - order unresolved
+    Note over S,U: Source contains call labels in internal/web/app/src/lib/jobDisplay.ts at line 88 - order unresolved
+    Note over S,U: Source contains call URL in internal/web/app/src/lib/providerKeys.ts at line 43 - order unresolved
+    Note over S,U: Source contains call get in internal/web/app/src/lib/providerKeys.ts at line 54 - order unresolved
+    Note over S,U: Source contains call push in internal/web/app/src/lib/providerKeys.ts at line 55 - order unresolved
+    Note over S,U: Source contains call set in internal/web/app/src/lib/providerKeys.ts at line 56 - order unresolved
+    Note over S,U: Source contains call entries in internal/web/app/src/lib/providerKeys.ts at line 58 - order unresolved
+    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 58 - order unresolved
+    Note over S,U: Source contains call providerKeyLabel in internal/web/app/src/lib/providerKeys.ts at line 62 - order unresolved
     Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 62 - order unresolved
-    Note over S,U: Source contains call Set in internal/web/app/src/lib/providerKeys.ts at line 65 - order unresolved
-    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 65 - order unresolved
-    Note over S,U: Source contains call endpointHost in internal/web/app/src/lib/providerKeys.ts at line 65 - order unresolved
-    Note over S,U: Source contains call filter in internal/web/app/src/lib/providerKeys.ts at line 65 - order unresolved
-    Note over S,U: Source contains call some in internal/web/app/src/lib/providerKeys.ts at line 66 - order unresolved
+    Note over S,U: Source contains call Set in internal/web/app/src/lib/providerKeys.ts at line 63 - order unresolved
+    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 63 - order unresolved
+    Note over S,U: Source contains call endpointHost in internal/web/app/src/lib/providerKeys.ts at line 63 - order unresolved
+    Note over S,U: Source contains call filter in internal/web/app/src/lib/providerKeys.ts at line 63 - order unresolved
+    Note over S,U: Source contains call some in internal/web/app/src/lib/providerKeys.ts at line 64 - order unresolved
+    Note over S,U: Source contains call find in internal/web/app/src/lib/providerKeys.ts at line 66 - order unresolved
+    Note over S,U: Source contains call Set in internal/web/app/src/lib/providerKeys.ts at line 67 - order unresolved
+    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 67 - order unresolved
     Note over S,U: Source contains call find in internal/web/app/src/lib/providerKeys.ts at line 68 - order unresolved
-    Note over S,U: Source contains call Set in internal/web/app/src/lib/providerKeys.ts at line 69 - order unresolved
-    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 69 - order unresolved
-    Note over S,U: Source contains call find in internal/web/app/src/lib/providerKeys.ts at line 70 - order unresolved
-    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 29 - order unresolved
-    Note over S,U: Source contains call filter in internal/web/app/src/lib/providerKeys.ts at line 29 - order unresolved
-    Note over S,U: Source contains call every in internal/web/app/src/lib/providerKeys.ts at line 31 - order unresolved
-    Note over S,U: Source contains call slice in internal/web/app/src/lib/providerKeys.ts at line 33 - order unresolved
-    Note over S,U: Source contains call startsWith in internal/web/app/src/lib/providerKeys.ts at line 34 - order unresolved
+    Note over S,U: Source contains call map in internal/web/app/src/lib/providerKeys.ts at line 30 - order unresolved
+    Note over S,U: Source contains call filter in internal/web/app/src/lib/providerKeys.ts at line 30 - order unresolved
+    Note over S,U: Source contains call every in internal/web/app/src/lib/providerKeys.ts at line 32 - order unresolved
     Note over S,U: Source contains call slice in internal/web/app/src/lib/providerKeys.ts at line 34 - order unresolved
-    Note over S,U: Source contains call replace in internal/web/app/src/lib/providerKeys.ts at line 36 - order unresolved
-    Note over S,U: Source contains call trim in internal/web/app/src/lib/providerKeys.ts at line 36 - order unresolved
+    Note over S,U: Source contains call startsWith in internal/web/app/src/lib/providerKeys.ts at line 35 - order unresolved
+    Note over S,U: Source contains call slice in internal/web/app/src/lib/providerKeys.ts at line 35 - order unresolved
+    Note over S,U: Source contains call replace in internal/web/app/src/lib/providerKeys.ts at line 37 - order unresolved
+    Note over S,U: Source contains call trim in internal/web/app/src/lib/providerKeys.ts at line 37 - order unresolved
     Note over S,U: Source contains call replace in internal/web/app/src/lib/providerKeys.ts at line 20 - order unresolved
     Note over S,U: Source contains call trim in internal/web/app/src/lib/providerKeys.ts at line 20 - order unresolved
     Note over S,U: Source contains call twMerge in internal/web/app/src/lib/utils.ts at line 6 - order unresolved

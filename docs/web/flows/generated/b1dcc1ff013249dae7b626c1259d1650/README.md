@@ -1,11 +1,11 @@
 # Manage convert: enqueue conversion presets and watch the queue — readme
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:99523142291fc864a8b1d27666c04ddc -->
 Generated source documentation for a declared inventory flow\. Priority: unassigned\. Confidence: lexical candidate\. Trust: generated; membership is caller\-declared and accepted intent is not established\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:18; symbol: CONVERT\_JOB\_KIND; span SHA256: e042b52eed121b3b5f20b7f6a006f0f2babd4d3f7aa0ac4d5adb534a2e0a1658.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:19; symbol: CONVERT\_JOB\_KIND; span SHA256: e042b52eed121b3b5f20b7f6a006f0f2babd4d3f7aa0ac4d5adb534a2e0a1658.
 
 
 Security summaries: not collected; absence is not a clean security finding.
@@ -13,6 +13,8 @@ Security summaries: not collected; absence is not a clean security finding.
 - Accepted variation denominator and runtime coverage are unknown unless separately supplied by revalidated corpus evidence\.
 
 - Declared inventory flows: structural and lexical relations between flows are not derived\.
+
+- Declared inventory members that do not resolve are listed in generation\.json inventory\.flows\[\]\.unresolved and in their flow README\.
 
 - Gitlinks are opaque superproject identities; their contents are not inspected\.
 

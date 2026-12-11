@@ -1,6 +1,6 @@
 # Viewer home and node browse: manifest layout, sections, hero — functional-overview
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:88085d1a8d390ada603b79ea60167382 -->
 Accepted variations: unknown\. Runtime covered variations: unknown\. Denominator: no accepted variation inventory supplied by this generator\.
@@ -10,7 +10,7 @@ Source: internal/web/app/src/areas/viewer/components/FilterBar\.tsx:11; symbol: 
 <!-- flowdocs:paragraph:880cff7780fdc70f64971b619bd2e23c -->
 Source contains a JSX conditional candidate; accepted variations and runtime branches are unknown\.
 
-Source: internal/web/app/src/areas/viewer/components/HydratedSection\.tsx:84; symbol: ; span SHA256: e91d3497b955d2d2205314037263c5713c6f9f8811d329e7b22263f706da9cb3.
+Source: internal/web/app/src/areas/viewer/components/HydratedSection\.tsx:145; symbol: ; span SHA256: 80265c4796dc22c4c5727b9e14ec3f1242103f3577cb2d7a3f29ee1c54363346.
 
 | Variation inventory | Runtime coverage | Denominator rule |
 | --- | --- | --- |

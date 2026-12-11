@@ -1,11 +1,11 @@
 # Setup: activate plugins and enter provider keys — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:72b05f691fb77a9b7264510724a52a4f -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/lib/libraryTypes\.ts:65; symbol: pluginIcon; span SHA256: 24dbee9d300e4d833d40769accb0c7369effc90f0baf6eca40df7010841f8dc4.
+Source: internal/web/app/src/lib/libraryTypes\.ts:82; symbol: pluginIcon; span SHA256: 24dbee9d300e4d833d40769accb0c7369effc90f0baf6eca40df7010841f8dc4.
 
 <!-- flowdocs:paragraph:62054425168167b7c912297a49c6c953 -->
 Declared entry point: source declares activatePlugins; entry dispatch and callers are unresolved\.

@@ -1,9 +1,9 @@
 # Viewer item actions: mark watched, watchlist, rating, engagement sync — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:7089dd8dde38bc37132795dc4fb2447a -->
 Error reachability, rescue behavior and completeness are unresolved\.
 
-Source: internal/web/app/src/areas/viewer/actions/ItemActions\.tsx:14; symbol: ItemActions; span SHA256: 85ab1520079dbcd0e9f1b630a4fe1893bc09c86ff3fc09210cc70e03ae75cf84.
+Source: internal/web/app/src/areas/viewer/actions/ItemActions\.tsx:33; symbol: ItemActions; span SHA256: 0658f3db123883f38f08a946147bb2c3dcbd11c8f7aaf6c1e347801cefdd4359.
 

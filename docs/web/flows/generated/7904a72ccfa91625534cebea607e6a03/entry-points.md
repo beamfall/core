@@ -1,14 +1,14 @@
 # Manage tags: tag tree, assign, bulk, trashed tags — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:bad7ec2663ef1211e08b534b92f977b0 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/manage/pages/TagsPage\.tsx:356; symbol: AssignSection; span SHA256: ff76541b48b3a2f9b4e7cb4baf150f18989432602ae1aa6b427a1a99ae9c95a4.
+Source: internal/web/app/src/areas/manage/pages/TagsPage\.tsx:531; symbol: AssignSection; span SHA256: 5c8de97fe69eb0243a387088c2c4cbcce6bca2e7aa444e6e68a74e91e069e04e.
 
 <!-- flowdocs:paragraph:802b4d7e2c1f197874dc1a74be2efdcd -->
 Declared entry point: source declares TagsPage; entry dispatch and callers are unresolved\.
 
-Source: internal/web/app/src/areas/manage/pages/TagsPage\.tsx:83; symbol: TagsPage; span SHA256: cc067a015f1fe318c96548889bd8d071d9356f8f8c5ecf0f7ea6dbe32ea7709c.
+Source: internal/web/app/src/areas/manage/pages/TagsPage\.tsx:134; symbol: TagsPage; span SHA256: cc067a015f1fe318c96548889bd8d071d9356f8f8c5ecf0f7ea6dbe32ea7709c.
 

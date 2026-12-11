@@ -1,6 +1,6 @@
 # Setup: pick a library type and folder, create the first Library and scan — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:208368784b5e7d38c28f28d9158bbde0 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
@@ -30,12 +30,12 @@ Source: internal/web/app/src/areas/setup/FolderPicker\.tsx:27; symbol: breadcrum
 <!-- flowdocs:paragraph:3f14e7f133d5f639c1c72953a9629b79 -->
 Declared member: source declares libraryTypeOptions; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/libraryTypes\.ts:71; symbol: libraryTypeOptions; span SHA256: cc500eb0feb9df9a9562a04f469fd1912d52b4ed79882f5d55b42ba8c33baa8e.
+Source: internal/web/app/src/lib/libraryTypes\.ts:88; symbol: libraryTypeOptions; span SHA256: cc500eb0feb9df9a9562a04f469fd1912d52b4ed79882f5d55b42ba8c33baa8e.
 
 <!-- flowdocs:paragraph:6de3004c9458d2a6172d882cac6d42f4 -->
 Declared member: source declares LibraryTypeOption; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/libraryTypes\.ts:24; symbol: LibraryTypeOption; span SHA256: 5355298ef3ce0882a913f0ce64e669f220681c593ae83e75798ce61ca25a1f97.
+Source: internal/web/app/src/lib/libraryTypes\.ts:34; symbol: LibraryTypeOption; span SHA256: 5355298ef3ce0882a913f0ce64e669f220681c593ae83e75798ce61ca25a1f97.
 
 <!-- flowdocs:paragraph:28920ec98d2d2dafca21d1b17ad595ea -->
 Declared member: source declares FirstLibraryError; membership is caller\-declared, not runtime evidence\.
@@ -55,40 +55,40 @@ Source: internal/web/app/src/areas/setup/orchestrate\.ts:51; symbol: FirstLibrar
 <!-- flowdocs:paragraph:15881774d7821f89a56b01c4afdb4d4d -->
 Declared member: source declares LibraryTypePlugin; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/libraryTypes\.ts:22; symbol: LibraryTypePlugin; span SHA256: d94e1bb4b5a087d29d033fb1b7910a131e26a0784dad20589c5a0e9333685aab.
+Source: internal/web/app/src/lib/libraryTypes\.ts:32; symbol: LibraryTypePlugin; span SHA256: d94e1bb4b5a087d29d033fb1b7910a131e26a0784dad20589c5a0e9333685aab.
 
 <!-- flowdocs:paragraph:08b391242e5cbff9e47e473418040eee -->
 Declared member: source declares FamilyScopeSummary; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/libraryTypes\.ts:16; symbol: FamilyScopeSummary; span SHA256: 38aedcd6fb1ab68c155f37f943d95d6cd2fdfae7bf4af1f6929d409e341ada67.
+Source: internal/web/app/src/lib/libraryTypes\.ts:26; symbol: FamilyScopeSummary; span SHA256: 38aedcd6fb1ab68c155f37f943d95d6cd2fdfae7bf4af1f6929d409e341ada67.
 
 <!-- flowdocs:paragraph:4a017b3e8056953b4892b89b3105dfff -->
 Declared member: source declares CREATE\_LIBRARY\_MUTATION; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:158; symbol: CREATE\_LIBRARY\_MUTATION; span SHA256: f7fb27a3dbbf723fcf2af67266afe79128cb232437341eeb1b4605717129c08d.
+Source: internal/web/app/src/lib/graphql/manage\.ts:220; symbol: CREATE\_LIBRARY\_MUTATION; span SHA256: f7fb27a3dbbf723fcf2af67266afe79128cb232437341eeb1b4605717129c08d.
 
 <!-- flowdocs:paragraph:836f5d6be8e1d999adde443989f2720a -->
 Declared member: source declares SCAN\_LIBRARY\_MUTATION; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:120; symbol: SCAN\_LIBRARY\_MUTATION; span SHA256: b4ab8d53d142d2a21eca7e4086fcd9ba88394a16720e841d710ae6d57d0b82c0.
+Source: internal/web/app/src/lib/graphql/manage\.ts:166; symbol: SCAN\_LIBRARY\_MUTATION; span SHA256: b4ab8d53d142d2a21eca7e4086fcd9ba88394a16720e841d710ae6d57d0b82c0.
 
 <!-- flowdocs:paragraph:860e10ebb27af9efeb51d81e8ca6e386 -->
 Declared member: source declares SET\_LIBRARY\_ROOTS\_MUTATION; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:143; symbol: SET\_LIBRARY\_ROOTS\_MUTATION; span SHA256: 812fd46770d4837468d43945c3cd9ab6e1bcbe4ec42d480293c9b7872b267816.
+Source: internal/web/app/src/lib/graphql/manage\.ts:205; symbol: SET\_LIBRARY\_ROOTS\_MUTATION; span SHA256: 812fd46770d4837468d43945c3cd9ab6e1bcbe4ec42d480293c9b7872b267816.
 
 <!-- flowdocs:paragraph:1de34c6c873ddb11ef8f82536c61f3e2 -->
 Declared member: source declares createLibrary; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:169; symbol: createLibrary; span SHA256: 9f77b8f648fe418980952476153b84a52058f578d2df9f704f780fa1532b2ed5.
+Source: internal/web/app/src/lib/graphql/manage\.ts:231; symbol: createLibrary; span SHA256: 9f77b8f648fe418980952476153b84a52058f578d2df9f704f780fa1532b2ed5.
 
 <!-- flowdocs:paragraph:47a4ead1e3542b8c552e1f5f7a978195 -->
 Declared member: source declares scanLibrary; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:124; symbol: scanLibrary; span SHA256: 3842bc8209274fbd2134ef0917ac375dafee81b2f85cee5661642a82fca123f1.
+Source: internal/web/app/src/lib/graphql/manage\.ts:170; symbol: scanLibrary; span SHA256: 3842bc8209274fbd2134ef0917ac375dafee81b2f85cee5661642a82fca123f1.
 
 <!-- flowdocs:paragraph:dc57334b1746bdf8f87e199b5847e2d9 -->
 Declared member: source declares setLibraryRoots; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:147; symbol: setLibraryRoots; span SHA256: 5d20d63fe26195612fa518cfddb7ae0fe5966228606175465ff4d2eacc75dbd7.
+Source: internal/web/app/src/lib/graphql/manage\.ts:209; symbol: setLibraryRoots; span SHA256: 5d20d63fe26195612fa518cfddb7ae0fe5966228606175465ff4d2eacc75dbd7.
 

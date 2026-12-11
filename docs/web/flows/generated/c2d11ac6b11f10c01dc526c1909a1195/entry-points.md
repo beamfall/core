@@ -1,6 +1,6 @@
 # Console activity log — entry-points
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:677dc8731a73c80641bbaf8e19b142f9 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

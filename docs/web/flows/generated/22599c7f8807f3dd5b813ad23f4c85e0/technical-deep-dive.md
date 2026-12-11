@@ -1,36 +1,36 @@
 # Manage rename: pattern preview, batch rename managed paths, undo — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:245c73ec090cd743c140186dd8802434 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:94; symbol: BATCH\_RENAME\_MUTATION; span SHA256: e5dd76e8dbf66d08a67333fab549d2fe731dd892ba3f96313995cd7a069e2b96.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:95; symbol: BATCH\_RENAME\_MUTATION; span SHA256: e5dd76e8dbf66d08a67333fab549d2fe731dd892ba3f96313995cd7a069e2b96.
 
 <!-- flowdocs:paragraph:24d5a63ed41c8b2dea225e0b0dc4e866 -->
 Declared member: source declares BATCH\_RENAME\_MUTATION; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:94; symbol: BATCH\_RENAME\_MUTATION; span SHA256: e5dd76e8dbf66d08a67333fab549d2fe731dd892ba3f96313995cd7a069e2b96.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:95; symbol: BATCH\_RENAME\_MUTATION; span SHA256: e5dd76e8dbf66d08a67333fab549d2fe731dd892ba3f96313995cd7a069e2b96.
 
 <!-- flowdocs:paragraph:fa14ca8f1f3e7fbbf620ad7d5b0b4c3a -->
 Declared member: source declares ManagedPathRename; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:89; symbol: ManagedPathRename; span SHA256: e1353dda33f216fd1b0b5da4f680b943036715198354788450fc2b07324275b5.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:90; symbol: ManagedPathRename; span SHA256: e1353dda33f216fd1b0b5da4f680b943036715198354788450fc2b07324275b5.
 
 <!-- flowdocs:paragraph:57e02423a96276cbfb857d24a921c453 -->
 Declared member: source declares UNDO\_BATCH\_MUTATION; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:112; symbol: UNDO\_BATCH\_MUTATION; span SHA256: fb7492988879ce4c2533e44ac258796b6580063b6844027d6496e5dc4f39ed04.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:113; symbol: UNDO\_BATCH\_MUTATION; span SHA256: fb7492988879ce4c2533e44ac258796b6580063b6844027d6496e5dc4f39ed04.
 
 <!-- flowdocs:paragraph:5ff857e1ea375029f69891b50bb27de6 -->
 Declared member: source declares batchRenameManagedPaths; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:101; symbol: batchRenameManagedPaths; span SHA256: d4941283f47a1fc0e80aebb2f7ea21d8527739b00c4c45e120a1e6f4dab72b88.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:102; symbol: batchRenameManagedPaths; span SHA256: d4941283f47a1fc0e80aebb2f7ea21d8527739b00c4c45e120a1e6f4dab72b88.
 
 <!-- flowdocs:paragraph:23411371280d4b6db7d0affbc41c8096 -->
 Declared member: source declares undoBatchRename; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/lib/powertools\.ts:116; symbol: undoBatchRename; span SHA256: 734057241b50990810dbda540085189a5b66743796fca33bed7ada97f8c0dfbd.
+Source: internal/web/app/src/areas/manage/lib/powertools\.ts:117; symbol: undoBatchRename; span SHA256: 734057241b50990810dbda540085189a5b66743796fca33bed7ada97f8c0dfbd.
 
 <!-- flowdocs:paragraph:f9bf5e4889149bc7f1a233add7dd6613 -->
 Declared member: source declares DEFAULT\_PATTERN; membership is caller\-declared, not runtime evidence\.
@@ -80,40 +80,40 @@ Source: internal/web/app/src/areas/manage/lib/renamePattern\.ts:46; symbol: spli
 <!-- flowdocs:paragraph:4d886de54be78c2c259f218baeebf85a -->
 Declared member: source declares Field; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:307; symbol: Field; span SHA256: 6c84ad7025fca92c3a20cb8c9fde1ff9d0d68f8be943d2f2ddca44e259c8dc6d.
+Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:397; symbol: Field; span SHA256: 6c84ad7025fca92c3a20cb8c9fde1ff9d0d68f8be943d2f2ddca44e259c8dc6d.
 
 <!-- flowdocs:paragraph:3c8d26904f9334ef0765c2c0e3a1660a -->
 Declared member: source declares NumField; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:331; symbol: NumField; span SHA256: 8ad4d6a6e5984b5c622139151a90df410f3aada2e73285b4a5b899b90bc859c1.
+Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:434; symbol: NumField; span SHA256: 8ad4d6a6e5984b5c622139151a90df410f3aada2e73285b4a5b899b90bc859c1.
 
 <!-- flowdocs:paragraph:628852ba57cbce72ce57a3d3b762b189 -->
 Declared member: source declares FOLDER\_TREE\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:1120; symbol: FOLDER\_TREE\_QUERY; span SHA256: 3336a24b314258a4ae372a934c6962f39f967d30a7a96fa2656098de7a8447e7.
+Source: internal/web/app/src/lib/graphql/manage\.ts:1578; symbol: FOLDER\_TREE\_QUERY; span SHA256: 3336a24b314258a4ae372a934c6962f39f967d30a7a96fa2656098de7a8447e7.
 
 <!-- flowdocs:paragraph:7b6932b49dbe46185cb5a1597204b9bd -->
 Declared member: source declares LIBRARIES\_QUERY; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:83; symbol: LIBRARIES\_QUERY; span SHA256: 65bf15c326193e30a3a53d948eb6f5e5664d2b9bbf29e2359a95b66f56bd612e.
+Source: internal/web/app/src/lib/graphql/manage\.ts:94; symbol: LIBRARIES\_QUERY; span SHA256: 65bf15c326193e30a3a53d948eb6f5e5664d2b9bbf29e2359a95b66f56bd612e.
 
 <!-- flowdocs:paragraph:fa45330368d1156067dc35aa76841922 -->
 Declared member: source declares fetchFolderTree; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:1124; symbol: fetchFolderTree; span SHA256: ab89a8c90719da008f4c10b349575bfb6f461aad353c5cc27faa71cf85dab1b5.
+Source: internal/web/app/src/lib/graphql/manage\.ts:1582; symbol: fetchFolderTree; span SHA256: ab89a8c90719da008f4c10b349575bfb6f461aad353c5cc27faa71cf85dab1b5.
 
 <!-- flowdocs:paragraph:33f2d57ceee1924c49f536fcbbe5d214 -->
 Declared member: source declares fetchLibraries; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/lib/graphql/manage\.ts:87; symbol: fetchLibraries; span SHA256: 0c03cc7cbf8f14c88723f102436a0d578a5823acaf69a7e777c6207282cb096e.
+Source: internal/web/app/src/lib/graphql/manage\.ts:98; symbol: fetchLibraries; span SHA256: 0c03cc7cbf8f14c88723f102436a0d578a5823acaf69a7e777c6207282cb096e.
 
 <!-- flowdocs:paragraph:4caf09bbd4b90dbb7df3f1c2d2740605 -->
 Declared member: source declares changeCount; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:76; symbol: changeCount; span SHA256: b012d47e796442425cd1534bcf1183b66b0b1c4909e9c2ea670157c116383cc2.
+Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:96; symbol: changeCount; span SHA256: b012d47e796442425cd1534bcf1183b66b0b1c4909e9c2ea670157c116383cc2.
 
 <!-- flowdocs:paragraph:b9f492db13e0e0c55c563a0ceab21466 -->
 Declared member: source declares previews; membership is caller\-declared, not runtime evidence\.
 
-Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:75; symbol: previews; span SHA256: bc1f7a88ccd5f2c06ccc9ac74ef7211c707593f322498bed4f6133ba7da2d396.
+Source: internal/web/app/src/areas/manage/pages/RenamePage\.tsx:95; symbol: previews; span SHA256: bc1f7a88ccd5f2c06ccc9ac74ef7211c707593f322498bed4f6133ba7da2d396.
 

@@ -1,6 +1,6 @@
 # Shell and per\-area error boundaries with reload panel — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:f18e2edfef6e434f6c02454121b84d32 -->
 Error reachability, rescue behavior and completeness are unresolved\.

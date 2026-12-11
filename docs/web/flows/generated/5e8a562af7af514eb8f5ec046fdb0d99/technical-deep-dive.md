@@ -1,11 +1,16 @@
 # Enroll a browser with a pairing code — technical-deep-dive
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:5d18aff9816a7846c9ffcaf8db29bb2d -->
 Declared members are listed below; generated call observations do not establish executed behavior\.
 
-Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:45; symbol: EnrollPage; span SHA256: c47f9fbfc591d8600ffb4e5bf8ad928e38cf084157f16d18d570897e045204fa.
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:64; symbol: EnrollPage; span SHA256: c47f9fbfc591d8600ffb4e5bf8ad928e38cf084157f16d18d570897e045204fa.
+
+<!-- flowdocs:paragraph:dbe7b5904e18ad871dfe62ab9c01fad5 -->
+Source contains a lexical call to delete; dispatch and effects are unresolved\.
+
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:110; symbol: ; span SHA256: 1e624be10facea1a4c3708080697fd67e332aadaa40e65ed1fb45816a7327199.
 
 <!-- flowdocs:paragraph:1df4c8d3c16c6fedf54d9d07e171c6ef -->
 Declared member: source declares PAIRING\_CODE\_INPUT; membership is caller\-declared, not runtime evidence\.
@@ -36,4 +41,39 @@ Source: internal/web/app/src/lib/graphql/auth\.ts:100; symbol: enroll; span SHA2
 Declared member: source declares settleRebind; membership is caller\-declared, not runtime evidence\.
 
 Source: internal/web/app/src/lib/graphql/auth\.ts:26; symbol: settleRebind; span SHA256: b13faca8956ab229de82053f9ca2976e5f0b4a1b28d78439f5d3ec44657139bb.
+
+<!-- flowdocs:paragraph:e6174e8a7081c9c280e02f6eb8c41ba0 -->
+Declared member: source declares normalizePairingCode; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/AuthShell\.tsx:13; symbol: normalizePairingCode; span SHA256: 08e906f2d1fc90b6386562c782a940cb2612d11d1bb6b5ed6eb3dfbf682cd3a4.
+
+<!-- flowdocs:paragraph:3f33d683e059ece6480ff37f7621de0c -->
+Declared member: source declares OUTLINE\_ACTION; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:370; symbol: OUTLINE\_ACTION; span SHA256: 261fd10cc32f5c0e46f88f6b94643bf72a29efdc6041d1e32528883f38ec71d3.
+
+<!-- flowdocs:paragraph:9e2786e4b4881036b9c54f6450488e5d -->
+Declared member: source declares StrictRecoveryHint; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:374; symbol: StrictRecoveryHint; span SHA256: 36124721f38b2765733562f3b761606eb0a07fdfb9ca9a2f31a61a11caa5e208.
+
+<!-- flowdocs:paragraph:d9469996cac3da9de5e81c71c81573d8 -->
+Declared member: source declares lanHostnameRefusal; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:389; symbol: lanHostnameRefusal; span SHA256: 3afa022441208ef9bb83b3f4a0e8bedd726992f75e56eb4d75c6d0863001b32f.
+
+<!-- flowdocs:paragraph:c8af5e7551c6f23551aea11b94dd5878 -->
+Declared member: source declares pairingCodeErrorMessage; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:410; symbol: pairingCodeErrorMessage; span SHA256: 292ea1250fd26dd55ef8d8b214fb9836e576e46cdaeefcd8a242785eb8fc1e77.
+
+<!-- flowdocs:paragraph:64646055866df25928639b13e7f73e66 -->
+Declared member: source declares readCodeFromHash; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:403; symbol: readCodeFromHash; span SHA256: c7043fe1e3466ad1c9a3b54e831eabcd13998de5212f87109a33ee1bd98bf6c2.
+
+<!-- flowdocs:paragraph:4449185ca9dab9a3fc5e72133a6315cc -->
+Declared member: source declares showError; membership is caller\-declared, not runtime evidence\.
+
+Source: internal/web/app/src/areas/enroll/EnrollPage\.tsx:180; symbol: showError; span SHA256: 2197c747a74cd942b9da3dfdb61c5842c545604e15374eebfe586d6bf1375844.
 

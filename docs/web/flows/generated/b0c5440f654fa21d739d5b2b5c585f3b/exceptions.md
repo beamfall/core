@@ -1,9 +1,9 @@
 # Manage trash: restore, purge and reversible activity — exceptions
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:d84242d7f230fed448a1a6de47a89bf7 -->
 Error reachability, rescue behavior and completeness are unresolved\.
 
-Source: internal/web/app/src/areas/manage/pages/TrashPage\.tsx:260; symbol: ActivitySection; span SHA256: 3e919863e35f12ddc418f5cf97c9e47dd440cd05819cdb3dc85ab4dea03403d4.
+Source: internal/web/app/src/areas/manage/pages/TrashPage\.tsx:586; symbol: ActivitySection; span SHA256: 3e2fc884c05c8129d8711b4459d6edb419f3d3df241580fc199f55605564e3e4.
 

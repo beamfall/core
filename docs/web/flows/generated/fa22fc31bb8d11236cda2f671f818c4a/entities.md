@@ -1,6 +1,6 @@
 # Player up\-next countdown and play queue navigation — entities
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:a7785ba5f6c9915e82f14133e06e92cd -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.

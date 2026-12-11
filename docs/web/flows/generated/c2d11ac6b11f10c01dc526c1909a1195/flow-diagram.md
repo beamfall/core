@@ -1,6 +1,6 @@
 # Console activity log — flow-diagram
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:6e81a010e4a044e5daa9f13522f02f91 -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
@@ -55,7 +55,7 @@ sequenceDiagram
     Note over S,U: Source contains call setNow in internal/web/app/src/areas/console/sections/ActivityLog.tsx at line 137 - order unresolved
     Note over S,U: Source contains call Date in internal/web/app/src/areas/console/sections/ActivityLog.tsx at line 137 - order unresolved
     Note over S,U: Source contains call clearInterval in internal/web/app/src/areas/console/sections/ActivityLog.tsx at line 138 - order unresolved
-    Note over S,U: Source contains call map in internal/web/app/src/lib/graphql/console.ts at line 821 - order unresolved
+    Note over S,U: Source contains call map in internal/web/app/src/lib/graphql/console.ts at line 1126 - order unresolved
     Note over S,U: Source contains call useMemo in internal/web/app/src/areas/console/sections/ActivityLog.tsx at line 164 - order unresolved
     Note over S,U: Source contains call set in internal/web/app/src/areas/console/sections/ActivityLog.tsx at line 167 - order unresolved
     Note over S,U: Source contains call get in internal/web/app/src/areas/console/sections/ActivityLog.tsx at line 167 - order unresolved

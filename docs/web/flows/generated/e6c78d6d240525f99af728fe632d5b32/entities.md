@@ -1,9 +1,9 @@
 # App shell chrome: header, library sidebar, account menu, phone layout — entities
 
-Source revision: b952880cf4519beaa9738e25e349aabf600c9a41. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:e55c8c1ee89e2600da227f7a3c9f3835 -->
 Runtime entities and persistence effects are unresolved; lexical calls are listed separately\.
 
-Source: internal/web/app/src/components/chrome/AccountMenu\.tsx:25; symbol: AccountMenu; span SHA256: 3ae2d92653644346e79885513d786afc911035dc3291892385bd9270402e1e95.
+Source: internal/web/app/src/components/chrome/AccountMenu\.tsx:26; symbol: AccountMenu; span SHA256: 2421adcc82a8bf626c0fdde81d625b02ae9e586d702913d26e4802e1304afb9c.
 
