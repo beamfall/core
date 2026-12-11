@@ -132,6 +132,9 @@ func (s *Service) feedStreamDecision(ctx context.Context, scope auth.Scope, medi
 		container, codec = enclosureFormat(enclosureType)
 	}
 	stream.Title, stream.Container, stream.Codec, stream.Class = media.Title, container, codec, class
+	if !feedEnclosurePlayable(media, enclosureType, profile, ov) {
+		return unavailable(ReasonFeedStreamUnavailable)
+	}
 	registered, regErr := s.feedStreams.RegisterFeedStream(ctx, stream)
 	// A registration bound to another Media would front bytes this grant does
 	// not name; refuse rather than mint a token for it.
@@ -172,6 +175,24 @@ func (s *Service) feedStreamDecision(ctx context.Context, scope auth.Scope, medi
 		}},
 		timeline: timeline,
 	}, true, nil
+}
+
+// feedEnclosurePlayable judges an un-probed origin enclosure against the
+// receiver's capabilities by its declared MIME type. This path serves the
+// origin's own bytes, so an enclosure the receiver cannot play as-is is
+// unplayable rather than sent raw (an AAC-only receiver offered FLAC). An
+// unrecognised MIME type carries no format evidence and stays direct-play.
+func feedEnclosurePlayable(media store.Media, enclosureType string, profile CapabilityProfile, ov quirkOverlay) bool {
+	container, codec := enclosureFormat(enclosureType)
+	if container == "" {
+		return true
+	}
+	judged := media
+	judged.Container, judged.Codec, judged.Class = container, codec, store.MediaClassAudio
+	if mediaType, _, _ := mime.ParseMediaType(strings.TrimSpace(enclosureType)); strings.HasPrefix(mediaType, "video/") {
+		judged.Class = store.MediaClassVideo
+	}
+	return canDirectPlay(judged, store.MediaFile{}, nil, profile, nil, ov)
 }
 
 // EnclosureFormat is enclosureFormat for the composition root's feed preview.
