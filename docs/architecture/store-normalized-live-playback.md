@@ -17,9 +17,10 @@ not a plugin surface. It may consume only:
 `live-read-v1` is the reserved feature name for this complete contract. Core MUST advertise it in
 `/health.features` only after the production binary supports the normalized lineup and bounded
 schedule reads, a Live Source tune resolved through Core, and server-proxied delivery, with an
-end-to-end test proving that the client receives no provider locator or origin URL. The current
-policy change does not activate that advertisement. Once implemented, a client must require both
-that feature and a visible live Library. Absence, an unknown version, a malformed response or a
+end-to-end test proving that the client receives no provider locator or origin URL. Core
+advertises it from the composed live-source provider and live tuner (CORE-4128), and the
+authenticated `liveLibraries` read (wire 3.27.0) is the provider-neutral visible live Library
+discovery. A client must require both that feature and a visible live Library. Absence, an unknown version, a malformed response or a
 missing live Library closes the surface; none is an invitation to infer support from a plugin ID.
 Clients fail closed rather than falling back to provider identity or setup.
 

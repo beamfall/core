@@ -1,5 +1,26 @@
 # Live Source lineup and guide pages
 
+## Opening the Live TV surface
+
+Before showing a generic Live TV surface, a client checks two things and closes the surface if
+either fails:
+
+1. `GET /health` lists `live-read-v1` in `features`. Core advertises it only when the running
+   server composes a live-source provider, the live tuner behind `/api/playback-info` and its
+   `/api/media/live/` route, and FFmpeg resolves on its PATH. An App Store build composes no
+   provider, so it never advertises the feature. The feature proves the protocol is implemented,
+   not that any content is available to this session.
+2. The session's `liveLibraries` read (wire 3.27.0 and later) returns at least one entry.
+
+`liveLibraries` takes no arguments and returns `[{ id, title }]`: the Libraries this session can
+see that are bound to an active live-source bundle with a provider in the tune path and at least
+one Live Source visible under the session's grants, Reveal state and certification ceiling. An
+App Store-distribution session sees only Libraries whose bundle is official, signed, first-party
+and trusted, with no store sensitivity other than `acquisition-adjacent`. The list never carries a
+plugin or provider identity, and it is empty, never an error, when the live surface is not wired.
+Treat an error or a malformed response as "closed". Never infer Live TV support from a plugin ID.
+Read lineups and guides for the listed Library IDs with the pages below.
+
 New clients should use the bounded `liveSourcePage` and `liveSchedulePage` Graph fields. The
 legacy `liveSources` and `liveSchedule` fields remain available for the 1.x compatibility window,
 but a client must not use them when it needs a complete large lineup before first render.

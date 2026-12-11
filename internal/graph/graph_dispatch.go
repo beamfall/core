@@ -699,6 +699,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"combinemedia":                       newFieldHandler("combineMedia", "combineMedia", fieldMutation, roleSession|roleManager, 170),
 	"splitmedia":                         newFieldHandler("splitMedia", "splitMedia", fieldMutation, roleSession|roleManager, 170),
 	"reorderparts":                       newFieldHandler("reorderParts", "reorderParts", fieldMutation, roleSession|roleManager, 170),
+	"livelibraries":                      newFieldHandler("liveLibraries", "liveLibraries", fieldRead, roleSession, 164),
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
 	"playstats":                          newFieldHandler("playStats", "playStats", fieldRead, roleSession|roleAdmin, 145),
@@ -5347,7 +5348,8 @@ func dispatchFieldBlock161(dispatch *fieldDispatchContext) response {
 	return response{}
 }
 
-// dispatchFieldBlock164 resolves the live Library reads (ADR-0244 D2).
+// dispatchFieldBlock164 resolves the live Library reads (ADR-0244 D2) and the
+// provider-neutral live Library projection (CORE-4128).
 func dispatchFieldBlock164(dispatch *fieldDispatchContext) response {
 	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
 	fields := dispatch.fields
@@ -5366,6 +5368,10 @@ func dispatchFieldBlock164(dispatch *fieldDispatchContext) response {
 	if fields["liveschedulepage"] {
 		page, err := h.liveSchedulePage(ctx, scope, req)
 		return resolveField(dispatch, "liveschedulepage", page, err)
+	}
+	if fields["livelibraries"] {
+		libraries, err := h.liveLibraries(ctx, scope)
+		return resolveField(dispatch, "livelibraries", libraries, err)
 	}
 	return response{}
 }

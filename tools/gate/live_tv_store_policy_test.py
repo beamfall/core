@@ -15,6 +15,13 @@ assert SPEC and SPEC.loader
 POLICY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(POLICY)
 
+# The production live tune composition the policy requires (CORE-4128).
+PROVED_PRODUCTION = (
+    'func wire() { srv.SetLiveTune(handler); info.SetLiveTuner(tuner); '
+    'target := streamtoken.TargetMediaLive; path := "/api/media/live/"; '
+    'srv.SetLiveRead(wired); graph.SetLiveLibraryServer(providers) }\n'
+)
+
 
 class LiveTVStorePolicyTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -119,16 +126,16 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         path.write_text(path.read_text().replace(
             '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
         ))
-        with self.assertRaisesRegex(POLICY.PolicyError, "without a production LiveSourceLocator"):
+        with self.assertRaisesRegex(POLICY.PolicyError, "without a production live tuner"):
             self.audit()
 
     def test_dynamic_unproved_live_read_advertisement_fails(self) -> None:
         path = self.core / "internal/server/server.go"
         path.write_text(path.read_text() + 'serverFeatures = append(serverFeatures, "live-read-v1")\n')
-        with self.assertRaisesRegex(POLICY.PolicyError, "without a production LiveSourceLocator"):
+        with self.assertRaisesRegex(POLICY.PolicyError, "without a production live tuner"):
             self.audit()
 
-    def test_live_read_advertisement_without_proxy_binding_fails(self) -> None:
+    def test_live_read_advertisement_without_live_route_fails(self) -> None:
         path = self.core / "internal/server/server.go"
         path.write_text(path.read_text().replace(
             '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
@@ -136,7 +143,7 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         self.write(
             self.core,
             "internal/playback/live_source.go",
-            "func tune() { store.LiveSourceLocator(ctx, filter, id) }\n",
+            "func wire() { srv.SetLiveTune(handler); info.SetLiveTuner(tuner) }\n",
         )
         with self.assertRaisesRegex(POLICY.PolicyError, "without binding its Live Source tune"):
             self.audit()
@@ -149,14 +156,13 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         self.write(
             self.core,
             "internal/playback/live_source.go",
-            'func tune() { store.LiveSourceLocator(ctx, filter, id); '
-            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/"; '
-            'proxy.RegisterLive(ctx, registration); service.SetLiveStreams(registrar) }\n',
+            PROVED_PRODUCTION,
         )
+        self.write_live_projection()
         with self.assertRaisesRegex(POLICY.PolicyError, "without TestLiveReadV1EndToEnd"):
             self.audit()
 
-    def test_live_read_advertisement_without_registration_fails(self) -> None:
+    def test_live_read_advertisement_without_composition_fails(self) -> None:
         path = self.core / "internal/server/server.go"
         path.write_text(path.read_text().replace(
             '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
@@ -164,11 +170,43 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         self.write(
             self.core,
             "internal/playback/live_source.go",
-            'func tune() { store.LiveSourceLocator(ctx, filter, id); '
-            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/" }\n',
+            'func wire() { srv.SetLiveTune(handler); info.SetLiveTuner(tuner); '
+            'target := streamtoken.TargetMediaLive; path := "/api/media/live/" }\n',
         )
-        with self.assertRaisesRegex(POLICY.PolicyError, "without an ephemeral live proxy registration"):
+        with self.assertRaisesRegex(POLICY.PolicyError, "without production composition wiring"):
             self.audit()
+
+    def test_live_read_advertisement_without_projection_fails(self) -> None:
+        self.advertise_with_production()
+        with self.assertRaisesRegex(POLICY.PolicyError, "without the visible live Library projection"):
+            self.audit()
+
+    def test_live_library_projection_provider_field_fails(self) -> None:
+        self.advertise_with_production()
+        self.write_live_projection(field='PluginID string `json:"pluginID"`')
+        with self.assertRaisesRegex(POLICY.PolicyError, "visible live Library wire exposes acquisition fields"):
+            self.audit()
+
+    def test_live_library_projection_authentication_drift_fails(self) -> None:
+        self.advertise_with_production()
+        self.write_live_projection(role="roleNone")
+        with self.assertRaisesRegex(POLICY.PolicyError, "livelibraries is not an authenticated"):
+            self.audit()
+
+    def advertise_with_production(self) -> None:
+        path = self.core / "internal/server/server.go"
+        path.write_text(path.read_text().replace(
+            '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
+        ))
+        self.write(self.core, "internal/app/app.go", PROVED_PRODUCTION)
+
+    def write_live_projection(self, field: str = 'ID string `json:"id"`', role: str = "roleSession") -> None:
+        self.write(self.core, "internal/graph/graph_live_libraries.go",
+                   f"type LiveLibraryInfo struct {{ {field} }}\n")
+        with (self.core / "internal/graph/graph_dispatch.go").open("a") as dispatch:
+            dispatch.write(
+                f'"livelibraries": newFieldHandler("liveLibraries", "liveLibraries", fieldRead, {role}, 164),\n'
+            )
 
     def test_proved_live_read_advertisement_passes(self) -> None:
         path = self.core / "internal/server/server.go"
@@ -178,16 +216,15 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         self.write(
             self.core,
             "internal/playback/live_source.go",
-            'func tune() { store.LiveSourceLocator(ctx, filter, id); '
-            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/"; '
-            'proxy.RegisterLive(ctx, registration); service.SetLiveStreams(registrar) }\n',
+            PROVED_PRODUCTION,
         )
+        self.write_live_projection()
         self.write(
             self.core,
             "internal/playback/live_source_integration_test.go",
             'func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {\n'
             '  feature := "live-read-v1"\n'
-            '  proxy := "/api/media/proxy/"\n'
+            '  live := "/api/media/live/"\n'
             '  t.Fatal("origin URL reached client")\n'
             '  t.Fatal("locator reached client")\n'
             '}\n',
@@ -211,6 +248,17 @@ class LiveTVStorePolicyTest(unittest.TestCase):
             "TestLiveReadV1RejectsPlaylistBodyWithMediaMIME",
             "TestLiveReadV1SniffDoesNotReadAheadAfterDecisiveBinary",
             "TestLiveReadV1SniffPreservesShortBinaryBody",
+            "TestLiveTuneResolverAsksTheLibraryPluginAtTuneTime",
+            "TestInfoTunesLiveSourceAsLiveHLS",
+            "TestInfoAttachedRoleDoesNotTuneLiveSource",
+            "TestLiveRouteDispatchesAndDegrades",
+            "TestHealthAdvertisesLiveReadOnlyWhenWired",
+            "TestLiveReadWithoutProviderIsNotAdvertised",
+            "TestLiveLibrariesListsOnlyUsableLibraries",
+            "TestLiveLibrariesHonoursCertification",
+            "TestLiveLibrariesStoreScopeAdmitsOnlyPolicyProviders",
+            "TestLiveLibrariesFailsClosed",
+            "TestLiveLibrariesGraphIsSessionOnlyAndProviderNeutral",
         )
         with (self.core / "internal/playback/live_source_integration_test.go").open("a") as proof:
             for test in required_tests:

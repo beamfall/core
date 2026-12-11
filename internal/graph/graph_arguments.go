@@ -573,6 +573,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "libraryID", Kind: "string"},
 	},
 	"livesourcepage":      fieldArguments["livesourcepage"],
+	"livelibraries":       {},
 	"managedlivesessions": {},
 	"offlineowner":        {},
 	"manifest":            fieldArguments["manifest"],

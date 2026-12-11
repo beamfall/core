@@ -15,5 +15,5 @@
 - [ ] 3.1 Add `TestLiveReadV1EndToEndProxiesOrigin` and wire/log/persistence non-disclosure proof
 - [ ] 3.2 Cover auth, device roles, hidden Library, locked child, unknown source, revocation,
   cancellation, tune limit and SSRF refusal
-- [ ] 3.3 Advertise `live-read-v1` only after the complete focused suite passes
+- [x] 3.3 Advertise `live-read-v1` only after the complete focused suite passes (CORE-4128)
 - [ ] 3.4 Run focused, race, vet, App Store, source, OpenSpec and full Core gates

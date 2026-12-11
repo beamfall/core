@@ -209,6 +209,7 @@ var originalScopedFields = []string{
 	"livesourcepage",      // CORE-248: bounded keyset lineup page
 	"liveschedule",        // ADR-0244 D2: bounded guide-window read
 	"liveschedulepage",    // CORE-248: bounded visible-window guide page
+	"livelibraries",       // CORE-4128: provider-neutral visible live Libraries
 	"hostmetrics",
 	"playhistory",
 	"playstats",

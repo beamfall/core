@@ -22,7 +22,8 @@
 
 - [ ] 4.1 Apple: implement the generic host-owned surface without weakening plugin filters
 - [ ] 4.2 Android: implement the generic host-owned surface without weakening plugin filters
-- [ ] 4.3 Core: implement and end-to-end test normalized Live Source tune/proxy delivery, then
-      advertise `live-read-v1`
-- [ ] 4.4 Define provider-neutral visible-live-Library discovery without weakening plugin filters
+- [x] 4.3 Core: implement and end-to-end test normalized Live Source tune/proxy delivery, then
+      advertise `live-read-v1` (CORE-3775 live tuner; advertised from the wiring by CORE-4128)
+- [x] 4.4 Define provider-neutral visible-live-Library discovery without weakening plugin filters
+      (`liveLibraries`, wire 3.27.0, CORE-4128)
 - [ ] 4.5 Consume `live-read-v1` in clients before exposing the host-owned surface

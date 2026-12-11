@@ -682,6 +682,9 @@ type Handler struct {
 	// pluginSurfaceService queries and invokes Integration Worker declared
 	// generic Viewer surfaces (ADR-0058 / ADR-0241). Nil leaves the surface dormant.
 	pluginSurfaceService PluginSurfaceService
+	// liveLibraryServer reports whether the live tune path serves a Library;
+	// nil keeps the liveLibraries projection empty (CORE-4128).
+	liveLibraryServer LiveLibraryServer
 	// pluginHotReloader applies staged plugin inventory changes into the live
 	// runtime without requiring a server restart.
 	pluginHotReloader PluginHotReloader
@@ -7862,6 +7865,7 @@ var queryFields = map[string]bool{
 	"livesourcepage":          true, // CORE-248: bounded keyset lineup page
 	"liveschedule":            true, // ADR-0244 D2: bounded guide-window read
 	"liveschedulepage":        true, // CORE-248: bounded visible-window guide page
+	"livelibraries":           true, // CORE-4128: provider-neutral visible live Libraries
 	"retentionrules":          true, // ADR-0051 RET-2; admin-gated (see adminFields)
 	// Stations (MUSIC-5, ADR-0098 area 5): saved-Station reads + the read-only
 	// generation preview (computes a rolling window, mutates nothing).

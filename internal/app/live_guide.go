@@ -35,6 +35,19 @@ func (p liveGuideProviders) factory(pluginID string) (LiveSourceProviderFactory,
 	return factory, true
 }
 
+// ServesLiveLibrary reports whether the live tune path has a provider for a
+// Library: it is bound to an active plugin that declares the live-source
+// feature and has a composed provider factory. It backs the visible live
+// Library projection (CORE-4128) and never reveals which plugin serves it.
+func (p liveGuideProviders) ServesLiveLibrary(ctx context.Context, libraryID store.LibraryID) (bool, error) {
+	pluginID, err := p.st.LibraryPluginID(ctx, libraryID)
+	if err != nil || pluginID == "" {
+		return false, err
+	}
+	_, ok := p.factory(pluginID)
+	return ok, nil
+}
+
 func (p liveGuideProviders) resolve(ctx context.Context, libraryID store.LibraryID) (liveguide.Provider, error) {
 	provider, err := p.provider(ctx, libraryID)
 	if err != nil {
