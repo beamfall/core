@@ -100,6 +100,16 @@ export function getExpectedProfile(): string | undefined {
   return expectedProfileID;
 }
 
+let requestLocale: string | undefined;
+
+/**
+ * Name the interface language the user chose, so Core renders its own text
+ * in it (CORE-2124). Unset, requests carry the browser's Accept-Language.
+ */
+export function setRequestLocale(locale?: string): void {
+  requestLocale = locale || undefined;
+}
+
 /** The Profile header for a request made outside the helpers below. */
 export function profileHeaders(): Record<string, string> {
   return expectedProfileID ? { [PROFILE_HEADER]: expectedProfileID } : {};
@@ -341,10 +351,11 @@ async function requestJSON<T>(
   }
   const sentProfile = expectedProfileID;
   const requestInit: RequestInit = { ...init, signal: transportSignal };
-  if (sentProfile !== undefined) {
+  if (sentProfile !== undefined || requestLocale !== undefined) {
     requestInit.headers = {
       ...(init.headers as Record<string, string> | undefined),
       ...profileHeaders(),
+      ...(requestLocale !== undefined ? { "Accept-Language": requestLocale } : {}),
     };
   }
   const transport = Promise.resolve(fetch(path, requestInit)).then(async (response) => {

@@ -167,6 +167,7 @@ func (s *Server) setupFirstRun(w http.ResponseWriter, r *http.Request) {
 			// (CORE-1600). A LAN source whose only fault is the missing token
 			// was denied the LAN claim by the hostname rule, so it gets the same
 			// code and addresses as the GET /api/setup probe.
+			w.Header().Add("Vary", "Accept-Language")
 			writeCodedError(w, http.StatusBadRequest, l10n.Text(l10n.FromContext(r.Context()), l10n.SetupLANHintFinishSetup, nil),
 				lanHostnameNotAllowed, requestLANURLs(r))
 		case errors.Is(err, pairing.ErrInvalidRequest):
@@ -238,6 +239,7 @@ func rejectRebindablePlainHTTPSignIn(w http.ResponseWriter, r *http.Request) boo
 		// The refusal stands; only the explanation changes (CORE-1600). A LAN
 		// browser that addressed a hostname is told which IP addresses this
 		// server answers on, so the owner can sign in by address instead.
+		w.Header().Add("Vary", "Accept-Language")
 		writeCodedError(w, http.StatusForbidden, l10n.Text(l10n.FromContext(r.Context()), l10n.SetupLANHintSignIn, nil),
 			lanHostnameNotAllowed, requestLANURLs(r))
 		return true
