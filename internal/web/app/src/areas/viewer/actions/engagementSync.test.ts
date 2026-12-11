@@ -140,7 +140,7 @@ describe("engagement events", () => {
     expect(vi.mocked(subscribeEvents)).toHaveBeenCalledTimes(2);
   });
 
-  it("dispatches beamfall:notifications-changed on notifications-changed, fullRefresh, and reconnect without bumping engagement on notifications-changed", () => {
+  it("dispatches beamfall:notifications-changed on notification.created, fullRefresh, and reconnect without bumping engagement on notification.created", () => {
     vi.mocked(subscribeEvents).mockClear();
     const onNotificationsChanged = vi.fn();
     window.addEventListener("beamfall:notifications-changed", onNotificationsChanged);
@@ -162,7 +162,7 @@ describe("engagement events", () => {
       expect(onNotificationsChanged).not.toHaveBeenCalled();
 
       // A notifications-changed frame dispatches beamfall:notifications-changed and does not bump engagement.
-      send("client.invalidate", JSON.stringify({ payload: { reason: "notifications-changed" } }));
+      send("notification.created", JSON.stringify({ payload: { profileID: "p" } }));
       expect(onNotificationsChanged).toHaveBeenCalledTimes(1);
       expect(read()).toBe(start + 1);
 

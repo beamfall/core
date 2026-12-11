@@ -982,18 +982,12 @@ const (
 	// watched, watchlist or rating state by an explicit action, so its other
 	// sessions refresh the lists built from that state. It never names the item.
 	InvalidationReasonEngagementChanged = "engagement-changed"
-	// InvalidationReasonNotificationsChanged fires when an inbox notification
-	// row is created for a Profile, so its open sessions refresh the bell count
-	// and inbox. Content-free and Profile-gated: it names no notification or
-	// Library.
-	InvalidationReasonNotificationsChanged = "notifications-changed"
 )
 
 var invalidationReasons = map[string]bool{
 	InvalidationReasonAccessChanged:             true,
 	InvalidationReasonLibraryRestrictionChanged: true,
 	InvalidationReasonEngagementChanged:         true,
-	InvalidationReasonNotificationsChanged:      true,
 }
 
 // InvalidationReasonValid reports whether reason is a member of the closed
@@ -1127,4 +1121,32 @@ func (s *Store) playMediaTargetsPlayerLocked(ctx context.Context, target Session
 		return false, nil
 	}
 	return s.sessionDevicePlayerBoundLocked(ctx, target)
+}
+
+// OutboxAggregateNotification is the AggregateType for inbox-notification
+// signals (CORE-2344). The AggregateID is the recipient Profile id. It rides a
+// kind of its own, never client.invalidate: native clients purge OS caches on
+// every invalidation, so a notification must not look like one. Profile-gated
+// only and content-free (no notification id, title or Library).
+const OutboxAggregateNotification = "notification"
+
+// NotificationEventKind is the outbox Kind for "a notification was created".
+const NotificationEventKind = "notification.created"
+
+// NotificationEventPayload is the JSON body of a notification.created event.
+// ProfileID is the recipient and the SSE delivery gate, store-written.
+type NotificationEventPayload struct {
+	ProfileID ProfileID `json:"profileID"`
+}
+
+// appendNotificationEventLocked requires s.mu and a successful guardLocked.
+func (s *Store) appendNotificationEventLocked(ctx context.Context, profileID ProfileID, now time.Time) error {
+	if profileID == "" {
+		return ValidationError("notification event is missing its Profile")
+	}
+	raw, err := json.Marshal(NotificationEventPayload{ProfileID: profileID})
+	if err != nil {
+		return err
+	}
+	return s.appendOutboxRow(ctx, timeToMillis(normalizeTime(now)), NotificationEventKind, OutboxAggregateNotification, string(profileID), string(normalizeJSON(raw)))
 }

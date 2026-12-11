@@ -88,7 +88,27 @@ func lastOutboxSeq(t *testing.T, st *Store) int64 {
 	return events[len(events)-1].Seq
 }
 
-func TestCreateNotificationEmitsInvalidationAndDeduplicates(t *testing.T) {
+func readNotificationEventsAfter(t *testing.T, st *Store, afterSeq int64) []OutboxEvent {
+	t.Helper()
+	events, err := st.ReadEventOutbox(context.Background(), afterSeq, 1000)
+	if err != nil {
+		t.Fatalf("read outbox: %v", err)
+	}
+	var out []OutboxEvent
+	for _, ev := range events {
+		if ev.Kind == InvalidationKind {
+			// Native clients purge OS caches on every client.invalidate, so the
+			// notification path must never emit one.
+			t.Fatalf("notification path emitted client.invalidate: %+v", ev)
+		}
+		if ev.Kind == NotificationEventKind {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func TestCreateNotificationEmitsNotificationEventAndDeduplicates(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 
@@ -102,19 +122,19 @@ func TestCreateNotificationEmitsInvalidationAndDeduplicates(t *testing.T) {
 		t.Fatalf("CreateNotification: %v", err)
 	}
 
-	got := readInvalidationEventsAfter(t, st, afterSeq)
+	got := readNotificationEventsAfter(t, st, afterSeq)
 	if len(got) != 1 {
-		t.Fatalf("CreateNotification emitted %d invalidation events, want 1", len(got))
+		t.Fatalf("CreateNotification emitted %d notification events, want 1", len(got))
 	}
-	if got[0].AggregateType != OutboxAggregateInvalidation || got[0].AggregateID != "profile-default" {
+	if got[0].AggregateType != OutboxAggregateNotification || got[0].AggregateID != "profile-default" {
 		t.Fatalf("wrong aggregate: type=%q id=%q", got[0].AggregateType, got[0].AggregateID)
 	}
-	var payload InvalidationPayload
+	var payload NotificationEventPayload
 	if err := json.Unmarshal(got[0].Payload, &payload); err != nil {
 		t.Fatalf("unmarshal payload: %v", err)
 	}
-	if payload.ProfileID != "profile-default" || payload.Reason != InvalidationReasonNotificationsChanged {
-		t.Fatalf("payload = %+v, want profile-default / %q", payload, InvalidationReasonNotificationsChanged)
+	if payload.ProfileID != "profile-default" {
+		t.Fatalf("payload = %+v, want profile-default", payload)
 	}
 
 	// CreateRequestNotification emits on insert, and appends no second event on deduplication.
@@ -134,23 +154,23 @@ func TestCreateNotificationEmitsInvalidationAndDeduplicates(t *testing.T) {
 		t.Fatalf("duplicate CreateRequestNotification = %q, %v; want empty ID", id2, err)
 	}
 
-	got = readInvalidationEventsAfter(t, st, afterSeq)
+	got = readNotificationEventsAfter(t, st, afterSeq)
 	if len(got) != 1 {
-		t.Fatalf("CreateRequestNotification + duplicate emitted %d invalidation events, want 1", len(got))
+		t.Fatalf("CreateRequestNotification + duplicate emitted %d notification events, want 1", len(got))
 	}
-	if got[0].AggregateType != OutboxAggregateInvalidation || got[0].AggregateID != "profile-default" {
+	if got[0].AggregateType != OutboxAggregateNotification || got[0].AggregateID != "profile-default" {
 		t.Fatalf("wrong aggregate: type=%q id=%q", got[0].AggregateType, got[0].AggregateID)
 	}
-	payload = InvalidationPayload{}
+	payload = NotificationEventPayload{}
 	if err := json.Unmarshal(got[0].Payload, &payload); err != nil {
 		t.Fatalf("unmarshal payload: %v", err)
 	}
-	if payload.ProfileID != "profile-default" || payload.Reason != InvalidationReasonNotificationsChanged {
-		t.Fatalf("payload = %+v, want profile-default / %q", payload, InvalidationReasonNotificationsChanged)
+	if payload.ProfileID != "profile-default" {
+		t.Fatalf("payload = %+v, want profile-default", payload)
 	}
 }
 
-func TestSubscriptionNotificationEmitsInvalidation(t *testing.T) {
+func TestSubscriptionNotificationEmitsNotificationEvent(t *testing.T) {
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()
 	const recipient ProfileID = "profile-default"
@@ -190,19 +210,19 @@ func TestSubscriptionNotificationEmitsInvalidation(t *testing.T) {
 		t.Fatalf("pushes = %d, want 1", len(pushes))
 	}
 
-	got := readInvalidationEventsAfter(t, st, afterSeq)
+	got := readNotificationEventsAfter(t, st, afterSeq)
 	if len(got) != 1 {
-		t.Fatalf("subscription notification emitted %d invalidation events, want 1", len(got))
+		t.Fatalf("subscription notification emitted %d notification events, want 1", len(got))
 	}
-	if got[0].AggregateType != OutboxAggregateInvalidation || got[0].AggregateID != string(recipient) {
+	if got[0].AggregateType != OutboxAggregateNotification || got[0].AggregateID != string(recipient) {
 		t.Fatalf("wrong aggregate: type=%q id=%q", got[0].AggregateType, got[0].AggregateID)
 	}
-	var payload InvalidationPayload
+	var payload NotificationEventPayload
 	if err := json.Unmarshal(got[0].Payload, &payload); err != nil {
 		t.Fatalf("unmarshal payload: %v", err)
 	}
-	if payload.ProfileID != recipient || payload.Reason != InvalidationReasonNotificationsChanged {
-		t.Fatalf("payload = %+v, want %q / %q", payload, recipient, InvalidationReasonNotificationsChanged)
+	if payload.ProfileID != recipient {
+		t.Fatalf("payload = %+v, want %v", payload, recipient)
 	}
 
 	// Quiet hours suppress push delivery, but still insert the inbox row and must emit invalidation.
@@ -234,15 +254,15 @@ func TestSubscriptionNotificationEmitsInvalidation(t *testing.T) {
 		t.Fatalf("quiet-hours pushes = %d, want 0", len(pushes))
 	}
 
-	got = readInvalidationEventsAfter(t, st, afterSeq)
+	got = readNotificationEventsAfter(t, st, afterSeq)
 	if len(got) != 1 {
-		t.Fatalf("quiet-hours subscription notification emitted %d invalidation events, want 1", len(got))
+		t.Fatalf("quiet-hours subscription notification emitted %d notification events, want 1", len(got))
 	}
-	payload = InvalidationPayload{}
+	payload = NotificationEventPayload{}
 	if err := json.Unmarshal(got[0].Payload, &payload); err != nil {
 		t.Fatalf("unmarshal quiet payload: %v", err)
 	}
-	if payload.ProfileID != recipient || payload.Reason != InvalidationReasonNotificationsChanged {
-		t.Fatalf("quiet payload = %+v, want %q / %q", payload, recipient, InvalidationReasonNotificationsChanged)
+	if payload.ProfileID != recipient {
+		t.Fatalf("quiet payload = %+v, want %v", payload, recipient)
 	}
 }

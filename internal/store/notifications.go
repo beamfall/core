@@ -150,10 +150,7 @@ func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID
 	if count == 0 {
 		return false, nil
 	}
-	if eventErr := s.appendInvalidationEventLocked(ctx, InvalidationPayload{
-		ProfileID: n.RecipientProfileID,
-		Reason:    InvalidationReasonNotificationsChanged,
-	}, time.Now().UTC()); eventErr != nil {
+	if eventErr := s.appendNotificationEventLocked(ctx, n.RecipientProfileID, time.Now().UTC()); eventErr != nil {
 		slog.Warn("notification invalidation outbox event append failed", "profile", n.RecipientProfileID, "error", eventErr)
 	}
 	return true, nil

@@ -283,8 +283,8 @@ func TestNotificationInvalidationDeliveredToRecipientProfileOnly(t *testing.T) {
 		authorizeViewer(req)
 		req.Header.Set("Last-Event-ID", strconv.FormatInt(cursor, 10))
 	})
-	if !strings.Contains(recipientBody, "event: client.invalidate\n") || !strings.Contains(recipientBody, `"reason":"notifications-changed"`) {
-		t.Fatalf("recipient session missed notifications-changed invalidation: %s", recipientBody)
+	if !strings.Contains(recipientBody, "event: notification.created\n") || strings.Contains(recipientBody, "client.invalidate") {
+		t.Fatalf("recipient session missed notification.created (or got client.invalidate): %s", recipientBody)
 	}
 	if strings.Contains(recipientBody, "notif-sse-1") || strings.Contains(recipientBody, "Private system notice") {
 		t.Fatalf("content-free invalidation leaked notification details: %s", recipientBody)
@@ -294,7 +294,7 @@ func TestNotificationInvalidationDeliveredToRecipientProfileOnly(t *testing.T) {
 		authorizeManaged(req)
 		req.Header.Set("Last-Event-ID", strconv.FormatInt(cursor, 10))
 	})
-	if strings.Contains(otherBody, "client.invalidate") {
-		t.Fatalf("different Profile received notifications-changed invalidation: %s", otherBody)
+	if strings.Contains(otherBody, "notification.created") || strings.Contains(otherBody, "client.invalidate") {
+		t.Fatalf("different Profile received a notification event: %s", otherBody)
 	}
 }

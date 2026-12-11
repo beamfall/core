@@ -323,10 +323,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 		return nil, nil, nil, err
 	}
 	for _, recipient := range notified {
-		if eventErr := s.appendInvalidationEventLocked(ctx, InvalidationPayload{
-			ProfileID: recipient,
-			Reason:    InvalidationReasonNotificationsChanged,
-		}, now); eventErr != nil {
+		if eventErr := s.appendNotificationEventLocked(ctx, recipient, now); eventErr != nil {
 			slog.Warn("notification invalidation outbox event append failed", "profile", recipient, "error", eventErr)
 		}
 	}

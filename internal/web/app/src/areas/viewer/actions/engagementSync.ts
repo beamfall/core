@@ -15,7 +15,8 @@ const INVALIDATE_KIND = "client.invalidate";
 // engagement change may have been lost.
 const FULL_REFRESH_KIND = "client.fullRefresh";
 const ENGAGEMENT_CHANGED = "engagement-changed";
-const NOTIFICATIONS_CHANGED = "notifications-changed";
+// A kind of its own, not a client.invalidate reason: native clients purge OS caches on every invalidation.
+const NOTIFICATION_CREATED_KIND = "notification.created";
 const NOTIFICATIONS_CHANGED_EVENT = "beamfall:notifications-changed";
 
 let epoch = 0;
@@ -65,11 +66,6 @@ export function isEngagementInvalidation(data: unknown): boolean {
   return readInvalidationReason(data) === ENGAGEMENT_CHANGED;
 }
 
-/** Whether an SSE frame is the server's notifications-changed invalidation. */
-export function isNotificationsInvalidation(data: unknown): boolean {
-  return readInvalidationReason(data) === NOTIFICATIONS_CHANGED;
-}
-
 /**
  * Mount once per viewer session: turns the server's invalidation events into epoch changes.
  * `onEvent` sees every frame of the same stream, so other viewer features (the cross-device
@@ -103,11 +99,9 @@ export function useEngagementEvents(
           notifyEngagementChanged();
           notifyNotificationsChanged();
         } else if (event.type === INVALIDATE_KIND) {
-          if (isEngagementInvalidation(event.data)) {
-            notifyEngagementChanged();
-          } else if (isNotificationsInvalidation(event.data)) {
-            notifyNotificationsChanged();
-          }
+          if (isEngagementInvalidation(event.data)) notifyEngagementChanged();
+        } else if (event.type === NOTIFICATION_CREATED_KIND) {
+          notifyNotificationsChanged();
         }
         handler.current?.(event);
       },
