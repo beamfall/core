@@ -522,6 +522,11 @@ func TestSealedFilterKeepsSubscriptionsHiddenWhenSecretsDirDisappears(t *testing
 			t.Fatalf("%s with missing secrets dir: errors = %+v, want %q", tc.name, resp.Errors, tc.want)
 		}
 	}
+	// The legacy catalog row is unreachable while the Library is encrypted
+	// (CORE-3811); it is still there once the Library is plaintext again.
+	if err := st.SetLibraryBacking(ctx, sealedLibrary.ID, false, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.Subscription(ctx, sealedSub.ID); err != nil {
 		t.Fatalf("sealed subscription was removed when secrets dir disappeared: %v", err)
 	}

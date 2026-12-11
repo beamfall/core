@@ -283,6 +283,14 @@ func (s *Store) DeleteProfile(ctx context.Context, id ProfileID) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, profileEntryPINConfigKey(id)); err != nil {
 		return err
 	}
+	// Identification revisions and Unmatched suppressions name their actor
+	// with no foreign key; clear the departing Profile from both (CORE-3511).
+	for _, table := range []string{"media_identification_revision", "unmatched_suppression"} {
+		// #nosec G202 -- table is drawn from the closed literal list above.
+		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET actor_profile_id = NULL WHERE actor_profile_id = ?`, id); err != nil {
+			return err
+		}
+	}
 	// Encrypted Library planes hold this Profile's saved filters, stations,
 	// Channels and ordinal attributions with no foreign key to the shared
 	// profile row: owe each plane the erase, applied below to unsealed planes

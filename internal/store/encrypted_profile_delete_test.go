@@ -67,7 +67,8 @@ func TestDeleteProfileErasesItsEncryptedPlaneRows(t *testing.T) {
 			SELECT (SELECT COUNT(*) FROM saved_filter WHERE profile_id = ?1)
 			     + (SELECT COUNT(*) FROM saved_station WHERE profile_id = ?1)
 			     + (SELECT COUNT(*) FROM channel WHERE profile_id = ?1)
-			     + (SELECT COUNT(*) FROM media_operator_ordinal WHERE actor_profile_id = ?1)`, string(profile.ID)); n != 0 {
+			     + (SELECT COUNT(*) FROM media_operator_ordinal WHERE actor_profile_id = ?1)
+			     + (SELECT COUNT(*) FROM media_identification_revision WHERE actor_profile_id = ?1)`, string(profile.ID)); n != 0 {
 			t.Fatalf("sealed=%v plane rows still naming the deleted Profile = %d", sealed, n)
 		}
 		if n := identificationRowCount(t, plane, `SELECT COUNT(*) FROM media_operator_ordinal WHERE media_id = ? AND ordinal_index = 2`, media.ID); n != 1 {
@@ -192,5 +193,73 @@ func TestRecreatedProfileKeepsOwnChannelsAcrossDeleteAndFootprintErase(t *testin
 	planeR := st.encryptedDBs[libraryID].reader
 	if n := identificationRowCount(t, planeR, `SELECT COUNT(*) FROM channel WHERE id = ?`, string(oldCh.ID)); n != 0 {
 		t.Fatalf("old deleted Profile channel survived after subsequent footprint erase: %d", n)
+	}
+}
+
+// TestIdentificationRevisionAdmitsOnlyActorErasure is CORE-3511 gap 9: a
+// revision stays immutable except that a Profile erasure may clear its actor,
+// and only when nothing else in the row changes.
+func TestIdentificationRevisionAdmitsOnlyActorErasure(t *testing.T) {
+	ctx := context.Background()
+	st, media := seededEncryptedMedia(t, "revision-actor-erasure")
+	defer func() { _ = st.Close() }()
+	profile, err := st.CreateProfile(ctx, "Actor", ProfileAdult, LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	title := "Revision holder"
+	if _, err := st.CommitMediaIdentification(ctx, media.ID, IdentificationCommit{
+		Metadata:   MediaMetadata{Title: &title, OperatorOrdinal: &MediaOrdinal{Sequence: "season", Index: 1}, OrdinalActor: profile.ID},
+		Provenance: MediaMetadataProvenance{PluginID: "fixture", ScraperID: "scraper"},
+	}); err != nil {
+		t.Fatalf("CommitMediaIdentification: %v", err)
+	}
+	plane := st.encryptedDBs[media.LibraryID].writer
+	for _, update := range []string{
+		`UPDATE media_identification_revision SET plugin_id = 'forged' WHERE media_id = ?`,
+		`UPDATE media_identification_revision SET actor_profile_id = NULL, candidate_id = 'forged' WHERE media_id = ?`,
+		`UPDATE media_identification_revision SET actor_profile_id = 'profile-other' WHERE media_id = ?`,
+	} {
+		if _, err := plane.ExecContext(ctx, update, media.ID); err == nil {
+			t.Fatalf("revision accepted %q", update)
+		}
+	}
+	if _, err := plane.ExecContext(ctx, `UPDATE media_identification_revision SET actor_profile_id = NULL WHERE media_id = ?`, media.ID); err != nil {
+		t.Fatalf("actor erasure refused: %v", err)
+	}
+}
+
+// TestDeleteProfileClearsCatalogRevisionAndSuppressionActor covers the shared
+// catalog half of CORE-3511 gap 9.
+func TestDeleteProfileClearsCatalogRevisionAndSuppressionActor(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	profile, err := st.CreateProfile(ctx, "Departing", ProfileAdult, LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	title := "Catalog holder"
+	if _, err := st.CommitMediaIdentification(ctx, "media-alpha", IdentificationCommit{
+		Metadata:   MediaMetadata{Title: &title, OperatorOrdinal: &MediaOrdinal{Sequence: "season", Index: 1}, OrdinalActor: profile.ID},
+		Provenance: MediaMetadataProvenance{PluginID: "fixture", ScraperID: "scraper"},
+	}); err != nil {
+		t.Fatalf("CommitMediaIdentification: %v", err)
+	}
+	queueSuppressionRecord(t, st, "urec-actor")
+	if err := st.SuppressUnmatched(ctx, UnmatchedSuppression{
+		Scope: SuppressionScopeSourceRecord, Key: "urec-actor", RecordID: "urec-actor", ActorProfileID: profile.ID,
+	}); err != nil {
+		t.Fatalf("SuppressUnmatched: %v", err)
+	}
+	if err := st.DeleteProfile(ctx, profile.ID); err != nil {
+		t.Fatalf("DeleteProfile: %v", err)
+	}
+	if n := identificationRowCount(t, st.catalogR, `
+		SELECT (SELECT COUNT(*) FROM media_identification_revision WHERE actor_profile_id = ?1)
+		     + (SELECT COUNT(*) FROM unmatched_suppression WHERE actor_profile_id = ?1)`, string(profile.ID)); n != 0 {
+		t.Fatalf("catalog rows still naming the deleted Profile = %d", n)
+	}
+	if n := identificationRowCount(t, st.catalogR, `SELECT COUNT(*) FROM media_identification_revision WHERE media_id = 'media-alpha'`); n != 1 {
+		t.Fatalf("catalog revisions after the erase = %d, want the audit row kept", n)
 	}
 }

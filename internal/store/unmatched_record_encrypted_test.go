@@ -87,7 +87,7 @@ func TestEncryptedUnmatchedRecordsStayOnPrivatePlane(t *testing.T) {
 	if list, err := st.UnmatchedSuppressions(ctx, id); err != nil || len(list) != 2 {
 		t.Fatalf("UnmatchedSuppressions = %#v, %v", list, err)
 	}
-	if reset, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeCandidate, CandidateSuppressionKey(id, "cand-1")); err != nil || !reset {
+	if reset, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeCandidate, CandidateSuppressionKey(id, "cand-1"), id); err != nil || !reset {
 		t.Fatalf("ResetUnmatchedSuppression = %v, %v", reset, err)
 	}
 	if resolved, err := st.ResolveUnmatchedRecord(ctx, id, media.ID, time.Now().UTC()); err != nil || !resolved {

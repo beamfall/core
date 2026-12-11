@@ -213,4 +213,7 @@ package store
 // CORE-0087 adds 0170_backup_upload_session, the resumable camera-backup
 // upload cursor read only by the v1 backup upload routes and the sweep, off
 // the entity-query hot path.
-const schemaFreezeCatalogMigrations = 166
+// CORE-3511 adds 0171_identification_erasure_artwork_retry: a revision's actor
+// may be cleared by a Profile erasure, and artwork actions carry retry columns
+// read through a partial due index by the artwork worker only.
+const schemaFreezeCatalogMigrations = 167

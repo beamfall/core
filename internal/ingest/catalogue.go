@@ -2,7 +2,6 @@ package ingest
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -56,25 +55,22 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 		}
 	}
 	pushes, err := p.store.UpsertPolledSubscriptionCatalog(ctx, subscription.ID, rows, now, selectInitial, p.certification)
-	encrypted := errors.Is(err, store.ErrSubscriptionCatalogUnsupported)
-	if err != nil && !encrypted {
+	if err != nil {
 		return nil, false, err
 	}
 	if len(pushes) > 0 && p.notifyNewEntries != nil {
 		p.notifyNewEntries(ctx, pushes)
 	}
 	firstPoll := subscription.LastPolledAt.IsZero()
-	if !firstPoll && !encrypted && p.certification != nil {
+	// Follow routing adds entries to profile play queues outside the
+	// Library's plane, so an Encrypted Library's entries are not routed.
+	if !firstPoll && !subscription.Encrypted && p.certification != nil {
 		// The first poll's back catalogue is never routed (CORE-2958). Later
 		// polls route every entry past each follow's watermark, so a pass a
 		// crash interrupted resumes here.
 		if err := p.store.RouteNewSubscriptionEntries(ctx, subscription.ID, p.certification); err != nil {
 			p.logger.Warn("routing new entries failed", "subscription", subscription.ID, "error", err)
 		}
-	}
-	if encrypted {
-		selected, err := p.uncataloguedDownloads(ctx, subscription.ID, policy, firstPoll, document.Serial, entries, now)
-		return selected, false, err
 	}
 	stored, err := p.store.SubscriptionEntries(ctx, subscription.ID)
 	if err != nil {
@@ -102,39 +98,6 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 		}
 	}
 	return selected, true, nil
-}
-
-func (p *Poller) uncataloguedDownloads(ctx context.Context, id store.SubscriptionID, policy store.SubscriptionPolicy, firstPoll, serial bool, entries []scrape.FeedEntry, now time.Time) (map[string]bool, error) {
-	selected := map[string]bool{}
-	if firstPoll {
-		for _, guid := range selectByPolicy(policy, true, serial, time.Time{}, entries, nil) {
-			selected[guid] = true
-		}
-		var skipped []string
-		for _, entry := range entries {
-			if !selected[entry.GUID] {
-				skipped = append(skipped, entry.GUID)
-			}
-		}
-		return selected, p.store.RecordInitialSubscriptionDownloads(ctx, id, nil, skipped, now)
-	}
-	if policy.Policy == store.DownloadPolicyStreamOnly {
-		return selected, nil
-	}
-	var skipped map[string]bool
-	if policy.Policy != store.DownloadPolicyEverything {
-		var err error
-		skipped, err = p.store.SubscriptionBackCatalogue(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, entry := range entries {
-		if !skipped[entry.GUID] {
-			selected[entry.GUID] = true
-		}
-	}
-	return selected, nil
 }
 
 // selectByPolicy returns the GUIDs a policy wants on disk, before filtering

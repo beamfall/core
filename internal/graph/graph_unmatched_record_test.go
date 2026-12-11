@@ -125,7 +125,7 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 
 	targets := []map[string]any{
 		{"scope": store.SuppressionScopeSourceRecord, "recordID": recordID},
-		{"scope": store.SuppressionScopeFile, "fingerprint": "sha256:one", "sourceHandle": "/media/one.mkv"},
+		{"scope": store.SuppressionScopeFile, "recordID": recordID, "fingerprint": "sha256:one"},
 		{"scope": store.SuppressionScopeCandidate, "recordID": recordID, "candidateID": "cand-9"},
 	}
 	for _, vars := range targets {
@@ -149,7 +149,7 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 		if info.Scope == store.SuppressionScopeCandidate && info.CandidateID != "cand-9" {
 			t.Fatalf("candidate suppression = %#v, want the candidate named", info)
 		}
-		if info.Scope != store.SuppressionScopeFile && info.ActorProfileID != "profile-default" {
+		if info.ActorProfileID != "profile-default" || info.SourceHandle != "/media/one.mkv" {
 			t.Fatalf("suppression %#v carries no actor", info)
 		}
 	}
@@ -184,6 +184,10 @@ func TestSuppressUnmatchedRequiresAnExplicitScope(t *testing.T) {
 		{},
 		{"scope": "everything", "recordID": recordID},
 		{"scope": store.SuppressionScopeFile},
+		// The file scope must name its record (CORE-3511): an unrouted
+		// fingerprint would otherwise land in the shared catalog.
+		{"scope": store.SuppressionScopeFile, "fingerprint": "sha256:one"},
+		{"scope": store.SuppressionScopeFile, "fingerprint": "sha256:one", "recordID": "urec-missing"},
 		{"scope": store.SuppressionScopeCandidate, "recordID": recordID},
 	} {
 		if _, err := handler.suppressUnmatched(ctx, managerScope(), request{Variables: vars}); err == nil {

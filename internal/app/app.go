@@ -1254,6 +1254,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return libEncryptManager.LiveRevocation(string(libraryID))
 	})
 	mediaHTTP.SetEncryptedBytes(appLibEncryptDBCipher{manager: libEncryptManager})
+	subscriptionPoller.SetEnclosureCipher(appLibEncryptDBCipher{manager: libEncryptManager})
 	mediaHTTP.SetEncryptedSubtitles(encryptedSubtitleExtractor{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}, appLibEncryptDBCipher{manager: libEncryptManager})
 	assetService.SetSealed(sealedPredicate)
 	assetService.SetEncrypted(encryptedPredicate)
@@ -2376,6 +2377,10 @@ func (a *App) RunPendingJobs(ctx context.Context, classes ...store.JobClass) (in
 	return n, fmt.Errorf("RunPendingJobs: drained %d jobs without reaching empty (runaway re-enqueue?)", maxJobs)
 }
 
+// artworkReplayInterval is how often deferred artwork fetches are retried.
+// Each action carries its own backoff, so this only bounds the retry latency.
+const artworkReplayInterval = 5 * time.Minute
+
 // Run starts the HTTP server and shuts it down when ctx is canceled. The jobs
 // goroutine is stopped and awaited before the store closes, so no job write
 // can race a closing store.
@@ -2411,13 +2416,24 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		a.stallSampler.Run(jobsCtx)
 	}()
 	// Artwork actions an identification committed before the last stop but
-	// never fetched complete now, each exactly once (CORE-0706).
+	// never fetched complete now, each exactly once (CORE-0706). A failed
+	// fetch is deferred with backoff, so the replay repeats on a timer and
+	// picks up each action once its retry falls due (CORE-3511).
 	if a.identify != nil {
 		jobsDone.Add(1)
 		go func() {
 			defer jobsDone.Done()
-			if _, err := a.identify.ReplayArtworkActions(jobsCtx); err != nil && jobsCtx.Err() == nil {
-				slog.Warn("identify: artwork action replay failed", "error", err.Error())
+			ticker := time.NewTicker(artworkReplayInterval)
+			defer ticker.Stop()
+			for {
+				if _, err := a.identify.ReplayArtworkActions(jobsCtx); err != nil && jobsCtx.Err() == nil {
+					slog.Warn("identify: artwork action replay failed", "error", err.Error())
+				}
+				select {
+				case <-jobsCtx.Done():
+					return
+				case <-ticker.C:
+				}
 			}
 		}()
 	}

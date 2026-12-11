@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,11 +20,12 @@ import (
 // ErrSubscriptionNotFound means no Subscription exists with the given ID.
 var ErrSubscriptionNotFound = errors.New("subscription not found")
 
-// ErrEncryptedLibrarySubscription refuses a Subscription in an Encrypted
-// Library (CORE-0706). Its feed URL, title, root, entry GUIDs and download
-// paths would sit in the shared catalog in plaintext, so the operation is
-// refused until the Library's own plane can hold them.
-var ErrEncryptedLibrarySubscription = ValidationError("subscriptions are not available in an Encrypted Library yet")
+// ErrEncryptedLibrarySubscription refuses an action an Encrypted Library's
+// Subscription does not support (CORE-3811), such as publishing a plaintext
+// download or binding an archived plaintext file. The Subscription itself lives
+// on the Library's plane, so its feed URL, title, entry GUIDs and paths never
+// reach the shared catalog.
+var ErrEncryptedLibrarySubscription = ValidationError("this action is not available for an Encrypted Library's subscriptions")
 
 // ErrSubscriptionEntryCollision reports that an entry GUID already names a
 // different file. The conflicting binding is kept for review in
@@ -73,6 +75,11 @@ type Subscription struct {
 	RetentionN    *int
 	// Health is the poller's record of how the feed is fetching (CORE-2955).
 	Health SubscriptionHealth
+	// Encrypted reports that the Subscription lives on an Encrypted Library's
+	// plane (CORE-3811). The poller then stores enclosures as ciphertext under
+	// Root, a store-managed folder, and never hands them to a scan job. It is
+	// derived from where the row lives, not stored.
+	Encrypted bool
 }
 
 // SubscriptionEntryAssociation is a feed-scoped association between one
@@ -107,24 +114,13 @@ func (s *Store) AddSubscription(ctx context.Context, subscription Subscription, 
 	if err := s.guardLocked(); err != nil {
 		return Subscription{}, err
 	}
-	if err := s.subscriptionLibraryLocked(ctx, subscription.LibraryID); err != nil {
-		return Subscription{}, err
-	}
-	if subscription.Root == "" {
-		roots, err := libraryRootsSQL(ctx, s.catalogR, subscription.LibraryID)
-		if err != nil {
-			return Subscription{}, err
-		}
-		if len(roots) == 0 {
-			return Subscription{}, ValidationError("subscription root folder is required because the library has no persisted roots")
-		}
-		subscription.Root = roots[0]
-	}
-	id, err := randomSubscriptionID()
+	plane, err := s.subscriptionLibraryPlaneLocked(ctx, subscription.LibraryID)
 	if err != nil {
 		return Subscription{}, err
 	}
-	subscription.ID = id
+	if err := s.assignNewSubscriptionLocked(ctx, plane, &subscription); err != nil {
+		return Subscription{}, err
+	}
 	subscription.AddedAt = now.UTC()
 	subscription.LastPolledAt = time.Time{}
 	subscription.ETag = ""
@@ -135,7 +131,7 @@ func (s *Store) AddSubscription(ctx context.Context, subscription Subscription, 
 	if err := validateRetention(subscription.RetentionKind, subscription.RetentionN); err != nil {
 		return Subscription{}, err
 	}
-	if _, err := s.catalogW.ExecContext(ctx, `
+	if _, err := plane.writer.ExecContext(ctx, `
 		INSERT INTO subscription(id, library_id, feed_url, auth_ref, root, title, added_at_ms, retention_kind, retention_n)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, subscription.ID, subscription.LibraryID, subscription.FeedURL, subscription.AuthRef,
@@ -168,31 +164,20 @@ func (s *Store) GetOrCreateSubscription(ctx context.Context, subscription Subscr
 	if err := s.guardLocked(); err != nil {
 		return Subscription{}, false, err
 	}
-	if err := s.subscriptionLibraryLocked(ctx, subscription.LibraryID); err != nil {
+	plane, err := s.subscriptionLibraryPlaneLocked(ctx, subscription.LibraryID)
+	if err != nil {
 		return Subscription{}, false, err
 	}
-	existing, err := scanSubscription(s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE library_id = ? AND feed_url = ?`, subscription.LibraryID, subscription.FeedURL))
+	existing, err := s.subscriptionByFeedLocked(ctx, plane, subscription.LibraryID, subscription.FeedURL)
 	if err == nil {
 		return existing, false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, ErrSubscriptionNotFound) {
 		return Subscription{}, false, err
 	}
-	if subscription.Root == "" {
-		roots, err := libraryRootsSQL(ctx, s.catalogR, subscription.LibraryID)
-		if err != nil {
-			return Subscription{}, false, err
-		}
-		if len(roots) == 0 {
-			return Subscription{}, false, ValidationError("subscription root folder is required because the library has no persisted roots")
-		}
-		subscription.Root = roots[0]
-	}
-	id, err := randomSubscriptionID()
-	if err != nil {
+	if err := s.assignNewSubscriptionLocked(ctx, plane, &subscription); err != nil {
 		return Subscription{}, false, err
 	}
-	subscription.ID = id
 	subscription.AddedAt = now.UTC()
 	subscription.LastPolledAt = time.Time{}
 	subscription.ETag = ""
@@ -203,13 +188,13 @@ func (s *Store) GetOrCreateSubscription(ctx context.Context, subscription Subscr
 	if err := validateRetention(subscription.RetentionKind, subscription.RetentionN); err != nil {
 		return Subscription{}, false, err
 	}
-	if _, err := s.catalogW.ExecContext(ctx, `
+	if _, err := plane.writer.ExecContext(ctx, `
 		INSERT INTO subscription(id, library_id, feed_url, auth_ref, root, title, added_at_ms, retention_kind, retention_n)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, subscription.ID, subscription.LibraryID, subscription.FeedURL, subscription.AuthRef,
 		subscription.Root, subscription.Title, subscription.AddedAt.UnixMilli(), subscription.RetentionKind, nullableRetentionN(subscription.RetentionN)); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			existing, readErr := scanSubscription(s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE library_id = ? AND feed_url = ?`, subscription.LibraryID, subscription.FeedURL))
+			existing, readErr := s.subscriptionByFeedLocked(ctx, plane, subscription.LibraryID, subscription.FeedURL)
 			if readErr == nil {
 				return existing, false, nil
 			}
@@ -220,51 +205,29 @@ func (s *Store) GetOrCreateSubscription(ctx context.Context, subscription Subscr
 	return subscription, true, nil
 }
 
-// subscriptionLibraryLocked admits a new Subscription only into an existing
-// plaintext Library; see ErrEncryptedLibrarySubscription.
-func (s *Store) subscriptionLibraryLocked(ctx context.Context, libraryID LibraryID) error {
-	var encrypted int
-	err := s.catalogR.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, libraryID).Scan(&encrypted)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ValidationError("library not found")
-	}
-	if err != nil {
-		return err
-	}
-	if encrypted != 0 {
-		return ErrEncryptedLibrarySubscription
-	}
-	return nil
-}
-
-// SubscriptionPrivacyCheck reports ErrEncryptedLibrarySubscription when the
-// Subscription belongs to an Encrypted Library, so the poller can stop before
-// fetching the feed or downloading an enclosure it could not record.
+// SubscriptionPrivacyCheck confirms the Subscription's plane is open before
+// the poller fetches its feed (CORE-3811). A Subscription of a Sealed
+// Encrypted Library, or one an Encrypted Library left in catalog.db, reads as
+// ErrSubscriptionNotFound, so nothing is fetched or downloaded for it.
 func (s *Store) SubscriptionPrivacyCheck(ctx context.Context, id SubscriptionID) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	return s.refuseEncryptedSubscriptionLocked(ctx, id)
+	_, err := s.subscriptionPlaneLocked(ctx, id)
+	return err
 }
 
-// refuseEncryptedSubscriptionLocked refuses an entry or title write for a
-// Subscription that an Encrypted Library left in the shared catalog before
-// this refusal existed, so no new GUID, path or title of it lands there. An
-// unknown Subscription passes through to the caller's own not-found handling.
-func (s *Store) refuseEncryptedSubscriptionLocked(ctx context.Context, id SubscriptionID) error {
-	var encrypted int
-	err := s.catalogR.QueryRowContext(ctx, `
-		SELECT l.encrypted FROM subscription sub JOIN library l ON l.id = sub.library_id WHERE sub.id = ?
-	`, id).Scan(&encrypted)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+// plaintextSubscriptionLocked refuses an action that only a plaintext
+// Library's Subscription supports, such as publishing or binding a plaintext
+// file, with ErrEncryptedLibrarySubscription.
+func (s *Store) plaintextSubscriptionLocked(ctx context.Context, id SubscriptionID) error {
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
 	if err != nil {
 		return err
 	}
-	if encrypted != 0 {
+	if plane.encrypted {
 		return ErrEncryptedLibrarySubscription
 	}
 	return nil
@@ -290,7 +253,11 @@ func (s *Store) SetSubscriptionRetention(ctx context.Context, id SubscriptionID,
 	if err := s.guardLocked(); err != nil {
 		return Subscription{}, err
 	}
-	result, err := s.catalogW.ExecContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return Subscription{}, err
+	}
+	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE subscription SET retention_kind = ?, retention_n = ? WHERE id = ?
 	`, kind, nullableRetentionN(n), id)
 	if err != nil {
@@ -303,7 +270,9 @@ func (s *Store) SetSubscriptionRetention(ctx context.Context, id SubscriptionID,
 	if affected == 0 {
 		return Subscription{}, ErrSubscriptionNotFound
 	}
-	return scanSubscription(s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, id))
+	updated, err := scanSubscription(plane.reader.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, id))
+	updated.Encrypted = plane.encrypted
+	return updated, err
 }
 
 // SetSubscriptionAuthRef records the secure-store KEY for a private feed's
@@ -321,7 +290,11 @@ func (s *Store) SetSubscriptionAuthRef(ctx context.Context, id SubscriptionID, r
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx, `UPDATE subscription SET auth_ref = ? WHERE id = ?`, ref, id)
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	result, err := plane.writer.ExecContext(ctx, `UPDATE subscription SET auth_ref = ? WHERE id = ?`, ref, id)
 	if err != nil {
 		return err
 	}
@@ -345,8 +318,8 @@ func (s *Store) Subscription(ctx context.Context, id SubscriptionID) (Subscripti
 	if err := s.guardLocked(); err != nil {
 		return Subscription{}, err
 	}
-	row := s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, id)
-	return scanSubscription(row)
+	subscription, _, err := s.subscriptionOnPlaneLocked(ctx, id)
+	return subscription, err
 }
 
 // Subscriptions returns the Library's Subscriptions ordered by added time.
@@ -359,7 +332,15 @@ func (s *Store) Subscriptions(ctx context.Context, libraryID LibraryID) ([]Subsc
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	return s.querySubscriptions(ctx, subscriptionColumns+` WHERE library_id = ? ORDER BY added_at_ms, id`, libraryID)
+	plane, err := s.subscriptionLibraryPlaneLocked(ctx, libraryID)
+	if errors.Is(err, ValidationError("library not found")) {
+		// An unknown Library has no Subscriptions.
+		return []Subscription{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.queryPlaneSubscriptions(ctx, plane, `library_id = ?`, `added_at_ms, id`, libraryID)
 }
 
 // AllSubscriptions returns every Subscription ordered by ID. Server-internal
@@ -371,7 +352,16 @@ func (s *Store) AllSubscriptions(ctx context.Context) ([]Subscription, error) {
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	return s.querySubscriptions(ctx, subscriptionColumns+` ORDER BY id`)
+	all := []Subscription{}
+	for _, plane := range s.expressionReadPlanesLocked() {
+		subscriptions, err := s.queryPlaneSubscriptions(ctx, plane, `1 = 1`, `id`)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, subscriptions...)
+	}
+	slices.SortFunc(all, func(a, b Subscription) int { return strings.Compare(string(a.ID), string(b.ID)) })
+	return all, nil
 }
 
 // RemoveSubscription deletes a Subscription (and its seen-entry bookkeeping,
@@ -386,7 +376,11 @@ func (s *Store) RemoveSubscription(ctx context.Context, id SubscriptionID) (Subs
 	if err := s.guardLocked(); err != nil {
 		return Subscription{}, err
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return Subscription{}, err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return Subscription{}, err
 	}
@@ -395,11 +389,16 @@ func (s *Store) RemoveSubscription(ctx context.Context, id SubscriptionID) (Subs
 	if err != nil {
 		return Subscription{}, err
 	}
+	removed.Encrypted = plane.encrypted
+	// catalog.db cascades by foreign key; a plane by the
+	// subscription_plane_cascade trigger, which also drops its poll state.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM subscription WHERE id = ?`, id); err != nil {
 		return Subscription{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, subscriptionPollStateKey(id)); err != nil {
-		return Subscription{}, err
+	if !plane.encrypted {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, subscriptionPollStateKey(id)); err != nil {
+			return Subscription{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Subscription{}, err
@@ -467,11 +466,12 @@ func (s *Store) FillSubscriptionTitle(ctx context.Context, id SubscriptionID, ti
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	if err := s.refuseEncryptedSubscriptionLocked(ctx, id); err != nil {
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
 		return false, err
 	}
 	var feedURL string
-	if err := s.catalogW.QueryRowContext(ctx, `SELECT feed_url FROM subscription WHERE id = ?`, id).Scan(&feedURL); err != nil {
+	if err := plane.writer.QueryRowContext(ctx, `SELECT feed_url FROM subscription WHERE id = ?`, id).Scan(&feedURL); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, ErrSubscriptionNotFound
 		}
@@ -481,7 +481,7 @@ func (s *Store) FillSubscriptionTitle(ctx context.Context, id SubscriptionID, ti
 	if title == "" {
 		return false, nil
 	}
-	result, err := s.catalogW.ExecContext(ctx, `
+	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE subscription SET title = ? WHERE id = ? AND COALESCE(title, '') = ''
 	`, title, id)
 	if err != nil {
@@ -502,7 +502,11 @@ func (s *Store) MarkSubscriptionPolled(ctx context.Context, id SubscriptionID, e
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE subscription SET last_polled_at_ms = ?, etag = ?, last_modified = ? WHERE id = ?
 	`, now.UTC().UnixMilli(), etag, lastModified, id)
 	if err != nil {
@@ -529,7 +533,15 @@ func (s *Store) SubscriptionSeenGUIDs(ctx context.Context, id SubscriptionID) (m
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if errors.Is(err, ErrSubscriptionNotFound) {
+		// A removed Subscription has no receipts left.
+		return map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT guid FROM subscription_seen_entry
 		WHERE subscription_id = ? AND (path <> '' OR seen_at_ms <> 0)
 	`, id)
@@ -575,10 +587,11 @@ func (s *Store) markSubscriptionEntrySeen(ctx context.Context, id SubscriptionID
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	if err := s.refuseEncryptedSubscriptionLocked(ctx, id); err != nil {
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
 		return err
 	}
-	_, err := s.catalogW.ExecContext(ctx, `
+	_, err = plane.writer.ExecContext(ctx, `
 		INSERT INTO subscription_seen_entry(subscription_id, guid, seen_at_ms, path, feed_position)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(subscription_id, guid) DO UPDATE SET seen_at_ms = excluded.seen_at_ms, path = excluded.path,
@@ -597,7 +610,7 @@ func (s *Store) PublishSubscriptionEntry(ctx context.Context, id SubscriptionID,
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	if err := s.refuseEncryptedSubscriptionLocked(ctx, id); err != nil {
+	if err := s.plaintextSubscriptionLocked(ctx, id); err != nil {
 		return err
 	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
@@ -651,10 +664,11 @@ func (s *Store) AliasSubscriptionEntryGUID(ctx context.Context, id SubscriptionI
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	if err := s.refuseEncryptedSubscriptionLocked(ctx, id); err != nil {
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
 		return err
 	}
-	_, err := s.catalogW.ExecContext(ctx, `
+	_, err = plane.writer.ExecContext(ctx, `
 		INSERT INTO subscription_seen_entry(subscription_id, guid, seen_at_ms, path, feed_position)
 		SELECT subscription_id, ?, seen_at_ms, path, feed_position FROM subscription_seen_entry
 		WHERE subscription_id = ? AND guid = ?
@@ -686,7 +700,7 @@ func (s *Store) AssociateSubscriptionEntryMedia(ctx context.Context, id Subscrip
 		s.mu.RUnlock()
 		return SubscriptionEntryAssociation{}, err
 	}
-	if err := s.refuseEncryptedSubscriptionLocked(ctx, id); err != nil {
+	if err := s.plaintextSubscriptionLocked(ctx, id); err != nil {
 		s.mu.RUnlock()
 		return SubscriptionEntryAssociation{}, err
 	}
@@ -831,7 +845,11 @@ func (s *Store) SubscriptionEntryCollisions(ctx context.Context, id Subscription
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT subscription_id, guid, bound_path, incoming_path, incoming_media_id,
 		       first_seen_at_ms, last_seen_at_ms, observations
 		FROM subscription_entry_collision WHERE subscription_id = ?
@@ -870,23 +888,6 @@ func pathWithinRoot(root, path string) bool {
 }
 
 const subscriptionColumns = `SELECT id, library_id, feed_url, auth_ref, root, title, added_at_ms, last_polled_at_ms, etag, last_modified, retention_kind, retention_n, ` + subscriptionHealthColumns + ` FROM subscription`
-
-func (s *Store) querySubscriptions(ctx context.Context, query string, args ...any) ([]Subscription, error) {
-	rows, err := s.catalogR.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	subscriptions := []Subscription{}
-	for rows.Next() {
-		subscription, err := scanSubscriptionRow(rows.Scan)
-		if err != nil {
-			return nil, err
-		}
-		subscriptions = append(subscriptions, subscription)
-	}
-	return subscriptions, rows.Err()
-}
 
 func scanSubscription(row *sql.Row) (Subscription, error) {
 	subscription, err := scanSubscriptionRow(row.Scan)

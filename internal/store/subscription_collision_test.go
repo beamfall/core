@@ -92,61 +92,6 @@ func TestSubscriptionEntryCollisionIsDurableReview(t *testing.T) {
 	}
 }
 
-// TestEncryptedLibrarySubscriptionsAreRefused refuses new Subscriptions and
-// every entry or title write for a legacy one in an Encrypted Library, so no
-// feed URL, GUID, path or title of it reaches the shared catalog.
-func TestEncryptedLibrarySubscriptionsAreRefused(t *testing.T) {
-	ctx := context.Background()
-	st, media := seededEncryptedMedia(t, "encrypted-subscription")
-	defer func() { _ = st.Close() }()
-	now := time.Now().UTC()
-	const feedURL = "https://feeds.example.com/private-feed-7c1f.xml"
-	if _, err := st.AddSubscription(ctx, Subscription{LibraryID: media.LibraryID, FeedURL: feedURL, Root: "/enc/feeds"}, now); !errors.Is(err, ErrEncryptedLibrarySubscription) {
-		t.Fatalf("AddSubscription error = %v, want ErrEncryptedLibrarySubscription", err)
-	}
-	if _, _, err := st.GetOrCreateSubscription(ctx, Subscription{LibraryID: media.LibraryID, FeedURL: feedURL, Root: "/enc/feeds"}, now); !errors.Is(err, ErrEncryptedLibrarySubscription) {
-		t.Fatalf("GetOrCreateSubscription error = %v, want ErrEncryptedLibrarySubscription", err)
-	}
-	var n int
-	if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM subscription WHERE feed_url = ?`, feedURL).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("refused subscription rows = %d, %v", n, err)
-	}
-
-	// A Subscription an Encrypted Library left in catalog.db before the refusal.
-	if _, err := st.catalogW.ExecContext(ctx, `
-		INSERT INTO subscription(id, library_id, feed_url, root, added_at_ms) VALUES ('sub-legacy-enc', ?, 'https://legacy.example.com/f.xml', '/enc/feeds', 1)
-	`, media.LibraryID); err != nil {
-		t.Fatal(err)
-	}
-	id := SubscriptionID("sub-legacy-enc")
-	const privateGUID = "guid-private-7c1f"
-	checks := map[string]error{
-		"MarkSubscriptionEntrySeen":     st.MarkSubscriptionEntrySeen(ctx, id, privateGUID, "/enc/feeds/a.mp3", now),
-		"MarkSubscriptionFeedEntrySeen": st.MarkSubscriptionFeedEntrySeen(ctx, id, privateGUID, "/enc/feeds/a.mp3", now, 0),
-		"AliasSubscriptionEntryGUID":    st.AliasSubscriptionEntryGUID(ctx, id, "guid-a", privateGUID),
-		"PublishSubscriptionEntry": st.PublishSubscriptionEntry(ctx, id, privateGUID, func() (string, error) {
-			return "/enc/feeds/a.mp3", nil
-		}),
-	}
-	_, checks["AssociateSubscriptionEntryMedia"] = st.AssociateSubscriptionEntryMedia(ctx, id, privateGUID, media.ID, now)
-	_, checks["FillSubscriptionTitle"] = st.FillSubscriptionTitle(ctx, id, "Private Feed Title 7c1f")
-	checks["RecordItemStateImport"] = st.RecordItemStateImport(ctx, ItemStateImport{ProfileID: "profile-default", SubscriptionID: id, Source: "opml", ItemGUID: privateGUID, Played: true}, now)
-	for name, err := range checks {
-		if !errors.Is(err, ErrEncryptedLibrarySubscription) {
-			t.Errorf("%s error = %v, want ErrEncryptedLibrarySubscription", name, err)
-		}
-	}
-	var leaked int
-	if err := st.catalogR.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM subscription_seen_entry WHERE subscription_id = ?)
-		     + (SELECT COUNT(*) FROM subscription WHERE id = ? AND title <> '')
-		     + (SELECT COUNT(*) FROM media_external_id WHERE value = ?)
-		     + (SELECT COUNT(*) FROM item_state_import WHERE subscription_id = ?)
-	`, id, id, privateGUID, id).Scan(&leaked); err != nil || leaked != 0 {
-		t.Fatalf("catalog rows written for the encrypted Subscription = %d, %v", leaked, err)
-	}
-}
-
 // TestItemStateImportGUIDIsExact replays an imported item state only through
 // the receipt of its exact GUID: a whitespace sibling never applies it.
 func TestItemStateImportGUIDIsExact(t *testing.T) {

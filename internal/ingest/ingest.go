@@ -82,6 +82,9 @@ type Poller struct {
 	// documents fetches the remote documents feed items link (chapters,
 	// transcripts) after each catalogue upsert; nil disables it.
 	documents DocumentPublisher
+	// enclosureCipher encrypts an Encrypted Library's downloads; nil makes
+	// those downloads fail closed (CORE-3811).
+	enclosureCipher store.SubscriptionEnclosureCipher
 }
 
 // ContainerPublisher turns a polled feed into its container Entity and
@@ -109,6 +112,12 @@ type DocumentPublisher interface {
 
 // SetDocumentPublisher wires the document publisher. Call before polling starts.
 func (p *Poller) SetDocumentPublisher(documents DocumentPublisher) { p.documents = documents }
+
+// SetEnclosureCipher wires the cipher that keeps an Encrypted Library's feed
+// downloads encrypted at rest. Call before polling starts.
+func (p *Poller) SetEnclosureCipher(cipher store.SubscriptionEnclosureCipher) {
+	p.enclosureCipher = cipher
+}
 
 // SetNewEntryNotifier wires best-effort delivery of committed inbox events.
 // Call before polling starts.
@@ -256,9 +265,20 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	// Resume before the conditional fetch: a payload staged and acknowledged
 	// by a crashed run must reach its destination even when the feed now
 	// answers 304 and the entry loop never runs.
-	published, err := p.resumeStagedPayloads(ctx, subscription, seen, now)
-	if err != nil {
-		return 0, err
+	// An Encrypted Library's downloads never stage plaintext, so only a
+	// plaintext Library has staged payloads to resume.
+	published := 0
+	if !subscription.Encrypted {
+		published, err = p.resumeStagedPayloads(ctx, subscription, seen, now)
+		if err != nil {
+			return 0, err
+		}
+	}
+	// Container entities and item documents are shared-plane features; an
+	// Encrypted Library's feed publishes neither.
+	containers, documents := p.containers, p.documents
+	if subscription.Encrypted {
+		containers, documents = nil, nil
 	}
 	prevState, hasPrevState, err := p.store.SubscriptionPollState(ctx, subscription.ID)
 	if err != nil {
@@ -268,10 +288,10 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	requestETag, requestLastModified := subscription.ETag, subscription.LastModified
 	// Existing validators may predate document ingest. Only a full pass
 	// makes them safe to use when the publisher is enabled.
-	if !stateBound || (p.documents != nil && !prevState.DocumentsPublished) {
+	if !stateBound || (documents != nil && !prevState.DocumentsPublished) {
 		requestETag, requestLastModified = "", ""
 	}
-	if p.documents != nil && (requestETag != "" || requestLastModified != "") {
+	if documents != nil && (requestETag != "" || requestLastModified != "") {
 		// Older passes could report success while leaving off-feed bodies unpublished.
 		pending, err := p.store.HasUnpublishedSubscriptionDocuments(ctx, subscription.ID)
 		if err != nil {
@@ -348,18 +368,18 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	if err != nil {
 		return published, err
 	}
-	if catalogued && p.containers != nil {
-		if err := p.containers.PublishContainer(ctx, subscription, document, catalogueEntries(document)); err != nil {
+	if catalogued && containers != nil {
+		if err := containers.PublishContainer(ctx, subscription, document, catalogueEntries(document)); err != nil {
 			p.logger.Warn("container publication incomplete", "subscription", subscription.ID, "error", err)
 			// An unconditional refetch next poll: a 304 would skip the
 			// retry and leave the container or its artwork missing.
 			etag, lastModified = "", ""
 		}
 	}
-	if p.documents != nil {
+	if documents != nil {
 		var publishErr error
 		if catalogued {
-			publishErr = p.documents.PublishDocuments(ctx, subscription, result.Data, document)
+			publishErr = documents.PublishDocuments(ctx, subscription, result.Data, document)
 		}
 		if publishErr != nil {
 			p.logger.Warn("item documents incomplete", "subscription", subscription.ID, "error", publishErr)
@@ -395,7 +415,11 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			if !selected[entry.GUID] {
 				continue
 			}
-			entryErr = p.ingestEntry(ctx, subscription, entry, authHeader, catalogued, now, position)
+			if subscription.Encrypted {
+				entryErr = p.ingestEncryptedEntry(ctx, subscription, entry, authHeader, now, position)
+			} else {
+				entryErr = p.ingestEntry(ctx, subscription, entry, authHeader, catalogued, now, position)
+			}
 			if entryErr == nil {
 				downloaded++
 			}
@@ -417,8 +441,10 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	}
 	// Only a fully clean poll sweeps: any owned staging artifact still
 	// present after recovery and this poll is no longer needed.
-	if err := sweepStaleArtifacts(subscription.Root, subscription.ID); err != nil {
-		return published + downloaded, err
+	if !subscription.Encrypted {
+		if err := sweepStaleArtifacts(subscription.Root, subscription.ID); err != nil {
+			return published + downloaded, err
+		}
 	}
 	return published + downloaded, p.store.RecordSubscriptionPollSuccessWithState(ctx, subscription, etag, lastModified, nextState, now, next)
 }

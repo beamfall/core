@@ -187,7 +187,11 @@ func (s *Store) CatalogItemLibraries(ctx context.Context, ids []string) (map[str
 }
 
 // MediaMetadataProvenanceBatch returns the stored metadata provenance of each
-// given catalog-plane Media that has one.
+// given Media that has one. It reads catalog.db and every unsealed Encrypted
+// Library plane, so a private Media's provenance is served from its own plane;
+// a Media on a sealed plane has none to return. The catalog read is confined to
+// plaintext Libraries, so a stale catalog row can never answer for a Media an
+// Encrypted Library owns.
 func (s *Store) MediaMetadataProvenanceBatch(ctx context.Context, ids []MediaID) (map[MediaID]MediaMetadataProvenance, error) {
 	records := map[MediaID]MediaMetadataProvenance{}
 	if len(ids) == 0 {
@@ -198,34 +202,41 @@ func (s *Store) MediaMetadataProvenanceBatch(ctx context.Context, ids []MediaID)
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	for start := 0; start < len(ids); start += engagementChunkSize {
-		chunk := ids[start:min(start+engagementChunkSize, len(ids))]
-		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = string(id)
-		}
-		// #nosec G201 -- only generated placeholders are interpolated; IDs are bound args.
-		rows, err := s.catalogR.QueryContext(ctx, fmt.Sprintf(
-			`SELECT media_id, plugin_id, scraper_id, candidate_id FROM media_metadata_provenance WHERE media_id IN (%s)`,
-			sqlPlaceholders(len(chunk))), args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id MediaID
-			var record MediaMetadataProvenance
-			if err := rows.Scan(&id, &record.PluginID, &record.ScraperID, &record.CandidateID); err != nil {
-				_ = rows.Close()
+	for _, plane := range s.expressionReadPlanesLocked() {
+		for start := 0; start < len(ids); start += engagementChunkSize {
+			chunk := ids[start:min(start+engagementChunkSize, len(ids))]
+			if err := planeMetadataProvenanceChunk(ctx, plane, chunk, records); err != nil {
 				return nil, err
 			}
-			records[id] = record
-		}
-		if err := rows.Close(); err != nil {
-			return nil, err
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
 		}
 	}
 	return records, nil
+}
+
+// planeMetadataProvenanceChunk adds one plane's provenance rows for chunk to records.
+func planeMetadataProvenanceChunk(ctx context.Context, plane catalogPlane, chunk []MediaID, records map[MediaID]MediaMetadataProvenance) error {
+	args := make([]any, len(chunk))
+	for i, id := range chunk {
+		args[i] = string(id)
+	}
+	// #nosec G201 -- only generated placeholders and the fixed plane filter are interpolated; IDs are bound args.
+	rows, err := plane.reader.QueryContext(ctx, fmt.Sprintf(
+		`SELECT p.media_id, p.plugin_id, p.scraper_id, p.candidate_id
+		FROM media_metadata_provenance p
+		JOIN media ON media.id = p.media_id
+		WHERE p.media_id IN (%s) AND %s`,
+		sqlPlaceholders(len(chunk)), plane.planeFilterSQL()), args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id MediaID
+		var record MediaMetadataProvenance
+		if err := rows.Scan(&id, &record.PluginID, &record.ScraperID, &record.CandidateID); err != nil {
+			return err
+		}
+		records[id] = record
+	}
+	return rows.Err()
 }

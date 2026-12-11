@@ -507,8 +507,14 @@ func deleteMyCatalogFootprintTx(ctx context.Context, tx *sql.Tx, profileID Profi
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE media_operator_ordinal SET actor_profile_id = NULL WHERE actor_profile_id = ?`, profileID); err != nil {
-		return err
+	// Identification revisions and Unmatched suppressions keep their audit
+	// rows but drop the erased Profile as their actor (CORE-3511); the
+	// revision immutability trigger admits exactly this clearing UPDATE.
+	for _, table := range []string{"media_operator_ordinal", "media_identification_revision", "unmatched_suppression"} {
+		// #nosec G202 -- table is drawn from the closed literal list above.
+		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET actor_profile_id = NULL WHERE actor_profile_id = ?`, profileID); err != nil {
+			return err
+		}
 	}
 	for _, table := range []string{"marker", "smart_collection"} {
 		// #nosec G202 -- table is drawn from the closed literal list above.
@@ -728,6 +734,18 @@ func (s *Store) applyPlaneErasuresLocked(ctx context.Context, plane catalogPlane
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE media_operator_ordinal SET actor_profile_id = NULL
 			WHERE actor_profile_id = ? AND set_at_ms <= ?`, e.ProfileID, footprintCutoff); err != nil {
+			return nil, err
+		}
+		// The plane's identification revisions and Unmatched suppressions
+		// drop the erased actor too (CORE-3511), bounded by the same cutoff.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_identification_revision SET actor_profile_id = NULL
+			WHERE actor_profile_id = ? AND applied_at_ms <= ?`, e.ProfileID, footprintCutoff); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE unmatched_suppression SET actor_profile_id = NULL
+			WHERE actor_profile_id = ? AND created_at_ms <= ?`, e.ProfileID, footprintCutoff); err != nil {
 			return nil, err
 		}
 		if e.ProfileDeleted {

@@ -2026,9 +2026,11 @@ export async function identifySearch(vars: {
 }
 
 const FIX_MATCH_MUTATION =
-  "mutation FixMatch($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $clearLocks: [String!], $sequence: String, $index: Int) { fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index) { id title summary year favorited } }";
+  "mutation FixMatch($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $clearLocks: [String!], $sequence: String, $index: Int, $requestID: String) { fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index, requestID: $requestID) { id title summary year favorited } }";
 
-/** FixMatch — apply a selected candidate and clear the unmatched row. */
+/** FixMatch — apply a selected candidate and clear the unmatched row. A
+ *  retry that resends the same requestID replays the committed Fix Match
+ *  instead of applying it twice (CORE-3511). */
 export async function fixMatch(
   vars: {
     mediaID: string;
@@ -2038,6 +2040,7 @@ export async function fixMatch(
     clearLocks?: string[];
     sequence?: string;
     index?: number;
+    requestID?: string;
   },
   signal?: AbortSignal,
 ): Promise<GenericMediaInfo> {
@@ -2374,4 +2377,11 @@ const SETUP_STATE_QUERY =
 export async function fetchSetupState(signal?: AbortSignal): Promise<SetupState> {
   const data = await graphql<{ setupState: SetupState }>(SETUP_STATE_QUERY, {}, signal);
   return data.setupState;
+}
+
+/** A random Fix Match requestID. getRandomValues, unlike randomUUID, works on
+ *  a server reached over plain HTTP. */
+export function newFixMatchRequestID(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }

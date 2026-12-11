@@ -3,6 +3,7 @@ package store
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestArtworkActionsCommitWithRevisionAndCompleteOnce: an identification's
@@ -104,5 +105,77 @@ func TestArtworkActionsCommitWithRevisionAndCompleteOnce(t *testing.T) {
 			t.Fatalf("encrypted=%v pending after artwork-free replacement = %+v, %v", encrypted, afterClear, err)
 		}
 		_ = st.Close()
+	}
+}
+
+// TestDeferArtworkActionRetriesWithBackoffThenGivesUp is CORE-3511 gap 3: a
+// failed fetch keeps its action pending but not due until its backoff passes,
+// on the Media's own plane, and the last allowed failure completes it.
+func TestDeferArtworkActionRetriesWithBackoffThenGivesUp(t *testing.T) {
+	ctx := t.Context()
+	for _, encrypted := range []bool{false, true} {
+		var st *Store
+		var media Media
+		if encrypted {
+			st, media = seededEncryptedMedia(t, "artwork-retry")
+		} else {
+			st, media = seededSharedMedia(t)
+		}
+		clock := time.Now().UTC()
+		st.now = func() time.Time { return clock }
+		title := "Artwork Retry Title"
+		if _, err := st.CommitMediaIdentification(ctx, media.ID, IdentificationCommit{
+			Metadata:   MediaMetadata{Title: &title, Artwork: map[string]string{"poster": "https://img.example.test/retry.jpg"}},
+			Provenance: MediaMetadataProvenance{PluginID: "fixture", ScraperID: "scraper"},
+		}); err != nil {
+			t.Fatalf("encrypted=%v commit: %v", encrypted, err)
+		}
+		pending, err := st.PendingArtworkActions(ctx, 10)
+		if err != nil || len(pending) != 1 {
+			t.Fatalf("encrypted=%v pending = %+v, %v", encrypted, pending, err)
+		}
+		action := pending[0]
+		for attempt := 1; attempt < artworkRetryMaxAttempts; attempt++ {
+			if changed, err := st.DeferArtworkAction(ctx, action, "fetch-failed"); err != nil || !changed {
+				t.Fatalf("encrypted=%v attempt %d defer = %v, %v", encrypted, attempt, changed, err)
+			}
+			if due, err := st.PendingArtworkActions(ctx, 10); err != nil || len(due) != 0 {
+				t.Fatalf("encrypted=%v attempt %d: deferred action due at once = %+v, %v", encrypted, attempt, due, err)
+			}
+			if held, err := st.PendingArtworkActionsForMedia(ctx, media.ID); err != nil || len(held) != 1 {
+				t.Fatalf("encrypted=%v attempt %d: deferred action left pending = %+v, %v", encrypted, attempt, held, err)
+			}
+			clock = clock.Add(artworkRetryBackoff(attempt))
+			if due, err := st.PendingArtworkActions(ctx, 10); err != nil || len(due) != 1 {
+				t.Fatalf("encrypted=%v attempt %d: action not due after backoff = %+v, %v", encrypted, attempt, due, err)
+			}
+		}
+		if changed, err := st.DeferArtworkAction(ctx, action, "fetch-failed"); err != nil || !changed {
+			t.Fatalf("encrypted=%v last defer = %v, %v", encrypted, changed, err)
+		}
+		if held, err := st.PendingArtworkActionsForMedia(ctx, media.ID); err != nil || len(held) != 0 {
+			t.Fatalf("encrypted=%v exhausted action still pending = %+v, %v", encrypted, held, err)
+		}
+		if changed, err := st.DeferArtworkAction(ctx, action, "fetch-failed"); err != nil || changed {
+			t.Fatalf("encrypted=%v defer of a done action = %v, %v; want no change", encrypted, changed, err)
+		}
+		if encrypted {
+			if n := identificationRowCount(t, st.catalogR, `SELECT COUNT(*) FROM media_artwork_action`); n != 0 {
+				t.Fatalf("shared catalog artwork actions for a private Media = %d", n)
+			}
+		}
+		_ = st.Close()
+	}
+}
+
+func TestArtworkRetryBackoffIsCapped(t *testing.T) {
+	if got := artworkRetryBackoff(1); got != artworkRetryBaseBackoff {
+		t.Fatalf("first backoff = %v", got)
+	}
+	if got := artworkRetryBackoff(3); got != 4*artworkRetryBaseBackoff {
+		t.Fatalf("third backoff = %v", got)
+	}
+	if got := artworkRetryBackoff(100); got != artworkRetryMaxBackoff {
+		t.Fatalf("capped backoff = %v", got)
 	}
 }

@@ -3384,14 +3384,16 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	}
 	// A file a Subscription downloaded to its recorded target path joins the
 	// entry's file-less Media instead of minting a new one, keeping the
-	// feed's title (CORE-2953). The catalogue lives on the catalog plane only.
+	// feed's title (CORE-2953). An Encrypted Library's catalogue lives on its
+	// plane and binds only by the ciphertext path its download recorded
+	// (CORE-3811); staged plaintext payloads exist on the catalog plane only.
 	boundEntry := false
-	if mediaID == "" && !plane.encrypted {
+	if mediaID == "" {
 		mediaID, err = subscriptionEntryMediaForPathTx(ctx, tx, imported.LibraryID, imported.Path)
 		if err != nil {
 			return Media{}, MediaFile{}, false, err
 		}
-		if mediaID == "" {
+		if mediaID == "" && !plane.encrypted {
 			mediaID, err = bindStagedSubscriptionEntryTx(ctx, tx, imported.LibraryID, imported.Path)
 			if err != nil {
 				return Media{}, MediaFile{}, false, err

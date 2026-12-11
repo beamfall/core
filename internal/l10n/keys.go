@@ -20,7 +20,6 @@ const (
 const QueueMediaLocked Key = "queue.media_locked"
 
 const (
-	FixMatchEncryptedLibrary     Key = "fix_match.encrypted_library"
 	FixMatchInvalidSequence      Key = "fix_match.invalid_sequence"
 	FixMatchInvalidIndex         Key = "fix_match.invalid_index"
 	FixMatchNoChildListing       Key = "fix_match.no_child_listing"

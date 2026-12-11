@@ -140,7 +140,7 @@ func TestPollBackfillsDocumentsBeforeReusingValidators(t *testing.T) {
 	}
 }
 
-func TestPollRecordsDocumentsInapplicableWhenCatalogueIsEncrypted(t *testing.T) {
+func TestPollAcrossLibraryEncryptionLeavesNoCatalogState(t *testing.T) {
 	ctx := t.Context()
 	st := storetest.Open(t)
 	const etag = `"feed"`
@@ -178,21 +178,20 @@ func TestPollRecordsDocumentsInapplicableWhenCatalogueIsEncrypted(t *testing.T) 
 	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
 	publisher := &fakeDocumentPublisher{}
 	poller.SetDocumentPublisher(publisher)
-	if _, err := poller.pollSubscription(ctx, sub); err != nil {
-		t.Fatal(err)
+	// The Library turns encrypted while the first fetch is in flight, so its
+	// catalog Subscription becomes unreachable (CORE-3811): the poll records
+	// no catalog state and publishes nothing.
+	if _, err := poller.pollSubscription(ctx, sub); !errors.Is(err, store.ErrSubscriptionNotFound) {
+		t.Fatalf("poll across encryption = %v, want ErrSubscriptionNotFound", err)
 	}
 	if len(requests) != 1 || <-requests != "" {
 		t.Fatal("initial poll did not make an unconditional request")
 	}
-	state, found, err := st.SubscriptionPollState(ctx, sub.ID)
-	if err != nil || !found || !state.DocumentsPublished || state.ETag != etag || publisher.calls != 0 {
-		t.Fatalf("inapplicable document pass = %+v, found %t, error %v, calls %d", state, found, err, publisher.calls)
+	if _, found, err := st.SubscriptionPollState(ctx, sub.ID); err != nil || found || publisher.calls != 0 {
+		t.Fatalf("poll state while encrypted found %t, error %v, calls %d", found, err, publisher.calls)
 	}
-	if _, err := poller.pollSubscription(ctx, reloadSubscription(t, st, sub.ID)); !errors.Is(err, store.ErrEncryptedLibrarySubscription) {
-		t.Fatalf("poll after encryption = %v", err)
-	}
-	if len(requests) != 0 {
-		t.Fatal("poll made a feed request for an encrypted library")
+	if _, err := st.Subscription(ctx, sub.ID); !errors.Is(err, store.ErrSubscriptionNotFound) {
+		t.Fatalf("Subscription while encrypted = %v, want ErrSubscriptionNotFound", err)
 	}
 	if err := st.SetLibraryBacking(ctx, sub.LibraryID, false, false); err != nil {
 		t.Fatal(err)

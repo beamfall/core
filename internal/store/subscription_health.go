@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -158,7 +159,11 @@ func (s *Store) recordSubscriptionPollSuccess(ctx context.Context, subscription 
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	plane, err := s.subscriptionPlaneLocked(ctx, subscription.ID)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -196,13 +201,12 @@ func (s *Store) recordSubscriptionPollSuccess(ctx context.Context, subscription 
 		bound.FeedURLHash = PollFeedURLHash(committedFeedURL)
 		bound.ETag = committedETag
 		bound.LastModified = committedLastMod
-		if err := upsertSubscriptionPollStateTx(ctx, tx, subscription.ID, bound, now); err != nil {
+		if err := upsertSubscriptionPollStateTx(ctx, tx, plane, subscription.ID, bound, now); err != nil {
 			return err
 		}
 	} else if committedETag == "" && committedLastMod == "" {
 		// Clear stale validators from any existing poll_state when validators reset.
-		var raw string
-		qErr := tx.QueryRowContext(ctx, `SELECT value FROM server_config WHERE key = ?`, subscriptionPollStateKey(subscription.ID)).Scan(&raw)
+		raw, qErr := subscriptionPollStateRaw(ctx, tx, plane, subscription.ID)
 		if qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
 			return qErr
 		}
@@ -216,7 +220,7 @@ func (s *Store) recordSubscriptionPollSuccess(ctx context.Context, subscription 
 				existing.FeedURLHash = feedURLHash
 				existing.ETag = ""
 				existing.LastModified = ""
-				if err := upsertSubscriptionPollStateTx(ctx, tx, subscription.ID, existing, now); err != nil {
+				if err := upsertSubscriptionPollStateTx(ctx, tx, plane, subscription.ID, existing, now); err != nil {
 					return err
 				}
 			}
@@ -267,7 +271,11 @@ func (s *Store) updateSubscriptionHealth(ctx context.Context, id SubscriptionID,
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx, query, args...)
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	result, err := plane.writer.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -304,7 +312,11 @@ func (s *Store) RecordSubscriptionMoveObservation(ctx context.Context, id Subscr
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
@@ -349,7 +361,7 @@ func (s *Store) RecordSubscriptionMoveObservation(ctx context.Context, id Subscr
 		}
 		return false, tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, subscriptionPollStateKey(id)); err != nil {
+	if err := deleteSubscriptionPollStateTx(ctx, tx, plane, id); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
@@ -367,8 +379,12 @@ func (s *Store) RequestSubscriptionRefresh(ctx context.Context, id SubscriptionI
 	if err := s.guardLocked(); err != nil {
 		return Subscription{}, err
 	}
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return Subscription{}, err
+	}
 	nowMS := now.UTC().UnixMilli()
-	result, err := s.catalogW.ExecContext(ctx, `
+	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE subscription SET next_poll_at_ms = ?, refresh_requested_at_ms = ?, etag = '', last_modified = ''
 		WHERE id = ? AND (refresh_requested_at_ms = 0 OR refresh_requested_at_ms <= ?)
 	`, nowMS, nowMS, id, nowMS-minGap.Milliseconds())
@@ -379,10 +395,11 @@ func (s *Store) RequestSubscriptionRefresh(ctx context.Context, id SubscriptionI
 	if err != nil {
 		return Subscription{}, err
 	}
-	subscription, err := scanSubscription(s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, id))
+	subscription, err := scanSubscription(plane.reader.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, id))
 	if err != nil {
 		return Subscription{}, err
 	}
+	subscription.Encrypted = plane.encrypted
 	if affected == 0 {
 		return subscription, ErrSubscriptionRefreshRateLimited
 	}
@@ -432,7 +449,38 @@ func (s *Store) RequestAllSubscriptionsRefresh(ctx context.Context, filter Libra
 		return 0, err
 	}
 	affected, err := result.RowsAffected()
-	return int(affected), err
+	if err != nil {
+		return 0, err
+	}
+	refreshed := int(affected)
+	// An unsealed Encrypted Library keeps its Subscriptions on its plane.
+	// Its visibility is read from catalog.db first; the plane stays open
+	// while s.mu is held, so a seal cannot slip in between.
+	for _, plane := range s.unsealedEncryptedPlanesLocked() {
+		var shown int
+		// #nosec G202 -- visible holds only generated placeholders and closed clauses.
+		err := s.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM (`+visible+`) WHERE id = ?`,
+			append(slices.Clone(args[3:]), plane.libraryID)...).Scan(&shown)
+		if err != nil {
+			return refreshed, err
+		}
+		if shown == 0 {
+			continue
+		}
+		planeResult, err := plane.writer.ExecContext(ctx, `
+			UPDATE subscription SET next_poll_at_ms = ?, refresh_requested_at_ms = ?
+			WHERE refresh_requested_at_ms = 0 OR refresh_requested_at_ms <= ?
+		`, args[:3]...)
+		if err != nil {
+			return refreshed, err
+		}
+		planeAffected, err := planeResult.RowsAffected()
+		if err != nil {
+			return refreshed, err
+		}
+		refreshed += int(planeAffected)
+	}
+	return refreshed, nil
 }
 
 const subscriptionPollStatePrefix = "subscription.poll_state:"
@@ -477,8 +525,14 @@ func (s *Store) SubscriptionPollState(ctx context.Context, id SubscriptionID) (S
 	if err := s.guardLocked(); err != nil {
 		return SubscriptionPollState{}, false, err
 	}
-	var raw string
-	err := s.catalogR.QueryRowContext(ctx, `SELECT value FROM server_config WHERE key = ?`, subscriptionPollStateKey(id)).Scan(&raw)
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if errors.Is(err, ErrSubscriptionNotFound) {
+		return SubscriptionPollState{}, false, nil
+	}
+	if err != nil {
+		return SubscriptionPollState{}, false, err
+	}
+	raw, err := subscriptionPollStateRaw(ctx, plane.reader, plane, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SubscriptionPollState{}, false, nil
 	}
@@ -508,12 +562,26 @@ func (s *Store) SaveSubscriptionPollState(ctx context.Context, id SubscriptionID
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	return upsertSubscriptionPollStateTx(ctx, s.catalogW, id, state, now)
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	return upsertSubscriptionPollStateTx(ctx, plane.writer, plane, id, state, now)
 }
 
-func upsertSubscriptionPollStateTx(ctx context.Context, execer sqlExecer, id SubscriptionID, state SubscriptionPollState, now time.Time) error {
+func upsertSubscriptionPollStateTx(ctx context.Context, execer sqlExecer, plane catalogPlane, id SubscriptionID, state SubscriptionPollState, now time.Time) error {
 	data, err := json.Marshal(state)
 	if err != nil {
+		return err
+	}
+	if plane.encrypted {
+		// An Encrypted Library keeps poll state on its own plane, keyed by
+		// the Subscription; the plane's cascade removes it on unsubscribe.
+		_, err = execer.ExecContext(ctx, `
+			INSERT INTO subscription_poll_state(subscription_id, value, updated_at_ms)
+			SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM subscription WHERE id = ?)
+			ON CONFLICT(subscription_id) DO UPDATE SET value = excluded.value, updated_at_ms = excluded.updated_at_ms
+		`, id, string(data), now.UTC().UnixMilli(), id)
 		return err
 	}
 	_, err = execer.ExecContext(ctx, `
@@ -522,4 +590,27 @@ func upsertSubscriptionPollStateTx(ctx context.Context, execer sqlExecer, id Sub
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at_ms = excluded.updated_at_ms
 	`, subscriptionPollStateKey(id), string(data), now.UTC().UnixMilli(), id)
 	return err
+}
+
+// deleteSubscriptionPollStateTx drops the stored poll state on the plane that
+// holds the Subscription.
+func deleteSubscriptionPollStateTx(ctx context.Context, execer sqlExecer, plane catalogPlane, id SubscriptionID) error {
+	if plane.encrypted {
+		_, err := execer.ExecContext(ctx, `DELETE FROM subscription_poll_state WHERE subscription_id = ?`, id)
+		return err
+	}
+	_, err := execer.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, subscriptionPollStateKey(id))
+	return err
+}
+
+// subscriptionPollStateRaw reads the stored poll-state JSON from the plane
+// that holds the Subscription.
+func subscriptionPollStateRaw(ctx context.Context, q sqlQueryer, plane catalogPlane, id SubscriptionID) (string, error) {
+	var raw string
+	if plane.encrypted {
+		err := q.QueryRowContext(ctx, `SELECT value FROM subscription_poll_state WHERE subscription_id = ?`, id).Scan(&raw)
+		return raw, err
+	}
+	err := q.QueryRowContext(ctx, `SELECT value FROM server_config WHERE key = ?`, subscriptionPollStateKey(id)).Scan(&raw)
+	return raw, err
 }

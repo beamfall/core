@@ -182,7 +182,13 @@ package store
 // read only by Collection visibility checks.
 // Encrypted-library 0029 (CORE-2991) mirrors catalog 0169's photo orientation
 // override, read by primary key while deriving artwork.
+// Encrypted-library 0030 (CORE-3511) mirrors catalog 0171: it lets a Profile
+// erasure clear a revision's actor and adds the artwork retry columns, read
+// through a partial due index by the artwork worker only.
+// Encrypted-library 0031 (CORE-3811) keeps an Encrypted Library's Subscription
+// poll state on its plane, cascades unsubscribe there, and indexes the entry
+// lookups its downloads and retention use.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 29
+	schemaFreezeEncryptedLibraryMigrations = 31
 )

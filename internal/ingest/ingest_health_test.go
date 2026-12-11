@@ -160,9 +160,9 @@ func TestLatestLimitsFirstCatalogueAfterPreviousPoll(t *testing.T) {
 }
 
 func TestEncryptedFeedPollIsRefusedBeforeFetch(t *testing.T) {
-	// CORE-0706: an Encrypted Library's feed GUIDs, paths and title would land
-	// in the shared catalog, so its poll is refused before the feed is fetched
-	// or any enclosure is downloaded, under every download policy.
+	// CORE-0706, CORE-3811: a Subscription left in catalog.db by a Library
+	// that is now encrypted is unreachable, so its poll is refused before the
+	// feed is fetched or any enclosure is downloaded, under every policy.
 	for _, policy := range []store.DownloadPolicy{
 		store.DownloadPolicyStreamOnly, store.DownloadPolicyNewOnly,
 		store.DownloadPolicyLatest, store.DownloadPolicyEverything,
@@ -179,8 +179,8 @@ func TestEncryptedFeedPollIsRefusedBeforeFetch(t *testing.T) {
 			}
 			fs.enclosures["one.mp3"] = []byte("one.mp3")
 			fs.setFeed(fs.item("g1", "One", "one.mp3"))
-			if count, err := poller.pollSubscription(ctx, sub); !errors.Is(err, store.ErrEncryptedLibrarySubscription) || count != 0 {
-				t.Fatalf("encrypted poll = %d, %v; want 0, ErrEncryptedLibrarySubscription", count, err)
+			if count, err := poller.pollSubscription(ctx, sub); !errors.Is(err, store.ErrSubscriptionNotFound) || count != 0 {
+				t.Fatalf("encrypted poll = %d, %v; want 0, ErrSubscriptionNotFound", count, err)
 			}
 			fs.mu.Lock()
 			feedHits := fs.feedHits
