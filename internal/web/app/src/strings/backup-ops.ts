@@ -37,7 +37,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Update gate",
     backupOpsGateHardLabel: "Hard block",
     backupOpsGateHardHelp:
-      "Prevent upgrades until a valid Backup Set exists. Optional: by default Beamfall warns and lets you continue.",
+      "Mark updates as blocked in the Console until a verified Backup Set exists. Beamfall doesn't install updates, so this can't stop an install made outside it. Optional: by default Beamfall only warns.",
     backupOpsGateFailed: "The update gate could not be changed.",
     updateBackupGateHeading: "Backup before update",
     updateBackupGateStepBoundary: "Migration boundary not verified",
@@ -51,7 +51,7 @@ export const backupOpsStrings = {
     updateBackupGateSoft: "Gate policy: warn, then permit (soft).",
     updateBackupGateHard: "Gate policy: require a backup and integrity pass (hard block).",
     updateBackupGateBlocked:
-      "Updates are blocked until a valid Backup Set exists and passes its integrity check.",
+      "Don't install this update until a valid Backup Set exists and passes its integrity check. Beamfall can't stop an install made outside it.",
     updateBackupGateWarn:
       "No verified Backup Set is on record. Take and verify a backup before installing.",
     updateBackupGateClear: "A verified Backup Set from {time} is on record.",
@@ -100,7 +100,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Contrôle des mises à jour",
     backupOpsGateHardLabel: "Blocage strict",
     backupOpsGateHardHelp:
-      "Empêche les mises à jour tant qu’aucun jeu de sauvegarde valide n’existe. Facultatif : par défaut, Beamfall avertit et vous laisse continuer.",
+      "Marque les mises à jour comme bloquées dans la console tant qu’aucun jeu de sauvegarde vérifié n’existe. Beamfall n’installe pas les mises à jour et ne peut donc pas empêcher une installation faite en dehors de lui. Facultatif : par défaut, Beamfall se contente d’avertir.",
     backupOpsGateFailed: "Le contrôle des mises à jour n’a pas pu être modifié.",
     updateBackupGateHeading: "Sauvegarde avant la mise à jour",
     updateBackupGateStepBoundary: "Limite de migration non vérifiée",
@@ -115,7 +115,7 @@ export const backupOpsStrings = {
     updateBackupGateHard:
       "Politique : exiger une sauvegarde et une vérification d’intégrité réussie (blocage strict).",
     updateBackupGateBlocked:
-      "Les mises à jour sont bloquées jusqu’à ce qu’un jeu de sauvegarde valide existe et réussisse sa vérification d’intégrité.",
+      "N’installez pas cette mise à jour avant qu’un jeu de sauvegarde valide existe et réussisse sa vérification d’intégrité. Beamfall ne peut pas empêcher une installation faite en dehors de lui.",
     updateBackupGateWarn:
       "Aucun jeu de sauvegarde vérifié n’est enregistré. Faites et vérifiez une sauvegarde avant d’installer.",
     updateBackupGateClear: "Un jeu de sauvegarde vérifié du {time} est enregistré.",
@@ -164,7 +164,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Update-Sperre",
     backupOpsGateHardLabel: "Harte Sperre",
     backupOpsGateHardHelp:
-      "Verhindert Upgrades, bis ein gültiger Backup-Satz existiert. Optional: Standardmäßig warnt Beamfall und lässt Sie fortfahren.",
+      "Markiert Updates in der Konsole als gesperrt, bis ein geprüfter Backup-Satz existiert. Beamfall installiert keine Updates und kann eine Installation außerhalb von Beamfall daher nicht verhindern. Optional: Standardmäßig warnt Beamfall nur.",
     backupOpsGateFailed: "Die Update-Sperre konnte nicht geändert werden.",
     updateBackupGateHeading: "Backup vor dem Update",
     updateBackupGateStepBoundary: "Migrationsgrenze nicht geprüft",
@@ -179,7 +179,7 @@ export const backupOpsStrings = {
     updateBackupGateHard:
       "Richtlinie: Backup und bestandene Integritätsprüfung verlangen (harte Sperre).",
     updateBackupGateBlocked:
-      "Updates sind gesperrt, bis ein gültiger Backup-Satz existiert und seine Integritätsprüfung besteht.",
+      "Installieren Sie dieses Update erst, wenn ein gültiger Backup-Satz existiert und seine Integritätsprüfung besteht. Beamfall kann eine Installation außerhalb von Beamfall nicht verhindern.",
     updateBackupGateWarn:
       "Es ist kein geprüfter Backup-Satz verzeichnet. Erstellen und prüfen Sie vor der Installation ein Backup.",
     updateBackupGateClear: "Ein geprüfter Backup-Satz vom {time} ist verzeichnet.",
@@ -227,7 +227,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Control de actualizaciones",
     backupOpsGateHardLabel: "Bloqueo estricto",
     backupOpsGateHardHelp:
-      "Impide las actualizaciones hasta que exista un conjunto de copias válido. Opcional: por defecto, Beamfall avisa y te deja continuar.",
+      "Marca las actualizaciones como bloqueadas en la consola hasta que exista un conjunto de copias verificado. Beamfall no instala actualizaciones, así que no puede impedir una instalación hecha fuera de él. Opcional: por defecto, Beamfall solo avisa.",
     backupOpsGateFailed: "No se pudo cambiar el control de actualizaciones.",
     updateBackupGateHeading: "Copia antes de actualizar",
     updateBackupGateStepBoundary: "Límite de migración sin verificar",
@@ -242,7 +242,7 @@ export const backupOpsStrings = {
     updateBackupGateHard:
       "Política: exigir una copia y una comprobación de integridad superada (bloqueo estricto).",
     updateBackupGateBlocked:
-      "Las actualizaciones están bloqueadas hasta que exista un conjunto de copias válido que supere su comprobación de integridad.",
+      "No instales esta actualización hasta que exista un conjunto de copias válido que supere su comprobación de integridad. Beamfall no puede impedir una instalación hecha fuera de él.",
     updateBackupGateWarn:
       "No hay ningún conjunto de copias verificado registrado. Haz y verifica una copia antes de instalar.",
     updateBackupGateClear: "Hay registrado un conjunto de copias verificado del {time}.",
@@ -290,7 +290,7 @@ export const backupOpsStrings = {
     backupOpsGateHeading: "Controle de atualizações",
     backupOpsGateHardLabel: "Bloqueio rígido",
     backupOpsGateHardHelp:
-      "Impede atualizações até que exista um conjunto de backup válido. Opcional: por padrão, o Beamfall avisa e deixa você continuar.",
+      "Marca as atualizações como bloqueadas no console até que exista um conjunto de backup verificado. O Beamfall não instala atualizações, então não pode impedir uma instalação feita fora dele. Opcional: por padrão, o Beamfall apenas avisa.",
     backupOpsGateFailed: "Não foi possível alterar o controle de atualizações.",
     updateBackupGateHeading: "Backup antes de atualizar",
     updateBackupGateStepBoundary: "Limite de migração não verificado",
@@ -305,7 +305,7 @@ export const backupOpsStrings = {
     updateBackupGateHard:
       "Política: exigir um backup e uma verificação de integridade aprovada (bloqueio rígido).",
     updateBackupGateBlocked:
-      "As atualizações estão bloqueadas até que exista um conjunto de backup válido que passe na verificação de integridade.",
+      "Não instale esta atualização até que exista um conjunto de backup válido que passe na verificação de integridade. O Beamfall não pode impedir uma instalação feita fora dele.",
     updateBackupGateWarn:
       "Nenhum conjunto de backup verificado está registrado. Faça e verifique um backup antes de instalar.",
     updateBackupGateClear: "Há um conjunto de backup verificado de {time} registrado.",
