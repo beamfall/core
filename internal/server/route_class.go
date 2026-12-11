@@ -40,9 +40,9 @@ const (
 
 	// AccessInternalOnly is the unauthenticated ops / bootstrap / loopback
 	// surface: liveness and metrics probes, the AGPL source offer, the
-	// pre-enrollment first-run probe, the published moderation contact, the
-	// root redirect, and the loopback-only test-fault control. These expose no
-	// library content and resolve no session.
+	// pre-enrollment first-run probe, the published moderation and security
+	// contacts, the root redirect, and the loopback-only test-fault control.
+	// These expose no library content and resolve no session.
 	AccessInternalOnly AccessClass = "internal-only"
 )
 
@@ -92,6 +92,7 @@ var exactRouteClasses = map[string]AccessClass{
 	"GET /{$}":                    AccessInternalOnly,
 	"GET /api/setup":              AccessInternalOnly,
 	"GET /api/moderation/contact": AccessInternalOnly,
+	"GET " + securityTxtPath:      AccessInternalOnly,
 	"POST /api/test/faults":       AccessInternalOnly,
 
 	// Private Core UI: session/device-authenticated first-party surfaces.
