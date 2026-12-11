@@ -57,6 +57,7 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"DeleteScrobbleLink":                     graphAudit("ActivityScrobbleUnlink"),
 	"DeleteSmartCollection":                  graphAudit("ActivitySmartCollectionDelete"),
 	"DeleteTag":                              graphAudit("ActivityTagDelete"),
+	"DeleteTheme":                            graphAudit("ActivityThemeDelete"), // CORE-1178
 	"MergeApply":                             graphAudit("ActivityMediaMerge"),
 	"CombineMedia":                           graphAudit("ActivityMediaPartsEdit"),
 	"SplitMedia":                             graphAudit("ActivityMediaPartsEdit"),

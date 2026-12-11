@@ -197,6 +197,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `store` | The single-writer storage gate: both DB handles, all SQL text, schema row types, typed query methods, typed IDs, `LibraryFilter`, FTS, migrations, backups, placement guard, refuse-on-newer | 0011 |
 | `streamtoken` | Stream Token issue + verify (HMAC, expiry, live revocation/reveal recheck); `Grant`, `Target` | 0010 §3 |
 | `subtitlesearch` | Opt-in, default-off online subtitle search providers (OpenSubtitles REST, operator-supplied key in `<data-dir>/secrets/opensubtitles-api-key`, none shipped); requests travel through a consumer-side egress seam, no telemetry | CORE-1690 |
+| `theme` | Go port of the theme resolver: validates stored theme documents and reports contrast repairs; stdlib only | 0231 |
 | `updatecheck` | Opt-in, default-off version check against a signed public release manifest. No telemetry | 0013 §7 |
 | `watcher` | Filesystem watch state and change observation | 0009 |
 | `web` | Embedded Core Web UI static file shim | 0007 |
@@ -240,12 +241,13 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `apptest` | app, config, plugin, store (in-process E2E test harness, mirrors `store/storetest` but top-level next to `app`: boots the composition root over `httptest` for the I/O E2E track. Test-support only, never imported by production code) |
 | `ioe2e` | — (I/O E2E journey package: `io_e2e`-tagged `*_test.go` journeys only — real ffmpeg ops + harness lifecycle happy-paths — plus an empty untagged `doc.go`. Test imports are arch-walk-invisible; no production imports) |
 | `latencyfixture` | — (leaf; offline CORE-205 deterministic 720p frame/input correlation fixture, with no production route, listener, transport, authorization, filesystem, process, device, or internal dependency) |
-| `store` (+ subpackages) | serverrole, partyqueue, chapters (the only importer of the SQLite driver; imports `serverrole` for the ADR-0123 §2 attached-authority guard on catalog/engagement authors, `partyqueue` for rotation order, and `chapters` to recover legacy marker identities during document publication) |
+| `store` (+ subpackages) | serverrole, partyqueue, chapters (the only importer of the SQLite driver; imports `serverrole` for the ADR-0123 §2 attached-authority guard on catalog/engagement authors, `partyqueue` for rotation order, `chapters` to recover legacy marker identities during document publication, and `theme` to validate theme documents on write, CORE-1178) |
 | `governor` | — |
 | `ffmpeg` | — |
 | `reveal` | — |
 | `compat` | store, auth (ADR-0171 Jellyfin compat route group; integration-session auth + store lookups only) |
 | `skins` | — (leaf; user-authored color Skins, ADR-0125 — server-side WCAG-2.2 contrast math for hard-role validation; stdlib only, no internal deps. Validation/store/wire seams land in later SKIN-* tickets) |
+| `theme` | — (leaf; Go port of the ADR-0231 theme resolver, CORE-1178 — stdlib only, no internal deps) |
 | `push` | — (leaf; the ADR-0039 push-registration seam + no-op stub) |
 | `racefixture` | — (leaf; test-only deliberately-racy RED-proving fixture for the `-race` tier, ADR-0121 §3 / TEST-CORE-1 — a `doc.go` package clause + one `*_test.go`; no production imports) |
 | `discovery` | — |

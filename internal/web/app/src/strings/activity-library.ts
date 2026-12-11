@@ -24,6 +24,7 @@ export const activityLibraryStrings = {
     activityEventSavedStationDelete: "{actor} deleted a saved station",
     activityEventScrobbleUnlink: "{actor} unlinked a scrobbling account",
     activityEventOfflinePackTokensDelete: "{actor} removed offline download access",
+    activityEventThemeDelete: "{actor} deleted a theme",
     activityEventMediaAiTagAccept: "{actor} approved a suggested tag",
   },
   fr: {
@@ -50,6 +51,7 @@ export const activityLibraryStrings = {
     activityEventSavedStationDelete: "{actor} a supprimé une station enregistrée",
     activityEventScrobbleUnlink: "{actor} a dissocié un compte de scrobbling",
     activityEventOfflinePackTokensDelete: "{actor} a retiré l’accès aux téléchargements hors ligne",
+    activityEventThemeDelete: "{actor} a supprimé un thème",
     activityEventMediaAiTagAccept: "{actor} a approuvé une étiquette suggérée",
   },
   de: {
@@ -79,6 +81,7 @@ export const activityLibraryStrings = {
     activityEventSavedStationDelete: "{actor} hat einen gespeicherten Sender gelöscht",
     activityEventScrobbleUnlink: "{actor} hat ein Scrobbling-Konto getrennt",
     activityEventOfflinePackTokensDelete: "{actor} hat den Zugriff auf Offline-Downloads entfernt",
+    activityEventThemeDelete: "{actor} hat ein Design gelöscht",
     activityEventMediaAiTagAccept: "{actor} hat einen vorgeschlagenen Tag bestätigt",
   },
   es: {
@@ -105,6 +108,7 @@ export const activityLibraryStrings = {
     activityEventSavedStationDelete: "{actor} eliminó una emisora guardada",
     activityEventScrobbleUnlink: "{actor} desvinculó una cuenta de scrobbling",
     activityEventOfflinePackTokensDelete: "{actor} quitó el acceso a las descargas sin conexión",
+    activityEventThemeDelete: "{actor} eliminó un tema",
     activityEventMediaAiTagAccept: "{actor} aprobó una etiqueta sugerida",
   },
   pt: {
@@ -131,6 +135,7 @@ export const activityLibraryStrings = {
     activityEventSavedStationDelete: "{actor} excluiu uma estação salva",
     activityEventScrobbleUnlink: "{actor} desvinculou uma conta de scrobbling",
     activityEventOfflinePackTokensDelete: "{actor} removeu o acesso a downloads offline",
+    activityEventThemeDelete: "{actor} excluiu um tema",
     activityEventMediaAiTagAccept: "{actor} aprovou uma tag sugerida",
   },
 } as const;

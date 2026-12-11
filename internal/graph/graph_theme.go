@@ -185,7 +185,11 @@ func (h *Handler) saveTheme(ctx context.Context, scope auth.Scope, req request) 
 // deleteTheme removes one of the session Profile's themes, clearing the
 // selection when it named that theme.
 func (h *Handler) deleteTheme(ctx context.Context, scope auth.Scope, req request) (bool, error) {
-	if err := h.store.DeleteTheme(ctx, scope.ProfileID, trimmedVariable(req, "themeID")); err != nil {
+	themeID := trimmedVariable(req, "themeID")
+	if err := h.store.DeleteTheme(ctx, scope.ProfileID, themeID); err != nil {
+		return false, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityThemeDelete, "theme", themeID, ""); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -222,6 +222,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "saved_station.delete": label("library", "activityEventSavedStationDelete"),
   "scrobble.unlink": label("library", "activityEventScrobbleUnlink"),
   "offline_pack_tokens.delete": label("library", "activityEventOfflinePackTokensDelete"),
+  "theme.delete": label("settings", "activityEventThemeDelete"),
   "media.ai_tag_accept": label("library", "activityEventMediaAiTagAccept"),
   "artwork.pin": label("library", "activityEventArtworkPin", "activityNounItem", "media"),
   "subscription.retention": label("library", "activityEventSubscriptionRetention"),

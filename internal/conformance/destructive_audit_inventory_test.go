@@ -18,6 +18,11 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"EvaluateSmartRules":                    {},
 	"FilterMediaByRules":                    {},
 	"HomeConfig":                            {},
+	"Themes":                                {}, // Profile theme documents and the server default theme (CORE-1178)
+	"SelectedTheme":                         {}, // Profile theme documents and the server default theme (CORE-1178)
+	"SaveTheme":                             {}, // Profile theme documents and the server default theme (CORE-1178)
+	"ServerDefaultTheme":                    {}, // Profile theme documents and the server default theme (CORE-1178)
+	"SetServerDefaultTheme":                 {}, // Profile theme documents and the server default theme (CORE-1178)
 	"FirstMediaForEntity":                   {},
 	"SubscriptionEntryForMedia":             {},
 	"ContainerMediaCounts":                  {},
