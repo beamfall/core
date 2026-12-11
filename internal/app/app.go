@@ -3885,6 +3885,10 @@ func (a *scanIdentifier) AutoIdentifyOutcome(ctx context.Context, mediaID store.
 		Index:    parsed.Index,
 		IndexEnd: parsed.IndexEnd,
 		Hints:    parsed.Hints,
+		// A provider ID the parser read from a sidecar NFO picks the
+		// candidate that carries it (CORE-0395).
+		ProviderIDs: parsed.ProviderIDs,
+		HintSource:  parsed.HintSource,
 	})
 	return scanIdentifyOutcome(outcome, false), err
 }

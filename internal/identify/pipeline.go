@@ -68,22 +68,29 @@ type candidateSchemeKey struct {
 	scraperID string
 }
 
-// embeddedCandidateIDs returns the IDs the Media records in the scheme bound
-// to this scraper's candidate IDs, or none when no scheme is bound.
-func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaID, pluginID, scraperID string) ([]string, error) {
+// embeddedCandidateIDs returns the IDs in the scheme bound to this scraper's
+// candidate IDs that the Media records, plus the one the parser found beside
+// the file (a sidecar NFO's uniqueid, CORE-0395), or none when no scheme is
+// bound.
+func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaID, pluginID, scraperID string, parsed ParsedMedia) ([]string, error) {
 	scheme := s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}]
-	if scheme == "" || s.externalIDs == nil {
+	if scheme == "" {
 		return nil, nil
 	}
-	ids, err := s.externalIDs.MediaExternalIDs(ctx, mediaID)
-	if err != nil {
-		return nil, err
-	}
 	var values []string
-	for _, id := range ids {
-		if id.Scheme == scheme && strings.TrimSpace(id.Value) != "" {
-			values = append(values, strings.TrimSpace(id.Value))
+	if s.externalIDs != nil {
+		ids, err := s.externalIDs.MediaExternalIDs(ctx, mediaID)
+		if err != nil {
+			return nil, err
 		}
+		for _, id := range ids {
+			if id.Scheme == scheme && strings.TrimSpace(id.Value) != "" {
+				values = append(values, strings.TrimSpace(id.Value))
+			}
+		}
+	}
+	if hinted := strings.TrimSpace(parsed.ProviderIDs[scheme]); hinted != "" && parsed.HintSource != "" {
+		values = append(values, hinted)
 	}
 	return values, nil
 }
@@ -200,7 +207,7 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if err != nil {
 		return AutoOutcome{}, err
 	}
-	embedded, err := s.embeddedCandidateIDs(ctx, mediaID, pluginID, scraper.ID)
+	embedded, err := s.embeddedCandidateIDs(ctx, mediaID, pluginID, scraper.ID, parsed)
 	if err != nil {
 		return AutoOutcome{}, err
 	}

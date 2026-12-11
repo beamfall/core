@@ -144,6 +144,11 @@ var localArtworkVocabulary = []localArtworkName{
 	{localArtworkFile, "landscape", "thumb"},
 	{localArtworkFile, "logo", ""},
 	{localArtworkFile, "banner", ""},
+	// Kodi's clear art and disc art have no slot yet; recognising them keeps
+	// them out of the catalogue (CORE-0395).
+	{localArtworkFile, "clearart", ""},
+	{localArtworkFile, "discart", ""},
+	{localArtworkFile, "disc", ""},
 	{localArtworkFolder, "poster", "poster"},
 	{localArtworkFolder, "folder", "poster"},
 	{localArtworkFolder, "cover", "poster"},
@@ -155,6 +160,9 @@ var localArtworkVocabulary = []localArtworkName{
 	{localArtworkFolder, "logo", ""},
 	{localArtworkFolder, "clearlogo", ""},
 	{localArtworkFolder, "artist", ""},
+	{localArtworkFolder, "clearart", ""},
+	{localArtworkFolder, "discart", ""},
+	{localArtworkFolder, "disc", ""},
 	{localArtworkFolderDir, "extrafanart", "backdrop"},
 	{localArtworkContainer, "season00-poster", "poster"},
 	{localArtworkContainer, "season-specials-poster", "poster"},
