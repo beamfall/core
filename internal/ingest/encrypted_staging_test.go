@@ -151,7 +151,7 @@ func TestDownloadFinishingAfterLibraryTurnsEncryptedDiscardsStage(t *testing.T) 
 	}
 	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
 	entry := scrape.FeedEntry{GUID: "g1", Title: "One", EnclosureURL: feeds.server.URL + "/files/one.mp3", EnclosureType: "audio/mpeg"}
-	err = poller.ingestEntry(ctx, sub, entry, "", false, time.Now().UTC(), 0)
+	_, err = poller.ingestEntry(ctx, sub, entry, "", false, time.Now().UTC(), 0)
 	if !errors.Is(err, store.ErrSubscriptionNotFound) {
 		t.Fatalf("ingestEntry = %v, want ErrSubscriptionNotFound", err)
 	}

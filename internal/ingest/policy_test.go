@@ -74,3 +74,41 @@ func TestEverythingDownloadsCatalogueOnlyEntries(t *testing.T) {
 		t.Fatalf("seen = %v, want g-old and g-new", seen)
 	}
 }
+
+// One poll downloads at most pollBudget bytes; the rest wait for the next
+// poll, which refetches the full feed instead of taking a 304 (CORE-3043).
+func TestPollStopsAtDownloadBudgetAndResumesNextPoll(t *testing.T) {
+	fs := newFeedServer(t)
+	st, sub, poller := healthFixture(t, fs.server.URL+"/feed.xml")
+	ctx := t.Context()
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyEverything}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one.mp3", "two.mp3", "three.mp3"} {
+		fs.enclosures[name] = []byte("ten bytes!")
+	}
+	fs.setFeed(fs.item("g1", "One", "one.mp3") + fs.item("g2", "Two", "two.mp3") + fs.item("g3", "Three", "three.mp3"))
+	poller.pollBudget = 20
+	sub, err := st.Subscription(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 2 {
+		t.Fatalf("first poll count = %d, %v; want 2 within the budget", count, err)
+	}
+	if fs.hits("three.mp3") != 0 {
+		t.Fatal("first poll downloaded past its budget")
+	}
+
+	advancePollClock(poller)
+	sub, err = st.Subscription(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 1 {
+		t.Fatalf("second poll count = %d, %v; want the deferred entry", count, err)
+	}
+	if fs.hits("one.mp3") != 1 || fs.hits("two.mp3") != 1 || fs.hits("three.mp3") != 1 {
+		t.Fatalf("hits = %d/%d/%d, want one each", fs.hits("one.mp3"), fs.hits("two.mp3"), fs.hits("three.mp3"))
+	}
+}
