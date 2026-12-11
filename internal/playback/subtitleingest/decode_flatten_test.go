@@ -101,3 +101,33 @@ func TestFlattenASSLineBreaksCannotForgeCueBoundary(t *testing.T) {
 		t.Fatalf("FlattenASS did not preserve non-boundary line breaks: %q", out)
 	}
 }
+
+// CORE-0766: malformed [Events] Format layouts are refused before any cue field
+// is indexed (Format: Text used to panic on fields[1]); a reordered layout that
+// still declares Start, End and a final Text is honored.
+func TestFlattenASSRejectsMalformedFormatLayouts(t *testing.T) {
+	const dialogue = "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Hello, world\n"
+	for name, format := range map[string]string{
+		"text only":      "Format: Text\n",
+		"missing end":    "Format: Layer, Start, Text\n",
+		"text not last":  "Format: Text, Start, End\n",
+		"duplicate text": "Format: Start, End, Text, Text\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := FlattenASS("[Events]\n" + format + dialogue)
+			if strings.TrimSpace(out) != "WEBVTT" {
+				t.Fatalf("FlattenASS(%q) = %q, want header only", format, out)
+			}
+		})
+	}
+
+	truncated := "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00\n"
+	if out := FlattenASS(truncated); strings.TrimSpace(out) != "WEBVTT" {
+		t.Fatalf("FlattenASS(truncated dialogue) = %q, want header only", out)
+	}
+
+	reordered := "[Events]\nFormat: End, Start, Style, Text\nDialogue: 0:00:02.50,0:00:01.00,Default,Hello, world\n"
+	if out := FlattenASS(reordered); !strings.Contains(out, "00:00:01.000 --> 00:00:02.500\nHello, world\n") {
+		t.Fatalf("FlattenASS(reordered) = %q, want the declared Start/End honored", out)
+	}
+}
