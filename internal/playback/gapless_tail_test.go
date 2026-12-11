@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,7 +93,7 @@ func TestTranscodedGaplessTailSegmentIsServed(t *testing.T) {
 	}
 	aac := ffmpeg.AudioProfile{Codec: "aac", Channels: 2}
 	choices := []StreamChoice{{ID: "hls-piece", Kind: "hls"}}
-	stampGapless(choices, streams, aac, 0)
+	stampGapless(choices, streams, aac)
 	trim := choices[0].Gapless
 	if trim == nil {
 		t.Fatalf("no gapless trim for streams %+v", streams)
@@ -204,12 +205,23 @@ func TestPrimedRestartSegmentReachesTheTail(t *testing.T) {
 		t.Fatalf("grid = %+v, want three segments", grid)
 	}
 	// Segment 2's grid line (8 s, sample 352800) lies past the last decoded
-	// sample, and an encode started at segment 1 ends a segment short, so
-	// both restart from zero.
-	for _, tc := range []struct{ asked, want int }{{0, 0}, {1, 0}, {2, 0}, {3, 3}} {
+	// sample (352359). With the frame-aligned seek (CORE-1856), an encode
+	// started at segment 1 seeks back 272 samples to sample 176128, producing
+	// 174 AAC frames whose last frame starts at 176400 + 173*1024 = 353552 >=
+	// 352800; so segment 1 reaches segment 2, and segment 2 steps back to 1.
+	for _, tc := range []struct{ asked, want int }{{0, 0}, {1, 1}, {2, 1}, {3, 3}} {
 		if got := grid.restartSegment(tc.asked); got != tc.want {
 			t.Errorf("restartSegment(%d) = %d, want %d", tc.asked, got, tc.want)
 		}
+	}
+	// A 4.00 s source has two segments, and segment 1's grid line (176400) is
+	// at the last decoded sample, so segment 1 still steps all the way back to 0.
+	short := primedAACGrid(store.MediaFileStream{Type: "audio", SampleRate: rate, DecodedSamples: 4 * rate}, ffmpeg.AudioProfile{Codec: "aac"}, segmentSeconds)
+	if short.segments != 2 {
+		t.Fatalf("short grid = %+v, want two segments", short)
+	}
+	if got := short.restartSegment(1); got != 0 {
+		t.Errorf("short restartSegment(1) = %d, want 0", got)
 	}
 	long := primedAACGrid(store.MediaFileStream{Type: "audio", SampleRate: rate, DecodedSamples: 60 * rate}, ffmpeg.AudioProfile{Codec: "aac"}, segmentSeconds)
 	if got := long.restartSegment(5); got != 5 {
@@ -217,5 +229,93 @@ func TestPrimedRestartSegmentReachesTheTail(t *testing.T) {
 	}
 	if got := (primedGrid{}).restartSegment(4); got != 4 {
 		t.Errorf("unprimed restartSegment(4) = %d, want 4", got)
+	}
+}
+
+// TestSeekRestartedPrimedEncodeKeepsTheDeclaredPadding starts a primed AAC
+// session at segment 1 (a seek restart) and checks that the concatenated output
+// through the final segment carries the exact priming and end padding that
+// stampGapless declares for the whole item (CORE-1856).
+func TestSeekRestartedPrimedEncodeKeepsTheDeclaredPadding(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s not installed", bin)
+		}
+	}
+	const rate = 44100
+	for _, durationSeconds := range []int{13, 16} {
+		t.Run(strconv.Itoa(durationSeconds)+"s", func(t *testing.T) {
+			dir := t.TempDir()
+			tone := filepath.Join(dir, "tone.wav")
+			runFFmpeg(t, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate="+strconv.Itoa(rate)+":duration="+strconv.Itoa(durationSeconds), "-ac", "1", tone)
+			source := filepath.Join(dir, "piece.m4a")
+			runFFmpeg(t, "-i", tone, "-c:a", "aac", source)
+			probe, err := ffmpeg.New().Probe(context.Background(), source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			streams := gaplessStoreStreams(probe)
+			if len(streams) == 0 || streams[0].DecodedSamples <= 0 {
+				t.Fatalf("source streams = %+v, want measured decoded samples", streams)
+			}
+			aac := ffmpeg.AudioProfile{Codec: "aac", Channels: 2}
+			grid := primedAACGrid(streams[0], aac, segmentSeconds)
+			if grid.segments < 2 {
+				t.Fatalf("grid = %+v, want at least 2 segments", grid)
+			}
+
+			sessions := newTestSessions(t, ffmpeg.New(), t.TempDir(), nil)
+			defer sessions.Close()
+			key := SessionKey{SessionID: "session-gapless-seek-restart", MediaID: "media-piece"}
+			shape := StreamShape{AudioOnly: true, AudioSource: streams[0]}
+			fetch := func(name string) string {
+				t.Helper()
+				path, err := sessions.FilePathShaped(context.Background(), key, source, durationSeconds, 0, 0, false, false, copyEvidenceCaps(), VideoSignal{}, -1, aac, nil, shape, PriorityNormal, audioOnlyRungID+"/"+name)
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				return path
+			}
+
+			fetch("index.m3u8")
+			var stream []byte
+			var segmentDir string
+			for seg := 1; seg < grid.segments; seg++ {
+				path := fetch(fmt.Sprintf("seg%05d.m4s", seg))
+				segmentDir = filepath.Dir(path)
+				data, err := os.ReadFile(path) // #nosec G304,G703 -- path is beneath a test-owned temporary directory.
+				if err != nil {
+					t.Fatal(err)
+				}
+				stream = append(stream, data...)
+			}
+			initSegment, err := os.ReadFile(filepath.Join(segmentDir, initSegmentName)) // #nosec G304,G703 -- path is beneath a test-owned temporary directory.
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmp4 := filepath.Join(dir, "restarted.mp4")
+			if err := os.WriteFile(fmp4, append(initSegment, stream...), 0o600); err != nil { // #nosec G703 -- path is beneath a test-owned temporary directory.
+				t.Fatal(err)
+			}
+			samples := decodeMonoF32(t, fmp4, rate)
+
+			D := streams[0].DecodedSamples
+			s := int64(1*segmentSeconds*rate) / aacFrameSamples * aacFrameSamples
+			padding := aacPaddingSamples(D)
+			want := aacEncoderDelaySamples + int(D-s) + padding
+			if len(samples) != want {
+				t.Fatalf("restarted encode decodes to %d samples, want delay %d + content %d (D=%d - s=%d) + padding %d = %d",
+					len(samples), aacEncoderDelaySamples, D-s, D, s, padding, want)
+			}
+			// Trimming the declared delay and padding must leave the sine wave
+			// running to the end without an uncompensated silent tail from a
+			// mismatched seek alignment (e.g. 13 s has D%1024 > 272 so its frame
+			// count happens to match, but an unaligned seek leaves 272 silent
+			// samples ahead of the declared padding).
+			trimmed := samples[aacEncoderDelaySamples : len(samples)-padding]
+			if run := longestSilentRun(trimmed[len(trimmed)-aacFrameSamples:]); run > gaplessJoinToleranceSamples {
+				t.Fatalf("trimmed tail has a %d-sample silent run (declared padding %d), tolerance %d", run, padding, gaplessJoinToleranceSamples)
+			}
+		})
 	}
 }
