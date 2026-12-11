@@ -607,6 +607,11 @@ type hlsSession struct {
 	evictedBelow map[string]int
 	// run is the generation of the current or most recent process (proc).
 	run *encoderRun
+	// tail is a staged run whose encoder exited cleanly with playable
+	// commits still unpublished (CORE-2640). Its slot and lease are released,
+	// but its generation keeps publishing; requests it covers wait on it
+	// instead of starting an encoder. Guarded by the manager lock.
+	tail *stageTail
 	// lastCrashed records that the most recent process exit was a crash, so
 	// the next start is a crash restart and draws on crashRestarts.
 	lastCrashed bool
@@ -862,6 +867,9 @@ type Sessions struct {
 	// stageBeforeCommit, when set, runs before the stage watcher commits each
 	// fragment. Tests set it to hold a commit.
 	stageBeforeCommit func(n int)
+	// stageLimit, when set, replaces noDemandLimit as the limit staged
+	// fragments publish under. Tests set it to latch publication.
+	stageLimit func() int
 	// stageGen numbers staged encoder generations.
 	stageGen atomic.Int64
 	// charges includes all capacity owners through reap, even detached ones,
@@ -1644,6 +1652,11 @@ func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *
 	if err != nil {
 		return artifactObservation{}, err
 	}
+	if artifact.run != nil && artifact.run.stage != nil {
+		// A staged run publishes only fragments with media; its source end
+		// is finalizeStaged's to record.
+		return artifact, nil
+	}
 	observeCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	_, observed, err := s.observeIncompleteSource(observeCtx, key, session, artifact, false, func() (time.Duration, bool) {
@@ -2321,6 +2334,11 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			}
 			continue
 		}
+		if tail := session.tailCoversLocked(rung.ID, requested); tail != nil {
+			// The tail publishes or consumes this segment without an encoder.
+			s.mu.Unlock()
+			return tail, nil
+		}
 		if follow && session.proc != nil {
 			// A follower never replaces a live encoder (followRung).
 			s.mu.Unlock()
@@ -2349,7 +2367,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			}
 			base := session.baseSegment
 			s.mu.Unlock()
-			frontier, scanned := session.scanFrontier(rung.ID, base, old.prior())
+			frontier, scanned := session.runFrontier(old, rung.ID, base, old.prior())
 			ready = s.rungArtifactReady(session, path)
 			s.mu.Lock()
 			if session.state != sessionRunning {
@@ -2388,6 +2406,8 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 				session.evictedBelow[id] = segment
 			}
 		}
+		// A replacement discards the tail; startEncoder waits for its reap.
+		session.abandonTailLocked()
 		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		run := &encoderRun{session: session, ctx: runCtx, cancel: cancel, reaped: make(chan struct{}), exited: make(chan struct{})}
 		start := &encoderStart{ctx: ctx, session: session, run: run, done: make(chan struct{})}
@@ -2433,7 +2453,7 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 	var stage *encoderStage
 	if s.stagesOutput(session) {
 		var err error
-		if stage, rendition, err = s.openEncoderStage(rungDir, rendition); err != nil {
+		if stage, rendition, err = s.openEncoderStage(rungDir, segment, rendition); err != nil {
 			return nil, err
 		}
 		outDir = stage.dir
@@ -2601,7 +2621,7 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	base := session.baseSegment
 	s.mu.Unlock()
 
-	frontier, scanned := session.scanFrontier(rungID, base, run.preexisting)
+	frontier, scanned := session.runFrontier(run, rungID, base, run.preexisting)
 	if !scanned {
 		return
 	}
@@ -2725,10 +2745,15 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		defer s.releaseScratch(scratch)
 		defer run.cancel()
 		waitErr := run.proc.Wait()
-		// The generation is published and removed before the reap is visible,
-		// so a replacement or teardown waiting on it never sees its directories.
-		if err := run.stage.finish(); err != nil {
-			slog.Warn("could not remove a staged encoder generation", "media", key.MediaID, "err", err)
+		st := run.stage
+		listed, listedOK, tail := s.settleStagedExit(session, run, rung, waitErr)
+		if !tail {
+			// The generation is published and removed before the reap is
+			// visible, so a replacement or teardown waiting on it never sees
+			// its directories.
+			if err := st.finish(); err != nil {
+				slog.Warn("could not remove a staged encoder generation", "media", key.MediaID, "err", err)
+			}
 		}
 		s.mu.Lock()
 		s.acceptEndpointFailureLocked(run)
@@ -2737,6 +2762,9 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		s.mu.Unlock()
 		if run.live != nil {
 			run.live.Finish()
+		}
+		if tail {
+			s.awaitTail(key, run)
 		}
 		s.mu.Lock()
 		s.acceptEndpointFailureLocked(run)
@@ -2764,10 +2792,22 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		s.mu.Unlock()
 		// Filesystem reads stay off-lock, as with ensureRung's frontier scan.
 		rungDir := filepath.Join(ownerDir, rung.ID)
-		frontier, scanned := owner.scanFrontierIn(ownerDir, rung.ID, base, nil)
-		wroteSegment := owner.segmentWrittenSinceIn(ownerDir, rung.ID, base, started)
+		var frontier int
+		var scanned, wroteSegment bool
 		sourceEnd := -1 // the first segment with no media, when the source ends early
-		if outcome == exitEndOfInput && scanned && owner.durationSeconds > 0 {
+		if st != nil {
+			// A staged run counts only its own generation's commits, never
+			// segments an earlier run left in the rung directory.
+			view := st.snapshot()
+			frontier, scanned, wroteSegment = view.frontier, true, view.last >= base
+			if outcome == exitEndOfInput && owner.durationSeconds > 0 && st.finalized(listed, listedOK) {
+				sourceEnd = s.finalizeStaged(run, ownerKey, owner, rung, view.lastMedia+1)
+			}
+		} else {
+			frontier, scanned = owner.scanFrontierIn(ownerDir, rung.ID, base, nil)
+			wroteSegment = owner.segmentWrittenSinceIn(ownerDir, rung.ID, base, started)
+		}
+		if st == nil && outcome == exitEndOfInput && scanned && owner.durationSeconds > 0 {
 			observeCtx, cancel := context.WithTimeout(run.ctx, 5*time.Second)
 			_, observed, _ := s.observeIncompleteSource(observeCtx, ownerKey, owner, artifactObservation{run: run}, true, func() (time.Duration, bool) {
 				last := frontier
@@ -2840,6 +2880,78 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 	}()
 }
 
+// settleStagedExit runs a staged run's final drain once its encoder exited,
+// reads the playlist the encoder left before the stage can be removed, and
+// decides whether the generation becomes the session's tail: a clean exit
+// (no stop, stall, refusal or budget kill) of the session's current run that
+// left playable commits unpublished. It reports the playlist's ended listing
+// and whether a tail began. Direct output never tails.
+func (s *Sessions) settleStagedExit(session *hlsSession, run *encoderRun, rung Rung, waitErr error) (listed int, listedOK, tail bool) {
+	st := run.stage
+	if st == nil {
+		return 0, false, false
+	}
+	st.drainNow()
+	listed, listedOK = st.endedListing()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner := session
+	if run.session != nil {
+		owner = run.session
+	}
+	clean := waitErr == nil && !run.hasReason && !run.proc.StopRequested() && !st.refused()
+	if !clean || owner.state != sessionRunning || owner.run != run || st.snapshot().pending == 0 {
+		return listed, listedOK, false
+	}
+	owner.tail = &stageTail{run: run, rung: rung.ID}
+	st.tail.Store(true)
+	return listed, listedOK, true
+}
+
+// awaitTail holds a tail run's reap open, after its slot and lease were
+// released, until every playable commit is public (or the generation failed),
+// or a replacement or teardown abandons it, and then removes the generation.
+// Waiters keep waiting on run.exited meanwhile.
+func (s *Sessions) awaitTail(key SessionKey, run *encoderRun) {
+	st := run.stage
+	select {
+	case <-st.settled:
+	case <-st.abandoned:
+		st.discard.Store(true)
+	}
+	s.mu.Lock()
+	if owner := run.session; owner != nil && owner.tail != nil && owner.tail.run == run {
+		owner.tail = nil
+	}
+	s.mu.Unlock()
+	if err := st.finish(); err != nil {
+		slog.Warn("could not remove a staged encoder generation", "media", key.MediaID, "err", err)
+	}
+}
+
+// finalizeStaged is the staged end-of-input writer (CORE-2640). The reaper
+// calls it, after any tail settled, only for a clean exit whose generation
+// passed encoderStage.finalized; observeIncompleteSource then requires the
+// run to be the session's current one. end is the first segment after the
+// generation's last media commit. It returns end when the source ends there,
+// else -1. Staged output never publishes an empty fragment, so the request
+// path leaves staged source ends to this writer: a request for a consumed
+// empty segment waits on the run's exit and reads the recorded end.
+func (s *Sessions) finalizeStaged(run *encoderRun, key SessionKey, owner *hlsSession, rung Rung, end int) int {
+	if end >= owner.segmentCount(rung) {
+		return -1
+	}
+	ctx, cancel := context.WithTimeout(run.ctx, 5*time.Second)
+	defer cancel()
+	_, observed, _ := s.observeIncompleteSource(ctx, key, owner, artifactObservation{run: run}, true, func() (time.Duration, bool) {
+		return owner.segmentStart(rung, end), true
+	})
+	if !observed {
+		return -1
+	}
+	return end
+}
+
 // scanFrontier reads the held rung directory. Callers fold the result back
 // into the session's cached frontier under the manager lock. A non-nil prior
 // limits the answer to segments the run wrote itself (see segmentSnapshot);
@@ -2884,6 +2996,17 @@ func (h *hlsSession) scanFrontierIn(root, rung string, base int, prior *segmentS
 
 func (h *hlsSession) scanFrontier(rung string, base int, prior *segmentSnapshot) (int, bool) {
 	return h.scanFrontierIn(h.dir, rung, base, prior)
+}
+
+// runFrontier is run's frontier on rung from base. A staged run's is its own
+// generation's (encoderStage.view), so segments an earlier run cached in the
+// rung directory never move it across a gap; direct output scans the
+// directory against prior.
+func (h *hlsSession) runFrontier(run *encoderRun, rung string, base int, prior *segmentSnapshot) (int, bool) {
+	if run != nil && run.stage != nil {
+		return run.stage.snapshot().frontier, true
+	}
+	return h.scanFrontier(rung, base, prior)
 }
 
 const composedSegmentSeconds = 2
