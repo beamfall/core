@@ -943,6 +943,11 @@ func demoSeed(dataDir string, now time.Time) seedData {
 		media:      mediaRows,
 		mediaFiles: demoMediaFiles(dataDir, mediaRows, generated),
 		artwork:    demoArtwork(dataDir, generatedDemoMediaIDs()),
+		libraryRoots: map[LibraryID]string{
+			"library-demo-open":    demoLibraryRoot(dataDir, "library-demo-open"),
+			"library-demo-archive": demoLibraryRoot(dataDir, "library-demo-archive"),
+			"library-demo-guarded": demoLibraryRoot(dataDir, "library-demo-guarded"),
+		},
 		// Ratings (CORE-2398) use the core-conventional fields a client shows:
 		// films a certification and series a TV display rating, each with a
 		// 0-10 community score, so clients can render ratings in demo mode.
@@ -1232,6 +1237,14 @@ func loadDemoMediaManifest(dataDir string) map[MediaID]demoMediaManifestFile {
 	return files
 }
 
+// demoLibraryRoot is the folder holding one demo Library's seed media. Each
+// Library gets its own subfolder because a Library root may not overlap
+// another Library's root (media_upload.go). script/gen_demo_media.sh writes the
+// generated clips into the same folders.
+func demoLibraryRoot(dataDir string, libraryID LibraryID) string {
+	return filepath.Join(dataDir, "seed-media", "demo", string(libraryID))
+}
+
 func demoMediaFiles(dataDir string, media []Media, generated map[MediaID]demoMediaManifestFile) []MediaFile {
 	files := make([]MediaFile, 0, len(media))
 	for _, item := range media {
@@ -1245,7 +1258,7 @@ func demoMediaFiles(dataDir string, media []Media, generated map[MediaID]demoMed
 		}
 		files = append(files, MediaFile{
 			MediaID:            item.ID,
-			Path:               filepath.Join(dataDir, "seed-media", "demo", string(item.ID)+".mp4"),
+			Path:               filepath.Join(demoLibraryRoot(dataDir, item.LibraryID), string(item.ID)+".mp4"),
 			ContentFingerprint: "seed-demo-" + string(item.ID),
 		})
 	}
