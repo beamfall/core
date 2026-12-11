@@ -41,6 +41,7 @@ import {
 import { NotAvailable } from "../components/NotAvailable";
 import { PosterGlyph } from "../components/PosterGlyph";
 import { PosterPickerDialog } from "../components/PosterPickerDialog";
+import { RefreshMetadataButton } from "../components/RefreshMetadataButton";
 import { SectionView } from "../components/SectionView";
 import { ContainerTracks } from "../components/TrackList";
 import { useListingRows } from "../components/useListingRows";
@@ -817,6 +818,11 @@ export function MediaDetailPage() {
                       key={mediaId}
                       selection={[{ mediaID: mediaId, title, year: media.year }]}
                       onChanged={() => setAttempt((n) => n + 1)}
+                    />
+                    <RefreshMetadataButton
+                      key={`refresh-${mediaId}`}
+                      mediaID={mediaId}
+                      onRefreshed={() => setAttempt((n) => n + 1)}
                     />
                   </div>
                 )}

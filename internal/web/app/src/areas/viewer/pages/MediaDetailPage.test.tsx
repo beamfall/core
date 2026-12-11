@@ -7,11 +7,13 @@ import {
   calibrateWatchPartyClock,
   fetchEntity,
   fetchMediaForEntity,
+  fetchMediaMetadata,
   fetchPrePlayQueue,
   fetchRelatedMedia,
   fetchSimilarMedia,
   fetchSourceItems,
   fetchSubscriptionEntries,
+  refreshMediaMetadata,
 } from "@/lib/graphql";
 import type { GenericMediaInfo, Section, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
@@ -54,6 +56,8 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
   fetchEntity: vi.fn(),
   fetchMediaForEntity: vi.fn(),
+  fetchMediaMetadata: vi.fn(),
+  refreshMediaMetadata: vi.fn(),
   fetchPrePlayQueue: vi.fn(),
   fetchRelatedMedia: vi.fn(),
   fetchSimilarMedia: vi.fn(),
@@ -213,15 +217,54 @@ describe("MediaDetailPage", () => {
     const assign = screen.queryByRole("button", { name: "Assign…" });
     const edit = screen.queryByRole("link", { name: "Edit metadata" });
     const markers = screen.queryByRole("link", { name: "Edit markers" });
+    const refresh = screen.queryByRole("button", { name: "Refresh details" });
     if (allowed) {
+      expect(refresh).toBeEnabled();
       expect(markers).toHaveAttribute("href", "/manage/markers?media=m1");
       expect(assign).toBeEnabled();
       expect(edit).toHaveAttribute("href", "/manage/items/m1");
     } else {
+      expect(refresh).not.toBeInTheDocument();
       expect(assign).not.toBeInTheDocument();
       expect(edit).not.toBeInTheDocument();
       expect(markers).not.toBeInTheDocument();
     }
+  });
+
+  it("refreshes this item's metadata and reloads the page (CORE-1133)", async () => {
+    mocks.isManager = true;
+    mocks.session = { profileID: "p1", profile: "adult" };
+    vi.mocked(fetchMedia).mockResolvedValue(media);
+    vi.mocked(refreshMediaMetadata).mockResolvedValue({} as never);
+    renderAt(["/media/m1"]);
+    await screen.findByRole("heading", { name: media.title });
+    const loads = vi.mocked(fetchMedia).mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh details" }));
+
+    expect(
+      await screen.findByText("Refreshed. Locked fields kept their values."),
+    ).toBeInTheDocument();
+    expect(refreshMediaMetadata).toHaveBeenCalledWith("m1");
+    await waitFor(() => expect(vi.mocked(fetchMedia).mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it.each([
+    [false, "Identify this item with Fix Match before refreshing it."],
+    [true, "Could not refresh this item."],
+  ])("says why a refresh failed (refreshable %s)", async (refreshable, reason) => {
+    mocks.isManager = true;
+    mocks.session = { profileID: "p1", profile: "adult" };
+    vi.mocked(fetchMedia).mockResolvedValue(media);
+    vi.mocked(refreshMediaMetadata).mockRejectedValue(new Error("refused"));
+    vi.mocked(fetchMediaMetadata).mockResolvedValue({ refreshable } as never);
+    renderAt(["/media/m1"]);
+    await screen.findByRole("heading", { name: media.title });
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh details" }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh details" })).toBeEnabled();
   });
 
   it("shows a busy skeleton, then the server header with labelled declared fields", async () => {
