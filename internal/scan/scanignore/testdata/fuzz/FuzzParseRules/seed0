@@ -1,0 +1,2 @@
+go test fuzz v1
+string("*.mkv\n!Keep.mkv\nScratch/\n/Top\n**/x\n")
