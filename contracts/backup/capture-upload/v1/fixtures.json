@@ -1,5 +1,5 @@
 {
-  "contractVersion": "1.0.0",
+  "contractVersion": "1.1.0",
   "fixtures": [
     {
       "name": "wifi-background-upload-completes",
@@ -60,6 +60,111 @@
         "deleteAfterBackup": { "mode": "explicitOptIn", "requiresConfirmedStorage": true }
       },
       "serverResult": { "status": 201, "mediaID": "media-photo-001", "libraryID": "library-private-photos", "fingerprint": "sha256:8e54f31f1f9a6c2d0a6bfb8d23dd7d82f7b32286fb4e50f26fb51b54c28d8f3a" }
+    },
+    {
+      "name": "live-photo-still-first-anchors",
+      "endpoint": {
+        "method": "POST",
+        "path": "/v1/backups/media",
+        "scope": "backup",
+        "profileBound": true,
+        "multipartRequired": ["libraryID", "file"]
+      },
+      "pairing": { "pairingKey": "8F3C2A10-5D4B-4E7A-9C61-2B0F7D9E4A11/L0/001", "partRole": "" },
+      "queue": {
+        "backgroundTransfer": true,
+        "networkPolicy": "wifiOnly",
+        "pauseReasons": [],
+        "progress": { "itemBytesSent": 2621440, "itemBytesTotal": 2621440, "queueState": "complete" },
+        "resumable": true,
+        "dedupNoopOnReoffer": false,
+        "deleteAfterBackup": { "mode": "explicitOptIn", "requiresConfirmedStorage": true }
+      },
+      "serverResult": { "status": 201, "mediaID": "media-live-001", "libraryID": "library-private-photos", "fingerprint": "sha256:3b1f0c6e9a2d4b7f8e5a1c0d9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a" }
+    },
+    {
+      "name": "live-photo-motion-second-joins-still",
+      "endpoint": {
+        "method": "POST",
+        "path": "/v1/backups/media",
+        "scope": "backup",
+        "profileBound": true,
+        "multipartRequired": ["libraryID", "file"]
+      },
+      "pairing": { "pairingKey": "8F3C2A10-5D4B-4E7A-9C61-2B0F7D9E4A11/L0/001", "partRole": "motion" },
+      "queue": {
+        "backgroundTransfer": true,
+        "networkPolicy": "wifiOnly",
+        "pauseReasons": [],
+        "progress": { "itemBytesSent": 3145728, "itemBytesTotal": 3145728, "queueState": "complete" },
+        "resumable": true,
+        "dedupNoopOnReoffer": false,
+        "deleteAfterBackup": { "mode": "explicitOptIn", "requiresConfirmedStorage": true }
+      },
+      "serverResult": { "status": 201, "mediaID": "media-live-001", "libraryID": "library-private-photos", "fingerprint": "sha256:c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5" }
+    },
+    {
+      "name": "live-photo-motion-first-anchors",
+      "endpoint": {
+        "method": "POST",
+        "path": "/v1/backups/media",
+        "scope": "backup",
+        "profileBound": true,
+        "multipartRequired": ["libraryID", "file"]
+      },
+      "pairing": { "pairingKey": "1A2B3C4D-0E1F-4A5B-8C7D-9E0F1A2B3C4D/L0/001", "partRole": "motion" },
+      "queue": {
+        "backgroundTransfer": true,
+        "networkPolicy": "wifiOnly",
+        "pauseReasons": [],
+        "progress": { "itemBytesSent": 2097152, "itemBytesTotal": 2097152, "queueState": "complete" },
+        "resumable": true,
+        "dedupNoopOnReoffer": false,
+        "deleteAfterBackup": { "mode": "explicitOptIn", "requiresConfirmedStorage": true }
+      },
+      "serverResult": { "status": 201, "mediaID": "media-live-002", "libraryID": "library-private-photos", "fingerprint": "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0" }
+    },
+    {
+      "name": "live-photo-still-second-joins-motion",
+      "endpoint": {
+        "method": "POST",
+        "path": "/v1/backups/media",
+        "scope": "backup",
+        "profileBound": true,
+        "multipartRequired": ["libraryID", "file"]
+      },
+      "pairing": { "pairingKey": "1A2B3C4D-0E1F-4A5B-8C7D-9E0F1A2B3C4D/L0/001", "partRole": "" },
+      "queue": {
+        "backgroundTransfer": true,
+        "networkPolicy": "wifiOnly",
+        "pauseReasons": [],
+        "progress": { "itemBytesSent": 1572864, "itemBytesTotal": 1572864, "queueState": "complete" },
+        "resumable": true,
+        "dedupNoopOnReoffer": false,
+        "deleteAfterBackup": { "mode": "explicitOptIn", "requiresConfirmedStorage": true }
+      },
+      "serverResult": { "status": 201, "mediaID": "media-live-002", "libraryID": "library-private-photos", "fingerprint": "sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90" }
+    },
+    {
+      "name": "live-photo-unpaired-motion-stays-single",
+      "endpoint": {
+        "method": "POST",
+        "path": "/v1/backups/media",
+        "scope": "backup",
+        "profileBound": true,
+        "multipartRequired": ["libraryID", "file"]
+      },
+      "pairing": { "pairingKey": "5E6F7A8B-9C0D-4E1F-A2B3-C4D5E6F7A8B9/L0/001", "partRole": "motion" },
+      "queue": {
+        "backgroundTransfer": true,
+        "networkPolicy": "wifiOnly",
+        "pauseReasons": [],
+        "progress": { "itemBytesSent": 1048576, "itemBytesTotal": 1048576, "queueState": "complete" },
+        "resumable": true,
+        "dedupNoopOnReoffer": false,
+        "deleteAfterBackup": { "mode": "explicitOptIn", "requiresConfirmedStorage": true }
+      },
+      "serverResult": { "status": 201, "mediaID": "media-live-003", "libraryID": "library-private-photos", "fingerprint": "sha256:9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9" }
     }
   ]
 }

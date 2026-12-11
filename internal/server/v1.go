@@ -912,6 +912,8 @@ func (s *Server) v1BackupMedia(w http.ResponseWriter, r *http.Request) {
 		Filter:      scope.LibraryFilter(),
 		Encryptor:   s.backupEncryptor,
 		PlainReader: plainReader,
+		PairingKey:  r.FormValue("pairingKey"),
+		PartRole:    strings.TrimSpace(r.FormValue("partRole")),
 	})
 	if err != nil {
 		var validationErr store.ValidationError

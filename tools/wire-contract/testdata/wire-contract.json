@@ -87761,6 +87761,16 @@
               "name": "codec",
               "required": false,
               "type": "string"
+            },
+            {
+              "name": "pairingKey",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "name": "partRole",
+              "required": false,
+              "type": "string"
             }
           ]
         },

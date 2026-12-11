@@ -795,7 +795,7 @@
       "post": {
         "operationId": "uploadBackupMedia",
         "summary": "Upload one profile-owned backup Media blob.",
-        "description": "Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, and a `file` part. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.",
+        "description": "Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, `pairingKey`, `partRole`, and a `file` part. A Live Photo's still (empty `partRole`) and motion clip (`partRole` `motion`) uploaded with one `pairingKey` join one Media whichever arrives first; the response names that Media for both halves, and a half whose partner never arrives stays its own Media. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.",
         "x-required-scope": "backup",
         "x-credentials": ["scopedKey"],
         "security": [{ "scopedKey": ["backup"] }],
@@ -811,6 +811,8 @@
                   "class": { "type": "string", "enum": ["video", "audio", "image"] },
                   "container": { "type": "string" },
                   "codec": { "type": "string" },
+                  "pairingKey": { "type": "string", "maxLength": 256, "description": "Opaque key, compared for equality within the Library, shared by the halves of one Live Photo." },
+                  "partRole": { "type": "string", "enum": ["", "motion"], "description": "Empty for the still or any ordinary upload; `motion` for a Live Photo's companion clip, which needs a `pairingKey`." },
                   "file": { "type": "string", "format": "binary" }
                 },
                 "required": ["libraryID", "file"]

@@ -130,6 +130,8 @@ var v1RouteContracts = []V1RouteContract{
 		V1FormField{Name: "class", Type: "string"},
 		V1FormField{Name: "container", Type: "string"},
 		V1FormField{Name: "codec", Type: "string"},
+		V1FormField{Name: "pairingKey", Type: "string"},
+		V1FormField{Name: "partRole", Type: "string"},
 	), Response: jsonMessage[v1BackupMediaResponse]()},
 	{OperationID: "createBackupUpload", Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Request: jsonMessage[v1BackupUploadCreateRequest](), Response: jsonMessage[v1BackupUploadResponse]()},
 	{OperationID: "getBackupUpload", Method: http.MethodGet, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Response: jsonMessage[v1BackupUploadResponse]()},
