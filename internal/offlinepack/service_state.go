@@ -76,6 +76,16 @@ func (s *Service) IssuePackGrant(ctx context.Context, scope auth.Scope, id store
 	if s.authority == nil {
 		return "", errors.New("offline pack authority is required")
 	}
+	// Another Device of the same Profile lists this pack (C9) but must not
+	// renew it: refuse before the sequence advances, so its read writes
+	// nothing to a pack it does not hold (CORE-3620).
+	owned, err := s.store.OfflinePackByID(ctx, id, scope.ProfileID)
+	if err != nil {
+		return "", err
+	}
+	if owned.DeviceEnrollmentID != string(scope.DeviceID) {
+		return "", ErrPackNotServable
+	}
 	now := s.now().UTC()
 	pack, err := s.store.NextOfflinePackGrantSequence(ctx, id, scope.ProfileID, now)
 	if err != nil {
