@@ -93,6 +93,16 @@ async function gotoScreen(page: Page, screen: string): Promise<void> {
       await page.goto("/web/slideshow?source=all-items");
       await expect(page.getByRole("region")).toBeVisible();
       return;
+    case "/live/:libraryId/:sourceId":
+      // No tuner in the development seed: an empty lineup and a tune with no stream show the
+      // player's unavailable state without a failed request.
+      await routeOperation(page, "LiveSources", { data: { liveSources: [] } });
+      await page.route("**/api/playback-info", (route) =>
+        route.fulfill({ contentType: "application/json", body: JSON.stringify({ streams: [] }) }),
+      );
+      await page.goto("/web/live/library-fixture/source-fixture");
+      await expect(page.getByRole("alert")).toBeVisible();
+      return;
     case "/entity/:entityId":
       // The development seed has no Entities, so the detail page reads a stubbed one.
       await routeOperation(page, "Entity", { data: { entity: FIXTURE_ENTITY } });

@@ -58,9 +58,11 @@ export const VIEWER_ROUTES = Object.freeze([
   "/settings",
   "/view/*",
   "/slideshow",
+  "/ambient-remote",
   "/party",
   "/party/stage/:sessionID",
   "/watch/*",
+  "/live/:libraryId/:sourceId",
 ]);
 
 // areas/manage/index.tsx, under /manage/*.
