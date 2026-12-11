@@ -1296,6 +1296,10 @@ type sweepCheckpoint struct {
 	EntityRule   int    `json:"entity_rule,omitempty"`
 	EntityLastID string `json:"entity_last_id,omitempty"`
 	Inherited    int    `json:"inherited,omitempty"`
+	// The prune pass after the Entity pass: the last entity/ directory
+	// visited and the same-size derivatives removed (CORE-3541).
+	PruneLast string `json:"prune_last,omitempty"`
+	Pruned    int    `json:"pruned,omitempty"`
 }
 
 const sweepJobBatchSize = 10
@@ -1428,6 +1432,9 @@ func SweepHandler(service *Service) jobs.Handler {
 		var sweepErr error
 		if pagedAll && !more && ctx.Err() == nil {
 			more, sweepErr = service.inheritEntityPosters(ctx, &checkpoint)
+			if !more && sweepErr == nil && ctx.Err() == nil {
+				more = service.pruneEntityDerivatives(ctx, &checkpoint)
+			}
 		}
 		checkpoint.Version = 1
 		data, err := json.Marshal(checkpoint)
