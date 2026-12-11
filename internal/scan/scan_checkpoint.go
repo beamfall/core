@@ -72,20 +72,21 @@ func (r Result) checkpoint(stage string) jobCheckpoint {
 		versionMedia = nil
 	}
 	return jobCheckpoint{
-		Version:             1,
-		Stage:               stage,
-		LastPath:            r.LastPath,
-		FilesSeen:           r.FilesSeen,
-		TotalFiles:          r.totalFiles,
-		MediaImported:       r.MediaImported,
-		MissingCredentials:  append([]string(nil), r.MissingCredentials...),
-		FilesAdded:          r.FilesAdded,
-		FilesChanged:        r.FilesChanged,
-		MediaUnmatched:      r.MediaUnmatched,
-		UnmatchedRecords:    pendingIDs(r.unmatchedRecords),
-		VersionMedia:        versionMedia,
-		CountedVersionMedia: mediaIDs(r.countedVersionMedia),
-		GroupMedia:          mediaIDs(r.groupMedia),
+		Version:              1,
+		Stage:                stage,
+		LastPath:             r.LastPath,
+		FilesSeen:            r.FilesSeen,
+		TotalFiles:           r.totalFiles,
+		MediaImported:        r.MediaImported,
+		MissingCredentials:   append([]string(nil), r.MissingCredentials...),
+		FilesAdded:           r.FilesAdded,
+		FilesChanged:         r.FilesChanged,
+		FilesModifiedInPlace: r.FilesModifiedInPlace,
+		MediaUnmatched:       r.MediaUnmatched,
+		UnmatchedRecords:     pendingIDs(r.unmatchedRecords),
+		VersionMedia:         versionMedia,
+		CountedVersionMedia:  mediaIDs(r.countedVersionMedia),
+		GroupMedia:           mediaIDs(r.groupMedia),
 	}
 }
 

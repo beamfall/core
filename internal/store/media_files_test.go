@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestImportMediaFileEditedInPlaceKeepsMedia: new bytes at a cataloged path (a
@@ -135,5 +136,114 @@ func TestImportMediaFileCopyThenEditMintsNewMedia(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestImportMediaFilePartsEditedInPlaceKeepsMedia: a Part group whose files are
+// all remuxed in place keeps its Media, as a single file does (CORE-0369).
+func TestImportMediaFilePartsEditedInPlaceKeepsMedia(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	root := t.TempDir()
+	parts := func(suffix string) []ImportMediaFilePart {
+		var group []ImportMediaFilePart
+		for i, name := range []string{"cd1.mkv", "cd2.mkv"} {
+			file := versionImport("library-local", filepath.Join(root, name), "Night Harbor")
+			file.ContentFingerprint = HashMediaFilePath(file.Path + suffix)
+			group = append(group, ImportMediaFilePart{File: file, SourceOrdinal: i + 1})
+		}
+		return group
+	}
+	media, _, err := st.ImportMediaFileParts(ctx, parts(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, files, err := st.ImportMediaFileParts(ctx, parts("#remuxed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != media.ID {
+		t.Fatalf("remuxed Parts imported as Media %q, want %q kept", got.ID, media.ID)
+	}
+	for _, file := range files {
+		if file.MediaID != media.ID {
+			t.Fatalf("Part %q on Media %q, want %q", file.Path, file.MediaID, media.ID)
+		}
+	}
+}
+
+// TestMergeKeepAsVersionEditedInPlaceTakesSlot: a quality candidate at the path
+// of the Media's own live file is that file edited in place: it takes the
+// file's slot and nothing is demoted to a kept Version (CORE-0369).
+func TestMergeKeepAsVersionEditedInPlaceTakesSlot(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "Night Harbor (2004).mkv")
+	media, _, err := st.ImportMediaFile(ctx, versionImport("library-local", path, "Night Harbor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := QualityCandidate{ContentFingerprint: HashMediaFilePath(path + "#remuxed"), Path: path, VideoHeight: 1080}
+	promoted, err := st.MergeKeepAsVersion(ctx, "library-local", media.ID, 720, candidate, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("MergeKeepAsVersion in place: %v", err)
+	}
+	if !promoted {
+		t.Fatal("in-place candidate should hold the active default slot")
+	}
+	if labels := versionLabels(t, st, media.ID); len(labels) != 1 || labels[candidate.ContentFingerprint] != "" {
+		t.Fatalf("live Versions = %v, want only the edited bytes in the default slot", labels)
+	}
+}
+
+// TestImportMediaFileAtProvisionalTeePathMintsNewMedia: a provisional
+// placeholder is not prior bytes, so a file imported at its tee path never
+// takes over the in-flight provisional Media (CORE-0369).
+func TestImportMediaFileAtProvisionalTeePathMintsNewMedia(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	tee := filepath.Join(t.TempDir(), "episode.partial")
+	provisional, err := st.CreateProvisionalMedia(ctx, ProvisionalMedia{
+		LibraryID: "library-local", GUID: "guid-in-place", Title: "Episode", TeePath: tee, Class: MediaClassVideo,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := st.ImportMediaFile(ctx, versionImport("library-local", tee, "Episode"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID == provisional {
+		t.Fatalf("import at the tee path joined provisional Media %q", provisional)
+	}
+}
+
+// TestEncryptedLibraryEditedInPlaceUnchanged: an Encrypted Library keeps its
+// own identity rules, so new bytes at a path still mint a new Media there
+// (CORE-0369 leaves the encrypted plane unchanged).
+func TestEncryptedLibraryEditedInPlaceUnchanged(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	libraryID := LibraryID("library-local")
+	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, encryptedImport(libraryID, "sha256:encrypted-original", "/enc/harbor.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited, _, err := st.ImportMediaFile(ctx, encryptedImport(libraryID, "sha256:encrypted-retagged", "/enc/harbor.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.ID == media.ID {
+		t.Fatalf("encrypted in-place edit kept Media %q; the encrypted plane must stay unchanged", media.ID)
 	}
 }

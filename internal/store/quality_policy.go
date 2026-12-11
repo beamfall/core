@@ -279,7 +279,8 @@ func (s *Store) MergeKeepAsVersion(ctx context.Context, libraryID LibraryID, med
 	if err != nil {
 		return false, err
 	}
-	if err := mergeKeepAsVersionSQL(ctx, plane, mediaID, candidate, upgrade, now); err != nil {
+	upgrade, err = mergeKeepAsVersionSQL(ctx, plane, mediaID, candidate, upgrade, now)
+	if err != nil {
 		return false, err
 	}
 	// The active Version changed identity-wise (it absorbed an encode, possibly
@@ -298,25 +299,53 @@ func (s *Store) MergeKeepAsVersion(ctx context.Context, libraryID LibraryID, med
 // mergeKeepAsVersionSQL performs the keep-as-Version write in one transaction so
 // the (media_id, version_label, part_ordinal) available-slot uniqueness is never
 // transiently violated: when promoting, the prior default Version is demoted to
-// the keep label BEFORE the candidate claims the default slot.
-func mergeKeepAsVersionSQL(ctx context.Context, plane catalogPlane, mediaID MediaID, candidate QualityCandidate, upgrade bool, now time.Time) error {
+// the keep label BEFORE the candidate claims the default slot. It returns
+// whether the candidate holds the active default slot.
+//
+// A candidate at a path where this Media's live file sits under other bytes is
+// that file edited in place (CORE-0369), not a second encode: it takes that
+// file's slot, the old bytes retire as a missing row, and nothing is demoted.
+// Encrypted planes keep the plain keep-as-Version merge.
+func mergeKeepAsVersionSQL(ctx context.Context, plane catalogPlane, mediaID MediaID, candidate QualityCandidate, upgrade bool, now time.Time) (bool, error) {
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 
 	var one int
 	err = tx.QueryRowContext(ctx, "SELECT 1 FROM media WHERE id = ?", mediaID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errors.New("media not found")
+		return false, errors.New("media not found")
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	label := keepAsVersionLabel
-	if upgrade {
+	inPlace := false
+	if !plane.encrypted {
+		err = tx.QueryRowContext(ctx, `
+			SELECT version_label FROM media_file
+			WHERE media_id = ? AND path = ? AND content_fingerprint <> ? AND part_ordinal = 0
+			  AND missing_at_ms IS NULL AND provisional = 0
+		`, mediaID, candidate.Path, candidate.ContentFingerprint).Scan(&label)
+		switch {
+		case err == nil:
+			inPlace = true
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE media_file SET missing_at_ms = ?
+				WHERE media_id = ? AND path = ? AND content_fingerprint <> ? AND missing_at_ms IS NULL
+			`, timeToMillis(now), mediaID, candidate.Path, candidate.ContentFingerprint); err != nil {
+				return false, err
+			}
+		case errors.Is(err, sql.ErrNoRows):
+			label = keepAsVersionLabel
+		default:
+			return false, err
+		}
+	}
+	if upgrade && !inPlace {
 		// Demote the current active (default-label, default-Part) encode to the
 		// keep slot FIRST, freeing ('' , 0) for the candidate. Only the active
 		// primary Part is relabelled; any existing kept Versions are untouched.
@@ -325,7 +354,7 @@ func mergeKeepAsVersionSQL(ctx context.Context, plane catalogPlane, mediaID Medi
 			UPDATE media_file SET version_label = ?
 			WHERE media_id = ? AND version_label = '' AND part_ordinal = 0 AND missing_at_ms IS NULL
 		`, keepAsVersionLabel, mediaID); err != nil {
-			return err
+			return false, err
 		}
 		label = "" // the candidate takes the active default slot.
 	}
@@ -349,12 +378,12 @@ func mergeKeepAsVersionSQL(ctx context.Context, plane catalogPlane, mediaID Medi
 		  last_seen_at_ms = excluded.last_seen_at_ms
 	`, candidate.ContentFingerprint, candidate.ContentFingerprint, mediaID, candidate.Path, label,
 		candidate.OSHash, candidate.PHash, candidate.SizeBytes, mediaFileTimeToMillis(candidate.ModTime), timeToMillis(now)); err != nil {
-		return err
+		return false, err
 	}
 	if candidate.Streams != nil {
 		if err := replaceMediaFileInventoryTx(ctx, tx, plane.encrypted, candidate.ContentFingerprint, candidate.Streams, nil); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return tx.Commit()
+	return label == "", tx.Commit()
 }

@@ -304,22 +304,26 @@ const ScanSummaryEvent = "scan-summary"
 
 // ScanSummary is what a completed scan did: files checked, catalogued for the
 // first time, re-read because they changed on disk and marked missing, and
-// items left in the Unmatched queue.
+// items left in the Unmatched queue. ModifiedInPlace counts the changed files
+// whose new bytes kept their path's Media (a re-tag or remux, CORE-0369); each
+// is also in Changed.
 type ScanSummary struct {
-	FilesChecked int `json:"filesChecked"`
-	Added        int `json:"added"`
-	Changed      int `json:"changed"`
-	Missing      int `json:"missing"`
-	Unmatched    int `json:"unmatched"`
+	FilesChecked    int `json:"filesChecked"`
+	Added           int `json:"added"`
+	Changed         int `json:"changed"`
+	ModifiedInPlace int `json:"modifiedInPlace"`
+	Missing         int `json:"missing"`
+	Unmatched       int `json:"unmatched"`
 }
 
 func appendScanSummary(ctx context.Context, st *store.Store, id store.JobID, result Result) error {
 	payload, err := json.Marshal(ScanSummary{
-		FilesChecked: result.FilesSeen,
-		Added:        result.FilesAdded,
-		Changed:      result.FilesChanged,
-		Missing:      result.FilesMissing,
-		Unmatched:    result.MediaUnmatched,
+		FilesChecked:    result.FilesSeen,
+		Added:           result.FilesAdded,
+		Changed:         result.FilesChanged,
+		ModifiedInPlace: result.FilesModifiedInPlace,
+		Missing:         result.FilesMissing,
+		Unmatched:       result.MediaUnmatched,
 	})
 	if err != nil {
 		return err

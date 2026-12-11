@@ -173,6 +173,10 @@ func (s *scanWalkState) completePending() error {
 // fileTally is what a scan did to one file, for the scan summary (CORE-2040).
 type fileTally struct {
 	added, changed, unmatched bool
+	// replaced is the Media the path held under other bytes before this scan
+	// re-read it; modifiedInPlace records that the import kept it (CORE-0369).
+	replaced        store.MediaID
+	modifiedInPlace bool
 }
 
 // heldCompletion is a file completed while the resume point was held below a
@@ -232,6 +236,9 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 		}
 		if tally.changed {
 			checkpoint.FilesChanged++
+		}
+		if tally.modifiedInPlace {
+			checkpoint.FilesModifiedInPlace++
 		}
 	}
 	if s.committed != "" {
@@ -296,13 +303,27 @@ func (s *scanWalkState) applyTally(path string) fileTally {
 	if tally.changed {
 		s.result.FilesChanged++
 	}
+	if tally.modifiedInPlace {
+		s.result.FilesModifiedInPlace++
+	}
 	if tally.unmatched {
 		s.result.MediaUnmatched++
 	}
 	return tally
 }
 
+// noteImported records the Media path's import resolved to: a changed file
+// that kept the Media its path held under other bytes was modified in place
+// (CORE-0369).
+func (s *scanWalkState) noteImported(path string, mediaID store.MediaID) {
+	if tally, ok := s.tallies[path]; ok && tally.replaced != "" {
+		tally.modifiedInPlace = tally.replaced == mediaID
+		s.tallies[path] = tally
+	}
+}
+
 func (s *scanWalkState) queueCompletion(path string, mediaID store.MediaID, fingerprint string, derive bool) error {
+	s.noteImported(path, mediaID)
 	s.applyLocalArtwork(path, mediaID)
 	s.committed = ""
 	// Content deduplication can resolve a second file to a Media an earlier
