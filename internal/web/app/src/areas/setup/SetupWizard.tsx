@@ -1,138 +1,75 @@
 import { Check, CircleAlert, CircleCheck, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
-  CredentialHelpLink,
-  useProviderKeyFieldLabel,
-  useProviderKeyName,
-} from "@/components/beamfall/CredentialHelpLink";
-import {
   FieldButton,
   FieldHint,
   FieldInput,
   FieldLabel,
   FieldLegend,
   GlassCard,
-  HairlineList,
-  HairlineRows,
   OptionRadio,
   OptionRow,
   PageShell,
   PrimaryAction,
   SecondaryAction,
   SurfaceHeading,
-  SurfaceSection,
 } from "@/components/beamfall/surface";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { ApiDeadlineError, ApiError, type SignInSecurityMode } from "@/lib/api";
-import { displayString } from "@/lib/display";
-import { browseServerFolders, fetchJobs, fetchPlugins, setScraperCredential } from "@/lib/graphql";
+import { ApiDeadlineError, ApiError } from "@/lib/api";
+import { browseServerFolders, fetchJobs, fetchPlugins } from "@/lib/graphql";
 import type { FolderEntryInfo, JobInfo, PluginSummary } from "@/lib/graphql/types";
 import { useI18n } from "@/lib/i18n";
 import { jobProgressDetail, jobStatusLabel } from "@/lib/jobDisplay";
-import { isLiveSourcePlugin, libraryTypeOptions, pluginIcon } from "@/lib/libraryTypes";
-import { keyNeeded, type ProviderKey } from "@/lib/providerKeys";
+import { isLiveSourcePlugin, libraryTypeOptions } from "@/lib/libraryTypes";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 import { FolderPicker } from "./FolderPicker";
-import { MigrationOffer } from "./MigrationOffer";
 import {
-  activatePlugins,
   bootstrapResume,
   bootstrapSetup,
-  configureUpdateCheck,
   createFirstLibrary,
   FirstLibraryError,
   type FirstLibraryProgress,
-  loadProviderKeys,
-  loadSavedPluginChoices,
   MIN_ADMIN_PASSWORD_LENGTH,
-  reopenAdminSession,
   SetupTokenError,
-  type UpdateCheckChannel,
 } from "./orchestrate";
 
-// First-run setup wizard (WEB-1, ADR-0007 §2; closed under ADR-0080). A 7-step,
+// First-run setup wizard (WEB-1, ADR-0007 §2; closed under ADR-0080). A short,
 // token-gated first-run flow that ORCHESTRATES existing server mutations — it
 // never duplicates them. CORE-1114 restyle: a full-bleed branded
 // backdrop (static CSS; animated effects belong in Oscillux), one centred step
 // with a segmented progress bar, selectable tiles for choices, and the cinema token
 // palette via the app's shadcn semantic classes.
 //
-// Visual step order: token → admin password → sign-in security → owner →
-// plugins → Library →
-// first scan. Plugins are activated BEFORE the Library so the
-// Library step can offer only types backed by a plugin the operator enabled;
-// the owner profile follows the admin password. The API shape differs: we
-// collect token + admin password + owner profile first, fire ONE POST
-// /api/setup, then setPluginActive (plugin step) and createLibrary +
-// setLibraryRoots + scanLibrary (Library step) over the now-MANAGER session,
+// Visual step order: token → admin password and owner name → first Library →
+// first scan (CORE-1605). The owner enters only a password, a name and a
+// folder. Everything else keeps its default and moves to the post-setup
+// checklist in Console Overview: sign-in security stays Home, every installed
+// plugin stays on, no provider key is saved, update awareness stays off, and
+// migrating from another server waits until the owner asks for it. We collect
+// token + admin password + owner name, fire ONE POST /api/setup, then
+// createLibrary + setLibraryRoots + scanLibrary over the now-MANAGER session,
 // then present the live first scan before handing off to the app.
 //
 // Resumability (ADR-0080): on mount the wizard probes the server. The setup
 // token is single-use and in-memory, so if it was already consumed (reload or
-// server restart mid-setup), the token/admin/owner steps are skipped and the
-// wizard resumes at the first incomplete provisioning step.
+// server restart mid-setup), the token/account step is skipped and the wizard
+// resumes at the first Library.
 
 // The steps the progress bar counts. The token step (index 0) is a gate in
 // front of them, not one of them, so the total is the same whether a browser
 // sees it, skips it on the LAN, or resumes after a reload (CORE-1604).
-const RAIL_KEYS: StringKey[] = [
-  "setupRailAdminPassword",
-  "setupRailSecurity",
-  "setupRailProfile",
-  "setupRailPlugins",
-  "setupRailLibrary",
-  "setupRailScan",
-];
+const RAIL_KEYS: StringKey[] = ["setupRailAdminPassword", "setupRailLibrary", "setupRailScan"];
 
 // Step indices, named so the step-boundary logic in onNext/render reads
 // intention rather than magic numbers.
-const STEP_SECURITY = 2;
-const STEP_PROFILE = 3;
-const STEP_PLUGINS = 4;
-const STEP_LIBRARY = 5;
-const STEP_SCAN = 6;
-
-// Which provisioning step a reload should return to. Only the step name is
-// kept, never a secret; the server stays the source of truth for what exists.
-const RESUME_STEP_KEY = "beamfall.setup.resumeStep";
-
-function rememberResumeStep(value: "library") {
-  try {
-    window.sessionStorage.setItem(RESUME_STEP_KEY, value);
-  } catch {
-    // Storage blocked: a reload resumes at the plugin step instead.
-  }
-}
-
-function rememberedResumeStep(): string | null {
-  try {
-    return window.sessionStorage.getItem(RESUME_STEP_KEY);
-  } catch {
-    return null;
-  }
-}
+const STEP_ACCOUNT = 1;
+const STEP_LIBRARY = 2;
+const STEP_SCAN = 3;
 
 // The GraphQL catch-all names the field that failed ("scanLibrary
 // unavailable"), and a few transport messages are internal too. None of them
 // is shown to the owner.
 const INTERNAL_ERROR = /^[a-z][A-Za-z]* unavailable$|graphql|admin session required/i;
-
-// A read refused because the Admin Session lapsed, which the admin password can
-// reopen, as opposed to any other failure (CORE-1731).
-function isAdminSessionRefusal(err: unknown): boolean {
-  return (
-    err instanceof ApiError && err.status === 403 && /admin session required/i.test(err.message)
-  );
-}
-
-const SECURITY_MODES: { mode: SignInSecurityMode; label: StringKey; detail: StringKey }[] = [
-  { mode: "home", label: "setupSecurityHome", detail: "setupSecurityHomeDetail" },
-  { mode: "strict", label: "setupSecurityStrict", detail: "setupSecurityStrictDetail" },
-];
 
 function consumeSetupToken(): string {
   if (typeof window === "undefined") return "";
@@ -148,11 +85,9 @@ function consumeSetupToken(): string {
 
 export function SetupWizard() {
   const { t, locale } = useI18n();
-  const providerKeyFieldLabel = useProviderKeyFieldLabel();
-  const providerKeyName = useProviderKeyName();
-  // Visual step index (0..6). The bootstrap POST fires when we leave the owner
-  // profile step (index 3) forward, because that's the first point where token
-  // + admin password + security mode + profile name are all collected.
+  // Visual step index (0..3). The bootstrap POST fires when we leave the
+  // account step (index 1) forward, because that's the first point where token
+  // + admin password + owner name are all collected.
   const [step, setStep] = useState(0);
 
   // Step 1 — token (a CREDENTIAL: autoComplete=off; startup may include it
@@ -164,10 +99,7 @@ export function SetupWizard() {
   const [adminPassword, setAdminPassword] = useState("");
   const [adminPasswordConfirm, setAdminPasswordConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  // Sign-in security (CORE-1110): Home keeps admin-password sign-in, Strict
-  // turns it off. Sent with the bootstrap POST.
-  const [securityMode, setSecurityMode] = useState<SignInSecurityMode>("home");
-  // Step 6 — first Library.
+  // Step 2 — first Library.
   const [libraryType, setLibraryType] = useState("filmtv/films");
   const [libraryName, setLibraryName] = useState("");
   const [rootPath, setRootPath] = useState("");
@@ -181,40 +113,14 @@ export function SetupWizard() {
   const [pickerNode, setPickerNode] = useState<FolderEntryInfo | null>(null);
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
-  // Step 4 — owner profile.
+  // Step 1 — owner profile name, collected with the admin password.
   const [profileName, setProfileName] = useState(t("setupProfileDefault"));
-  // Step 5 — plugin activation.
+  // The installed plugins, which the Library types come from.
   const [plugins, setPlugins] = useState<PluginSummary[]>([]);
-  const [activePlugins, setActivePlugins] = useState<Set<string>>(new Set());
-  const [updateCheckEnabled, setUpdateCheckEnabled] = useState(false);
-  const [updateCheckChannel, setUpdateCheckChannel] = useState<UpdateCheckChannel>("stable");
-  // Provider keys the installed plugins' scrapers need (TMDB-style API keys),
-  // offered on the Plugins step so the owner is not sent hunting in the Console.
-  const [providerKeys, setProviderKeys] = useState<ProviderKey[]>([]);
-  // A resumed run reads the saved plugin choices from the server. Until that
-  // read succeeds the activation state is unknown and the Plugins step cannot
-  // save (CORE-1604): saving a guess would overwrite the owner's choices.
-  // "locked" is a read refused because the Admin Session lapsed (the window
-  // closed before a reload): the owner re-enters the admin password to reopen
-  // it, then the read runs again (CORE-1731).
-  const [savedChoices, setSavedChoices] = useState<"loading" | "ready" | "failed" | "locked">(
-    "ready",
-  );
-  const [savedChoicesAttempt, setSavedChoicesAttempt] = useState(0);
-  const [unlockPassword, setUnlockPassword] = useState("");
-  const [unlockError, setUnlockError] = useState<string | null>(null);
-  const [unlocking, setUnlocking] = useState(false);
-  const [keySecrets, setKeySecrets] = useState<Record<string, string>>({});
 
   // True once POST /api/setup has succeeded — drives the "unlocked" banner and
   // guards against re-bootstrapping when navigating back/forward.
   const [bootstrapped, setBootstrapped] = useState(false);
-  // True when the wizard mounted onto an already-bootstrapped server (a reload
-  // or server restart consumed the one-time token before provisioning
-  // finished). In that case the admin password was never collected this run, so
-  // the update-check step (which Admin-Session-gates on the password) is
-  // skipped during resumed provisioning (ADR-0080 resume path).
-  const [resumedFromRestart, setResumedFromRestart] = useState(false);
   // Gates the wizard body until the resume probe settles, so a fresh load never
   // briefly shows the token step before bouncing a resumed server forward.
   const [probing, setProbing] = useState(true);
@@ -229,7 +135,7 @@ export function SetupWizard() {
   // True when the server says this browser needs no setup token (a LAN browser
   // while setup is pending, CORE-1105): the wizard starts at the admin step.
   const [tokenStepSkipped, setTokenStepSkipped] = useState(false);
-  const firstStep = tokenStepSkipped ? 1 : 0;
+  const firstStep = tokenStepSkipped ? STEP_ACCOUNT : 0;
   // A same-network address that needs no token, offered on the token step.
   const [lanUrl, setLanUrl] = useState<string | null>(null);
 
@@ -240,13 +146,11 @@ export function SetupWizard() {
   const adminID = useId();
   const adminConfirmID = useId();
   const adminHintID = useId();
-  const securityHeadingID = useId();
   const libNameID = useId();
   const rootID = useId();
   const profileID = useId();
+  const profileHintID = useId();
   const errorID = useId();
-  const unlockID = useId();
-  const unlockErrorID = useId();
 
   useEffect(
     () => () => {
@@ -268,7 +172,7 @@ export function SetupWizard() {
           // step when this browser needs no token and none was handed to it.
           if (resume.tokenRequired === false && !initialTokenRef.current) {
             setTokenStepSkipped(true);
-            setStep(1);
+            setStep(STEP_ACCOUNT);
           }
           setLanUrl(resume.lanUrls?.[0] ?? null);
           setProbing(false);
@@ -284,15 +188,9 @@ export function SetupWizard() {
           window.location.assign(import.meta.env.BASE_URL);
           return;
         }
-        // Resume at the first incomplete provisioning step: the Library step
-        // once a Library exists or the plugin step was finished in this tab,
-        // otherwise the plugin step, which shows the saved choices.
+        // Resume at the first Library, the only provisioning step left.
         setBootstrapped(true);
-        setResumedFromRestart(true);
-        const pluginsDone =
-          resume.state?.pluginsActivated !== false &&
-          (resume.firstLibraryProgress != null || rememberedResumeStep() === "library");
-        setStep(pluginsDone ? STEP_LIBRARY : STEP_PLUGINS);
+        setStep(STEP_LIBRARY);
         setProbing(false);
       })
       .catch(() => {
@@ -308,104 +206,42 @@ export function SetupWizard() {
   }, []);
 
   // Each step remounts the form. A step with a text field autofocuses it; on
-  // the others focus would fall to <body>, so it goes to the chosen option
-  // (security) or the step heading, which screen readers then announce.
+  // the scan step focus would fall to <body>, so it goes to the step heading,
+  // which screen readers then announce.
   useEffect(() => {
     if (probing) return;
     const form = formRef.current;
     if (!form || form.contains(document.activeElement)) return;
-    // The checked radio first: its fieldset legend already names the step.
-    (
-      form.querySelector<HTMLElement>("input[type=radio]:checked") ??
-      form.querySelector<HTMLElement>("[data-step-heading]")
-    )?.focus();
+    form.querySelector<HTMLElement>("[data-step-heading]")?.focus();
   }, [step, probing]);
 
   // After the bootstrap succeeds the browser holds a MANAGER session, so load
-  // the installed plugins for the activation step. On a fresh run the Film & TV
-  // plugin (the most common first Library) is pre-selected so the list isn't
-  // all-off. A resumed run reads the saved choices from the server, so the
-  // switches and the Library types match what was saved (CORE-1604). If that
-  // read fails the activation state stays unknown: the Plugins step shows an
-  // error with Retry and cannot save, and the Library step offers every
-  // installed type, as it does when nothing is enabled.
-  // savedChoicesAttempt re-runs the read when the owner presses Retry.
+  // the installed plugins for the Library types. Every installed plugin is on
+  // until the owner turns one off in the Console, so every type is offered.
   useEffect(() => {
     if (!bootstrapped) return;
     let cancelled = false;
-    if (resumedFromRestart) {
-      setSavedChoices("loading");
-      void loadSavedPluginChoices()
-        .then((saved) => {
-          if (cancelled) return;
-          setPlugins(saved.plugins);
-          setActivePlugins(saved.active);
-          setUpdateCheckEnabled(saved.updateCheckEnabled);
-          setUpdateCheckChannel(saved.updateCheckChannel);
-          setProviderKeys(saved.providerKeys);
-          setSavedChoices("ready");
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return;
-          setSavedChoices(isAdminSessionRefusal(err) ? "locked" : "failed");
-          setActivePlugins(new Set());
-          return fetchPlugins().then((list) => {
-            if (!cancelled) setPlugins(list);
-          });
-        })
-        .catch(() => {});
-    } else {
-      void fetchPlugins().then((list) => {
-        if (cancelled) return;
-        setPlugins(list);
-        if (list.some((p) => p.id === "filmtv")) {
-          setActivePlugins((prev) => (prev.has("filmtv") ? prev : new Set(prev).add("filmtv")));
-        }
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [bootstrapped, resumedFromRestart, savedChoicesAttempt]);
-
-  // Provider keys need the Admin Session, which only a fresh run can open (a
-  // resumed run never collected the password); those owners add keys in the
-  // Console. Optional: a failure leaves the list empty and setup carries on.
-  useEffect(() => {
-    if (!bootstrapped || resumedFromRestart || !adminPassword) return;
-    let cancelled = false;
-    void loadProviderKeys(adminPassword)
-      .then((keys) => {
-        if (!cancelled) setProviderKeys(keys);
+    void fetchPlugins()
+      .then((list) => {
+        if (!cancelled) setPlugins(list);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [bootstrapped, resumedFromRestart, adminPassword]);
+  }, [bootstrapped]);
 
-  // Keys still missing for a plugin the owner has switched on.
-  const neededKeys = providerKeys.filter(
-    (key) => keyNeeded(key) && key.pluginIDs.some((id) => activePlugins.has(id)),
-  );
-
-  // The Library-type tiles offered are limited to types backed by a plugin the
-  // operator enabled. If nothing is enabled, fall back to all types so the step
-  // stays usable.
   // The types come from the shared list Console uses too (CORE-1156).
   // A live-source plugin reads an address, not a folder, so it has no place in
   // this folder step; its Library is set up in the Console (CORE-3984).
-  const allTypes = libraryTypeOptions(
+  const libraryTypes = libraryTypeOptions(
     plugins.filter((plugin) => !isLiveSourcePlugin(plugin)),
     t,
     locale,
   );
-  const enabledTypes = allTypes.filter((s) => activePlugins.has(s.pluginID));
-  const libraryTypes = enabledTypes.length > 0 ? enabledTypes : allTypes;
   const selectedType = libraryTypes.find((s) => s.key === libraryType);
 
-  // Keep the selected type valid as the enabled set changes (e.g. the operator
-  // disables the plugin behind the current selection).
+  // Keep the selected type valid once the plugin list loads.
   useEffect(() => {
     if (libraryTypes.length > 0 && !libraryTypes.some((s) => s.key === libraryType)) {
       setLibraryType(libraryTypes[0].key);
@@ -488,7 +324,9 @@ export function SetupWizard() {
         deviceName: t("webBrowser"),
         profileName: profileName.trim() || t("setupProfileDefault"),
         adminPassword,
-        securityMode,
+        // Home keeps admin-password sign-in; the owner can switch to Strict
+        // later in Console › Access (CORE-1110, CORE-1605).
+        securityMode: "home",
       });
       setBootstrapped(true);
       return true;
@@ -499,7 +337,7 @@ export function SetupWizard() {
         /at least \d+ characters/.test(err.message)
       ) {
         // An older or stricter server refused the password: back to its step.
-        setStep(1);
+        setStep(STEP_ACCOUNT);
         fieldError(t("setupAdminPasswordTooShort"), adminID);
         return false;
       }
@@ -523,83 +361,8 @@ export function SetupWizard() {
     }
   }
 
-  // Reopen the lapsed Admin Session with the admin password, then read the
-  // saved choices again. The password is cleared whatever the verdict.
-  async function unlockSavedChoices() {
-    if (unlocking || !unlockPassword) return;
-    const candidate = unlockPassword;
-    setUnlocking(true);
-    setUnlockError(null);
-    try {
-      const active = await reopenAdminSession(candidate);
-      if (!active) {
-        setUnlockError(t("adminUnlockRejected"));
-        return;
-      }
-      setSavedChoicesAttempt((n) => n + 1);
-    } catch {
-      setUnlockError(t("adminUnlockRejected"));
-    } finally {
-      setUnlockPassword("");
-      setUnlocking(false);
-    }
-  }
-
-  // Activate the chosen plugins (+ the update-check preference) after the
-  // session is live. Runs on leaving the plugin step; the Library is created
-  // later, on the now-following Library step. This does NOT navigate away.
-  async function runPluginActivation(): Promise<boolean> {
-    setBusy(true);
-    setError(null);
-    try {
-      // The update-check toggle is Admin-Session-gated. A fresh run verifies
-      // with the password it just collected; a resumed run has none and uses
-      // the window the first run opened.
-      await configureUpdateCheck({
-        adminPassword,
-        enabled: updateCheckEnabled,
-        channel: updateCheckChannel,
-      });
-      await activatePlugins(
-        plugins.filter((p) => activePlugins.has(p.id)).map((p) => p.id),
-        plugins.filter((p) => !activePlugins.has(p.id)).map((p) => p.id),
-      );
-      return await saveProviderKeys();
-    } catch (err) {
-      announceError(failureMessage(err));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // Save each provider key the owner typed. Runs after activation; a key that
-  // fails keeps the owner on the step with its name so they can fix or clear it.
-  async function saveProviderKeys(): Promise<boolean> {
-    for (const key of neededKeys) {
-      const secret = keySecrets[key.authRef]?.trim();
-      if (!secret) continue;
-      try {
-        const saved = await setScraperCredential(key.authRef, secret);
-        setProviderKeys((prev) =>
-          prev.map((k) =>
-            k.authRef === key.authRef ? { ...k, status: saved.credentialStatus } : k,
-          ),
-        );
-        setKeySecrets((prev) => ({ ...prev, [key.authRef]: "" }));
-      } catch {
-        announceError(t("setupKeySaveFailed", { provider: providerKeyName(key) }));
-        return false;
-      }
-    }
-    return true;
-  }
-
-  // Create the first Library after the plugins are active. Runs on leaving the
-  // Library step; on success the wizard advances to the migration offer (Seam
-  // A), which owns the final hand-off. Split from navigation so the offer step
-  // is reachable (it previously navigated immediately, unmounting before any
-  // later step could render).
+  // Create the first Library. Runs on leaving the Library step; on success the
+  // wizard advances to the first scan, which owns the final hand-off.
   async function runLibraryCreation(): Promise<boolean> {
     setBusy(true);
     setError(null);
@@ -648,9 +411,8 @@ export function SetupWizard() {
   }
 
   // Final hand-off: leave the wizard so SessionProvider re-bootstraps the
-  // freshly-minted MANAGER session. Called by the migration offer's "skip" and
-  // "go to importer" actions; setup completion is "first browse", and this is
-  // the door to it.
+  // freshly-minted MANAGER session. Setup completion is "first browse", and
+  // this is the door to it.
   function finishSetup() {
     window.location.assign(import.meta.env.BASE_URL);
   }
@@ -663,7 +425,7 @@ export function SetupWizard() {
         return token.trim() || tokenStepSkipped
           ? null
           : { message: t("setupTokenRequired"), field: tokenID };
-      case 1:
+      case STEP_ACCOUNT:
         if (!adminPassword.trim()) {
           return { message: t("setupAdminPasswordRequired"), field: adminID };
         }
@@ -702,8 +464,8 @@ export function SetupWizard() {
     }
     setError(null);
 
-    // Leaving the owner profile step forward is the bootstrap boundary.
-    if (step === STEP_PROFILE && !bootstrapped) {
+    // Leaving the account step forward is the bootstrap boundary.
+    if (step === STEP_ACCOUNT && !bootstrapped) {
       // Every attempt consumes the in-memory token; after a failed one, ask for
       // it again on its own step instead of posting an empty token.
       if (!tokenStepSkipped && !token.trim()) {
@@ -714,23 +476,12 @@ export function SetupWizard() {
       }
       const ok = await runBootstrap();
       if (!ok) return;
-      setStep(STEP_PLUGINS);
-      return;
-    }
-
-    // Leaving the plugin step activates the chosen plugins (+ update-check),
-    // then advances to the Library step.
-    if (step === STEP_PLUGINS) {
-      if (savedChoices !== "ready") return;
-      const ok = await runPluginActivation();
-      if (!ok) return;
-      rememberResumeStep("library");
       setStep(STEP_LIBRARY);
       return;
     }
 
     // Leaving the Library step creates the first Library, then advances to the
-    // migration offer (Seam A) — it no longer finishes the wizard.
+    // first scan.
     if (step === STEP_LIBRARY) {
       const ok = await runLibraryCreation();
       if (!ok) return;
@@ -787,15 +538,6 @@ export function SetupWizard() {
     closePicker();
   }
 
-  function togglePlugin(id: string) {
-    setActivePlugins((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
   const isScanStep = step === STEP_SCAN;
   const scanStopped = scanJob?.status === "failed" || scanJob?.status === "canceled";
   // The field the current error is about, wired to aria-invalid and the alert.
@@ -805,6 +547,14 @@ export function SetupWizard() {
   const scanFraction =
     scanTotal > 0 ? Math.min(1, (scanJob?.progress?.current ?? 0) / scanTotal) : null;
   const isLast = isScanStep;
+  // The scan step's heading says what the scan is doing now, so it never reads
+  // "filling up" beside a finished or stopped scan (CORE-1605).
+  const scanHeading: { title: StringKey; lead: StringKey } =
+    scanJob?.status === "completed"
+      ? { title: "setupScanTitleDone", lead: "setupScanLeadDone" }
+      : scanStopped
+        ? { title: "setupScanTitleStopped", lead: "setupScanStopped" }
+        : { title: "setupScanTitle", lead: "setupScanLead" };
 
   // Hold the body blank while the resume probe runs so a resumed server never
   // flashes the token step before bouncing forward.
@@ -813,7 +563,7 @@ export function SetupWizard() {
   }
 
   // The token step is not counted, so on it no segment is current and no
-  // count shows; every later step reads "Step n of 6".
+  // count shows; every later step reads "Step n of 3".
   const visibleIndex = step - 1;
 
   return (
@@ -894,11 +644,11 @@ export function SetupWizard() {
             </section>
           )}
 
-          {step === 1 && (
+          {step === STEP_ACCOUNT && (
             <section>
               <SurfaceHeading
                 focusTarget
-                title={t("setupAdminPasswordTitle")}
+                title={t("setupAccountTitle")}
                 lead={t("setupAdminPasswordLead")}
               />
               <FieldLabel htmlFor={adminID}>{t("setupAdminPassword")}</FieldLabel>
@@ -943,51 +693,19 @@ export function SetupWizard() {
                 required
                 {...invalidProps(adminConfirmID)}
               />
-            </section>
-          )}
-
-          {step === STEP_SECURITY && (
-            <fieldset className="m-0 border-0 p-0" aria-labelledby={securityHeadingID}>
-              <SurfaceHeading
-                focusTarget
-                id={securityHeadingID}
-                title={t("setupSecurityTitle")}
-                lead={t("setupSecurityLead")}
+              <FieldLabel htmlFor={profileID} className="mt-4">
+                {t("setupProfileName")}
+              </FieldLabel>
+              <FieldInput
+                id={profileID}
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                placeholder={t("setupProfileDefault")}
+                autoComplete="off"
+                aria-describedby={profileHintID}
               />
-              <HairlineRows>
-                {SECURITY_MODES.map(({ mode, label, detail }) => (
-                  <OptionRow key={mode}>
-                    <OptionRadio
-                      name="setup-security-mode"
-                      value={mode}
-                      checked={securityMode === mode}
-                      onChange={() => setSecurityMode(mode)}
-                      aria-labelledby={`${securityHeadingID}-${mode}`}
-                      aria-describedby={`${securityHeadingID}-${mode}-detail`}
-                    />
-                    <span className="flex min-w-0 flex-col gap-1">
-                      <span
-                        id={`${securityHeadingID}-${mode}`}
-                        className="flex flex-wrap items-baseline gap-x-2 text-[15px] font-medium text-foreground"
-                      >
-                        {t(label)}
-                        {mode === "home" && (
-                          <span className="text-dense font-normal text-primary">
-                            {t("setupSecurityRecommended")}
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        id={`${securityHeadingID}-${mode}-detail`}
-                        className="text-dense leading-snug text-muted-foreground"
-                      >
-                        {t(detail)}
-                      </span>
-                    </span>
-                  </OptionRow>
-                ))}
-              </HairlineRows>
-            </fieldset>
+              <FieldHint id={profileHintID}>{t("setupProfileLead")}</FieldHint>
+            </section>
           )}
 
           {step === STEP_LIBRARY && (
@@ -1086,208 +804,9 @@ export function SetupWizard() {
             </section>
           )}
 
-          {step === STEP_PROFILE && (
-            <section>
-              <SurfaceHeading
-                focusTarget
-                title={t("setupProfileTitle")}
-                lead={t("setupProfileLead")}
-              />
-              <FieldLabel htmlFor={profileID}>{t("setupProfileName")}</FieldLabel>
-              <FieldInput
-                id={profileID}
-                value={profileName}
-                onChange={(e) => setProfileName(e.target.value)}
-                placeholder={t("setupProfileDefault")}
-                autoFocus
-              />
-            </section>
-          )}
-
-          {step === STEP_PLUGINS && (
-            <section>
-              <SurfaceHeading
-                focusTarget
-                title={t("setupPluginsTitle")}
-                lead={t("setupPluginsLead")}
-              />
-              {savedChoices === "failed" && (
-                <div className="flex items-center gap-3">
-                  <p role="alert" className="m-0 flex-1 text-sm text-(--state-danger)">
-                    {t("setupPluginsLoadFailed")}
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-9 rounded-[10px] px-4"
-                    onClick={() => setSavedChoicesAttempt((n) => n + 1)}
-                  >
-                    {t("setupPluginsRetry")}
-                  </Button>
-                </div>
-              )}
-              {savedChoices === "locked" && (
-                <div className="space-y-3">
-                  <p role="alert" className="m-0 text-sm text-(--state-danger)">
-                    {t("setupPluginsLocked")}
-                  </p>
-                  <div className="space-y-1.5">
-                    <Label htmlFor={unlockID}>{t("adminPasswordLabel")}</Label>
-                    <div className="flex items-center gap-3">
-                      <Input
-                        id={unlockID}
-                        type="password"
-                        value={unlockPassword}
-                        onChange={(e) => setUnlockPassword(e.target.value)}
-                        // Enter unlocks here; it must not submit the step,
-                        // which cannot save until the choices load.
-                        onKeyDown={(e) => {
-                          if (e.key !== "Enter") return;
-                          e.preventDefault();
-                          void unlockSavedChoices();
-                        }}
-                        autoComplete="current-password"
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        aria-invalid={unlockError != null}
-                        aria-describedby={unlockError ? unlockErrorID : undefined}
-                        className="flex-1"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-9 rounded-[10px] px-4"
-                        disabled={unlocking || !unlockPassword}
-                        onClick={() => void unlockSavedChoices()}
-                      >
-                        {t("setupPluginsUnlock")}
-                      </Button>
-                    </div>
-                    {unlockError && (
-                      <p
-                        id={unlockErrorID}
-                        role="alert"
-                        className="m-0 text-sm text-(--state-danger)"
-                      >
-                        {unlockError}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-              {savedChoices !== "ready" ? null : plugins.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{t("setupPluginsEmpty")}</p>
-              ) : (
-                <HairlineList>
-                  {plugins.map((p) => {
-                    const name = displayString(p.displayName, locale);
-                    const on = activePlugins.has(p.id);
-                    const Icon = pluginIcon(p.id);
-                    return (
-                      <li key={p.id} className="flex items-center gap-3 py-3">
-                        <Icon
-                          aria-hidden
-                          className={cn(
-                            "size-5 shrink-0",
-                            on ? "text-primary" : "text-muted-foreground",
-                          )}
-                        />
-                        <span className="min-w-0 flex-1 text-sm font-medium">{name}</span>
-                        <Switch
-                          checked={on}
-                          onCheckedChange={() => togglePlugin(p.id)}
-                          aria-label={name}
-                        />
-                      </li>
-                    );
-                  })}
-                </HairlineList>
-              )}
-              {neededKeys.length > 0 && (
-                <SurfaceSection>
-                  <h2 className="m-0 text-[15px] font-semibold">{t("setupKeysTitle")}</h2>
-                  <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
-                    {t("setupKeysLead")}
-                  </p>
-                  <div className="mt-4 grid gap-4">
-                    {neededKeys.map((key) => {
-                      const fieldId = `setup-key-${key.authRef}`;
-                      return (
-                        <div key={key.authRef}>
-                          <FieldLabel htmlFor={fieldId}>{providerKeyFieldLabel(key)}</FieldLabel>
-                          <FieldInput
-                            id={fieldId}
-                            type="password"
-                            autoComplete="off"
-                            placeholder={t("setupKeyOptional")}
-                            value={keySecrets[key.authRef] ?? ""}
-                            onChange={(e) =>
-                              setKeySecrets((prev) => ({
-                                ...prev,
-                                [key.authRef]: e.target.value,
-                              }))
-                            }
-                          />
-                          <FieldHint className="leading-snug">
-                            {t("pluginKeySentTo", { hosts: key.hosts.join(", ") })}
-                          </FieldHint>
-                          <CredentialHelpLink providerKey={key} />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </SurfaceSection>
-              )}
-              {savedChoices === "ready" && (
-                <SurfaceSection>
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <h2 className="m-0 text-[15px] font-semibold">{t("setupUpdateTitle")}</h2>
-                      <p className="m-0 mt-1 text-dense leading-snug text-muted-foreground">
-                        {t("setupUpdateLead")}
-                      </p>
-                    </div>
-                    <Switch
-                      checked={updateCheckEnabled}
-                      onCheckedChange={setUpdateCheckEnabled}
-                      aria-label={t("setupUpdateToggle")}
-                    />
-                  </div>
-                  {/* Channel only matters once checks are on. */}
-                  {updateCheckEnabled && (
-                    <fieldset className="m-0 mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 border-0 p-0">
-                      <legend className="sr-only">{t("updateCheckChannel")}</legend>
-                      {(["stable", "beta"] as const).map((channel) => (
-                        <OptionRow key={channel} className="items-center gap-2.5 py-1">
-                          <OptionRadio
-                            name="setup-update-channel"
-                            value={channel}
-                            checked={updateCheckChannel === channel}
-                            onChange={() => setUpdateCheckChannel(channel)}
-                            className="mt-0"
-                            aria-label={t(
-                              channel === "stable" ? "updateChannelStable" : "updateChannelBeta",
-                            )}
-                          />
-                          <span className="text-sm">
-                            {t(channel === "stable" ? "updateChannelStable" : "updateChannelBeta")}
-                          </span>
-                        </OptionRow>
-                      ))}
-                    </fieldset>
-                  )}
-                  <p className="mb-0 mt-3 text-dense leading-snug text-muted-foreground">
-                    {t("setupUpdateDisclosure")}
-                  </p>
-                </SurfaceSection>
-              )}
-            </section>
-          )}
-
           {isScanStep && (
             <section>
-              <SurfaceHeading focusTarget title={t("setupScanTitle")} lead={t("setupScanLead")} />
+              <SurfaceHeading focusTarget title={t(scanHeading.title)} lead={t(scanHeading.lead)} />
               <div className="flex items-start gap-3">
                 {scanJob?.status === "completed" ? (
                   <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-primary" />
@@ -1315,11 +834,6 @@ export function SetupWizard() {
                   </p>
                 </div>
               </div>
-              {scanStopped && (
-                <p className="mb-0 mt-3 text-dense leading-snug text-muted-foreground">
-                  {t("setupScanStopped")}
-                </p>
-              )}
               {scanFraction != null && (
                 <div
                   className="mt-4 h-1.5 overflow-hidden rounded-full bg-foreground/10"
@@ -1331,7 +845,6 @@ export function SetupWizard() {
                   />
                 </div>
               )}
-              <MigrationOffer embedded />
             </section>
           )}
 
@@ -1352,11 +865,7 @@ export function SetupWizard() {
                 {t("setupBack")}
               </SecondaryAction>
             )}
-            <PrimaryAction
-              type="submit"
-              disabled={busy || (step === STEP_PLUGINS && savedChoices !== "ready")}
-              className="ml-auto min-w-[148px]"
-            >
+            <PrimaryAction type="submit" disabled={busy} className="ml-auto min-w-[148px]">
               {busy && <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />}
               {busy ? t("setupWorking") : isLast ? t("setupBrowseReady") : t("setupContinue")}
             </PrimaryAction>

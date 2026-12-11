@@ -7,6 +7,15 @@ export const onboardingStrings = {
     setupChecklistMigrate: "Migrate from another server",
     setupChecklistEnroll: "Add a device or browser",
     setupChecklistProfiles: "Create profiles",
+    setupChecklistMigrateDefault: "Default: nothing imported.",
+    setupChecklistSecurity: "Choose sign-in security",
+    setupChecklistSecurityDefault: "Default: Home. The admin password signs in on any device.",
+    setupChecklistPlugins: "Review plugins",
+    setupChecklistPluginsDefault: "Default: every installed plugin is on.",
+    setupChecklistProviderKeys: "Add provider keys",
+    setupChecklistProviderKeysDefault: "Default: none saved. Add one where a plugin asks for it.",
+    setupChecklistUpdates: "Turn on update awareness",
+    setupChecklistUpdatesDefault: "Default: off. Beamfall does not check for new versions.",
     setupIncomplete: "Finish the steps above to reach your first browse.",
     setupChecklistFirstValue: "You're all set. Your library is ready to browse.",
     setupChecklistEmptyNextStep:
@@ -50,6 +59,18 @@ export const onboardingStrings = {
     setupChecklistMigrate: "Migrer depuis un autre serveur",
     setupChecklistEnroll: "Ajouter un appareil ou un navigateur",
     setupChecklistProfiles: "Créer des profils",
+    setupChecklistMigrateDefault: "Par défaut : rien n’est importé.",
+    setupChecklistSecurity: "Choisir la sécurité de connexion",
+    setupChecklistSecurityDefault:
+      "Par défaut : Maison. Le mot de passe admin permet de se connecter sur tout appareil.",
+    setupChecklistPlugins: "Vérifier les plugins",
+    setupChecklistPluginsDefault: "Par défaut : tous les plugins installés sont activés.",
+    setupChecklistProviderKeys: "Ajouter des clés de fournisseur",
+    setupChecklistProviderKeysDefault:
+      "Par défaut : aucune. Ajoutez-en une là où un plugin la demande.",
+    setupChecklistUpdates: "Activer le suivi des mises à jour",
+    setupChecklistUpdatesDefault:
+      "Par défaut : désactivé. Beamfall ne recherche pas de nouvelles versions.",
     setupIncomplete: "Configuration incomplète.",
     setupChecklistFirstValue: "Tout est prêt. Vous pouvez parcourir votre bibliothèque.",
     setupChecklistEmptyNextStep:
@@ -91,6 +112,17 @@ export const onboardingStrings = {
     setupChecklistMigrate: "Von einem anderen Server umziehen",
     setupChecklistEnroll: "Gerät oder Browser hinzufügen",
     setupChecklistProfiles: "Profile erstellen",
+    setupChecklistMigrateDefault: "Standard: nichts importiert.",
+    setupChecklistSecurity: "Anmeldesicherheit wählen",
+    setupChecklistSecurityDefault:
+      "Standard: Zuhause. Das Admin-Passwort meldet auf jedem Gerät an.",
+    setupChecklistPlugins: "Plugins prüfen",
+    setupChecklistPluginsDefault: "Standard: Jedes installierte Plugin ist aktiv.",
+    setupChecklistProviderKeys: "Anbieterschlüssel hinzufügen",
+    setupChecklistProviderKeysDefault:
+      "Standard: keiner gespeichert. Füge einen hinzu, wo ein Plugin danach fragt.",
+    setupChecklistUpdates: "Update-Hinweise einschalten",
+    setupChecklistUpdatesDefault: "Standard: aus. Beamfall sucht nicht nach neuen Versionen.",
     setupIncomplete: "Einrichtung unvollständig.",
     setupChecklistFirstValue: "Alles bereit. Die Bibliothek kann durchsucht werden.",
     setupChecklistEmptyNextStep:
@@ -132,6 +164,18 @@ export const onboardingStrings = {
     setupChecklistMigrate: "Migrar desde otro servidor",
     setupChecklistEnroll: "Añadir un dispositivo o navegador",
     setupChecklistProfiles: "Crear perfiles",
+    setupChecklistMigrateDefault: "Predeterminado: no se importa nada.",
+    setupChecklistSecurity: "Elegir la seguridad de inicio de sesión",
+    setupChecklistSecurityDefault:
+      "Predeterminado: Casa. La contraseña de administrador inicia sesión en cualquier dispositivo.",
+    setupChecklistPlugins: "Revisar los plugins",
+    setupChecklistPluginsDefault: "Predeterminado: todos los plugins instalados están activados.",
+    setupChecklistProviderKeys: "Añadir claves de proveedor",
+    setupChecklistProviderKeysDefault:
+      "Predeterminado: ninguna guardada. Añade una donde un plugin la pida.",
+    setupChecklistUpdates: "Activar los avisos de actualización",
+    setupChecklistUpdatesDefault:
+      "Predeterminado: desactivado. Beamfall no busca versiones nuevas.",
     setupIncomplete: "Configuración incompleta.",
     setupChecklistFirstValue: "Todo listo. Ya puedes explorar tu biblioteca.",
     setupChecklistEmptyNextStep:
@@ -173,6 +217,16 @@ export const onboardingStrings = {
     setupChecklistMigrate: "Migrar de outro servidor",
     setupChecklistEnroll: "Adicionar um dispositivo ou navegador",
     setupChecklistProfiles: "Criar perfis",
+    setupChecklistMigrateDefault: "Padrão: nada é importado.",
+    setupChecklistSecurity: "Escolher a segurança de login",
+    setupChecklistSecurityDefault:
+      "Padrão: Casa. A senha de administrador faz login em qualquer dispositivo.",
+    setupChecklistPlugins: "Revisar os plugins",
+    setupChecklistPluginsDefault: "Padrão: todos os plugins instalados estão ativados.",
+    setupChecklistProviderKeys: "Adicionar chaves de provedor",
+    setupChecklistProviderKeysDefault: "Padrão: nenhuma salva. Adicione uma onde um plugin pedir.",
+    setupChecklistUpdates: "Ativar o aviso de atualizações",
+    setupChecklistUpdatesDefault: "Padrão: desativado. O Beamfall não procura novas versões.",
     setupIncomplete: "Configuração incompleta.",
     setupChecklistFirstValue: "Tudo pronto. Sua biblioteca já pode ser explorada.",
     setupChecklistEmptyNextStep:

@@ -24,31 +24,10 @@ export const setupLibraryStrings = {
     setupLibraryPickerClose: "Close folder picker",
     setupTypeFilms: "Films",
     setupTypeTVShows: "TV Shows",
-    setupProfileTitle: "Name the owner profile",
     setupProfileLead: "This is you. Everyone else can get their own Profile later.",
     setupProfileName: "Owner profile name",
     setupProfileDefault: "Owner",
-    setupPluginsTitle: "Choose what Beamfall understands",
-    setupPluginsLead:
-      "Each plugin teaches Beamfall a kind of media. Turn on what you have; change it any time.",
     setupPluginsEmpty: "No plugins are installed.",
-    setupPluginsLoadFailed:
-      "Couldn't load the plugin choices saved on the server, so they can't be changed yet.",
-    setupPluginsRetry: "Try again",
-    setupPluginsLocked:
-      "The admin window has closed, so the saved plugin choices can't be read. Enter the admin password to reopen it and continue.",
-    setupPluginsUnlock: "Unlock",
-    setupKeysTitle: "Metadata provider keys",
-    setupKeysLead:
-      "Titles, details and artwork come from providers that ask for a free API key. Paste one now or add it later in Console › Plugins.",
-    setupKeyOptional: "Optional: paste your API key",
-    setupKeySaveFailed:
-      "The {provider} key couldn't be saved. Check it, or clear the field to add it later in Console › Plugins.",
-    setupUpdateTitle: "Update awareness",
-    setupUpdateLead: "Check the public release manifest for new versions. Off by default.",
-    setupUpdateToggle: "Check for updates",
-    setupUpdateDisclosure:
-      "The check is a plain GET with no library data, account data, cookies, body, query string or server identity.",
   },
   fr: {
     setupLibraryTitle: "Créer votre première bibliothèque",
@@ -77,32 +56,10 @@ export const setupLibraryStrings = {
     setupLibraryPickerClose: "Fermer le sélecteur de dossier",
     setupTypeFilms: "Films",
     setupTypeTVShows: "Séries TV",
-    setupProfileTitle: "Nommer le profil propriétaire",
     setupProfileLead: "C’est vous. Chacun pourra avoir son propre profil plus tard.",
     setupProfileName: "Nom du profil propriétaire",
     setupProfileDefault: "Propriétaire",
-    setupPluginsTitle: "Choisir ce que Beamfall comprend",
-    setupPluginsLead:
-      "Chaque plugin apprend à Beamfall un type de média. Activez ce que vous avez ; modifiez-le à tout moment.",
     setupPluginsEmpty: "Aucun plugin n’est installé.",
-    setupPluginsLoadFailed:
-      "Impossible de charger les choix de plugins enregistrés sur le serveur ; ils ne peuvent pas encore être modifiés.",
-    setupPluginsRetry: "Réessayer",
-    setupPluginsLocked:
-      "La fenêtre d’administration est fermée, les choix de plugins enregistrés ne peuvent donc pas être lus. Saisissez le mot de passe admin pour la rouvrir et continuer.",
-    setupPluginsUnlock: "Déverrouiller",
-    setupKeysTitle: "Clés des fournisseurs de métadonnées",
-    setupKeysLead:
-      "Les titres, détails et visuels proviennent de fournisseurs qui demandent une clé d’API gratuite. Collez-en une maintenant ou ajoutez-la plus tard dans Console › Plugins.",
-    setupKeyOptional: "Facultatif : collez votre clé d’API",
-    setupKeySaveFailed:
-      "La clé {provider} n’a pas pu être enregistrée. Vérifiez-la, ou videz le champ pour l’ajouter plus tard dans Console › Plugins.",
-    setupUpdateTitle: "Information sur les mises à jour",
-    setupUpdateLead:
-      "Consultez le manifeste public des versions pour repérer les nouveautés. Désactivé par défaut.",
-    setupUpdateToggle: "Rechercher les mises à jour",
-    setupUpdateDisclosure:
-      "La vérification est une simple requête GET, sans données de bibliothèque ni de compte, cookies, corps, chaîne de requête ou identité du serveur.",
   },
   de: {
     setupLibraryTitle: "Erste Bibliothek erstellen",
@@ -130,32 +87,10 @@ export const setupLibraryStrings = {
     setupLibraryPickerClose: "Ordnerauswahl schließen",
     setupTypeFilms: "Filme",
     setupTypeTVShows: "Serien",
-    setupProfileTitle: "Eigentümerprofil benennen",
     setupProfileLead: "Das bist du. Alle anderen können später ihr eigenes Profil bekommen.",
     setupProfileName: "Name des Eigentümerprofils",
     setupProfileDefault: "Eigentümer",
-    setupPluginsTitle: "Wähle, was Beamfall versteht",
-    setupPluginsLead:
-      "Jedes Plugin bringt Beamfall eine Medienart bei. Aktiviere, was du hast; du kannst es jederzeit ändern.",
     setupPluginsEmpty: "Es sind keine Plugins installiert.",
-    setupPluginsLoadFailed:
-      "Die auf dem Server gespeicherte Plugin-Auswahl konnte nicht geladen werden, daher lässt sie sich noch nicht ändern.",
-    setupPluginsRetry: "Erneut versuchen",
-    setupPluginsLocked:
-      "Das Admin-Fenster ist geschlossen, daher kann die gespeicherte Plugin-Auswahl nicht gelesen werden. Gib das Admin-Passwort ein, um es wieder zu öffnen und fortzufahren.",
-    setupPluginsUnlock: "Entsperren",
-    setupKeysTitle: "Schlüssel der Metadatenanbieter",
-    setupKeysLead:
-      "Titel, Details und Artwork stammen von Anbietern, die einen kostenlosen API-Schlüssel verlangen. Füge jetzt einen ein oder ergänze ihn später unter Console › Plugins.",
-    setupKeyOptional: "Optional: API-Schlüssel einfügen",
-    setupKeySaveFailed:
-      "Der Schlüssel für {provider} konnte nicht gespeichert werden. Prüfe ihn oder leere das Feld, um ihn später unter Console › Plugins zu ergänzen.",
-    setupUpdateTitle: "Update-Hinweise",
-    setupUpdateLead:
-      "Prüfe das öffentliche Release-Manifest auf neue Versionen. Standardmäßig aus.",
-    setupUpdateToggle: "Nach Updates suchen",
-    setupUpdateDisclosure:
-      "Die Prüfung ist ein einfaches GET ohne Bibliotheks- oder Kontodaten, Cookies, Body, Query-String oder Server-Identität.",
   },
   es: {
     setupLibraryTitle: "Crea tu primera biblioteca",
@@ -183,32 +118,10 @@ export const setupLibraryStrings = {
     setupLibraryPickerClose: "Cerrar el selector de carpetas",
     setupTypeFilms: "Películas",
     setupTypeTVShows: "Series",
-    setupProfileTitle: "Pon nombre al perfil del propietario",
     setupProfileLead: "Eres tú. Los demás podrán tener su propio perfil más adelante.",
     setupProfileName: "Nombre del perfil del propietario",
     setupProfileDefault: "Propietario",
-    setupPluginsTitle: "Elige lo que Beamfall entiende",
-    setupPluginsLead:
-      "Cada plugin enseña a Beamfall un tipo de contenido. Activa lo que tengas; puedes cambiarlo cuando quieras.",
     setupPluginsEmpty: "No hay plugins instalados.",
-    setupPluginsLoadFailed:
-      "No se pudieron cargar las opciones de plugins guardadas en el servidor, así que todavía no se pueden cambiar.",
-    setupPluginsRetry: "Reintentar",
-    setupPluginsLocked:
-      "La ventana de administración se cerró, así que no se pueden leer las opciones de plugins guardadas. Introduce la contraseña de admin para reabrirla y continuar.",
-    setupPluginsUnlock: "Desbloquear",
-    setupKeysTitle: "Claves de los proveedores de metadatos",
-    setupKeysLead:
-      "Los títulos, detalles y carátulas vienen de proveedores que piden una clave de API gratuita. Pega una ahora o añádela más tarde en Console › Plugins.",
-    setupKeyOptional: "Opcional: pega tu clave de API",
-    setupKeySaveFailed:
-      "No se pudo guardar la clave de {provider}. Revísala o vacía el campo para añadirla más tarde en Console › Plugins.",
-    setupUpdateTitle: "Aviso de actualizaciones",
-    setupUpdateLead:
-      "Consulta el manifiesto público de versiones para ver si hay novedades. Desactivado por defecto.",
-    setupUpdateToggle: "Buscar actualizaciones",
-    setupUpdateDisclosure:
-      "La comprobación es un simple GET sin datos de biblioteca ni de cuenta, cookies, cuerpo, cadena de consulta ni identidad del servidor.",
   },
   pt: {
     setupLibraryTitle: "Crie sua primeira biblioteca",
@@ -235,31 +148,9 @@ export const setupLibraryStrings = {
     setupLibraryPickerClose: "Fechar o seletor de pastas",
     setupTypeFilms: "Filmes",
     setupTypeTVShows: "Séries",
-    setupProfileTitle: "Dê um nome ao perfil do proprietário",
     setupProfileLead: "É você. Os outros poderão ter o próprio perfil depois.",
     setupProfileName: "Nome do perfil do proprietário",
     setupProfileDefault: "Proprietário",
-    setupPluginsTitle: "Escolha o que o Beamfall entende",
-    setupPluginsLead:
-      "Cada plugin ensina ao Beamfall um tipo de mídia. Ative o que você tem; mude quando quiser.",
     setupPluginsEmpty: "Nenhum plugin instalado.",
-    setupPluginsLoadFailed:
-      "Não foi possível carregar as escolhas de plugins salvas no servidor, então ainda não dá para alterá-las.",
-    setupPluginsRetry: "Tentar novamente",
-    setupPluginsLocked:
-      "A janela de administração foi fechada, então as escolhas de plugins salvas não podem ser lidas. Digite a senha de admin para reabri-la e continuar.",
-    setupPluginsUnlock: "Desbloquear",
-    setupKeysTitle: "Chaves dos provedores de metadados",
-    setupKeysLead:
-      "Títulos, detalhes e capas vêm de provedores que pedem uma chave de API gratuita. Cole uma agora ou adicione depois em Console › Plugins.",
-    setupKeyOptional: "Opcional: cole sua chave de API",
-    setupKeySaveFailed:
-      "Não foi possível salvar a chave de {provider}. Verifique-a ou limpe o campo para adicioná-la depois em Console › Plugins.",
-    setupUpdateTitle: "Aviso de atualizações",
-    setupUpdateLead:
-      "Consulte o manifesto público de versões para saber se há novidades. Desativado por padrão.",
-    setupUpdateToggle: "Verificar atualizações",
-    setupUpdateDisclosure:
-      "A verificação é um simples GET, sem dados de biblioteca ou de conta, cookies, corpo, query string ou identidade do servidor.",
   },
 } as const;

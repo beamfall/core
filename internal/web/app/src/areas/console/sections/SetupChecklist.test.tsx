@@ -94,7 +94,7 @@ describe("SetupChecklist (Seam B funnel spine)", () => {
       "Next step",
     );
     expect(screen.getAllByText("Next step")).toHaveLength(1);
-    expect(screen.getAllByText("Optional")).toHaveLength(2);
+    expect(screen.getAllByText("Optional")).toHaveLength(6);
   });
 
   it("keeps the first scan open while a Library exists but nothing was found (CORE-1606)", async () => {
@@ -297,6 +297,27 @@ describe("SetupChecklist (Seam B funnel spine)", () => {
       "href",
       "/console/access",
     );
+  });
+
+  it("offers what first-run setup left at its default, stating each default (CORE-1605)", async () => {
+    vi.mocked(fetchSetupState).mockResolvedValue(complete);
+    vi.mocked(fetchSourceItems).mockResolvedValue([]);
+
+    renderChecklist();
+
+    const expected: [RegExp, string, string][] = [
+      [/choose sign-in security/i, "/console/access", "Default: Home."],
+      [/review plugins/i, "/console/plugins", "Default: every installed plugin is on."],
+      [/add provider keys/i, "/console/plugins", "Default: none saved."],
+      [/turn on update awareness/i, "/console/updates", "Default: off."],
+      [/migrate from another server/i, "/console/migrate", "Default: nothing imported."],
+    ];
+    for (const [name, href, detail] of expected) {
+      const link = await screen.findByRole("link", { name });
+      expect(link).toHaveAttribute("href", href);
+      expect(link).toHaveTextContent(detail);
+      expect(link).toHaveTextContent("Optional");
+    }
   });
 
   it("declares first value only when setup is complete AND content is browsable", async () => {

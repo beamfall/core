@@ -1,17 +1,12 @@
 import { ApiError, fetchSetupStatus, postJSON, type SignInSecurityMode } from "@/lib/api";
 import {
   createLibrary,
-  fetchConsoleConfig,
   fetchLibraries,
   fetchSetupState,
   scanLibrary,
-  setConsoleConfig,
   setLibraryRoots,
-  setPluginActive,
-  verifyAdminSession,
 } from "@/lib/graphql";
-import type { PluginSummary, SetupState } from "@/lib/graphql/types";
-import { groupProviderKeys, type ProviderKey } from "@/lib/providerKeys";
+import type { SetupState } from "@/lib/graphql/types";
 import type { StringKey } from "@/strings";
 
 // First-run setup orchestration (WEB-1, ADR-0007 §2). The wizard's visual step
@@ -23,14 +18,13 @@ import type { StringKey } from "@/strings";
 //   1. POST /api/setup (pairing.SetupRequest) atomically creates the first
 //      MANAGER device+session, the owner Profile, and sets the admin password,
 //      all gated by the one-time setup token. A wrong/consumed token → 401.
-//   2. The browser now holds a MANAGER session, so the remaining steps use
-//      authenticated GraphQL: createLibrary + setLibraryRoots, then
-//      setPluginActive for each chosen plugin.
+//   2. The browser now holds a MANAGER session, so the remaining step uses
+//      authenticated GraphQL: createLibrary + setLibraryRoots + scanLibrary.
+//      Installed plugins are on by default, so setup does not save plugin
+//      choices; the owner changes them later in the Console (CORE-1605).
 //
 // The setup token and admin password are CREDENTIALS — they ride the request
 // body and are never logged or echoed.
-
-export type UpdateCheckChannel = "stable" | "beta";
 
 /**
  * The fewest characters a new admin password may have. Mirrors
@@ -152,95 +146,11 @@ export async function createFirstLibrary(input: {
 }
 
 /**
- * Save the plugin choices (setPluginActive, ADR-0007 step 5): each chosen
- * plugin on, and each one the owner switched off saved as off. Installed
- * plugins are on by default, so an unsaved "off" would come back after a
- * reload (CORE-1604).
- */
-export async function activatePlugins(
-  pluginIDs: string[],
-  inactivePluginIDs: string[] = [],
-): Promise<void> {
-  for (const pluginID of pluginIDs) {
-    await setPluginActive(pluginID, true);
-  }
-  for (const pluginID of inactivePluginIDs) {
-    await setPluginActive(pluginID, false);
-  }
-}
-
-/** The plugin choices and Console settings saved on the server, read on resume. */
-export interface SavedPluginChoices {
-  plugins: PluginSummary[];
-  active: Set<string>;
-  updateCheckEnabled: boolean;
-  updateCheckChannel: UpdateCheckChannel;
-  providerKeys: ProviderKey[];
-}
-
-/**
- * Read the saved plugin choices so a resumed wizard shows the server's state,
- * not a guess (CORE-1604). Console config needs the Admin Session the first
- * run opened; once that has lapsed this throws and the caller falls back to
- * the installed plugin list.
- */
-export async function loadSavedPluginChoices(): Promise<SavedPluginChoices> {
-  const config = await fetchConsoleConfig();
-  return {
-    plugins: config.plugins.map((p) => ({ id: p.id, displayName: p.displayName })),
-    active: new Set(config.plugins.filter((p) => p.active).map((p) => p.id)),
-    updateCheckEnabled: config.updateCheckEnabled,
-    updateCheckChannel: config.updateCheckChannel === "beta" ? "beta" : "stable",
-    providerKeys: groupProviderKeys(config.plugins.flatMap((p) => p.scrapers ?? [])),
-  };
-}
-
-/**
- * Reopen the Admin Session a resumed wizard needs to read the saved choices
- * once the first run's window has lapsed (CORE-1731). Resolves true when the
- * server accepted the password. The password is not kept.
- */
-export async function reopenAdminSession(adminPassword: string): Promise<boolean> {
-  const info = await verifyAdminSession(adminPassword);
-  return info.active;
-}
-
-/**
- * List the provider keys the installed plugins' scrapers declare (CORE-1115).
- * Console config is Admin-Session-gated, so first-run setup verifies that gate
- * with the password the operator just created, as `configureUpdateCheck` does.
- */
-export async function loadProviderKeys(adminPassword: string): Promise<ProviderKey[]> {
-  await verifyAdminSession(adminPassword);
-  const config = await fetchConsoleConfig();
-  return groupProviderKeys(config.plugins.flatMap((p) => p.scrapers ?? []));
-}
-
-/**
- * Persist the setup wizard's update-awareness choice. `setConsoleConfig` is an
- * Admin-Session-gated Console operation, so first-run setup verifies that gate
- * with the password the operator just created. A resumed run has no password
- * (it is never kept across a reload) and relies on the window the first run
- * opened.
- */
-export async function configureUpdateCheck(input: {
-  adminPassword: string;
-  enabled: boolean;
-  channel: UpdateCheckChannel;
-}): Promise<void> {
-  if (input.adminPassword) await verifyAdminSession(input.adminPassword);
-  await setConsoleConfig({
-    updateCheckEnabled: input.enabled,
-    updateCheckChannel: input.channel,
-  });
-}
-
-/**
  * The result of probing whether setup is mid-flow and resumable (ADR-0080:
  * "resumable but not replayable"). The one-time setup token is in-memory and
  * single-use, so once `POST /api/setup` has been consumed the browser cannot
  * re-bootstrap — but a reload or server restart may leave provisioning (the
- * Library / plugin steps) incomplete. This lets the wizard skip the
+ * Library step) incomplete. This lets the wizard skip the
  * already-done token/admin/owner steps and resume at the first incomplete one.
  */
 export interface SetupResume {
