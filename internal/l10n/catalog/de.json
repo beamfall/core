@@ -12,6 +12,8 @@
   "fix_match.missing_parent": "Nach Ebene 1 ist ein übergeordneter Schlüssel erforderlich.",
   "fix_match.no_child_level": "Diese Ebene existiert nicht.",
   "fix_match.no_child_listing": "Die Quelle definiert keine Liste untergeordneter Elemente.",
+  "fix_match.ordinal_not_under_parent": "Das gewählte übergeordnete Element enthält kein Element mit dieser Sequenz und diesem Index.",
+  "fix_match.parent_required": "Diese Quelle benötigt ein ausgewähltes übergeordnetes Element, bevor sie das Element nachschlagen kann.",
   "fix_match.unknown_parent": "Die vorherige Ebene hat diesen übergeordneten Schlüssel nicht zurückgegeben.",
   "library_root.cant_open": "Der Server kann {path} nicht öffnen.",
   "library_root.missing": "Den Ordner {path} gibt es auf dem Server nicht.",

@@ -12,6 +12,8 @@
   "fix_match.missing_parent": "parentKey is required after level 1",
   "fix_match.no_child_level": "no such level",
   "fix_match.no_child_listing": "scraper declares no child listing",
+  "fix_match.ordinal_not_under_parent": "the chosen parent row lists no item with that sequence and index",
+  "fix_match.parent_required": "this source needs a parent row chosen before it can look up the item",
   "fix_match.unknown_parent": "parentKey was not returned by the previous level",
   "library_root.cant_open": "The server can't open {path}.",
   "library_root.missing": "The folder {path} doesn't exist on the server.",

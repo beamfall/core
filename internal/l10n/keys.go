@@ -32,6 +32,10 @@ const (
 	FixMatchUnknownParent        Key = "fix_match.unknown_parent"
 	FixMatchAmbiguousParent      Key = "fix_match.ambiguous_parent"
 	FixMatchInvalidParentOrdinal Key = "fix_match.invalid_parent_ordinal"
+	// Apply-time parentKey refusals (CORE-4143): the chosen parent row does
+	// not list the ordinal, or the lookup needs a parent row and got none.
+	FixMatchOrdinalNotUnderParent Key = "fix_match.ordinal_not_under_parent"
+	FixMatchParentRequired        Key = "fix_match.parent_required"
 )
 
 // Notification inbox titles, rendered per request from the notification kind.

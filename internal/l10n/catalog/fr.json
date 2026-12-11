@@ -12,6 +12,8 @@
   "fix_match.missing_parent": "La clé du parent est requise après le niveau 1.",
   "fix_match.no_child_level": "Ce niveau n’existe pas.",
   "fix_match.no_child_listing": "La source ne déclare aucune liste d’éléments enfants.",
+  "fix_match.ordinal_not_under_parent": "L’élément parent choisi ne contient aucun élément avec cette séquence et cet indice.",
+  "fix_match.parent_required": "Cette source a besoin d’un élément parent choisi avant de pouvoir rechercher l’élément.",
   "fix_match.unknown_parent": "Le niveau précédent n’a pas renvoyé cette clé de parent.",
   "library_root.cant_open": "Le serveur ne peut pas ouvrir {path}.",
   "library_root.missing": "Le dossier {path} n’existe pas sur le serveur.",
