@@ -237,7 +237,7 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 		if media.Class != store.MediaClassAudio && media.Class != store.MediaClassVideo {
 			return nil, errors.New("offline pack supports audio and video Media only")
 		}
-		transcode := media.Class == store.MediaClassVideo && quality != QualityOriginal
+		transcode := willTranscode(media.Class, quality)
 		encrypted := s.isEncrypted(media.LibraryID)
 		encryptedTranscode := transcode && encrypted
 		if encryptedTranscode && s.pipeTranscode == nil {

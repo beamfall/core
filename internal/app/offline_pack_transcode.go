@@ -40,6 +40,16 @@ type pipeTranscoder interface {
 	ProbePipeDuration(ctx context.Context, in ffmpeg.PipeInput) (time.Duration, error)
 }
 
+// offlinePackQualityKbps is a reduced quality's preset bitrate ceiling, video
+// plus audio, for the offline pack size estimate (CORE-4173).
+func offlinePackQualityKbps(quality string) (int, bool) {
+	profile, ok := ffmpeg.PackProfileByName(offlinePackPresets[quality])
+	if !ok {
+		return 0, false
+	}
+	return profile.MaxVideoKbps + profile.AudioKbps, true
+}
+
 // offlinePackProfile is the preset for quality, carrying the source's video
 // signal so an HDR source is tone-mapped to SDR BT.709 by the live
 // transcode's chain (CORE-1744).
