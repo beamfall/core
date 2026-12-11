@@ -235,3 +235,52 @@ func TestWriteSidecarExclusiveStaysInsideTheLibraryRoot(t *testing.T) {
 		t.Fatalf("rollback left the file: %v", err)
 	}
 }
+
+// CORE-3106: a Media with several Versions is searched and downloaded for each
+// Version, not for the primary file alone.
+func TestSubtitleSearchAndDownloadCoverEveryVersion(t *testing.T) {
+	f, searcher := newSubtitleSearchFixture(t)
+	ctx := context.Background()
+	primary, err := f.store.PrimaryMediaFile(ctx, f.episodes[0], store.LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alt := filepath.Join(filepath.Dir(primary.Path), "episode-one-alt.mkv")
+	if err := os.WriteFile(alt, []byte("alternate encode"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMediaFileVersion(ctx, f.episodes[0], store.MediaFile{
+		Path: alt, ContentFingerprint: "sha256:episode-one-alt", VersionLabel: "Alt", SizeBytes: 16,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	f.handler.SearchSubtitles(rec, f.post(t, "/api/media/subtitle-search", map[string]any{"mediaId": f.episodes[0]}))
+	if rec.Code != http.StatusOK || searcher.searched != 2 {
+		t.Fatalf("status = %d searched = %d, want 200 and one search per Version (%s)", rec.Code, searcher.searched, rec.Body)
+	}
+	var body struct {
+		Results []SubtitleSearchResult `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Results) != 1 {
+		t.Fatalf("duplicate provider results must merge: %s (%v)", rec.Body, err)
+	}
+
+	rec = httptest.NewRecorder()
+	f.handler.DownloadSubtitle(rec, f.post(t, "/api/media/subtitle-download", map[string]any{
+		"mediaId": f.episodes[0], "provider": "opensubtitles", "fileId": "42", "language": "de",
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
+	}
+	for _, name := range []string{"episode-one.de.srt", "episode-one-alt.de.srt"} {
+		if got, err := os.ReadFile(filepath.Join(filepath.Dir(primary.Path), name)); err != nil || string(got) != sampleDownloadedSRT { // #nosec G304 -- fixture path under t.TempDir().
+			t.Fatalf("%s = %q (%v)", name, got, err)
+		}
+	}
+	sidecars, err := f.store.MediaFileSidecarCaptions(ctx, "sha256:episode-one-alt")
+	if err != nil || len(sidecars) != 1 || sidecars[0].RelPath != "episode-one-alt.de.srt" {
+		t.Fatalf("alternate Version sidecars = %+v (%v)", sidecars, err)
+	}
+}
