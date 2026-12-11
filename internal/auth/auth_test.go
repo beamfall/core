@@ -1062,6 +1062,38 @@ func TestScopeResolutionNotesRefusalReasons(t *testing.T) {
 	}
 }
 
+// TestAbandonedRequestIsNotACredentialRefusal pins CORE-2166: a stream byte
+// request the client aborts (a browser player cancelling a range or segment
+// fetch) fails its store reads with the context's error, and that must not be
+// audited as profile_unavailable or any other credential refusal. The request
+// still fails, and a live request for a disabled Profile is still refused and
+// noted as profile_unavailable.
+func TestAbandonedRequestIsNotACredentialRefusal(t *testing.T) {
+	st := storetest.Open(t)
+	service := NewService(st)
+
+	abandoned, cancel := context.WithCancel(WithRefusalNote(context.Background()))
+	cancel()
+	if _, err := service.Scope(abandoned, "session-managed"); err == nil {
+		t.Fatal("Scope succeeded on an abandoned request")
+	}
+	if refusal, ok := RefusalFromContext(abandoned); ok {
+		t.Fatalf("abandoned request noted refusal %+v", refusal)
+	}
+
+	disabled := true
+	if _, err := st.UpdateProfileSettings(context.Background(), "profile-managed", store.ProfileSettings{Disabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	live := WithRefusalNote(context.Background())
+	if _, err := service.Scope(live, "session-managed"); !errors.Is(err, store.ErrProfileDisabled) {
+		t.Fatalf("disabled Profile Scope err = %v, want ErrProfileDisabled", err)
+	}
+	if refusal, _ := RefusalFromContext(live); refusal != (Refusal{Operation: "credential", Reason: RefusalProfileUnavailable}) {
+		t.Fatalf("disabled Profile refusal = %+v, want credential/profile_unavailable", refusal)
+	}
+}
+
 func TestNoteRefusalKeepsFirstUnlessDecisive(t *testing.T) {
 	NoteRefusal(context.Background(), "credential", RefusalSessionInvalid, false) // no note installed: no-op
 

@@ -104,3 +104,18 @@ func NoteRefusal(ctx context.Context, operation string, reason RefusalReason, de
 func noteCredentialRefusal(ctx context.Context, reason RefusalReason) {
 	NoteRefusal(ctx, refusalOperationCredential, reason, false)
 }
+
+// noteLookupRefusal notes reason for a credential lookup that failed, unless
+// the request was abandoned first. A client that cancels a request (a browser
+// player aborting a range or segment fetch on seek) cancels its context, and
+// the store read in flight then fails with the context's error rather than an
+// answer about the credential. That failure still refuses the request, but it
+// is not a credential refusal, so it is not audited as one (CORE-2166: the
+// Profile read, the last and longest lookup in scope resolution, logged web
+// playback aborts as profile_unavailable).
+func noteLookupRefusal(ctx context.Context, reason RefusalReason) {
+	if ctx.Err() != nil {
+		return
+	}
+	noteCredentialRefusal(ctx, reason)
+}

@@ -486,7 +486,7 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 	}
 	profile, err := s.store.Profile(ctx, verified.ProfileID)
 	if err != nil {
-		noteCredentialRefusal(ctx, RefusalProfileUnavailable)
+		noteLookupRefusal(ctx, RefusalProfileUnavailable)
 		return Scope{}, err
 	}
 	if profile.Disabled {
@@ -616,7 +616,7 @@ func (s *Service) ScopeWithDeviceCredential(ctx context.Context, sessionID store
 func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credentialDeviceID store.DeviceID, deviceSecret string) (Scope, error) {
 	session, err := s.store.Session(ctx, sessionID)
 	if err != nil {
-		noteCredentialRefusal(ctx, RefusalSessionInvalid)
+		noteLookupRefusal(ctx, RefusalSessionInvalid)
 		return Scope{}, err
 	}
 	if !session.ExpiresAt.IsZero() && !s.now().Before(session.ExpiresAt) {
@@ -629,7 +629,7 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	}
 	device, err := s.store.Device(ctx, session.DeviceID)
 	if err != nil {
-		noteCredentialRefusal(ctx, RefusalDeviceRevoked)
+		noteLookupRefusal(ctx, RefusalDeviceRevoked)
 		return Scope{}, err
 	}
 	if credentialDeviceID != "" {
@@ -657,13 +657,13 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		// ended session with a newer generation. Binding changes delete the
 		// sessions in the same transaction as incrementing the generation.
 		if _, err := s.store.Session(ctx, session.ID); err != nil {
-			noteCredentialRefusal(ctx, RefusalSessionInvalid)
+			noteLookupRefusal(ctx, RefusalSessionInvalid)
 			return Scope{}, err
 		}
 	}
 	profile, err := s.store.Profile(ctx, session.ProfileID)
 	if err != nil {
-		noteCredentialRefusal(ctx, RefusalProfileUnavailable)
+		noteLookupRefusal(ctx, RefusalProfileUnavailable)
 		return Scope{}, err
 	}
 	if profile.Disabled {
