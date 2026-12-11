@@ -106,11 +106,11 @@ type EntityResult struct {
 	// Title is a container result's TitlePath resolution: the display title
 	// that replaces the container Entity's title. Empty keeps the title.
 	Title string
-	// Links are a container result's ContainerRelations resolutions: the
-	// Entities sibling maps hydrated in the same lookup, each under the
-	// container relation it is linked by.
+	// Links are the map's ContainerRelations (a container result) or
+	// KindRelations (any other result) resolutions: the Entities sibling maps
+	// hydrated in the same lookup, each under the relation it is linked by.
 	Links []EntityLink
-	// LinkRelations lists, sorted, the container relations the map declares:
+	// LinkRelations lists, sorted, the relations those links declare:
 	// Links holds every link under them this lookup resolved, so a relation
 	// with no Links resolved to none.
 	LinkRelations []string
@@ -123,13 +123,14 @@ type EntityResult struct {
 	// when the container itself is not sequence-scoped, so they replace a
 	// container's links only when it is that sequence's container.
 	SequenceScopedLinks []string
-	// containerRelations is the container map's ContainerRelations, which
-	// linkContainerResults resolves into Links once every map has resolved.
+	// containerRelations is the map's ContainerRelations or KindRelations,
+	// which linkContainerResults resolves into Links once every map has
+	// resolved.
 	containerRelations map[string]string
 }
 
-// EntityLink is one container → Entity link a ContainerRelations entry
-// resolved: the container relation name and the hydrated sibling Entity's
+// EntityLink is one Entity → Entity link a ContainerRelations or
+// KindRelations entry resolved: the relation name and the hydrated sibling Entity's
 // kind, name and sort order.
 type EntityLink struct {
 	Relation  string
@@ -1129,7 +1130,7 @@ func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec,
 			if name = strings.TrimSpace(name); !ok || name == "" {
 				continue
 			}
-			entity := EntityResult{Kind: entityMap.Kind, Relation: entityMap.Relation, Name: name}
+			entity := EntityResult{Kind: entityMap.Kind, Relation: entityMap.Relation, Name: name, containerRelations: entityMap.KindRelations}
 			for attribute, path := range entityMap.RelationAttributeMap {
 				value, ok := resolveJSONPath(element, substituteConfig(path, config, identity))
 				if value = strings.TrimSpace(value); !ok || value == "" {
@@ -1276,9 +1277,9 @@ func sequenceScopedLinks(spec plugin.ScraperSpec, container plugin.EntityMap) []
 	return scoped
 }
 
-// linkContainerResults fills each container result's Links from its map's
-// ContainerRelations: every non-container result in the same lookup whose
-// relation is the one a container relation names.
+// linkContainerResults fills each result's Links from its map's
+// ContainerRelations or KindRelations: every other non-container result in the
+// same lookup whose relation is the one a declared relation names.
 func linkContainerResults(entities []EntityResult) {
 	for i := range entities {
 		container := &entities[i]
@@ -1287,8 +1288,8 @@ func linkContainerResults(entities []EntityResult) {
 		}
 		for _, relation := range container.LinkRelations {
 			sibling := container.containerRelations[relation]
-			for _, hydrated := range entities {
-				if hydrated.Container || hydrated.Relation != sibling {
+			for j, hydrated := range entities {
+				if j == i || hydrated.Container || hydrated.Relation != sibling {
 					continue
 				}
 				container.Links = append(container.Links, EntityLink{Relation: relation, Kind: hydrated.Kind, Name: hydrated.Name, SortOrder: hydrated.SortOrder})

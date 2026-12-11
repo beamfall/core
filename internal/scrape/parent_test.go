@@ -2,10 +2,12 @@ package scrape
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -105,7 +107,7 @@ func TestNamesParentLooksForTheLiteralPlaceholder(t *testing.T) {
 
 func TestMapPathsSkipUnknownOrShapeChangingValues(t *testing.T) {
 	doc := map[string]any{
-		"media": []any{map[string]any{"position": float64(1), "title": "Disc"}},
+		"media": []any{map[string]any{"position": json.Number("1"), "title": "Disc"}},
 		"a":     map[string]any{"b": "nested"},
 	}
 	spec := plugin.ScraperSpec{ID: "s"}
@@ -183,5 +185,101 @@ func TestChildRowsReadPartialDateYears(t *testing.T) {
 		case !ok && row.Year != nil:
 			t.Fatalf("row %s year = %d, want none for a malformed date", row.Key, *row.Year)
 		}
+	}
+}
+
+// A release's tracks list as one level: rows flatten disc by disc, take the
+// disc position as their sequence, carry detail strings and stop at MaxItems
+// across discs (CORE-3814).
+func TestChildRowsFlattenGroupsWithGroupSequenceAndDetail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/release/rel-2":
+			fmt.Fprint(w, `{"media":[
+				{"position":1,"format":"CD","tracks":[
+					{"id":"t1","title":"One","position":1,"country":"GB","length":200},
+					{"id":"t2","title":"Two","position":2,"country":" ","flag":true}]},
+				{"position":2,"format":"CD"},
+				{"position":"2b","tracks":[{"id":"t3","title":"Three","position":1}]},
+				{"position":3,"tracks":[{"id":"t4","title":"Four","position":1}]}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	listing := sdk.ChildListing{
+		Level: "track", ListTemplate: "/release/{id}", GroupsPath: "media", GroupSequence: "position",
+		ItemsPath: "tracks", Key: "id", Label: "title", Index: "position",
+		Detail: []string{"country", "missing", "length", "flag"}, MaxItems: 3,
+	}
+	spec := plugin.ScraperSpec{ID: "releases", Kind: "http-json", Endpoint: server.URL, Children: []sdk.ChildListing{listing}}
+	rows, err := New(WithInsecureLoopback()).ListChildren(t.Context(), spec, 1, "rel-2", nil, Variables{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ChildRow{
+		{Key: "t1", Label: "One", Sequence: new("1"), Index: new(1), Detail: []string{"GB", "200"}},
+		{Key: "t2", Label: "Two", Sequence: new("1"), Index: new(2), Detail: []string{"true"}},
+		{Key: "t3", Label: "Three", Sequence: new("2b"), Index: new(1)},
+	}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("rows = %s, want %s", childRowsString(rows), childRowsString(want))
+	}
+
+	listing.GroupsPath = "nowhere"
+	spec.Children = []sdk.ChildListing{listing}
+	if _, err := New(WithInsecureLoopback()).ListChildren(t.Context(), spec, 1, "rel-2", nil, Variables{}); err == nil {
+		t.Fatal("a groups path that does not resolve listed rows")
+	}
+}
+
+func childRowsString(rows []ChildRow) string {
+	var out []string
+	for _, row := range rows {
+		seq, index := "<nil>", "<nil>"
+		if row.Sequence != nil {
+			seq = *row.Sequence
+		}
+		if row.Index != nil {
+			index = fmt.Sprint(*row.Index)
+		}
+		out = append(out, fmt.Sprintf("{%s %s seq=%s index=%s detail=%q}", row.Key, row.Label, seq, index, row.Detail))
+	}
+	return fmt.Sprint(out)
+}
+
+// A non-container map's KindRelations resolve into links to the Entities a
+// sibling map hydrated in the same lookup (CORE-3814).
+func TestKindRelationsResolveSiblingLinks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"title":"Album B","artist-credit":[{"name":"One"},{"name":"Two"}],"label":[{"name":"Label"}]}`)
+	}))
+	t.Cleanup(server.Close)
+	spec := plugin.ScraperSpec{
+		ID: "release", Kind: "http-json", Endpoint: server.URL, LookupTemplate: "/release/{id}",
+		EntityMaps: []plugin.EntityMap{
+			{Kind: "album", Relation: "album-track", Path: "$", NamePath: "title", KindRelations: map[string]string{"album-artist": "credited"}},
+			{Kind: "artist", Relation: "credited", Path: "artist-credit", NamePath: "name"},
+			{Kind: "label", Relation: "released-by", Path: "label", NamePath: "name"},
+		},
+	}
+	result, err := New(WithInsecureLoopback()).Lookup(t.Context(), spec, "rel-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var album *EntityResult
+	for i := range result.Entities {
+		if result.Entities[i].Kind == "album" {
+			album = &result.Entities[i]
+		} else if len(result.Entities[i].Links) != 0 {
+			t.Fatalf("%s links = %+v, want none", result.Entities[i].Kind, result.Entities[i].Links)
+		}
+	}
+	if album == nil {
+		t.Fatalf("entities = %+v, want an album", result.Entities)
+	}
+	want := []EntityLink{{Relation: "album-artist", Kind: "artist", Name: "One", SortOrder: new(0)}, {Relation: "album-artist", Kind: "artist", Name: "Two", SortOrder: new(1)}}
+	if !reflect.DeepEqual(album.Links, want) || !reflect.DeepEqual(album.LinkRelations, []string{"album-artist"}) {
+		t.Fatalf("album links = %+v (%v), want %+v", album.Links, album.LinkRelations, want)
 	}
 }

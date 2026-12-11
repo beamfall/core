@@ -1189,14 +1189,15 @@ func mediaFieldFromValue(name, fieldType, raw string) (store.MediaField, bool) {
 // idempotent because the Entity ID is derived from (library, kind, name) and
 // relation rows upsert on their (from, name, to) key. It returns the
 // one-cardinality links it hydrated, for a parent-keyed Fix Match to lock.
-// Each relation carries
-// the cardinality its RelationSpec declares so the store can enforce "one"
-// (re-identifying a Media moves it to the new container instead of linking
-// both). SortOrder and the relation attributes come from the scrape engine's
+// Each relation carries the cardinality its RelationSpec declares so the
+// store can enforce "one" (re-identifying a Media moves it to the new
+// container instead of linking both). SortOrder and the relation attributes come from the scrape engine's
 // EntityMap results; links of one Entity to the Media under one relation
 // merge into one row first (mergeEntityLinks). An Entity hydrated without
 // typed fields keeps the fields an earlier identification wrote. Entity
 // posters ride along best-effort (applyEntityPoster) and never fail hydration.
+// A map's KindRelations link each Entity it hydrated to the Entities a
+// sibling map hydrated, under applyContainerLinks' replace rules.
 //
 // A map onto a container kind's single-holder relation places the Media in
 // that container (CORE-3152). Every link records the scraper as its writer
@@ -1249,6 +1250,9 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 			linked = append(linked, hydrated)
 		}
 	}
+	// kindLinked lists the Entities whose map declares KindRelations; they
+	// link once every sibling Entity is written.
+	var kindLinked []scrape.EntityResult
 	for _, hydrated := range mergeEntityLinks(library, linked) {
 		id := entityIDForName(library, hydrated.Kind, hydrated.Name)
 		entity := store.Entity{
@@ -1290,6 +1294,14 @@ func (s *Service) applyEntities(ctx context.Context, mediaID store.MediaID, bund
 			return nil, err
 		}
 		s.applyEntityPoster(ctx, id, hydrated.ArtworkURL)
+		if len(hydrated.LinkRelations) > 0 {
+			kindLinked = append(kindLinked, hydrated)
+		}
+	}
+	for _, hydrated := range kindLinked {
+		if err := s.applyContainerLinks(ctx, library, bundle, entityIDForName(library, hydrated.Kind, hydrated.Name), hydrated); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.applyContainerEntities(ctx, mediaID, library, bundle, containers, holderLinks, manual); err != nil {
 		return nil, err
