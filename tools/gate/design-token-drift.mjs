@@ -7,8 +7,10 @@
 //
 // The design system is a sibling checkout ($BEAMFALL_DESIGN_SYSTEM_DIR, or
 // ../beamfall-design-system); when it is absent the gate is skipped, like core's other
-// sibling-only checks. A sibling that predates the theme catalog is skipped the same way, loudly.
-import { resolve } from "node:path";
+// sibling-only checks. A sibling that exists but predates the theme catalog fails the step instead
+// (CORE-1988): a stale shared checkout must not turn the gate green by skipping the comparison.
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const generator = resolve("internal/web/app/scripts/generate-theme-tokens.mjs");
@@ -18,6 +20,12 @@ const { designSystemDir, designSystemUnavailable, drift } = await import(
 
 const dsDir = designSystemDir();
 const unavailable = designSystemUnavailable(dsDir);
+if (unavailable && existsSync(join(dsDir, "tokens/releases/index.json"))) {
+  console.error(
+    `design-token-drift: FAILED (${unavailable}); update it or set BEAMFALL_DESIGN_SYSTEM_DIR`,
+  );
+  process.exit(1);
+}
 if (unavailable) {
   console.log(`design-token-drift: SKIPPED (${unavailable}); set BEAMFALL_DESIGN_SYSTEM_DIR`);
   process.exit(0);
