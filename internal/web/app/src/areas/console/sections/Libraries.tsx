@@ -706,16 +706,8 @@ export function Libraries() {
 
       {(adding || empty) && (
         <AddLibrary
-          // A store host cannot set up a live source (ADR-0244 D6), so it is
-          // not offered a live-source type it could not finish.
-          plugins={
-            isBeamfallAppStoreHost()
-              ? pluginList.filter((plugin) => !isLiveSourcePlugin(plugin))
-              : pluginList
-          }
-          pluginsState={
-            plugins.failed ? "failed" : plugins.loading && !plugins.data ? "loading" : "ready"
-          }
+          // The server leaves out library types a store host may not offer
+          // (ADR-0244 D6, ADR-0248), so the list is shown as it comes.
           onCancel={
             empty
               ? undefined

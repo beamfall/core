@@ -1,4 +1,4 @@
-import { Blocks, Clapperboard, Film, type LucideIcon, Tv } from "lucide-react";
+import { Blocks, Clapperboard, Film, type LucideIcon, RadioTower, Tv } from "lucide-react";
 import { displayString } from "@/lib/display";
 import type { DisplayString, PluginSummary } from "@/lib/graphql/types";
 import { libraryIcon } from "@/lib/libraryIcons";
@@ -81,6 +81,7 @@ const HIDDEN_SCOPES: Readonly<Record<string, readonly string[]>> = { filmtv: ["m
 /** The symbol for a plugin, for lists of plugins and the types they offer. */
 export function pluginIcon(pluginID: string): LucideIcon {
   if (pluginID in SCOPE_PRESETS) return Clapperboard;
+  if (pluginID === "livetv") return RadioTower;
   return libraryIcon(PLUGIN_ICON_NAMES[pluginID]) ?? Blocks;
 }
 

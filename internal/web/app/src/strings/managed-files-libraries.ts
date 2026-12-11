@@ -11,7 +11,6 @@ export const managedFileLibrariesStrings = {
     libraryName: "Name",
     libraryKindRequired: "Choose the kind of media this library holds.",
     libraryKindsNone: "No media types are available yet. Turn on a plugin, then come back.",
-    libraryKindsFailed: "Could not load the media types. Refresh to try again.",
     openPlugins: "Open Plugins",
     libraryNameHint: "Leave blank to call it {name}.",
     libraryFolder: "Folder",
@@ -38,7 +37,6 @@ export const managedFileLibrariesStrings = {
     libraryKindRequired: "Choisissez le type de média de cette bibliothèque.",
     libraryKindsNone:
       "Aucun type de média n’est disponible pour le moment. Activez un module, puis revenez.",
-    libraryKindsFailed: "Impossible de charger les types de média. Actualisez pour réessayer.",
     openPlugins: "Ouvrir les modules",
     libraryNameHint: "Laissez vide pour l’appeler {name}.",
     libraryFolder: "Dossier",
@@ -66,8 +64,6 @@ export const managedFileLibrariesStrings = {
     libraryKindRequired: "Wähle aus, welche Art von Medien diese Bibliothek enthält.",
     libraryKindsNone:
       "Noch keine Medienarten verfügbar. Aktiviere ein Plugin und komm dann zurück.",
-    libraryKindsFailed:
-      "Die Medienarten konnten nicht geladen werden. Lade die Seite neu und versuche es erneut.",
     openPlugins: "Plugins öffnen",
     libraryNameHint: "Leer lassen, um sie {name} zu nennen.",
     libraryFolder: "Ordner",
@@ -95,8 +91,6 @@ export const managedFileLibrariesStrings = {
     libraryName: "Nombre",
     libraryKindRequired: "Elige el tipo de contenido que tiene esta biblioteca.",
     libraryKindsNone: "Aún no hay tipos de contenido disponibles. Activa un complemento y vuelve.",
-    libraryKindsFailed:
-      "No se pudieron cargar los tipos de contenido. Actualiza para volver a intentarlo.",
     openPlugins: "Abrir complementos",
     libraryNameHint: "Déjalo en blanco para llamarla {name}.",
     libraryFolder: "Carpeta",
@@ -123,8 +117,6 @@ export const managedFileLibrariesStrings = {
     libraryName: "Nome",
     libraryKindRequired: "Escolha o tipo de mídia desta biblioteca.",
     libraryKindsNone: "Nenhum tipo de mídia disponível ainda. Ative um plugin e volte.",
-    libraryKindsFailed:
-      "Não foi possível carregar os tipos de mídia. Atualize para tentar de novo.",
     openPlugins: "Abrir plugins",
     libraryNameHint: "Deixe em branco para chamá-la de {name}.",
     libraryFolder: "Pasta",
