@@ -102,7 +102,7 @@ func addMusicHooks(hooks *app.Hooks) {
 	// The parser treats an embedded TITLE tag as authoritative and falls back
 	// to the filename for tag-poor rips; without it a scanned track keeps its
 	// filename stem ("01 - Opening Light") as its title.
-	hooks.Parsers[music.PluginID] = music.NewParser()
+	hooks.Parsers[music.PluginID] = musicScanParser{music.NewParser()}
 	hooks.HydrationMappers[music.PluginID] = musicHydrationMapper{}
 	// Music candidates rank by the plugin's own scorer and auto-apply cut;
 	// without it they fell to the default scorer (CORE-1206).
@@ -244,6 +244,13 @@ func (e photosLocalExtractor) ExtractLocal(ctx context.Context, class, root, pat
 	}
 	return scanpkg.LocalMetadata{Fields: result.Fields, ImpliedMediaFields: result.ImpliedMediaFields, Entities: entities}, nil
 }
+
+// musicScanParser is the music plugin's parser. It reads the title and year
+// from embedded tags, so scan probes an unchanged track before retrying its
+// auto-identification (CORE-3026).
+type musicScanParser struct{ *music.Parser }
+
+func (musicScanParser) ReadsEmbeddedTags() {}
 
 type musicHydrationMapper struct{}
 

@@ -326,6 +326,8 @@ func TestRetryUnmatchedJobPayloadRoundTrips(t *testing.T) {
 // embedded tag hints.
 type trackTagParser struct{}
 
+func (trackTagParser) ReadsEmbeddedTags() {}
+
 func (trackTagParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
 	if title := probe.Tags["title"]; title != "" {
 		year, _ := strconv.Atoi(probe.Tags["date"])
