@@ -566,3 +566,29 @@ func TestAutoIdentifyEmbeddedExternalIDBlocksDifferentCandidate(t *testing.T) {
 		t.Fatalf("queued = %#v, want rec-other parked for review", queue.queued)
 	}
 }
+
+// A provider ID the parser read from a sidecar NFO, in the scheme the
+// scraper's candidate IDs use, picks the candidate carrying it over a
+// better-scored one, with no external ID stored for the Media (CORE-0395).
+func TestAutoIdentifyParsedProviderIDWins(t *testing.T) {
+	t.Parallel()
+	engine := &fakeEngine{
+		searchResults: []scrape.Result{
+			{ID: "603", Fields: map[string]any{"title": "The Matrix"}},
+			{ID: "604", Fields: map[string]any{"title": "The Matrix Reloaded"}},
+		},
+		lookupResult: scrape.Result{Fields: map[string]any{"title": "The Matrix Reloaded"}},
+	}
+	queue := &fakeQueue{}
+	service := newAutoService(t, engine, 0.75, queue, fakePins{})
+	service.BindCandidateIDScheme("demo", "tmdb-movie", "tmdb")
+
+	outcome, err := service.AutoIdentify(context.Background(), "media-film", "demo", "sha256:film",
+		identify.ParsedMedia{Title: "The Matrix", Class: "movie", ProviderIDs: map[string]string{"tmdb": " 604 "}, HintSource: "nfo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.Applied || engine.lookedUpID != "604" {
+		t.Fatalf("outcome = %#v, applied %q, want the NFO's 604 applied", outcome, engine.lookedUpID)
+	}
+}

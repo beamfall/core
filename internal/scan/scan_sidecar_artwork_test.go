@@ -248,7 +248,7 @@ func TestLocalArtworkVocabularyTargetsKnownSlots(t *testing.T) {
 			t.Fatalf("vocabulary row %+v targets unknown slot", row)
 		}
 		switch row.Name {
-		case "logo", "clearlogo", "banner":
+		case "logo", "clearlogo", "banner", "clearart", "disc", "discart":
 			if row.Slot != "" {
 				t.Fatalf("vocabulary row %+v imports a name that has no slot yet", row)
 			}

@@ -1,0 +1,92 @@
+package scanignore
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func write(t *testing.T, root, rel, body string) string {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestMatcherHonoursMarkersAndInheritedGlobs(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "Hidden/.nomedia", "")
+	write(t, root, "Emby/.ignore", "")
+	write(t, root, ".beamfallignore", "# comment\n*.part\nScratch/\n/Top Only.mkv\nShow/Season */Bonus.mkv\n")
+	write(t, root, "Show/.beamfallignore", "*.mkv\n!Keep.mkv\n")
+	m := New(root)
+	for _, tc := range []struct {
+		rel   string
+		isDir bool
+		want  bool
+	}{
+		{"", true, false},
+		{"Hidden", true, true},
+		{"Emby", true, true},
+		{"Plain", true, false},
+		{"Film.mkv", false, false},
+		{"Film.mkv.part", false, true},
+		{"Deep/Er/Film.part", false, true},
+		{"Scratch", true, true},
+		{"Scratch", false, false},
+		{"Deep/Scratch", true, true},
+		{"Top Only.mkv", false, true},
+		{"Deep/Top Only.mkv", false, false},
+		{"Show/Season 1/Bonus.mkv", false, true},
+		{"Show/Episode.mkv", false, true},
+		{"Show/Keep.mkv", false, false},
+		{"Show/Episode.mp4", false, false},
+		{"Film.mp4", false, false},
+	} {
+		if got := m.Skip(filepath.Join(root, filepath.FromSlash(tc.rel)), tc.isDir); got != tc.want {
+			t.Errorf("Skip(%q, dir=%v) = %v, want %v", tc.rel, tc.isDir, got, tc.want)
+		}
+	}
+}
+
+func TestMatcherReadsNoRulesOutsideRoot(t *testing.T) {
+	parent := t.TempDir()
+	write(t, parent, ".beamfallignore", "*.mkv\n")
+	root := filepath.Join(parent, "Library")
+	path := write(t, root, "Film.mkv", "")
+	if New(root).Skip(path, false) {
+		t.Fatal("a rules file above the root excluded a file inside it")
+	}
+}
+
+func TestParseRulesBoundsHostileInput(t *testing.T) {
+	var body strings.Builder
+	for i := 0; i < 10*maxRulesPerFile; i++ {
+		body.WriteString("*.x\n")
+	}
+	body.WriteString(strings.Repeat("a", 2*maxPatternBytes) + "\n[\n")
+	if got := len(parseRules("/", strings.NewReader(body.String()))); got != maxRulesPerFile {
+		t.Fatalf("parsed %d rules, want the cap %d", got, maxRulesPerFile)
+	}
+	if got := parseRules("/", strings.NewReader("[\n"+strings.Repeat("b", 2*maxPatternBytes)+"\n!\n/\n")); len(got) != 0 {
+		t.Fatalf("invalid lines parsed into %#v, want none", got)
+	}
+}
+
+func FuzzParseRules(f *testing.F) {
+	f.Add("*.mkv\n!Keep.mkv\nScratch/\n/Top\n**/x\n")
+	f.Add("[\n\\\n!\n/\n")
+	f.Fuzz(func(t *testing.T, body string) {
+		rules := parseRules("/lib", strings.NewReader(body))
+		if len(rules) > maxRulesPerFile {
+			t.Fatalf("parsed %d rules, over the cap", len(rules))
+		}
+		_ = matches(rules, "/lib/a/b.mkv", false)
+	})
+}

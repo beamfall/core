@@ -44,7 +44,7 @@ func writeArtworkVocabularyFixture(t *testing.T, root string) []string {
 		}
 	}
 	// The names the ticket calls out must be in the vocabulary itself.
-	for _, name := range []string{"logo", "clearlogo", "banner", "artist", "fanart", "folder", "season00-poster"} {
+	for _, name := range []string{"logo", "clearlogo", "banner", "artist", "fanart", "folder", "season00-poster", "clearart", "disc", "discart"} {
 		if !slices.ContainsFunc(localArtworkVocabulary, func(row localArtworkName) bool { return row.Name == name }) {
 			t.Fatalf("vocabulary lacks %q", name)
 		}

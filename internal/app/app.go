@@ -3908,7 +3908,8 @@ func (a *scanIdentifier) AutoIdentifyOutcome(ctx context.Context, mediaID store.
 		Index:    parsed.Index,
 		IndexEnd: parsed.IndexEnd,
 		Hints:    parsed.Hints,
-		// A carried provider ID is looked up before any search (CORE-0360).
+		// A carried provider ID, including one the parser read from a sidecar
+		// NFO (CORE-0395), is looked up before any search (CORE-0360).
 		ProviderIDs: parsed.ProviderIDs,
 		HintSource:  parsed.HintSource,
 	})
