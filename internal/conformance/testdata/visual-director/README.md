@@ -79,3 +79,10 @@ BEAMFALL_UPDATE_VISUAL_DIRECTOR_PACK=1 go test ./tools/visualsync/contract -run 
 
 Regenerate whenever a reference-implementation change intentionally shifts a trace or evaluator
 output; commit the fixture diff alongside the code change.
+
+Consumers vendor this directory one-way and must not edit their copies by hand. After a core
+change lands, resync each consumer from its own repo; for beamfall-web:
+
+```sh
+script/sync-visual-director-fixtures.sh   # BEAMFALL_SERVER_REPO=/path/to/beamfall to override
+```
