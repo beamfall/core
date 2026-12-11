@@ -277,3 +277,34 @@ describe("Favorites pivot (CORE-2992)", () => {
     expect(pivotOfPath("/n/library-films/favorites")).toBe("/favorites");
   });
 });
+
+describe("Following pivot (CORE-3036)", () => {
+  function renderPivots() {
+    return render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[`/n/${NODE.id}`]}>
+          <Routes>
+            <Route path="/n/:nodeId/*" element={<LibraryPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+
+  afterEach(() => {
+    session.manifest.libraries = [];
+  });
+
+  it("shows in a podcast Library with no followed feed, so the follow form is reachable", async () => {
+    session.manifest.libraries = [{ id: NODE.libraryID, pluginID: "podcasts" }];
+    renderPivots();
+    expect(await screen.findByRole("link", { name: "Following" })).toBeInTheDocument();
+  });
+
+  it("stays hidden in a Library that cannot hold feeds", async () => {
+    session.manifest.libraries = [{ id: NODE.libraryID, pluginID: "filmtv" }];
+    renderPivots();
+    await screen.findByRole("link", { name: "Recommended" });
+    expect(screen.queryByRole("link", { name: "Following" })).toBeNull();
+  });
+});
