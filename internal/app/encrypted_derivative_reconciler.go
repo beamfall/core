@@ -95,20 +95,11 @@ func (r *encryptedDerivativeReconciler) FinishLibraryArtworkPublications(ctx con
 	return r.artwork.FinishLibraryArtworkPublications(ctx, owner, ids)
 }
 
-// PurgeEncryptedMediaArtwork removes the whole shared-plane artwork directory of
-// every Media in an Encrypted Library: slot files, scaled buckets, selection
-// journals and kept upload originals. An Encrypted Library keeps no plaintext
-// artwork at rest, and its uploads would be purged at the first unseal anyway;
-// purging at the encryption flip closes the window in between (CORE-3761).
-func (r *encryptedDerivativeReconciler) PurgeEncryptedMediaArtwork(ids []store.MediaID) error {
+func (r *encryptedDerivativeReconciler) DiscardArtworkPublications(ids []store.MediaID) error {
 	if r.artwork == nil {
 		return nil
 	}
-	var errs []error
-	for _, id := range ids {
-		errs = append(errs, r.artwork.PurgeMediaArtwork(id))
-	}
-	return errors.Join(errs...)
+	return r.artwork.DiscardArtworkPublications(ids)
 }
 
 // ReconcileEncryptedTranscodeScratch runs before Store registers the plane.

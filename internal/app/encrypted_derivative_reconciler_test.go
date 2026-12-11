@@ -296,9 +296,15 @@ func TestEncryptLibraryFinishesCommittedArtworkBeforeBackingChange(t *testing.T)
 	if err := st.SetLibraryBacking(ctx, owner, false, false); err != nil {
 		t.Fatal(err)
 	}
-	// CORE-3761: the flip purged the Media's plaintext artwork, so rollback
-	// has no journal to resurrect it from.
-	mustBeGone(t, "artwork after encryption and rollback", filepath.Dir(art.PosterPath(id)))
+	if err := art.WithArtworkDerivative(ctx, id, id, owner, false, slot, artwork.BucketOriginal, func(_, path string) error {
+		got, err := os.ReadFile(path) // #nosec G304 -- artwork fixture path is inside the test directory.
+		if err != nil || string(got) != "selected" {
+			t.Fatalf("active poster after backing rollback = %q, %v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestEncryptLibraryWaitsForDeferredLegacyUploadRepair(t *testing.T) {
@@ -351,66 +357,9 @@ func TestEncryptLibraryWaitsForDeferredLegacyUploadRepair(t *testing.T) {
 	if err := st.WithPlaintextMediaArtwork(ctx, id, owner, nil); !errors.Is(err, store.ErrArtworkProtected) {
 		t.Fatalf("artwork after backing change = %v, want protected", err)
 	}
-	mustBeGone(t, "artwork after backing change", filepath.Dir(dst))
-}
-
-// TestEncryptLibraryPurgesUploadedArtwork pins CORE-3761: encrypting a Library
-// removes its Media's applied uploads (slot file and kept original) from the
-// shared plane at the flip, and a restart reconcile sweeps a flip that ran
-// without the reconciler.
-func TestEncryptLibraryPurgesUploadedArtwork(t *testing.T) {
-	ctx := t.Context()
-	dataDir := storetest.MigratedDataDir(t)
-	st := storetest.OpenAt(t, dataDir)
-	art := artwork.NewService(st, nil, dataDir)
-	const owner = store.LibraryID("library-local")
-	applyUpload := func(id store.MediaID, content string) string {
-		t.Helper()
-		original := []byte(content)
-		if err := art.KeepUploadedCandidate(ctx, id, original); err != nil {
-			t.Fatal(err)
-		}
-		if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-			WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
-			MediaID:     id, Slot: artwork.SlotPoster, SourceURL: artwork.UploadedSourceURL(original),
-			Activity: store.ActivityEntry{LibraryID: owner},
-			WithPublication: storetest.StagedPublication(func() (func() error, error) {
-				return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)
-			}),
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(art.PosterPath(id)); err != nil {
-			t.Fatalf("applied upload slot file: %v", err)
-		}
-		return filepath.Dir(art.PosterPath(id))
+	if got, err := os.ReadFile(dst); err != nil || string(got) != string(original) { // #nosec G304 -- fixture path is inside the test directory.
+		t.Fatalf("poster after backing change = %q, %v, want %q", got, err, original)
 	}
-
-	dir := applyUpload("media-alpha", "first upload")
-	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
-	if err := st.SetLibraryBacking(ctx, owner, false, true); err != nil {
-		t.Fatal(err)
-	}
-	mustBeGone(t, "uploaded artwork after encryption", dir)
-	if err := st.SetLibraryBacking(ctx, owner, false, false); err != nil {
-		t.Fatal(err)
-	}
-
-	// A flip that ran without the reconciler (a crash before the purge)
-	// is swept by the restart reconcile.
-	dir = applyUpload("media-alpha", "second upload")
-	st.SetEncryptedDerivativeReconciler(nil)
-	if err := st.SetLibraryBacking(ctx, owner, false, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("fixture: artwork before restart reconcile: %v", err)
-	}
-	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
-	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
-		t.Fatal(err)
-	}
-	mustBeGone(t, "uploaded artwork after restart reconcile", dir)
 }
 
 // TestEncryptedDerivativeReconcilerPurgesEveryClass is the ENCPRIV-10d acceptance
