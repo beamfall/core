@@ -14,11 +14,17 @@ const COUNTDOWN_START = 10;
 
 export function useUpNext({
   videoRef,
+  attached = true,
   next,
   onAdvance,
   onAutoAdvance,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  /**
+   * Whether the <video> is rendered. A playback error swaps it for a message
+   * and Try again mounts a new one: the listeners rebind on change (CORE-0600).
+   */
+  attached?: boolean;
   next: PlaybackNext | null | undefined;
   /** Advance to the issued next Media (navigation). */
   onAdvance: (next: PlaybackNext) => void;
@@ -82,7 +88,7 @@ export function useUpNext({
   // on the next crossing); unmount clears the interval.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!attached || !video) return;
 
     const inWindow = (ended: boolean) =>
       shouldShowUpNext({
@@ -136,7 +142,7 @@ export function useUpNext({
       video.removeEventListener("ended", onEnded);
       clearTimer();
     };
-  }, [videoRef, advance, clearTimer]);
+  }, [videoRef, attached, advance, clearTimer]);
 
   return {
     visible,
