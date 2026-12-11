@@ -508,6 +508,11 @@
       "tier": "session"
     },
     {
+      "field": "enrolllibrarypin",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "entitiesformedia",
       "effect": "read",
       "tier": "session"
@@ -1428,6 +1433,11 @@
       "tier": "session"
     },
     {
+      "field": "removelibrarypin",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "removemediarelation",
       "effect": "write",
       "tier": "session"
@@ -2251,6 +2261,11 @@
       "field": "unlinkscrobble",
       "effect": "write",
       "tier": "session"
+    },
+    {
+      "field": "unlocklibrarywithpin",
+      "effect": "write",
+      "tier": "admin"
     },
     {
       "field": "unmatchedqueue",
@@ -4351,6 +4366,11 @@
         {
           "name": "createdAt",
           "kind": "scalar"
+        },
+        {
+          "name": "expiresAt",
+          "kind": "scalar",
+          "optional": true
         },
         {
           "name": "id",
@@ -9170,6 +9190,11 @@
               "kind": "scalar"
             },
             {
+              "name": "expiresAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "id",
               "kind": "scalar"
             },
@@ -11348,6 +11373,21 @@
           "kind": "scalar"
         },
         {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "provisioned",
           "kind": "scalar"
         },
@@ -11445,6 +11485,54 @@
               "kind": "scalar"
             }
           ]
+        }
+      ]
+    },
+    {
+      "field": "enrolllibrarypin",
+      "kind": "object",
+      "children": [
+        {
+          "name": "keyLocusClass",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "keyLocusDisclosure",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "provisioned",
+          "kind": "scalar"
+        },
+        {
+          "name": "sealed",
+          "kind": "scalar"
+        },
+        {
+          "name": "unsealMode",
+          "kind": "scalar",
+          "optional": true
         }
       ]
     },
@@ -56994,6 +57082,21 @@
               "kind": "scalar"
             },
             {
+              "name": "pinArmed",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinAttemptsRemaining",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinEnrolled",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "provisioned",
               "kind": "scalar"
             },
@@ -59417,6 +59520,54 @@
         },
         {
           "name": "mediaID",
+          "kind": "scalar",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "field": "removelibrarypin",
+      "kind": "object",
+      "children": [
+        {
+          "name": "keyLocusClass",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "keyLocusDisclosure",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "provisioned",
+          "kind": "scalar"
+        },
+        {
+          "name": "sealed",
+          "kind": "scalar"
+        },
+        {
+          "name": "unsealMode",
           "kind": "scalar",
           "optional": true
         }
@@ -62077,6 +62228,11 @@
           "kind": "scalar"
         },
         {
+          "name": "expiresAt",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "id",
           "kind": "scalar"
         },
@@ -62332,6 +62488,21 @@
             {
               "name": "libraryID",
               "kind": "scalar"
+            },
+            {
+              "name": "pinArmed",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinAttemptsRemaining",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinEnrolled",
+              "kind": "scalar",
+              "optional": true
             },
             {
               "name": "provisioned",
@@ -65195,6 +65366,21 @@
         {
           "name": "libraryID",
           "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
         },
         {
           "name": "provisioned",
@@ -84795,6 +84981,54 @@
       ]
     },
     {
+      "field": "unlocklibrarywithpin",
+      "kind": "object",
+      "children": [
+        {
+          "name": "keyLocusClass",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "keyLocusDisclosure",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "provisioned",
+          "kind": "scalar"
+        },
+        {
+          "name": "sealed",
+          "kind": "scalar"
+        },
+        {
+          "name": "unsealMode",
+          "kind": "scalar",
+          "optional": true
+        }
+      ]
+    },
+    {
       "field": "unmatchedqueue",
       "kind": "object",
       "children": [
@@ -84963,6 +85197,21 @@
         {
           "name": "libraryID",
           "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
         },
         {
           "name": "provisioned",
@@ -87047,6 +87296,27 @@
                 "shape": {
                   "type": "integer"
                 }
+              },
+              {
+                "name": "uploadGrant",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "token",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "expiresAt",
+                      "shape": {
+                        "type": "timestamp"
+                      }
+                    }
+                  ]
+                },
+                "omitempty": true
               }
             ]
           }
@@ -87132,6 +87402,27 @@
                 "shape": {
                   "type": "integer"
                 }
+              },
+              {
+                "name": "uploadGrant",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "token",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "expiresAt",
+                      "shape": {
+                        "type": "timestamp"
+                      }
+                    }
+                  ]
+                },
+                "omitempty": true
               }
             ]
           }
@@ -87143,7 +87434,7 @@
         "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}",
         "scope": "backup",
         "credentials": [
-          "scopedKey"
+          "uploadGrant"
         ],
         "revealClass": "content-json",
         "request": {
@@ -87223,6 +87514,27 @@
                 "shape": {
                   "type": "integer"
                 }
+              },
+              {
+                "name": "uploadGrant",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "token",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "expiresAt",
+                      "shape": {
+                        "type": "timestamp"
+                      }
+                    }
+                  ]
+                },
+                "omitempty": true
               }
             ]
           }
@@ -87234,7 +87546,7 @@
         "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
         "scope": "backup",
         "credentials": [
-          "scopedKey"
+          "uploadGrant"
         ],
         "revealClass": "content-json",
         "request": {
@@ -87351,6 +87663,27 @@
                 "shape": {
                   "type": "integer"
                 }
+              },
+              {
+                "name": "uploadGrant",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "token",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "expiresAt",
+                      "shape": {
+                        "type": "timestamp"
+                      }
+                    }
+                  ]
+                },
+                "omitempty": true
               }
             ]
           }
@@ -87615,6 +87948,10 @@
         "effect": "read"
       },
       {
+        "field": "enrolllibrarypin",
+        "effect": "write"
+      },
+      {
         "field": "evictplaybackrenditioncache",
         "effect": "write"
       },
@@ -87820,6 +88157,10 @@
       },
       {
         "field": "removeinstalledplugin",
+        "effect": "write"
+      },
+      {
+        "field": "removelibrarypin",
         "effect": "write"
       },
       {
@@ -88104,6 +88445,10 @@
       },
       {
         "field": "uninstallplugindata",
+        "effect": "write"
+      },
+      {
+        "field": "unlocklibrarywithpin",
         "effect": "write"
       },
       {
@@ -90831,6 +91176,431 @@
                       "name": "delivery",
                       "shape": {
                         "type": "string"
+                      }
+                    }
+                  ],
+                  "optional": true
+                }
+              },
+              {
+                "name": "playerSpec",
+                "shape": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "name": "schemaVersion",
+                      "shape": {
+                        "type": "integer"
+                      }
+                    },
+                    {
+                      "name": "ref",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "pluginId",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "specId",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "pluginVersion",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "presetsVersion",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "digest",
+                            "shape": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "stage",
+                      "shape": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "name": "audioStage",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "artworkSlot",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "subtitleLine",
+                            "shape": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "transport",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "primary",
+                            "shape": {
+                              "type": "array",
+                              "element": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          {
+                            "name": "secondary",
+                            "shape": {
+                              "type": "array",
+                              "element": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "skip",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "back",
+                            "shape": {
+                              "type": "integer"
+                            }
+                          },
+                          {
+                            "name": "forward",
+                            "shape": {
+                              "type": "integer"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "inputs",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "horizontal",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "nextPrevious",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "vertical",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "systemSkip",
+                            "shape": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "sheet",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "tabs",
+                            "shape": {
+                              "type": "array",
+                              "element": {
+                                "type": "object",
+                                "fields": [
+                                  {
+                                    "name": "tab",
+                                    "shape": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  {
+                                    "name": "when",
+                                    "shape": {
+                                      "type": "string"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "playbackOptions",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "speed",
+                            "shape": {
+                              "type": "object",
+                              "fields": [
+                                {
+                                  "name": "offered",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                {
+                                  "name": "steps",
+                                  "shape": {
+                                    "type": "array",
+                                    "element": {
+                                      "type": "number"
+                                    }
+                                  }
+                                },
+                                {
+                                  "name": "default",
+                                  "shape": {
+                                    "type": "number"
+                                  }
+                                },
+                                {
+                                  "name": "remember",
+                                  "shape": {
+                                    "type": "string"
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "name": "sleep-timer",
+                            "shape": {
+                              "type": "object",
+                              "fields": [
+                                {
+                                  "name": "offered",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                {
+                                  "name": "presetsMinutes",
+                                  "shape": {
+                                    "type": "array",
+                                    "element": {
+                                      "type": "integer"
+                                    }
+                                  }
+                                },
+                                {
+                                  "name": "endOfItem",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                {
+                                  "name": "endOfChapter",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "name": "trim-silence",
+                            "shape": {
+                              "type": "object",
+                              "fields": [
+                                {
+                                  "name": "offered",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "name": "key-tempo",
+                            "shape": {
+                              "type": "object",
+                              "fields": [
+                                {
+                                  "name": "offered",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "name": "quality",
+                            "shape": {
+                              "type": "object",
+                              "fields": [
+                                {
+                                  "name": "offered",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "name": "version",
+                            "shape": {
+                              "type": "object",
+                              "fields": [
+                                {
+                                  "name": "offered",
+                                  "shape": {
+                                    "type": "boolean"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "queue",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "upNext",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "autoplayNext",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          },
+                          {
+                            "name": "postPlay",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "countdownSeconds",
+                            "shape": {
+                              "type": "integer"
+                            }
+                          },
+                          {
+                            "name": "stillWatchingPrompt",
+                            "shape": {
+                              "type": "boolean"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "markers",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "intro",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "recap",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "credits",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "ad",
+                            "shape": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "more",
+                      "shape": {
+                        "type": "array",
+                        "element": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "name": "refusal",
+                      "shape": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "name": "reasonCode",
+                            "shape": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "name": "missingCapabilities",
+                            "shape": {
+                              "type": "array",
+                              "element": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        ],
+                        "optional": true
                       }
                     }
                   ],
