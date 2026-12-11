@@ -184,16 +184,32 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	if err != nil {
 		return MediaInfo{}, err
 	}
-	// The identification, match pin, Unmatched-queue resolution and the
-	// fix-match audit revision commit together on the Media's own plane.
-	if err := h.identify.ApplyFixMatchRequest(store.WithArtworkOwner(ctx, media.LibraryID), identify.FixMatchRequest{
+	fixReq := identify.FixMatchRequest{
 		MediaID: media.ID, PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID,
 		ClearLocks: clearLocks, Ordinal: ordinal, Actor: scope.ProfileID, Filter: filter,
-	}); err != nil {
+	}
+	if ordinal != nil && ordinal.Parent != "" {
+		if err := h.verifyParentOrdinal(ctx, pluginID, scraperID, candidateID, *ordinal); err != nil {
+			return MediaInfo{}, err
+		}
+		// The operator chose this parent row, so the one-cardinality links
+		// it hydrates (the album link) are locked like an operator relation.
+		operationID, err := newMutationOperationID()
+		if err != nil {
+			return MediaInfo{}, err
+		}
+		fixReq.RelationLock = &identify.RelationLock{
+			Activity: mutationAuditEntry(scope, operationID, "", "media", string(media.ID)),
+			Filter:   scope.LibraryWriteFilter(store.LibraryWriteManager),
+		}
+	}
+	// The identification, match pin, Unmatched-queue resolution and the
+	// fix-match audit revision commit together on the Media's own plane.
+	if err := h.identify.ApplyFixMatchRequest(store.WithArtworkOwner(ctx, media.LibraryID), fixReq); err != nil {
 		if errors.Is(err, store.ValidationError("unknown lockable field")) {
 			return MediaInfo{}, clientError("unknown lockable field")
 		}
-		return MediaInfo{}, err
+		return MediaInfo{}, fixMatchLookupError(err)
 	}
 	if len(clearLocks) != 0 {
 		if err := h.logActivity(ctx, scope, store.ActivityMediaFieldLock, "media", mediaID, media.LibraryID); err != nil {
@@ -223,10 +239,41 @@ func fixMatchOrdinal(req request) (*store.MediaOrdinal, error) {
 			Err: clientError("index must be an integer from 0 to 2147483647"),
 		}
 	}
+	parent, hasParent := v.String("parentKey")
+	// verifyParentOrdinal checks the key itself against the listings.
+	if v.Err() != nil || (hasParent && parent == "") {
+		return nil, &l10n.Error{Key: l10n.FixMatchInvalidParent, Err: clientError("invalid parentKey")}
+	}
 	if !hasSequence && !hasIndex {
+		if hasParent {
+			// A parent row alone names no track on it.
+			return nil, &l10n.Error{
+				Key: l10n.FixMatchInvalidParentOrdinal,
+				Err: clientError("parentKey needs a sequence or index"),
+			}
+		}
 		return nil, nil
 	}
-	return &store.MediaOrdinal{Sequence: sequence, Index: int(index)}, nil
+	return &store.MediaOrdinal{Sequence: sequence, Index: int(index), Parent: parent}, nil
+}
+
+// verifyParentOrdinal refuses a parentKey the candidate's listings did not
+// return, or an ordinal that is not a row under it.
+func (h *Handler) verifyParentOrdinal(ctx context.Context, pluginID, scraperID, candidateID string, ordinal store.MediaOrdinal) error {
+	err := h.identify.VerifyParentOrdinal(ctx, pluginID, scraperID, candidateID, ordinal)
+	if errors.Is(err, identify.ErrOrdinalNotUnderParent) {
+		return &l10n.Error{Key: l10n.FixMatchInvalidParentOrdinal, Err: clientError(err.Error())}
+	}
+	return fixMatchChildError(err)
+}
+
+// fixMatchLookupError names a lookup that needs the parent row the operator
+// did not choose.
+func fixMatchLookupError(err error) error {
+	if errors.Is(err, scrape.ErrLookupParentRequired) {
+		return &l10n.Error{Key: l10n.FixMatchMissingParent, Err: clientError(err.Error())}
+	}
+	return err
 }
 
 func (h *Handler) clearMediaOrdinal(ctx context.Context, scope auth.Scope, req request) (bool, error) {
@@ -672,9 +719,14 @@ func (h *Handler) fixMatchPreview(ctx context.Context, scope auth.Scope, req req
 	if err := vars.Err(); err != nil {
 		return nil, err
 	}
+	if ordinal != nil && ordinal.Parent != "" {
+		if err := h.verifyParentOrdinal(ctx, pluginID, scraperID, candidateID, *ordinal); err != nil {
+			return nil, err
+		}
+	}
 	candidate, title, err := h.identify.PreviewLookup(ctx, pluginID, scraperID, candidateID, media.ID, clearLocks, ordinal)
 	if err != nil {
-		return nil, err
+		return nil, fixMatchLookupError(err)
 	}
 	// A field a sidecar locks keeps its value whatever the candidate says:
 	// Apply cannot clear that lock, so the preview proposes no change.
