@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -467,5 +470,87 @@ func TestSetMediaFieldLockRevertGivesArtworkSlotBack(t *testing.T) {
 	}
 	if len(importer.reverted) != 1 {
 		t.Fatalf("reverted = %v, want no artwork revert for title", importer.reverted)
+	}
+}
+
+// A local sidecar locks its slot against scrapes, but an operator's manual
+// pick, a pinned candidate or an upload, overrides it and replaces the art,
+// while an automatic scrape is still refused (CORE-1489).
+func TestManualArtworkPickOverridesSidecarLock(t *testing.T) {
+	picked := func(t *testing.T) []byte {
+		t.Helper()
+		img := image.NewRGBA(image.Rect(0, 0, 20, 30))
+		img.Set(5, 6, color.RGBA{G: 180, A: 255})
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	for _, tc := range []struct {
+		name string
+		pick func(t *testing.T, handler *Handler, st *store.Store, data []byte)
+	}{
+		{"pin", func(t *testing.T, handler *Handler, st *store.Store, _ []byte) {
+			const sourceURL = "https://img.example.test/manual.png"
+			if err := st.UpsertArtworkCandidate(t.Context(), "media-alpha", artwork.SlotPoster, sourceURL, "demo", "lookup"); err != nil {
+				t.Fatal(err)
+			}
+			info, err := pinCandidateForTest(t, handler, "media-alpha", artwork.SlotPoster, store.ArtworkCandidateID("media-alpha", artwork.SlotPoster, sourceURL))
+			if err != nil || !info.Applied {
+				t.Fatalf("pin = %#v, %v; want applied", info, err)
+			}
+		}},
+		{"upload", func(t *testing.T, handler *Handler, st *store.Store, data []byte) {
+			apply, err := handler.PrepareUploadedArtwork(t.Context(), artworkManagerScope(t, handler), "media-alpha", artwork.SlotPoster, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ApplyArtworkCandidate(t.Context(), apply); err != nil {
+				t.Fatalf("upload onto a sidecar-locked slot = %v, want applied", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, st := newIdentifyTestHandler(t)
+			ctx := t.Context()
+			data := picked(t)
+			svc := artwork.NewService(st, nil, t.TempDir())
+			handler.SetArtworkCandidateServices(&fakeArtworkCandidateFetcher{data: data}, svc)
+			root := t.TempDir()
+			sidecar := filepath.Join(root, "poster.png")
+			if err := os.WriteFile(sidecar, testPNG(t), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := svc.ImportLocalArtwork(ctx, "media-alpha", artwork.SlotPoster, root, sidecar); err != nil || !changed {
+				t.Fatalf("ImportLocalArtwork = %v, %v; want true, nil", changed, err)
+			}
+			path := svc.ArtworkPath("media-alpha", artwork.SlotPoster)
+			local, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.ImportArtwork(ctx, "media-alpha", artwork.SlotPoster, data); !errors.Is(err, artwork.ErrSlotLocked) {
+				t.Fatalf("scrape onto sidecar-locked slot = %v, want ErrSlotLocked", err)
+			}
+
+			tc.pick(t, handler, st, data)
+
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Equal(got, local) {
+				t.Fatal("manual pick left the sidecar art in place")
+			}
+			if !slotLocked(t, st, "media-alpha", artwork.SlotPoster) {
+				t.Error("manual pick did not lock the slot")
+			}
+			// An automatic scrape still cannot replace the operator's pick.
+			_ = svc.ImportArtwork(ctx, "media-alpha", artwork.SlotPoster, testPNG(t))
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, got) {
+				t.Fatalf("scrape replaced the manual pick: err=%v", err)
+			}
+		})
 	}
 }
