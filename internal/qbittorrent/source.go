@@ -39,6 +39,10 @@ type Item struct {
 	// Files are the payload's member files (relative to ContentPath when
 	// ContentPath is a directory). Empty for single-file payloads.
 	Files []ItemFile
+	// FileListErr is set when this torrent's member-file lookup failed. The
+	// Item is offered without a payload listing and must be retried on a later
+	// pass, never imported from a partial list; it affects no other Item.
+	FileListErr error
 }
 
 // ItemFile is one member file of a multi-file Item.
@@ -97,7 +101,13 @@ func (s *qbtSource) CompletedItems(ctx context.Context) ([]Item, error) {
 		// them lazily so single-file imports avoid an extra request.
 		files, err := s.client.TorrentFiles(ctx, torrent.Hash)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			// One torrent's failed file list must not starve the others.
+			item.FileListErr = err
+			items = append(items, item)
+			continue
 		}
 		if len(files) > 1 {
 			for _, file := range files {

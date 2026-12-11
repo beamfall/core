@@ -3252,6 +3252,37 @@ func (s *Store) SetMediaFileDecodeBroken(ctx context.Context, id MediaID, broken
 	return affected > 0, nil
 }
 
+// SetMediaFileDecodeBrokenFile records a decode-verify verdict on the single
+// available file of a Media item identified by its content fingerprint, so
+// each Version/Part keeps its own result (CORE-0751). The bool reports whether
+// a file was updated.
+func (s *Store) SetMediaFileDecodeBrokenFile(ctx context.Context, id MediaID, fingerprint string, broken bool, checkedAt time.Time) (bool, error) {
+	if id == "" || fingerprint == "" {
+		return false, errors.New("media ID and content fingerprint are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	result, err := plane.writer.ExecContext(ctx,
+		"UPDATE media_file SET decode_broken = ?, decode_checked_at_ms = ? WHERE media_id = ? AND content_fingerprint = ? AND missing_at_ms IS NULL",
+		boolToInt(broken), checkedAt.UTC().UnixMilli(), id, fingerprint,
+	)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
 // MatchPinned reports whether the media_file identified by content fingerprint
 // carries the FREEZE-3 import match-pin (catalog 0055). Read side of the
 // reservation PIPE-1's "Fix match" mutation consumes. The second bool reports

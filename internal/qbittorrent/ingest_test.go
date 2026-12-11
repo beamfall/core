@@ -823,3 +823,45 @@ func TestIngestSkipsSymlinkedSingleFileContentPath(t *testing.T) {
 		t.Fatalf("symlinked single-file content path escaped containment")
 	}
 }
+
+// TestAuditDistinctTorrentsSameFilename: two torrents whose payloads share a
+// member path both land, neither overwrites the other, and a retry reuses the
+// same destination (CORE-0759).
+func TestAuditDistinctTorrentsSameFilename(t *testing.T) {
+	tmp := t.TempDir()
+	libRoot := filepath.Join(tmp, "library")
+	downloads := filepath.Join(tmp, "downloads")
+	a := filepath.Join(downloads, "a", "movie.mkv")
+	b := filepath.Join(downloads, "b", "movie.mkv")
+	writePayload(t, a)
+	if err := os.MkdirAll(filepath.Dir(b), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b, []byte("other bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{items: []Item{
+		{ID: "hash-a", Category: "films", ContentPath: a},
+		{ID: "hash-b", Category: "films", ContentPath: b},
+	}}
+	cat := &fakeCatalog{roots: map[store.LibraryID][]string{"lib-films": {libRoot}}, fingerprints: map[string]store.MediaID{}}
+	ing, _ := newTestIngestor(t, src, cat, &fakeScan{}, map[string]store.LibraryID{"films": "lib-films"}, downloads)
+	result, err := ing.Run(t.Context())
+	if err != nil || result.Imported != 2 || result.Errors != 0 {
+		t.Fatalf("Run = %+v, %v, want both imported", result, err)
+	}
+	incoming := filepath.Join(libRoot, IncomingFolderName)
+	for path, want := range map[string]string{
+		filepath.Join(incoming, "movie.mkv"):           "payload",
+		filepath.Join(incoming, "hash-b", "movie.mkv"): "other bytes",
+	} {
+		got, err := os.ReadFile(path) // #nosec G304 -- test temp path.
+		if err != nil || string(got) != want {
+			t.Fatalf("%s = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	retry, err := incomingDestination(incoming, "hash-b", "movie.mkv", b)
+	if err != nil || retry != filepath.Join(incoming, "hash-b", "movie.mkv") {
+		t.Fatalf("retry destination = %q, %v, want the per-torrent path", retry, err)
+	}
+}
