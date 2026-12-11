@@ -57,6 +57,12 @@ export interface SectionFetchContext {
   homeFocus?: boolean;
   /** Plugin grid to resolve on the server, with any explicit view-time choices. */
   grid?: { layoutID: string } & GridChoices;
+  /**
+   * The Library Layout holding a hero Section: the hero reads addressed
+   * (libraryID, layoutID, sectionID) so Core drops the items its sibling
+   * shelves already show (CORE-0219).
+   */
+  heroLayoutID?: string;
 }
 
 /**
@@ -107,6 +113,17 @@ export async function fetchSectionItems(
         ...(progressFilter ? { progressFilter } : {}),
         ...(sort ? { sortKey: sort.sortKey } : {}),
         ...(sort?.sortCreditRole ? { sortCreditRole: sort.sortCreditRole } : {}),
+      },
+      signal,
+    );
+  }
+  if (ctx.heroLayoutID && section.kind === "hero" && ctx.libraryID) {
+    return fetchSourceItems(
+      {
+        ...scope,
+        layoutID: ctx.heroLayoutID,
+        sectionID: section.id,
+        fieldFilters: ctx.extraFilters ?? null,
       },
       signal,
     );

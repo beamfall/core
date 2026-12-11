@@ -53,11 +53,13 @@ export function sectionCacheKey(
   libraryIDs?: string[],
   grid?: SectionFetchContext["grid"],
   mediaView: HomeMediaView = "all",
+  heroLayoutID?: string,
 ): string {
   const parts: unknown[] = [section, libraryID, entityID, extraFilters || null, home];
   if (libraryIDs !== undefined) parts.push(libraryIDs);
   if (grid) parts.push(grid);
   if (mediaView !== "all") parts.push(mediaView);
+  if (heroLayoutID) parts.push({ heroLayoutID });
   return SECTION_CACHE_PREFIX + JSON.stringify(parts);
 }
 
@@ -94,6 +96,7 @@ export function findCachedSectionItem(identity: string | null, id: string): Sour
 export function HydratedSection({
   section,
   gridLayoutID,
+  heroLayoutID,
   libraryID,
   libraryIDs,
   entityID,
@@ -107,6 +110,8 @@ export function HydratedSection({
 }: {
   section: Section;
   gridLayoutID?: string;
+  /** The Library Layout of a hero Section, for its addressed read (CORE-0219). */
+  heroLayoutID?: string;
   libraryID: string;
   /** Optional multi-library Experience Lens scope (when on unfiltered Home). */
   libraryIDs?: string[];
@@ -138,6 +143,7 @@ export function HydratedSection({
     libraryIDs,
     grid,
     mediaView,
+    heroLayoutID,
   );
   const [result, setResult] = useState(() => ({
     cacheKey,
@@ -191,6 +197,7 @@ export function HydratedSection({
         home,
         ...(libraryIDs !== undefined ? { libraryIDs } : {}),
         ...(grid ? { grid } : {}),
+        ...(heroLayoutID ? { heroLayoutID } : {}),
       },
       controller.signal,
     )
