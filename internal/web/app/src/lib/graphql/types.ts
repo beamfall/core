@@ -366,6 +366,11 @@ export interface GenericMediaInfo {
   libraryID?: string;
   /** Present artwork slots → URL; only the media(id) read fills it. */
   artworkSlots?: Record<string, string>;
+  /**
+   * A still's motion clip (ADR-0045 A.2, CORE-2987), played from playback-info's
+   * Part of role "motion"; only the media(id) read fills it.
+   */
+  motionPart?: { versionLabel: string; partOrdinal: number };
   /** Linked Entities in plugin declaration order; only the media(id) read fills it. */
   credits?: MediaCredit[];
   /** The identifying scraper's declared credit; only the media(id) read fills it. */

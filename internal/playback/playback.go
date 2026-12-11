@@ -2030,7 +2030,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 // range support without any image-specific code. files is the Media's file set
 // (ordered primary-first); an image Media with no servable file is unavailable.
 func (s *Service) imageDecision(ctx context.Context, scope auth.Scope, media store.Media, files []store.MediaFile, suffix string) (decision, error) {
-	if len(files) == 0 {
+	primary, motion, ok := stillParts(files)
+	if !ok {
 		return decision{media: media, verdict: "unavailable", reason: "media-file-unavailable", streams: []StreamChoice{}}, nil
 	}
 	restricted, err := s.decisionRestricted(ctx, media.LibraryID)
@@ -2049,6 +2050,22 @@ func (s *Service) imageDecision(ctx context.Context, scope auth.Scope, media sto
 		ExpiresAt:  expiresAt,
 		Target:     streamtoken.TargetMediaDirect,
 	}
+	parts := []PartInfo{{Ordinal: 0, versionLabel: primary.VersionLabel, partOrdinal: primary.PartOrdinal}}
+	// A paired still offers its motion clip as a Part the viewer fetches on
+	// demand (ADR-0045 A.1, CORE-2987). The grant binds the still's file, which
+	// the Part route requires, and Parts stream only from unencrypted
+	// Libraries, so an encrypted still offers the still alone.
+	if motion != nil {
+		encrypted, err := s.store.LibraryEncrypted(ctx, media.LibraryID)
+		if err != nil {
+			return decision{}, err
+		}
+		if !encrypted {
+			grant.Parts = true
+			grant.FileFingerprint = primary.ContentFingerprint
+			parts = append(parts, PartInfo{Ordinal: 1, PartRole: store.PartRoleMotion, versionLabel: motion.VersionLabel, partOrdinal: motion.PartOrdinal})
+		}
+	}
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return decision{}, err
@@ -2066,10 +2083,26 @@ func (s *Service) imageDecision(ctx context.Context, scope auth.Scope, media sto
 			},
 		},
 		timeline: Timeline{},
-		parts: s.mintSelectors([]PartInfo{
-			{Ordinal: 0, versionLabel: files[0].VersionLabel, partOrdinal: files[0].PartOrdinal},
-		}, media.ID, scope.ProfileID, expiresAt),
+		parts:    s.mintSelectors(parts, media.ID, scope.ProfileID, expiresAt),
 	}, nil
+}
+
+// stillParts picks a still's primary file, the first available Part 0 in
+// Version order, and the default Version's available motion Part, nil when
+// it has none. ok is false when no still is available: a motion clip alone
+// is never served as the still (ADR-0045 A.2 §3).
+func stillParts(files []store.MediaFile) (primary store.MediaFile, motion *store.MediaFile, ok bool) {
+	for i, file := range files {
+		switch {
+		case file.PartRole == store.PartRoleMotion:
+			if file.VersionLabel == "" && motion == nil {
+				motion = &files[i]
+			}
+		case file.PartOrdinal == 0 && !ok:
+			primary, ok = file, true
+		}
+	}
+	return primary, motion, ok
 }
 
 // negotiateVersion picks the best Version for the client among a Media's

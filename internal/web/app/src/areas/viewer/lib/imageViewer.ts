@@ -42,6 +42,35 @@ export async function fetchDirectStream(mediaID: string, mediaClass = "image"): 
   return stream?.url ?? "";
 }
 
+/**
+ * The URL of a still's motion Part (ADR-0045 A.2, CORE-2987): the Part route on
+ * the still's direct stream for the Part playback-info names "motion", or ""
+ * when it offers none (a still without one, or a library that serves no Parts).
+ */
+export function motionPartURL(info: PlaybackInfo): string {
+  const url = info.streams?.find((candidate) => candidate.kind === "direct-play")?.url;
+  const part = info.parts?.find((candidate) => candidate.partRole === "motion");
+  if (!url || !part?.selector) return "";
+  const splitAt = url.search(/[?#]/);
+  const path = splitAt < 0 ? url : url.slice(0, splitAt);
+  const suffix = splitAt < 0 ? "" : url.slice(splitAt);
+  return `${path}/parts/${encodeURIComponent(part.selector)}${suffix}`;
+}
+
+/**
+ * The URL of a still's motion clip, fetched only when the viewer plays it: ""
+ * when the server offers none. Like fetchDirectStream, it skips
+ * fetchPlaybackInfo so a docked player's queue is left alone.
+ */
+export async function fetchMotionStream(mediaID: string): Promise<string> {
+  const info = await postJSON<PlaybackInfo>("/api/playback-info", {
+    mediaID,
+    capabilityProfile: await probeCapabilityProfile(),
+  });
+  if (info.mediaClass && !isImageClass(info.mediaClass)) return "";
+  return motionPartURL(info);
+}
+
 /** True for a Media the server classed as an image. */
 export function isImageClass(mediaClass: string | undefined): boolean {
   return mediaClass === "image";

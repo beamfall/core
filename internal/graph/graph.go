@@ -6486,6 +6486,18 @@ type MediaInfo struct {
 	// Profile, and only from that Profile's own rows; absent when it never
 	// asked (CORE-3790, ADR-0113 §2.2).
 	AccessRequest *AccessRequestInfo `json:"accessRequest,omitempty"`
+	// MotionPart names a still's paired motion clip (ADR-0045 A.1,
+	// CORE-2987); filled only by the media(id) read and omitted when the item
+	// has none available. A viewer fetches it on demand through the Part of
+	// the still's playbackInfo whose partRole is "motion".
+	MotionPart *MotionPartInfo `json:"motionPart,omitempty"`
+}
+
+// MotionPartInfo is a still's motion Part by its playback selector key within
+// the Media: the default Version's companion clip at PartOrdinal 1.
+type MotionPartInfo struct {
+	VersionLabel string `json:"versionLabel"`
+	PartOrdinal  int    `json:"partOrdinal"`
 }
 
 // MediaCreditInfo is one Entity a Media item is linked to, with the declared
@@ -6557,10 +6569,30 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.PlaysAlone, info.SelectPlays = flags.playsAlone, flags.selectPlays
 	info.PlaceholderIcon = h.libraryPlaceholderIcon(ctx, media.LibraryID)
 	h.describeOrderedMedia(ctx, media, &info)
+	info.MotionPart = h.mediaMotionPart(ctx, scope, media)
 	if err := h.annotateMediaAccess(ctx, scope, &info); err != nil {
 		return MediaInfo{}, err
 	}
 	return info, nil
+}
+
+// mediaMotionPart returns a still's available motion Part, or nil when it
+// has none. A failed read omits it: the motion decorates the read, it never
+// gates it.
+func (h *Handler) mediaMotionPart(ctx context.Context, scope auth.Scope, media store.Media) *MotionPartInfo {
+	if media.Class != store.MediaClassImage {
+		return nil
+	}
+	files, err := h.store.MediaFilesForMedia(ctx, media.ID, scope.LibraryFilter())
+	if err != nil {
+		return nil
+	}
+	for _, file := range files {
+		if file.PartRole == store.PartRoleMotion && file.VersionLabel == "" {
+			return &MotionPartInfo{VersionLabel: file.VersionLabel, PartOrdinal: file.PartOrdinal}
+		}
+	}
+	return nil
 }
 
 // mediaArtworkSlots maps a Media item's stored artwork slots to versioned
