@@ -12,6 +12,7 @@ restating it.
 - [HLS copy-video peak evidence](operations/hls-copy-peak.md)
 - [Deploy](security/runbooks/deploy.md)
 - [First-party build catalog in a Core release](release/first-party-builds.md)
+- [Signing published contract artifacts](release/contract-artifact-signing.md)
 - [Back up and restore](security/runbooks/backup-restore.md)
 - [Metrics and alerts](security/runbooks/metrics.md)
 - [Incident response](security/runbooks/incident.md)
