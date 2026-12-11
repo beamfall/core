@@ -2337,6 +2337,62 @@
     ]
   },
   {
+    "field": "batcheditapply",
+    "kind": "object",
+    "children": [
+      {
+        "name": "error",
+        "kind": "scalar"
+      },
+      {
+        "name": "field",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "ok",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "batcheditpreview",
+    "kind": "object",
+    "children": [
+      {
+        "name": "error",
+        "kind": "scalar"
+      },
+      {
+        "name": "field",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "new",
+        "kind": "scalar"
+      },
+      {
+        "name": "old",
+        "kind": "scalar"
+      },
+      {
+        "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "batchrenamemanagedpaths",
     "kind": "object",
     "children": [

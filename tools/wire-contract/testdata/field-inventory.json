@@ -419,6 +419,31 @@
       ]
     },
     {
+      "field": "batcheditapply",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "error",
+        "field",
+        "mediaID",
+        "ok"
+      ]
+    },
+    {
+      "field": "batcheditpreview",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "error",
+        "field",
+        "libraryID",
+        "mediaID",
+        "new",
+        "old",
+        "title"
+      ]
+    },
+    {
       "field": "batchrenamemanagedpaths",
       "effect": "write",
       "tier": "session",

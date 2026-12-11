@@ -135,6 +135,16 @@
     "tier": "admin"
   },
   {
+    "field": "batcheditapply",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "batcheditpreview",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "batchrenamemanagedpaths",
     "effect": "write",
     "tier": "session"

@@ -56,6 +56,8 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"BackupWithOptions":                     {},
 	"BrowseServerFolders":                   {},
 	"BulkAssignTags":                        {},
+	"BatchEditApply":                        {},
+	"BatchEditPreview":                      {},
 	"BulkEditApply":                         {},
 	"BulkEditPreview":                       {},
 	"CancelJob":                             {},

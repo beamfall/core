@@ -55,6 +55,8 @@ var originalScopedFields = []string{
 	"backup",
 	"backuphistory",
 	"browseserverfolders",
+	"batcheditapply",
+	"batcheditpreview",
 	"bulkeditapply",
 	"bulkeditpreview",
 	"bulkfetchmissingartwork",
