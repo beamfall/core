@@ -43,6 +43,19 @@ type PlaybackInfoContract struct {
 	// rules with the shape rather than having to read Core's source comments.
 	Notes       []string  `json:"notes,omitempty"`
 	StreamToken WireShape `json:"streamToken"`
+	// Recovery is the cross-host playback recovery contract (CORE-1353).
+	Recovery PlaybackRecoveryContract `json:"recovery"`
+}
+
+// PlaybackRecoveryContract publishes the closed Outcome and RecoveryAction
+// vocabularies, the per-Outcome recovery table, and the conformance fixtures
+// every host runs against it.
+type PlaybackRecoveryContract struct {
+	OutcomeHeader string                    `json:"outcomeHeader"`
+	Actions       []playback.RecoveryAction `json:"actions"`
+	Outcomes      []playback.OutcomeEntry   `json:"outcomes"`
+	Fixtures      []string                  `json:"fixtures"`
+	Notes         []string                  `json:"notes"`
 }
 
 // GraphQLErrorsContract publishes the shape of one GraphQL errors[] entry and
@@ -122,6 +135,30 @@ func buildPlaybackInfoContract() PlaybackInfoContract {
 		Response:    shapeOf(reflect.TypeOf(server.PlaybackInfoResponse{})),
 		Notes:       playbackInfoNotes(),
 		StreamToken: shapeOf(reflect.TypeOf(streamtoken.Grant{})),
+		Recovery:    buildPlaybackRecoveryContract(),
+	}
+}
+
+// PlaybackRecoveryFixtures are the conformance fixtures of the playback
+// recovery contract, relative to the core repository root.
+var PlaybackRecoveryFixtures = []string{
+	"internal/conformance/playback-recovery-v1.json",
+	"internal/conformance/playback-reason-keys.json",
+}
+
+func buildPlaybackRecoveryContract() PlaybackRecoveryContract {
+	return PlaybackRecoveryContract{
+		OutcomeHeader: playback.OutcomeHeader,
+		Actions:       playback.RecoveryActions(),
+		Outcomes:      playback.RecoveryOutcomes(),
+		Fixtures:      PlaybackRecoveryFixtures,
+		Notes: []string{
+			"outcomes is the closed playback failure vocabulary. A client treats an outcome it does not know as unknown. playbackInfo reason stays free text for decision explanations; clients branch on recovery.outcome and recovery.action, never on reason or on an HTTP status alone.",
+			"recovery is attached to a playbackInfo response whose decision is unavailable. Every non-2xx /api/media/* response carries the outcome in the " + playback.OutcomeHeader + " header, answers with the outcome's byteRouteStatus, and adds Retry-After (seconds) when retryAfterSeconds is set. 410 is split into stream-revoked (final), session-reaped (reacquire) and session-preempted (final); 401 into token-expired and token-invalid (one token refresh, then stop).",
+			"Outcomes marked clientObserved never come from the server: a client reports them in retryOf.failure. A Library or Reveal relock answers media-unavailable, exactly as content that does not exist (ARCHITECTURE §6); there is no relocked outcome.",
+			"Action renegotiate: try the next entry of streams first; when none is left, POST /api/playback-info again with retryOf {streamID, failure, positionSeconds, excludeKinds}. The server walks a downward-only ladder (ADR-0010) and mints a fresh Stream Token; at most one renegotiation per item. Action reacquire follows the ADR-0223 limits: one per successor generation and at most two within 30 seconds before a visible failure.",
+			"Rollout: this version publishes the contract only. The server attaches recovery, sends the outcome header and honours retryOf after the consumers repin; until then it negotiates as if retryOf were absent. playback-recovery-v1.json holds the shared timing and limits and the state-machine cases; playback-reason-keys.json maps every outcome to its messageKey and English source copy.",
+		},
 	}
 }
 

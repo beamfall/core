@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "contract": "CORE-1353 playback recovery: every host runs these cases through its own recovery state machine. Outcome rows (action, retryAfterSeconds, messageKey) come from playbackInfo.recovery.outcomes in the pinned wire contract.",
+  "timing": {
+    "bufferingIndicatorMs": 500,
+    "startTimeoutSeconds": 8,
+    "seekTimeoutSeconds": 6,
+    "timeoutsWhilePaused": false
+  },
+  "limits": {
+    "tokenRefreshesPerFailure": 1,
+    "retriesPerFailure": 3,
+    "tryNextStreamBeforeRenegotiate": true,
+    "renegotiationsPerItem": 1,
+    "reacquisitionsPerGeneration": 1,
+    "reacquisitionsPerWindow": 2,
+    "reacquisitionWindowSeconds": 30
+  },
+  "events": {
+    "waiting": "the player is waiting for data for ms milliseconds",
+    "timeout": "start or seek has not produced a frame after ms milliseconds; paused says whether playback is paused",
+    "failure": "a failure with outcome (from the outcome header, recovery.outcome or a client observation); reacquire failures carry generation and atSeconds",
+    "playing": "playback is producing frames again; clears the token-refresh and retry counters",
+    "streams": "a renegotiated playbackInfo response offered count streams; the client starts at the first"
+  },
+  "results": {
+    "none": "no visible change",
+    "show-buffering": "show the buffering indicator",
+    "retry:<seconds>": "repeat the same request after seconds",
+    "refresh-token": "request playbackInfo for a fresh Stream Token and resume",
+    "next-stream": "switch to the next entry of streams",
+    "renegotiate": "POST /api/playback-info with retryOf",
+    "reacquire": "request playbackInfo for a new session and resume at the last position",
+    "reauthenticate": "sign the device in again",
+    "stop:<messageKey>": "stop and show the localized message"
+  },
+  "cases": [
+    {
+      "name": "buffering indicator waits 500 ms",
+      "streams": 1,
+      "events": [{"type": "waiting", "ms": 499}, {"type": "waiting", "ms": 500}],
+      "expect": ["none", "show-buffering"]
+    },
+    {
+      "name": "start timeout after 8 s tries the next stream",
+      "streams": 2,
+      "events": [{"type": "timeout", "phase": "start", "ms": 7999}, {"type": "timeout", "phase": "start", "ms": 8000}],
+      "expect": ["none", "next-stream"]
+    },
+    {
+      "name": "seek timeout after 6 s, never while paused",
+      "streams": 1,
+      "events": [
+        {"type": "timeout", "phase": "seek", "ms": 9000, "paused": true},
+        {"type": "timeout", "phase": "seek", "ms": 6000}
+      ],
+      "expect": ["none", "renegotiate"]
+    },
+    {
+      "name": "encoder failure walks streams, renegotiates once, then stops",
+      "streams": 2,
+      "events": [
+        {"type": "failure", "outcome": "encoder-failed"},
+        {"type": "failure", "outcome": "encoder-failed"},
+        {"type": "streams", "count": 1},
+        {"type": "failure", "outcome": "encoder-failed"}
+      ],
+      "expect": ["next-stream", "renegotiate", "none", "stop:playbackEncoderFailed"]
+    },
+    {
+      "name": "one token refresh per 401",
+      "streams": 1,
+      "events": [
+        {"type": "failure", "outcome": "token-expired"},
+        {"type": "failure", "outcome": "token-expired"}
+      ],
+      "expect": ["refresh-token", "stop:playbackTokenExpired"]
+    },
+    {
+      "name": "playing again re-arms the token refresh",
+      "streams": 1,
+      "events": [
+        {"type": "failure", "outcome": "token-invalid"},
+        {"type": "playing"},
+        {"type": "failure", "outcome": "token-invalid"}
+      ],
+      "expect": ["refresh-token", "none", "refresh-token"]
+    },
+    {
+      "name": "capacity retries honour Retry-After, three times",
+      "streams": 1,
+      "events": [
+        {"type": "failure", "outcome": "transcode-capacity-reached"},
+        {"type": "failure", "outcome": "transcode-capacity-reached"},
+        {"type": "failure", "outcome": "transcode-capacity-reached"},
+        {"type": "failure", "outcome": "transcode-capacity-reached"}
+      ],
+      "expect": ["retry:10", "retry:10", "retry:10", "stop:playbackTranscodeCapacityReached"]
+    },
+    {
+      "name": "410 is split: reaped reacquires, revoked and preempted stop",
+      "streams": 1,
+      "events": [
+        {"type": "failure", "outcome": "session-reaped", "generation": "g1", "atSeconds": 0},
+        {"type": "failure", "outcome": "stream-revoked"},
+        {"type": "failure", "outcome": "session-preempted"}
+      ],
+      "expect": ["reacquire", "stop:playbackStreamRevoked", "stop:playbackSessionPreempted"]
+    },
+    {
+      "name": "one reacquisition per generation",
+      "streams": 1,
+      "events": [
+        {"type": "failure", "outcome": "stale-generation", "generation": "g1", "atSeconds": 0},
+        {"type": "failure", "outcome": "stale-generation", "generation": "g1", "atSeconds": 5}
+      ],
+      "expect": ["reacquire", "stop:playbackStaleGeneration"]
+    },
+    {
+      "name": "at most two reacquisitions within 30 s",
+      "streams": 1,
+      "events": [
+        {"type": "failure", "outcome": "stale-generation", "generation": "g1", "atSeconds": 0},
+        {"type": "failure", "outcome": "stale-generation", "generation": "g2", "atSeconds": 10},
+        {"type": "failure", "outcome": "stale-generation", "generation": "g3", "atSeconds": 20},
+        {"type": "failure", "outcome": "stale-generation", "generation": "g4", "atSeconds": 41}
+      ],
+      "expect": ["reacquire", "reacquire", "stop:playbackStaleGeneration", "reacquire"]
+    },
+    {
+      "name": "source ended is final, no inference from a 404",
+      "streams": 2,
+      "events": [{"type": "failure", "outcome": "source-ended"}],
+      "expect": ["stop:playbackSourceEndsEarly"]
+    },
+    {
+      "name": "invalid session signs in again",
+      "streams": 1,
+      "events": [{"type": "failure", "outcome": "session-invalid"}],
+      "expect": ["reauthenticate"]
+    },
+    {
+      "name": "an outcome the client does not know is unknown",
+      "streams": 1,
+      "events": [{"type": "failure", "outcome": "outcome-from-the-future"}],
+      "expect": ["stop:playbackFailedUnknown"]
+    }
+  ]
+}
