@@ -28,6 +28,14 @@ func WithScratchSpaceProbe(probe scratchSpaceProbe) SessionsOption {
 	return func(s *Sessions) { s.scratchSpaceProbe = probe }
 }
 
+// WithAmpleScratchSpace makes the capacity probe report a fixed, nearly empty
+// 1 TiB filesystem so tests do not depend on the host disk's fullness.
+func WithAmpleScratchSpace() SessionsOption {
+	return WithScratchSpaceProbe(func(string) (scratchSpace, error) {
+		return scratchSpace{total: 1 << 40, available: 1 << 40}, nil
+	})
+}
+
 // WithScratchBudget sets an optional global reservation maximum and an
 // optional fixed free-space headroom. Zero selects no explicit maximum and
 // the derived max(5 GiB, 10% filesystem) headroom respectively.
