@@ -10,11 +10,75 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 
 POLL_SECONDS = 0.05
 CAPACITY_LOCK_FD = "BEAMFALL_GATE_CAPACITY_FD"
+# Disk admission (CORE-0835). An Apple full gate hit ENOSPC after starting with
+# about 14 GiB free, and a completed Apple leaf grew to about 19 GiB of
+# DerivedData and SwiftPM checkouts, so the default leaves room for two such
+# builds plus Go/web caches. BEAMFALL_GATE_MIN_FREE_GIB may only raise it.
+# This bounds the gate's own start, not unrelated writers on the same volume.
+DEFAULT_MIN_FREE_GIB = 40
+MIN_FREE_ENV = "BEAMFALL_GATE_MIN_FREE_GIB"
+GIB = 1 << 30
+DISK_REFUSED = 75
+
+
+class DiskAdmissionError(Exception):
+    pass
+
+
+def required_free_bytes() -> int:
+    raw = os.environ.get(MIN_FREE_ENV, "").strip()
+    if not raw:
+        return DEFAULT_MIN_FREE_GIB * GIB
+    if not raw.isdecimal() or int(raw) < DEFAULT_MIN_FREE_GIB:
+        raise DiskAdmissionError(
+            f"{MIN_FREE_ENV}={raw!r} is invalid: it may only raise the "
+            f"{DEFAULT_MIN_FREE_GIB} GiB default (whole GiB); free disk space instead"
+        )
+    return int(raw) * GIB
+
+
+def disk_volumes(worktree: Path) -> list[tuple[str, Path]]:
+    """The worktree and temporary-filesystem volumes, one entry per device."""
+    seen: set[int] = set()
+    volumes: list[tuple[str, Path]] = []
+    for label, path in (("worktree", worktree), ("tmp", Path(tempfile.gettempdir()))):
+        try:
+            device = path.stat().st_dev
+        except OSError as error:
+            raise DiskAdmissionError(f"cannot measure {label} volume {path}: {error}") from error
+        if device not in seen:
+            seen.add(device)
+            volumes.append((label, path))
+    return volumes
+
+
+def admit_disk(worktree: Path) -> list[str]:
+    """Raise DiskAdmissionError unless every gate volume has the headroom."""
+    required = required_free_bytes()
+    report = []
+    for label, path in disk_volumes(worktree):
+        try:
+            stats = os.statvfs(path)
+        except OSError as error:
+            raise DiskAdmissionError(f"cannot measure {label} volume {path}: {error}") from error
+        available = stats.f_bavail * stats.f_frsize
+        line = (
+            f"{label} {path}: available {available / GIB:.1f} GiB, "
+            f"required {required / GIB:.0f} GiB"
+        )
+        if available < required:
+            raise DiskAdmissionError(
+                f"refusing to start: {line}. Free space on that volume "
+                "(old worktrees, DerivedData you own) and rerun"
+            )
+        report.append(line)
+    return report
 
 
 def git_common_dir(cwd: Path | None = None) -> Path:
@@ -108,6 +172,12 @@ def run(command: list[str]) -> int:
                     time.sleep(POLL_SECONDS)
         if received_signal:
             return 128 + received_signal
+        # Measured after capacity is held, so a waiter rechecks current space.
+        try:
+            admit_disk(Path.cwd())
+        except DiskAdmissionError as error:
+            print(f"gate disk admission: {error}", file=sys.stderr)
+            return DISK_REFUSED
         os.set_inheritable(lock, True)
         os.environ[CAPACITY_LOCK_FD] = str(lock)
         exec_mask = signal.pthread_sigmask(signal.SIG_BLOCK, handled)
@@ -142,6 +212,17 @@ def main() -> int:
         except (OSError, subprocess.SubprocessError) as error:
             print(f"gate capacity probe: {error}", file=sys.stderr)
             return 70
+    if command[:1] == ["--disk"]:
+        if len(command) != 2:
+            print(f"usage: {sys.argv[0]} --disk WORKTREE", file=sys.stderr)
+            return 64
+        try:
+            for line in admit_disk(Path(command[1])):
+                print(f"gate disk admission: ok {line}")
+        except DiskAdmissionError as error:
+            print(f"gate disk admission: {error}", file=sys.stderr)
+            return DISK_REFUSED
+        return 0
     if command[:1] == ["--"]:
         command = command[1:]
     if not command:
