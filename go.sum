@@ -4,8 +4,8 @@ github.com/beamfall/plugin-enrichment v0.1.0 h1:3OTQGqQFauFhjTJefpPCX7C4UNZheCLi
 github.com/beamfall/plugin-enrichment v0.1.0/go.mod h1:ZqxoNHMHG0mzZHyP7q3oVjqI/ct6QkMaYnDzq++YlIc=
 github.com/beamfall/plugin-familyarchive v0.1.21 h1:J+ItGT1TxxtcuMGHWsMtsx+dcjYPdRmylZrX1Zn/SoM=
 github.com/beamfall/plugin-familyarchive v0.1.21/go.mod h1:Ql5r28XHAbppNqWl/RQXcOZxsYorJA0AutMCCZ7awYM=
-github.com/beamfall/plugin-filmtv v0.1.31 h1:vFXysLvRt3rs6rlP/rGcY/lEzVsm9nuv7UKAT6/YsgU=
-github.com/beamfall/plugin-filmtv v0.1.31/go.mod h1:vLAj7loe5tdg+2wqMvXA3vwujNnv+FxydzCLYYUDkGk=
+github.com/beamfall/plugin-filmtv v0.1.33 h1:LtIO85SR5QfKiWGCKsO32jPuJH9DhrVApo2KVKmRzks=
+github.com/beamfall/plugin-filmtv v0.1.33/go.mod h1:oJOFXc/8SXfq/1SeWD7vBD7aFZSxEo4BCouK5m/Wpn8=
 github.com/beamfall/plugin-karaoke v0.1.18 h1:10kTE7Oa1Pi/J2Qu4AnuMZ2Fu4JHry0CzyU5aymbQ24=
 github.com/beamfall/plugin-karaoke v0.1.18/go.mod h1:JuSo0o9alqSwANGis+fOhZibhW1xrA5bBYc3QUZnT7A=
 github.com/beamfall/plugin-livetv v0.0.6 h1:mzWJrb+2YYN+B5SK8V3yQ6ziYSY8eOLuFW+bb/VLWSs=
