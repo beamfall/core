@@ -52,6 +52,7 @@ import {
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 import { useEventRefresh } from "./Dashboard";
+import { PlaybackCache } from "./PlaybackCache";
 
 function statusTone(status: string): StatusTone {
   const state = jobStatusState(status);
@@ -643,6 +644,8 @@ function JobQueue() {
 // per-job cancel/retry and an inline durable logs view, the live governor
 // posture and the background-worker settings. Normal shows the queue and the
 // low-power switch; the governor posture and tuning are Advanced (CORE-1117).
+// The Playback Rendition Cache (ADR-0057) lives here too: /console/playback-cache
+// redirects to this page, so the page it lands on must show the cache (CORE-0059).
 // Admin-session gated by the Console graph dispatch (the jobs/governor fields
 // require admin).
 export function OperationsControls() {
@@ -650,6 +653,7 @@ export function OperationsControls() {
     <div className="space-y-8">
       <JobQueue />
       <GovernorSettings />
+      <PlaybackCache />
       <Advanced>
         <GovernorStatus />
       </Advanced>
