@@ -7,6 +7,27 @@ async function fetchCaption(url: URL, signal: AbortSignal): Promise<Response> {
   return response;
 }
 
+const FONT_ATTEMPTS = 3;
+const FONT_RETRY_MS = 250;
+
+/**
+ * Fetches one font attachment. The server answers 503 when both extraction
+ * slots stay busy, so a refusal is tried again a few times; one that persists
+ * throws, which switches the track to WebVTT instead of rendering a styled
+ * track without its font (CORE-2911).
+ */
+async function fetchFont(url: string, signal: AbortSignal): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    const response = await fetch(url, { signal, credentials: "same-origin", cache: "no-store" });
+    if (response.ok) return new Uint8Array(await response.arrayBuffer());
+    if (response.status !== 503 || attempt === FONT_ATTEMPTS) {
+      throw new Error("Could not load styled subtitle font");
+    }
+    await new Promise((resolve) => setTimeout(resolve, FONT_RETRY_MS * attempt));
+    signal.throwIfAborted();
+  }
+}
+
 export async function startStyledCaption(
   video: HTMLVideoElement,
   source: string,
@@ -22,7 +43,7 @@ export async function startStyledCaption(
     // Raw sidecars preserve their original encoding on the wire.
     subContent = new TextDecoder("windows-1252").decode(bytes);
   }
-  const fonts: string[] = [];
+  const fontURLs: string[] = [];
   // A muxed track and a raw ASS sidecar both take the fonts attached to the
   // selected media file (CORE-2907).
   const sidecar = url.pathname.includes("/api/media/sidecar/");
@@ -35,10 +56,14 @@ export async function startStyledCaption(
       if (!manifest.ok) throw new Error("Could not load styled subtitle resource");
       const indexes: number[] = await manifest.json();
       for (const index of indexes) {
-        fonts.push(new URL(`${url.pathname}/${index}`, url).href);
+        fontURLs.push(new URL(`${url.pathname}/${index}`, url).href);
       }
     }
   }
+  // One at a time: the server extracts fonts through two shared slots, and the
+  // renderer must not see a font it never received.
+  const fonts: Uint8Array[] = [];
+  for (const fontURL of fontURLs) fonts.push(await fetchFont(fontURL, signal));
   signal.throwIfAborted();
 
   const canvas = document.createElement("canvas");
