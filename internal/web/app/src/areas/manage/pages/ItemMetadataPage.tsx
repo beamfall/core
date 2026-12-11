@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { AssignDialog } from "@/components/assign/AssignDialog";
+import { AudiobookTools } from "@/components/assign/AudiobookTools";
 import { formatOrdinal, ordinalLabels } from "@/components/assign/assignOrdinals";
 import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import { MediaMetadataEditor } from "@/components/beamfall/MediaMetadataEditor";
@@ -159,6 +160,10 @@ export function ItemMetadataPage() {
             <ErrorLine message={ordinalError} />
           </section>
         </ManageSection>
+      )}
+
+      {canAssign && info && (
+        <AudiobookTools key={`${mediaID}:${assignmentRevision}`} mediaID={mediaID} />
       )}
     </div>
   );

@@ -7,6 +7,8 @@ import { activitySecurityStrings } from "./activity-security";
 import { addLibraryKindsStrings } from "./add-library-kinds";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
+import { assignAudiobookStrings } from "./assign-audiobook";
+import { assignPartsStrings } from "./assign-parts";
 import { backupKeyStrings } from "./backup-key";
 import { backupOpsStrings } from "./backup-ops";
 import { backupRetentionStrings } from "./backup-retention";
@@ -144,6 +146,8 @@ export const en = {
   ...migrationUnmatchedStrings.en,
   ...migrationFixmatchStrings.en,
   ...migrationCreateStrings.en,
+  ...assignAudiobookStrings.en,
+  ...assignPartsStrings.en,
   ...metadataManagementStrings.en,
   ...metadataManagementCurationStrings.en,
   ...setupStrings.en,
@@ -240,6 +244,8 @@ export const fr = {
   ...migrationUnmatchedStrings.fr,
   ...migrationFixmatchStrings.fr,
   ...migrationCreateStrings.fr,
+  ...assignAudiobookStrings.fr,
+  ...assignPartsStrings.fr,
   ...metadataManagementStrings.fr,
   ...metadataManagementCurationStrings.fr,
   ...setupStrings.fr,
@@ -336,6 +342,8 @@ export const de = {
   ...migrationUnmatchedStrings.de,
   ...migrationFixmatchStrings.de,
   ...migrationCreateStrings.de,
+  ...assignAudiobookStrings.de,
+  ...assignPartsStrings.de,
   ...metadataManagementStrings.de,
   ...metadataManagementCurationStrings.de,
   ...setupStrings.de,
@@ -432,6 +440,8 @@ export const es = {
   ...migrationUnmatchedStrings.es,
   ...migrationFixmatchStrings.es,
   ...migrationCreateStrings.es,
+  ...assignAudiobookStrings.es,
+  ...assignPartsStrings.es,
   ...metadataManagementStrings.es,
   ...metadataManagementCurationStrings.es,
   ...setupStrings.es,
@@ -528,6 +538,8 @@ export const pt = {
   ...migrationUnmatchedStrings.pt,
   ...migrationFixmatchStrings.pt,
   ...migrationCreateStrings.pt,
+  ...assignAudiobookStrings.pt,
+  ...assignPartsStrings.pt,
   ...metadataManagementStrings.pt,
   ...metadataManagementCurationStrings.pt,
   ...setupStrings.pt,
