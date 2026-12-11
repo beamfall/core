@@ -28,6 +28,7 @@ import { useEngagementEpoch } from "../actions/engagementSync";
 import { AccessRequestControl } from "../components/AccessRequestControl";
 import { CastRow } from "../components/CastRow";
 import { findCachedSectionItem } from "../components/HydratedSection";
+import { MediaBookmarks } from "../components/MediaBookmarks";
 import { MediaChapters } from "../components/MediaChapters";
 import { MediaDetailMoreMenu } from "../components/MediaDetailMoreMenu";
 import { MediaMoreRows } from "../components/MediaMoreRows";
@@ -908,6 +909,8 @@ export function MediaDetailPage() {
             playable={!askOnly}
           />
         )}
+
+        {media && isAudio && <MediaBookmarks mediaID={mediaId} playable={!askOnly} />}
 
         {media && <MediaRelationRows mediaID={mediaId} />}
 
