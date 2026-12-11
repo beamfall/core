@@ -3438,6 +3438,16 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	if boundEntry {
 		keepTitle = true
 	}
+	if boundEntry {
+		// The downloaded file replaces the range cache a stream of the entry
+		// left behind, which would otherwise hold the Media's file slot
+		// (CORE-3039).
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM media_file WHERE media_id = ? AND provisional = 1
+		`, mediaID); err != nil {
+			return Media{}, MediaFile{}, false, err
+		}
+	}
 	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, imported, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
 		return Media{}, MediaFile{}, false, err
@@ -3509,7 +3519,8 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 
 // subscriptionEntryMediaForPathTx returns the untrashed, still file-less
 // Media of the Library's feed entry whose recorded download path is path, or
-// "" when none is.
+// "" when none is. A provisional range-cache row from streaming the entry
+// does not count as a file (CORE-3039).
 func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, path string) (MediaID, error) {
 	var mediaID MediaID
 	err := tx.QueryRowContext(ctx, `
@@ -3518,7 +3529,8 @@ func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID 
 		JOIN subscription s ON s.id = se.subscription_id
 		JOIN media m ON m.id = se.media_id
 		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM media_file mf WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL)
+		  AND NOT EXISTS (SELECT 1 FROM media_file mf
+		    WHERE mf.media_id = se.media_id AND mf.missing_at_ms IS NULL AND mf.provisional = 0)
 		ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid
 		LIMIT 1
 	`, path, libraryID, libraryID).Scan(&mediaID)

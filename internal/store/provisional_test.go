@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -595,5 +596,44 @@ func TestRegisterProvisionalCompensationRemovesUnboundAttachedRow(t *testing.T) 
 	}
 	if _, err := st.Media(ctx, mediaID, LibraryFilter{AllLibraries: true, Revealed: true}); err == nil {
 		t.Fatal("unbound Media survived compensation of a new registration")
+	}
+}
+
+// A policy download of an entry that was range-played first binds to the
+// entry's Media: the provisional range cache neither hides the entry from
+// the scan nor keeps the downloaded file from its slot (CORE-3039).
+func TestDownloadAfterRangePlayBindsToEntryMedia(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	guid := "sub-1\x00entry-ranged"
+	mediaID := seedFilelessEntryMedia(t, st, guid, true)
+	if _, _, err := st.RegisterProvisionalMedia(ctx, ProvisionalMedia{
+		LibraryID: "library-local", GUID: guid, Title: "T", TeePath: filepath.Join(t.TempDir(), "range.partial"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finalPath := filepath.Join(t.TempDir(), "episode.mp3")
+	if err := os.WriteFile(finalPath, []byte("episode"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		UPDATE subscription_entry SET download_state = 'queued', download_path = ? WHERE media_id = ?
+	`, finalPath, mediaID); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+		LibraryID: "library-local", Path: finalPath, Title: "episode",
+		Container: "mp3", Codec: "mp3", Class: MediaClassAudio, ContentFingerprint: "sha256:ranged",
+	})
+	if err != nil || media.ID != mediaID {
+		t.Fatalf("ImportMediaFile = %s, %v; want the entry Media %s", media.ID, err, mediaID)
+	}
+	entry, _, found, err := st.SubscriptionEntryForMedia(ctx, mediaID)
+	if err != nil || !found || !entry.Downloaded || entry.DownloadState != EntryDownloadDownloaded {
+		t.Fatalf("entry = %+v, %v, %v; want downloaded", entry, found, err)
+	}
+	files, err := st.MediaFilesForMedia(ctx, mediaID, LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || len(files) != 1 || files[0].Path != finalPath || IsProvisionalMediaFile(files[0]) {
+		t.Fatalf("files = %+v, %v; want only the downloaded file", files, err)
 	}
 }

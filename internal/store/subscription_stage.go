@@ -159,7 +159,8 @@ func bindStagedSubscriptionEntryTx(ctx context.Context, tx *sql.Tx, libraryID Li
 		JOIN media m ON m.id = se.media_id
 		WHERE s.library_id = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
 		  AND r.path = '' AND r.seen_at_ms > 0 AND se.download_state = 'queued' AND se.download_path = ''
-		  AND NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL)
+		  AND NOT EXISTS (SELECT 1 FROM media_file f
+		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
 	`, libraryID, libraryID)
 	if err != nil {
 		return "", err
