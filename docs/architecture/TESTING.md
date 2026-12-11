@@ -286,7 +286,8 @@ reason for each. Records are local, under the common git directory in `gate-step
 after seven days. `tools/gate/gate_step_reuse_test.sh` proves these rules.
 
 **Machine gate slot.** One full gate runs at a time per user on a machine, across every repository
-and worktree. `make gate` queues for the slot in `script/gate-slot.py` before it does any work and
+and worktree. `make gate` runs its seconds-long prelude (the web E2E runner self-test, the seeded-red
+controls and the pin freshness checks), then queues for the slot in `script/gate-slot.py` and
 runs when the gates that arrived before it have ended. While it waits it prints who holds the slot
 (repository, branch, head, pid, elapsed time, command) and its own place in the queue.
 `python3 script/gate-slot.py --status` shows the same from any shell, and `--no-wait` or
@@ -318,7 +319,13 @@ can start during that cleanup. And a preflight never queues, so a Mac preflight 
 to a gate; run core preflights on wsl.
 
 Other repositories share the slot by starting their gate through core's script
-(`python3 <core>/script/gate-slot.py -- make gate`). `script/gate_slot_test.py` proves the order,
+(`python3 <core>/script/gate-slot.py -- make gate`). beamfall-apple (CORE-1581), beamfall-apple-ui
+(CORE-1582), beamfall-android-ui and beamfall-android do this inside their own `make gate`, and every
+plugin repository inside its `script/gate.sh` (a full gate only; named steps and self-test runs do
+not queue): the cheap checks run first and stop at the first red, then the rest runs under the slot,
+and without a core checkout the gate says so and runs without it. beamfall-android takes its own
+repository gate capacity inside the slot. Each proves that with `script/gate_slot_test.sh`.
+`script/gate_slot_test.py` proves the order,
 the refusal, the reclaim of a dead holder and the coordinator's use of the slot.
 
 ## 10. Web UI E2E goldens
