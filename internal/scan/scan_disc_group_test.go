@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -269,18 +270,34 @@ func TestScanTrashesMediaEmptiedWhenDiscsRegroup(t *testing.T) {
 		}
 		titles[foldedMedia[folded].Title] = true
 
-		found := map[store.MediaID]bool{}
-		for title := range titles {
-			hits, err := st.SearchMedia(ctx, filter, title, 50)
-			if err != nil {
-				t.Fatal(err)
+		searchFindsOnlyFolded := func(step string) {
+			t.Helper()
+			found := map[store.MediaID]bool{}
+			for title := range titles {
+				hits, err := st.SearchMedia(ctx, filter, title, 50)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, hit := range hits {
+					found[hit.ID] = true
+				}
 			}
-			for _, hit := range hits {
-				found[hit.ID] = true
+			if len(found) != 1 || !found[folded] {
+				t.Fatalf("workers=%d %s: search over titles %v found %v, want only the folded Media %q", workers, step, slices.Collect(maps.Keys(titles)), found, folded)
 			}
 		}
-		if len(found) != 1 || !found[folded] {
-			t.Fatalf("workers=%d search over titles %v found %v, want only the folded Media %q", workers, slices.Collect(maps.Keys(titles)), found, folded)
+		searchFindsOnlyFolded("after regroup")
+
+		// CORE-4249: restoring an emptied Media from Trash is refused like a
+		// combine or pairing tombstone, so it never returns empty to search.
+		for id := range seeded {
+			if id == folded {
+				continue
+			}
+			if err := st.RestoreMedia(ctx, id, filter); !errors.Is(err, store.ErrRestoreMergedVersion) {
+				t.Fatalf("workers=%d restore emptied Media %q = %v, want ErrRestoreMergedVersion", workers, id, err)
+			}
 		}
+		searchFindsOnlyFolded("after restore")
 	}
 }

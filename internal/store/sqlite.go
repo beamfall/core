@@ -3848,7 +3848,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	}
 	var trashed []MediaID
 	if trashEmptied {
-		trashed, err = trashEmptiedMediaTx(ctx, tx, sources, now)
+		trashed, err = trashEmptiedMediaTx(ctx, tx, mediaID, sources, now)
 		if err != nil {
 			return Media{}, nil, false, nil, err
 		}
@@ -3859,9 +3859,23 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	return media, files, created, trashed, nil
 }
 
+// opKindRegroupParts journals a scan regroup that moved every file of a Media
+// onto another Media and left it in Trash as an empty tombstone (CORE-3092).
+// Like a motion pairing, the tombstone is not restorable on its own while its
+// files play elsewhere (mergedAsVersion), and the regroup is not undoable as a
+// batch: the next scan would only regroup again.
+const opKindRegroupParts = "regroup-parts"
+
+// regroupItemState is the journal entry of one regroup tombstone: the Media
+// its files moved to.
+type regroupItemState struct {
+	Survivor MediaID `json:"survivor"`
+}
+
 // trashEmptiedMediaTx moves to Trash each of ids that no longer owns any file
-// row, missing ones included, and returns those it moved.
-func trashEmptiedMediaTx(ctx context.Context, tx *sql.Tx, ids []MediaID, now time.Time) ([]MediaID, error) {
+// row, missing ones included, journals those it moved as one regroup batch
+// onto survivor, and returns them.
+func trashEmptiedMediaTx(ctx context.Context, tx *sql.Tx, survivor MediaID, ids []MediaID, now time.Time) ([]MediaID, error) {
 	var trashed []MediaID
 	for _, id := range ids {
 		var empty bool
@@ -3879,6 +3893,25 @@ func trashEmptiedMediaTx(ctx context.Context, tx *sql.Tx, ids []MediaID, now tim
 		}
 		if moved {
 			trashed = append(trashed, id)
+		}
+	}
+	if len(trashed) == 0 {
+		return nil, nil
+	}
+	batchID, err := newBatchID()
+	if err != nil {
+		return nil, err
+	}
+	if err := insertBatchTx(ctx, tx, batchID, opKindRegroupParts, now); err != nil {
+		return nil, err
+	}
+	journal, err := json.Marshal(regroupItemState{Survivor: survivor})
+	if err != nil {
+		return nil, err
+	}
+	for seq, id := range trashed {
+		if err := appendBatchItemTx(ctx, tx, batchID, seq, id, journal); err != nil {
+			return nil, err
 		}
 	}
 	return trashed, nil
