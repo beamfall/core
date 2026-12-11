@@ -18,6 +18,7 @@ import {
   SurfaceHeading,
 } from "@/components/beamfall/surface";
 import { ErrorState } from "@/components/beamfall/workbench";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   endAdminSession,
   fetchAdminSession,
@@ -292,8 +293,22 @@ export function AdminGate({
     );
   }
 
+  // The Admin Session read is in flight: the unlock card's shape, never bare
+  // text. Inert skeletons, so nothing here takes focus (state-families §1).
   if (active === null) {
-    return <p className="text-sm text-muted-foreground">{t("loading")}</p>;
+    return (
+      <PageShell embedded>
+        <GlassCard>
+          <div aria-busy="true" data-state="admin-session-pending" className="space-y-4">
+            <span className="sr-only">{t("loading")}</span>
+            <Skeleton className="h-7 w-56 max-w-full" />
+            <Skeleton className="h-4 w-80 max-w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-32" />
+          </div>
+        </GlassCard>
+      </PageShell>
+    );
   }
 
   if (reason) {
