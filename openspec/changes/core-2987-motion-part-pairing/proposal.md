@@ -27,7 +27,7 @@ to its still (PHOTOS-LIVE-PAIRING-1).
 ## Impact
 
 - Core store, scan, GraphQL and the web viewer. Additive wire change: `Media.motionPart`;
-  goldens are regenerated and the wire contract version is not yet published. Native clients
-  and the Ambient loop are follow-ups.
+  the conformance goldens are regenerated once by stack 8 with client-core-wire 3.28.0.
+  Native clients, the Ambient loop and the plugin-photos side are follow-ups.
 - Pairing by Apple ContentIdentifier needs the identifier read from MakerNote and QuickTime
   metadata. It is a follow-up. `pairing_key` records the method (`basename`), never a path.
