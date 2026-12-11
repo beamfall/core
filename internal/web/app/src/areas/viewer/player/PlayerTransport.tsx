@@ -252,6 +252,7 @@ export function PlayerTransport({
   listening?: (
     container: React.RefObject<HTMLElement | null>,
     side: "left" | "top",
+    playhead: { position: number; seek: (seconds: number) => void },
   ) => React.ReactNode;
   /**
    * The sleep timer row for an item without the audio stage (CORE-3696), drawn
@@ -1346,7 +1347,7 @@ export function PlayerTransport({
                   {t("playbackSettings")}
                 </p>
                 {/* The audio stage has its own persisted Speed control (CORE-2960). */}
-                {audioStage && listening?.(layerRef, menuSide)}
+                {audioStage && listening?.(layerRef, menuSide, { position: current, seek: seekTo })}
                 {!audioStage && (
                   <label className="bf-settings-row">
                     <span aria-hidden="true" className="bf-settings-tile">

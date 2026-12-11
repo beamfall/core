@@ -24,6 +24,14 @@ import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { ExtensionRequestControl } from "../components/ExtensionRequestControl";
 import { RadioTuning } from "../components/StartRadio";
+import {
+  addBookmark,
+  type Bookmark,
+  bookmarksFor,
+  bookmarksKey,
+  encodeBookmarks,
+  removeBookmark,
+} from "../lib/bookmarks";
 import { mediaPath } from "../lib/mediaAddress";
 import {
   beginQueueAdvance,
@@ -2040,6 +2048,27 @@ function FeaturePlayer({
     },
     [storePrefs, speedKey, speed, mediaSpeed],
   );
+  // Bookmarks of this item roam with the Profile in one preference (CORE-3703).
+  const bookmarkKey = bookmarksKey(mediaId || "");
+  const bookmarks = useMemo(() => bookmarksFor(clientPrefs, mediaId || ""), [clientPrefs, mediaId]);
+  const saveBookmarks = useCallback(
+    (next: Bookmark[]) => {
+      if (bookmarkKey) storePrefs([{ key: bookmarkKey, value: encodeBookmarks(next) }]);
+    },
+    [storePrefs, bookmarkKey],
+  );
+  const addBookmarkAt = useCallback(
+    (position: number, note: string) => {
+      const next = addBookmark(bookmarks, position, note, Date.now());
+      if (next) saveBookmarks(next);
+      return next !== null;
+    },
+    [bookmarks, saveBookmarks],
+  );
+  const deleteBookmark = useCallback(
+    (bookmark: Bookmark) => saveBookmarks(removeBookmark(bookmarks, bookmark)),
+    [bookmarks, saveBookmarks],
+  );
   const setContainerSkip = useCallback(
     (edge: ContainerSkipEdge, seconds: number) => {
       const key = containerSkipKey(edge, collectionID);
@@ -2358,10 +2387,14 @@ function FeaturePlayer({
               <PlayerTransport
                 listening={
                   listening
-                    ? (container, side) => (
+                    ? (container, side, playhead) => (
                         <ListeningControls
                           container={container}
                           side={side}
+                          bookmarks={bookmarks}
+                          onAddBookmark={(note) => addBookmarkAt(playhead.position, note)}
+                          onPlayBookmark={(bookmark) => playhead.seek(bookmark.positionSeconds)}
+                          onDeleteBookmark={deleteBookmark}
                           speed={speed}
                           onSpeedPreview={previewSpeed}
                           onSpeed={setSpeed}

@@ -196,3 +196,51 @@ func TestMediaSpeedPrefsAreScopedPerProfile(t *testing.T) {
 		t.Fatalf("after clearing the book speed: %+v", owner)
 	}
 }
+
+// Audiobook bookmarks (CORE-3703, contracts/listening-playback) live in one
+// per-Media preference of the Profile. The published limits fit the store's:
+// a full list is accepted, another Profile neither reads nor overwrites it,
+// and an empty value clears it.
+func TestBookmarkPrefsAreScopedPerProfile(t *testing.T) {
+	store := openSeeded(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	key := "playback.bookmarks.media.media%2Fbook-1"
+
+	// 50 entries of an 80-character note: the largest list the contract allows
+	// before the 4096-byte value limit stops a client.
+	entries := make([]string, 0, 50)
+	for i := 0; i < 50; i++ {
+		entries = append(entries, `[3600.5,"`+strings.Repeat("n", 40)+`",1790000000000]`)
+	}
+	full := "[" + strings.Join(entries[:30], ",") + "]"
+	if len(full) > 4096 {
+		t.Fatalf("fixture value is %d bytes", len(full))
+	}
+	if err := store.SetClientPref(ctx, "profile-default", key, full, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClientPref(ctx, "profile-managed", key, `[[5,"",1]]`, now); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := store.ClientPrefs(ctx, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prefs) != 1 || prefs[0].Key != key || prefs[0].Value != full {
+		t.Fatalf("owner prefs = %+v", prefs)
+	}
+	if err := store.SetClientPref(ctx, "profile-default", key, "["+strings.Repeat(`[1,"",1],`, 700)+"]", now); err == nil {
+		t.Fatal("a value past the 4096-byte limit was accepted")
+	}
+	if err := store.SetClientPref(ctx, "profile-default", key, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if prefs, _ = store.ClientPrefs(ctx, "profile-default"); len(prefs) != 0 {
+		t.Fatalf("after deleting the last bookmark: %+v", prefs)
+	}
+	other, err := store.ClientPrefs(ctx, "profile-managed")
+	if err != nil || len(other) != 1 || other[0].Value != `[[5,"",1]]` {
+		t.Fatalf("other profile prefs = %+v, %v", other, err)
+	}
+}
