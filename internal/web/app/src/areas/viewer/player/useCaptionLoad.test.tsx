@@ -313,4 +313,62 @@ describe("styled caption selection", () => {
     expect(startStyledCaption).not.toHaveBeenCalled();
     expect(captionElement(video, styledTrack.id)?.getAttribute("src")).toBe(styledTrack.url);
   });
+
+  describe("picture-in-picture (CORE-2908)", () => {
+    let pipElement: Element | null = null;
+    beforeEach(() => {
+      pipElement = null;
+      Object.defineProperty(document, "pictureInPictureElement", {
+        configurable: true,
+        get: () => pipElement,
+      });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(document, "pictureInPictureElement");
+    });
+
+    it("shows the WebVTT track while in picture-in-picture and restores styling on exit", async () => {
+      const video = setup();
+      attachCaptionElements(video, [styledTrack], "en");
+      const element = captionElement(video, styledTrack.id);
+      const cueTrack = { mode: "disabled" };
+      Object.defineProperty(element, "track", { value: cueTrack });
+      await act(async () => showCaptionElement(video, styledTrack.id));
+      expect(startStyledCaption).toHaveBeenCalledOnce();
+      const first = startStyledCaption.mock.calls[0]?.[2];
+
+      pipElement = video;
+      await act(async () => void video.dispatchEvent(new Event("enterpictureinpicture")));
+      expect(first?.aborted).toBe(true);
+      expect(element?.getAttribute("src")).toBe(styledTrack.url);
+      expect(cueTrack.mode).toBe("showing");
+
+      pipElement = null;
+      await act(async () => void video.dispatchEvent(new Event("leavepictureinpicture")));
+      expect(startStyledCaption).toHaveBeenCalledTimes(2);
+      expect(startStyledCaption.mock.calls[1]?.[2].aborted).toBe(false);
+      expect(cueTrack.mode).toBe("hidden");
+    });
+
+    it("starts a track picked in picture-in-picture as WebVTT", async () => {
+      const video = setup();
+      attachCaptionElements(video, [styledTrack], "en");
+      pipElement = video;
+      await act(async () => showCaptionElement(video, styledTrack.id));
+      expect(startStyledCaption).not.toHaveBeenCalled();
+      expect(captionElement(video, styledTrack.id)?.getAttribute("src")).toBe(styledTrack.url);
+    });
+
+    it("leaves a WebVTT fallback alone when picture-in-picture ends", async () => {
+      const video = setup();
+      attachCaptionElements(video, [styledTrack], "en");
+      startStyledCaption.mockRejectedValueOnce(new Error("WASM failed"));
+      await act(async () => showCaptionElement(video, styledTrack.id));
+      pipElement = video;
+      await act(async () => void video.dispatchEvent(new Event("enterpictureinpicture")));
+      pipElement = null;
+      await act(async () => void video.dispatchEvent(new Event("leavepictureinpicture")));
+      expect(startStyledCaption).toHaveBeenCalledOnce();
+    });
+  });
 });
