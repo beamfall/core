@@ -8,7 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -115,5 +117,104 @@ func TestScanLogsQueuedItemsAsInformation(t *testing.T) {
 	}
 	if got := unidentifiableMessage(result.Unidentified); got != "" {
 		t.Fatalf("message suffix = %q, want none for queued items", got)
+	}
+}
+
+// TestScanJobCountsHeldFileIdentifyOutcomeOnceAcrossCancellation (CORE-3094):
+// a file completed while a multi-part group is pending is held behind the
+// resume point, so a resumed run walks it again through the fast path and
+// runs identification again. The cancellation checkpoint must exclude the
+// held file's outcome so the finished scan counts each Media once.
+func TestScanJobCountsHeldFileIdentifyOutcomeOnceAcrossCancellation(t *testing.T) {
+	// feature:scan-pipeline
+	root := t.TempDir()
+	for _, name := range []string{"00.mp3", "01.mp3", "02.jpg", "03.mp3"} {
+		writeScanFile(t, root, name, []byte(name))
+	}
+	st := storetest.Open(t)
+	library := partsLibrary(t, st)
+	job, err := NewJob(JobRequest{
+		ID:        "job-held-identify-outcome",
+		LibraryID: library,
+		Root:      root,
+		CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EnqueueJob(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	identifier := outcomeIdentifier{outcome: IdentifyOutcome{Reason: IdentifySkippedNoScraper}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancelled := jobs.NewRegistry(st, "worker-cancelled")
+	cancelled.Register(JobKind, Handler(st, nil, nil, map[string]FilenameParser{
+		"parts": cancellingPartsParser{cancelAt: "03.mp3", cancel: cancel},
+	}, nil, identifier))
+	if _, err := cancelled.RunOne(ctx, nil, time.Now().UTC()); err != nil {
+		t.Fatalf("cancelled run: %v", err)
+	}
+
+	resumed := jobs.NewRegistry(st, "worker-resumed")
+	resumed.Register(JobKind, Handler(st, nil, nil, map[string]FilenameParser{
+		"parts": cancellingPartsParser{},
+	}, nil, identifier))
+	if _, err := resumed.RunOne(context.Background(), nil, time.Now().UTC()); err != nil {
+		t.Fatalf("resumed run: %v", err)
+	}
+
+	done, err := st.Job(context.Background(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != store.JobStatusCompleted {
+		t.Fatalf("status = %q error=%q, want completed", done.Status, done.Error)
+	}
+	checkpoint, err := checkpointFromJob(done.Checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, group := range checkpoint.Unidentified {
+		total += group.Count
+	}
+	if total != 3 {
+		t.Fatalf("unidentified total = %d (%+v), want 3 (one per Media)", total, checkpoint.Unidentified)
+	}
+}
+
+func TestIdentifyTallySnapshotExcluding(t *testing.T) {
+	// feature:scan-pipeline
+	var nilTally *identifyTally
+	if got := nilTally.snapshotExcluding([]string{"/a"}); got != nil {
+		t.Fatalf("nil tally snapshotExcluding = %+v, want nil", got)
+	}
+
+	seeded := IdentifyGroup{Plugin: "p1", Class: "audio", Reason: IdentifySkippedNoScraper, Count: 1, Example: "/seed.mp3"}
+	tally := newIdentifyTally([]IdentifyGroup{seeded})
+	tally.note(IdentifyGroup{Plugin: "p1", Class: "audio", Reason: IdentifySkippedNoScraper, Example: "/held-audio.mp3"})
+	tally.note(IdentifyGroup{Plugin: "p1", Class: "image", Reason: IdentifySkippedNoScraper, Example: "/held-image.jpg"})
+
+	// Excluding both held paths drops the image group to zero and leaves only
+	// the seeded count for audio; duplicate and unknown paths are ignored.
+	excluded := tally.snapshotExcluding([]string{"/held-audio.mp3", "/held-audio.mp3", "/held-image.jpg", "/unknown.mp3"})
+	wantExcluded := []IdentifyGroup{seeded}
+	if len(excluded) != 1 || excluded[0] != wantExcluded[0] {
+		t.Fatalf("snapshotExcluding = %+v, want %+v", excluded, wantExcluded)
+	}
+
+	// snapshotExcluding must not mutate the tally: full snapshot keeps all three.
+	full := tally.snapshot()
+	if len(full) != 2 || full[0].Count != 2 || full[1].Count != 1 {
+		t.Fatalf("snapshot after snapshotExcluding = %+v, want counts [2, 1]", full)
+	}
+
+	// Dropping every recorded group yields nil, matching snapshot().
+	onlyHeld := newIdentifyTally(nil)
+	onlyHeld.note(IdentifyGroup{Plugin: "p1", Class: "image", Reason: IdentifySkippedNoScraper, Example: "/only.jpg"})
+	if got := onlyHeld.snapshotExcluding([]string{"/only.jpg"}); got != nil {
+		t.Fatalf("snapshotExcluding all = %+v, want nil", got)
 	}
 }

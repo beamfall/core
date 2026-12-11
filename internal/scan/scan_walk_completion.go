@@ -261,6 +261,7 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 		if compareWalkOrder(s.req.Root, held.path, checkpoint.LastPath) <= 0 {
 			continue
 		}
+		checkpoint.rewalked = append(checkpoint.rewalked, held.path)
 		if recounted[held.path] {
 			if held.tally.added {
 				checkpoint.FilesAdded--
