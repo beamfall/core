@@ -1,0 +1,113 @@
+package graph
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	sdk "github.com/beamfall/plugin-sdk"
+
+	"github.com/beamfall/core/internal/identify"
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/scrape"
+	"github.com/beamfall/core/internal/store"
+)
+
+const fixMatchParentPreviewQuery = `query($mediaID: String!, $parentKey: String, $sequence: String, $index: Int) {
+	fixMatchPreview(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey) { field }
+}`
+
+const fixMatchParentMutation = `mutation($mediaID: String!, $parentKey: String, $sequence: String, $index: Int) {
+	fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey) { title }
+}`
+
+// A Fix Match on a parent row (CORE-3814) checks the parentKey and the
+// ordinal against the candidate's child listings before it looks anything
+// up, then keeps the parent with the stored ordinal.
+func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.RequestURI() {
+		case "/api/v1/candidates/42/groups":
+			http.ServeFile(w, r, "testdata/fix-match-children/level-1.json")
+		case "/api/v1/candidates/42/groups/0/items/0?index=0":
+			http.ServeFile(w, r, "testdata/fix-match-children/level-2.json")
+		case "/api/v1/title/42":
+			_, _ = w.Write([]byte(`{"name":"Opening","overview":"From the chosen group","year":2023}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	handler, st := newIdentifyTestHandler(t, func(bundle *plugin.Bundle) {
+		spec := &bundle.Scrapers[0]
+		spec.MinRequestIntervalMS = 1
+		spec.Children = []sdk.ChildListing{
+			{
+				Level: "group", ListTemplate: "/candidates/{id}/groups",
+				ItemsPath: "data.groups[?type.type=official]", Key: "key", Label: "name",
+				Sequence: "number", Index: "index", MaxItems: 2,
+			},
+			{
+				Level: "item", ListTemplate: "/candidates/{id}/groups/{parent}/items/{sequence}?index={index}",
+				ItemsPath: "$", Key: "key", Label: "name", Sequence: "number", Index: "index",
+			},
+		}
+	})
+	engine := scrape.New(scrape.WithInsecureLoopback())
+	handler.SetIdentify(identify.NewService(engine, fixtureScraperBundles{handler.plugins, server.URL + "/api/v1"}, st))
+	library, err := st.CreateLibrary(t.Context(), "Parent fixture", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(t.Context(), store.ImportMediaFile{
+		LibraryID: library.ID, Path: "/fixtures/parent.mkv", Title: "Parent",
+		Container: "mkv", Codec: "h264", ContentFingerprint: "sha256:parent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := func(parent, sequence, index any) map[string]any {
+		return map[string]any{"mediaID": string(media.ID), "parentKey": parent, "sequence": sequence, "index": index}
+	}
+
+	for _, tc := range []struct {
+		name                    string
+		parent, sequence, index any
+		message                 string
+	}{
+		{name: "unknown parent", parent: "missing", sequence: "2", index: 1, message: "parentKey was not returned by the previous level"},
+		{name: "invalid parent", parent: "a/b", sequence: "2", index: 1, message: "invalid parentKey"},
+		{name: "empty parent", parent: "", sequence: "2", index: 1, message: "invalid parentKey"},
+		{name: "ordinal not under parent", parent: "0", sequence: "2", index: 9, message: "ordinal is not a row under parentKey"},
+		{name: "parent without ordinal", parent: "0", message: "parentKey needs a sequence or index"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, query := range []string{fixMatchParentPreviewQuery, fixMatchParentMutation} {
+				resp := postGraphJSON(t, handler, authorizeManager, query, vars(tc.parent, tc.sequence, tc.index))
+				if len(resp.Errors) != 1 || resp.Errors[0].Extensions.Code != ErrorCodeInvalid || resp.Errors[0].Message != tc.message {
+					t.Fatalf("errors = %#v, want invalid %q", resp.Errors, tc.message)
+				}
+			}
+		})
+	}
+	if ordinal, err := st.MediaOperatorOrdinal(t.Context(), media.ID); err != nil || ordinal != nil {
+		t.Fatalf("ordinal after refusals = %+v, %v; want none", ordinal, err)
+	}
+
+	var diff []FixMatchFieldDiff
+	execGraph(t, handler, authorizeManager, fixMatchParentPreviewQuery, vars("0", "2", 1), "fixMatchPreview", &diff)
+	if len(diff) == 0 {
+		t.Fatal("preview on a listed row proposed no change")
+	}
+	var applied MediaInfo
+	execGraph(t, handler, authorizeManager, fixMatchParentMutation, vars("0", "2", 1), "fixMatch", &applied)
+	if applied.Title != "Opening" {
+		t.Fatalf("applied title = %q", applied.Title)
+	}
+	ordinal, err := st.MediaOperatorOrdinal(t.Context(), media.ID)
+	if want := (store.MediaOrdinal{Sequence: "2", Index: 1, Parent: "0"}); err != nil || ordinal == nil || *ordinal != want {
+		t.Fatalf("stored ordinal = %+v, %v; want %+v", ordinal, err, want)
+	}
+	// A row with no sequence matches an ordinal that names only its index.
+	execGraph(t, handler, authorizeManager, fixMatchParentPreviewQuery, vars("0", nil, 3), "fixMatchPreview", &diff)
+}
