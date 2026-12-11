@@ -197,6 +197,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"MediaFilesForMedia":                      {},
 	"MediaIsLive":                             {}, // read-only Live Source flag for Media.live (ADR-0244 D2)
 	"MediaLibraryID":                          {},
+	"MediaOrientationOverride":                {}, // read-only stored rotation for Media.rotation (CORE-2991)
 	"FollowNewEntryRoute":                     {},
 	"MediaForEntity":                          {},
 	"MediaHolderLinksBatch":                   {},
