@@ -700,6 +700,18 @@ func conformanceSeed(dataDir string) seedData {
 		seed.seedFileContent = append(seed.seedFileContent, seedFile{path: path, content: []byte{f.content}})
 	}
 	seed.artwork = conformanceArtwork(dataDir)
+	// A two-level container (CORE-2035): an outer container whose ordered
+	// child is an inner container holding ordered Media, so the entity page
+	// has a container-of-containers to render. Names stay domain-agnostic
+	// (vocabulary firewall).
+	seed.entities = append(seed.entities,
+		Entity{ID: "entity-sample-collection", LibraryID: "library-local", Kind: "container", Title: "Sample Collection"},
+		Entity{ID: "entity-sample-part", LibraryID: "library-local", Kind: "container", Title: "Sample Part"},
+	)
+	seed.relations = append(seed.relations,
+		EntityRelation{FromEntityID: "entity-sample-collection", Name: "contains", ToEntityID: "entity-sample-part", SortOrder: intPtr(1)},
+		EntityRelation{FromEntityID: "entity-sample-part", Name: "contains", ToMediaID: "media-alpha", SortOrder: intPtr(1)},
+	)
 	return seed
 }
 
