@@ -917,13 +917,9 @@ func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req
 	if len(targets) > fixMatchPlanMaxDecisions {
 		return FixMatchPlanInfo{}, errFixMatchPlanTooLarge
 	}
-	revisions, err := h.store.MediaIdentificationRevisions(ctx, media.ID)
+	latest, err := h.identify.LatestIdentificationRevision(ctx, media.ID)
 	if err != nil {
 		return FixMatchPlanInfo{}, err
-	}
-	var latest store.IdentificationRevision
-	if len(revisions) > 0 {
-		latest = revisions[len(revisions)-1]
 	}
 	sortedLocks := slices.Clone(locks)
 	slices.SortFunc(sortedLocks, func(a, b store.MediaFieldLock) int { return strings.Compare(a.Field, b.Field) })

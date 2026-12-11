@@ -401,6 +401,8 @@ var clientErrorCodes = map[string]ErrorCode{
 	"the previous offline pack build is still finishing; retry shortly":                    ErrorCodeConflict,
 	"artwork changed while the pick was prepared; try again":                               ErrorCodeConflict, // CORE-3748
 	"the Fix Match plan is stale; plan it again":                                           ErrorCodeConflict,
+	"planToken is not a Fix Match plan token":                                              ErrorCodeInvalid,
+	"decide keep or clear exactly once for every planned field":                            ErrorCodeInvalid,
 	"queue has items; pass confirmReplace to replace it":                                   ErrorCodeConflict,
 	"eventID and expectedHistoryToken must be sent together":                               ErrorCodeInvalid,   // CORE-3619
 	"eventID is too long":                                                                  ErrorCodeInvalid,   // CORE-3619

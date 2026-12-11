@@ -693,6 +693,22 @@ type identificationRevisionReader interface {
 	MediaIdentificationRevisions(context.Context, store.MediaID) ([]store.IdentificationRevision, error)
 }
 
+// LatestIdentificationRevision is the Media's newest identification revision,
+// or the zero revision when none is recorded or the store keeps none. A Fix
+// Match plan binds it, so any identification committed after planning stales
+// the plan (CORE-0707).
+func (s *Service) LatestIdentificationRevision(ctx context.Context, mediaID store.MediaID) (store.IdentificationRevision, error) {
+	reader, ok := s.store.(identificationRevisionReader)
+	if !ok {
+		return store.IdentificationRevision{}, nil
+	}
+	revisions, err := reader.MediaIdentificationRevisions(ctx, mediaID)
+	if err != nil || len(revisions) == 0 {
+		return store.IdentificationRevision{}, err
+	}
+	return revisions[len(revisions)-1], nil
+}
+
 type mediaVisibilityChecker interface {
 	Media(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
 }
