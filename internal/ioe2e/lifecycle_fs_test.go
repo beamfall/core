@@ -5,6 +5,8 @@ package ioe2e
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,8 +174,14 @@ func TestFsStoreBackupJourney(t *testing.T) {
 	if !strings.HasPrefix(manifest, dest) {
 		t.Fatalf("backup manifest %s is not under requested dest %s", manifest, dest)
 	}
-	// A catalog.db snapshot sits alongside the manifest in the archive dir.
-	requireNonEmptyFile(t, filepath.Join(filepath.Dir(manifest), "catalog.db"))
+	// The archive dir holds the sealed envelope (the returned "manifest") and
+	// its receipt; plaintext database snapshots must not be left beside them.
+	requireNonEmptyFile(t, filepath.Join(filepath.Dir(manifest), "receipt.json"))
+	for _, plain := range []string{"catalog.db", "events.db", "manifest.json"} {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(manifest), plain)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("plaintext %s present in sealed backup dir (err=%v)", plain, err)
+		}
+	}
 }
 
 // TestFsLibencryptAtRestJourney provisions and seals an Encrypted Library
