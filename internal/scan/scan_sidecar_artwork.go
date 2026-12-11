@@ -689,28 +689,63 @@ func (s *scanWalkState) topLevelFolder(mediaPath string) string {
 // that was removed, renamed or now shared by two media files, and a pending
 // marker left by an interrupted import.
 func (s *scanWalkState) applyDeferredArtwork() {
+	ctx, stopping, cancel := s.deferredArtworkContext()
+	defer cancel()
+	// A stopping scan writes only to the store and the local artwork cache.
+	// Work that reads the share (decoding an embedded poster, statting and
+	// importing a container sidecar) cannot be cancelled once it starts, so
+	// it would outlast the grace; it is dropped (CORE-2430). Dropping the
+	// imports also keeps a flush after a lost lease from racing the scan that
+	// took the library over: an import is not fenced by observedAt, as a
+	// release is.
+	var unfinished map[store.MediaID]bool
+	if stopping {
+		unfinished = s.unfinishedMedia()
+	}
+	// The call in flight when the grace runs out is dropped like the ones
+	// after it, not logged as a failure.
+	graceExpired := func(err error) bool {
+		return stopping && errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil
+	}
+	dropped := 0
 	for key := range s.localReleases {
-		if s.localMatched[key] {
+		if s.localMatched[key] || unfinished[key.media] {
+			continue
+		}
+		if ctx.Err() != nil {
+			dropped++
 			continue
 		}
 		if embedded, ok := s.localArtwork.(embeddedPosterRefresher); ok && s.folderPosters && key.slot == "poster" {
-			ctx, cancel := context.WithTimeout(s.ctx, probeTimeout)
-			err := embedded.RefreshEmbeddedPoster(store.WithArtworkOwner(ctx, s.req.LibraryID), key.media, s.startedAt)
-			cancel()
+			if stopping {
+				dropped++
+				continue
+			}
+			refreshCtx, refreshCancel := context.WithTimeout(ctx, probeTimeout)
+			err := embedded.RefreshEmbeddedPoster(store.WithArtworkOwner(refreshCtx, s.req.LibraryID), key.media, s.startedAt)
+			refreshCancel()
 			if err != nil {
 				slog.Warn("refreshing embedded poster failed", "media", key.media, "error", err)
 			}
 			continue
 		}
-		if err := s.localArtwork.ReleaseLocalArtwork(store.WithArtworkOwner(s.ctx, s.req.LibraryID), key.media, key.slot, s.startedAt); err != nil {
+		if err := s.localArtwork.ReleaseLocalArtwork(store.WithArtworkOwner(ctx, s.req.LibraryID), key.media, key.slot, s.startedAt); graceExpired(err) {
+			dropped++
+		} else if err != nil {
 			slog.Warn("releasing local artwork failed", "media", key.media, "slot", key.slot, "error", err.Error())
 		}
 	}
 	clear(s.localReleases)
 	clear(s.localMatched)
 	for entityID, choice := range s.containerArt {
+		if ctx.Err() != nil || stopping && choice.path != "" {
+			dropped++
+			continue
+		}
 		if choice.path == "" {
-			if err := s.containerArtwork.ReleaseEntityLocalArtwork(s.ctx, entityID, "poster", s.startedAt); err != nil {
+			if err := s.containerArtwork.ReleaseEntityLocalArtwork(ctx, entityID, "poster", s.startedAt); graceExpired(err) {
+				dropped++
+			} else if err != nil {
 				slog.Warn("releasing container artwork failed", "entity", entityID, "error", err.Error())
 			}
 			continue
@@ -720,13 +755,34 @@ func (s *scanWalkState) applyDeferredArtwork() {
 		}
 		root, abs, err := s.importPaths(choice.path)
 		if err == nil {
-			_, err = s.containerArtwork.ImportEntityLocalArtwork(s.ctx, entityID, "poster", root, abs)
+			_, err = s.containerArtwork.ImportEntityLocalArtwork(ctx, entityID, "poster", root, abs)
 		}
 		if err != nil {
 			slog.Warn("importing container artwork failed", "entity", entityID, "error", err.Error())
 		}
 	}
 	clear(s.containerArt)
+	if dropped > 0 {
+		// Nothing carries a dropped decision: a resumed scan skips the Media
+		// this one finished, so only the next fresh full scan makes it again.
+		slog.Info("scan: stopping; local artwork decisions dropped until the next full scan", "library", string(s.req.LibraryID), "count", dropped)
+	}
+}
+
+// unfinishedMedia is the Media of the completions still pending, or held past
+// the resume point. A resumed scan walks their files again and decides their
+// artwork then, so a stopping flush leaves their releases alone.
+func (s *scanWalkState) unfinishedMedia() map[store.MediaID]bool {
+	media := map[store.MediaID]bool{}
+	for _, pending := range s.pendingCompletions {
+		media[pending.mediaID] = true
+	}
+	for _, held := range s.held {
+		if held.mediaID != "" && compareWalkOrder(s.req.Root, held.path, s.result.LastPath) > 0 {
+			media[held.mediaID] = true
+		}
+	}
+	return media
 }
 
 // flushDeferredArtworkOnYield applies the artwork decisions gathered so far
@@ -736,4 +792,24 @@ func (s *scanWalkState) flushDeferredArtworkOnYield(err error) error {
 		s.applyDeferredArtwork()
 	}
 	return err
+}
+
+// deferredArtworkGrace bounds the artwork flush of a scan that is stopping,
+// so a preempted scan still returns within seconds. The flush then makes only
+// store and local cache writes, which honour the bound; work that reads the
+// share is dropped (see applyDeferredArtwork).
+var deferredArtworkGrace = 3 * time.Second
+
+// deferredArtworkContext returns the context applyDeferredArtwork writes
+// under. A running scan uses its own. A scan whose context is already
+// cancelled (preempted by playback, or shutting down) gets a detached one
+// bounded by deferredArtworkGrace: the store refuses every write on a
+// cancelled context, which dropped the decisions and logged one failure per
+// Media (CORE-2430). stopping reports the second case.
+func (s *scanWalkState) deferredArtworkContext() (ctx context.Context, stopping bool, cancel context.CancelFunc) {
+	if s.ctx.Err() == nil {
+		return s.ctx, false, func() {}
+	}
+	ctx, cancel = context.WithTimeout(context.WithoutCancel(s.ctx), deferredArtworkGrace)
+	return ctx, true, cancel
 }

@@ -162,7 +162,13 @@ func (s *scanWalkState) directoryContext(path string) ParseContext {
 	return parseContext
 }
 
+// walkEntryVisited sees every entry either walker offers admitEntry,
+// including those it skips before reading the clock. Tests use it to count
+// how far a cancelled walk got.
+var walkEntryVisited = func(string) {}
+
 func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*workerTask, error) {
+	walkEntryVisited(path)
 	if err != nil {
 		return nil, err
 	}

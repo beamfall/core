@@ -265,6 +265,9 @@ func runScanPipeline(
 		defer close(ordered)
 		defer close(work)
 		walkDone <- filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+			if err := pipeCtx.Err(); err != nil {
+				return err
+			}
 			if walkErr == nil {
 				if skipErr := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); skipErr != nil {
 					return skipErr

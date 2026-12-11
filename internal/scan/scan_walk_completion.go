@@ -275,6 +275,9 @@ func (s *scanWalkState) resumeCheckpoint() jobCheckpoint {
 func (s *scanWalkState) stopped(err error) (Result, error) {
 	err = s.flushDeferredArtworkOnYield(err)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		// The resumed run skips the Media this one finished, so their
+		// artwork decisions are written now or lost (CORE-2430).
+		s.applyDeferredArtwork()
 		checkpoint := s.resumeCheckpoint()
 		return Result{interrupted: &checkpoint}, err
 	}
