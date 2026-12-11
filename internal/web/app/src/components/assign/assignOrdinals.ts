@@ -4,6 +4,8 @@ import type { StringKey } from "@/strings";
 export interface Ordinal {
   sequence: string;
   index: number;
+  /** The parent row (such as the release) the ordinal was picked under. */
+  parentKey?: string;
 }
 
 export const maxOrdinalIndex = 2147483647;

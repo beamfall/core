@@ -509,7 +509,15 @@ describe("Assign catalog children", () => {
     vi.mocked(fixMatchChildren).mockImplementation(async ({ level, parentKey }) => {
       if (level === 1) return [season, specials];
       if (parentKey === "s0")
-        return [{ key: "s0e1", label: "Holiday episode", sequence: "0", index: 1 }];
+        return [
+          {
+            key: "s0e1",
+            label: "Holiday episode",
+            sequence: "0",
+            index: 1,
+            detail: ["Broadcast", "45 min"],
+          },
+        ];
       return episodes;
     });
   });
@@ -543,12 +551,16 @@ describe("Assign catalog children", () => {
         "lazy",
       );
     }
+    if (row.key === "s0") expect(await dialog.findByText("Broadcast · 45 min")).toBeVisible();
     await user.click(await dialog.findByRole("button", { name: row.child }));
+    // The season row the episode was picked under rides along, so Apply keeps
+    // that parent and locks its links.
     const expected = {
       mediaID: "m1",
       ...show,
       sequence: row.sequence,
       index: row.index,
+      parentKey: row.key,
       clearLocks: [],
     };
     expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith(expected);
@@ -736,7 +748,9 @@ describe("Assign catalog children", () => {
         {
           mediaID: "m1",
           ...show,
-          ...(replace ? { clearLocks: ["ordinal"], sequence: "2", index: 5 } : { clearLocks: [] }),
+          ...(replace
+            ? { clearLocks: ["ordinal"], sequence: "2", index: 5, parentKey: "s2" }
+            : { clearLocks: [] }),
         },
         undefined,
       );
@@ -813,6 +827,7 @@ describe("Assign catalog children", () => {
       clearLocks: ["ordinal"],
       sequence: "2",
       index: 5,
+      parentKey: "s2",
     });
 
     await user.click(lock);
@@ -838,7 +853,14 @@ describe("Assign catalog children", () => {
     expect(apply).toBeEnabled();
     await user.click(apply);
     expectFixMatchOnce(
-      { mediaID: "m1", ...show, clearLocks: ["ordinal"], sequence: "2", index: 5 },
+      {
+        mediaID: "m1",
+        ...show,
+        clearLocks: ["ordinal"],
+        sequence: "2",
+        index: 5,
+        parentKey: "s2",
+      },
       undefined,
     );
   });
@@ -893,6 +915,7 @@ describe("Assign catalog children", () => {
       ...show,
       sequence: "2",
       index,
+      parentKey: "s2",
       clearLocks: [],
     }));
     expect(
