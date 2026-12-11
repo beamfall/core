@@ -218,7 +218,7 @@ function LaunchLensDialog() {
                     <span className="bf-launch-badge" aria-hidden>
                       <Icon className="size-4" />
                     </span>
-                    <span className="min-w-0 flex-1 text-left">
+                    <span className="min-w-0 flex-1 text-start">
                       <span className="bf-launch-card-name">{label}</span>
                       <span className="bf-launch-card-meta">{libSummary}</span>
                     </span>

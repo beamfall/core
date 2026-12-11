@@ -1,9 +1,9 @@
-/* CORE-1718: off-screen until keyboard focus lands on it, then pinned top-left
+/* CORE-1718: off-screen until keyboard focus lands on it, then pinned top inline-start
  * above the header. */
 .bf-skip-link {
   position: fixed;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   z-index: 100;
   padding: 8px 14px;
   border-radius: 8px;

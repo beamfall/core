@@ -65,7 +65,7 @@ export function SectionMenu({
         aria-controls={bodyID}
         onClick={() => setOpenAt(open ? null : pathname)}
       >
-        <span className="min-w-0 text-left">{current}</span>
+        <span className="min-w-0 text-start">{current}</span>
         <ChevronDown aria-hidden className="section-menu-chevron" />
       </button>
       {/* A link to the current page does not change the route, so any link
