@@ -23,6 +23,7 @@ export const viewerAccountMyDataStrings = {
     myDataDeleteDone: "Your engagement data was deleted.",
     myDataDeleteError: "Could not delete your data.",
     myDataDeletePinPrompt: "Enter your Reveal PIN to confirm deletion.",
+    myDataExportPinPrompt: "Enter your Reveal PIN to download your data.",
     myDataSummaryHeading: "Summary",
     myDataSummaryLead:
       "A snapshot of your activity on this profile, computed live from your own data.",
@@ -83,6 +84,7 @@ export const viewerAccountMyDataStrings = {
     myDataDeleteDone: "Vos données d’activité ont été supprimées.",
     myDataDeleteError: "Impossible de supprimer vos données.",
     myDataDeletePinPrompt: "Saisissez votre PIN de révélation pour confirmer la suppression.",
+    myDataExportPinPrompt: "Saisissez votre PIN de révélation pour télécharger vos données.",
     myDataSummaryHeading: "Résumé",
     myDataSummaryLead:
       "Un aperçu de votre activité sur ce profil, calculé en direct à partir de vos propres données.",
@@ -144,6 +146,7 @@ export const viewerAccountMyDataStrings = {
     myDataDeleteDone: "Ihre Aktivitätsdaten wurden gelöscht.",
     myDataDeleteError: "Ihre Daten konnten nicht gelöscht werden.",
     myDataDeletePinPrompt: "Gib deine Aufdeck-PIN ein, um die Löschung zu bestätigen.",
+    myDataExportPinPrompt: "Gib deine Aufdeck-PIN ein, um deine Daten herunterzuladen.",
     myDataSummaryHeading: "Zusammenfassung",
     myDataSummaryLead:
       "Eine Momentaufnahme deiner Aktivität in diesem Profil, live aus deinen eigenen Daten berechnet.",
@@ -205,6 +208,7 @@ export const viewerAccountMyDataStrings = {
     myDataDeleteDone: "Tus datos de actividad se eliminaron.",
     myDataDeleteError: "No se pudieron eliminar tus datos.",
     myDataDeletePinPrompt: "Introduce tu PIN de revelación para confirmar la eliminación.",
+    myDataExportPinPrompt: "Introduce tu PIN de revelación para descargar tus datos.",
     myDataSummaryHeading: "Resumen",
     myDataSummaryLead:
       "Una instantánea de tu actividad en este perfil, calculada en directo a partir de tus propios datos.",
@@ -266,6 +270,7 @@ export const viewerAccountMyDataStrings = {
     myDataDeleteDone: "Seus dados de atividade foram excluídos.",
     myDataDeleteError: "Não foi possível excluir seus dados.",
     myDataDeletePinPrompt: "Digite seu PIN de revelação para confirmar a exclusão.",
+    myDataExportPinPrompt: "Digite seu PIN de revelação para baixar seus dados.",
     myDataSummaryHeading: "Resumo",
     myDataSummaryLead:
       "Um retrato da sua atividade neste perfil, calculado em tempo real a partir dos seus próprios dados.",
