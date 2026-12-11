@@ -773,6 +773,16 @@ func (s *Server) filterEventForSession(ctx context.Context, event store.OutboxEv
 		}
 		return event, profileID != "" && payload.ProfileID == profileID
 	}
+	if event.AggregateType == store.OutboxAggregateNotification {
+		// Inbox-notification signal (CORE-2344): Profile-gated only, content-free,
+		// fail-closed. Without this branch the catch-all would hand it to every
+		// session.
+		var payload store.NotificationEventPayload
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return event, false
+		}
+		return event, profileID != "" && payload.ProfileID == profileID
+	}
 	if event.AggregateType == store.OutboxAggregateBackup {
 		// Scheduled-backup outcomes are operator signals for webhooks
 		// (ADR-0192 §6); the admin console reads backup status through the

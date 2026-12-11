@@ -329,14 +329,20 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 		}
 	}
 	var pushes []Notification
+	var notified []ProfileID
 	if notify {
-		pushes, err = s.recordSubscriptionNotifications(ctx, tx, subscription, created, minted, now, resolveCertification)
+		pushes, notified, err = s.recordSubscriptionNotifications(ctx, tx, subscription, created, minted, now, resolveCertification)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, nil, err
+	}
+	for _, recipient := range notified {
+		if eventErr := s.appendNotificationEventLocked(ctx, recipient, now); eventErr != nil {
+			slog.Warn("notification invalidation outbox event append failed", "profile", recipient, "error", eventErr)
+		}
 	}
 	return created, minted, pushes, nil
 }

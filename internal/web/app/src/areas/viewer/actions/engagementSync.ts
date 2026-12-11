@@ -15,6 +15,9 @@ const INVALIDATE_KIND = "client.invalidate";
 // engagement change may have been lost.
 const FULL_REFRESH_KIND = "client.fullRefresh";
 const ENGAGEMENT_CHANGED = "engagement-changed";
+// A kind of its own, not a client.invalidate reason: native clients purge OS caches on every invalidation.
+const NOTIFICATION_CREATED_KIND = "notification.created";
+const NOTIFICATIONS_CHANGED_EVENT = "beamfall:notifications-changed";
 
 let epoch = 0;
 const listeners = new Set<() => void>();
@@ -28,6 +31,10 @@ function subscribe(listener: () => void): () => void {
 export function notifyEngagementChanged(): void {
   epoch += 1;
   for (const listener of listeners) listener();
+}
+
+function notifyNotificationsChanged(): void {
+  window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
 }
 
 /** The engagement counter now, for a cache that must drop reads made before a change. */
@@ -44,15 +51,19 @@ export function useEngagementEpoch(): number {
   );
 }
 
-/** Whether an SSE frame is the server's engagement-changed invalidation. */
-export function isEngagementInvalidation(data: unknown): boolean {
-  if (typeof data !== "string") return false;
+function readInvalidationReason(data: unknown): string | undefined {
+  if (typeof data !== "string") return undefined;
   try {
     const envelope = JSON.parse(data) as { payload?: { reason?: string } };
-    return envelope.payload?.reason === ENGAGEMENT_CHANGED;
+    return envelope.payload?.reason;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** Whether an SSE frame is the server's engagement-changed invalidation. */
+export function isEngagementInvalidation(data: unknown): boolean {
+  return readInvalidationReason(data) === ENGAGEMENT_CHANGED;
 }
 
 /**
@@ -84,11 +95,14 @@ export function useEngagementEvents(
     const unsubscribe = subscribeEvents(
       (event) => {
         if (!sameIdentity()) return;
-        if (
-          event.type === FULL_REFRESH_KIND ||
-          (event.type === INVALIDATE_KIND && isEngagementInvalidation(event.data))
-        )
+        if (event.type === FULL_REFRESH_KIND) {
           notifyEngagementChanged();
+          notifyNotificationsChanged();
+        } else if (event.type === INVALIDATE_KIND) {
+          if (isEngagementInvalidation(event.data)) notifyEngagementChanged();
+        } else if (event.type === NOTIFICATION_CREATED_KIND) {
+          notifyNotificationsChanged();
+        }
         handler.current?.(event);
       },
       undefined,
@@ -98,6 +112,7 @@ export function useEngagementEvents(
         if (recovered) {
           requestManifestRefresh();
           notifyEngagementChanged();
+          notifyNotificationsChanged();
           navigator.serviceWorker
             ?.getRegistration?.()
             .then((reg) => reg?.update())

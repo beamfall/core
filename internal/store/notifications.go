@@ -19,6 +19,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -143,7 +144,16 @@ func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID
 		return false, err
 	}
 	count, err := result.RowsAffected()
-	return count != 0, err
+	if err != nil {
+		return false, err
+	}
+	if count == 0 {
+		return false, nil
+	}
+	if eventErr := s.appendNotificationEventLocked(ctx, n.RecipientProfileID, time.Now().UTC()); eventErr != nil {
+		slog.Warn("notification invalidation outbox event append failed", "profile", n.RecipientProfileID, "error", eventErr)
+	}
+	return true, nil
 }
 
 // ListNotifications returns the recipient Profile's inbox, newest first, both

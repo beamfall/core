@@ -1122,3 +1122,31 @@ func (s *Store) playMediaTargetsPlayerLocked(ctx context.Context, target Session
 	}
 	return s.sessionDevicePlayerBoundLocked(ctx, target)
 }
+
+// OutboxAggregateNotification is the AggregateType for inbox-notification
+// signals (CORE-2344). The AggregateID is the recipient Profile id. It rides a
+// kind of its own, never client.invalidate: native clients purge OS caches on
+// every invalidation, so a notification must not look like one. Profile-gated
+// only and content-free (no notification id, title or Library).
+const OutboxAggregateNotification = "notification"
+
+// NotificationEventKind is the outbox Kind for "a notification was created".
+const NotificationEventKind = "notification.created"
+
+// NotificationEventPayload is the JSON body of a notification.created event.
+// ProfileID is the recipient and the SSE delivery gate, store-written.
+type NotificationEventPayload struct {
+	ProfileID ProfileID `json:"profileID"`
+}
+
+// appendNotificationEventLocked requires s.mu and a successful guardLocked.
+func (s *Store) appendNotificationEventLocked(ctx context.Context, profileID ProfileID, now time.Time) error {
+	if profileID == "" {
+		return ValidationError("notification event is missing its Profile")
+	}
+	raw, err := json.Marshal(NotificationEventPayload{ProfileID: profileID})
+	if err != nil {
+		return err
+	}
+	return s.appendOutboxRow(ctx, timeToMillis(normalizeTime(now)), NotificationEventKind, OutboxAggregateNotification, string(profileID), string(normalizeJSON(raw)))
+}
