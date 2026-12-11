@@ -234,6 +234,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"parentKey is forbidden at level 1":                             ErrorCodeInvalid,
 	"parentKey was not returned by the previous level":              ErrorCodeInvalid,
 	"parent row has no valid ordinal for this level":                ErrorCodeInvalid,
+	"ordinal is not a row under parentKey":                          ErrorCodeInvalid,
 	// §6 denial-of-existence: content the caller cannot see answers exactly
 	// as content that does not exist.
 	"cannot host a party for content you cannot see":                   ErrorCodeNotFound,
