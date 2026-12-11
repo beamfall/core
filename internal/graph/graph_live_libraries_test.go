@@ -185,8 +185,13 @@ func (f *liveLibrariesFixture) titles(t *testing.T, scope auth.Scope) []string {
 func TestLiveLibrariesListsOnlyUsableLibraries(t *testing.T) {
 	// feature:live-source-seam
 	f := newLiveLibrariesFixture(t)
-	if got, want := f.titles(t, f.scope()), []string{"Adult", "Community", "Live"}; !slices.Equal(got, want) {
-		t.Fatalf("direct-distribution liveLibraries = %v, want %v", got, want)
+	want := []string{"Adult", "Community", "Live"}
+	if isAppStoreBuild {
+		// An App Store binary applies the store scope to every session.
+		want = []string{"Live"}
+	}
+	if got := f.titles(t, f.scope()); !slices.Equal(got, want) {
+		t.Fatalf("liveLibraries = %v, want %v (App Store build %v)", got, want, isAppStoreBuild)
 	}
 	for _, title := range []string{"Restricted", "Ungranted"} {
 		if f.server.wasAsked(f.ids[title]) {
