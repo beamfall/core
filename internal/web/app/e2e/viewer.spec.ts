@@ -512,6 +512,10 @@ test.describe("viewer", () => {
 
     try {
       await page.goto("/web/");
+      // Let the app finish its session bootstrap before the raw fetch: when
+      // the seeded session was already rotated, the app renews it on the
+      // first 401 and the fetch below must carry the renewed cookie.
+      await expect(page.getByRole("banner")).toBeVisible();
       const followed = await page.evaluate(async () => {
         const res = await fetch("/api/graphql", {
           method: "POST",
