@@ -85,6 +85,76 @@ fullParity: [web, macos, windows]
 features:
 
   # ── onboarding / auth / reveal (ADR-0004, 0007, 0012) ──────────────────────
+  - id: features-matrix
+    area: marketing
+    summary: beamfall.com /features device-by-feature matrix (beamfall-web).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com page; native clients have no equivalent surface.
+      androidtv: beamfall.com page; native clients have no equivalent surface.
+      iphone: beamfall.com page; native clients have no equivalent surface.
+      ipad: beamfall.com page; native clients have no equivalent surface.
+      androidmobile: beamfall.com page; native clients have no equivalent surface.
+      macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+  - id: home-get-panel
+    area: marketing
+    summary: beamfall.com home Get Beamfall panel (beamfall-web).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com home panel; native clients have no equivalent surface.
+      androidtv: beamfall.com home panel; native clients have no equivalent surface.
+      iphone: beamfall.com home panel; native clients have no equivalent surface.
+      ipad: beamfall.com home panel; native clients have no equivalent surface.
+      androidmobile: beamfall.com home panel; native clients have no equivalent surface.
+      macos: beamfall.com home panel the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com home panel the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+  - id: home-stats
+    area: marketing
+    summary: beamfall.com home stats band (beamfall-web).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com home band; native clients have no equivalent surface.
+      androidtv: beamfall.com home band; native clients have no equivalent surface.
+      iphone: beamfall.com home band; native clients have no equivalent surface.
+      ipad: beamfall.com home band; native clients have no equivalent surface.
+      androidmobile: beamfall.com home band; native clients have no equivalent surface.
+      macos: beamfall.com home band the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com home band the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+  - id: home-tour
+    area: marketing
+    summary: beamfall.com home product tour (beamfall-web).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com home section; native clients have no equivalent surface.
+      androidtv: beamfall.com home section; native clients have no equivalent surface.
+      iphone: beamfall.com home section; native clients have no equivalent surface.
+      ipad: beamfall.com home section; native clients have no equivalent surface.
+      androidmobile: beamfall.com home section; native clients have no equivalent surface.
+      macos: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+  - id: magic-link-callback
+    area: account
+    summary: beamfall-web AuthGuard magic-link callback states (ready, redeeming, invalid link, auth error).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall-web sign-in callback; native clients have no equivalent surface.
+      androidtv: beamfall-web sign-in callback; native clients have no equivalent surface.
+      iphone: beamfall-web sign-in callback; native clients have no equivalent surface.
+      ipad: beamfall-web sign-in callback; native clients have no equivalent surface.
+      androidmobile: beamfall-web sign-in callback; native clients have no equivalent surface.
+      macos: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
   - id: pairing-enroll
     area: auth
     summary: Pairing code -> device credential enrollment.
@@ -318,6 +388,48 @@ features:
     release:
       tvos: "1.0"
       androidmobile: "1.0"
+  - id: sign-in-code
+    area: account
+    summary: beamfall-web sign-in code entry card and its invalid-code state.
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall-web sign-in card; native clients have no equivalent surface.
+      androidtv: beamfall-web sign-in card; native clients have no equivalent surface.
+      iphone: beamfall-web sign-in card; native clients have no equivalent surface.
+      ipad: beamfall-web sign-in card; native clients have no equivalent surface.
+      androidmobile: beamfall-web sign-in card; native clients have no equivalent surface.
+      macos: beamfall-web sign-in card the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall-web sign-in card the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+  - id: status-board
+    area: marketing
+    summary: beamfall.com home status board (beamfall-web).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com home section; native clients have no equivalent surface.
+      androidtv: beamfall.com home section; native clients have no equivalent surface.
+      iphone: beamfall.com home section; native clients have no equivalent surface.
+      ipad: beamfall.com home section; native clients have no equivalent surface.
+      androidmobile: beamfall.com home section; native clients have no equivalent surface.
+      macos: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+  - id: step-up-callback
+    area: account
+    summary: beamfall-web AuthGuard step-up callback states (passkey required).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall-web sign-in callback; native clients have no equivalent surface.
+      androidtv: beamfall-web sign-in callback; native clients have no equivalent surface.
+      iphone: beamfall-web sign-in callback; native clients have no equivalent surface.
+      ipad: beamfall-web sign-in callback; native clients have no equivalent surface.
+      androidmobile: beamfall-web sign-in callback; native clients have no equivalent surface.
+      macos: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
   - id: stream-token
     area: playback
     summary: Stream Token issue/verify, expiry, live revocation + reveal recheck.
