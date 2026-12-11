@@ -50,7 +50,7 @@ func TestFixMatchSourcesUsesOwningBundleAndProvenance(t *testing.T) {
 		{"video", "filmtv", "mkv", "h264", store.MediaMetadataProvenance{PluginID: "filmtv", ScraperID: "tvdb-series", CandidateID: "7"},
 			[]string{"tvdb-series", "tmdb-movie", "tmdb-tv", "tvmaze-show", "anilist-series", "anilist-movie"}, "TheTVDB (Series)"},
 		{"audio", "music", "flac", "flac", store.MediaMetadataProvenance{PluginID: "filmtv", ScraperID: "tmdb-tv", CandidateID: "8"},
-			[]string{"musicbrainz"}, "MusicBrainz"},
+			[]string{"musicbrainz", "musicbrainz-artist"}, "MusicBrainz"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			library, err := st.CreateLibrary(ctx, tc.name, false, tc.pluginID, "profile-default")
@@ -77,6 +77,8 @@ func TestFixMatchSourcesUsesOwningBundleAndProvenance(t *testing.T) {
 				switch source.ScraperID {
 				case "tvdb-series", "tmdb-tv", "tvmaze-show":
 					levels = []string{"season", "episode"}
+				case "musicbrainz-artist":
+					levels = []string{"release", "track"}
 				}
 				if source.PluginID != tc.pluginID || source.IsDefault != (i == 0) ||
 					source.SupportsChildren != (len(levels) != 0) || source.ChildLevels == nil ||
