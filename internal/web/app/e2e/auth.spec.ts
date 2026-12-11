@@ -147,6 +147,32 @@ test.describe("first-run setup at phone width", () => {
       expect(errors, errors.join("\n")).toEqual([]);
     });
   }
+
+  // CORE-1605: the last screen names the scan's state, and its primary button needs no scrolling.
+  for (const { width, height } of [
+    { width: 1024, height: 768 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`scan step at ${width}x${height} shows the ready heading and Browse without scrolling`, async ({
+      page,
+    }, testInfo) => {
+      const errors = collectFatalErrors(page);
+      await page.setViewportSize({ width, height });
+      await mockSetupAtLibraryStep(page, { "/": { name: "/", path: "/", children: [] } });
+      await page.goto("/web/setup");
+      await expect(page.getByRole("heading", { name: "Create your first Library" })).toBeVisible();
+      await page.getByLabel("Root folder").fill("/media/films");
+      await page.getByRole("button", { name: "Continue" }).click();
+
+      await expect(page.getByRole("heading", { name: "Your library is ready" })).toBeVisible();
+      await expect(page.getByText("Step 3 of 3")).toBeVisible();
+      const browse = page.getByRole("button", { name: "Browse what's ready" });
+      await expect(browse).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => window.scrollY), "page is not scrolled").toBe(0);
+      await page.screenshot({ path: testInfo.outputPath(`setup-scan-${width}x${height}.png`) });
+      expect(errors, errors.join("\n")).toEqual([]);
+    });
+  }
 });
 
 type MockFolder = {
@@ -228,6 +254,50 @@ async function mockSetupAtLibraryStep(
                 kind: "folder",
               })),
             },
+          },
+        }),
+      });
+      return;
+    }
+
+    if (query.includes("mutation CreateLibrary")) {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: { createLibrary: { id: "library-first", title: "Films", pluginID: "filmtv" } },
+        }),
+      });
+      return;
+    }
+
+    if (query.includes("mutation ScanLibrary")) {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ data: { scanLibrary: { id: "job-first-scan", status: "queued" } } }),
+      });
+      return;
+    }
+
+    if (query.includes("query Jobs")) {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            jobs: [
+              {
+                id: "job-first-scan",
+                kind: "scan",
+                status: "completed",
+                error: null,
+                progress: { current: 12, total: 12, unit: "files", message: null },
+                target: {
+                  libraryID: "library-first",
+                  libraryTitle: "Films",
+                  root: "/media/films",
+                  backfill: false,
+                },
+              },
+            ],
           },
         }),
       });
