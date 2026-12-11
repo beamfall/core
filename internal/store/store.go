@@ -114,6 +114,10 @@ type Library struct {
 	// per-file behavior. Identification reads it to fix classification
 	// deterministically for the Library.
 	FamilyScope string
+	// MinFileSize is the per-Library minimum file size in bytes; a scan leaves
+	// out any file smaller than this, as a partial or junk download. Zero, the
+	// default, means no minimum: every size is indexed.
+	MinFileSize int64
 	// Custodial is the backing-model axis: false is a Scanned
 	// Library (it indexes the operator's own files on disk; a vanished
 	// fingerprint goes missing, never deleted), true is a Custodial Library —
@@ -2689,6 +2693,54 @@ func (s *Store) SetLibraryShowOnHome(ctx context.Context, id LibraryID, enabled 
 	}
 	result, err := s.catalogW.ExecContext(ctx,
 		"UPDATE library SET show_on_home = ? WHERE id = ? AND trashed_at_ms IS NULL", boolToInt(enabled), id)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ValidationError("library not found")
+	}
+	return nil
+}
+
+// LibraryMinFileSize returns the Library's minimum file size in bytes, or 0
+// when it is unset or the Library is unknown. The scan reads it once per run.
+func (s *Store) LibraryMinFileSize(ctx context.Context, id LibraryID) (int64, error) {
+	if id == "" {
+		return 0, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return 0, err
+	}
+	var size int64
+	err := s.catalogR.QueryRowContext(ctx, "SELECT min_file_size FROM library WHERE id = ?", id).Scan(&size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return size, err
+}
+
+// SetLibraryMinFileSize sets the Library's minimum file size in bytes; zero
+// removes the minimum. Operator-only; the graph layer gates the call.
+func (s *Store) SetLibraryMinFileSize(ctx context.Context, id LibraryID, bytes int64) error {
+	if id == "" {
+		return errors.New("library ID is required")
+	}
+	if bytes < 0 {
+		return ValidationError("minimum file size cannot be negative")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	result, err := s.catalogW.ExecContext(ctx,
+		"UPDATE library SET min_file_size = ? WHERE id = ?", bytes, id)
 	if err != nil {
 		return err
 	}

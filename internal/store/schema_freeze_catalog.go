@@ -247,4 +247,6 @@ package store
 // columns on media_file (device, inode, ctime) and a partial (device, inode)
 // index, read by the scan's per-file fast-path lookup and its moved-file
 // relink only, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 177
+// CORE-0619 adds 0189_library_min_file_size, one defaulted integer column on
+// library read with the Library list and once per scan; no index.
+const schemaFreezeCatalogMigrations = 178

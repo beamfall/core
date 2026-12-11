@@ -1634,7 +1634,7 @@ func seedMediaClass(class MediaClass) MediaClass {
 
 // libraryColumns is the Library projection scanLibrary reads; it takes
 // libraryIconConfigPrefix as its one bind parameter.
-const libraryColumns = `id, title, plugin_id, is_restricted, preview_clips_enabled, ai_indexing_enabled, family_scope, custodial, encrypted, show_on_home,
+const libraryColumns = `id, title, plugin_id, is_restricted, preview_clips_enabled, ai_indexing_enabled, family_scope, custodial, encrypted, show_on_home, min_file_size,
 			COALESCE((SELECT value FROM server_config WHERE key = ? || library.id), '')`
 
 // scanLibrary reads one libraryColumns row, followed by any extra columns the
@@ -1643,7 +1643,7 @@ func scanLibrary(rows *sql.Rows, extra ...any) (Library, error) {
 	var library Library
 	var plugin sql.NullString
 	var restricted, previewClips, aiIndexing, custodial, encrypted, showOnHome int
-	dest := append([]any{&library.ID, &library.Title, &plugin, &restricted, &previewClips, &aiIndexing, &library.FamilyScope, &custodial, &encrypted, &showOnHome, &library.Icon}, extra...)
+	dest := append([]any{&library.ID, &library.Title, &plugin, &restricted, &previewClips, &aiIndexing, &library.FamilyScope, &custodial, &encrypted, &showOnHome, &library.MinFileSize, &library.Icon}, extra...)
 	if err := rows.Scan(dest...); err != nil {
 		return Library{}, err
 	}

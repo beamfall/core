@@ -19,8 +19,10 @@ import (
 var errUnstableSample = errors.New("file sample could not be verified")
 
 type scanWalkState struct {
-	ctx                context.Context
-	st                 *store.Store
+	ctx context.Context
+	st  *store.Store
+	// minFileBytes is the Library's minimum file size; zero keeps every size.
+	minFileBytes       int64
 	prober             Prober
 	grabber            FrameGrabber
 	parser             FilenameParser

@@ -71,6 +71,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		localMatched:        map[localArtSlot]bool{},
 		startedAt:           time.Now(),
 	}
+	minFileBytes, err := st.LibraryMinFileSize(ctx, req.LibraryID)
+	if err != nil {
+		return Result{}, err
+	}
+	state.minFileBytes = minFileBytes
 	for _, dir := range checkpoint.SplitVersionDirs {
 		state.splitVersionDirs[dir] = true
 	}
