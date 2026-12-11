@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
+import type Hls from "hls.js";
 import { describe, expect, it } from "vitest";
 import type { MetadataAttribution } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -93,5 +94,39 @@ describe("InfoOverlay transcode reason labels (CORE-1853)", () => {
   it("shows an unknown reason token verbatim", () => {
     renderReason("something-new");
     expect(screen.getByText("something-new")).toBeInTheDocument();
+  });
+});
+
+describe("InfoOverlay codec detail (CORE-1686)", () => {
+  it("reads codecs, bitrate and dropped frames from the playing HLS level and video", () => {
+    const video = {
+      getVideoPlaybackQuality: () => ({ droppedVideoFrames: 12 }),
+    } as unknown as HTMLVideoElement;
+    const hls = {
+      currentLevel: 0,
+      levels: [{ videoCodec: "avc1.640028", audioCodec: "ac-3", bitrate: 6_000_000 }],
+    } as unknown as Hls;
+    const stream = { kind: "hls", url: "/h.m3u8", renditions: [{ id: "a", height: 1080 }] };
+    render(
+      <I18nProvider initialLocale="en">
+        <InfoOverlay
+          info={{ decision: "transcode", mediaClass: "video", streams: [stream] } as PlaybackInfo}
+          stream={stream}
+          manualRenditionID=""
+          hlsActive
+          videoRef={{ current: video }}
+          hlsRef={{ current: hls }}
+          open
+          onOpenChange={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    const value = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+    expect(value("Container")).toBe("HLS");
+    expect(value("Video codec")).toBe("H264");
+    expect(value("Audio codec")).toBe("Dolby Digital");
+    expect(value("Bitrate")).toBe("6.0 Mbps");
+    expect(value("Dropped frames")).toBe("12");
   });
 });

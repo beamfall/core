@@ -1,5 +1,6 @@
 import type { PlaybackMarker } from "@/lib/graphql/types";
 import type { StringKey } from "@/strings";
+import { codecName } from "../player/streamTracks";
 import {
   hdrName,
   type PlaybackInfo,
@@ -771,6 +772,46 @@ export interface RouteDetailLabels {
   reasonTranscodeDisallowed?: string;
 }
 
+/**
+ * What the browser reports about the stream it is playing (CORE-1686): the
+ * playing HLS level's RFC 6381 codecs and bitrate, and the video's dropped
+ * frames. A field is absent when the browser cannot tell.
+ */
+export interface PlayingDetails {
+  videoCodec?: string;
+  audioCodec?: string;
+  bitrate?: number;
+  droppedFrames?: number;
+}
+
+// RFC 6381 sample entries to the codec names the server's file facts use.
+const RFC6381_CODECS: Record<string, string> = {
+  avc1: "h264",
+  avc3: "h264",
+  hvc1: "hevc",
+  hev1: "hevc",
+  dvh1: "hevc",
+  dvhe: "hevc",
+  av01: "av1",
+  vp09: "vp9",
+  "ac-3": "ac3",
+  "ec-3": "eac3",
+  "ac-4": "ac4",
+  opus: "opus",
+  flac: "flac",
+  alac: "alac",
+};
+
+/** "avc1.640028" -> "H264", "mp4a.40.2" -> "AAC"; the first codec of a list. */
+function manifestCodecName(codecs: string): string {
+  const entry = (codecs.split(",")[0] ?? "").trim().toLowerCase();
+  if (!entry) return "";
+  const [fourcc = "", objectType = ""] = entry.split(".");
+  if (fourcc === "mp4a")
+    return codecName(objectType === "69" || objectType === "6b" ? "mp3" : "aac");
+  return codecName(RFC6381_CODECS[fourcc] ?? fourcc);
+}
+
 function reasonLabel(reason: string, labels: RouteDetailLabels): string {
   if (reason === "requires-transcode") {
     return labels.reasonRequiresTranscode || "This device cannot direct play the source.";
@@ -798,8 +839,9 @@ function reasonLabel(reason: string, labels: RouteDetailLabels): string {
  * The ordered rows for the info drill-in overlay, ported from
  * buildRouteDetailModel (player-transport.js): route, engine (the actual
  * playback path the browser took), quality/bitrate, and the transcode reason
- * when the server attached one. Codec/container/channel-layout are not on the
- * web playback wire, so they are intentionally absent rather than faked.
+ * when the server attached one. Container and codecs (CORE-1686) come from
+ * what the browser reports playing, or for direct play from the server's facts
+ * about the file; a value neither can vouch for is left out, never guessed.
  */
 export function buildRouteDetailModel({
   stream,
@@ -807,12 +849,14 @@ export function buildRouteDetailModel({
   manualRenditionID = "",
   hlsActive = false,
   labels = {},
+  playing = {},
 }: {
   stream: PlaybackStream | null;
   info: PlaybackInfo | null;
   manualRenditionID?: string;
   hlsActive?: boolean;
   labels?: RouteDetailLabels;
+  playing?: PlayingDetails;
 }): RouteDetailRow[] {
   const rows: RouteDetailRow[] = [];
   const decision = (info && info.decision) || (stream && stream.kind) || "";
@@ -825,14 +869,14 @@ export function buildRouteDetailModel({
   }
   rows.push({ labelKey: "infoRoute", value: routeLabel });
   // Engine: the actual playback path the browser took.
+  const hlsStream = stream?.kind === "hls" || stream?.kind === "transcode";
   rows.push({
     labelKey: "infoEngine",
-    value:
-      stream?.kind === "hls" || stream?.kind === "transcode"
-        ? hlsActive
-          ? labels.engineHlsJs || "hls.js"
-          : labels.engineNativeHls || "Native HLS"
-        : labels.engineNative || "Native player",
+    value: hlsStream
+      ? hlsActive
+        ? labels.engineHlsJs || "hls.js"
+        : labels.engineNativeHls || "Native HLS"
+      : labels.engineNative || "Native player",
   });
   // Source: the original video's resolution class, HDR format and frame size.
   const source = info?.sourceVideo;
@@ -842,6 +886,28 @@ export function buildRouteDetailModel({
     if (value) {
       rows.push({ labelKey: "infoSource", value });
     }
+  }
+  // Container and codecs: the playing HLS level's, else the file's on direct play.
+  const directPlay = decision === "direct-play" && !hlsStream;
+  if (hlsStream) {
+    rows.push({ labelKey: "infoContainer", value: "HLS" });
+  }
+  const fileVideo = directPlay ? (info?.versions?.find((v) => v.selected)?.videoCodec ?? "") : "";
+  const videoCodec = playing.videoCodec
+    ? manifestCodecName(playing.videoCodec)
+    : codecName(fileVideo);
+  if (videoCodec) {
+    rows.push({ labelKey: "infoVideoCodec", value: videoCodec });
+  }
+  const fileAudio =
+    directPlay || info?.audioQuality?.delivery === "direct"
+      ? info?.audioTracks?.find((track) => track.selected)?.codec || info?.audioQuality?.codec || ""
+      : "";
+  const audioCodec = playing.audioCodec
+    ? manifestCodecName(playing.audioCodec)
+    : codecName(fileAudio);
+  if (audioCodec) {
+    rows.push({ labelKey: "infoAudioCodec", value: audioCodec });
   }
   // Quality: the active rendition for transcodes; honest direct otherwise.
   const renditions = stream && Array.isArray(stream.renditions) ? stream.renditions : [];
@@ -860,7 +926,9 @@ export function buildRouteDetailModel({
     } else {
       rows.push({ labelKey: "infoQuality", value: labels.auto || "Auto" });
       const ceiling = renditions[renditions.length - 1];
-      if (ceiling && ceiling.bandwidth) {
+      if (playing.bitrate && playing.bitrate > 0) {
+        rows.push({ labelKey: "infoBitrate", value: formatBitrate(playing.bitrate) });
+      } else if (ceiling && ceiling.bandwidth) {
         rows.push({
           labelKey: "infoBitrate",
           value: `${labels.upTo || "up to"} ${formatBitrate(ceiling.bandwidth)}`,
@@ -872,6 +940,10 @@ export function buildRouteDetailModel({
       labelKey: "infoQuality",
       value: labels.directPlay || "Direct play",
     });
+  }
+  const dropped = playing.droppedFrames;
+  if (typeof dropped === "number" && Number.isFinite(dropped) && dropped >= 0) {
+    rows.push({ labelKey: "infoDroppedFrames", value: String(dropped) });
   }
   // Reason: only present when the server attached one (transcode rationale).
   const reason = info && info.reason;

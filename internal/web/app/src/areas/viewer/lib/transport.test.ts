@@ -323,6 +323,78 @@ describe("resolution labels (CORE-2485)", () => {
   });
 });
 
+describe("route detail codec rows (CORE-1686)", () => {
+  it("names the HLS level's codecs, bitrate and dropped frames the browser reports", () => {
+    const stream = {
+      kind: "hls",
+      url: "/h.m3u8",
+      renditions: [{ id: "a", height: 1080, bandwidth: 8_000_000 }],
+    };
+    const info = { decision: "transcode", streams: [stream] } as unknown as PlaybackInfo;
+    const rows = buildRouteDetailModel({
+      stream,
+      info,
+      playing: {
+        videoCodec: "hvc1.2.4.L120.90",
+        audioCodec: "mp4a.40.2",
+        bitrate: 4_500_000,
+        droppedFrames: 3,
+      },
+    });
+    const value = (key: string) => rows.find((r) => r.labelKey === key)?.value;
+    expect(value("infoContainer")).toBe("HLS");
+    expect(value("infoVideoCodec")).toBe("HEVC");
+    expect(value("infoAudioCodec")).toBe("AAC");
+    expect(value("infoBitrate")).toBe("4.5 Mbps");
+    expect(value("infoDroppedFrames")).toBe("3");
+  });
+
+  it("takes direct play codecs from the server's file facts, never a transcode's", () => {
+    const direct = {
+      decision: "direct-play",
+      streams: [],
+      versions: [
+        { id: "v1", label: "", videoCodec: "h264", selected: false },
+        { id: "v2", label: "4K", videoCodec: "hevc", selected: true },
+      ],
+      audioTracks: [
+        { streamIndex: 1, codec: "aac" },
+        { streamIndex: 2, codec: "eac3", selected: true },
+      ],
+    } as unknown as PlaybackInfo;
+    const rows = buildRouteDetailModel({
+      stream: { kind: "direct-play", url: "/d" },
+      info: direct,
+      playing: { droppedFrames: 0 },
+    });
+    const value = (key: string) => rows.find((r) => r.labelKey === key)?.value;
+    expect(value("infoVideoCodec")).toBe("HEVC");
+    expect(value("infoAudioCodec")).toBe("Dolby Digital Plus");
+    expect(value("infoDroppedFrames")).toBe("0");
+    expect(value("infoContainer")).toBeUndefined();
+
+    const transcode = buildRouteDetailModel({
+      stream: { kind: "transcode", url: "/t.m3u8" },
+      info: { ...direct, decision: "transcode" },
+    });
+    expect(transcode.some((r) => r.labelKey === "infoVideoCodec")).toBe(false);
+    expect(transcode.some((r) => r.labelKey === "infoAudioCodec")).toBe(false);
+    expect(transcode.some((r) => r.labelKey === "infoDroppedFrames")).toBe(false);
+  });
+
+  it("names a transcode's audio from the server when it arrives unchanged", () => {
+    const rows = buildRouteDetailModel({
+      stream: { kind: "transcode", url: "/t.m3u8" },
+      info: {
+        decision: "transcode",
+        streams: [],
+        audioQuality: { codec: "flac", delivery: "direct" },
+      } as unknown as PlaybackInfo,
+    });
+    expect(rows.find((r) => r.labelKey === "infoAudioCodec")?.value).toBe("FLAC");
+  });
+});
+
 describe("container chapter markers and chapter durations", () => {
   it("renders markers without segmentKind as boundary ticks with no full-bar ranges", () => {
     const model = buildMarkerStripModel(
