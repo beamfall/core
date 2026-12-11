@@ -19,7 +19,8 @@ import (
 // subscription_entry row, so nothing in the catalog still says the Media was
 // there first. Rolling the registration back must take away the provisional
 // file only: the Media, its metadata and its Collection membership predate the
-// registration and RemoveSubscription itself keeps them.
+// registration and RemoveSubscription only moves them to the recoverable trash
+// (CORE-3045).
 func TestRegisterKeepsCataloguedMediaWhenRemovalWinsTheRace(t *testing.T) {
 	ctx := context.Background()
 	dataDir := storetest.MigratedDataDir(t)
@@ -116,9 +117,13 @@ func TestRegisterKeepsCataloguedMediaWhenRemovalWinsTheRace(t *testing.T) {
 		t.Fatalf("subscription entries after removal = %d, want the cascade to have removed them", got)
 	}
 
+	// Restoring the trashed Media shows the rollback left it whole.
+	if err := st.RestoreMedia(ctx, mediaID, all); err != nil {
+		t.Fatalf("pre-existing Media was deleted by the registration rollback: %v", err)
+	}
 	after, err := st.Media(ctx, mediaID, all)
 	if err != nil {
-		t.Fatalf("pre-existing Media was deleted by the registration rollback: %v", err)
+		t.Fatalf("restored Media: %v", err)
 	}
 	if after.Title != before.Title || after.DurationSeconds != before.DurationSeconds ||
 		after.Container != before.Container || after.Codec != before.Codec {

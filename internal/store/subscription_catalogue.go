@@ -747,7 +747,9 @@ func (s *Store) SubscriptionDownloadPolicy(ctx context.Context, id SubscriptionI
 // SetSubscriptionDownloadPolicy changes the policy. latestN <= 0 keeps the
 // default. An active Subscription becomes due now. Clearing its conditional-GET
 // validators makes the next poll apply the policy to the full
-// feed rather than to an unchanged (304) response.
+// feed rather than to an unchanged (304) response. Advancing the refresh stamp
+// stops a poll already in flight under the old policy from restoring the
+// validators or the next poll time when it records success (CORE-3041).
 func (s *Store) SetSubscriptionDownloadPolicy(ctx context.Context, id SubscriptionID, policy SubscriptionPolicy) error {
 	if id == "" {
 		return errors.New("subscription ID is required")
@@ -773,9 +775,10 @@ func (s *Store) SetSubscriptionDownloadPolicy(ctx context.Context, id Subscripti
 	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE subscription
 		SET download_policy = ?, download_latest_n = ?, etag = '', last_modified = '',
-		    next_poll_at_ms = CASE WHEN retired_at_ms = 0 THEN 0 ELSE next_poll_at_ms END
+		    next_poll_at_ms = CASE WHEN retired_at_ms = 0 THEN 0 ELSE next_poll_at_ms END,
+		    refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
 		WHERE id = ?
-	`, policy.Policy, latestN, id)
+	`, policy.Policy, latestN, s.now().UTC().UnixMilli(), id)
 	if err != nil {
 		return err
 	}

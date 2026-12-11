@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -507,6 +509,59 @@ func TestRegisterProvisionalAttachesToFilelessCataloguedMedia(t *testing.T) {
 	}
 }
 
+// A kept download a scan marked missing no longer plays: the entry reports
+// not downloaded, the proxy registers over the missing row, and promoting the
+// same bytes again replaces that row (CORE-3044). The kept file came from an
+// earlier proxy promotion or from the poller's import.
+func TestMissingDownloadStreamsAndPromotesAgain(t *testing.T) {
+	for _, imported := range []bool{false, true} {
+		t.Run(fmt.Sprintf("imported=%v", imported), func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			guid := "sub-1\x00entry-missing"
+			mediaID := seedFilelessEntryMedia(t, st, guid, true)
+			finalPath := filepath.Join(t.TempDir(), "episode.mp3")
+			download := func(teePath string) {
+				t.Helper()
+				if _, _, err := st.RegisterProvisionalMedia(ctx, ProvisionalMedia{
+					LibraryID: "library-local", GUID: guid, Title: "T", TeePath: teePath,
+				}); err != nil {
+					t.Fatalf("RegisterProvisionalMedia(%s) = %v", teePath, err)
+				}
+				if ok, err := st.PromoteProvisionalMediaGeneration(ctx, mediaID, teePath, "sha256:episode", "", finalPath); err != nil || !ok {
+					t.Fatalf("promote(%s) = %v, %v", teePath, ok, err)
+				}
+			}
+			if imported {
+				if _, err := st.catalogW.ExecContext(ctx, `
+					INSERT INTO media_file(id, content_fingerprint, media_id, path, last_seen_at_ms)
+					VALUES ('sha256:episode', 'sha256:episode', ?, ?, 100)
+				`, mediaID, finalPath); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				download(finalPath + ".partial")
+			}
+			if _, err := st.catalogW.ExecContext(ctx, `UPDATE subscription_entry SET download_state = 'downloaded' WHERE media_id = ?`, mediaID); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.MarkMediaFileMissing(ctx, "library-local", finalPath); err != nil {
+				t.Fatal(err)
+			}
+			entry, _, found, err := st.SubscriptionEntryForMedia(ctx, mediaID)
+			if err != nil || !found || entry.Downloaded || entry.DownloadState != EntryDownloadDownloaded {
+				t.Fatalf("entry = %+v, %v, %v; want persisted downloaded state without a live file", entry, found, err)
+			}
+
+			download(finalPath + ".partial2")
+			files, err := st.MediaFilesForMedia(ctx, mediaID, LibraryFilter{AllLibraries: true, Revealed: true})
+			if err != nil || len(files) != 1 || files[0].Path != finalPath || IsProvisionalMediaFile(files[0]) {
+				t.Fatalf("files = %+v, %v; want one kept file at the archive path", files, err)
+			}
+		})
+	}
+}
+
 func TestRegisterProvisionalRefusesFilelessMediaWithoutMatchingGUID(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -541,5 +596,91 @@ func TestRegisterProvisionalCompensationRemovesUnboundAttachedRow(t *testing.T) 
 	}
 	if _, err := st.Media(ctx, mediaID, LibraryFilter{AllLibraries: true, Revealed: true}); err == nil {
 		t.Fatal("unbound Media survived compensation of a new registration")
+	}
+}
+
+// A policy download of an entry that was range-played first binds to the
+// entry's Media: the provisional range cache neither hides the entry from
+// the scan nor keeps the downloaded file from its slot (CORE-3039).
+func TestDownloadAfterRangePlayBindsToEntryMedia(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	guid := "sub-1\x00entry-ranged"
+	mediaID := seedFilelessEntryMedia(t, st, guid, true)
+	if _, _, err := st.RegisterProvisionalMedia(ctx, ProvisionalMedia{
+		LibraryID: "library-local", GUID: guid, Title: "T", TeePath: filepath.Join(t.TempDir(), "range.partial"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finalPath := filepath.Join(t.TempDir(), "episode.mp3")
+	if err := os.WriteFile(finalPath, []byte("episode"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		UPDATE subscription_entry SET download_state = 'queued', download_path = ? WHERE media_id = ?
+	`, finalPath, mediaID); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+		LibraryID: "library-local", Path: finalPath, Title: "episode",
+		Container: "mp3", Codec: "mp3", Class: MediaClassAudio, ContentFingerprint: "sha256:ranged",
+	})
+	if err != nil || media.ID != mediaID {
+		t.Fatalf("ImportMediaFile = %s, %v; want the entry Media %s", media.ID, err, mediaID)
+	}
+	entry, _, found, err := st.SubscriptionEntryForMedia(ctx, mediaID)
+	if err != nil || !found || !entry.Downloaded || entry.DownloadState != EntryDownloadDownloaded {
+		t.Fatalf("entry = %+v, %v, %v; want downloaded", entry, found, err)
+	}
+	files, err := st.MediaFilesForMedia(ctx, mediaID, LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || len(files) != 1 || files[0].Path != finalPath || IsProvisionalMediaFile(files[0]) {
+		t.Fatalf("files = %+v, %v; want only the downloaded file", files, err)
+	}
+}
+
+func TestIdenticalEnclosureUnderTwoGUIDsMarksBothEntriesDownloaded(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	sub, err := st.AddSubscription(ctx, Subscription{LibraryID: "library-local", FeedURL: "https://feeds.example.test/twice.xml", Root: t.TempDir()}, time.Unix(100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	var mediaIDs []MediaID
+	for _, guid := range []string{"entry-first", "entry-second"} {
+		mediaID := seedFilelessEntryMedia(t, st, string(sub.ID)+"\x00"+guid, false)
+		path := filepath.Join(sub.Root, guid+".mp3")
+		if err := os.WriteFile(path, []byte("same enclosure"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.catalogW.ExecContext(ctx, `
+			INSERT INTO subscription_entry(subscription_id, guid, media_id, first_seen_at_ms, enclosure_type, download_state, download_path)
+			VALUES (?, ?, ?, 100, 'audio/mpeg', 'queued', ?)
+		`, sub.ID, guid, mediaID, path); err != nil {
+			t.Fatal(err)
+		}
+		paths, mediaIDs = append(paths, path), append(mediaIDs, mediaID)
+	}
+	for i, path := range paths {
+		media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: path, Title: "episode",
+			Container: "mp3", Codec: "mp3", Class: MediaClassAudio, ContentFingerprint: "sha256:same-enclosure",
+		})
+		if err != nil || media.ID != mediaIDs[0] {
+			t.Fatalf("import %d = %s, %v; want the first entry's Media %s", i, media.ID, err, mediaIDs[0])
+		}
+	}
+	entries, err := st.SubscriptionEntries(ctx, sub.ID)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %+v, %v; want two", entries, err)
+	}
+	for _, entry := range entries {
+		if entry.MediaID != mediaIDs[0] || !entry.Downloaded || entry.DownloadState != EntryDownloadDownloaded {
+			t.Fatalf("entry %s = %+v; want downloaded on %s", entry.GUID, entry, mediaIDs[0])
+		}
+	}
+	var trashed sql.NullInt64
+	if err := st.catalogW.QueryRowContext(ctx, `SELECT trashed_at_ms FROM media WHERE id = ?`, mediaIDs[1]).Scan(&trashed); err != nil || !trashed.Valid {
+		t.Fatalf("second entry's file-less Media trashed = %v, %v; want trashed", trashed, err)
 	}
 }

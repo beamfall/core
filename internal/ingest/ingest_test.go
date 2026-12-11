@@ -33,6 +33,9 @@ type feedServer struct {
 	fileAuth   string
 	enclosures map[string][]byte
 	fileHits   map[string]int
+	// onRequest, when set, runs before each feed or enclosure response,
+	// outside mu.
+	onRequest func(r *http.Request)
 }
 
 func newFeedServer(t *testing.T) *feedServer {
@@ -43,8 +46,11 @@ func newFeedServer(t *testing.T) *feedServer {
 		fs.mu.Lock()
 		fs.feedHits++
 		fs.feedAuth = r.Header.Get("Authorization")
-		feed := fs.feed
+		feed, onRequest := fs.feed, fs.onRequest
 		fs.mu.Unlock()
+		if onRequest != nil {
+			onRequest(r)
+		}
 		w.Header().Set("ETag", fmt.Sprintf("W/\"v%d\"", len(feed)))
 		if r.Header.Get("If-None-Match") == fmt.Sprintf("W/\"v%d\"", len(feed)) {
 			w.WriteHeader(http.StatusNotModified)
@@ -58,7 +64,11 @@ func newFeedServer(t *testing.T) *feedServer {
 		fs.fileAuth = r.Header.Get("Authorization")
 		fs.fileHits[name]++
 		payload, ok := fs.enclosures[name]
+		onRequest := fs.onRequest
 		fs.mu.Unlock()
+		if onRequest != nil {
+			onRequest(r)
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -622,9 +632,63 @@ func TestPollPreservesLegacyEnclosureIdentityAcrossRestartAndRotation(t *testing
 	if entries := dirEntries(t, root); len(entries) != 1 || entries[0] != "First Entry.mp3" {
 		t.Errorf("published files = %v, want only the original", entries)
 	}
-	if resolved, skipped, err := st.ReconcileSubscriptionSeenEntries(ctx); err != nil || resolved != 2 || skipped != 0 {
-		t.Errorf("reconciling original and derived GUIDs with existing Media = %d, %d, %v, want 2, 0, nil",
+	// The catalogue already bound the derived GUID to the existing Media
+	// (CORE-3038), so only the original enclosure-URL GUID is left to add.
+	if resolved, skipped, err := st.ReconcileSubscriptionSeenEntries(ctx); err != nil || resolved != 1 || skipped != 0 {
+		t.Errorf("reconciling the original GUID with existing Media = %d, %d, %v, want 1, 0, nil",
 			resolved, skipped, err)
+	}
+}
+
+// A download an older poller recorded under its enclosure URL binds the
+// derived-GUID catalogue entry to its Media instead of minting a second,
+// file-less one (CORE-3038).
+func TestPollBindsLegacyEnclosureDownloadToItsMedia(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	fs := newFeedServer(t)
+	fs.enclosures["original.mp3"] = []byte("original")
+	fs.setFeed(fs.guidlessItem("First Entry", "original.mp3"))
+
+	root := t.TempDir()
+	sub, err := addDownloadAllSubscription(ctx, st, store.Subscription{
+		LibraryID: "library-local",
+		FeedURL:   fs.server.URL + "/feed.xml",
+		Root:      root,
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "First Entry.mp3")
+	if err := os.WriteFile(target, []byte("previously ingested"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:          sub.LibraryID,
+		Path:               target,
+		Title:              "First Entry",
+		Container:          "mp3",
+		Codec:              "mp3",
+		Class:              store.MediaClassAudio,
+		ContentFingerprint: "legacy-entry-fingerprint",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkSubscriptionEntrySeen(ctx, sub.ID, fs.server.URL+"/files/original.mp3", target, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 0 {
+		t.Fatalf("legacy poll = %d, %v, want no download", count, err)
+	}
+	entries, err := st.SubscriptionEntries(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].MediaID != media.ID || !entries[0].Downloaded {
+		t.Fatalf("catalogue = %+v, want one downloaded entry bound to the legacy Media %s", entries, media.ID)
 	}
 }
 
@@ -671,6 +735,119 @@ func TestPollHonorsConditionalGet(t *testing.T) {
 	}
 	if got := len(dirEntries(t, root)); got != 1 {
 		t.Fatalf("files after 304 poll = %d, want 1", got)
+	}
+}
+
+// TestPollIgnoresUpgradedValidatorsWithoutCatalogue covers a Subscription
+// polled before the feed catalogue existed (migration 0130 kept its ETag):
+// it has validators but no poll state and no catalogue rows. The poll must
+// ignore those validators once, so an unchanged feed cannot answer 304 and
+// leave the catalogue empty forever (CORE-3037).
+func TestPollIgnoresUpgradedValidatorsWithoutCatalogue(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	fs := newFeedServer(t)
+	fs.enclosures["one.mp3"] = []byte("first-payload")
+	fs.setFeed(fs.item("guid-1", "First Entry", "one.mp3"))
+
+	now := time.Now().UTC()
+	sub, err := st.AddSubscription(ctx, store.Subscription{
+		LibraryID: "library-local",
+		FeedURL:   fs.server.URL + "/feed.xml",
+		Root:      t.TempDir(),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.mu.Lock()
+	etag := fmt.Sprintf("W/\"v%d\"", len(fs.feed))
+	fs.mu.Unlock()
+	// The pre-catalogue poller stored validators without any poll state.
+	if err := st.RecordSubscriptionPollSuccess(ctx, sub, etag, "", now, now); err != nil {
+		t.Fatal(err)
+	}
+	if sub, err = st.Subscription(ctx, sub.ID); err != nil || sub.ETag != etag {
+		t.Fatalf("upgraded Subscription = %+v, %v; want ETag %q", sub, err, etag)
+	}
+	if _, found, err := st.SubscriptionPollState(ctx, sub.ID); err != nil || found {
+		t.Fatalf("upgraded poll state found = %v, %v; want none", found, err)
+	}
+
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	if _, err := poller.pollSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := st.SubscriptionEntries(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].GUID != "guid-1" {
+		t.Fatalf("catalogue after the upgraded poll = %+v, want guid-1", entries)
+	}
+	if _, found, err := st.SubscriptionPollState(ctx, sub.ID); err != nil || !found {
+		t.Fatalf("poll state after the full fetch found = %v, %v; want bound state", found, err)
+	}
+}
+
+// TestPolicyChangeDuringPollIsAppliedAfterIt changes the download policy while
+// a poll under the old policy is downloading the one entry it selected. The
+// follow-up poll request finds that poll in flight; it must still run once the
+// old poll finishes, with no validators, so the new policy downloads the
+// other entry (CORE-3041).
+func TestPolicyChangeDuringPollIsAppliedAfterIt(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	fs := newFeedServer(t)
+	fs.enclosures["new.mp3"] = []byte("new-payload")
+	fs.enclosures["old.mp3"] = []byte("old-payload")
+	fs.setFeed(fs.item("guid-new", "New Entry", "new.mp3") + fs.item("guid-old", "Old Entry", "old.mp3"))
+	entered, release := make(chan struct{}), make(chan struct{})
+	var conditional []string
+	fs.onRequest = func(r *http.Request) {
+		if r.URL.Path == "/files/new.mp3" {
+			close(entered)
+			<-release
+			return
+		}
+		if r.URL.Path == "/feed.xml" {
+			fs.mu.Lock()
+			conditional = append(conditional, r.Header.Get("If-None-Match"))
+			fs.mu.Unlock()
+		}
+	}
+
+	sub, err := st.AddSubscription(ctx, store.Subscription{
+		LibraryID: "library-local",
+		FeedURL:   fs.server.URL + "/feed.xml",
+		Root:      t.TempDir(),
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyLatest, LatestN: 1}); err != nil {
+		t.Fatal(err)
+	}
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	if err := poller.PollSubscriptionNow(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyEverything}); err != nil {
+		t.Fatal(err)
+	}
+	if err := poller.PollSubscriptionNow(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	poller.background.Wait()
+
+	if hits := fs.hits("old.mp3"); hits != 1 {
+		t.Errorf("old entry fetched %d times after the policy change, want 1", hits)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if len(conditional) != 2 || conditional[1] != "" {
+		t.Errorf("feed requests' If-None-Match = %q, want a second, unconditional request", conditional)
 	}
 }
 

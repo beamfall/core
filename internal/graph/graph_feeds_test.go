@@ -321,6 +321,35 @@ func TestSetSubscriptionDownloadPolicyIsManagerGatedAndConfirmsEverything(t *tes
 	}
 }
 
+// A download a scan marked missing keeps its persisted downloaded state, but
+// the entry reports what plays: no live file, so not downloaded (CORE-3044).
+func TestSubscriptionEntryWithMissingFileIsNotDownloaded(t *testing.T) {
+	fx := newFeedFixture(t)
+	sub := followTestFeed(t, fx)
+	id := store.SubscriptionID(sub.ID)
+	created, err := fx.st.UpsertSubscriptionCatalog(t.Context(), id, []store.FeedCatalogEntry{{GUID: "g1", Title: "Gone"}}, time.Unix(100, 0))
+	if err != nil || len(created) != 1 {
+		t.Fatalf("seed Media: %d entries, %v", len(created), err)
+	}
+	fx.catalogue.entries[id] = []store.SubscriptionEntry{{SubscriptionID: id, GUID: "g1", MediaID: created[0].MediaID, Title: "Gone",
+		EnclosureURL: "https://cdn.example.com/a.mp3", DownloadState: store.EntryDownloadDownloaded, Downloaded: false}}
+
+	var entries []SubscriptionEntryInfo
+	execGraph(t, fx.handler, authorizeViewer,
+		`query E($subscriptionID: String!) { subscriptionEntries(subscriptionID: $subscriptionID) { mediaID availability } }`,
+		map[string]any{"subscriptionID": sub.ID}, "subscriptionEntries", &entries)
+	if len(entries) != 1 || entries[0].Availability != "not-downloaded" {
+		t.Fatalf("entries = %+v, want the file-less entry not downloaded", entries)
+	}
+	var listed []SubscriptionInfo
+	execGraph(t, fx.handler, authorizeManager,
+		`query S($libraryID: String!) { subscriptions(libraryID: $libraryID) { id downloadedCount } }`,
+		map[string]any{"libraryID": "library-local"}, "subscriptions", &listed)
+	if len(listed) != 1 || listed[0].DownloadedCount != 0 {
+		t.Fatalf("subscriptions = %+v, want no downloaded entry", listed)
+	}
+}
+
 func TestSubscriptionEntriesAndCountsNeverCarryEnclosureURLs(t *testing.T) {
 	fx := newFeedFixture(t)
 	sub := followTestFeed(t, fx)

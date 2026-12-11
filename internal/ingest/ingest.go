@@ -68,9 +68,11 @@ type Poller struct {
 	// now and jitter are the poll clock and backoff jitter source. Tests replace them.
 	now    func() time.Time
 	jitter func() float64
-	// inflight holds the Subscriptions being polled; background tracks
+	// inflight holds the Subscriptions being polled, each mapped to whether
+	// another poll was requested while it ran; background tracks
 	// PollSubscriptionNow goroutines.
-	inflight   sync.Map
+	inflightMu sync.Mutex
+	inflight   map[store.SubscriptionID]bool
 	background sync.WaitGroup
 	// certification resolves a follower's ceilings when new entries are
 	// routed to its Play Queue; nil disables routing.
@@ -388,6 +390,18 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			return published, err
 		}
 	}
+	// Older pollers used the enclosure URL for entries without a GUID. Alias
+	// those receipts to the derived GUID before the catalogue binds entries,
+	// so a legacy download keeps its Media instead of gaining a file-less
+	// second one (CORE-3038). The original receipt stays for rollback.
+	for _, entry := range document.Entries {
+		if entry.DerivedGUID && entry.EnclosureURL != "" && !seen[entry.GUID] && seen[entry.EnclosureURL] {
+			if err := p.store.AliasSubscriptionEntryGUID(ctx, subscription.ID, entry.EnclosureURL, entry.GUID); err != nil {
+				return published, err
+			}
+			seen[entry.GUID] = true
+		}
+	}
 	selected, catalogued, err := p.catalogue(ctx, subscription, document, now)
 	if err != nil {
 		return published, err
@@ -433,24 +447,17 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 		if entry.EnclosureURL == "" || seen[entry.GUID] {
 			continue
 		}
+		if !selected[entry.GUID] {
+			continue
+		}
 		var entryErr error
-		if entry.DerivedGUID && seen[entry.EnclosureURL] {
-			// Older pollers used the enclosure URL for entries without a
-			// GUID. Keep that receipt for rollback and persist the derived
-			// GUID before saving validators for this feed response.
-			entryErr = p.store.AliasSubscriptionEntryGUID(ctx, subscription.ID, entry.EnclosureURL, entry.GUID)
+		if subscription.Encrypted {
+			entryErr = p.ingestEncryptedEntry(ctx, subscription, entry, authHeader, now, position)
 		} else {
-			if !selected[entry.GUID] {
-				continue
-			}
-			if subscription.Encrypted {
-				entryErr = p.ingestEncryptedEntry(ctx, subscription, entry, authHeader, now, position)
-			} else {
-				entryErr = p.ingestEntry(ctx, subscription, entry, authHeader, catalogued, now, position)
-			}
-			if entryErr == nil {
-				downloaded++
-			}
+			entryErr = p.ingestEntry(ctx, subscription, entry, authHeader, catalogued, now, position)
+		}
+		if entryErr == nil {
+			downloaded++
 		}
 		if entryErr != nil {
 			if firstErr == nil {

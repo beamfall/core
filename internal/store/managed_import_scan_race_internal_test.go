@@ -218,7 +218,7 @@ func TestManagedImportFailureCleanupKeepsFileAnotherAdmissionCataloged(t *testin
 			t.Errorf("catalog plane: %v", err)
 			return
 		}
-		if _, _, _, err := fx.st.importMediaFileSQL(context.Background(), plane, scanShapedImport(target, fingerprint), time.Now().UTC()); err != nil {
+		if _, _, _, _, err := fx.st.importMediaFileSQL(context.Background(), plane, scanShapedImport(target, fingerprint), time.Now().UTC()); err != nil {
 			t.Errorf("foreign admission: %v", err)
 		}
 		cancel()

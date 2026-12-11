@@ -87,7 +87,9 @@ func (h *Handler) withSubscriptionCatalogue(ctx context.Context, info Subscripti
 	info.DownloadLatestN = policy.LatestN
 	info.EntryCount = len(entries)
 	for _, entry := range entries {
-		if entryDownloaded(entry) {
+		// A live file decides, not the persisted state, which outlives a
+		// download a scan marked missing (CORE-3044).
+		if entry.Downloaded {
 			info.DownloadedCount++
 		}
 		if entry.EnclosureLength > 0 {
@@ -95,10 +97,6 @@ func (h *Handler) withSubscriptionCatalogue(ctx context.Context, info Subscripti
 		}
 	}
 	return info, nil
-}
-
-func entryDownloaded(entry store.SubscriptionEntry) bool {
-	return entry.Downloaded || entry.DownloadState == store.EntryDownloadDownloaded
 }
 
 // viewerSafeSubscription blanks the manager-only fields (feedURL, root) for a
@@ -525,7 +523,7 @@ func (h *Handler) subscriptionEntries(ctx context.Context, scope auth.Scope, req
 			continue
 		}
 		availability := "not-downloaded"
-		if entryDownloaded(entry) {
+		if entry.Downloaded {
 			availability = "downloaded"
 		}
 		infos = append(infos, SubscriptionEntryInfo{
