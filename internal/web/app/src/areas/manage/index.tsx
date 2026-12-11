@@ -354,6 +354,11 @@ export function ManageArea() {
     profileID: string;
     reason: StringKey;
   } | null>(null);
+  const [pinPrompt, setPinPrompt] = useState<{
+    locationKey: string;
+    profileID: string;
+    targetID: string;
+  } | null>(null);
   useEffect(() => setRegister("manage"), [setRegister]);
 
   if (loading) {
@@ -378,10 +383,17 @@ export function ManageArea() {
   // Keep only the localized failure reason, scoped to the originating visit.
   async function onSwitch(targetID: string, pin?: string) {
     setSwitchFailure(null);
+    setPinPrompt(null);
     try {
       await switchProfile(targetID, pin);
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
+      // An entry PIN set elsewhere after the roster loaded: the refused switch has
+      // reloaded the roster, so ask for the PIN instead of reporting a wrong one.
+      if (message === "profile PIN required" && pin === undefined) {
+        setPinPrompt({ locationKey, profileID, targetID });
+        return;
+      }
       let reason: StringKey = "couldNotSwitchProfile";
       if (message === "profile PIN attempts throttled") reason = "whosWatchingPinThrottled";
       if (message === "profile PIN required") reason = "whosWatchingPinWrong";
@@ -389,15 +401,29 @@ export function ManageArea() {
     }
   }
 
-  return <ManageWorkspace key={profileID} onSwitch={onSwitch} switchError={switchError} />;
+  const pinPromptTarget =
+    pinPrompt?.locationKey === locationKey && pinPrompt.profileID === profileID
+      ? pinPrompt.targetID
+      : "";
+
+  return (
+    <ManageWorkspace
+      key={profileID}
+      onSwitch={onSwitch}
+      switchError={switchError}
+      pinPromptTarget={pinPromptTarget}
+    />
+  );
 }
 
 function ManageWorkspace({
   onSwitch,
   switchError,
+  pinPromptTarget,
 }: {
   onSwitch: (id: string, pin?: string) => Promise<void>;
   switchError: string;
+  pinPromptTarget: string;
 }) {
   const { pathname } = useLocation();
   const { session } = useSession();
@@ -489,7 +515,13 @@ function ManageWorkspace({
               <Route path="restrictions" element={<RestrictionsPage />} />
               <Route
                 path="profile"
-                element={<ProfilePage onSwitch={onSwitch} error={switchError} />}
+                element={
+                  <ProfilePage
+                    onSwitch={onSwitch}
+                    error={switchError}
+                    pinPromptTarget={pinPromptTarget}
+                  />
+                }
               />
               <Route path="*" element={<Navigate to="/manage/libraries" replace />} />
             </Routes>

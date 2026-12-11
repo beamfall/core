@@ -175,10 +175,13 @@ describe("Manage production identity boundary", () => {
 
 function installProfileServer({
   switchRefusal,
+  pinSetAfterLoad = false,
   rejectRosterRefresh = false,
   readSubtitleLanguages = async (languages: string[]) => languages,
 }: {
   switchRefusal?: string;
+  /** Sam's entry PIN is set elsewhere after the roster loaded (CORE-2906). */
+  pinSetAfterLoad?: boolean;
   rejectRosterRefresh?: boolean;
   readSubtitleLanguages?: (languages: string[]) => Promise<string[]>;
 } = {}) {
@@ -260,6 +263,7 @@ function installProfileServer({
       }
       if (query.startsWith("mutation SwitchProfile")) {
         attempts.push(variables);
+        if (pinSetAfterLoad && !pins.has("profile-sam")) pins.set("profile-sam", "2468");
         const pin = pins.get(String(variables.profileID));
         if (switchRefusal || (pin && variables.pin !== pin)) {
           return jsonResponse({ errors: [{ message: switchRefusal ?? "profile PIN required" }] });
@@ -363,6 +367,27 @@ describe("Manage profile settings in the workspace", () => {
     await act(async () => second.resolve(["es", "de"]));
     await act(async () => first.resolve(["fr"]));
     expect(shared).toHaveTextContent("es, de");
+  });
+
+  it("opens the PIN prompt, not the wrong-PIN error, when a PIN was set after the roster loaded (CORE-2906)", async () => {
+    const { attempts } = installProfileServer({ pinSetAfterLoad: true });
+    const user = userEvent.setup();
+    render(<ManageHarness page="profile" />);
+
+    await user.click(await screen.findByRole("button", { name: "Sam" }));
+    const field = await screen.findByLabelText(STRINGS.en.pin, { exact: true });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(attempts).toEqual([{ profileID: "profile-sam" }]);
+
+    await user.type(field, "2468");
+    await user.click(screen.getByRole("button", { name: STRINGS.en.whosWatchingContinue }));
+    await waitFor(() =>
+      expect(attempts).toEqual([
+        { profileID: "profile-sam" },
+        { profileID: "profile-sam", pin: "2468" },
+      ]),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([
