@@ -2136,7 +2136,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		if s.writeSetupPlaylist != nil {
 			write = func(rel string, data []byte) error { return s.writeSetupPlaylist(session, rel, data) }
 		}
-		advertise := s.advertisesCodecs(policy, audioProfile)
+		advertise := s.masterCodecsFor(policy, audioProfile, sourceVideo)
 		err = writeSessionPlaylists(dir, requestedRungs, advertise, durationSeconds, timeline, primed, write)
 	}
 	if err == nil && burnText && burnSubtitleIndex >= 0 {
@@ -2285,7 +2285,7 @@ func rungsEqual(left, right []Rung) bool {
 // playlist each variant serves before a single segment exists. The audio-copy
 // rung's playlist follows timeline when there is one. write stores one
 // playlist under its slash-separated name relative to dir.
-func writeSessionPlaylists(dir string, rungs []Rung, codecs bool, durationSeconds int, timeline *keyframeTimeline, primed primedGrid, write func(rel string, data []byte) error) error {
+func writeSessionPlaylists(dir string, rungs []Rung, codecs masterCodecs, durationSeconds int, timeline *keyframeTimeline, primed primedGrid, write func(rel string, data []byte) error) error {
 	if err := write(masterPlaylistName, []byte(masterPlaylist(rungs, codecs))); err != nil {
 		return err
 	}
@@ -3118,8 +3118,8 @@ func primedAACGrid(source store.MediaFileStream, audioProfile ffmpeg.AudioProfil
 // source can back appear (rungsFor already enforced the never-upscale rule),
 // and BANDWIDTH is the encoder's enforced ceiling — the advertisement is
 // honest by construction. RESOLUTION is declared only when the source
-// dimensions are known. CODECS is declared only when codecs is set and the
-// rung's codec string is exact (rungCodecs, CORE-216).
+// dimensions are known. CODECS is declared only when the rung's codec string is
+// exact (masterCodecs.rungTag, CORE-216, CORE-1350).
 //
 // CLOSED-CAPTIONS=NONE tells the player a variant carries no in-band
 // CEA-608/708 captions, so AVPlayer does not list a phantom CC option beside
@@ -3128,7 +3128,7 @@ func primedAACGrid(source store.MediaFileStream, audioProfile ffmpeg.AudioProfil
 // re-encodes drop A53 captions where the encoder allows it. A copied video
 // stream keeps the source's SEI untouched, so a CopyVideo rung makes no claim
 // and the player decides from the bitstream.
-func masterPlaylist(rungs []Rung, codecs bool) string {
+func masterPlaylist(rungs []Rung, codecs masterCodecs) string {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	b.WriteString("#EXT-X-VERSION:7\n")
@@ -3137,7 +3137,7 @@ func masterPlaylist(rungs []Rung, codecs bool) string {
 		if rung.Width > 0 && rung.Height > 0 {
 			fmt.Fprintf(&b, ",RESOLUTION=%dx%d", rung.Width, rung.Height)
 		}
-		if tag := rungCodecs(rung); codecs && tag != "" {
+		if tag := codecs.rungTag(rung); tag != "" {
 			fmt.Fprintf(&b, ",CODECS=%q", tag)
 		}
 		if !rung.CopyVideo {
@@ -3149,26 +3149,122 @@ func masterPlaylist(rungs []Rung, codecs bool) string {
 	return b.String()
 }
 
-// rungCodecs is the exact RFC 6381 CODECS value of a rung encoded by libx264
-// with AAC-LC audio, or "" when no exact value is guaranteed: copied video,
-// audio-only, HEVC, or a size outside the pinned level.
-func rungCodecs(rung Rung) string {
-	if rung.CopyVideo || rung.AudioOnly || (rung.Codec != "" && rung.Codec != "h264") ||
-		rung.Height <= 0 || rung.Height > ffmpeg.SoftwareH264MaxHeight {
-		return ""
-	}
-	return ffmpeg.SoftwareH264CodecsTag + ",mp4a.40.2"
+// masterCodecs is what a master playlist may claim about its rungs' streams.
+// A zero value declares no CODECS. audio is the RFC 6381 token of the audio
+// every rung carries; without it no rung declares CODECS. softwareH264 says
+// the H.264 rungs are encoded by libx264 (hardware encoders pick their own
+// profile and level). source is the probed source video, which a copied rung
+// passes through unchanged.
+type masterCodecs struct {
+	audio        string
+	softwareH264 bool
+	source       VideoSignal
 }
 
-// advertisesCodecs reports whether a session's master may declare CODECS: its
-// H.264 rungs are encoded by libx264 (hardware encoders pick their own
-// profile and level) and its audio is AAC-LC.
-func (s *Sessions) advertisesCodecs(policy *ffmpeg.EncodePolicy, audio ffmpeg.AudioProfile) bool {
+// masterCodecsFor resolves what a session's master may declare. HEVC rungs
+// are 8-bit Main profile hardware encodes and copied rungs come from the
+// probe, so neither depends on the H.264 encoder.
+func (s *Sessions) masterCodecsFor(policy *ffmpeg.EncodePolicy, audio ffmpeg.AudioProfile, source VideoSignal) masterCodecs {
 	if audio.Codec != "" && audio.Codec != "aac" {
-		return false
+		return masterCodecs{}
 	}
-	source, ok := s.transcoder.(encodePolicySource)
-	return ok && policy != nil && source.SoftwareH264Under(*policy)
+	h264, ok := s.transcoder.(encodePolicySource)
+	return masterCodecs{
+		audio:        "mp4a.40.2",
+		softwareH264: ok && policy != nil && h264.SoftwareH264Under(*policy),
+		source:       source,
+	}
+}
+
+// rungTag is the RFC 6381 CODECS value of a rung, or "" when no exact value
+// is known: no audio token, audio-only, an unknown size, or a copied stream
+// whose profile or level the probe did not report.
+func (c masterCodecs) rungTag(rung Rung) string {
+	if c.audio == "" || rung.AudioOnly {
+		return ""
+	}
+	var video string
+	switch {
+	case rung.CopyVideo:
+		video = copiedVideoCodecs(c.source)
+	case rung.Codec == "hevc":
+		video = encodedHEVCCodecs(rung.Height)
+	case rung.Codec == "" || rung.Codec == "h264":
+		if c.softwareH264 && rung.Height > 0 && rung.Height <= ffmpeg.SoftwareH264MaxHeight {
+			video = ffmpeg.SoftwareH264CodecsTag
+		}
+	}
+	if video == "" {
+		return ""
+	}
+	return video + "," + c.audio
+}
+
+// encodedHEVCCodecs is the CODECS video token of a hardware HEVC rung: the
+// encode path outputs 8-bit 4:2:0 (nv12), so Main profile, Main tier, and the
+// lowest level whose luma picture size and 4Kp30-class rate cover the rung
+// (H.265 Table A.8). The hardware encoder may emit a lower level, which a
+// player accepts as a ceiling.
+func encodedHEVCCodecs(height int) string {
+	switch {
+	case height <= 0:
+		return ""
+	case height <= 1080:
+		return hevcCodecsTag(1, "6", 123)
+	case height <= 1440:
+		return hevcCodecsTag(1, "6", 150)
+	case height <= 2160:
+		return hevcCodecsTag(1, "6", 153)
+	default:
+		return ""
+	}
+}
+
+func hevcCodecsTag(profileIDC int, compat string, level int) string {
+	return fmt.Sprintf("hvc1.%d.%s.L%d.B0", profileIDC, compat, level)
+}
+
+// copiedVideoCodecs derives the CODECS video token of a stream-copy rung from
+// the probed source stream, or "" when its codec, profile or level is unknown.
+// ffprobe reports H.264 level as level*10 and HEVC as level*30, and does not
+// report the HEVC tier, so Main tier is assumed.
+func copiedVideoCodecs(v VideoSignal) string {
+	if v.Level <= 0 {
+		return ""
+	}
+	profile := strings.ToLower(strings.TrimSpace(v.Profile))
+	switch strings.ToLower(v.Codec) {
+	case "h264":
+		var idc, constraints int
+		switch profile {
+		case "baseline":
+			idc = 0x42
+		case "constrained baseline":
+			idc, constraints = 0x42, 0x40
+		case "main":
+			idc = 0x4D
+		case "high":
+			idc = 0x64
+		case "high 10":
+			idc = 0x6E
+		case "high 4:2:2":
+			idc = 0x7A
+		default:
+			return ""
+		}
+		if v.Level > 0xFF {
+			return ""
+		}
+		return fmt.Sprintf("avc1.%02X%02X%02X", idc, constraints, v.Level)
+	case "hevc":
+		switch profile {
+		case "main":
+			return hevcCodecsTag(1, "6", v.Level)
+		case "main 10":
+			return hevcCodecsTag(2, "4", v.Level)
+		}
+	}
+	return ""
 }
 
 // vodPlaylist synthesizes the full VOD playlist for a known duration so the

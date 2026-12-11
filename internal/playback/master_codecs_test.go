@@ -8,24 +8,38 @@ import (
 	"github.com/beamfall/core/internal/ffmpeg"
 )
 
-func TestRungCodecsOnlyForSoftwareH264(t *testing.T) {
+func TestMasterCodecsRungTag(t *testing.T) {
 	t.Parallel()
-	const want = "avc1.64002a,mp4a.40.2"
+	soft := masterCodecs{audio: "mp4a.40.2", softwareH264: true}
+	hw := masterCodecs{audio: "mp4a.40.2"}
+	withSource := func(v VideoSignal) masterCodecs { return masterCodecs{audio: "mp4a.40.2", source: v} }
 	for _, tc := range []struct {
-		name string
-		rung Rung
-		want string
+		name  string
+		codec masterCodecs
+		rung  Rung
+		want  string
 	}{
-		{"1080p", Rung{ID: "1080p", Height: 1080}, want},
-		{"480p", Rung{ID: "480p", Height: 480}, want},
-		{"source size", Rung{ID: sourceRungID}, ""},
-		{"hevc", Rung{ID: "2160p-hevc", Codec: "hevc", Height: 2160}, ""},
-		{"copied video", Rung{ID: audioCopyRungID, CopyVideo: true}, ""},
-		{"audio only", Rung{ID: audioOnlyRungID, AudioOnly: true}, ""},
-		{"above pinned level", Rung{ID: "2160p", Height: 2160}, ""},
+		{"1080p software", soft, Rung{ID: "1080p", Height: 1080}, "avc1.64002a,mp4a.40.2"},
+		{"source size", soft, Rung{ID: sourceRungID}, ""},
+		{"h264 hardware encoder", hw, Rung{ID: "720p", Height: 720}, ""},
+		{"h264 above pinned level", soft, Rung{ID: "2160p", Height: 2160}, ""},
+		{"audio only", soft, Rung{ID: audioOnlyRungID, AudioOnly: true}, ""},
+		{"no audio token", masterCodecs{softwareH264: true}, Rung{ID: "720p", Height: 720}, ""},
+		{"hevc 2160p", hw, Rung{ID: "2160p-hevc", Codec: "hevc", Height: 2160}, "hvc1.1.6.L153.B0,mp4a.40.2"},
+		{"hevc 1440p", hw, Rung{ID: "1440p-hevc", Codec: "hevc", Height: 1440}, "hvc1.1.6.L150.B0,mp4a.40.2"},
+		{"hevc 1080p", hw, Rung{ID: "1080p-hevc", Codec: "hevc", Height: 1080}, "hvc1.1.6.L123.B0,mp4a.40.2"},
+		{"hevc unknown size", hw, Rung{ID: "hevc", Codec: "hevc"}, ""},
+		{"copy hevc main 10", withSource(VideoSignal{Codec: "hevc", Profile: "Main 10", Level: 153}), Rung{ID: audioCopyRungID, CopyVideo: true}, "hvc1.2.4.L153.B0,mp4a.40.2"},
+		{"copy hevc main", withSource(VideoSignal{Codec: "hevc", Profile: "Main", Level: 120}), Rung{ID: audioCopyRungID, CopyVideo: true}, "hvc1.1.6.L120.B0,mp4a.40.2"},
+		{"copy h264 high 4.1", withSource(VideoSignal{Codec: "h264", Profile: "High", Level: 41}), Rung{ID: audioCopyRungID, CopyVideo: true}, "avc1.640029,mp4a.40.2"},
+		{"copy h264 constrained baseline", withSource(VideoSignal{Codec: "h264", Profile: "Constrained Baseline", Level: 31}), Rung{ID: audioCopyRungID, CopyVideo: true}, "avc1.42401F,mp4a.40.2"},
+		{"copy unknown level", withSource(VideoSignal{Codec: "hevc", Profile: "Main", Level: 0}), Rung{ID: audioCopyRungID, CopyVideo: true}, ""},
+		{"copy unknown profile", withSource(VideoSignal{Codec: "hevc", Level: 153}), Rung{ID: audioCopyRungID, CopyVideo: true}, ""},
+		{"copy unsupported codec", withSource(VideoSignal{Codec: "av1", Profile: "Main", Level: 8}), Rung{ID: audioCopyRungID, CopyVideo: true}, ""},
+		{"copy no probe", hw, Rung{ID: audioCopyRungID, CopyVideo: true}, ""},
 	} {
-		if got := rungCodecs(tc.rung); got != tc.want {
-			t.Errorf("%s: rungCodecs = %q, want %q", tc.name, got, tc.want)
+		if got := tc.codec.rungTag(tc.rung); got != tc.want {
+			t.Errorf("%s: rungTag = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
@@ -33,14 +47,14 @@ func TestRungCodecsOnlyForSoftwareH264(t *testing.T) {
 func TestMasterPlaylistDeclaresCodecsOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 	rungs := []Rung{{ID: "720p", Height: 720, Width: 1280, Bandwidth: 4320000}, {ID: audioCopyRungID, CopyVideo: true, Bandwidth: 9000000}}
-	with := masterPlaylist(rungs, true)
+	with := masterPlaylist(rungs, masterCodecs{audio: "mp4a.40.2", softwareH264: true})
 	if !strings.Contains(with, `#EXT-X-STREAM-INF:BANDWIDTH=4320000,RESOLUTION=1280x720,CODECS="avc1.64002a,mp4a.40.2",CLOSED-CAPTIONS=NONE`+"\n720p/index.m3u8") {
 		t.Fatalf("master missing CODECS for the encoded rung:\n%s", with)
 	}
 	if strings.Count(with, "CODECS=") != 1 {
 		t.Fatalf("copied-video rung must not declare CODECS:\n%s", with)
 	}
-	if without := masterPlaylist(rungs, false); strings.Contains(without, "CODECS=") {
+	if without := masterPlaylist(rungs, masterCodecs{}); strings.Contains(without, "CODECS=") {
 		t.Fatalf("CODECS declared without the flag:\n%s", without)
 	}
 }
