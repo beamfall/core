@@ -794,7 +794,7 @@ func TestScraperClientCredentialIsSettable(t *testing.T) {
 	clientRef := plugin.ScopedCredentialRef("alpha", "personal-key")
 	set := func(ref string) (ScraperCredentialInfo, []graphError) {
 		t.Helper()
-		data, errs := post(t, handler, fmt.Sprintf(`{"query":"mutation($authRef:String!,$secret:String!){ setScraperCredential(authRef:$authRef, secret:$secret) { authRef credentialConfigured scraperIDs } }","variables":{"authRef":%q,"secret":"personal-secret"}}`, ref), authorizeManager)
+		data, errs := post(t, handler, fmt.Sprintf(`{"query":"mutation($authRef:String!,$secret:String!){ setScraperCredential(authRef:$authRef, secret:$secret) { authRef credentialConfigured scraperIDs } }","variables":{"authRef":%q,"secret":"personal-value"}}`, ref), authorizeManager)
 		var info ScraperCredentialInfo
 		if len(errs) == 0 {
 			mustUnmarshal(t, data["setScraperCredential"], &info)
@@ -808,7 +808,7 @@ func TestScraperClientCredentialIsSettable(t *testing.T) {
 	if !info.CredentialConfigured || strings.Join(info.ScraperIDs, ",") != "alpha:images" {
 		t.Fatalf("personal key result = %#v, want alpha's scraper configured", info)
 	}
-	if secrets.values[clientRef] != "personal-secret" || secrets.values[plugin.ScopedCredentialRef("alpha", "project-key")] != "" {
+	if secrets.values[clientRef] != "personal-value" || secrets.values[plugin.ScopedCredentialRef("alpha", "project-key")] != "" {
 		t.Fatalf("stored secrets = %v, want only the personal key", secrets.values)
 	}
 	if _, errs := set("personal-key"); len(errs) == 0 || !strings.Contains(errs[0].Message, "unknown scraper credential") {
