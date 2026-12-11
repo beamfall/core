@@ -50,6 +50,7 @@ const (
 	ActivityScrobbleUnlink          = "scrobble.unlink"
 	ActivityOfflinePackTokensDelete = "offline_pack_tokens.delete"
 	ActivityThemeDelete             = "theme.delete"
+	ActivityBookmarkDelete          = "bookmark.delete"
 	// ActivityTrashPurge records an irreversible retained-trash purge. It names
 	// no specific Media because the purged rows are gone and may span Libraries;
 	// the mutation result carries only the affected count.

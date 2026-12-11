@@ -1127,6 +1127,27 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"deletetheme": {
 		{Name: "themeID", Kind: "string"},
 	},
+	"bookmarks": {
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "mediaID", Kind: "string", Optional: true},
+		{Name: "offset", Kind: "int", Optional: true},
+	},
+	"createbookmark": {
+		{Name: "mediaID", Kind: "string"},
+		{Name: "note", Kind: "string", Optional: true},
+		{Name: "positionSeconds", Kind: "number"},
+	},
+	"updatebookmark": {
+		{Name: "id", Kind: "string"},
+		{Name: "note", Kind: "string", Optional: true},
+		{Name: "positionSeconds", Kind: "number", Optional: true},
+	},
+	"deletebookmark": {
+		{Name: "id", Kind: "string"},
+	},
+	"mediasharelinks": {
+		{Name: "mediaID", Kind: "string"},
+	},
 	"setserverdefaulttheme": {
 		{Name: "document", Kind: "string", Optional: true},
 	},

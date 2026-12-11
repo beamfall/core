@@ -41,6 +41,7 @@ type MyEngagementExportInfo struct {
 	SavedFilters            []MySavedFilterInfo          `json:"savedFilters"`
 	Collections             []MyCollectionInfo           `json:"collections"`
 	Markers                 []MyMarkerInfo               `json:"markers"`
+	Bookmarks               []BookmarkInfo               `json:"bookmarks"`
 	Mutes                   []MyMuteInfo                 `json:"mutes"`
 	EngagementEvents        []MyEngagementEventEntryInfo `json:"engagementEvents"`
 	// Connections is the ADR-0036 "Where your data goes" list: active
@@ -311,6 +312,7 @@ func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req reques
 		SavedFilters:     make([]MySavedFilterInfo, 0, len(export.SavedFilters)),
 		Collections:      make([]MyCollectionInfo, 0, len(export.Collections)),
 		Markers:          make([]MyMarkerInfo, 0, len(export.Markers)),
+		Bookmarks:        make([]BookmarkInfo, 0, len(export.Bookmarks)),
 		Mutes:            make([]MyMuteInfo, 0, len(export.Mutes)),
 		EngagementEvents: make([]MyEngagementEventEntryInfo, 0, len(export.EngagementEvents)),
 		Connections:      make([]MyScrobbleConnectionInfo, 0, len(export.Connections)),
@@ -336,6 +338,12 @@ func (h *Handler) myEngagement(ctx context.Context, scope auth.Scope, req reques
 			MediaID:     string(row.MediaID),
 			FavoritedAt: row.FavoritedAt.UTC().Format(time.RFC3339),
 		})
+	}
+	for _, row := range export.Bookmarks {
+		info.Bookmarks = append(info.Bookmarks, bookmarkInfo(store.Bookmark{
+			ID: row.ID, MediaID: row.MediaID, PositionSeconds: row.PositionSeconds, Note: row.Note,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		}))
 	}
 	for _, row := range export.EntityFavorites {
 		info.EntityFavorites = append(info.EntityFavorites, MyEntityFavoriteInfo{

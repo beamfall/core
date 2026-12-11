@@ -44,6 +44,8 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 			EnclosureLength: entry.EnclosureLength,
 			Position:        i,
 			FeedTitle:       document.Title,
+			Link:            scrape.PublicShareLink(entry.Link),
+			FeedLink:        scrape.PublicShareLink(document.Link),
 		}
 	}
 	policy, err := p.store.SubscriptionDownloadPolicy(ctx, subscription.ID)

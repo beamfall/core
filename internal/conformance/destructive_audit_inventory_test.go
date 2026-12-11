@@ -337,6 +337,10 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SetPrePlayClips":                         {},
 	"SetMatchPinned":                          {},
 	"SetMediaFavorite":                        {},
+	"Bookmarks":                               {}, // CORE-3671: own-Profile bookmark read
+	"CreateBookmark":                          {}, // CORE-3671: own-Profile bookmark insert
+	"UpdateBookmark":                          {}, // CORE-3671: own-Profile bookmark edit
+	"MediaShareSource":                        {}, // CORE-3671: read-only share-link source
 	"ItemStateFor":                            {},
 	"RevertArtworkFieldLock":                  {},
 	"SetItemRating":                           {},

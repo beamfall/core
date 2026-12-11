@@ -206,7 +206,11 @@ package store
 // media_file_copy_sidecar table of sidecars beside a copy path.
 // Encrypted-library 0038 (CORE-3814) mirrors catalog 0192's manual ordinal
 // parent key.
+// Events 0040 (CORE-3671) adds bookmark, keyed by Profile and read only by the
+// bookmark API and My Data, off the entity-query hot path.
+// Encrypted-library 0039 (CORE-3671) mirrors catalog 0193's subscription link
+// columns.
 const (
-	schemaFreezeEventsMigrations           = 39
-	schemaFreezeEncryptedLibraryMigrations = 38
+	schemaFreezeEventsMigrations           = 40
+	schemaFreezeEncryptedLibraryMigrations = 39
 )

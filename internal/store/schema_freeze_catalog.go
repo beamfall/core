@@ -258,4 +258,7 @@ package store
 // CORE-3814 adds 0192_media_operator_ordinal_parent, the parent row key of a
 // manual ordinal, read with the ordinal by Media ID off the entity-query hot
 // path.
-const schemaFreezeCatalogMigrations = 181
+// CORE-3671 adds 0193_subscription_share_links, two defaulted link columns on
+// subscription and subscription_entry read by mediaShareLinks by Media ID, off
+// the entity-query hot path.
+const schemaFreezeCatalogMigrations = 182

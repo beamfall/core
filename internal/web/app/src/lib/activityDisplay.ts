@@ -212,6 +212,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "retention_rule.delete": label("library", "activityEventRetentionRuleDelete"),
   "collection.trash": label("library", "activityEventCollectionTrash"),
   "marker.delete": label("library", "activityEventMarkerDelete"),
+  "bookmark.delete": label("library", "activityEventBookmarkDelete"),
   "subtitle.download": label(
     "library",
     "activityEventSubtitleDownload",

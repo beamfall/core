@@ -36,6 +36,7 @@ type MyEngagementExport struct {
 	Stations          []MySavedStation         `json:"stations"`
 	Collections       []MyCollection           `json:"collections"`
 	Markers           []MyMarker               `json:"markers"`
+	Bookmarks         []MyBookmark             `json:"bookmarks"`
 	Mutes             []MuteTarget             `json:"mutes"`
 	EngagementEvents  []MyEngagementEventEntry `json:"engagementEvents"`
 	// Connections is the ADR-0036 "Where your data goes" row: active third-party
@@ -155,6 +156,16 @@ type MyPlaybackProgress struct {
 }
 
 // MyFavorite is one exported favorite row.
+// MyBookmark is one exported bookmark row (CORE-3671).
+type MyBookmark struct {
+	ID              string    `json:"id"`
+	MediaID         MediaID   `json:"mediaID"`
+	PositionSeconds float64   `json:"positionSeconds"`
+	Note            string    `json:"note"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
 type MyFavorite struct {
 	MediaID     MediaID   `json:"mediaID"`
 	FavoritedAt time.Time `json:"favoritedAt"`
@@ -268,6 +279,10 @@ func (s *Store) ExportMyEngagement(ctx context.Context, profileID ProfileID, fil
 	if err != nil {
 		return MyEngagementExport{}, err
 	}
+	bookmarks, err := s.myBookmarks(ctx, profileID)
+	if err != nil {
+		return MyEngagementExport{}, err
+	}
 	// The mute list is a My-Data export citizen. It is keyed by
 	// Entity/Tag id, not Media, so it is NOT part of the per-Media Reveal filter
 	// below — the negative Source predicate that consumes it is where Reveal
@@ -314,6 +329,9 @@ func (s *Store) ExportMyEngagement(ctx context.Context, profileID ProfileID, fil
 	for _, row := range favorites {
 		ids = append(ids, row.MediaID)
 	}
+	for _, row := range bookmarks {
+		ids = append(ids, row.MediaID)
+	}
 	for _, entry := range queue.entries {
 		ids = append(ids, entry.mediaID)
 	}
@@ -349,6 +367,7 @@ func (s *Store) ExportMyEngagement(ctx context.Context, profileID ProfileID, fil
 		Stations:          stations,
 		Collections:       collections,
 		Markers:           markers,
+		Bookmarks:         []MyBookmark{},
 		Mutes:             mutes,
 		EngagementEvents:  []MyEngagementEventEntry{},
 		Connections:       connections,
@@ -374,6 +393,11 @@ func (s *Store) ExportMyEngagement(ctx context.Context, profileID ProfileID, fil
 	for _, row := range favorites {
 		if _, ok := visible[row.MediaID]; ok {
 			export.Favorites = append(export.Favorites, row)
+		}
+	}
+	for _, row := range bookmarks {
+		if _, ok := visible[row.MediaID]; ok {
+			export.Bookmarks = append(export.Bookmarks, row)
 		}
 	}
 	// Watchlist and rating rows target a Media item or an Entity. Both kinds
@@ -758,6 +782,31 @@ func (s *Store) myPlaybackProgress(ctx context.Context, profileID ProfileID) ([]
 			return nil, err
 		}
 		row.Watched = watched != 0
+		row.UpdatedAt = millisToTime(updated)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) myBookmarks(ctx context.Context, profileID ProfileID) ([]MyBookmark, error) {
+	rows, err := s.eventsR.QueryContext(ctx, `
+		SELECT id, media_id, position_seconds, note, created_at_ms, updated_at_ms
+		FROM bookmark
+		WHERE profile_id = ?
+		ORDER BY created_at_ms DESC, id
+	`, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MyBookmark
+	for rows.Next() {
+		var row MyBookmark
+		var created, updated int64
+		if err := rows.Scan(&row.ID, &row.MediaID, &row.PositionSeconds, &row.Note, &created, &updated); err != nil {
+			return nil, err
+		}
+		row.CreatedAt = millisToTime(created)
 		row.UpdatedAt = millisToTime(updated)
 		out = append(out, row)
 	}
