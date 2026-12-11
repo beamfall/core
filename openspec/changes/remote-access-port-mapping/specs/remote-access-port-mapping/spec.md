@@ -112,14 +112,23 @@ When the relay carrier is connected, the direct path SHALL first be tested from 
 asks the relay to dial its mapped external address and port with the nonce-only ClientHello
 (CORE-2030). The relay SHALL dial only the requesting connection's own public source address and
 SHALL rate-limit requests. A pass SHALL carry method `relay_dial_back` and the Console SHALL say it
-was verified from outside. When the relay cannot run the probe (an older relay, a refused target,
-rate limiting), the gateway loopback check SHALL run instead.
+was verified from outside.
 
 #### Scenario: Relay dial-back reaches the mapped port
 
 - **WHEN** the relay is connected and its dial-back reaches the server's listener with the nonce
 - **THEN** the direct verdict is reachable with method `relay_dial_back`
 - **AND** the Console says it was verified from outside the network
+
+### Requirement: Gateway loopback fallback when the relay cannot probe
+
+When the relay cannot run the probe (an older relay, a refused target, rate limiting), the gateway
+loopback check SHALL run instead.
+
+#### Scenario: Relay cannot run the dial-back
+
+- **WHEN** the relay cannot run the probe because it is older, refuses the target or rate-limits
+- **THEN** the gateway loopback check runs and decides the direct verdict
 
 ### Requirement: Unverified direct verdict without hairpin
 
