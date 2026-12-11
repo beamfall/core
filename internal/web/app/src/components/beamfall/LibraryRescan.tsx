@@ -12,8 +12,9 @@ import { jobProgressDetail } from "@/lib/jobDisplay";
 // One-click library rescan (CORE-1131). A rescan queues one scan job per
 // library folder, so the card can follow every job it started; the tracker is
 // module-level so the status survives moving between Console and Manage pages
-// within one page load. Jobs carry no library ID on the wire, so the tracker
-// only knows about scans started from this browser tab.
+// within one page load. Scan jobs carry their library (job target, CORE-2109),
+// so the tracker also adopts scans it did not start: after a reload, or when
+// another device, a watcher or a schedule queued them (CORE-1135).
 
 export type RescanPhase = "idle" | "starting" | "scanning" | "done" | "failed" | "unknown";
 
@@ -42,6 +43,9 @@ const ACTIVE = new Set(["queued", "running", "yielded"]);
 /** Client-side status for a job that aged out of the jobs list while still active. */
 const UNKNOWN = "unknown";
 const POLL_MS = 1500;
+/** How often a shown status card looks for scans started elsewhere while nothing is being polled. */
+const DISCOVER_MS = 15_000;
+const SCAN_KIND = "scan";
 
 const states = new Map<string, RescanState>();
 const listeners = new Set<() => void>();
@@ -51,6 +55,10 @@ let timer: number | undefined;
 // reported as running until a rescan control is shown again (they sit behind
 // the admin gate, so that means access is back) or a new rescan starts.
 let paused = false;
+// Status cards on screen, and the discovery loop they keep alive.
+let mountedCards = 0;
+let discoverTimer: number | undefined;
+let discovering: Promise<void> | undefined;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -132,6 +140,77 @@ async function poll() {
     setState(libraryID, folded);
     if (folded.phase === "done") void loadSummary(libraryID, folded);
   }
+  adoptServerScans(jobs);
+}
+
+/**
+ * Follows active scan jobs this tab did not start, keyed by the library their
+ * target names. A library mid-rescan gains the new jobs; any other settled
+ * state gives way to a fresh "scanning" one. A library whose rescan is still
+ * being queued is left alone: startRescan records its own jobs. A job whose
+ * target is redacted (a library the session cannot see) is ignored.
+ */
+export function adoptServerScans(jobs: JobInfo[]): boolean {
+  const found = new Map<string, JobInfo[]>();
+  for (const job of jobs) {
+    const libraryID = job.target?.libraryID;
+    if (job.kind !== SCAN_KIND || !libraryID || !ACTIVE.has(job.status)) continue;
+    found.set(libraryID, [...(found.get(libraryID) ?? []), job]);
+  }
+  let adopted = false;
+  for (const [libraryID, active] of found) {
+    const state = rescanState(libraryID);
+    if (state.phase === "starting") continue;
+    const tracking = state.phase === "scanning";
+    const known = new Set(tracking ? state.jobs.map((job) => job.id) : []);
+    const fresh = active.filter((job) => !known.has(job.id));
+    if (fresh.length === 0) continue;
+    setState(
+      libraryID,
+      tracking
+        ? foldRescan([...state.jobs, ...fresh], state.queueError ?? "")
+        : foldRescan(fresh, ""),
+    );
+    adopted = true;
+  }
+  if (adopted) ensurePolling();
+  return adopted;
+}
+
+/** One shared read of the jobs list for every card on screen; polling, when running, already adopts. */
+function discoverServerScans(): Promise<void> {
+  if (timer !== undefined || paused || document.visibilityState === "hidden") {
+    return Promise.resolve();
+  }
+  discovering ??= readAndAdopt().finally(() => {
+    discovering = undefined;
+  });
+  return discovering;
+}
+
+async function readAndAdopt() {
+  try {
+    adoptServerScans(await fetchJobs());
+  } catch (error) {
+    // A locked Console or lapsed admin window: stop looking until a card is shown again.
+    // Any other failure is retried by the next look.
+    if (isAuthRejection(error)) stopDiscovery();
+  }
+}
+
+function stopDiscovery() {
+  window.clearInterval(discoverTimer);
+  discoverTimer = undefined;
+}
+
+function mountCard(): () => void {
+  mountedCards++;
+  void discoverServerScans();
+  discoverTimer ??= window.setInterval(() => void discoverServerScans(), DISCOVER_MS);
+  return () => {
+    mountedCards = Math.max(0, mountedCards - 1);
+    if (mountedCards === 0) stopDiscovery();
+  };
 }
 
 /** Sums the finished scans' summary events; a scan without one adds nothing. */
@@ -225,7 +304,7 @@ export function useRescanState(libraryID: string): RescanState {
   return useSyncExternalStore(subscribe, () => rescanState(libraryID));
 }
 
-/** True while any library rescan started from this tab is known to be still running. */
+/** True while any library rescan this tab follows is known to be still running. */
 export function useAnyRescanActive(): boolean {
   return useSyncExternalStore(
     subscribe,
@@ -239,6 +318,9 @@ export function resetRescansForTest() {
   window.clearInterval(timer);
   timer = undefined;
   paused = false;
+  stopDiscovery();
+  mountedCards = 0;
+  discovering = undefined;
   emit();
 }
 
@@ -298,10 +380,11 @@ export function RescanAllButton({
   );
 }
 
-/** The card's scan status line: nothing until a rescan starts. */
+/** The card's scan status line: nothing until a scan of the library runs, from anywhere. */
 export function RescanStatus({ libraryID, hasRoots }: { libraryID: string; hasRoots: boolean }) {
   const t = useT();
   const state = useRescanState(libraryID);
+  useEffect(mountCard, []);
   useEffect(() => {
     if (state.phase === "scanning") ensurePolling();
   }, [state.phase]);
