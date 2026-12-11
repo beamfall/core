@@ -19,5 +19,9 @@
 
 - [ ] 3.1 tvOS Timeline scrubber (beamfall-apple)
 - [ ] 3.2 Photos plugin "Timeline first" home layout
-- [ ] 3.3 Covering index and 100k-item measurement
+- [x] 3.3a 100k-item measurement: `BenchmarkLibraryBrowseDateHistogram100k` (first page and a
+      month seek). On an M2 Max it answers in about 390 to 740 ms, over the 150 ms budget: the
+      browse loads, scans and sorts every candidate in Go
+- [ ] 3.3b Meet the 150 ms budget: date order, histogram and page in SQL, with a covering index
+      (needs a catalog and encrypted-library migration)
 - [ ] 3.4 Web use of `seek` for a typed or shared date
