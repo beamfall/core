@@ -1173,28 +1173,89 @@ func loadOrCreateStreamTokenKey(dataDir string) ([]byte, error) {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, "stream-token.key")
-	if data, err := os.ReadFile(path); err == nil {
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			return nil, statErr
-		}
-		if info.Mode().Perm() != 0o600 {
-			return nil, fmt.Errorf("%s must be mode 0600", path)
-		}
-		return decodeKey(string(data))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if key, err := readStreamTokenKey(path); !errors.Is(err, os.ErrNotExist) {
+		return key, err
 	}
 
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	encoded := base64.RawStdEncoding.EncodeToString(key) + "\n"
-	if err := os.WriteFile(path, []byte(encoded), 0o600); err != nil {
+	won, err := publishStreamTokenKey(dataDir, path, base64.RawStdEncoding.EncodeToString(key)+"\n")
+	if err != nil {
 		return nil, err
 	}
+	if !won {
+		// Another first boot published first: its key is the durable one,
+		// so every process converges on it rather than on its own draft.
+		return readStreamTokenKey(path)
+	}
 	return key, nil
+}
+
+// readStreamTokenKey reads and decodes a published key, refusing one whose
+// mode is wider than owner read/write.
+func readStreamTokenKey(path string) ([]byte, error) {
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the stream key inside the operator-configured data dir
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Perm() != 0o600 {
+		return nil, fmt.Errorf("%s must be mode 0600", path)
+	}
+	return decodeKey(string(data))
+}
+
+// publishStreamTokenKey makes encoded the durable key at path only if no key
+// is there yet. The bytes are written and synced to a private temporary file,
+// then hard-linked into place: the link either creates path with the whole
+// key or fails because a concurrent first boot already did, so no reader ever
+// sees a partial key and two boots can never end on different keys
+// (CORE-0699). It reports whether this call's key won.
+func publishStreamTokenKey(dataDir, path, encoded string) (bool, error) {
+	tmp, err := os.CreateTemp(dataDir, ".stream-token.key.*")
+	if err != nil {
+		return false, err
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return false, err
+	}
+	if _, err := tmp.WriteString(encoded); err != nil {
+		_ = tmp.Close()
+		return false, err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return false, err
+	}
+	if err := tmp.Close(); err != nil {
+		return false, err
+	}
+	if err := os.Link(tmpPath, path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	syncDir(dataDir)
+	return true, nil
+}
+
+// syncDir makes a new directory entry durable where the platform allows it.
+// Best effort: Windows cannot open a directory for sync, and the key file
+// itself is already synced.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil { // #nosec G304 -- dir is the operator-configured data dir
+		_ = d.Sync()
+		_ = d.Close()
+	}
 }
 
 // parseRouting parses a "category=library,category2=library2" string into a
