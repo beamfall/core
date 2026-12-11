@@ -95,6 +95,8 @@ type feature struct {
 	tickets       map[string]string
 	release       map[string]string
 	distributions map[string]string
+	// graphql lists the schema-manifest GraphQL fields this feature owns.
+	graphql []string
 }
 
 func (f *feature) block(name string) *map[string]string {
@@ -131,6 +133,8 @@ type ratchetFile struct {
 	SchemaVersion int                      `json:"schemaVersion"`
 	Targets       map[string]ratchetTarget `json:"targets"`
 	Release       *releaseRatchet          `json:"release,omitempty"`
+	// MaxUnmappedFields caps GraphQL fields with no feature row (CORE-2611).
+	MaxUnmappedFields *int `json:"maxUnmappedFields,omitempty"`
 }
 
 type ratchetTarget struct {
@@ -422,7 +426,7 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	}
 	failed := false
 	if options.ratchetPath != "" {
-		if err := checkRatchet(options.ratchetPath, targets, assessable, byTarget, decisions, progress, info); err != nil {
+		if err := checkRatchet(options.ratchetPath, features, targets, assessable, byTarget, decisions, progress, info); err != nil {
 			fmt.Fprintln(stderr, "\nfeaturecheck:", err)
 			failed = true
 		}
@@ -562,7 +566,7 @@ func parseStrictAreas(value string, features []feature) (map[string]bool, []stri
 	return enforced, enforcedNames, nil
 }
 
-func checkRatchet(path string, targets []string, assessable map[string]bool, byTarget map[string]targetTally, decisions map[string]decisionTally, progress func(string) releaseReport, stdout io.Writer) error {
+func checkRatchet(path string, features []feature, targets []string, assessable map[string]bool, byTarget map[string]targetTally, decisions map[string]decisionTally, progress func(string) releaseReport, stdout io.Writer) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("reading ratchet: %w", err)
@@ -623,6 +627,9 @@ func checkRatchet(path string, targets []string, assessable map[string]bool, byT
 		if !knownTargets[tgt] {
 			failures = append(failures, fmt.Sprintf("%s is not a registry target", tgt))
 		}
+	}
+	if ratchet.MaxUnmappedFields != nil {
+		failures = append(failures, checkGraphQLLedger(defaultLedgerPaths, features, *ratchet.MaxUnmappedFields, stdout)...)
 	}
 	if ratchet.Release != nil {
 		failures = append(failures, checkReleaseRatchet(*ratchet.Release, targets, progress, stdout)...)
@@ -979,6 +986,17 @@ func parseRegistry(path string) (targets []string, features []feature, err error
 		}
 		if cur != nil && strings.HasPrefix(trimmed, "applies:") {
 			cur.applies = parseFlowList(trimmed[len("applies:"):])
+			continue
+		}
+		if cur != nil && strings.HasPrefix(trimmed, "graphql:") {
+			value := stripComment(trimmed[len("graphql:"):])
+			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+				return nil, nil, fmt.Errorf("feature %q graphql must be a one-line flow list `[field, ...]`, got %q", cur.id, value)
+			}
+			cur.graphql = parseFlowList(value)
+			if duplicate, ok := firstDuplicate(cur.graphql); ok {
+				return nil, nil, fmt.Errorf("feature %q has duplicate graphql field %q", cur.id, duplicate)
+			}
 			continue
 		}
 		if cur != nil && strings.HasPrefix(trimmed, "status:") {
