@@ -154,6 +154,11 @@ func mediaFieldsFromLocalMetadata(metadata LocalMetadata) []store.MediaField {
 	if value, ok := stringLocalField(metadata.Fields, "place"); ok {
 		add(store.MediaField{Name: "place", Type: store.EntityFieldText, Text: value})
 	}
+	// pairing_key is an opaque key a plugin derives from embedded metadata;
+	// the scan's motion pairing matches it within a directory (ADR-0045 A.2).
+	if value, ok := stringLocalField(metadata.Fields, "pairing_key"); ok {
+		add(store.MediaField{Name: store.PairingKeyField, Type: store.EntityFieldText, Text: value})
+	}
 	return fields
 }
 

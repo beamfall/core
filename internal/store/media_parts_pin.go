@@ -10,7 +10,8 @@ import (
 )
 
 // PinnedPartMedia reports the Media holding a file an operator Part edit
-// pinned (CORE-3137) in library, or "" when no such file has these bytes. A
+// pinned (CORE-3137) or a pairing made a motion Part (CORE-4203) in library,
+// or "" when no such file has these bytes. A
 // scan sends a pinned file to RefreshPinnedPart rather than an import, so it
 // keeps the Media, Version and Part position the operator chose.
 func (s *Store) PinnedPartMedia(ctx context.Context, library LibraryID, fingerprint string) (MediaID, error) {
@@ -25,7 +26,7 @@ func (s *Store) PinnedPartMedia(ctx context.Context, library LibraryID, fingerpr
 	var id MediaID
 	err := s.catalogR.QueryRowContext(ctx, `
 		SELECT f.media_id FROM media_file f JOIN media m ON m.id = f.media_id
-		WHERE f.content_fingerprint = ? AND f.part_pinned = 1 AND m.library_id = ?
+		WHERE f.content_fingerprint = ? AND (f.part_pinned = 1 OR f.part_role = 'motion') AND m.library_id = ?
 	`, fingerprint, library).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -59,7 +60,7 @@ func (s *Store) RefreshPinnedPart(ctx context.Context, imported ImportMediaFile,
 	var pinned bool
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
-		               WHERE f.content_fingerprint = ? AND f.part_pinned = 1 AND m.library_id = ?)
+		               WHERE f.content_fingerprint = ? AND (f.part_pinned = 1 OR f.part_role = 'motion') AND m.library_id = ?)
 	`, imported.ContentFingerprint, imported.LibraryID).Scan(&pinned); err != nil || !pinned {
 		return false, err
 	}

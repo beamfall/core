@@ -316,6 +316,11 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if kind == opKindCombineMedia || kind == opKindSplitMedia || kind == opKindReorderParts {
 		return s.undoPartEditBatch(ctx, batchID, kind, filter, now)
 	}
+	// A scan's motion pairing (CORE-4203) is undone by splitting the motion
+	// Part out, not by replaying a batch.
+	if kind == opKindPairMotionPart {
+		return BulkOpBatch{}, ValidationError("a motion Part pairing cannot be undone as a batch")
+	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return BulkOpBatch{}, err

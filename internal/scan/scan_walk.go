@@ -245,6 +245,13 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 	}
 	state.countUnmatchedVersions()
+	// A failed pairing leaves stills and clips standalone, as before it.
+	if _, err := st.PairMotionParts(ctx, req.LibraryID, time.Now().UTC()); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return state.stopped(ctxErr)
+		}
+		slog.Warn("scan: motion Part pairing failed", "library", string(req.LibraryID), "error", err)
+	}
 	return state.result, nil
 }
 
