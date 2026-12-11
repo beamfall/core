@@ -142,7 +142,7 @@ func TestSessionHEVCLadderFromGrantCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	master := string(data)
-	if !strings.Contains(master, "#EXT-X-STREAM-INF:BANDWIDTH=25320000,RESOLUTION=3840x2160,CLOSED-CAPTIONS=NONE\n2160p-hevc/index.m3u8") {
+	if !strings.Contains(master, "#EXT-X-STREAM-INF:BANDWIDTH=25320000,RESOLUTION=3840x2160,CODECS=\"hvc1.1.6.L153.B0,mp4a.40.2\",CLOSED-CAPTIONS=NONE\n2160p-hevc/index.m3u8") {
 		t.Fatalf("master playlist missing HEVC 2160p rung:\n%s", master)
 	}
 	if !strings.Contains(master, "#EXT-X-STREAM-INF:BANDWIDTH=8320000,RESOLUTION=1920x1080,CLOSED-CAPTIONS=NONE\n1080p/index.m3u8") {

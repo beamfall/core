@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/beamfall/core/internal/libencrypt"
@@ -63,8 +65,11 @@ func (s *Service) SealMediaArtwork(id store.MediaID, isCiphertext HeaderCheck, s
 	if err != nil {
 		return err
 	}
+	// Seal in path order, not map order, so an interrupted transition leaves
+	// a predictable prefix sealed: slot originals before the uploads/ folder.
 	sealedIn := map[string]bool{}
-	for path, objectID := range members {
+	for _, path := range slices.Sorted(maps.Keys(members)) {
+		objectID := members[path]
 		ciphertext, err := regularFileHasHeader(path, isCiphertext)
 		if err != nil {
 			return err
