@@ -34,7 +34,8 @@ const (
 )
 
 // HomeLayoutCoreKeys are the row keys of core rows: the manifest Section IDs
-// of the default rows plus Home Studio's favorites and random (ADR-0251 §3.3).
+// of the default rows plus the Home editor's favorites and random rows
+// (ADR-0251 §3.3).
 var HomeLayoutCoreKeys = []string{"continue", "next-up", "continue-listening", "watchlist", "recent", "your-most-played", "favorites", "random"}
 
 // HomeLayoutDocument is one layer's delta. The revision fields come from the
@@ -69,7 +70,7 @@ type HomeLayoutRowOverride struct {
 // HomeLayoutAddedRow is a row a layer created from the row catalog.
 type HomeLayoutAddedRow struct {
 	Key string `json:"key"`
-	// CatalogKind is the row's source type (a Home Studio source type).
+	// CatalogKind is the row's source type (a Home editor source type).
 	CatalogKind string            `json:"catalogKind"`
 	Params      HomeLayoutParams  `json:"params"`
 	Title       map[string]string `json:"title,omitempty"`
@@ -162,7 +163,7 @@ func homeLayoutFromConfig(cfg HomeConfig) HomeLayoutResolved {
 	return out
 }
 
-// HomeLayoutKeyForShelf maps a Home Studio (v1) shelf ID to its v2 row key:
+// HomeLayoutKeyForShelf maps a Home editor (v1) shelf ID to its v2 row key:
 // core IDs keep their key, "smart-<id>" becomes "smart.<id>", and any other ID
 // becomes a stable custom key, so a template shelf and its Profile copy share
 // one key.
@@ -594,7 +595,7 @@ func validateHomeLayoutTitle(title map[string]string) error {
 	return nil
 }
 
-// validateHomeLayoutParams checks params against the Home Studio value lists.
+// validateHomeLayoutParams checks params against the Home editor value lists.
 // With a catalog kind (an added row) the source must be complete for that
 // kind; without one (an override) only the fields present are checked.
 func validateHomeLayoutParams(p *HomeLayoutParams, catalogKind string) error {
