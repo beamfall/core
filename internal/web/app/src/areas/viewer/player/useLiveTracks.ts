@@ -1,7 +1,12 @@
 import type Hls from "hls.js";
 import { useCallback, useMemo, useState } from "react";
 import { useDisplayLocale, useT } from "@/lib/i18n";
-import { hlsStreamOf, type PlaybackInfo, type PlaybackStream } from "../lib/playback";
+import {
+  hlsStreamOf,
+  type PlaybackInfo,
+  type PlaybackStream,
+  siblingHlsStreamOf,
+} from "../lib/playback";
 import { type QualityChoice, readQualityChoice, writeQualityChoice } from "../lib/qualityChoice";
 import {
   buildRenditionMenuModel,
@@ -235,7 +240,14 @@ export function useLiveTracks({
     }));
   }
 
-  const alternate = stream?.kind === "hls" ? null : hlsStreamOf(streams);
+  // An HLS stream's sibling (a live ladder beside a cached rendition) is
+  // reachable only by renegotiating, so its steps show only when that exists.
+  const alternate =
+    stream?.kind === "hls"
+      ? renegotiate
+        ? siblingHlsStreamOf(streams, stream)
+        : null
+      : hlsStreamOf(streams);
   const renditionModel = buildRenditionMenuModel({
     stream,
     alternate,
@@ -324,9 +336,12 @@ export function useLiveTracks({
           }
         }
       } else if (renegotiate) {
-        // The same list the menu rows came from: the stream, or its HLS sibling.
-        const ladder = (stream?.kind === "hls" ? stream : hlsStreamOf(streams))?.renditions;
-        const pick = ladder?.[renditionIndex(ladder, id)];
+        // The same lists the menu rows came from: the stream and its HLS sibling.
+        const primary = (stream?.kind === "hls" ? stream : hlsStreamOf(streams))?.renditions;
+        const secondary =
+          stream?.kind === "hls" ? siblingHlsStreamOf(streams, stream)?.renditions : undefined;
+        const pick =
+          primary?.[renditionIndex(primary, id)] ?? secondary?.[renditionIndex(secondary, id)];
         // A step without a bandwidth cannot be a ceiling: pin it as before.
         if (pick?.bandwidth) {
           const choice = { id, maxBitrate: pick.bandwidth };

@@ -48,6 +48,8 @@ export function hdrName(hdr: string | undefined): string {
 
 /** One playback route the server offers for the Media (ADR-0010 stream inventory). */
 export interface PlaybackStream {
+  /** Stream identifier from the server (e.g. "precomputed-…", "hls-…"). */
+  id?: string;
   /** "direct-play" | "direct-stream" | "transcode" | "precomputed-rendition" — also surfaced as info.decision. */
   kind?: string;
   /** The bytes URL: a direct /api/media/... path, or an HLS .m3u8 for transcode. */
@@ -270,6 +272,18 @@ export interface PreviewInfo {
 /** The HLS stream of an inventory (the manual-rendition pin offered beside direct play). */
 export function hlsStreamOf(streams: PlaybackStream[] | undefined): PlaybackStream | null {
   return (streams || []).find((stream) => stream.kind === "hls" && !!stream.url) || null;
+}
+
+/** Another HLS stream in the inventory whose id differs from the current one. */
+export function siblingHlsStreamOf(
+  streams: PlaybackStream[] | undefined,
+  current: PlaybackStream | null | undefined,
+): PlaybackStream | null {
+  return (
+    (streams || []).find(
+      (stream) => stream.kind === "hls" && !!stream.url && stream.id !== current?.id,
+    ) || null
+  );
 }
 
 /** A reveal-terminal HTTP status (token expired / relocked / hidden) — ADR-0004/0010. */

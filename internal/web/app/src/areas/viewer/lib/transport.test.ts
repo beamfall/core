@@ -227,6 +227,30 @@ describe("buildRenditionMenuModel", () => {
     });
     expect(model.options.map((o) => o.id)).toEqual(["auto", "480"]);
   });
+
+  it("appends lower-bitrate steps from an alternate HLS stream without duplicating the cached step", () => {
+    const cached = {
+      id: "precomputed-1",
+      kind: "hls",
+      url: "/cached",
+      renditions: [{ id: "720p", height: 720, bandwidth: 4_128_000 }],
+    };
+    const live = {
+      id: "hls-1",
+      kind: "hls",
+      url: "/live",
+      renditions: [
+        { id: "720p", height: 720, bandwidth: 4_128_000 },
+        { id: "480p", height: 480, bandwidth: 1_628_000 },
+      ],
+    };
+    const model = buildRenditionMenuModel({ stream: cached, alternate: live });
+    expect(model.options.map((o) => [o.id, o.label])).toEqual([
+      ["auto", "Auto"],
+      ["720p", "720p"],
+      ["480p", "480p"],
+    ]);
+  });
 });
 
 describe("playbackDurationSeconds (CORE-2314)", () => {
