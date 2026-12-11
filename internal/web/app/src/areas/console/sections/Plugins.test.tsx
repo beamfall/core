@@ -570,8 +570,8 @@ describe("Plugins", () => {
     // Permission inventory with the high-risk chip.
     expect(screen.getByText("net.outbound")).toBeVisible();
     expect(screen.getByText("High risk")).toBeVisible();
-    // Status row state (the server-provided state string, rendered as-is).
-    expect(screen.getByText("degraded")).toBeVisible();
+    // Status row state, localized from the server-provided state string.
+    expect(screen.getByText("Degraded")).toBeVisible();
     // Action descriptors with risk labels.
     expect(screen.getByText("Refresh catalog")).toBeVisible();
     expect(screen.getByText("Purge cached metadata")).toBeVisible();
@@ -901,6 +901,52 @@ describe("Plugins", () => {
     );
   });
 
+  it("localizes Core's status states and shows a plugin's own state as sent (CORE-2222)", async () => {
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        {
+          ...activePlugin,
+          status: [
+            { id: "activation", label: "Activation", state: "enabled" },
+            { id: "credential-key", label: "Credential", state: "missing", detail: "API key" },
+            { id: "endpoint-movies", label: "Movies", state: "declared" },
+            { id: "warmup", label: "Warm-up", state: "warming" },
+          ],
+        },
+      ],
+    });
+    renderPanel();
+    await openDetails();
+
+    expect(await screen.findByText("Enabled")).toBeVisible();
+    expect(screen.getByText("Missing")).toBeVisible();
+    expect(screen.getByText("Declared")).toBeVisible();
+    expect(screen.getByText("warming")).toBeVisible();
+    expect(screen.queryByText("enabled")).not.toBeInTheDocument();
+  });
+
+  it("names an action's required permissions by their declared labels (CORE-2222)", async () => {
+    renderPanel();
+    await openDetails();
+    await screen.findByText("Refresh catalog");
+
+    expect(screen.getByText("Requires Outbound network")).toBeVisible();
+    expect(screen.queryByText("Requires net.outbound")).not.toBeInTheDocument();
+  });
+
+  it("confirms an action ran once Core accepts it (CORE-2222)", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await openDetails();
+    await screen.findByText("Refresh catalog");
+    expect(screen.queryByText("Action ran.")).not.toBeInTheDocument();
+
+    await user.click(screen.getAllByRole("button", { name: "Run" })[0]);
+
+    expect(await screen.findByText("Action ran.")).toBeVisible();
+  });
+
   // feature:plugin-entity-lifecycle (ADR-0104: deactivate keeps data, uninstall purges after confirm)
   it("purges plugin data through uninstallPluginData after confirmation", async () => {
     const user = userEvent.setup();
@@ -1112,7 +1158,7 @@ describe("Plugins in the Normal view (CORE-1117)", () => {
     await openDetails();
     await user.click(screen.getByRole("button", { name: "Manage worker" }));
 
-    expect(await screen.findByText("running")).toBeVisible();
+    expect(await screen.findByText("Running")).toBeVisible();
     expect(screen.getByText("last sync timed out")).toBeVisible();
 
     await user.click(screen.getByRole("switch", { name: "read-catalog" }));

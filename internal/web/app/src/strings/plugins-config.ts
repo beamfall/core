@@ -1,5 +1,6 @@
 import { pluginRegistryStrings } from "./plugins-registry";
 import { pluginRegistryAddonStrings } from "./plugins-registry-addons";
+import { pluginStatusStrings } from "./plugins-status";
 
 export const pluginConfigStrings = {
   en: {
@@ -65,6 +66,7 @@ export const pluginConfigStrings = {
     pluginUninstallFailed: "Could not uninstall the plugin.",
     ...pluginRegistryStrings.en,
     ...pluginRegistryAddonStrings.en,
+    ...pluginStatusStrings.en,
   },
   fr: {
     pluginDetails: "Détails",
@@ -129,6 +131,7 @@ export const pluginConfigStrings = {
     pluginUninstallFailed: "Impossible de désinstaller le module.",
     ...pluginRegistryStrings.fr,
     ...pluginRegistryAddonStrings.fr,
+    ...pluginStatusStrings.fr,
   },
   de: {
     pluginDetails: "Details",
@@ -195,6 +198,7 @@ export const pluginConfigStrings = {
     pluginUninstallFailed: "Das Plugin konnte nicht deinstalliert werden.",
     ...pluginRegistryStrings.de,
     ...pluginRegistryAddonStrings.de,
+    ...pluginStatusStrings.de,
   },
   es: {
     pluginDetails: "Detalles",
@@ -259,6 +263,7 @@ export const pluginConfigStrings = {
     pluginUninstallFailed: "No se pudo desinstalar el plugin.",
     ...pluginRegistryStrings.es,
     ...pluginRegistryAddonStrings.es,
+    ...pluginStatusStrings.es,
   },
   pt: {
     pluginDetails: "Detalhes",
@@ -323,5 +328,6 @@ export const pluginConfigStrings = {
     pluginUninstallFailed: "Não foi possível desinstalar o plugin.",
     ...pluginRegistryStrings.pt,
     ...pluginRegistryAddonStrings.pt,
+    ...pluginStatusStrings.pt,
   },
 } as const;
