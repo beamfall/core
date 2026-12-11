@@ -104,3 +104,41 @@ func scopeBundleCredentialRefs(bundle *Bundle) {
 		}
 	}
 }
+
+// credentialConfigTokens are the slug words that name a secret. ConfigFields
+// persist in Core operational config, so a field carrying one of them would
+// store a credential in plaintext (invariant 5); secrets use AuthRef or the
+// plugin-scoped secret seam instead.
+var credentialConfigTokens = map[string]bool{
+	"password": true, "passwd": true, "passphrase": true, "pwd": true,
+	"secret": true, "secrets": true, "token": true, "tokens": true,
+	"credential": true, "credentials": true, "auth": true, "authorization": true,
+	"bearer": true, "cookie": true, "apikey": true,
+}
+
+// credentialKeyQualifiers name a secret when they precede a "key" word, as in
+// "api-key" or "private-key". A bare "key" ("sort-key") is ordinary config.
+var credentialKeyQualifiers = map[string]bool{
+	"api": true, "private": true, "access": true, "secret": true,
+	"client": true, "auth": true, "signing": true, "encryption": true,
+}
+
+// credentialShapedConfigField reports whether a config field slug names a
+// secret, either as a whole word or a joined suffix ("adminpassword").
+func credentialShapedConfigField(name string) bool {
+	words := strings.Split(name, "-")
+	for i, word := range words {
+		if credentialConfigTokens[word] {
+			return true
+		}
+		for _, suffix := range []string{"password", "passwd", "secret", "token", "apikey", "credential", "credentials"} {
+			if strings.HasSuffix(word, suffix) {
+				return true
+			}
+		}
+		if word == "key" && i > 0 && credentialKeyQualifiers[words[i-1]] {
+			return true
+		}
+	}
+	return false
+}

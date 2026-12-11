@@ -89,6 +89,9 @@ func Validate(bundle Bundle) error {
 		if field.Name == ReservedOutboundPolicyConfigKey {
 			return fmt.Errorf("plugin %s: config field %q is reserved by Core", bundle.ID, field.Name)
 		}
+		if credentialShapedConfigField(field.Name) {
+			return fmt.Errorf("plugin %s: config field %q names a credential; declare it as an AuthRef or plugin-scoped secret, not plaintext config", bundle.ID, field.Name)
+		}
 	}
 	return validateSDKCompatibility(bundle)
 }
