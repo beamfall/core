@@ -316,7 +316,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 			BuildDate: report.BuildDate,
 			BuildTags: report.BuildTags,
 		},
-		capabilities: append([]string(nil), defaultCapabilities...),
+		capabilities: append([]string{}, defaultCapabilities...),
 		baseURL:      baseURL,
 		knownProxies: knownProxies,
 	}
@@ -1165,7 +1165,7 @@ func (s *Server) SetBuildMetadata(buildSHA, seedProfile, seedVersion string) {
 }
 
 func (s *Server) SetCapabilities(capabilities []string) {
-	s.capabilities = append([]string(nil), capabilities...)
+	s.capabilities = append([]string{}, capabilities...)
 	s.refreshCompatPolicy()
 }
 
