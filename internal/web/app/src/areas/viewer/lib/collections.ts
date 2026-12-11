@@ -19,21 +19,29 @@ export const COLLECTION_PAGE = 200;
 /** A bound on how many entries one page view reads, so a runaway list stays finite. */
 export const MAX_COLLECTION_ENTRIES = 2000;
 
-/** The visible entries of one Collection, in curated order. */
+/**
+ * The visible entries of one Collection, in curated order (CORE-1859). The
+ * server drops muted entries after paging, so a short page does not mean the
+ * list has ended and the offset is a member position, not a count of entries
+ * kept. With `count` (the Collection's member count) it reads every page up to
+ * that many members; without it, it reads until a page comes back empty.
+ */
 export async function fetchCollectionItems(
   collectionID: string,
   signal?: AbortSignal,
+  count?: number,
 ): Promise<SourceItem[]> {
   const items: SourceItem[] = [];
-  while (items.length < MAX_COLLECTION_ENTRIES) {
+  for (let offset = 0; offset < MAX_COLLECTION_ENTRIES; offset += COLLECTION_PAGE) {
+    if (count !== undefined && offset >= count) break;
     const data = await graphql<{ sourceItems: SourceItem[] | null }>(
       COLLECTION_ITEMS_QUERY,
-      { value: collectionID, limit: COLLECTION_PAGE, offset: items.length },
+      { value: collectionID, limit: COLLECTION_PAGE, offset },
       signal,
     );
     const page = data.sourceItems ?? [];
     items.push(...page);
-    if (page.length < COLLECTION_PAGE) break;
+    if (count === undefined && page.length === 0) break;
   }
   return items;
 }

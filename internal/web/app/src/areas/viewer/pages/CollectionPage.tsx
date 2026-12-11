@@ -101,12 +101,9 @@ export function CollectionPage() {
   const load = useCallback(async () => {
     setFailed(false);
     try {
-      const [found, entries] = await Promise.all([
-        fetchCollection(libraryId, collectionId),
-        fetchCollectionItems(collectionId),
-      ]);
+      const found = await fetchCollection(libraryId, collectionId);
       setCollection(found);
-      setItems(found ? entries : []);
+      setItems(found ? await fetchCollectionItems(collectionId, undefined, found.memberCount) : []);
     } catch {
       setFailed(true);
     }
@@ -126,7 +123,7 @@ export function CollectionPage() {
     try {
       const next = await change();
       setCollection(next);
-      setItems(await fetchCollectionItems(next.id));
+      setItems(await fetchCollectionItems(next.id, undefined, next.memberCount));
       return true;
     } catch {
       setSaveFailed(true);

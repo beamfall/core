@@ -125,7 +125,7 @@ describe("CollectionPage", () => {
       expect.stringContaining("Closing"),
     ]);
     expect(fetchCollection).toHaveBeenCalledWith("lib-a", "c1");
-    expect(fetchCollectionItems).toHaveBeenCalledWith("c1");
+    expect(fetchCollectionItems).toHaveBeenCalledWith("c1", undefined, expect.any(Number));
   });
 
   it("plays the whole collection in order as the player's queue", async () => {
