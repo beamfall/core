@@ -332,3 +332,74 @@ func TestPublishDocumentsBudgetAndNoDeclaration(t *testing.T) {
 		t.Fatalf("no declaration fetched %v, err %v", bareFetcher.calls, err)
 	}
 }
+
+func (f *fakeDocumentStore) MediaFields(_ context.Context, id store.MediaID, _ store.LibraryFilter) ([]store.MediaField, error) {
+	return append([]store.MediaField(nil), f.fields[id]...), nil
+}
+func (f *fakeDocumentStore) UpsertMediaFieldsWithSource(_ context.Context, id store.MediaID, fields []store.MediaField, _ store.MutationSource) error {
+	f.writes++
+	for _, field := range fields {
+		kept := f.fields[id][:0:0]
+		for _, have := range f.fields[id] {
+			if have.Name != field.Name {
+				kept = append(kept, have)
+			}
+		}
+		f.fields[id] = append(kept, field)
+	}
+	return nil
+}
+
+// TestPublishDocumentsPersistsFeedItemMediaFields is the CORE-3860 regression:
+// the rss scraper's media.* item mappings land on each episode's Media.
+func TestPublishDocumentsPersistsFeedItemMediaFields(t *testing.T) {
+	const feed = `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Feed</title>
+<item><guid>a</guid><title>A</title><pubDate>Mon, 02 Jan 2006 15:04:05 GMT</pubDate>
+  <itunes:duration>01:02:03</itunes:duration><itunes:season>2</itunes:season><itunes:episode>4</itunes:episode></item>
+<item><guid>b</guid><title>B</title><pubDate>Sun, 01 Jan 2006 15:04:05 GMT</pubDate></item>
+</channel></rss>`
+	bundle := plugin.Bundle{
+		MediaFields: []plugin.FieldSpec{
+			{Name: "date", Type: "date"}, {Name: "duration", Type: "number"},
+			{Name: "season", Type: "number"}, {Name: "episode-number", Type: "number"},
+		},
+		Scrapers: []plugin.ScraperSpec{{
+			ID: "feed", Kind: "rss",
+			FieldMap: map[string]string{
+				"title":                "item.title",
+				"media.date":           "item.pubDate",
+				"media.duration":       "item.itunes:duration",
+				"media.season":         "item.itunes:season",
+				"media.episode-number": "item.itunes:episode",
+			},
+			Transforms: map[string]string{"media.date": "date-from-rfc822", "media.duration": "seconds-from-clock"},
+		}},
+	}
+	st := newFakeDocumentStore(
+		store.SubscriptionEntry{GUID: "a", MediaID: "m-a", PublishedAt: time.Unix(200, 0)},
+		store.SubscriptionEntry{GUID: "b", MediaID: "m-b", PublishedAt: time.Unix(100, 0)},
+	)
+	p := newSubscriptionDocuments(st, fakeBundles{bundle: bundle}, &fakeDocumentFetcher{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for range 2 {
+		if err := publishDocumentFeed(t, p, feed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byName := func(id store.MediaID) map[string]store.MediaField {
+		out := map[string]store.MediaField{}
+		for _, field := range st.fields[id] {
+			out[field.Name] = field
+		}
+		return out
+	}
+	a := byName("m-a")
+	if got := a["date"].Date.Format("2006-01-02"); got != "2006-01-02" || a["duration"].Number != 3723 || a["season"].Number != 2 || a["episode-number"].Number != 4 {
+		t.Fatalf("episode a fields = %+v", st.fields["m-a"])
+	}
+	if b := byName("m-b"); len(b) != 1 || b["date"].Date.Format("2006-01-02") != "2006-01-01" {
+		t.Fatalf("episode b fields = %+v", st.fields["m-b"])
+	}
+	if st.writes != 2 {
+		t.Fatalf("writes = %d, want 2 (the second poll must not rewrite unchanged values)", st.writes)
+	}
+}

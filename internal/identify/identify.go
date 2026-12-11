@@ -933,26 +933,7 @@ func identifiedMediaFields(bundle plugin.Bundle, spec plugin.ScraperSpec, result
 		}
 		values[route.MediaField] = store.MediaField{Name: route.MediaField, Type: store.EntityFieldText, Text: constant}
 	}
-	for key := range result.Fields {
-		route, err := plugin.ClassifyMediaFieldKey(key, mediaFieldTypes)
-		if err != nil || route.Builtin || route.CandidateSignal {
-			continue // built-ins go through UpdateMediaMetadata; candidate-signal keys (popularity/sequence/index) feed the scorer only; bad keys can't occur on a validated bundle
-		}
-		// The scrape engine stores already-coerced values (string/number/
-		// flag) keyed by the FieldMap key; fieldString renders any of them
-		// back to its string form — the same seam built-in title/summary/year
-		// reads through — so mediaFieldFromValue re-parses to the declared
-		// FieldSpec type. (The scraper's own FieldTypes coercion is keyed by
-		// the raw "media.<name>" key and is independent of the FieldSpec type.)
-		raw := fieldString(result.Fields, key)
-		field, ok := mediaFieldFromValue(route.MediaField, route.Type, raw)
-		if !ok {
-			slog.Debug("identify: media field value not parseable, skipped",
-				"scraper", spec.ID, "field", route.MediaField, "type", route.Type, "value", raw)
-			continue
-		}
-		values[route.MediaField] = field
-	}
+	mergeResultMediaFields(values, mediaFieldTypes, spec.ID, result)
 	if len(values) == 0 {
 		return nil
 	}
@@ -995,6 +976,50 @@ func identifiedFieldTexts(bundle plugin.Bundle, spec plugin.ScraperSpec, result 
 		}
 	}
 	return texts
+}
+
+// ScrapedMediaFields types the "media.<name>" values of one scraped result
+// against the bundle's declared Media fields, name-sorted. Unlike an
+// identification it carries no implied constants: the feed poller uses it to
+// persist per-item values without re-identifying the episode.
+func ScrapedMediaFields(bundle plugin.Bundle, scraperID string, result scrape.Result) []store.MediaField {
+	values := map[string]store.MediaField{}
+	mergeResultMediaFields(values, bundle.MediaFieldTypes(), scraperID, result)
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	fields := make([]store.MediaField, len(names))
+	for i, name := range names {
+		fields[i] = values[name]
+	}
+	return fields
+}
+
+// mergeResultMediaFields adds result's classified, parseable plugin-declared
+// Media field values to values, last writer wins.
+func mergeResultMediaFields(values map[string]store.MediaField, mediaFieldTypes map[string]string, scraperID string, result scrape.Result) {
+	for key := range result.Fields {
+		route, err := plugin.ClassifyMediaFieldKey(key, mediaFieldTypes)
+		if err != nil || route.Builtin || route.CandidateSignal {
+			continue // built-ins go through UpdateMediaMetadata; candidate-signal keys (popularity/sequence/index) feed the scorer only; bad keys can't occur on a validated bundle
+		}
+		// The scrape engine stores already-coerced values (string/number/
+		// flag) keyed by the FieldMap key; fieldString renders any of them
+		// back to its string form — the same seam built-in title/summary/year
+		// reads through — so mediaFieldFromValue re-parses to the declared
+		// FieldSpec type. (The scraper's own FieldTypes coercion is keyed by
+		// the raw "media.<name>" key and is independent of the FieldSpec type.)
+		raw := fieldString(result.Fields, key)
+		field, ok := mediaFieldFromValue(route.MediaField, route.Type, raw)
+		if !ok {
+			slog.Debug("identify: media field value not parseable, skipped",
+				"scraper", scraperID, "field", route.MediaField, "type", route.Type, "value", raw)
+			continue
+		}
+		values[route.MediaField] = field
+	}
 }
 
 // mediaFieldFromValue parses one scraped string into a typed MediaField for
