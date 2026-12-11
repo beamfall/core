@@ -270,7 +270,7 @@ func ease(kind string, t float64) float64 {
 		if t < 0.5 {
 			return 2 * t * t
 		}
-		return 1 - math.Pow(-2*t+2, 2)/2
+		return 1 - (-2*t+2)*(-2*t+2)/2
 	default:
 		return t
 	}

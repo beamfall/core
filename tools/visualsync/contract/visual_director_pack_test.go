@@ -160,18 +160,7 @@ func (p packInput) toDirectorInput() DirectorInput {
 }
 
 func (p packProfile) toProfile() DirectorProfile {
-	return DirectorProfile{
-		Surface:              p.Surface,
-		DefaultIntensity:     p.DefaultIntensity,
-		TransitionAggression: p.TransitionAggression,
-		DwellScale:           p.DwellScale,
-		ReducedMotion:        p.ReducedMotion,
-		PhotosensitiveSafe:   p.PhotosensitiveSafe,
-		OverlaySafe:          p.OverlaySafe,
-		DarkRoom:             p.DarkRoom,
-		OLEDIdleProtection:   p.OLEDIdleProtection,
-		LowPerformanceBudget: p.LowPerformanceBudget,
-	}
+	return DirectorProfile(p)
 }
 
 func (f packFrame) toFrame() AudioFrame {

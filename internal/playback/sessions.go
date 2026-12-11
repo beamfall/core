@@ -2969,9 +2969,9 @@ func masterPlaylist(rungs []Rung, codecs bool) string {
 	b.WriteString("#EXTM3U\n")
 	b.WriteString("#EXT-X-VERSION:7\n")
 	for _, rung := range rungs {
-		b.WriteString(fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=%d", rung.Bandwidth))
+		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d", rung.Bandwidth)
 		if rung.Width > 0 && rung.Height > 0 {
-			b.WriteString(fmt.Sprintf(",RESOLUTION=%dx%d", rung.Width, rung.Height))
+			fmt.Fprintf(&b, ",RESOLUTION=%dx%d", rung.Width, rung.Height)
 		}
 		if tag := rungCodecs(rung); codecs && tag != "" {
 			fmt.Fprintf(&b, ",CODECS=%q", tag)
@@ -3011,10 +3011,10 @@ func vodPlaylist(durationSeconds, segmentSeconds int, primed primedGrid) string 
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	b.WriteString("#EXT-X-VERSION:7\n")
-	b.WriteString(fmt.Sprintf("#EXT-X-TARGETDURATION:%d\n", segmentSeconds))
+	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", segmentSeconds)
 	b.WriteString("#EXT-X-MEDIA-SEQUENCE:0\n")
 	b.WriteString("#EXT-X-PLAYLIST-TYPE:VOD\n")
-	b.WriteString(fmt.Sprintf("#EXT-X-MAP:URI=%q\n", initSegmentName))
+	fmt.Fprintf(&b, "#EXT-X-MAP:URI=%q\n", initSegmentName)
 	count := segmentCount(durationSeconds, segmentSeconds)
 	if primed.segments > 0 {
 		count = primed.segments

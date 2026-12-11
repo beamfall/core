@@ -1508,16 +1508,16 @@ func (s *Store) resolveBackupSetDir(manifestPath string) (string, error) {
 // canonicalize within setDir, so a crafted manifest cannot escape the set.
 func confinedSnapshotPath(setDir string, snapshot BackupDatabaseSnapshot) (string, error) {
 	var rel string
-	switch {
-	case snapshot.Database == encryptedLibraryDBLabel:
+	switch snapshot.Database {
+	case encryptedLibraryDBLabel:
 		if snapshot.LibraryID == "" {
 			return "", errors.New("encrypted-library snapshot missing library id")
 		}
 		component := safeLibraryPathComponent(LibraryID(snapshot.LibraryID))
 		rel = filepath.Join("encrypted-library", component, "encrypted_library"+encryptedLibraryDBCipherExt)
-	case snapshot.Database == "catalog":
+	case "catalog":
 		rel = "catalog.db"
-	case snapshot.Database == "events":
+	case "events":
 		rel = "events.db"
 	default:
 		return "", fmt.Errorf("unsupported snapshot database %q", snapshot.Database)
