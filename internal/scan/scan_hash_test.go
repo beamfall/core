@@ -581,8 +581,8 @@ func TestScanTreatsFailedLegacyCompareAsUnchanged(t *testing.T) {
 			}
 			if replace {
 				want, err := store.SampleMediaFileContentChecked(ctx, path, nil)
-				if err != nil || second.Files[0].MediaID == media.ID || second.Files[0].ContentFingerprint != want {
-					t.Fatalf("stable replacement = %+v, want a new Media with fingerprint %q, err = %v", second.Files[0], want, err)
+				if err != nil || second.Files[0].MediaID != media.ID || second.Files[0].ContentFingerprint != want {
+					t.Fatalf("stable replacement = %+v, want Media %s kept under fingerprint %q (CORE-0369), err = %v", second.Files[0], media.ID, want, err)
 				}
 			} else if second.Files[0].MediaID != media.ID || second.Files[0].ContentFingerprint != digest {
 				t.Fatalf("stable retry = %+v, want original Media %s", second, media.ID)
@@ -968,8 +968,11 @@ func TestScanLegacyFingerprintCompatibility(t *testing.T) {
 				t.Fatalf("lookup by %q: found = %t, err = %v", stored.ContentFingerprint, found, err)
 			}
 			if tc.move || tc.change || tc.trashed || tc.missing {
-				if !strings.HasPrefix(stored.ContentFingerprint, "sample1:") || id == media.ID {
-					t.Fatalf("replacement = %q, %s, want a new sampled identity", stored.ContentFingerprint, id)
+				// New bytes over a live file at the same path keep the Media
+				// (CORE-0369); a move, a trashed or a missing original mint a new one.
+				inPlace := tc.change && !tc.missing && !tc.trashed && !tc.move
+				if !strings.HasPrefix(stored.ContentFingerprint, "sample1:") || (id == media.ID) != inPlace {
+					t.Fatalf("replacement = %q, %s, want a new sampled identity (same Media: %t)", stored.ContentFingerprint, id, inPlace)
 				}
 				if sampleCalls[scanPath] != 1 {
 					t.Fatalf("path was sampled %d times, want once", sampleCalls[scanPath])

@@ -285,7 +285,10 @@ func TestBulkTrashBrokenSelectedAdminGatedTrashes(t *testing.T) {
 
 	// Seed a broken Media (see health_bulkops_test.go for the fixture recipe).
 	brokenID := bulkOpsImport(t, st, "library-local", "broken-sel", "/media/local/broken-sel.mp4", "sha256:broken-sel-v1", "bbbb000000000071")
-	_ = bulkOpsImport(t, st, "library-local", "broken-sel-replacement", "/media/local/broken-sel.mp4", "sha256:broken-sel-v2", "bbbb000000000072")
+	if err := st.MarkMediaFileMissing(ctx, "library-local", "/media/local/broken-sel.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	_ = bulkOpsImport(t, st, "library-local", "broken-sel-replacement", "/media/local/broken-sel-replacement.mp4", "sha256:broken-sel-v2", "bbbb000000000072")
 
 	trashSel := `{"query":"mutation T($libraryID:String!,$mediaIDs:[String!]!){ bulkTrashBrokenSelected(libraryID:$libraryID,mediaIDs:$mediaIDs){ affected } }","variables":{"libraryID":"library-local","mediaIDs":["` + string(brokenID) + `"]}}`
 

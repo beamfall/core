@@ -69,7 +69,7 @@ func TestScanJobRecordsSummary(t *testing.T) {
 	writeScanFile(t, root, "clip-d.mp4", []byte("clip d"))
 
 	second := runSummaryScan(t, st, registry, "job-summary-2", library.ID, root)
-	if want := (ScanSummary{FilesChecked: 3, Added: 1, Changed: 1, Missing: 1, Unmatched: 1}); second != want {
+	if want := (ScanSummary{FilesChecked: 3, Added: 1, Changed: 1, ModifiedInPlace: 1, Missing: 1, Unmatched: 1}); second != want {
 		t.Fatalf("rescan summary = %+v, want %+v", second, want)
 	}
 }

@@ -2948,8 +2948,8 @@ func TestScanFastPathRehashesWhenFileChanges(t *testing.T) {
 	}
 	if len(first.Files) != 1 || len(second.Files) != 1 ||
 		first.Files[0].ContentFingerprint == second.Files[0].ContentFingerprint ||
-		first.Files[0].MediaID == second.Files[0].MediaID {
-		t.Fatalf("replacement must have a new fingerprint and Media ID: before = %+v, after = %+v", first.Files, second.Files)
+		first.Files[0].MediaID != second.Files[0].MediaID {
+		t.Fatalf("replacement in place must keep the Media ID under a new fingerprint (CORE-0369): before = %+v, after = %+v", first.Files, second.Files)
 	}
 	if *hashes != 1 {
 		t.Fatalf("changed file re-hash count = %d, want 1 (changed size/mtime must re-hash)", *hashes)

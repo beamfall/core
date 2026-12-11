@@ -688,7 +688,9 @@ func TestImportMediaFileCreatesDifferentMediaForDifferentContent(t *testing.T) {
 	}
 }
 
-func TestImportMediaFileMarksOldContentMissingWhenPathIsReplaced(t *testing.T) {
+// TestImportMediaFileReplacedPathKeepsMediaUnderNewBytes: new bytes at a
+// cataloged path keep the Media, whose primary file now carries them (CORE-0369).
+func TestImportMediaFileReplacedPathKeepsMediaUnderNewBytes(t *testing.T) {
 	store := openSeeded(t)
 
 	first, _, err := store.ImportMediaFile(context.Background(), ImportMediaFile{
@@ -713,23 +715,17 @@ func TestImportMediaFileMarksOldContentMissingWhenPathIsReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImportMediaFile second returned error: %v", err)
 	}
-	if first.ID == second.ID {
-		t.Fatalf("replaced path reused media ID %q", first.ID)
-	}
-	if _, err := store.PrimaryMediaFile(context.Background(), first.ID, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}); err == nil {
-		t.Fatal("old content still has a primary media file")
+	if first.ID != second.ID {
+		t.Fatalf("replaced path minted media ID %q, want %q kept", second.ID, first.ID)
 	}
 	file, err := store.PrimaryMediaFile(context.Background(), second.ID, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}})
 	if err != nil {
 		t.Fatalf("new PrimaryMediaFile returned error: %v", err)
 	}
-	if file.Path != "/media/replaced.mp4" {
-		t.Fatalf("new file path = %q, want replaced path", file.Path)
+	if file.Path != "/media/replaced.mp4" || file.ContentFingerprint != "sha256:bbbbbbbb" {
+		t.Fatalf("primary file = %q %q, want the replaced path under the new bytes", file.Path, file.ContentFingerprint)
 	}
 	items := mustSourceItems(t, store, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}, SourceQuery{Kind: "recently-added"})
-	if hasStoreSourceItemWithID(items, first.ID) {
-		t.Fatalf("sourceItems contains missing old media %q", first.ID)
-	}
 	if !hasStoreSourceItemWithID(items, second.ID) {
 		t.Fatalf("sourceItems missing new media %q", second.ID)
 	}

@@ -240,12 +240,15 @@ func TestBulkTrashBrokenAdminGatedTrashesAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seed a broken Media: import the file, then re-import the SAME path with a
-	// different fingerprint. The path-matching prior file gets missing_at_ms
-	// set, so brokenID's only file is gone (the "broken" dimension); the
-	// re-import is a distinct, healthy Media that must NOT be trashed.
+	// Seed a broken Media: import the file, then mark it missing, so brokenID's
+	// only file is gone (the "broken" dimension). A second file at another path
+	// is a distinct, healthy Media that must NOT be trashed. (New bytes at the
+	// same path would keep the Media live under them, CORE-0369.)
 	brokenID := bulkOpsImport(t, st, "library-local", "broken", "/media/local/broken.mp4", "sha256:broken-v1", "bbbb000000000061")
-	healthyID := bulkOpsImport(t, st, "library-local", "broken-replacement", "/media/local/broken.mp4", "sha256:broken-v2", "bbbb000000000062")
+	if err := st.MarkMediaFileMissing(ctx, "library-local", "/media/local/broken.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	healthyID := bulkOpsImport(t, st, "library-local", "broken-replacement", "/media/local/broken-replacement.mp4", "sha256:broken-v2", "bbbb000000000062")
 	if healthyID == brokenID {
 		t.Fatalf("re-import collapsed onto the broken Media (%s); fixture is wrong", brokenID)
 	}

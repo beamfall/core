@@ -163,6 +163,9 @@ func TestFixMatchOperatorOrdinalFollowsMedia(t *testing.T) {
 		t.Fatalf("renamed item = %s, %v, want %s", moved.ID, err, item.ID)
 	}
 	assertRefresh()
+	// Other bytes at another path are another Media; the same path would keep
+	// this Media under new bytes (CORE-0369).
+	imported.Path = "/other/different-S01E03.mkv"
 	imported.ContentFingerprint = "sha256:different"
 	different, _, err := st.ImportMediaFile(ctx, imported)
 	if err != nil || different.ID == item.ID {
