@@ -76,6 +76,7 @@ import type {
   ScheduleInfo,
   ScheduleTriggerInput,
   SectionOverrideInfo,
+  SeedFolderInfo,
   SetupState,
   SkipDetectionInfo,
   SmartCollectionInfo,
@@ -1299,6 +1300,63 @@ export async function fetchSubscriptions(libraryID: string): Promise<Subscriptio
     libraryID,
   });
   return data.subscriptions ?? [];
+}
+
+const SEED_FIELDS =
+  "libraryID folder state proposedFeedURL proposedTitle subscriptionID fileCount matchedCount unmatchedCount duplicateCount";
+
+const SEED_SUBSCRIPTION_FOLDER_MUTATION =
+  "mutation SeedSubscriptionFolder($libraryID: String!, $folder: String!) { seedSubscriptionFolder(libraryID: $libraryID, folder: $folder) { id status } }";
+
+/** SeedSubscriptionFolder — queue a seed of a folder of earlier downloads (CORE-2964). */
+export async function seedSubscriptionFolder(
+  libraryID: string,
+  folder: string,
+): Promise<Pick<JobInfo, "id" | "status">> {
+  const data = await graphql<{ seedSubscriptionFolder: Pick<JobInfo, "id" | "status"> }>(
+    SEED_SUBSCRIPTION_FOLDER_MUTATION,
+    { libraryID, folder },
+  );
+  return data.seedSubscriptionFolder;
+}
+
+const SUBSCRIPTION_SEED_FOLDERS_QUERY = `query SubscriptionSeedFolders($libraryID: String!) { subscriptionSeedFolders(libraryID: $libraryID) { ${SEED_FIELDS} } }`;
+
+/** SubscriptionSeedFolders — a Library's seed-from-folder proposals. */
+export async function fetchSubscriptionSeedFolders(libraryID: string): Promise<SeedFolderInfo[]> {
+  const data = await graphql<{ subscriptionSeedFolders: SeedFolderInfo[] | null }>(
+    SUBSCRIPTION_SEED_FOLDERS_QUERY,
+    { libraryID },
+  );
+  return data.subscriptionSeedFolders ?? [];
+}
+
+const ACCEPT_SUBSCRIPTION_SEED_FOLDER_MUTATION = `mutation AcceptSubscriptionSeedFolder($libraryID: String!, $folder: String!) { acceptSubscriptionSeedFolder(libraryID: $libraryID, folder: $folder) { ${SEED_FIELDS} } }`;
+
+/** AcceptSubscriptionSeedFolder — follow a proposed show and keep its matched files. */
+export async function acceptSubscriptionSeedFolder(
+  libraryID: string,
+  folder: string,
+): Promise<SeedFolderInfo> {
+  const data = await graphql<{ acceptSubscriptionSeedFolder: SeedFolderInfo }>(
+    ACCEPT_SUBSCRIPTION_SEED_FOLDER_MUTATION,
+    { libraryID, folder },
+  );
+  return data.acceptSubscriptionSeedFolder;
+}
+
+const SKIP_SUBSCRIPTION_SEED_FOLDER_MUTATION = `mutation SkipSubscriptionSeedFolder($libraryID: String!, $folder: String!) { skipSubscriptionSeedFolder(libraryID: $libraryID, folder: $folder) { ${SEED_FIELDS} } }`;
+
+/** SkipSubscriptionSeedFolder — leave a proposed show's files as plain Library audio. */
+export async function skipSubscriptionSeedFolder(
+  libraryID: string,
+  folder: string,
+): Promise<SeedFolderInfo> {
+  const data = await graphql<{ skipSubscriptionSeedFolder: SeedFolderInfo }>(
+    SKIP_SUBSCRIPTION_SEED_FOLDER_MUTATION,
+    { libraryID, folder },
+  );
+  return data.skipSubscriptionSeedFolder;
 }
 
 const SET_SUBSCRIPTION_RETENTION_MUTATION =

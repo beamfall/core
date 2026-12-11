@@ -479,6 +479,7 @@ type Options struct {
 	PlaybackCache                PlaybackCacheController
 	Governor                     GovernorStatusProvider
 	FeedSearcher                 FeedSearcher
+	SubscriptionSeeder           SubscriptionSeeder
 	RemoteArtwork                RemoteArtworkRegistrar
 	PrePlayPolicy                PrePlayPolicy
 	AssetSweep                   func(context.Context)
@@ -591,6 +592,7 @@ type Handler struct {
 	jobRunner       JobRunner
 	governor        GovernorStatusProvider
 	feedSearcher    FeedSearcher
+	seeder          SubscriptionSeeder
 	remoteArtwork   RemoteArtworkRegistrar
 	feedProber      FeedProber
 	feedPreviewer   FeedPreviewer
@@ -1116,6 +1118,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.playbackCache = o.PlaybackCache
 	h.governor = o.Governor
 	h.feedSearcher = o.FeedSearcher
+	h.seeder = o.SubscriptionSeeder
 	h.remoteArtwork = o.RemoteArtwork
 	h.prePlayPolicy = o.PrePlayPolicy
 	h.assetSweep = o.AssetSweep
@@ -8074,6 +8077,9 @@ var queryFields = map[string]bool{
 	"playercontrollers":   true,
 	"playerdisplays":      true,
 	"playerprofiles":      true,
+
+	// CORE-2964: the seed-from-folder review list.
+	"subscriptionseedfolders": true,
 }
 
 // mutationFields are the scoped top-level fields that write or command state.
@@ -8158,6 +8164,9 @@ var mutationFields = map[string]bool{
 	"setfollow":                          true,
 	"setfollownewentryroute":             true, // CORE-2958: per-follow new-entry route (own Profile)
 	"associatesubscriptionentry":         true,
+	"seedsubscriptionfolder":             true, // CORE-2964: queue a seed of a folder of earlier downloads
+	"acceptsubscriptionseedfolder":       true, // CORE-2964: accept a reviewed seed folder
+	"skipsubscriptionseedfolder":         true, // CORE-2964: set a seed folder aside
 	"setmute":                            true, // ENR-4 (ADR-0054 §2.8): set "Not interested" on an Entity/Tag (own Profile)
 	"clearmute":                          true, // ENR-4 (ADR-0054 §2.8): unmute one target (own Profile)
 	"clearallmutes":                      true, // ENR-4 (ADR-0054 §2.8): My-Data clear-all reset (own Profile)

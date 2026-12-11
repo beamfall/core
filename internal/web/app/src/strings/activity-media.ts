@@ -4,6 +4,7 @@ export const activityMediaStrings = {
     activityEventArtworkPin: "{actor} pinned artwork for {target}",
     activityEventSubscriptionRetention: "{actor} changed how long a subscription keeps items",
     activityEventSubscriptionEntryAssociation: "{actor} matched a subscription entry to an item",
+    activityEventSubscriptionSeed: "{actor} reviewed earlier downloads in a folder",
     activityEventMediaBulkEdit: "{actor} edited several items at once",
     activityEventMediaOrganize: "{actor} reorganized files",
     activityEventMediaMerge: "{actor} merged items",
@@ -33,6 +34,8 @@ export const activityMediaStrings = {
       "{actor} a modifié la durée de conservation des éléments d’un abonnement",
     activityEventSubscriptionEntryAssociation:
       "{actor} a associé une entrée d’abonnement à un élément",
+    activityEventSubscriptionSeed:
+      "{actor} a examiné des téléchargements antérieurs dans un dossier",
     activityEventMediaBulkEdit: "{actor} a modifié plusieurs éléments à la fois",
     activityEventMediaOrganize: "{actor} a réorganisé des fichiers",
     activityEventMediaMerge: "{actor} a fusionné des éléments",
@@ -63,6 +66,7 @@ export const activityMediaStrings = {
       "{actor} hat geändert, wie lange ein Abonnement Elemente behält",
     activityEventSubscriptionEntryAssociation:
       "{actor} hat einen Abonnementeintrag einem Element zugeordnet",
+    activityEventSubscriptionSeed: "{actor} hat frühere Downloads in einem Ordner geprüft",
     activityEventMediaBulkEdit: "{actor} hat mehrere Elemente auf einmal bearbeitet",
     activityEventMediaOrganize: "{actor} hat Dateien neu organisiert",
     activityEventMediaMerge: "{actor} hat Elemente zusammengeführt",
@@ -94,6 +98,7 @@ export const activityMediaStrings = {
       "{actor} cambió cuánto tiempo conserva elementos una suscripción",
     activityEventSubscriptionEntryAssociation:
       "{actor} asoció una entrada de suscripción a un elemento",
+    activityEventSubscriptionSeed: "{actor} revisó descargas anteriores en una carpeta",
     activityEventMediaBulkEdit: "{actor} editó varios elementos a la vez",
     activityEventMediaOrganize: "{actor} reorganizó archivos",
     activityEventMediaMerge: "{actor} combinó elementos",
@@ -124,6 +129,7 @@ export const activityMediaStrings = {
       "{actor} alterou por quanto tempo uma assinatura mantém itens",
     activityEventSubscriptionEntryAssociation:
       "{actor} associou uma entrada de assinatura a um item",
+    activityEventSubscriptionSeed: "{actor} revisou downloads anteriores em uma pasta",
     activityEventMediaBulkEdit: "{actor} editou vários itens de uma vez",
     activityEventMediaOrganize: "{actor} reorganizou arquivos",
     activityEventMediaMerge: "{actor} mesclou itens",

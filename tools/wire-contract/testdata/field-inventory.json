@@ -16,6 +16,25 @@
       ]
     },
     {
+      "field": "acceptsubscriptionseedfolder",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "duplicateCount",
+        "fileCount",
+        "folder",
+        "libraryID",
+        "matchedCount",
+        "proposedFeedURL",
+        "proposedTitle",
+        "state",
+        "strongCount",
+        "subscriptionID",
+        "unmatchedCount",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "acceptwatchparty",
       "effect": "write",
       "tier": "session",
@@ -5202,6 +5221,25 @@
       ]
     },
     {
+      "field": "seedsubscriptionfolder",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "attempts",
+        "class",
+        "createdAt",
+        "error",
+        "finishedAt",
+        "id",
+        "kind",
+        "progress",
+        "startedAt",
+        "status",
+        "target",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "semanticcapability",
       "effect": "read",
       "tier": "session",
@@ -6240,6 +6278,25 @@
       ]
     },
     {
+      "field": "skipsubscriptionseedfolder",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "duplicateCount",
+        "fileCount",
+        "folder",
+        "libraryID",
+        "matchedCount",
+        "proposedFeedURL",
+        "proposedTitle",
+        "state",
+        "strongCount",
+        "subscriptionID",
+        "unmatchedCount",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "smartcollections",
       "effect": "read",
       "tier": "session",
@@ -6488,6 +6545,25 @@
         "retiredAt",
         "root",
         "title"
+      ]
+    },
+    {
+      "field": "subscriptionseedfolders",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "duplicateCount",
+        "fileCount",
+        "folder",
+        "libraryID",
+        "matchedCount",
+        "proposedFeedURL",
+        "proposedTitle",
+        "state",
+        "strongCount",
+        "subscriptionID",
+        "unmatchedCount",
+        "updatedAt"
       ]
     },
     {

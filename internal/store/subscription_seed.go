@@ -119,6 +119,12 @@ func (s *Store) SeedFolderFiles(ctx context.Context, libraryID LibraryID, folder
 	return files, rows.Err()
 }
 
+// SeedFolderPath cleans folder and checks it can be seeded: an absolute path
+// inside a root of a plaintext Library.
+func (s *Store) SeedFolderPath(ctx context.Context, libraryID LibraryID, folder string) (string, error) {
+	return s.seedFolderPath(ctx, libraryID, folder)
+}
+
 // seedFolderPath cleans folder and checks it lies inside a root of a
 // plaintext Library.
 func (s *Store) seedFolderPath(ctx context.Context, libraryID LibraryID, folder string) (string, error) {

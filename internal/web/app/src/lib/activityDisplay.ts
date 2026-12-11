@@ -227,6 +227,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "artwork.pin": label("library", "activityEventArtworkPin", "activityNounItem", "media"),
   "subscription.retention": label("library", "activityEventSubscriptionRetention"),
   "subscription.entry_association": label("library", "activityEventSubscriptionEntryAssociation"),
+  "subscription.seed": label("library", "activityEventSubscriptionSeed"),
   "media.bulk_edit": label("library", "activityEventMediaBulkEdit"),
   "media.organize": label("library", "activityEventMediaOrganize"),
   "media.merge": label("library", "activityEventMediaMerge"),

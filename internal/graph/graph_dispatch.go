@@ -577,6 +577,10 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"artworkcandidates":                  newFieldHandler("artworkCandidates", "artworkCandidates", fieldRead, roleSession|roleManager, 16),
 	"assigntag":                          newFieldHandler("assignTag", "assignTag", fieldMutation, roleSession|roleManager, 36),
 	"associatesubscriptionentry":         newFieldHandler("associateSubscriptionEntry", "associateSubscriptionEntry", fieldMutation, roleSession|roleManager, 54),
+	"seedsubscriptionfolder":             newFieldHandler("seedSubscriptionFolder", "seedSubscriptionFolder", fieldMutation, roleSession|roleManager, 54),
+	"subscriptionseedfolders":            newFieldHandler("subscriptionSeedFolders", "subscriptionSeedFolders", fieldRead, roleSession|roleManager, 54),
+	"acceptsubscriptionseedfolder":       newFieldHandler("acceptSubscriptionSeedFolder", "acceptSubscriptionSeedFolder", fieldMutation, roleSession|roleManager, 54),
+	"skipsubscriptionseedfolder":         newFieldHandler("skipSubscriptionSeedFolder", "skipSubscriptionSeedFolder", fieldMutation, roleSession|roleManager, 54),
 	"backup":                             newFieldHandler("backup", "backup", fieldMutation, roleSession|roleAdmin, 65),
 	"backuphistory":                      newFieldHandler("backupHistory", "backupHistory", fieldRead, roleSession|roleAdmin, 65),
 	"batchrenamemanagedpaths":            newFieldHandler("batchRenameManagedPaths", "batchRenameManagedPaths", fieldMutation, roleSession|roleManager, 110),
@@ -2199,7 +2203,7 @@ func dispatchFieldBlock054(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	req := dispatch.req
 	fields := dispatch.fields
-	if fields["addsubscription"] || fields["removesubscription"] || fields["subscriptions"] || fields["setsubscriptionretention"] || fields["setsubscriptiondownloadpolicy"] || fields["associatesubscriptionentry"] || fields["refreshallsubscriptions"] || fields["feedsettings"] || fields["setfeedsettings"] || fields["setfeeddirectorycredential"] {
+	if fields["addsubscription"] || fields["removesubscription"] || fields["subscriptions"] || fields["setsubscriptionretention"] || fields["setsubscriptiondownloadpolicy"] || fields["associatesubscriptionentry"] || fields["refreshallsubscriptions"] || fields["feedsettings"] || fields["setfeedsettings"] || fields["setfeeddirectorycredential"] || fields["seedsubscriptionfolder"] || fields["subscriptionseedfolders"] || fields["acceptsubscriptionseedfolder"] || fields["skipsubscriptionseedfolder"] {
 		if fields["addsubscription"] {
 			subscription, err := h.addSubscription(ctx, scope, req)
 			if resp := resolveField(dispatch, "addsubscription", subscription, err); len(resp.Errors) > 0 {
@@ -2233,6 +2237,30 @@ func dispatchFieldBlock054(dispatch *fieldDispatchContext) response {
 		if fields["associatesubscriptionentry"] {
 			association, err := h.associateSubscriptionEntry(ctx, scope, req)
 			if resp := resolveField(dispatch, "associatesubscriptionentry", association, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["seedsubscriptionfolder"] {
+			job, err := h.seedSubscriptionFolder(ctx, scope, req)
+			if resp := resolveField(dispatch, "seedsubscriptionfolder", job, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["acceptsubscriptionseedfolder"] {
+			folder, err := h.acceptSubscriptionSeedFolder(ctx, scope, req)
+			if resp := resolveField(dispatch, "acceptsubscriptionseedfolder", folder, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["skipsubscriptionseedfolder"] {
+			folder, err := h.skipSubscriptionSeedFolder(ctx, scope, req)
+			if resp := resolveField(dispatch, "skipsubscriptionseedfolder", folder, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["subscriptionseedfolders"] {
+			folders, err := h.subscriptionSeedFolders(ctx, scope, req)
+			if resp := resolveField(dispatch, "subscriptionseedfolders", folders, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

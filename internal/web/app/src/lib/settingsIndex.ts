@@ -496,6 +496,11 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         id: "manage.subscriptions.directoryKey",
         label: "feedsManageDirectoryHeading",
       },
+      {
+        id: "manage.subscriptions.seed",
+        label: "feedsSeedHeading",
+        help: "feedsSeedIntro",
+      },
     ],
   },
   {

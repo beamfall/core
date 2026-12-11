@@ -165,7 +165,7 @@ func (s *Seeder) Seed(ctx context.Context, libraryID store.LibraryID, folder str
 			outcome.ProposedTitle = best.feed.title
 			outcome.StrongCount, outcome.MatchedCount, outcome.DuplicateCount = best.counts()
 			if float64(outcome.StrongCount) >= seedAutoAcceptRatio*float64(len(group)) {
-				associated, accepted, err := s.commit(ctx, libraryID, dir, best)
+				associated, accepted, err := s.commit(ctx, libraryID, dir, best, false)
 				if err != nil {
 					return report, err
 				}
@@ -188,7 +188,10 @@ func (s *Seeder) Seed(ctx context.Context, libraryID store.LibraryID, folder str
 }
 
 // Accept commits a pending group to feedURL whatever its match ratio: the
-// Manager's review decision. Only matched files are associated.
+// Manager's review decision. Only matched files are associated. The feed's
+// Subscription may already hold entries (it was polled before the seed): the
+// matched files are then recorded as those entries' downloads, so no poll
+// fetches them again, and an entry already bound to another file keeps it.
 func (s *Seeder) Accept(ctx context.Context, libraryID store.LibraryID, folder, feedURL string) (store.SeedFolder, error) {
 	st := s.poller.store
 	folder = filepath.Clean(folder)
@@ -218,12 +221,12 @@ func (s *Seeder) Accept(ctx context.Context, libraryID store.LibraryID, folder, 
 		return store.SeedFolder{}, err
 	}
 	match := matchGroup(group, feed)
-	_, outcome, err := s.commit(ctx, libraryID, folder, match)
+	_, outcome, err := s.commit(ctx, libraryID, folder, match, true)
 	if err != nil {
 		return store.SeedFolder{}, err
 	}
 	if outcome.State != store.SeedFolderAccepted {
-		return store.SeedFolder{}, store.ValidationError("that feed's Subscription already holds entries; seed a folder before its first poll")
+		return store.SeedFolder{}, store.ValidationError("that feed's Subscription keeps its downloads in another folder")
 	}
 	outcome.FileCount = len(group)
 	if _, err := st.RecordSubscriptionSeedFolder(ctx, outcome, s.poller.now()); err != nil {
@@ -234,10 +237,12 @@ func (s *Seeder) Accept(ctx context.Context, libraryID store.LibraryID, folder, 
 
 // commit creates or reuses the feed's Subscription rooted at dir and
 // associates every matched file. It holds the poll guard so no poll runs in
-// between, and accepts only a Subscription whose feed was never catalogued:
-// cataloguing first would have given every entry its own file-less Media.
-// Otherwise the returned outcome stays pending.
-func (s *Seeder) commit(ctx context.Context, libraryID store.LibraryID, dir string, match *seedMatch) (int, store.SeedFolder, error) {
+// between. Unless reviewed, it accepts only a Subscription rooted at dir whose
+// feed was never catalogued: cataloguing first gave every entry its own
+// file-less Media, so that case waits for a Manager. A reviewed commit takes a
+// catalogued Subscription too, provided dir lies inside its root. Otherwise
+// the returned outcome stays pending.
+func (s *Seeder) commit(ctx context.Context, libraryID store.LibraryID, dir string, match *seedMatch, reviewed bool) (int, store.SeedFolder, error) {
 	st := s.poller.store
 	strong, matched, duplicates := match.counts()
 	outcome := store.SeedFolder{
@@ -259,7 +264,11 @@ func (s *Seeder) commit(ctx context.Context, libraryID store.LibraryID, dir stri
 	if err != nil {
 		return 0, outcome, err
 	}
-	if len(entries) > 0 || filepath.Clean(subscription.Root) != dir {
+	if reviewed {
+		if !seedFolderWithin(subscription.Root, dir) {
+			return 0, outcome, nil
+		}
+	} else if len(entries) > 0 || filepath.Clean(subscription.Root) != dir {
 		return 0, outcome, nil
 	}
 	associated := 0
@@ -281,6 +290,12 @@ func (s *Seeder) commit(ctx context.Context, libraryID store.LibraryID, dir stri
 	outcome.State = store.SeedFolderAccepted
 	outcome.SubscriptionID = subscription.ID
 	return associated, outcome, nil
+}
+
+// seedFolderWithin reports whether dir is root or lies below it.
+func seedFolderWithin(root, dir string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // seedFile is a SeedFile with the hints its tags carry.

@@ -327,3 +327,54 @@ func TestSeedLeavesCataloguedSubscriptionForReview(t *testing.T) {
 	}
 	f.assertFilesUntouched(t)
 }
+
+// TestSeedAcceptsReviewedCataloguedSubscription lets a Manager accept a
+// folder whose feed was polled before the seed: the matched files become the
+// entries' downloads and a later poll fetches none of them.
+func TestSeedAcceptsReviewedCataloguedSubscription(t *testing.T) {
+	ctx := context.Background()
+	f := newSeedFixture(t)
+	dir := filepath.Join(f.root, "alpha")
+	if _, err := f.st.AddSubscription(ctx, store.Subscription{
+		LibraryID: "library-local", FeedURL: f.urls["alpha"], Root: dir,
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	poll := Handler(NewPoller(f.st, scrape.New(scrape.WithInsecureLoopback())))
+	runPoll(t, f.st, poll)
+	seeder := f.seeder()
+	if _, err := seeder.Seed(ctx, "library-local", dir); err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := seeder.Accept(ctx, "library-local", dir, f.urls["alpha"])
+	if err != nil {
+		t.Fatalf("accept catalogued folder: %v", err)
+	}
+	if accepted.State != store.SeedFolderAccepted || accepted.SubscriptionID == "" || accepted.FileCount != 15 {
+		t.Fatalf("accept = %+v", accepted)
+	}
+	seen, err := f.st.SubscriptionSeenGUIDs(ctx, accepted.SubscriptionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 15 {
+		if guid := fmt.Sprintf("alpha-guid-%d", i); !seen[guid] {
+			t.Fatalf("entry %s not marked seen after accept", guid)
+		}
+	}
+	before := map[string]int{}
+	for _, name := range f.matched["alpha"] {
+		before[name] = f.feeds.hits(name)
+	}
+	runPoll(t, f.st, poll)
+	for _, name := range f.matched["alpha"] {
+		if got := f.feeds.hits(name); got != before[name] {
+			t.Fatalf("poll after accept fetched %s (%d -> %d)", name, before[name], got)
+		}
+	}
+	row, ok, err := f.st.SubscriptionSeedFolder(ctx, "library-local", dir)
+	if err != nil || !ok || row.State != store.SeedFolderAccepted {
+		t.Fatalf("alpha row = %+v, %v, %v; want accepted", row, ok, err)
+	}
+	f.assertFilesUntouched(t)
+}

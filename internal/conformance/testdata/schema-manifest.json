@@ -5,6 +5,11 @@
     "tier": "admin"
   },
   {
+    "field": "acceptsubscriptionseedfolder",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "acceptwatchparty",
     "effect": "write",
     "tier": "session"
@@ -1775,6 +1780,11 @@
     "tier": "session"
   },
   {
+    "field": "seedsubscriptionfolder",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "semanticcapability",
     "effect": "read",
     "tier": "session"
@@ -2125,6 +2135,11 @@
     "tier": "admin"
   },
   {
+    "field": "skipsubscriptionseedfolder",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "smartcollections",
     "effect": "read",
     "tier": "session"
@@ -2196,6 +2211,11 @@
   },
   {
     "field": "subscriptions",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "subscriptionseedfolders",
     "effect": "read",
     "tier": "session"
   },

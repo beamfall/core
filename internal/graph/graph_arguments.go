@@ -1464,6 +1464,22 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"subscriptions": {
 		{Name: "libraryID", Kind: "string"},
 	},
+	"subscriptionseedfolders": {
+		{Name: "libraryID", Kind: "string"},
+	},
+	"seedsubscriptionfolder": {
+		{Name: "folder", Kind: "string"},
+		{Name: "libraryID", Kind: "string"},
+	},
+	"acceptsubscriptionseedfolder": {
+		{Name: "feedURL", Kind: "string", Optional: true},
+		{Name: "folder", Kind: "string"},
+		{Name: "libraryID", Kind: "string"},
+	},
+	"skipsubscriptionseedfolder": {
+		{Name: "folder", Kind: "string"},
+		{Name: "libraryID", Kind: "string"},
+	},
 	"subscriptionentries": {
 		{Name: "subscriptionID", Kind: "string"},
 	},

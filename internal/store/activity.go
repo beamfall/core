@@ -84,6 +84,10 @@ const (
 	ActivityAccessSchedule               = "profile.access_schedule"
 	ActivitySubscriptionRetention        = "subscription.retention"
 	ActivitySubscriptionEntryAssociation = "subscription.entry_association"
+	// ActivitySubscriptionSeed audits a Manager starting a folder seed or
+	// accepting or skipping a seed folder (CORE-2964). It carries the Library
+	// id in TargetID, never the folder path or a feed address.
+	ActivitySubscriptionSeed = "subscription.seed"
 	// ActivityRetentionTrash audits an autonomous retention rule routing a Media
 	// item through recoverable Trash. TargetType is "retention_rule", TargetID
 	// is the rule id, and LibraryID is the target Library for reveal-filtered
