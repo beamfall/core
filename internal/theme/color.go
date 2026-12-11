@@ -87,9 +87,11 @@ func oklchToLinear(v oklch) (r, g, b float64) {
 	rad := (v.h * math.Pi) / 180
 	A := v.c * math.Cos(rad)
 	B := v.c * math.Sin(rad)
-	l := math.Pow(v.l+0.3963377774*A+0.2158037573*B, 3)
-	m := math.Pow(v.l-0.1055613458*A-0.0638541728*B, 3)
-	s := math.Pow(v.l-0.0894841775*A-1.291485548*B, 3)
+	// math.Pow, not x*x*x, to stay closest to the reference resolver's
+	// exponentiation; the golden vectors are checked against it.
+	l := math.Pow(v.l+0.3963377774*A+0.2158037573*B, 3) //nolint:staticcheck // QF1005: see above
+	m := math.Pow(v.l-0.1055613458*A-0.0638541728*B, 3) //nolint:staticcheck // QF1005: see above
+	s := math.Pow(v.l-0.0894841775*A-1.291485548*B, 3)  //nolint:staticcheck // QF1005: see above
 	r = 4.0767416621*l - 3.3077115913*m + 0.2309699292*s
 	g = -1.2684380046*l + 2.6097574011*m - 0.3413193965*s
 	b = -0.0041960863*l - 0.7034186147*m + 1.707614701*s

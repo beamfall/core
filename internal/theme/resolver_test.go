@@ -19,7 +19,7 @@ func vectorFile(t *testing.T) string {
 		dir = filepath.Join("..", "..", "..", "beamfall-design-system")
 	}
 	path := filepath.Join(dir, "tokens", "theme", "vectors.json")
-	if _, err := os.Stat(path); err != nil {
+	if _, err := os.Stat(path); err != nil { // #nosec G703 -- test-only path the operator points at the design-system checkout
 		t.Skipf("theme golden vectors not found at %s; set BEAMFALL_DESIGN_SYSTEM_DIR", path)
 	}
 	return path
