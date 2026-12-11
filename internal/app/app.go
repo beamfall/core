@@ -160,7 +160,8 @@ type App struct {
 
 	// addr holds the live listener address once Run binds it, so a caller that
 	// started the server on an ephemeral port (":0") can discover the chosen
-	// port. Guarded by addrMu; addrReady closes once it is set.
+	// port. Guarded by addrMu; addrReady closes once it is set, or with addr
+	// empty when the listener fails to bind.
 	addrMu          sync.Mutex
 	addr            string
 	addrReady       chan struct{}
@@ -2702,6 +2703,9 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	listener, err := listenTCP("tcp", a.cfg.Addr)
 	if err != nil {
 		a.logger.Error("http server failed", "error", err)
+		// Release Addr waiters with "" rather than leaving them blocked until
+		// their own deadline; Run is single-shot, so the latch closes once.
+		close(a.addrReady)
 		return err
 	}
 	if ctx.Err() == nil {
