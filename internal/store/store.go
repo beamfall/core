@@ -3930,6 +3930,42 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 	return err
 }
 
+// KeepMediaFilesPresentUnder refreshes last_seen for the live files of a
+// Library at path or beneath it, so the end-of-scan missing pass leaves them
+// alone. A scan calls it for a path it could not judge this time (an
+// unreadable directory or file, or one still being written): the file is
+// still there, it was just not verified (CORE-0701).
+func (s *Store) KeepMediaFilesPresentUnder(ctx context.Context, libraryID LibraryID, path string, seenAt time.Time) error {
+	if libraryID == "" {
+		return errors.New("library ID is required")
+	}
+	if path == "" {
+		return errors.New("path is required")
+	}
+	if seenAt.IsZero() {
+		return errors.New("seen time is required")
+	}
+	path = filepath.Clean(path)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return err
+	}
+	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(dirPrefix(path)) + "%"
+	_, err = plane.writer.ExecContext(ctx, `
+		UPDATE media_file
+		SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+		WHERE missing_at_ms IS NULL
+		  AND (path = ? OR path LIKE ? ESCAPE '\')
+		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
+	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID)
+	return err
+}
+
 // MediaFingerprints returns the content-identity values for one Media item's
 // primary file (scraper variable substitution, ADR-0027 D2 §7). This is a
 // server-internal read like MediaLibrary — visibility gating belongs to the

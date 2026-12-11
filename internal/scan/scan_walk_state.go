@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/beamfall/core/internal/jobs"
@@ -105,6 +106,9 @@ type scanWalkState struct {
 	// startedAt is the wall-clock time this walk began, compared with lock
 	// marker file times, so it uses the real clock rather than now.
 	startedAt time.Time
+	// keepPresentFailed is set when a path the walk could not judge could
+	// not be kept present either, so the missing pass must not run.
+	keepPresentFailed atomic.Bool
 }
 
 func (s *scanWalkState) acquireBudget(ctx context.Context) error {
@@ -189,6 +193,9 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 		return nil, nil
 	}
 	if now().Sub(info.ModTime()) < stabilityWindow {
+		// Still being written: a catalogued file stays present until a
+		// later scan sees it settle.
+		s.keepPresent(path)
 		return nil, nil
 	}
 	// Match the catalog writer's millisecond rounding, including pre-epoch mtimes.
@@ -241,14 +248,38 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 }
 
 func (s *scanWalkState) skipOrPropagate(path string, err error) error {
-	if err == nil || err == errUnstableSample {
+	if err == nil {
+		return nil
+	}
+	if err == errUnstableSample {
+		s.keepPresent(path)
 		return nil
 	}
 	if errors.Is(err, errUnstableSample) || errors.Is(err, fs.SkipDir) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, jobs.ErrYielded) || errors.Is(err, errImageDerivation) {
 		return err
 	}
 	slog.Warn("scan: skipping unreadable or invalid file", "path", path, "error", err.Error())
+	// The path (a file, or a directory whose listing failed) is still on
+	// disk but unjudged: keep its catalogued files present rather than let
+	// the missing pass take them. A path that is gone is left to that pass.
+	if !errors.Is(err, fs.ErrNotExist) {
+		s.keepPresent(path)
+	}
 	return nil
+}
+
+// keepPresent refreshes last_seen for the catalogued files at or under path,
+// which this walk could not verify, so the missing pass leaves them alone
+// (CORE-0701). If that write fails the missing pass is skipped instead.
+func (s *scanWalkState) keepPresent(path string) {
+	seenAt := time.Now().UTC()
+	if seenAt.Before(s.scanStarted) {
+		seenAt = s.scanStarted
+	}
+	if err := s.st.KeepMediaFilesPresentUnder(s.ctx, s.req.LibraryID, path, seenAt); err != nil {
+		slog.Warn("scan: could not keep unverified path present", "path", path, "error", err.Error())
+		s.keepPresentFailed.Store(true)
+	}
 }
 
 // compareWalkOrder orders two paths under root the way filepath.WalkDir visits
