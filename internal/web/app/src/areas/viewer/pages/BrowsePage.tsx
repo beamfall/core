@@ -23,6 +23,8 @@ import type { SeeAllTarget } from "../components/SectionView";
 import { ViewerActions } from "../components/ViewerActions";
 import { isKaraokeLibrary } from "../lib/karaoke";
 import { type HomeLibrarySeeAllState, seeAllTargetFor } from "../lib/seeall";
+import { LiveTvView } from "../live/LiveTvView";
+import { isLiveLibrary } from "../live/liveGuide";
 
 // Browse view, ported from the vanilla renderNavigation / selectEntry /
 // renderLayout (app.js). Resolves a NavigationNode to its Layout and renders it
@@ -37,7 +39,7 @@ export function BrowsePage() {
   const displayLocale = useDisplayLocale();
   const { nodeId } = useParams();
   const { manifest, loading } = useSession();
-  const { showModePill } = useExperienceLens();
+  const { showModePill, plugins } = useExperienceLens();
   const [editingHome, setEditingHome] = useState(false);
   // The node whose Layout settled with nothing in it: an empty Library offers
   // no pivots into empty views (CORE-2322).
@@ -73,6 +75,8 @@ export function BrowsePage() {
   const libraryID = node?.libraryID || "";
   // A karaoke Library's own address is its Songbook (CORE-3362), not a hub.
   const karaoke = isKaraokeLibrary(manifest, libraryID);
+  // A live Library's own address is its lineup and guide (ADR-0244 D5, CORE-3778).
+  const live = !karaoke && isLiveLibrary(manifest, plugins, libraryID);
 
   function buildSeeAll(section: Section, homeShelfLibraryID?: string): SeeAllTarget {
     if (home && homeShelfLibraryID) {
@@ -100,8 +104,12 @@ export function BrowsePage() {
             nodeID={node.id}
             libraryID={libraryID}
             heading={displayString(node.title, displayLocale)}
-            aside={!karaoke && emptyNode !== node.id && <PosterSizeControl className="ml-auto" />}
-            pivots={karaoke || emptyNode !== node.id}
+            aside={
+              !karaoke &&
+              !live &&
+              emptyNode !== node.id && <PosterSizeControl className="ml-auto" />
+            }
+            pivots={!live && (karaoke || emptyNode !== node.id)}
           />
         </div>
       ) : (
@@ -133,6 +141,8 @@ export function BrowsePage() {
         <HomeEditor onSaved={requestManifestRefresh} onClose={() => setEditingHome(false)} />
       ) : karaoke ? (
         <KaraokeLibraryView libraryID={libraryID} />
+      ) : live ? (
+        <LiveTvView libraryID={libraryID} />
       ) : (
         <LayoutView
           layout={layout}

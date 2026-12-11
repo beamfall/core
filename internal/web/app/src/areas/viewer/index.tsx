@@ -26,6 +26,7 @@ import { HiddenUndoNotice, useEngagementEvents } from "./actions";
 import { AccessEndedScreen } from "./components/AccessEndedScreen";
 import { SectionSkeleton } from "./components/HydratedSection";
 import { useScrollRestoration } from "./lib/useScrollRestoration";
+import { LazyLivePlayerPage } from "./live/LazyLivePlayerPage";
 import { BrowsePage } from "./pages/BrowsePage";
 import { CastCrewPage } from "./pages/CastCrewPage";
 import { CollectionListPage } from "./pages/CollectionListPage";
@@ -373,6 +374,14 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
             element={
               <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
                 <LazyPlayerPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/live/:libraryId/:sourceId"
+            element={
+              <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
+                <LazyLivePlayerPage />
               </Suspense>
             }
           />

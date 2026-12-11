@@ -1,5 +1,6 @@
 import { imageViewerStrings } from "./image-viewer";
 import { karaokeStrings } from "./karaoke";
+import { liveTvStrings } from "./live-tv";
 import { mediaDetailStrings } from "./media-detail";
 import { slideshowStrings } from "./slideshow";
 
@@ -12,29 +13,34 @@ export const mediaPageStrings = {
     ...karaokeStrings.en,
     ...imageViewerStrings.en,
     ...slideshowStrings.en,
+    ...liveTvStrings.en,
   },
   fr: {
     ...mediaDetailStrings.fr,
     ...karaokeStrings.fr,
     ...imageViewerStrings.fr,
     ...slideshowStrings.fr,
+    ...liveTvStrings.fr,
   },
   de: {
     ...mediaDetailStrings.de,
     ...karaokeStrings.de,
     ...imageViewerStrings.de,
     ...slideshowStrings.de,
+    ...liveTvStrings.de,
   },
   es: {
     ...mediaDetailStrings.es,
     ...karaokeStrings.es,
     ...imageViewerStrings.es,
     ...slideshowStrings.es,
+    ...liveTvStrings.es,
   },
   pt: {
     ...mediaDetailStrings.pt,
     ...karaokeStrings.pt,
     ...imageViewerStrings.pt,
     ...slideshowStrings.pt,
+    ...liveTvStrings.pt,
   },
 } as const;

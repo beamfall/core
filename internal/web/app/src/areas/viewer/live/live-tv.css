@@ -1,0 +1,512 @@
+/* The Live TV lineup, guide and player (ADR-0244 D5, CORE-3778). Theme tokens only. */
+
+.bf-live {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.bf-live-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 32px 0;
+}
+
+/* On now | Guide */
+.bf-live-views {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-surface);
+}
+
+.bf-live-view {
+  padding: 6px 16px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.bf-live-view:hover {
+  color: var(--text-primary);
+}
+
+.bf-live-view[aria-pressed="true"] {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+
+.bf-live-view:focus-visible,
+.bf-live-row:focus-visible,
+.bf-live-slot:focus-visible,
+.bf-live-guide-channel:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* On now: one row per Live Source */
+.bf-live-lineup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bf-live-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+a.bf-live-row:hover {
+  background: var(--bg-surface);
+}
+
+.bf-live-row.is-locked {
+  opacity: 0.6;
+}
+
+.bf-live-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bf-live-row-channel,
+.bf-live-row-now {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bf-live-row-channel {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.bf-live-row-now > :first-child,
+.bf-live-row-next {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-live-row-now > :first-child {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.bf-live-row-now > :last-child {
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+}
+
+.bf-live-row-next {
+  font-size: 0.8125rem;
+}
+
+.bf-live-progress {
+  height: 3px;
+  max-width: 320px;
+  border-radius: 999px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+
+.bf-live-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.bf-live-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8125rem;
+}
+
+.bf-live-locked svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A source's artwork, or its number on a quiet tile */
+.bf-live-mark {
+  display: grid;
+  flex-shrink: 0;
+  width: 64px;
+  height: 40px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.bf-live-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Guide */
+.bf-live-guide-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bf-live-guide-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bf-live-guide-span {
+  margin-left: auto;
+  font-size: 0.8125rem;
+}
+
+.bf-live-guide-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+}
+
+.bf-live-guide {
+  --live-channel-w: 180px;
+  position: relative;
+  min-width: 960px;
+}
+
+/* The now line crosses every row at the current time. */
+.bf-live-guide.has-now::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--live-channel-w) + (100% - var(--live-channel-w)) * var(--live-now));
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.bf-live-guide-head,
+.bf-live-guide-row {
+  display: grid;
+  grid-template-columns: var(--live-channel-w) minmax(0, 1fr);
+}
+
+.bf-live-guide-head {
+  height: 32px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bf-live-guide-corner,
+.bf-live-guide-channel {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-root);
+  border-right: 1px solid var(--line);
+}
+
+.bf-live-guide-ticks,
+.bf-live-guide-track {
+  position: relative;
+}
+
+.bf-live-guide-ticks > span {
+  position: absolute;
+  top: 8px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.bf-live-guide-row {
+  height: 64px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.bf-live-guide-row:last-child {
+  border-bottom: 0;
+}
+
+.bf-live-guide-channel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.bf-live-guide-channel .bf-live-mark {
+  width: 48px;
+  height: 32px;
+}
+
+.bf-live-guide-channel.is-locked {
+  opacity: 0.6;
+}
+
+.bf-live-guide-channel.is-locked svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+
+.bf-live-guide-channel-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-live-slot {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  text-align: left;
+  overflow: hidden;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.bf-live-slot:hover {
+  background: var(--bg-raised);
+}
+
+.bf-live-slot.is-airing {
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.bf-live-slot.is-past {
+  opacity: 0.55;
+}
+
+.bf-live-slot.is-withheld .bf-live-slot-title {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.bf-live-slot-title,
+.bf-live-slot-time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-live-slot-title {
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.bf-live-slot-time {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.bf-live-note {
+  font-size: 0.8125rem;
+}
+
+/* A slot's details: art first, then title, quiet metadata, one action */
+.bf-live-detail {
+  position: relative;
+  display: flex;
+  gap: 20px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+}
+
+.bf-live-detail-art {
+  flex-shrink: 0;
+  width: 240px;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--bg-raised);
+}
+
+.bf-live-detail-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 40px;
+}
+
+.bf-live-detail-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.bf-live-detail-meta {
+  font-size: 0.8125rem;
+}
+
+.bf-live-detail-actions {
+  margin-top: 8px;
+}
+
+.bf-live-detail-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+@media (max-width: 640px) {
+  .bf-live-guide {
+    --live-channel-w: 96px;
+  }
+  .bf-live-guide-channel-name {
+    display: none;
+  }
+  .bf-live-detail {
+    flex-direction: column;
+  }
+  .bf-live-detail-art {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-live-view,
+  .bf-live-row,
+  .bf-live-slot {
+    transition: none;
+  }
+}
+
+/* Full-screen live player */
+.bf-live-player {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--scrim);
+  color: var(--on-scrim);
+}
+
+.bf-live-player-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.bf-live-player-top,
+.bf-live-player-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.bf-live-player-top {
+  top: 0;
+}
+
+.bf-live-player-controls {
+  bottom: 0;
+}
+
+.bf-live-player-controls[data-idle] {
+  opacity: 0;
+}
+
+.bf-live-player-controls[data-idle]:focus-within {
+  opacity: 1;
+}
+
+.bf-live-player-title {
+  min-width: 0;
+}
+
+.bf-live-player-title h1 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.bf-live-player-title p {
+  color: var(--on-scrim-muted);
+  font-size: 0.875rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-live-player-volume {
+  width: 96px;
+  accent-color: var(--accent);
+}
+
+.bf-live-player-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bf-live-player-badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--state-danger);
+}
+
+.bf-live-player-status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: min(420px, calc(100% - 32px));
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-live-player-top,
+  .bf-live-player-controls {
+    transition: none;
+  }
+}
