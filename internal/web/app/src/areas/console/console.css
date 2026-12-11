@@ -599,6 +599,12 @@ a.console-task:hover .console-task-icon {
     font-size: 12px;
     text-align: left;
   }
+
+  /* A card lists only the dimensions that apply, so the dash and its legend go. */
+  .console-health-table tbody td.is-not-applicable,
+  .console-health-legend {
+    display: none;
+  }
 }
 
 /* A muted, monospace timestamp / id cell. */

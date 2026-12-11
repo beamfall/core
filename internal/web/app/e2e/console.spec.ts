@@ -555,12 +555,14 @@ test.describe("console", () => {
       });
       // The seeded Library is bound to no plugin, so the identify-backed
       // dimensions do not apply and the unidentified file counts as having no
-      // scraper (CORE-2383). Their drilldowns are covered by the Health unit
-      // tests against a plugin-bound Library.
+      // scraper (CORE-2383), so one note spans their columns (CORE-4061). Their
+      // drilldowns are covered by the Health unit tests against a plugin-bound Library.
       await gotoConsole(page, "health");
       const healthRow = page.getByRole("row", { name: /Health Library/ });
-      await expect(healthRow).toContainText("No plugin identifies this library");
-      await expect(healthRow.getByText("Not applicable")).toHaveCount(3);
+      await expect(healthRow).toContainText(
+        "No plugin identifies this library, so these checks do not apply",
+      );
+      await expect(healthRow.getByText("Not applicable")).toHaveCount(0);
       for (const label of ["Unmatched", "Scrape failures", "Missing artwork"]) {
         await expect(
           healthRow.getByRole("button", { name: new RegExp(`^${label}: \\d+$`) }),
