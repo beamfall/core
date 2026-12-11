@@ -40,6 +40,7 @@ Generated machine-readable API references live beside the API reference as `llms
   App Store/Google Play policy)
 - [Testing architecture](architecture/TESTING.md)
 - [Server text localization](architecture/server-text-localization.md) (who localizes server text)
+- [Add a language](architecture/add-a-language.md) (scaffold, translate, verify, ship)
 - [Domain-language index](../CONTEXT.md)
 - [Glossary](glossary/core-platform-entities.md)
 - [Web app flows and sitemap](web/flows/README.md) (Corvint flow documentation)

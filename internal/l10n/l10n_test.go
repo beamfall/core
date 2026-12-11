@@ -3,6 +3,7 @@ package l10n
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -219,5 +220,35 @@ func TestErrorKeepsSourceTextAndLocalizes(t *testing.T) {
 	var le *Error
 	if !errors.As(err, &le) || le.Localize("fr") != "Le dossier /media n’existe pas sur le serveur." {
 		t.Fatalf("Localize(fr) = %q", le.Localize("fr"))
+	}
+}
+
+func TestSourceStringsHaveTranslatorContext(t *testing.T) {
+	path := filepath.Join("context", Source()+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var notes map[Key]string
+	if err := json.Unmarshal(raw, &notes); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	source := catalogs[Source()]
+	for key, text := range source {
+		note, ok := notes[key]
+		if !ok || strings.TrimSpace(note) == "" {
+			t.Errorf("source key %q has no translator context in %s", key, path)
+			continue
+		}
+		for _, p := range slices.Compact(placeholders(text)) {
+			if !strings.Contains(note, p) {
+				t.Errorf("translator context for %q in %s does not mention placeholder %s", key, path, p)
+			}
+		}
+	}
+	for key := range notes {
+		if _, ok := source[key]; !ok {
+			t.Errorf("context entry %q has no source key", key)
+		}
 	}
 }
