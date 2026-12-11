@@ -532,6 +532,12 @@ a.console-task:hover .console-task-icon {
 /* Library health: six count columns, each carrying optional remediation
  * buttons. Let headers and action rows wrap so the table fits its card
  * instead of clipping the right-most columns behind an invisible scroll. */
+/* The stacked layout follows the card's width, not the viewport: beside the Console rail a
+ * tablet-wide window leaves the table under 640px too (CORE-4058). */
+.console-health-table {
+  container-type: inline-size;
+}
+
 .console-health-table thead th {
   height: auto;
   padding-top: 8px;
@@ -545,11 +551,11 @@ a.console-task:hover .console-task-icon {
 }
 
 .console-health-table tbody td:first-child {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
-/* Phones: one stacked card per library — the title, then label/count rows. */
-@media (max-width: 639px) {
+/* Narrow cards: one stacked card per library — the title, then label/count rows. */
+@container (max-width: 639px) {
   .console-health-table thead {
     display: none;
   }
