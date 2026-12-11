@@ -1,6 +1,6 @@
 # Native app\-store host bridge: host messages, open in native player — exceptions
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:d7d0ae6c087004284366af6b62a95278 -->
 Error reachability, rescue behavior and completeness are unresolved\.

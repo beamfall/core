@@ -1,6 +1,6 @@
 # Viewer media card: preview dwell, state overlay, card menu, artwork — technical-deep-dive
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:f6a1a02e978d19d7f184542fae2cea9e -->
 Declared members are listed below; generated call observations do not establish executed behavior\.

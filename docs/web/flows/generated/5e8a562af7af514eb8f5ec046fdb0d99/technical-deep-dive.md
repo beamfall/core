@@ -1,6 +1,6 @@
 # Enroll a browser with a pairing code — technical-deep-dive
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:5d18aff9816a7846c9ffcaf8db29bb2d -->
 Declared members are listed below; generated call observations do not establish executed behavior\.

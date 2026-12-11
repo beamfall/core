@@ -1,6 +1,6 @@
 # Manage navigation overrides: nodes, theme, sections, history — exceptions
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:1f853f6f981b9748eb7b1bcba1901b34 -->
 Error reachability, rescue behavior and completeness are unresolved\.

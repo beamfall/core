@@ -1,6 +1,6 @@
 # Manage trash: restore, purge and reversible activity — entry-points
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:f3074f8cb405f1a052c7d184019fe007 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

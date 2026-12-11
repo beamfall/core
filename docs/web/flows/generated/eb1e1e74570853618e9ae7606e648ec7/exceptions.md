@@ -1,6 +1,6 @@
 # Console identification and layout capabilities — exceptions
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:515d60f15df34bfdad0a3b33db532249 -->
 Error reachability, rescue behavior and completeness are unresolved\.

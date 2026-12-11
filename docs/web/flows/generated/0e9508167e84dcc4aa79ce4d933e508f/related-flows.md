@@ -1,6 +1,6 @@
 # Setup: pick a library type and folder, create the first Library and scan — related-flows
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:7ea9bce2a7d3d0a59e2f72610ad4fa7a -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

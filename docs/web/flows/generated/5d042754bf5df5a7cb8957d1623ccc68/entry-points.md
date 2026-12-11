@@ -1,6 +1,6 @@
 # First\-run setup wizard shell: token intake, step navigation — entry-points
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:89bd5962bc8c3985c6d7b568dd3f7452 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

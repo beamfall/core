@@ -1,6 +1,6 @@
 # Manage subscriptions and retention kinds — entry-points
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:bce0df995bf732ff78dc3f98616f88d1 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

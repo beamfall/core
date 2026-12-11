@@ -36,8 +36,10 @@ older generator and members go unresolved.
 Summary at that revision: 89 flows, all generated; 2,355 declared members, all resolved;
 2,267 in-scope declarations unassigned: 1,005 in unit tests, e2e specs and test setup, 8 in the
 Playwright and Vite configs, and 1,254 product declarations no flow names yet (most under
-`areas/viewer/player`, `areas/viewer/lib`, the console sections and `lib/theme`; CORE-1487 tracks
-naming the ones the CORE-1117 design pass added). When a refactor moves or renames a member declaration, repoint its
+`areas/viewer/player`, `areas/viewer/lib`, the console sections and `lib/theme`; CORE-1487 named the
+ones the CORE-1117 design pass added: advanced settings, SectionMenu and Segmented in `shared.workbench`;
+Config, setup, enroll, admin-gate and remote-access helpers in their flows; metadata credits in
+`viewer.profile-settings`. Nested Config.tsx helpers the generator cannot resolve stay unassigned). When a refactor moves or renames a member declaration, repoint its
 `inventory.json` entry and regenerate; an unresolved member means the curation has drifted from
 the source (CORE-1762). The application map has 54 screens and 0 edges.
 

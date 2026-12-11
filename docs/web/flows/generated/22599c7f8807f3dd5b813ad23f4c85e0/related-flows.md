@@ -1,6 +1,6 @@
 # Manage rename: pattern preview, batch rename managed paths, undo — related-flows
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:c47efcd653ef870bdb5e0fe0a36428dc -->
 Relations are static lexical candidates; computed dispatch remains unresolved\.

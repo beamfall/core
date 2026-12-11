@@ -1,6 +1,6 @@
 # Manage convert: enqueue conversion presets and watch the queue — exceptions
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:e5fbcbe09af3f3eb8b3ac094024418ef -->
 Error reachability, rescue behavior and completeness are unresolved\.

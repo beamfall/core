@@ -1,6 +1,6 @@
 # Console update awareness: update check, release channel and update\-available guidance — entry-points
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:5533a2ceef35076b43b8d80e00115f99 -->
 Declared entry points are listed below\. Entry dispatch and callers are unresolved\.

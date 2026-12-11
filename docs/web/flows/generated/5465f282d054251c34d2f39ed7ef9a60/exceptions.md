@@ -1,6 +1,6 @@
 # Setup: configure the update\-check channel — exceptions
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:630f2017cc1f37a6e662f93df5c21ac2 -->
 Error reachability, rescue behavior and completeness are unresolved\.

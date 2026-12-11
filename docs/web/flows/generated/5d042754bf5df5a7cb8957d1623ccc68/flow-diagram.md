@@ -1,6 +1,6 @@
 # First\-run setup wizard shell: token intake, step navigation — flow-diagram
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:bd078539d1bee603a51632232872fc2b -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

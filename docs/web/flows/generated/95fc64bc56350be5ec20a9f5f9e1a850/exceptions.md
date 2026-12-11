@@ -1,6 +1,6 @@
 # Viewer area: session pending/error states, setup hand\-off, viewer routes — exceptions
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:eeffc5a8da4afcec5d3ca2459cec89b8 -->
 Error reachability, rescue behavior and completeness are unresolved\.

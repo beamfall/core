@@ -1,6 +1,6 @@
 # Home\-mode admin password sign\-in on the enroll page — flow-diagram
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:bddfcc93862f2d798645e97dbb57ea4a -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

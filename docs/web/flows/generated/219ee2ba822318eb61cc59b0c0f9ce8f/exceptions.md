@@ -1,6 +1,6 @@
 # Viewer header live search with keyboard shortcut — exceptions
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:bfbc1467c1586d34345a29117b9af7fa -->
 Error reachability, rescue behavior and completeness are unresolved\.

@@ -1,6 +1,6 @@
 # Manage manual and smart collections — technical-deep-dive
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:5b4b3f612d1410c720bddd83a85f1bf9 -->
 Declared members are listed below; generated call observations do not establish executed behavior\.

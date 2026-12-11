@@ -1,6 +1,6 @@
 # Console admin gate: locked reasons and unlock — flow-diagram
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:6506c30cf6a970da06a91e620e0477db -->
 Static source inventory only; sequence and runtime ordering are unresolved\.

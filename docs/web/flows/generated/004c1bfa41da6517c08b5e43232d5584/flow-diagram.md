@@ -1,6 +1,6 @@
 # Server activity indicator \(running jobs and rescans\) in the shell — flow-diagram
 
-Source revision: f46bc60fb6d507edf2de0aa2b5fdd904126b0be5. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
+Source revision: 38c8dcd39ec4b568fa8464cdf97ec538ce5562bc. Trust: generated. Freshness: pinned source; run docs flows check for a later revision.
 
 <!-- flowdocs:paragraph:3e597afee5d80bfa22564d704454121e -->
 Static source inventory only; sequence and runtime ordering are unresolved\.
