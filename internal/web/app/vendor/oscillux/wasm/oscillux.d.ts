@@ -1894,6 +1894,7 @@ export interface InitOutput {
     readonly oscillux_governor_config_default: (a: number) => number;
     readonly oscillux_governor_destroy: (a: number) => void;
     readonly oscillux_governor_reset: (a: number, b: number) => number;
+    readonly oscillux_limiter_destroy: (a: number) => void;
     readonly oscillux_limiter_policy_default: (a: number) => number;
     readonly oscillux_limiter_reset: (a: number) => number;
     readonly oscillux_mapping_config_default: (a: number) => number;
@@ -2002,7 +2003,6 @@ export interface InitOutput {
     readonly mapper_processFrame: (a: number, b: number) => number;
     readonly mapper_processFrameExt: (a: number, b: number) => number;
     readonly mapper_reset: (a: number) => number;
-    readonly oscillux_limiter_destroy: (a: number) => void;
     readonly mapper_setLevelSource: (a: number, b: number) => number;
     readonly mapper_spectrum: (a: number, b: number) => number;
     readonly mapper_value: (a: number, b: number) => [number, number];

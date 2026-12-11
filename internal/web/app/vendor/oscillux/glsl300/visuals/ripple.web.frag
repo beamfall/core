@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -877,7 +880,7 @@ float rpBand(RpLight L, float j) {
 // The studio seen along d (directions only: the backdrop is far away).
 vec3 rpEnv(vec3 d, RpLight L) {
     float e = d.y;
-    float ax = atan(d.x, max(d.z, 0.05));
+    float ax = atan2_(d.x, max(d.z, 0.05));
     vec3 col = vec3(0.003, 0.003, 0.004) * smoothstep(-0.05, 0.2, e);
     // the two gel pools on the backdrop, kept apart so they never mix to grey
     vec2 gA = vec2(ax + L.gx, e - 0.2);
@@ -943,13 +946,13 @@ float rpSplash(vec3 p, vec3 c, float a) {
         float tc = a / 0.3;
         float rc = (0.08 + 0.3 * tc) * sc + 0.45 * max(q.y, 0.0);
         float hc = 0.15 * sc * sin(3.14159 * tc);
-        float rim = hc * (0.72 + 0.28 * cos(atan(q.z, q.x) * 13.0));
+        float rim = hc * (0.72 + 0.28 * cos(atan2_(q.z, q.x) * 13.0));
         d = max(abs(rq - rc) - 0.011 * (1.0 - 0.5 * tc), max(q.y - rim, -q.y - 0.02));
     }
     if (a > 0.17 && a < 0.62) {
         // droplets flung from the crown's points, one per scallop
         const float SECTOR = 0.48332194;   // 2 pi / 13
-        float la = mod(atan(q.z, q.x) + 0.5 * SECTOR, SECTOR) - 0.5 * SECTOR;
+        float la = mod(atan2_(q.z, q.x) + 0.5 * SECTOR, SECTOR) - 0.5 * SECTOR;
         float ts = a - 0.17;
         vec3 dq = vec3(rq * cos(la) - (0.23 * sc + 0.55 * ts), q.y - (0.14 * sc + 0.7 * ts - 3.0 * ts * ts), rq * sin(la));
         d = min(d, length(dq) - 0.011 * sc);

@@ -1,8 +1,8 @@
-# Vendored Oscillux v0.2.21 (web)
+# Vendored Oscillux v0.2.24 (web)
 
 The Web Viewer's audio visualizer (CORE-1309) and photo slideshow (CORE-2980) run Oscillux, the only source of visual effects
-in Beamfall (ADR-0228). These files are copied unchanged from the Oscillux v0.2.21 release, cut
-from rev `99aa4a708fb3dfee20354d3d357d29700894d484` under `AGPL-3.0-only` (ADR-0233). Core adds no
+in Beamfall (ADR-0228). These files are copied unchanged from the Oscillux v0.2.24 release, cut
+from rev `00d18d6423c51c181aadc6853ea97b8247450e4e` under `AGPL-3.0-only` (ADR-0233). Core adds no
 licence terms to them. `pin.json` records the release assets and their SHA-256 sums.
 
 - `wasm/`: the `oscillux-wasm.tgz` package as released (`@oscillux/core`), with its licence,

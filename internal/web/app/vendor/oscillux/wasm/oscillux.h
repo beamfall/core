@@ -108,9 +108,9 @@ extern "C" {
 /* Release version of this header; equals the crate version in Cargo.toml. */
 #define OSCILLUX_VERSION_MAJOR 0u
 #define OSCILLUX_VERSION_MINOR 2u
-#define OSCILLUX_VERSION_PATCH 21u
+#define OSCILLUX_VERSION_PATCH 24u
 /* OSCILLUX_VERSION_MAJOR << 16 | OSCILLUX_VERSION_MINOR << 8 | OSCILLUX_VERSION_PATCH */
-#define OSCILLUX_VERSION 533u
+#define OSCILLUX_VERSION 536u
 
 /* Status: success. */
 #define OSCILLUX_OK 0
@@ -357,13 +357,15 @@ typedef struct OscilluxDspDescriptors {
 /*
  * Beat tracker and adaptive level outputs of one frame (conformance/dsp/music/README.md),
  * computed from the analysis frames on every hop whichever push function is used and written
- * only by the push_ext functions. The analyzer runs the tracker for 80 to 160 BPM in 4/4, and the
- * normaliser with a 4 s time constant, a 12 dB minimum range and a noise gate 36 dB below each
- * level's reference, a maximum that relaxes over 600 s. The gate is relative, so a quiet master
- * reads like a loud one down to db_floor; levels below db_floor read as db_floor, so a host
- * expecting quiet input lowers db_floor. A section stays all zero when the configuration cannot
- * run those settings: a frame rate (sample_rate_hz / hop_samples) below 64/3 or above 4096/3
- * frames per second for the tracker, or a db_floor above -12 dB for the normaliser.
+ * only by the push_ext functions. The analyzer runs the tracker in 4/4 for 80 to 160 BPM at
+ * behavior versions 1 and 2 and 60 to 200 BPM at versions 3 and 4, and the normaliser with a
+ * 4 s time constant, a 12 dB minimum range and a noise gate 36 dB below each level's reference,
+ * a maximum that relaxes over 600 s. The gate is relative, so a quiet master reads like a loud
+ * one down to db_floor; levels below db_floor read as db_floor, so a host expecting quiet input
+ * lowers db_floor. A section stays all zero when the configuration cannot run those settings:
+ * a frame rate (sample_rate_hz / hop_samples) outside 64/3 ..= 4096/3 fps (v1/v2),
+ * 80/3 ..= 1024 fps (v3), or 80/3 ..= 512 fps (v4) for the tracker, or a db_floor above -12 dB
+ * for the normaliser.
  */
 
 /* Beat tracker output for one analysis frame. Every member is 0 until the first tempo lock. */
@@ -371,9 +373,9 @@ typedef struct OscilluxDspBeat {
     double tempo_bpm;     /* current tempo, beats per minute */
     double beat_phase;    /* position within the current beat, [0, 1); 0 is the beat */
     double bar_phase;     /* position within the current bar, [0, 1); 0 is the downbeat */
-    double confidence;    /* [0, 1]; 0 from sixteen beats after the last onset */
-    uint32_t beat;        /* 1 on the frame a beat is emitted, else 0; none from sixteen beats
-                             after the last onset until the next onset */
+    double confidence;    /* [0, 1]; 0 after silence hold (16 beats in v1-v3, 4 beats in v4) */
+    uint32_t beat;        /* 1 on the frame a beat is emitted, else 0; stops after the silence
+                             hold (16 beats in v1-v3, 4 beats in v4) until the next onset */
     uint32_t downbeat;    /* 1 when this frame's beat is the first of a bar, else 0 */
     uint32_t beat_in_bar; /* index of the current beat within the bar; 0 is the downbeat */
     uint32_t reserved;    /* always 0 */
@@ -1243,10 +1245,14 @@ OSCILLUX_API int32_t oscillux_packer_pack(const OscilluxPacker *handle,
  * it only moves forward, its rate bends towards the tracker's tempo and never steps (a newly set
  * host clock's tempo and beat count are taken at once), and it closes a phase error by running at
  * most 15% fast or slow. It steps only at the wrap, where the
- * beat pulse peaks. It resynchronises on the first sample, after reset, and when the target moves
- * back or more than 500 ms forward. Creation allocates; no other call allocates, locks or does
- * I/O. Invalid input and a full queue return OSCILLUX_ERR_INVALID_ARGUMENT and change nothing;
- * oscillux_reaction_queued tells a full queue (capacity hops) apart.
+ * beat pulse peaks. A backward step of at most 100 ms holds the beat follower and decaying
+ * transients at the high-water time rather than stepping backwards; a backward seek of more
+ * than 100 ms resets held transients and resynchronises the beat follower, and a forward jump
+ * of more than 500 ms (or the first sample, or after reset) resynchronises the beat follower
+ * (monotonically in tracker mode). Creation allocates; no other call allocates, locks or does
+ * I/O. Invalid input (including an overflowing target time) and a full queue return
+ * OSCILLUX_ERR_INVALID_ARGUMENT and change nothing; oscillux_reaction_queued tells a full queue
+ * (capacity hops) apart.
  */
 
 /* Most hops one sampler queues. */

@@ -55,7 +55,10 @@ struct VisualUniforms {
     vec4 spectrum[16];
 };
 
-float atan2_(float y, float x) { return atan(y, x); }
+float atan2_(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
+float sq(float x) { return x * x; }
+float safePow(float x, float y) { return x > 0.0 ? pow(x, y) : 0.0; }
+vec3 safeNorm(vec3 v) { float d = dot(v, v); return d > 1e-12 ? v * inversesqrt(d) : vec3(0.0, 0.0, 1.0); }
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 
@@ -302,9 +305,9 @@ vec3 palByIndex(float t, int idx) {
 }
 
 vec3 sanitizeColor(vec3 col) {
-    // NaN/Inf guard (isfinite/select port): NaN != NaN under IEEE
-    bvec3 nan = notEqual(col, col);
-    col = mix(col, vec3(0.0), vec3(nan));
+    // NaN/Inf guard (isfinite/select port): NaN*0 and Inf*0 are NaN, so col*0 != 0 catches both.
+    bvec3 bad = notEqual(col * 0.0, vec3(0.0));
+    col = mix(col, vec3(0.0), bad);
     return clamp(col, vec3(0.0), vec3(16.0));
 }
 
@@ -697,7 +700,7 @@ vec3 osPalVisual(float t, VisualUniforms u) {
     int a = int(mod(floor(phase), OS_PAL_COUNT));
     int b = int(mod(float(a + 1), OS_PAL_COUNT));
     float blend = smoothstep(0.18, 0.82, fract(phase));
-    float nudge = phase * 0.25 + u.beatPhase * 0.015 + u.spectralCentroid * 0.08;
+    float nudge = phase * 0.25 + beatArc(u) * 0.015 + u.spectralCentroid * 0.08;
     return osVividMix(osPalLoop(t + nudge, a), osPalLoop(t + nudge, b), blend);
 }
 
@@ -720,9 +723,9 @@ vec3 osPalCalm(float t, int own, VisualUniforms u) {
 }
 
 // The library's palette roles, reading osPalVisual.
-vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * u.beatPhase, u); }
+vec3 osPalRoleTrace(float t, VisualUniforms u) { return osPalVisual(t + 0.03 * beatArc(u), u); }
 vec3 osPalRoleBass(float t, VisualUniforms u) {
-    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * u.beatPhase, u);
+    vec3 hot = osPalVisual(0.03 + t * 0.18 + 0.04 * beatArc(u), u);
     vec3 body = osPalVisual(t + 0.10, u);
     return mix(body, hot, 0.62 + 0.25 * u.bassImpact);
 }
@@ -749,12 +752,12 @@ vec3 osPalRoleRim(float t, VisualUniforms u) {
 // triple such as (1, 0, 0), so a dim colour becomes exactly grey and a dim red loses its excess
 // over green and blue, which then ramps back in (limiter-red-expire-black, design.md section 3;
 // tools/shader/test-originals-red.mjs). A quality measure: the frame limiter carries the safety
-// claim. NaN becomes 0 by a boolean select, exact on targets honouring IEEE NaN.
+// claim. Non-finite channels become 0 by a boolean select, exact on targets honouring IEEE NaN.
 const float OS_GREY_BELOW = 0.006;  // below it the colour becomes exactly grey
 const float OS_RED_FROM = 0.012;    // below it red is at most the larger of green and blue
 const float OS_RED_FULL = 0.05;     // red's excess is whole from here, and red returned as it stands
 vec3 osOffRed(vec3 c) {
-    c = mix(c, vec3(0.0), notEqual(c, c));      // NaN -> 0
+    c = mix(c, vec3(0.0), notEqual(c * 0.0, vec3(0.0)));  // NaN / Inf -> 0
     c = clamp(c, vec3(0.0), vec3(16.0));
     float s = c.g + c.b, t = 0.55 * c.r;        // gated on the rounded sum and product, so a
     if (s < t) c += vec3(0.0, 0.5 * (t - s), 0.5 * (t - s));  // colour that meets the share is kept
@@ -851,7 +854,7 @@ vec3 srScene(vec2 p, float camX, float tm, float drama, float glow, float detail
     float sh = hash21(sg);
     vec2 so = fract(p * 70.0) - 0.5 - 0.3 * (hash22(sg + 7.1) - 0.5);
     float tw = 0.6 + 0.4 * sin(tm * (1.0 + 2.0 * sh) + sh * 40.0);
-    col += vec3(0.8, 0.85, 1.0) * step(0.965, sh) * smoothstep(0.08, 0.0, length(so))
+    col += vec3(0.8, 0.85, 1.0) * step(0.965, sh) * (1.0 - smoothstep(0.0, 0.08, length(so)))
          * tw * smoothstep(0.1, 0.6, p.y) * 0.9;
     // a meteor every eight beats: it eases across the high sky over about a
     // beat and a half, a thin cool streak that fades in and out, never a flash
@@ -869,10 +872,10 @@ vec3 srScene(vec2 p, float camX, float tm, float drama, float glow, float detail
         float ac = length(rel + md * clamp(al, 0.0, 0.28));
         float tail = exp(-max(al, 0.0) * 9.0) * step(-0.004, al);
         float fade = sin(3.14159 * mt);
-        col += mix(vec3(0.6, 0.85, 1.0), vec3(1.4, 1.4, 1.5), tail) * smoothstep(0.004, 0.0, ac) * tail * fade * 0.6 * glow;
+        col += mix(vec3(0.6, 0.85, 1.0), vec3(1.4, 1.4, 1.5), tail) * (1.0 - smoothstep(0.0, 0.004, ac)) * tail * fade * 0.6 * glow;
     }
     // moon disk with soft maria
-    float md = smoothstep(0.185, 0.18, mr);
+    float md = (1.0 - smoothstep(0.18, 0.185, mr));
     float mar = vnoise((p - moonP) * 9.0 + 3.0) * 0.6 + vnoise((p - moonP) * 23.0) * 0.4;
     vec3 moonCol = vec3(0.92, 0.96, 1.05) * (1.5 - 0.5 * smoothstep(0.45, 0.8, mar));
     col = mix(col, moonCol, md);
@@ -927,7 +930,7 @@ vec3 srScene(vec2 p, float camX, float tm, float drama, float glow, float detail
             float sp = mix(0.014, 0.032, t);
             float k = dy / sp - tm * 0.15;
             // contours crowd together on steep flanks, so they fade out there
-            float line = smoothstep(1.2, 0.0, abs(fract(k) - 0.5) * sp / pg) * exp(-dy * mix(16.0, 7.0, t))
+            float line = (1.0 - smoothstep(0.0, 1.2, abs(fract(k) - 0.5) * sp / pg)) * exp(-dy * mix(16.0, 7.0, t))
                        * smoothstep(2.2 * pxs, 1.3 * pxs, pgTrue);
             fill += tc * line * (0.015 + 0.01 * saturate(u.level)) * glow * (1.0 - aer);
             // moon rim light catching the crest edge
@@ -975,7 +978,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         vec2 gq = vec2(p.x * zl * 4.0 + camX * 3.0, zl * 9.0 - tm * 0.4);
         vec2 gc = floor(gq);
         vec2 gf = fract(gq) - 0.5;
-        float glint = step(0.5, hash21(gc)) * smoothstep(0.5, 0.0, abs(gf.x) * 1.2 + abs(gf.y) * 3.0);
+        float glint = step(0.5, hash21(gc)) * (1.0 - smoothstep(0.0, 0.5, abs(gf.x) * 1.2 + abs(gf.y) * 3.0));
         col += mix(vec3(0.55, 0.72, 1.0), palVisual(0.97, u), 0.3) * path * (glint * 0.7 + 0.06) * 0.85 * glow;
     }
     // a thin band of shore mist on the waterline
