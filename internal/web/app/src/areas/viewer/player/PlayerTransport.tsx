@@ -67,6 +67,7 @@ import {
 } from "../lib/transport";
 import { versionLabel } from "../lib/versionChoice";
 import { useRemotePlayerTarget } from "../remote/remoteControl";
+import { AirPlayControl } from "./AirPlayControl";
 import { AudioSyncPanel } from "./AudioSyncPanel";
 import { ChapterList } from "./ChapterList";
 import { ChaptersDrawer } from "./ChaptersDrawer";
@@ -1497,7 +1498,10 @@ export function PlayerTransport({
           </div>
 
           {mediaID && state.info?.mediaClass === "video" && (
-            <CastControl videoRef={videoRef} mediaID={mediaID} mediaTitle={mediaTitle} />
+            <>
+              <CastControl videoRef={videoRef} mediaID={mediaID} mediaTitle={mediaTitle} />
+              <AirPlayControl videoRef={videoRef} />
+            </>
           )}
           {/* A track has no picture to float or fill the screen with (CORE-1637). */}
           {!audioStage && (
