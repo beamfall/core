@@ -310,6 +310,10 @@ type BuildPackRequest struct {
 	// PackID, when set, is the ID the caller already handed out for a
 	// background build. A retried job with an existing pack returns that pack.
 	PackID store.OfflinePackID
+	// ResultPackID, when set and PackID is not, is the ID a synchronous
+	// caller reads its pack back by (CORE-3117). The pack is built under it,
+	// but it has no pending build row: nothing lists, retries or cancels it.
+	ResultPackID store.OfflinePackID
 	// ManifestParts reports that the client accepts manifest items with
 	// part_ordinal and chapter markers (ADR-0157 Amendment A). Without it the
 	// manifest keeps the original item shape: chapter Markers are left out and
@@ -349,6 +353,7 @@ type BuildJobPayload struct {
 	SelectedVersions      map[store.MediaID]string        `json:"selectedVersions,omitempty"`
 	Quality               string                          `json:"quality,omitempty"`
 	PackID                store.OfflinePackID             `json:"packID,omitempty"`
+	ResultPackID          store.OfflinePackID             `json:"resultPackID,omitempty"`
 	ManifestParts         bool                            `json:"manifestParts,omitempty"`
 	ManifestPlayerSpec    bool                            `json:"manifestPlayerSpec,omitempty"`
 	// OwnerID, ClientKey and PackGeneration (CORE-3620) bind the build to the
@@ -388,6 +393,7 @@ func BuildJobPayloadFor(scope auth.Scope, req BuildPackRequest) ([]byte, error) 
 		SelectedVersions:      req.SelectedVersions,
 		Quality:               req.Quality,
 		PackID:                req.PackID,
+		ResultPackID:          req.ResultPackID,
 		ManifestParts:         req.ManifestParts,
 		ManifestPlayerSpec:    req.ManifestPlayerSpec,
 		OwnerID:               scope.OwnerID,
@@ -458,6 +464,7 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 		SelectedVersions:      job.SelectedVersions,
 		Quality:               job.Quality,
 		PackID:                job.PackID,
+		ResultPackID:          job.ResultPackID,
 		ManifestParts:         job.ManifestParts,
 		ManifestPlayerSpec:    job.ManifestPlayerSpec,
 		ClientKey:             job.ClientKey,
@@ -472,6 +479,21 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 		}
 	}
 	return pack, err
+}
+
+// WithRegisteredDeviceKey fills a request that names no device public key
+// with the key and attestation registered for the Device. A request that
+// carries a key, or a Device with none registered, is returned unchanged.
+func (s *Service) WithRegisteredDeviceKey(deviceID store.DeviceID, req BuildPackRequest) BuildPackRequest {
+	if len(req.DevicePublicKey) != 0 {
+		return req
+	}
+	s.deviceMu.RLock()
+	registered := s.devices[string(deviceID)]
+	s.deviceMu.RUnlock()
+	req.DevicePublicKey = append([]byte(nil), registered.publicKey...)
+	req.DeviceAttestation = append([]byte(nil), registered.attestation...)
+	return req
 }
 
 // AdmitBuild runs the bound checks a build request can pass or fail before any
@@ -597,13 +619,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if scope.ProfileID == "" || scope.DeviceID == "" {
 		return store.OfflinePack{}, errors.New("offline pack requires an enrolled Profile device")
 	}
-	if len(req.DevicePublicKey) == 0 {
-		s.deviceMu.RLock()
-		registered := s.devices[string(scope.DeviceID)]
-		s.deviceMu.RUnlock()
-		req.DevicePublicKey = registered.publicKey
-		req.DeviceAttestation = registered.attestation
-	}
+	req = s.WithRegisteredDeviceKey(scope.DeviceID, req)
 	if len(req.DeviceAttestation) == 0 {
 		return store.OfflinePack{}, fmt.Errorf("%w is required", ErrDeviceAttestation)
 	}
@@ -618,11 +634,17 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	if req.PackID != "" {
-		if !ValidPackID(req.PackID) {
+	// assignedID is the ID handed out before the build ran: a tracked
+	// background build's, or else a synchronous caller's result ID.
+	assignedID := req.PackID
+	if assignedID == "" {
+		assignedID = req.ResultPackID
+	}
+	if assignedID != "" {
+		if !ValidPackID(assignedID) {
 			return store.OfflinePack{}, errors.New("offline pack ID is malformed")
 		}
-		existing, err := s.store.OfflinePackByID(ctx, req.PackID, scope.ProfileID)
+		existing, err := s.store.OfflinePackByID(ctx, assignedID, scope.ProfileID)
 		if err == nil {
 			if existing.DeviceKeyThumbprint != deviceKID || parseWrappedEnvelopeForSuite(wrapSuite, existing.WrappedCEK) != nil {
 				return store.OfflinePack{}, fmt.Errorf("%w: existing pack wrap capability mismatch", errInvalidOfflinePackBytes)
@@ -642,7 +664,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	packID := req.PackID
+	packID := assignedID
 	if packID == "" {
 		packID, err = NewPackID()
 		if err != nil {
