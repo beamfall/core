@@ -1,4 +1,5 @@
 {
+  "feed_directory.index_label": "Annuaire Podcast Index",
   "feed_search.invalid_url": "Saisissez une URL de site web valide.",
   "feed_search.throttled": "Trop de recherches de flux. Réessayez dans un instant.",
   "fix_match.ambiguous_parent": "Cette clé de parent désigne plusieurs éléments qui ouvrent des listes différentes.",

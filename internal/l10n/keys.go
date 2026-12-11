@@ -7,6 +7,9 @@ type Key string
 
 const WorkflowCapabilityDisabled Key = "workflow.capability_disabled"
 
+// FeedDirectoryIndexLabel names the directory-index row on the Manager's plugin page (CORE-3005).
+const FeedDirectoryIndexLabel Key = "feed_directory.index_label"
+
 const (
 	FeedSearchInvalidURL Key = "feed_search.invalid_url"
 	FeedSearchThrottled  Key = "feed_search.throttled"

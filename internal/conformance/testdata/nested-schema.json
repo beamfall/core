@@ -1318,6 +1318,10 @@
         "kind": "scalar"
       },
       {
+        "name": "followers",
+        "kind": "scalar"
+      },
+      {
         "name": "hasAuth",
         "kind": "scalar"
       },
@@ -2535,6 +2539,62 @@
     ]
   },
   {
+    "field": "batcheditapply",
+    "kind": "object",
+    "children": [
+      {
+        "name": "error",
+        "kind": "scalar"
+      },
+      {
+        "name": "field",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "ok",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "batcheditpreview",
+    "kind": "object",
+    "children": [
+      {
+        "name": "error",
+        "kind": "scalar"
+      },
+      {
+        "name": "field",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "new",
+        "kind": "scalar"
+      },
+      {
+        "name": "old",
+        "kind": "scalar"
+      },
+      {
+        "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "batchrenamemanagedpaths",
     "kind": "object",
     "children": [
@@ -3443,6 +3503,37 @@
         "elem": {
           "kind": "scalar"
         }
+      }
+    ]
+  },
+  {
+    "field": "combinemedia",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "sourceMediaIDs",
+        "kind": "list",
+        "elem": {
+          "kind": "string"
+        }
+      },
+      {
+        "name": "targetMediaID",
+        "kind": "string"
+      }
+    ],
+    "children": [
+      {
+        "name": "affected",
+        "kind": "scalar"
+      },
+      {
+        "name": "batchID",
+        "kind": "scalar"
+      },
+      {
+        "name": "kind",
+        "kind": "scalar"
       }
     ]
   },
@@ -7449,6 +7540,66 @@
   {
     "field": "createofflinepack",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "clientKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "deviceAttestation",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "devicePublicKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "expectedPackGeneration",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "hybridDevicePublicKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "manifestParts",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "manifestPlayerSpec",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "quality",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "selectedVersions",
+        "kind": "object",
+        "optional": true
+      },
+      {
+        "name": "targetKind",
+        "kind": "string"
+      },
+      {
+        "name": "targetRef",
+        "kind": "string"
+      },
+      {
+        "name": "wrapSuite",
+        "kind": "string",
+        "optional": true
+      }
+    ],
     "children": [
       {
         "name": "bytesReady",
@@ -7459,7 +7610,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -8195,6 +8354,10 @@
       },
       {
         "name": "historyToken",
+        "kind": "scalar"
+      },
+      {
+        "name": "packGeneration",
         "kind": "scalar"
       },
       {
@@ -10722,6 +10885,36 @@
     ]
   },
   {
+    "field": "feedsettings",
+    "kind": "object",
+    "children": [
+      {
+        "name": "defaultDownloadPolicy",
+        "kind": "scalar"
+      },
+      {
+        "name": "defaultLatestN",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryCredentialConfigured",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryCredentialSupported",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryProvider",
+        "kind": "scalar"
+      },
+      {
+        "name": "viewerFollowAllowed",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "fetchpluginregistrykeys",
     "kind": "list",
     "elem": {
@@ -11474,6 +11667,10 @@
       },
       {
         "name": "followed",
+        "kind": "scalar"
+      },
+      {
+        "name": "followers",
         "kind": "scalar"
       },
       {
@@ -16576,6 +16773,16 @@
         "optional": true
       },
       {
+        "name": "dateBucket",
+        "kind": "string",
+        "optional": true,
+        "enum": [
+          "day",
+          "month",
+          "year"
+        ]
+      },
+      {
         "name": "direction",
         "kind": "string",
         "optional": true,
@@ -16649,6 +16856,11 @@
         "optional": true
       },
       {
+        "name": "seek",
+        "kind": "string",
+        "optional": true
+      },
+      {
         "name": "sort",
         "kind": "string",
         "optional": true,
@@ -16690,6 +16902,42 @@
       }
     ],
     "children": [
+      {
+        "name": "dates",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "count",
+              "kind": "scalar"
+            },
+            {
+              "name": "key",
+              "kind": "scalar"
+            },
+            {
+              "name": "offset",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "count",
+            "kind": "scalar"
+          },
+          {
+            "name": "key",
+            "kind": "scalar"
+          },
+          {
+            "name": "offset",
+            "kind": "scalar"
+          }
+        ]
+      },
       {
         "name": "facets",
         "kind": "object",
@@ -17343,6 +17591,10 @@
             "kind": "scalar"
           }
         ]
+      },
+      {
+        "name": "offset",
+        "kind": "scalar"
       },
       {
         "name": "total",
@@ -27640,6 +27892,10 @@
       {
         "name": "ownerID",
         "kind": "scalar"
+      },
+      {
+        "name": "packGeneration",
+        "kind": "scalar"
       }
     ]
   },
@@ -27658,7 +27914,15 @@
           "kind": "scalar"
         },
         {
+          "name": "clientKey",
+          "kind": "scalar"
+        },
+        {
           "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceID",
           "kind": "scalar"
         },
         {
@@ -27725,7 +27989,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -56095,6 +56367,10 @@
         "kind": "scalar"
       },
       {
+        "name": "followers",
+        "kind": "scalar"
+      },
+      {
         "name": "hasAuth",
         "kind": "scalar"
       },
@@ -56270,6 +56546,37 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      }
+    ]
+  },
+  {
+    "field": "reorderparts",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "mediaID",
+        "kind": "string"
+      },
+      {
+        "name": "partIDs",
+        "kind": "list",
+        "elem": {
+          "kind": "string"
+        }
+      }
+    ],
+    "children": [
+      {
+        "name": "affected",
+        "kind": "scalar"
+      },
+      {
+        "name": "batchID",
+        "kind": "scalar"
+      },
+      {
+        "name": "kind",
+        "kind": "scalar"
       }
     ]
   },
@@ -58442,7 +58749,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -58721,7 +59036,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -66678,6 +67001,66 @@
         "name": "year",
         "kind": "scalar",
         "optional": true
+      }
+    ]
+  },
+  {
+    "field": "setfeeddirectorycredential",
+    "kind": "object",
+    "children": [
+      {
+        "name": "defaultDownloadPolicy",
+        "kind": "scalar"
+      },
+      {
+        "name": "defaultLatestN",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryCredentialConfigured",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryCredentialSupported",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryProvider",
+        "kind": "scalar"
+      },
+      {
+        "name": "viewerFollowAllowed",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "setfeedsettings",
+    "kind": "object",
+    "children": [
+      {
+        "name": "defaultDownloadPolicy",
+        "kind": "scalar"
+      },
+      {
+        "name": "defaultLatestN",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryCredentialConfigured",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryCredentialSupported",
+        "kind": "scalar"
+      },
+      {
+        "name": "directoryProvider",
+        "kind": "scalar"
+      },
+      {
+        "name": "viewerFollowAllowed",
+        "kind": "scalar"
       }
     ]
   },
@@ -75436,6 +75819,10 @@
         "kind": "scalar"
       },
       {
+        "name": "followers",
+        "kind": "scalar"
+      },
+      {
         "name": "hasAuth",
         "kind": "scalar"
       },
@@ -75564,6 +75951,10 @@
       },
       {
         "name": "followed",
+        "kind": "scalar"
+      },
+      {
+        "name": "followers",
         "kind": "scalar"
       },
       {
@@ -76571,6 +76962,37 @@
     ]
   },
   {
+    "field": "splitmedia",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "mediaID",
+        "kind": "string"
+      },
+      {
+        "name": "partIDs",
+        "kind": "list",
+        "elem": {
+          "kind": "string"
+        }
+      }
+    ],
+    "children": [
+      {
+        "name": "affected",
+        "kind": "scalar"
+      },
+      {
+        "name": "batchID",
+        "kind": "scalar"
+      },
+      {
+        "name": "kind",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "stagedrestore",
     "kind": "object",
     "children": [
@@ -77394,6 +77816,10 @@
         "kind": "scalar"
       },
       {
+        "name": "followers",
+        "kind": "scalar"
+      },
+      {
         "name": "hasAuth",
         "kind": "scalar"
       },
@@ -77627,7 +78053,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {

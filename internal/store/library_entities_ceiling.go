@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-// libraryEntityReach is what one Entity's own Media links show: whether it
+// libraryEntityReach is what one Entity's own Media links reveal: whether it
 // links any untrashed Media, and whether any of them passes the ceiling.
 type libraryEntityReach struct {
 	reaches bool

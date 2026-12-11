@@ -1227,9 +1227,9 @@ type FeedSearcher interface {
 }
 
 // FeedDirectoryNoticer is the optional half of a FeedSearcher that reports a
-// keyed directory it stopped using, such as a revoked or rate-limited Podcast
-// Index key (CORE-3005). The Console shows each notice as a status row of the
-// plugin it names. A notice never carries a credential.
+// keyed directory it stopped using, such as a revoked or rate-limited
+// Podcast Index key (CORE-3005). The Console shows each notice as a status
+// row of the plugin it names. A notice never carries a credential.
 type FeedDirectoryNoticer interface {
 	DirectoryNotices() []FeedDirectoryNotice
 }

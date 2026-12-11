@@ -17,8 +17,8 @@ var podcastIndexCredentialPairs = map[string]string{ // #nosec G101 -- secret-st
 // secret; an operator key in the secure store overrides it. The two halves
 // resolve as a pair: once the operator saved either one, only the operator's
 // files count, so an operator key is never signed with the bundled secret. A
-// source build bundles nothing and resolves no pair, so it sends no Podcast
-// Index request.
+// source build bundles nothing and resolves no pair, so it sends no
+// Podcast Index request.
 type feedDirectoryCredentials struct {
 	source bundledSecrets
 	pairs  map[string]string

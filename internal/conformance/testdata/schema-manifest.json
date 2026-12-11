@@ -135,6 +135,16 @@
     "tier": "admin"
   },
   {
+    "field": "batcheditapply",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "batcheditpreview",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "batchrenamemanagedpaths",
     "effect": "write",
     "tier": "session"
@@ -267,6 +277,11 @@
   {
     "field": "collectionshares",
     "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "combinemedia",
+    "effect": "write",
     "tier": "session"
   },
   {
@@ -521,6 +536,11 @@
   },
   {
     "field": "feedcategories",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "feedsettings",
     "effect": "read",
     "tier": "session"
   },
@@ -1415,6 +1435,11 @@
     "tier": "session"
   },
   {
+    "field": "reorderparts",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "reorderprofiles",
     "effect": "write",
     "tier": "admin"
@@ -1775,6 +1800,16 @@
     "tier": "session"
   },
   {
+    "field": "setfeeddirectorycredential",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setfeedsettings",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setfollow",
     "effect": "write",
     "tier": "session"
@@ -2037,6 +2072,11 @@
   {
     "field": "sourceitems",
     "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "splitmedia",
+    "effect": "write",
     "tier": "session"
   },
   {

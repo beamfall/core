@@ -47,7 +47,7 @@ type feedDirectorySearcher struct {
 	trending *trendingState
 	// pluginID owns the searcher; Manager notices name it (CORE-3005).
 	pluginID string
-	// index parks a Podcast Index pair the index refused or rate-limited.
+	// index parks a directory key pair the index refused or rate-limited.
 	index indexHealth
 
 	mu       sync.Mutex

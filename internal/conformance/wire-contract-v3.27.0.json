@@ -138,6 +138,16 @@
       "tier": "admin"
     },
     {
+      "field": "batcheditapply",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "batcheditpreview",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "batchrenamemanagedpaths",
       "effect": "write",
       "tier": "session"
@@ -265,6 +275,16 @@
     {
       "field": "collections",
       "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "collectionshares",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "combinemedia",
+      "effect": "write",
       "tier": "session"
     },
     {
@@ -519,6 +539,11 @@
     },
     {
       "field": "feedcategories",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "feedsettings",
       "effect": "read",
       "tier": "session"
     },
@@ -1413,6 +1438,11 @@
       "tier": "session"
     },
     {
+      "field": "reorderparts",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "reorderprofiles",
       "effect": "write",
       "tier": "admin"
@@ -1738,6 +1768,11 @@
       "tier": "session"
     },
     {
+      "field": "setcollectionshares",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "setconsoleconfig",
       "effect": "write",
       "tier": "admin"
@@ -1764,6 +1799,16 @@
     },
     {
       "field": "setfavorite",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "setfeeddirectorycredential",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "setfeedsettings",
       "effect": "write",
       "tier": "session"
     },
@@ -2030,6 +2075,11 @@
     {
       "field": "sourceitems",
       "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "splitmedia",
+      "effect": "write",
       "tier": "session"
     },
     {
@@ -3196,12 +3246,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -3616,6 +3675,10 @@
         },
         {
           "name": "followed",
+          "kind": "scalar"
+        },
+        {
+          "name": "followers",
           "kind": "scalar"
         },
         {
@@ -4836,6 +4899,62 @@
       ]
     },
     {
+      "field": "batcheditapply",
+      "kind": "object",
+      "children": [
+        {
+          "name": "error",
+          "kind": "scalar"
+        },
+        {
+          "name": "field",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "ok",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "batcheditpreview",
+      "kind": "object",
+      "children": [
+        {
+          "name": "error",
+          "kind": "scalar"
+        },
+        {
+          "name": "field",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "new",
+          "kind": "scalar"
+        },
+        {
+          "name": "old",
+          "kind": "scalar"
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "batchrenamemanagedpaths",
       "kind": "object",
       "children": [
@@ -5692,12 +5811,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -5713,6 +5841,59 @@
           "name": "updatedAt",
           "kind": "scalar",
           "optional": true
+        }
+      ]
+    },
+    {
+      "field": "collectionshares",
+      "kind": "object",
+      "children": [
+        {
+          "name": "ambient",
+          "kind": "scalar"
+        },
+        {
+          "name": "collectionID",
+          "kind": "scalar"
+        },
+        {
+          "name": "profileIDs",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        }
+      ]
+    },
+    {
+      "field": "combinemedia",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "sourceMediaIDs",
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        },
+        {
+          "name": "targetMediaID",
+          "kind": "string"
+        }
+      ],
+      "children": [
+        {
+          "name": "affected",
+          "kind": "scalar"
+        },
+        {
+          "name": "batchID",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
         }
       ]
     },
@@ -9106,12 +9287,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -9710,6 +9900,66 @@
     {
       "field": "createofflinepack",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "clientKey",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "deviceAttestation",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "devicePublicKey",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "expectedPackGeneration",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "hybridDevicePublicKey",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "manifestParts",
+          "kind": "boolean",
+          "optional": true
+        },
+        {
+          "name": "manifestPlayerSpec",
+          "kind": "boolean",
+          "optional": true
+        },
+        {
+          "name": "quality",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "selectedVersions",
+          "kind": "object",
+          "optional": true
+        },
+        {
+          "name": "targetKind",
+          "kind": "string"
+        },
+        {
+          "name": "targetRef",
+          "kind": "string"
+        },
+        {
+          "name": "wrapSuite",
+          "kind": "string",
+          "optional": true
+        }
+      ],
       "children": [
         {
           "name": "bytesReady",
@@ -9720,7 +9970,15 @@
           "kind": "scalar"
         },
         {
+          "name": "clientKey",
+          "kind": "scalar"
+        },
+        {
           "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceID",
           "kind": "scalar"
         },
         {
@@ -10295,12 +10553,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -10447,6 +10714,10 @@
         },
         {
           "name": "historyToken",
+          "kind": "scalar"
+        },
+        {
+          "name": "packGeneration",
           "kind": "scalar"
         },
         {
@@ -12974,6 +13245,36 @@
       ]
     },
     {
+      "field": "feedsettings",
+      "kind": "object",
+      "children": [
+        {
+          "name": "defaultDownloadPolicy",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultLatestN",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialConfigured",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialSupported",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryProvider",
+          "kind": "scalar"
+        },
+        {
+          "name": "viewerFollowAllowed",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "fetchpluginregistrykeys",
       "kind": "list",
       "elem": {
@@ -13038,6 +13339,11 @@
         },
         {
           "name": "recordID",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "requestID",
           "kind": "string",
           "optional": true
         },
@@ -13721,6 +14027,10 @@
         },
         {
           "name": "followed",
+          "kind": "scalar"
+        },
+        {
+          "name": "followers",
           "kind": "scalar"
         },
         {
@@ -18823,6 +19133,16 @@
           "optional": true
         },
         {
+          "name": "dateBucket",
+          "kind": "string",
+          "optional": true,
+          "enum": [
+            "day",
+            "month",
+            "year"
+          ]
+        },
+        {
           "name": "direction",
           "kind": "string",
           "optional": true,
@@ -18896,6 +19216,11 @@
           "optional": true
         },
         {
+          "name": "seek",
+          "kind": "string",
+          "optional": true
+        },
+        {
           "name": "sort",
           "kind": "string",
           "optional": true,
@@ -18937,6 +19262,42 @@
         }
       ],
       "children": [
+        {
+          "name": "dates",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "count",
+                "kind": "scalar"
+              },
+              {
+                "name": "key",
+                "kind": "scalar"
+              },
+              {
+                "name": "offset",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "count",
+              "kind": "scalar"
+            },
+            {
+              "name": "key",
+              "kind": "scalar"
+            },
+            {
+              "name": "offset",
+              "kind": "scalar"
+            }
+          ]
+        },
         {
           "name": "facets",
           "kind": "object",
@@ -19590,6 +19951,10 @@
               "kind": "scalar"
             }
           ]
+        },
+        {
+          "name": "offset",
+          "kind": "scalar"
         },
         {
           "name": "total",
@@ -29887,6 +30252,10 @@
         {
           "name": "ownerID",
           "kind": "scalar"
+        },
+        {
+          "name": "packGeneration",
+          "kind": "scalar"
         }
       ]
     },
@@ -29905,7 +30274,15 @@
             "kind": "scalar"
           },
           {
+            "name": "clientKey",
+            "kind": "scalar"
+          },
+          {
             "name": "createdAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "deviceID",
             "kind": "scalar"
           },
           {
@@ -29972,7 +30349,15 @@
           "kind": "scalar"
         },
         {
+          "name": "clientKey",
+          "kind": "scalar"
+        },
+        {
           "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceID",
           "kind": "scalar"
         },
         {
@@ -58163,12 +58548,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -58333,6 +58727,10 @@
           "kind": "scalar"
         },
         {
+          "name": "followers",
+          "kind": "scalar"
+        },
+        {
           "name": "hasAuth",
           "kind": "scalar"
         },
@@ -58478,12 +58876,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -58499,6 +58906,37 @@
           "name": "updatedAt",
           "kind": "scalar",
           "optional": true
+        }
+      ]
+    },
+    {
+      "field": "reorderparts",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "partIDs",
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        }
+      ],
+      "children": [
+        {
+          "name": "affected",
+          "kind": "scalar"
+        },
+        {
+          "name": "batchID",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
         }
       ]
     },
@@ -60320,12 +60758,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -60662,7 +61109,15 @@
           "kind": "scalar"
         },
         {
+          "name": "clientKey",
+          "kind": "scalar"
+        },
+        {
           "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceID",
           "kind": "scalar"
         },
         {
@@ -60941,7 +61396,15 @@
           "kind": "scalar"
         },
         {
+          "name": "clientKey",
+          "kind": "scalar"
+        },
+        {
           "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceID",
           "kind": "scalar"
         },
         {
@@ -65540,6 +66003,28 @@
       ]
     },
     {
+      "field": "setcollectionshares",
+      "kind": "object",
+      "children": [
+        {
+          "name": "ambient",
+          "kind": "scalar"
+        },
+        {
+          "name": "collectionID",
+          "kind": "scalar"
+        },
+        {
+          "name": "profileIDs",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        }
+      ]
+    },
+    {
       "field": "setconsoleconfig",
       "kind": "object",
       "children": [
@@ -68876,6 +69361,66 @@
           "name": "year",
           "kind": "scalar",
           "optional": true
+        }
+      ]
+    },
+    {
+      "field": "setfeeddirectorycredential",
+      "kind": "object",
+      "children": [
+        {
+          "name": "defaultDownloadPolicy",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultLatestN",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialConfigured",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialSupported",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryProvider",
+          "kind": "scalar"
+        },
+        {
+          "name": "viewerFollowAllowed",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setfeedsettings",
+      "kind": "object",
+      "children": [
+        {
+          "name": "defaultDownloadPolicy",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultLatestN",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialConfigured",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialSupported",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryProvider",
+          "kind": "scalar"
+        },
+        {
+          "name": "viewerFollowAllowed",
+          "kind": "scalar"
         }
       ]
     },
@@ -77634,6 +78179,10 @@
           "kind": "scalar"
         },
         {
+          "name": "followers",
+          "kind": "scalar"
+        },
+        {
           "name": "hasAuth",
           "kind": "scalar"
         },
@@ -77762,6 +78311,10 @@
         },
         {
           "name": "followed",
+          "kind": "scalar"
+        },
+        {
+          "name": "followers",
           "kind": "scalar"
         },
         {
@@ -78769,6 +79322,37 @@
       ]
     },
     {
+      "field": "splitmedia",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "partIDs",
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        }
+      ],
+      "children": [
+        {
+          "name": "affected",
+          "kind": "scalar"
+        },
+        {
+          "name": "batchID",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "stagedrestore",
       "kind": "object",
       "children": [
@@ -79592,6 +80176,10 @@
           "kind": "scalar"
         },
         {
+          "name": "followers",
+          "kind": "scalar"
+        },
+        {
           "name": "hasAuth",
           "kind": "scalar"
         },
@@ -79825,7 +80413,15 @@
           "kind": "scalar"
         },
         {
+          "name": "clientKey",
+          "kind": "scalar"
+        },
+        {
           "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceID",
           "kind": "scalar"
         },
         {
@@ -83675,12 +84271,21 @@
           "kind": "scalar"
         },
         {
+          "name": "ownerProfileID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "parentID",
           "kind": "scalar",
           "optional": true
         },
         {
           "name": "private",
+          "kind": "scalar"
+        },
+        {
+          "name": "sharedWithMe",
           "kind": "scalar"
         },
         {
@@ -85519,6 +86124,431 @@
             ]
           }
         }
+      },
+      {
+        "operationID": "createBackupUpload",
+        "method": "POST",
+        "pattern": "/v1/backups/{libraryID}/uploads",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "getBackupUpload",
+        "method": "GET",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "putBackupUploadChunk",
+        "method": "PUT",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/octet-stream",
+          "shape": {
+            "type": "bytes"
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "finalizeBackupUpload",
+        "method": "POST",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json",
+        "request": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "title",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "fileName",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "class",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "container",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "codec",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              }
+            ]
+          }
+        },
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "uploadID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "libraryID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "sha256",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "size",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "contentType",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "offset",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "complete",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "deduplicated",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "mediaID",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "expiresAt",
+                "shape": {
+                  "type": "timestamp"
+                }
+              },
+              {
+                "name": "maxChunkBytes",
+                "shape": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "operationID": "cancelBackupUpload",
+        "method": "DELETE",
+        "pattern": "/v1/backups/{libraryID}/uploads/{uploadID}",
+        "scope": "backup",
+        "credentials": [
+          "scopedKey"
+        ],
+        "revealClass": "content-json"
       },
       {
         "operationID": "subscribeEvents",
@@ -89847,7 +90877,7 @@
         "code": "THROTTLED"
       }
     ],
-    "protocol": 2,
+    "protocol": 3,
     "notes": [
       "The route is authenticated by the Device ID and Device secret headers alone, the same check web session renewal uses; it needs no session. The body is optional: an empty body issues a new session for the Profile of the Device's current session.",
       "Each successful call deletes every session the Device holds and inserts one new session with a new ID, fixed to its Profile, with Reveal locked and no admin window. It never hands back an earlier session. The replaced sessions' transcodes end.",
@@ -89856,6 +90886,7 @@
       "ownerID names the Profile on this server. It is random, set when the Profile is created, never changes and is never used again; a deleted Profile's ID is never given to another Profile, so a target that does not exist, including a deleted one, is PROFILE_NOT_FOUND.",
       "protocol is the offline-ownership level of the binary that made the session: 1 is this route and fixed sessions. Levels are cumulative. A server without the route answers 404.",
       "Protocol 2 (CORE-3619) adds the per-owner history token: offlineOwner answers ownerID and historyToken, reportPlayback takes eventID and expectedHistoryToken together and answers duplicate, and deleteMyEngagement takes expectedHistoryToken and answers the new historyToken. A stale token answers HISTORY_MISMATCH and writes nothing.",
+      "Protocol 3 (CORE-3620) adds the per-owner pack generation: offlineOwner and deleteMyEngagement answer packGeneration, and a deletion replaces it. createOfflinePack takes clientKey and expectedPackGeneration; an old generation answers PACK_GENERATION_MISMATCH and builds nothing, a build admitted under it seals nothing, and the same clientKey on the same Device returns that build. offlinePacks entries carry deviceID and clientKey and list building and failed builds from create. revokeOfflinePack of an already revoked pack changes nothing, and of an unknown pack answers OFFLINE_PACK_NOT_FOUND.",
       "A refusal answers the status and code listed for its reason, with the body {error, code, reason}. reason is the closed vocabulary listed here; growing it is a wire-contract change, and a client treats an unknown reason as a refusal with no finer meaning."
     ]
   },
@@ -89921,7 +90952,9 @@
       "DISPLAY_OFFLINE",
       "DISPLAY_IN_PARTY",
       "HISTORY_MISMATCH",
-      "REPORT_REJECTED"
+      "REPORT_REJECTED",
+      "PACK_GENERATION_MISMATCH",
+      "OFFLINE_PACK_NOT_FOUND"
     ],
     "notes": [
       "Every entry in a GraphQL response's errors array carries extensions.code from the closed vocabulary in codes. Clients branch on the code, never on the message text; growing the vocabulary is a deliberate wire-contract change.",
