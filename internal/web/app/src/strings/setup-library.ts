@@ -2,7 +2,7 @@ export const setupLibraryStrings = {
   en: {
     setupLibraryTitle: "Create your first Library",
     setupLibraryLead:
-      "Pick a folder and say what's in it. Films, TV Shows and Mixed use the Film & TV plugin; Mixed sorts each file.",
+      "Pick a folder and say what's in it. Films and TV Shows use the Film & TV plugin.",
     setupLibraryType: "Library type",
     setupLibraryName: "Library name",
     setupLibraryRoot: "Root folder",
@@ -53,7 +53,7 @@ export const setupLibraryStrings = {
   fr: {
     setupLibraryTitle: "Créer votre première bibliothèque",
     setupLibraryLead:
-      "Choisissez un dossier et dites ce qu’il contient. Films, Séries TV et Mixte utilisent le plugin Films et TV ; Mixte trie chaque fichier.",
+      "Choisissez un dossier et dites ce qu’il contient. Films et Séries TV utilisent le plugin Films et TV.",
     setupLibraryType: "Type de bibliothèque",
     setupLibraryName: "Nom de la bibliothèque",
     setupLibraryRoot: "Dossier racine",
@@ -107,7 +107,7 @@ export const setupLibraryStrings = {
   de: {
     setupLibraryTitle: "Erste Bibliothek erstellen",
     setupLibraryLead:
-      "Wähle einen Ordner und sag, was darin liegt. Filme, Serien und Gemischt nutzen das Film-&-TV-Plugin; Gemischt sortiert jede Datei einzeln.",
+      "Wähle einen Ordner und sag, was darin liegt. Filme und Serien nutzen das Film-&-TV-Plugin.",
     setupLibraryType: "Bibliothekstyp",
     setupLibraryName: "Bibliotheksname",
     setupLibraryRoot: "Stammordner",
@@ -160,7 +160,7 @@ export const setupLibraryStrings = {
   es: {
     setupLibraryTitle: "Crea tu primera biblioteca",
     setupLibraryLead:
-      "Elige una carpeta e indica qué contiene. Películas, Series y Mixta usan el plugin de Cine y TV; Mixta clasifica cada archivo.",
+      "Elige una carpeta e indica qué contiene. Películas y Series usan el plugin de Cine y TV.",
     setupLibraryType: "Tipo de biblioteca",
     setupLibraryName: "Nombre de la biblioteca",
     setupLibraryRoot: "Carpeta raíz",
@@ -213,7 +213,7 @@ export const setupLibraryStrings = {
   pt: {
     setupLibraryTitle: "Crie sua primeira biblioteca",
     setupLibraryLead:
-      "Escolha uma pasta e diga o que há nela. Filmes, Séries e Mista usam o plugin Cinema e TV; Mista classifica cada arquivo.",
+      "Escolha uma pasta e diga o que há nela. Filmes e Séries usam o plugin Cinema e TV.",
     setupLibraryType: "Tipo de biblioteca",
     setupLibraryName: "Nome da biblioteca",
     setupLibraryRoot: "Pasta raiz",
