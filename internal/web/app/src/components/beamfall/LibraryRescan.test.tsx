@@ -7,6 +7,7 @@ import { fetchJobEvents, fetchJobs, scanLibrary } from "@/lib/graphql";
 import type { JobInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import {
+  adoptServerScans,
   RescanStatus,
   rescanState,
   resetRescansForTest,
@@ -88,8 +89,10 @@ describe("library rescan tracker", () => {
 
     expect(fetchJobs).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("status")).toHaveTextContent("Scan finished");
+    // Polling stopped; only the shown card's slow look for scans started
+    // elsewhere reads the jobs list, once per 15 s (CORE-1135).
     await advance(60000);
-    expect(fetchJobs).toHaveBeenCalledTimes(2);
+    expect(fetchJobs).toHaveBeenCalledTimes(6);
   });
 
   it("keeps retrying through a failure that is not a refusal", async () => {
@@ -181,5 +184,86 @@ describe("library rescan tracker", () => {
       "href",
       "/manage/unmatched",
     );
+  });
+});
+
+function serverScan(id: string, status: string, libraryID: string | null, kind = "scan"): JobInfo {
+  return {
+    id,
+    kind,
+    status,
+    progress: { current: 3, total: 0, unit: "files" },
+    target: libraryID ? { libraryID, libraryTitle: "Movies", root: "/media" } : null,
+  };
+}
+
+function card(libraryID = "library-1") {
+  return render(
+    <I18nProvider>
+      <MemoryRouter>
+        <RescanStatus libraryID={libraryID} hasRoots />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+}
+
+describe("scans this tab did not start (CORE-1135)", () => {
+  it("shows Scanning on load for a scan another device started", async () => {
+    vi.mocked(fetchJobs).mockResolvedValue([serverScan("other-1", "running", "library-1")]);
+    card();
+    await advance(0);
+
+    expect(fetchJobs).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Scanning");
+    expect(rescanState("library-1").jobs.map((j) => j.id)).toEqual(["other-1"]);
+
+    // The adopted scan is followed to its end like one started here.
+    vi.mocked(fetchJobs).mockResolvedValue([serverScan("other-1", "completed", "library-1")]);
+    await advance(1500);
+    expect(rescanState("library-1").phase).toBe("done");
+  });
+
+  it("picks up a scan started elsewhere while the card is idle", async () => {
+    vi.mocked(fetchJobs).mockResolvedValue([]);
+    card();
+    await advance(0);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    vi.mocked(fetchJobs).mockResolvedValue([serverScan("other-1", "queued", "library-1")]);
+    await advance(15000);
+    expect(screen.getByRole("status")).toHaveTextContent("Scanning");
+  });
+
+  it("ignores other libraries, other job kinds, settled jobs and redacted targets", () => {
+    const adopted = adoptServerScans([
+      serverScan("a", "running", "library-2"),
+      serverScan("b", "running", "library-1", "artwork-sweep"),
+      serverScan("c", "completed", "library-1"),
+      serverScan("d", "running", null),
+    ]);
+
+    expect(adopted).toBe(true);
+    expect(rescanState("library-1").phase).toBe("idle");
+    expect(rescanState("library-2").phase).toBe("scanning");
+  });
+
+  it("adds another device's folder scan to a rescan this tab is following", async () => {
+    await act(() => startRescan("library-1", ["/media"]));
+    vi.mocked(fetchJobs).mockResolvedValue([
+      { ...serverScan("job-1", "running", "library-1") },
+      serverScan("other-1", "running", "library-1"),
+    ]);
+    await advance(1500);
+
+    expect(rescanState("library-1").jobs.map((j) => j.id)).toEqual(["job-1", "other-1"]);
+    expect(rescanState("library-1").phase).toBe("scanning");
+  });
+
+  it("leaves a rescan that is still being queued to record its own jobs", () => {
+    vi.mocked(scanLibrary).mockReturnValue(new Promise(() => {}));
+    void startRescan("library-1", ["/media"]);
+
+    expect(adoptServerScans([serverScan("other-1", "running", "library-1")])).toBe(false);
+    expect(rescanState("library-1").phase).toBe("starting");
   });
 });

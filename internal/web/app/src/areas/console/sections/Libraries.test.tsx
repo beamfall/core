@@ -328,7 +328,9 @@ describe("Console Libraries scan", () => {
 
     expect(await screen.findByRole("status")).toHaveTextContent("Scanning");
     await waitFor(() => expect(fetchJobs).toHaveBeenCalled(), { timeout: 4000 });
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("folder is missing"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("folder is missing"), {
+      timeout: 4000,
+    });
     expect(screen.getByRole("status")).not.toHaveTextContent("Scan finished");
   });
 
