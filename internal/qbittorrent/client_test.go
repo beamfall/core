@@ -211,7 +211,7 @@ func TestNewClientRejectsBadURL(t *testing.T) {
 func TestAuditFileAPIErrorStarvesUnrelatedTorrent(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v2/auth/login", func(w http.ResponseWriter, _ *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "SID", Value: "s", Path: "/"})
+		http.SetCookie(w, &http.Cookie{Name: "SID", Value: "s", Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 		_, _ = w.Write([]byte("Ok."))
 	})
 	mux.HandleFunc("/api/v2/torrents/info", func(w http.ResponseWriter, _ *http.Request) {
