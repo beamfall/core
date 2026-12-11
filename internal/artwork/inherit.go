@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -377,4 +378,111 @@ func (s *Service) inheritEntityPosters(ctx context.Context, checkpoint *sweepChe
 		checkpoint.EntityLastID = ""
 	}
 	return false, nil
+}
+
+// entityPruneBatchSize bounds the entity/ directories one sweep invocation
+// prunes.
+const entityPruneBatchSize = 200
+
+// pruneEntityDerivatives runs one batch of the sweep's prune pass: it walks
+// entity/ in directory-name order from the checkpoint and removes stored
+// buckets that are the same size as their source (CORE-3541). Earlier
+// versions wrote those copies; nothing requests Entity artwork buckets
+// lazily, so the request path never cleans them. It never generates a
+// derivative and reports whether directories remain.
+func (s *Service) pruneEntityDerivatives(ctx context.Context, checkpoint *sweepCheckpoint) bool {
+	entries, err := os.ReadDir(filepath.Join(s.dir, "entity"))
+	if err != nil {
+		return false // No Entity artwork root yet, or unreadable: nothing to prune.
+	}
+	visited := 0
+	for _, entry := range entries { // ReadDir sorts by name.
+		if !entry.IsDir() || entry.Name() <= checkpoint.PruneLast {
+			continue
+		}
+		if visited >= entityPruneBatchSize || ctx.Err() != nil {
+			return true
+		}
+		n, err := s.pruneEntityDir(ctx, filepath.Join(s.dir, "entity", entry.Name()))
+		if ctx.Err() != nil {
+			return true // Retry the interrupted directory.
+		}
+		if err != nil {
+			slog.Debug("artwork: entity derivative prune failed", "dir", entry.Name(), "error", err.Error())
+		}
+		checkpoint.Pruned += n
+		checkpoint.PruneLast = entry.Name()
+		visited++
+	}
+	return false
+}
+
+// pruneEntityDir removes the same-size buckets of every slot in one Entity
+// artwork directory, under the directory's derivative lock so a concurrent
+// import or generation cannot lose a valid derivative.
+func (s *Service) pruneEntityDir(ctx context.Context, dir string) (int, error) {
+	unlock, err := s.lockDerivative(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	removed := 0
+	var joined error
+	for _, slot := range KnownSlots {
+		ext := slotExt(slot)
+		original := filepath.Join(dir, slot+ext)
+		for bucket, width := range bucketWidths {
+			dst := filepath.Join(dir, slot+"."+bucket+ext)
+			ok, err := removeSameSizeDerivative(original, dst, width)
+			if err != nil {
+				joined = errors.Join(joined, err)
+			} else if ok {
+				removed++
+			}
+		}
+	}
+	return removed, joined
+}
+
+// removeSameSizeDerivative deletes dst only when both it and original are
+// regular files (never symlinks), the bucket is at least as wide as the
+// source, and dst decodes to exactly the source's dimensions. Anything
+// undecodable, narrower or larger is kept, and original is never touched.
+func removeSameSizeDerivative(original, dst string, width int) (bool, error) {
+	if original == dst {
+		return false, nil
+	}
+	dstInfo, err := os.Lstat(dst)
+	if err != nil || !dstInfo.Mode().IsRegular() {
+		return false, nil
+	}
+	srcInfo, err := os.Lstat(original)
+	if err != nil || !srcInfo.Mode().IsRegular() {
+		return false, nil
+	}
+	srcW, srcH, ok := imageSize(original)
+	if !ok || width < srcW {
+		return false, nil
+	}
+	if dstW, dstH, ok := imageSize(dst); !ok || dstW != srcW || dstH != srcH {
+		return false, nil
+	}
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return true, nil
+}
+
+// imageSize reports the pixel size of a JPEG or PNG from its header alone.
+func imageSize(path string) (w, h int, ok bool) {
+	f, err := os.Open(path) // #nosec G304 -- artwork path under the data dir.
+	if err != nil {
+		return 0, 0, false
+	}
+	defer f.Close()
+	cfg, format, err := image.DecodeConfig(f)
+	if err != nil || (format != "jpeg" && format != "png") {
+		return 0, 0, false
+	}
+	return cfg.Width, cfg.Height, true
 }

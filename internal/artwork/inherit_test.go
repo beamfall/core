@@ -534,3 +534,104 @@ func TestInheritedPosterChangeWaitsForDerivativeInFlight(t *testing.T) {
 		})
 	}
 }
+
+func entityArtDir(s *shelf, id string) string {
+	return filepath.Join(s.svc.dir, "entity", id)
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// CORE-3541: the sweep drops stored buckets at or above an Entity source's
+// width and keeps narrower ones.
+func TestSweepPrunesSameSizeEntityDerivatives(t *testing.T) {
+	s := newShelf(t)
+	dir := entityArtDir(s, "entity-a")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeJPEG(t, filepath.Join(dir, "poster.jpg"), 1000)
+	writeJPEG(t, filepath.Join(dir, "poster.w400.jpg"), 400)
+	writeJPEG(t, filepath.Join(dir, "poster.w1280.jpg"), 1000)
+	writeJPEG(t, filepath.Join(dir, "poster.w1920.jpg"), 1000)
+
+	s.runSweep()
+
+	if !exists(filepath.Join(dir, "poster.jpg")) || !exists(filepath.Join(dir, "poster.w400.jpg")) {
+		t.Fatal("source or narrower bucket was removed")
+	}
+	for _, b := range []string{"w1280", "w1920"} {
+		if exists(filepath.Join(dir, "poster."+b+".jpg")) {
+			t.Fatalf("same-size %s survived", b)
+		}
+	}
+	s.runSweep() // idempotent
+	if !exists(filepath.Join(dir, "poster.w400.jpg")) {
+		t.Fatal("second sweep removed narrower bucket")
+	}
+}
+
+// Safety guards: a bucket larger than the source, an undecodable bucket, a
+// symlink, a bucket with no source, and a different-height bucket all stay.
+func TestPruneEntityDerivativeGuards(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "poster.jpg")
+	writeJPEG(t, src, 500)
+
+	big := filepath.Join(dir, "poster.w1920.jpg")
+	writeJPEG(t, big, 900)
+	if ok, err := removeSameSizeDerivative(src, big, 1920); ok || err != nil || !exists(big) {
+		t.Fatalf("larger bucket removed: ok=%v err=%v", ok, err)
+	}
+
+	junk := filepath.Join(dir, "poster.w1280.jpg")
+	if err := os.WriteFile(junk, []byte("not an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := removeSameSizeDerivative(src, junk, 1280); ok || !exists(junk) {
+		t.Fatal("undecodable bucket removed")
+	}
+
+	link := filepath.Join(dir, "poster.w640.jpg")
+	if err := os.Symlink(src, link); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := removeSameSizeDerivative(src, link, 640); ok || !exists(src) {
+		t.Fatal("symlink bucket handled; source at risk")
+	}
+
+	same := filepath.Join(dir, "backdrop.w1280.jpg")
+	writeJPEG(t, same, 500)
+	if ok, _ := removeSameSizeDerivative(filepath.Join(dir, "backdrop.jpg"), same, 1280); ok || !exists(same) {
+		t.Fatal("bucket without a source removed")
+	}
+
+	narrow := filepath.Join(dir, "poster.w320.jpg")
+	writeJPEG(t, narrow, 320)
+	if ok, _ := removeSameSizeDerivative(src, narrow, 320); ok || !exists(narrow) {
+		t.Fatal("narrower bucket removed")
+	}
+	if ok, _ := removeSameSizeDerivative(src, src, 1280); ok || !exists(src) {
+		t.Fatal("source removed")
+	}
+}
+
+// The prune pass is checkpointed across invocations and covers every directory.
+func TestSweepPrunesEntityDerivativesAcrossBatches(t *testing.T) {
+	s := newShelf(t)
+	count := entityPruneBatchSize + 5
+	for i := 0; i < count; i++ {
+		dir := entityArtDir(s, fmt.Sprintf("entity-%04d", i))
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		writeJPEG(t, filepath.Join(dir, "poster.jpg"), 100)
+		writeJPEG(t, filepath.Join(dir, "poster.w1280.jpg"), 100)
+	}
+	s.runSweep()
+	for i := 0; i < count; i++ {
+		dir := entityArtDir(s, fmt.Sprintf("entity-%04d", i))
+		if exists(filepath.Join(dir, "poster.w1280.jpg")) || !exists(filepath.Join(dir, "poster.jpg")) {
+			t.Fatalf("entity %d not pruned correctly", i)
+		}
+	}
+}
