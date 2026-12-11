@@ -316,7 +316,7 @@ func (h *Handler) createManagedFolder(ctx context.Context, scope auth.Scope, req
 	if libraryID == "" || parentPath == "" || name == "" {
 		return ManagedPathInfo{}, clientError("libraryID, parentPath, and name are required")
 	}
-	created, err := h.store.CreateManagedFolder(ctx, store.LibraryID(libraryID), parentPath, name, scope.LibraryFilter())
+	created, err := h.store.CreateManagedFolder(ctx, store.LibraryID(libraryID), parentPath, name, scope.LibraryWriteFilter(store.LibraryWriteManager))
 	if err != nil {
 		return ManagedPathInfo{}, err
 	}
@@ -352,7 +352,7 @@ func (h *Handler) renameManagedPath(ctx context.Context, scope auth.Scope, req r
 	if libraryID == "" || path == "" || name == "" {
 		return ManagedPathInfo{}, clientError("libraryID, path, and name are required")
 	}
-	renamed, err := h.store.RenameManagedPath(ctx, store.LibraryID(libraryID), path, name, scope.LibraryFilter())
+	renamed, err := h.store.RenameManagedPath(ctx, store.LibraryID(libraryID), path, name, scope.LibraryWriteFilter(store.LibraryWriteManager))
 	if err != nil {
 		return ManagedPathInfo{}, err
 	}
@@ -374,7 +374,7 @@ func (h *Handler) batchRenameManagedPaths(ctx context.Context, scope auth.Scope,
 	if err != nil {
 		return BatchResultInfo{}, err
 	}
-	batch, err := h.store.BatchRenameManagedPaths(ctx, store.LibraryID(libraryID), renames, scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.BatchRenameManagedPaths(ctx, store.LibraryID(libraryID), renames, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return BatchResultInfo{}, err
 	}
@@ -393,7 +393,7 @@ func (h *Handler) moveManagedPath(ctx context.Context, scope auth.Scope, req req
 	if libraryID == "" || path == "" || destinationParentPath == "" {
 		return ManagedPathInfo{}, clientError("libraryID, path, and destinationParentPath are required")
 	}
-	moved, err := h.store.MoveManagedPath(ctx, store.LibraryID(libraryID), path, destinationParentPath, scope.LibraryFilter())
+	moved, err := h.store.MoveManagedPath(ctx, store.LibraryID(libraryID), path, destinationParentPath, scope.LibraryWriteFilter(store.LibraryWriteManager))
 	if err != nil {
 		return ManagedPathInfo{}, err
 	}
@@ -409,7 +409,7 @@ func (h *Handler) deleteManagedPath(ctx context.Context, scope auth.Scope, req r
 	if libraryID == "" || path == "" {
 		return ManagedTrashInfo{}, clientError("libraryID and path are required")
 	}
-	trash, err := h.store.DeleteManagedPath(ctx, store.LibraryID(libraryID), path, scope.LibraryFilter(), time.Now().UTC())
+	trash, err := h.store.DeleteManagedPath(ctx, store.LibraryID(libraryID), path, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return ManagedTrashInfo{}, err
 	}
@@ -425,7 +425,7 @@ func (h *Handler) restoreManagedPath(ctx context.Context, scope auth.Scope, req 
 	if libraryID == "" || trashID == "" {
 		return ManagedPathInfo{}, clientError("libraryID and trashID are required")
 	}
-	restored, err := h.store.RestoreManagedPath(ctx, store.LibraryID(libraryID), trashID, scope.LibraryFilter(), time.Now().UTC())
+	restored, err := h.store.RestoreManagedPath(ctx, store.LibraryID(libraryID), trashID, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return ManagedPathInfo{}, err
 	}
@@ -462,7 +462,7 @@ func (h *Handler) organizeApply(ctx context.Context, scope auth.Scope, req reque
 	if libraryID == "" || template == "" {
 		return BatchResultInfo{}, clientError("libraryID and template are required")
 	}
-	batch, err := h.store.OrganizeApply(ctx, store.LibraryID(libraryID), template, scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.OrganizeApply(ctx, store.LibraryID(libraryID), template, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return BatchResultInfo{}, err
 	}

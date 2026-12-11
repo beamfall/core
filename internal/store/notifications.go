@@ -279,8 +279,15 @@ func (s *Store) MarkNotificationRead(ctx context.Context, id string, recipient P
 	// Resolve the notification's recipient + library in one read, then apply the
 	// recipient gate and reveal filter before any write. An invisible or
 	// other-Profile notification is "not found" — no row is touched.
+	// The live policy is resolved under the catalog writer, so a Reveal exit
+	// or Library revocation since authentication refuses the write.
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	var owner, libraryID string
-	err := s.catalogR.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`SELECT recipient_profile_id, library_id FROM notification WHERE id = ?`, id,
 	).Scan(&owner, &libraryID)
 	if err != nil {
@@ -289,16 +296,21 @@ func (s *Store) MarkNotificationRead(ctx context.Context, id string, recipient P
 	if ProfileID(owner) != recipient {
 		return false, nil // addressed to another Profile — not this caller's to read
 	}
-	visible, err := s.notificationLibraryVisible(ctx, LibraryID(libraryID), filter)
-	if err != nil {
-		return false, err
+	for _, policy := range []LibraryFilter{filter, live} {
+		visible, err := s.notificationLibraryVisible(ctx, LibraryID(libraryID), policy)
+		if err != nil {
+			return false, err
+		}
+		if !visible {
+			return false, nil // references content the caller cannot see — stay blind
+		}
 	}
-	if !visible {
-		return false, nil // references content the caller cannot see — stay blind
-	}
-	if _, err := s.catalogW.ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE notification SET read_at_ms = ? WHERE id = ? AND read_at_ms IS NULL`,
 		time.Now().UTC().UnixMilli(), id); err != nil {
+		return false, err
+	}
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return false, err
 	}
 	// The notification is owned, visible, and now read (whether this call marked

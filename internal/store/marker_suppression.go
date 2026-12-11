@@ -24,17 +24,25 @@ func (s *Store) DeleteMarker(ctx context.Context, id MarkerID, filter LibraryFil
 	if err := s.guardLocked(); err != nil {
 		return Marker{}, err
 	}
-	removed, err := s.visibleMarkerSQL(ctx, id, filter)
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return Marker{}, err
+	}
+	defer release()
+	removed, err := s.liveWriteMarker(ctx, tx, id, filter, live)
 	if err != nil {
 		return Marker{}, err
 	}
 	now := time.Now().UTC()
-	result, err := s.catalogW.ExecContext(ctx, `UPDATE marker SET trashed_at_ms = ?, updated_at_ms = ? WHERE id = ? AND trashed_at_ms IS NULL`, now.UnixMilli(), now.UnixMilli(), id)
+	result, err := tx.ExecContext(ctx, `UPDATE marker SET trashed_at_ms = ?, updated_at_ms = ? WHERE id = ? AND trashed_at_ms IS NULL`, now.UnixMilli(), now.UnixMilli(), id)
 	if err != nil {
 		return Marker{}, err
 	}
 	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
 		return Marker{}, ErrMarkerNotFound
+	}
+	if err := s.commitLibraryWrite(tx, live); err != nil {
+		return Marker{}, err
 	}
 	removed.TrashedAt = now
 	removed.UpdatedAt = now
@@ -51,23 +59,31 @@ func (s *Store) RestoreMarker(ctx context.Context, id MarkerID, filter LibraryFi
 	if err := s.guardLocked(); err != nil {
 		return Marker{}, err
 	}
-	marker, err := scanMarkerRow(s.catalogR.QueryRowContext(ctx, markerColumns+` WHERE id = ? AND trashed_at_ms IS NOT NULL`, id).Scan)
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return Marker{}, err
+	}
+	defer release()
+	marker, err := scanMarkerRow(tx.QueryRowContext(ctx, markerColumns+` WHERE id = ? AND trashed_at_ms IS NOT NULL`, id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Marker{}, ErrMarkerNotFound
 	}
 	if err != nil {
 		return Marker{}, err
 	}
-	if _, err := s.visibleMediaSQL(ctx, marker.MediaID, filter); err != nil {
+	if _, err := s.liveWriteMedia(ctx, tx, marker.MediaID, filter, live); err != nil {
 		return Marker{}, ErrMarkerNotFound
 	}
 	restoredAt := now.UTC()
-	result, err := s.catalogW.ExecContext(ctx, `UPDATE marker SET trashed_at_ms = NULL, updated_at_ms = ? WHERE id = ? AND trashed_at_ms IS NOT NULL`, restoredAt.UnixMilli(), id)
+	result, err := tx.ExecContext(ctx, `UPDATE marker SET trashed_at_ms = NULL, updated_at_ms = ? WHERE id = ? AND trashed_at_ms IS NOT NULL`, restoredAt.UnixMilli(), id)
 	if err != nil {
 		return Marker{}, err
 	}
 	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
 		return Marker{}, ErrMarkerNotFound
+	}
+	if err := s.commitLibraryWrite(tx, live); err != nil {
+		return Marker{}, err
 	}
 	marker.TrashedAt = time.Time{}
 	marker.UpdatedAt = restoredAt

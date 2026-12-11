@@ -983,10 +983,19 @@ func (s *Store) promotePendingAITag(ctx context.Context, tagID, runID string, fi
 		}
 	}
 
+	// The live policy is resolved under the catalog writer, so a Reveal exit,
+	// Library revocation or device revocation since authentication refuses
+	// the promotion before anything is written.
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	// Load the proposal + its Media's library/restriction in one read.
 	var mediaID, tagKind, value, statusStr, libraryID string
 	var restricted int
-	err = s.catalogR.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT p.media_id, p.tag_kind, p.value, p.status, m.library_id, l.is_restricted
 		FROM pending_ai_tag p
 		JOIN media m ON m.id = p.media_id
@@ -1001,7 +1010,8 @@ func (s *Store) promotePendingAITag(ctx context.Context, tagID, runID string, fi
 	}
 	// Reveal gate: never promote (or even confirm the existence of) a proposal
 	// on Media the caller cannot see.
-	if !libraryVisible(Library{ID: LibraryID(libraryID), IsRestricted: restricted != 0}, filter) {
+	library := Library{ID: LibraryID(libraryID), IsRestricted: restricted != 0}
+	if !libraryVisible(library, filter) || !libraryVisible(library, live) {
 		return ValidationError("pending tag not found")
 	}
 	if tombstoned, err := s.aiTagTombstonedSQL(ctx, MediaID(mediaID), tagKind, value); err != nil {
@@ -1010,11 +1020,6 @@ func (s *Store) promotePendingAITag(ctx context.Context, tagID, runID string, fi
 		return ValidationError("pending tag was removed")
 	}
 
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	exists, err := mediaFieldExistsTx(ctx, tx, MediaID(mediaID), tagKind)
 	if err != nil {
 		return err
@@ -1047,7 +1052,7 @@ func (s *Store) promotePendingAITag(ctx context.Context, tagID, runID string, fi
 		`UPDATE pending_ai_tag SET status = ? WHERE id = ?`, string(PendingAITagApproved), tagID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.commitLibraryWrite(tx, live)
 }
 
 // PendingAITags returns pending proposals for a media item, oldest first.

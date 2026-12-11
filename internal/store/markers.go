@@ -242,9 +242,6 @@ func (s *Store) CreateMarker(ctx context.Context, marker Marker, filter LibraryF
 	if err := s.guardLocked(); err != nil {
 		return Marker{}, err
 	}
-	if _, err := s.visibleMediaSQL(ctx, marker.MediaID, filter); err != nil {
-		return Marker{}, err
-	}
 	id, err := randomMarkerID()
 	if err != nil {
 		return Marker{}, err
@@ -253,11 +250,14 @@ func (s *Store) CreateMarker(ctx context.Context, marker Marker, filter LibraryF
 	marker.CreatedAt = now.UTC()
 	marker.UpdatedAt = marker.CreatedAt
 
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
 	if err != nil {
 		return Marker{}, err
 	}
-	defer tx.Rollback()
+	defer release()
+	if _, err := s.liveWriteMedia(ctx, tx, marker.MediaID, filter, live); err != nil {
+		return Marker{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO marker(id, media_id, title, start_seconds, end_seconds, segment_kind, provenance, method, confidence, flavor, created_by_profile_id, created_at_ms, updated_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -271,7 +271,7 @@ func (s *Store) CreateMarker(ctx context.Context, marker Marker, filter LibraryF
 	if err := insertMarkerTags(ctx, tx, marker.ID, marker.Tags); err != nil {
 		return Marker{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return Marker{}, err
 	}
 	return marker, nil
@@ -293,7 +293,12 @@ func (s *Store) UpdateMarker(ctx context.Context, marker Marker, filter LibraryF
 	if err := s.guardLocked(); err != nil {
 		return Marker{}, err
 	}
-	existing, err := s.visibleMarkerSQL(ctx, marker.ID, filter)
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return Marker{}, err
+	}
+	defer release()
+	existing, err := s.liveWriteMarker(ctx, tx, marker.ID, filter, live)
 	if err != nil {
 		return Marker{}, err
 	}
@@ -321,11 +326,6 @@ func (s *Store) UpdateMarker(ctx context.Context, marker Marker, filter LibraryF
 		}
 	}
 
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		return Marker{}, err
-	}
-	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE marker SET title = ?, start_seconds = ?, end_seconds = ?, segment_kind = ?, provenance = ?, method = ?, confidence = ?, flavor = ?, updated_at_ms = ?,
 			source_marker_id = COALESCE(source_marker_id, ?),
@@ -344,7 +344,7 @@ func (s *Store) UpdateMarker(ctx context.Context, marker Marker, filter LibraryF
 	if err := insertMarkerTags(ctx, tx, marker.ID, marker.Tags); err != nil {
 		return Marker{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return Marker{}, err
 	}
 	return marker, nil
@@ -443,6 +443,19 @@ func (s *Store) visibleMarkerSQL(ctx context.Context, id MarkerID, filter Librar
 	}
 	if marker.Tags, err = s.markerTagsSQL(ctx, marker.ID); err != nil {
 		return Marker{}, err
+	}
+	return marker, nil
+}
+
+// liveWriteMarker is visibleMarkerSQL under the reserved catalog writer,
+// admitting the Marker only while its Media passes the request and live policy.
+func (s *Store) liveWriteMarker(ctx context.Context, catalog *sql.Tx, id MarkerID, request, live LibraryFilter) (Marker, error) {
+	marker, err := s.visibleMarkerSQL(ctx, id, request)
+	if err != nil {
+		return Marker{}, err
+	}
+	if _, err := s.liveWriteMedia(ctx, catalog, marker.MediaID, request, live); err != nil {
+		return Marker{}, ErrMarkerNotFound
 	}
 	return marker, nil
 }
