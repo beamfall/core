@@ -1482,6 +1482,48 @@ features:
     adr: ["0024"]
     applies: [web]
     status: planned
+  - id: checkout-live-feedback
+    area: account
+    summary: Polite live-region checkout feedback next to the chosen tier.
+    adr: ["0024"]
+    applies: [web, macos, windows]
+    status: planned
+    tickets:
+      macos: CORE-2171
+    unsupported:
+      tvos: Marketing checkout live-region feedback is a web marketing page; native clients check out through the store or the web.
+      androidtv: Marketing checkout live-region feedback is a web marketing page; native clients check out through the store or the web.
+      iphone: Marketing checkout live-region feedback is a web marketing page; native clients check out through the store or the web.
+      ipad: Marketing checkout live-region feedback is a web marketing page; native clients check out through the store or the web.
+      androidmobile: Marketing checkout live-region feedback is a web marketing page; native clients check out through the store or the web.
+  - id: legal-pages
+    area: legal
+    summary: Shipped legal and support pages (Terms, Privacy, AUP, DMCA, CSAM, Accessibility, Support).
+    adr: ["0099"]
+    applies: [web, macos, windows]
+    status: planned
+    tickets:
+      macos: CORE-2171
+    unsupported:
+      tvos: Web-served legal and support pages; native clients link out to them.
+      androidtv: Web-served legal and support pages; native clients link out to them.
+      iphone: Web-served legal and support pages; native clients link out to them.
+      ipad: Web-served legal and support pages; native clients link out to them.
+      androidmobile: Web-served legal and support pages; native clients link out to them.
+  - id: visual-lab
+    area: ux
+    summary: Visual lab route hosting the pinned Oscillux visuals.
+    adr: ["0228"]
+    applies: [web, macos, windows]
+    status: planned
+    tickets:
+      macos: CORE-2171
+    unsupported:
+      tvos: Web route hosting the pinned Oscillux visuals; native clients host Oscillux visuals in their own player.
+      androidtv: Web route hosting the pinned Oscillux visuals; native clients host Oscillux visuals in their own player.
+      iphone: Web route hosting the pinned Oscillux visuals; native clients host Oscillux visuals in their own player.
+      ipad: Web route hosting the pinned Oscillux visuals; native clients host Oscillux visuals in their own player.
+      androidmobile: Web route hosting the pinned Oscillux visuals; native clients host Oscillux visuals in their own player.
   - id: client-api-fetch-guard
     area: account
     summary: Client-side API fetch error guard presentation.
