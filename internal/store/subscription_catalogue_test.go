@@ -611,3 +611,53 @@ func TestRecentlyAddedOrdersFeedMediaByPublicationTime(t *testing.T) {
 		t.Fatalf("recently-added order = %v, want %v", got, want)
 	}
 }
+
+func TestOpaqueFeedGUIDLookupUsesIndexAndFindsLegacyURLs(t *testing.T) {
+	st, _, _ := catalogueFixture(t)
+	ctx := context.Background()
+	conn, err := st.catalogW.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		t.Fatal(err)
+	}
+	legacyGUIDs := []string{"https://example.test/ep/1", "HTTP://Example.test/ep/2"}
+	for i := range 200 {
+		id := MediaID(fmt.Sprintf("media-opaque-%03d", i))
+		if _, err := conn.ExecContext(ctx, `INSERT INTO media_external_id(media_id, scheme, value) VALUES (?, ?, ?)`,
+			id, subscriptionFeedGUIDScheme, feedGUIDExternalID(fmt.Sprintf("https://example.test/other/%d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, guid := range legacyGUIDs {
+		if _, err := conn.ExecContext(ctx, `INSERT INTO media_external_id(media_id, scheme, value) VALUES (?, ?, ?)`,
+			fmt.Sprintf("media-legacy-%d", i), subscriptionFeedGUIDScheme, guid); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.MediaIDsByExternalID(ctx, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid))
+		if err != nil || len(got) != 1 || got[0] != MediaID(fmt.Sprintf("media-legacy-%d", i)) {
+			t.Fatalf("legacy %q lookup = %v, %v", guid, got, err)
+		}
+	}
+	query, args := legacyFeedLookupQuery(subscriptionFeedGUIDScheme, feedGUIDExternalID(legacyGUIDs[0]))
+	rows, err := st.catalogR.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(detail, "SCAN") {
+			t.Fatalf("lookup scans the table: %s", detail)
+		}
+		if strings.HasPrefix(detail, "SEARCH") && !strings.Contains(detail, "scheme=? AND value") {
+			t.Fatalf("lookup does not bound value on the (scheme, value) index: %s", detail)
+		}
+	}
+}
