@@ -166,6 +166,20 @@ func (s syncWriter) Write(p []byte) (int, error) {
 	return s.w.Write(p)
 }
 
+// logText reads the captured log under the lock its writer takes: a session's
+// reaper logs after it has left the session map, so a test can still race it.
+func (h *harness) logText() string {
+	logMu.Lock()
+	defer logMu.Unlock()
+	return h.logs.String()
+}
+
+func (o *fakeOpener) openedOrigins() []plugin.LiveOrigin {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]plugin.LiveOrigin(nil), o.opened...)
+}
+
 func tuning(media, library, locator string, maxTunes int) store.LiveTuning {
 	return store.LiveTuning{MediaID: store.MediaID(media), LibraryID: store.LibraryID(library), Locator: locator, MaxTunes: maxTunes}
 }
@@ -183,8 +197,8 @@ func TestSecondViewerSharesTheSession(t *testing.T) {
 	if got := h.encoder.starts(); got != 1 {
 		t.Fatalf("encodes started = %d, want 1", got)
 	}
-	if len(h.opener.opened) != 1 {
-		t.Fatalf("origin opened %d times, want 1", len(h.opener.opened))
+	if opened := h.opener.openedOrigins(); len(opened) != 1 {
+		t.Fatalf("origin opened %d times, want 1", len(opened))
 	}
 	if viewers, running := h.m.Viewers(first.Key); !running || viewers != 2 {
 		t.Fatalf("viewers = %d running=%v, want 2 running", viewers, running)
@@ -313,7 +327,7 @@ func TestOriginNeverReachesErrorsOrLogs(t *testing.T) {
 			if !errors.Is(err, ErrUnavailable) {
 				t.Fatalf("err = %v, want ErrUnavailable", err)
 			}
-			assertNoSecret(t, err.Error(), h.logs.String())
+			assertNoSecret(t, err.Error(), h.logText())
 			rec := httptest.NewRecorder()
 			WriteTuneError(rec, err)
 			assertNoSecret(t, rec.Body.String())
@@ -328,20 +342,20 @@ func TestOriginNeverReachesErrorsOrLogs(t *testing.T) {
 		if !errors.Is(err, ErrUnknownLocator) {
 			t.Fatalf("err = %v, want ErrUnknownLocator", err)
 		}
-		assertNoSecret(t, err.Error(), h.logs.String())
+		assertNoSecret(t, err.Error(), h.logText())
 	})
 	t.Run("running session", func(t *testing.T) {
 		h := newHarness(t)
 		if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m7", "lib", "tuner/7", 0), Rendition: RenditionRemux, Viewer: "a"}); err != nil {
 			t.Fatal(err)
 		}
-		if got := h.opener.opened[0]; got.URL != privateOriginURL || len(got.Headers) != 1 {
+		if got := h.opener.openedOrigins(); len(got) != 1 || got[0].URL != privateOriginURL || len(got[0].Headers) != 1 {
 			t.Fatalf("opener got %v, want the resolved origin", got)
 		}
 		h.clock.Advance(time.Minute)
 		h.m.Sweep()
-		waitFor(t, func() bool { return h.m.Sessions() == 0 })
-		assertNoSecret(t, h.logs.String())
+		waitFor(t, func() bool { return strings.Contains(h.logText(), "live session stopped") })
+		assertNoSecret(t, h.logText())
 	})
 }
 
