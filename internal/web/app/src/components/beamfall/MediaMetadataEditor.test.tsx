@@ -92,6 +92,21 @@ describe("MediaMetadataEditor", () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
+  it("offers only declared user-facing fields for editing, not plugin bookkeeping (CORE-3088)", async () => {
+    vi.mocked(fetchMediaFields).mockResolvedValue([
+      { name: "tagline", type: "text", value: "A line", label: { en: "Tagline" } },
+      { name: "class", type: "text", value: "movie", label: { en: "Class" } },
+      { name: "hydrated", type: "flag", value: "true", label: { en: "Grouped Locally" } },
+      { name: "index", type: "number", value: "3" },
+    ]);
+    renderEditor();
+
+    expect(await screen.findByLabelText("Tagline")).toHaveValue("A line");
+    expect(screen.queryByLabelText("Class")).toBeNull();
+    expect(screen.queryByLabelText("Grouped Locally")).toBeNull();
+    expect(screen.queryByLabelText("index")).toBeNull();
+  });
+
   it("only unlocks when the item has no provider match to refresh from", async () => {
     vi.mocked(fetchMediaMetadata).mockResolvedValue(info({ refreshable: false }));
     vi.mocked(setMediaFieldLock).mockResolvedValue(locks());

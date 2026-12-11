@@ -24,13 +24,16 @@ import { ProfileSettings } from "./ProfileSettings";
 export function ProfilePage({
   onSwitch,
   error,
+  pinPromptTarget = "",
 }: {
   onSwitch: (id: string, pin?: string) => Promise<void>;
   error: string;
+  /** A Profile whose PIN prompt reopens after a refused switch reloaded the session. */
+  pinPromptTarget?: string;
 }) {
   const t = useT();
   const { profiles, session, isManager } = useSession();
-  const [pinProfileID, setPinProfileID] = useState("");
+  const [pinProfileID, setPinProfileID] = useState(pinPromptTarget);
   const [busy, setBusy] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
