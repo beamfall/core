@@ -9,6 +9,13 @@
   height: var(--bf-mini-height);
 }
 
+/* The sticky library sidebar ends at the viewport bottom, under the bar: give
+   its scroll end the same room so its last links can rise above it
+   (CORE-4064). The phone drawer sits above the bar and keeps its padding. */
+body:has(.bf-mini-player) .bf-sidebar:not(.is-drawer) {
+  padding-bottom: calc(24px + var(--bf-mini-height));
+}
+
 .bf-mini-player {
   position: fixed;
   inset: auto 0 0;
