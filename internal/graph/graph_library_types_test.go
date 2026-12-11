@@ -264,6 +264,7 @@ func TestLibrarySetupPlanRedacts(t *testing.T) {
 	plan := &librarySetupPlan{
 		liveSource: &LiveSourceConfig{PlaylistURL: "https://x.example/" + typesSecretWord},
 		feeds:      []librarySetupFeed{{field: "feeds", url: "https://x.example/" + typesSecretWord}},
+		applyInput: sdk.LibrarySetupInput{Values: []sdk.LibrarySetupValue{{Name: "feeds", Values: []string{"https://x.example/" + typesSecretWord}}}},
 	}
 	for _, rendered := range []string{fmt.Sprint(plan), fmt.Sprintf("%+v", plan), fmt.Sprintf("%#v", plan), plan.LogValue().String()} {
 		if strings.Contains(rendered, typesSecretWord) {

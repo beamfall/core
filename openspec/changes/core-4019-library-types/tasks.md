@@ -8,6 +8,9 @@
 - [x] 2.2 Provider setup writes live-source secrets; values never echoed
 - [x] 2.3 Feed setup follows each address and reports refused ones by index
 - [x] 2.4 Feed library with no folder gets a server-managed folder (CORE-4017)
+- [x] 2.5 Optional plugin `LibrarySetupValidator` / `LibrarySetupApplier` found by type assertion on
+  compiled hooks; refusals sanitized, applier gets non-secret input, partial refusal keeps the Library
+- [x] 2.6 Test: a secret setup value never appears in a read response or a log
 
 ## 3. Contract
 

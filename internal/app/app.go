@@ -1688,6 +1688,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		graphHandler.SetLibraryMediaDir(filepath.Join(cfg.DataDir, "library-media"))
 	}
 	graphHandler.SetAgentAccess(agentAccess, cfg.AgentAllowProfiles)
+	if lh := activeLibrarySetupHooks(executablePlugins, hooks.LibrarySetupHooks); len(lh) > 0 {
+		graphHandler.SetLibrarySetupHooks(lh)
+	}
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}

@@ -646,6 +646,10 @@ type Handler struct {
 	// libraryMediaDir holds the server folders of feed Libraries created
 	// without folders (CORE-4017); empty leaves them without folders.
 	libraryMediaDir string
+	// librarySetupHooks are compiled plugin values keyed by plugin ID that
+	// may implement sdk.LibrarySetupValidator or sdk.LibrarySetupApplier
+	// (ADR-0248 D3); nil means no plugin adds setup checks or steps.
+	librarySetupHooks map[string]any
 	// jellyfinCompat stores and applies the compatibility settings
 	// (CORE-2683); nil means the build cannot edit them.
 	jellyfinCompat JellyfinCompatController
@@ -3569,7 +3573,7 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	}
 	var setup *librarySetupPlan
 	if libraryType != "" || req.Variables["setup"] != nil {
-		plan, err := h.planLibrarySetup(scope, pluginID, bundle, hasBundle, libraryType, familyScope, roots, req)
+		plan, err := h.planLibrarySetup(ctx, scope, pluginID, bundle, hasBundle, libraryType, familyScope, roots, req)
 		if err != nil {
 			return CreatedLibraryInfo{}, err
 		}
@@ -3636,6 +3640,7 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	var refused []LibrarySetupRefusalInfo
 	if setup != nil {
 		refused = h.followLibrarySetupFeeds(ctx, scope, library.ID, setup)
+		refused = append(refused, h.applyLibrarySetupHook(ctx, pluginID, library.ID, setup, normalizedRoots)...)
 	}
 	// Echo the server-truth binding (not the request value) so clients
 	// never have to guess what was stored.
