@@ -213,6 +213,14 @@ func runCheck() int {
 	sort.Strings(uncovered)
 	sort.Strings(blockedList)
 
+	if stale := staleBlockedReasons(ops, statuses, fileExists); len(stale) > 0 {
+		fmt.Printf("ioe2e check: FAIL — %d stale blocked reason(s) in %s:\n", len(stale), ledgerPath)
+		for _, s := range stale {
+			fmt.Printf("  blk %s\n", s)
+		}
+		return 1
+	}
+
 	// Blocked ops are a documented, accepted coverage gap — surfaced (never
 	// silent) but not a failure. They keep `check` green so it can gate while
 	// the residual work is tracked in lifecycle_fs_blocked_test.go.
@@ -234,6 +242,36 @@ func runCheck() int {
 	}
 	fmt.Fprintf(os.Stderr, "ioe2e: %d io-op(s) lack a `// io:<id>` marker (and are not //io:ignore)\n", len(uncovered))
 	return 1
+}
+
+// blockedCitation matches a repo-relative Go source path cited in a blocked reason.
+var blockedCitation = regexp.MustCompile(`\b(?:cmd|internal|testing|tools)/[\w./-]+\.go\b`)
+
+// staleBlockedReasons reports ledger `blocked:` reasons that no longer describe
+// a real gap: the op already carries a `// io:<id>` marker, or the reason cites a
+// Go file that does not exist. Either way the escape hatch would hide drift.
+func staleBlockedReasons(ops []op, statuses map[string]status, exists func(string) bool) []string {
+	var stale []string
+	for _, o := range ops {
+		if o.blocked == "" {
+			continue
+		}
+		if statuses[o.id].covered {
+			stale = append(stale, fmt.Sprintf("io:%s is covered by a marker; drop its blocked reason", o.id))
+		}
+		for _, cited := range blockedCitation.FindAllString(o.blocked, -1) {
+			if !exists(cited) {
+				stale = append(stale, fmt.Sprintf("io:%s cites missing file %s", o.id, cited))
+			}
+		}
+	}
+	sort.Strings(stale)
+	return stale
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // releaseInventory is the committed floor of io ids that a release must prove,

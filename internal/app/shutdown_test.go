@@ -205,6 +205,51 @@ func TestShutdownSequenceCheckpointsAndClosesStorePastTheWorkerJoinBound(t *test
 	}
 }
 
+// Faults compound at shutdown: a stalled worker, a failed checkpoint and a
+// failed store close must each survive in the joined result, and the store must
+// still close after the checkpoint fails.
+func TestShutdownSequencePreservesJoinCheckpointAndCloseFaultsTogether(t *testing.T) {
+	checkpointFault := errors.New("checkpoint fault")
+	closeFault := errors.New("close-store fault")
+	var phases []string
+	failWith := func(phase string, err error) func() error {
+		return func() error {
+			phases = append(phases, phase)
+			return err
+		}
+	}
+	claimsDrained := make(chan struct{})
+	close(claimsDrained)
+	releaseWorker := make(chan struct{})
+	t.Cleanup(func() { close(releaseWorker) })
+	joinBound := make(chan time.Time, 1)
+	joinBound <- time.Now()
+
+	sequence := shutdownSequence{
+		stopClaims:    func() {},
+		claimsDrained: claimsDrained,
+		gracePeriod:   time.Second,
+		after:         time.After,
+		cancelJobs:    func() {},
+		joinWorkers:   func() { <-releaseWorker },
+		joinBound:     time.Second,
+		joinAfter:     func(time.Duration) <-chan time.Time { return joinBound },
+		checkpoint:    failWith("checkpoint-state", checkpointFault),
+		closeStore:    failWith("close-store", closeFault),
+	}
+
+	err := sequence.run()
+	for _, want := range []error{errWorkerJoinTimedOut, checkpointFault, closeFault} {
+		if !errors.Is(err, want) {
+			t.Errorf("run with compounded faults = %v, missing %v", err, want)
+		}
+	}
+	want := []string{"checkpoint-state", "close-store"}
+	if !reflect.DeepEqual(phases, want) {
+		t.Fatalf("phases with compounded faults = %v, want %v", phases, want)
+	}
+}
+
 // A media byte route streams without a write deadline, so a live connection can
 // outlast any graceful window. drainHTTPServer must close it outright at the
 // bound rather than leave the connection and its handler goroutine alive.

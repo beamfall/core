@@ -500,3 +500,30 @@ func TestRunReleaseCheckRefusesVacuousTrees(t *testing.T) {
 		}
 	})
 }
+
+// TestStaleBlockedReasons proves `check` refuses a blocked escape that no longer
+// names a real gap: a covered op, or a reason citing a file that does not exist.
+func TestStaleBlockedReasons(t *testing.T) {
+	ops := []op{
+		{id: "fs-live-gap", blocked: "needs a double (see internal/ioe2e/present_test.go)"},
+		{id: "fs-covered", blocked: "not landed yet"},
+		{id: "fs-ghost", blocked: "see internal/ioe2e/missing_test.go"},
+		{id: "fs-plain"},
+	}
+	statuses := map[string]status{
+		"fs-live-gap": {blocked: true},
+		"fs-covered":  {blocked: true, covered: true},
+		"fs-ghost":    {blocked: true},
+		"fs-plain":    {covered: true},
+	}
+	exists := func(p string) bool { return p == "internal/ioe2e/present_test.go" }
+
+	got := staleBlockedReasons(ops, statuses, exists)
+	want := []string{
+		"io:fs-covered is covered by a marker; drop its blocked reason",
+		"io:fs-ghost cites missing file internal/ioe2e/missing_test.go",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("staleBlockedReasons = %q, want %q", got, want)
+	}
+}

@@ -111,12 +111,12 @@ ops:
     desc: Atomically rename ingested media into its managed target path
     pkg: internal/ingest
     kind: fs
-    blocked: subscription-poll job needs a loopback feed/enclosure double (see internal/ioe2e/lifecycle_fs_blocked_test.go)
+    blocked: the rename runs only inside the subscription-poll job, which needs a loopback feed/enclosure double (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-managed-rename
     desc: Rename a managed Library file path through the server and update catalog paths
     pkg: internal/store
     kind: fs
-    blocked: bulk power-tool and manager-managed-rename journeys are not landed yet
+    blocked: no io journey drives the bulk power-tool or manager managed-rename path yet (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-store-datadir
     desc: Create and write the server data dir (store/sqlite, managed file ops)
     pkg: internal/store
@@ -129,12 +129,12 @@ ops:
     desc: Write content-addressed artwork into the artwork cache directory
     pkg: internal/artwork
     kind: fs
-    blocked: poster write needs a network candidate; local sweep skips unidentified media (see internal/ioe2e/lifecycle_fs_blocked_test.go)
+    blocked: the cache write follows a network fetch of a seeded artwork candidate; the local sweep skips unidentified media (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-transcode-output
     desc: Write HLS/segment + generated-asset output files for transcode jobs
     pkg: internal/genassets
     kind: fs
-    blocked: precompute needs the discovered mediaID via the sourceitems browse query (see internal/ioe2e/lifecycle_fs_blocked_test.go)
+    blocked: no journey yet reads the scanned mediaID via sourceItems, runs precomputePlaybackRenditions and asserts segments (see internal/ioe2e/lifecycle_fs_blocked_test.go, io_e2e build tag)
   - id: fs-secrets-0600
     desc: Write operator secrets to 0600 files under <DataDir>/secrets
     pkg: internal/app
@@ -147,4 +147,3 @@ ops:
     desc: Write the at-rest encrypted library database files
     pkg: internal/libencrypt
     kind: fs
-    blocked: STOPPED feature (ENC-3) behind store.Options.EnableEncryptedLibraryDBLifecycle, not honored by app.New (see internal/ioe2e/lifecycle_fs_blocked_test.go)

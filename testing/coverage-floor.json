@@ -11,6 +11,7 @@
     "github.com/beamfall/core/internal/playback": 74.8,
     "github.com/beamfall/core/internal/scrape": 78.0,
     "github.com/beamfall/core/internal/server": 82.4,
+    "github.com/beamfall/core/internal/store": 73.9,
     "github.com/beamfall/core/internal/streamtoken": 78.5
   }
 }
