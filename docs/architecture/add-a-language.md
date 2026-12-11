@@ -61,7 +61,9 @@ the script and runs in `make gate`.
 
 ## Not covered yet
 
-- Translator-facing context per source string, and a check that fails a new source string
-  without one.
+- Translator-facing context for the web strings and the clients. Server text has it:
+  `internal/l10n/context/en.json` holds one note per `en.json` key and
+  `TestSourceStringsHaveTranslatorContext` fails a new key without one (CORE-2105). Add the note
+  in the same change as the key.
 - Scaffolds for the Apple (`.xcstrings`/`.lproj`), Android (`values-xx`) and Windows (`.resw`)
   clients, and a pseudo-locale generator.
