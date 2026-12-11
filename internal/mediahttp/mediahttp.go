@@ -1839,22 +1839,59 @@ func (h *Handler) serveLibraryFile(w http.ResponseWriter, r *http.Request, libra
 		modTime = time.Unix(0, 0)
 	}
 	if library.Encrypted {
-		if h.encryptedBytes == nil {
-			http.Error(w, notFoundMessage, http.StatusNotFound)
-			return
-		}
-		plain, err := h.encryptedBytes.DecryptBytes(library.ID, member.String(), objectClass, immutableObjectID)
-		if err != nil {
-			http.Error(w, notFoundMessage, http.StatusNotFound)
-			return
-		}
-		http.ServeContent(w, r, name, modTime, bytes.NewReader(plain))
+		h.serveEncryptedLibraryFile(w, r, library.ID, member, info.Size(), name, modTime, notFoundMessage, objectClass, immutableObjectID)
 		return
 	}
 	if err := serveRooted(w, r, name, member, modTime); err != nil {
 		http.Error(w, notFoundMessage, http.StatusNotFound)
 		return
 	}
+}
+
+// maxBufferedEncryptedRangeBytes caps the ciphertext a Range request may have
+// decrypted whole when the decryptor cannot stream (CORE-0598). Authenticated
+// ciphertext is never shorter than its plaintext, so the cap also bounds the
+// plaintext buffer.
+const maxBufferedEncryptedRangeBytes = 8 << 20
+
+// serveEncryptedLibraryFile serves one Encrypted Library member. A streaming
+// decryptor reads the root-opened ciphertext descriptor and decrypts only the
+// chunks a request covers, so a Range request costs its own chunks rather than
+// the whole object, and the bytes come from the entry that was checked. A
+// decryptor without that extension decrypts the object whole into memory; a
+// Range request against ciphertext above maxBufferedEncryptedRangeBytes is then
+// refused before anything is decrypted.
+func (h *Handler) serveEncryptedLibraryFile(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, member rootedPath, ciphertextSize int64, name string, modTime time.Time, notFoundMessage, objectClass, immutableObjectID string) {
+	if h.encryptedBytes == nil {
+		http.Error(w, notFoundMessage, http.StatusNotFound)
+		return
+	}
+	if streaming, ok := h.encryptedBytes.(EncryptedFileReadSeeker); ok {
+		ciphertext, _, err := openRooted(member)
+		if err != nil {
+			http.Error(w, notFoundMessage, http.StatusNotFound)
+			return
+		}
+		defer ciphertext.Close()
+		plain, err := streaming.OpenDecryptFile(libraryID, ciphertext, objectClass, immutableObjectID)
+		if err != nil {
+			http.Error(w, notFoundMessage, http.StatusNotFound)
+			return
+		}
+		defer plain.Close()
+		http.ServeContent(w, r, name, modTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: plain})
+		return
+	}
+	if r.Header.Get("Range") != "" && ciphertextSize > maxBufferedEncryptedRangeBytes {
+		http.Error(w, "encrypted range requests unavailable", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	plain, err := h.encryptedBytes.DecryptBytes(libraryID, member.String(), objectClass, immutableObjectID)
+	if err != nil {
+		http.Error(w, notFoundMessage, http.StatusNotFound)
+		return
+	}
+	http.ServeContent(w, r, name, modTime, bytes.NewReader(plain))
 }
 
 // grantFile resolves the Media File a playback grant addresses: the live file
@@ -2084,7 +2121,7 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if library.Encrypted {
-		h.serveEncryptedDirect(w, r, library.ID, file, f, stripMeta)
+		h.serveEncryptedDirect(w, r, library.ID, file, f, info.ModTime(), stripMeta)
 		return
 	}
 
@@ -2123,7 +2160,10 @@ func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback 
 	return view, true
 }
 
-func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File, stripMeta bool) {
+// serveEncryptedDirect serves direct play on an Encrypted Library. modTime is
+// the opened file's, the same date a plaintext response carries, so
+// If-Modified-Since revalidates encrypted media too (CORE-0598).
+func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File, modTime time.Time, stripMeta bool) {
 	// The persisted content fingerprint is the immutable object identity.
 	if h.encryptedBytes == nil || file.ContentFingerprint == "" {
 		http.Error(w, "media unavailable", http.StatusNotFound)
@@ -2148,7 +2188,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 				return
 			}
 		}
-		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
+		http.ServeContent(w, r, filepath.Base(file.Path), modTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
 		return
 	}
 	if r.Header.Get("Range") != "" {
@@ -2172,7 +2212,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 			return
 		}
 	}
-	http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
+	http.ServeContent(w, r, filepath.Base(file.Path), modTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
 }
 
 // directMediaContentType resolves a known media MIME type from the cataloged

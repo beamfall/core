@@ -1750,6 +1750,73 @@ func TestHLSPrecomputedEncryptedLibraryDecryptsDerivativeBytes(t *testing.T) {
 	}
 }
 
+// TestHLSPrecomputedEncryptedLibraryStreamsRange: with a streaming decryptor a
+// Range request on an encrypted derivative reads the root-opened ciphertext
+// through the streaming reader and never decrypts the whole object (CORE-0598).
+func TestHLSPrecomputedEncryptedLibraryStreamsRange(t *testing.T) {
+	handler, token, _ := newPrecomputedHLSTestHandler(t, "session-default", "media-alpha", false)
+	if err := handler.store.SetLibraryBacking(context.Background(), "library-local", false, true); err != nil {
+		t.Fatalf("SetLibraryBacking: %v", err)
+	}
+	decryptor := &fakeEncryptedStreamingDecryptor{
+		fakeEncryptedByteDecryptor: fakeEncryptedByteDecryptor{body: []byte("decrypted segment")},
+	}
+	handler.SetEncryptedBytes(decryptor)
+	req := httptest.NewRequest(http.MethodGet, "/api/media/hls/"+token+"/720p/seg00000.m4s", nil)
+	req.Header.Set("Range", "bytes=10-16")
+	rec := httptest.NewRecorder()
+
+	handler.HLS(rec, req)
+
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("status = %d, want 206: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.String() != "segment" {
+		t.Fatalf("body = %q, want decrypted range", rec.Body.String())
+	}
+	if decryptor.openCalls != 1 || decryptor.calls != 0 {
+		t.Fatalf("open calls = %d, buffered decrypt calls = %d; want one streaming open and no whole-object decrypt", decryptor.openCalls, decryptor.calls)
+	}
+	if decryptor.objectClass != encryptedClassGeneratedAsset || decryptor.objectID == "" {
+		t.Fatalf("object identity = %q/%q, want the generated-asset class and the rendition member id", decryptor.objectClass, decryptor.objectID)
+	}
+}
+
+// TestHLSPrecomputedEncryptedLibraryRefusesLargeBufferedRange: without a
+// streaming decryptor, a Range request against ciphertext above the buffered cap
+// is refused before any decrypt, so many small ranges cannot each cost a
+// whole-object decrypt into memory (CORE-0598). A whole-object GET still serves.
+func TestHLSPrecomputedEncryptedLibraryRefusesLargeBufferedRange(t *testing.T) {
+	handler, token, cacheDir := newPrecomputedHLSTestHandler(t, "session-default", "media-alpha", false)
+	if err := handler.store.SetLibraryBacking(context.Background(), "library-local", false, true); err != nil {
+		t.Fatalf("SetLibraryBacking: %v", err)
+	}
+	// A sparse file: the size is what the cap reads, not the contents.
+	if err := os.Truncate(filepath.Join(cacheDir, "720p", "seg00000.m4s"), maxBufferedEncryptedRangeBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	decryptor := &fakeEncryptedByteDecryptor{body: []byte("decrypted segment")}
+	handler.SetEncryptedBytes(decryptor)
+	req := httptest.NewRequest(http.MethodGet, "/api/media/hls/"+token+"/720p/seg00000.m4s", nil)
+	req.Header.Set("Range", "bytes=10-16")
+	rec := httptest.NewRecorder()
+
+	handler.HLS(rec, req)
+
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("status = %d, want 416: %s", rec.Code, rec.Body.String())
+	}
+	if decryptor.calls != 0 {
+		t.Fatalf("decryptor calls = %d, want 0 before refusing the range", decryptor.calls)
+	}
+
+	whole := httptest.NewRecorder()
+	handler.HLS(whole, httptest.NewRequest(http.MethodGet, "/api/media/hls/"+token+"/720p/seg00000.m4s", nil))
+	if whole.Code != http.StatusOK || whole.Body.String() != "decrypted segment" {
+		t.Fatalf("whole-object status = %d body = %q, want 200 with the decrypted object", whole.Code, whole.Body.String())
+	}
+}
+
 // TestHLSPrecomputedRenditionGatesSegmentAndRange proves Stream Token Verify and
 // the Reveal contract run BEFORE any segment or range bytes are served — not
 // only before the playlist. A wrong-target token and a relocked restricted
