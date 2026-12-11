@@ -500,6 +500,11 @@
     "tier": "session"
   },
   {
+    "field": "feedsettings",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "fixmatch",
     "effect": "write",
     "tier": "session"
@@ -1661,6 +1666,16 @@
   },
   {
     "field": "setfavorite",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setfeeddirectorycredential",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setfeedsettings",
     "effect": "write",
     "tier": "session"
   },

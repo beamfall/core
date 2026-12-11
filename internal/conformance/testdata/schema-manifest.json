@@ -520,6 +520,11 @@
     "tier": "session"
   },
   {
+    "field": "feedsettings",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "fetchpluginregistrykeys",
     "effect": "read",
     "tier": "admin"
@@ -1756,6 +1761,16 @@
   },
   {
     "field": "setfavorite",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setfeeddirectorycredential",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setfeedsettings",
     "effect": "write",
     "tier": "session"
   },

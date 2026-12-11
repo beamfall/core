@@ -124,15 +124,12 @@ func publicFeedURL(raw string) bool {
 	return parsed.Scheme == "http" || parsed.Scheme == "https"
 }
 
-// downloadPolicyVariables reads downloadPolicy and latestN. A missing policy
-// is the default (latest, N=3).
-func downloadPolicyVariables(req request, required bool) (store.SubscriptionPolicy, error) {
+// downloadPolicyVariables reads the required downloadPolicy and latestN.
+// Latest without a count keeps the default N=3.
+func downloadPolicyVariables(req request) (store.SubscriptionPolicy, error) {
 	policy := store.DownloadPolicy(trimmedVariable(req, "downloadPolicy"))
 	if policy == "" {
-		if required {
-			return store.SubscriptionPolicy{}, clientError("downloadPolicy is required")
-		}
-		policy = store.DownloadPolicyLatest
+		return store.SubscriptionPolicy{}, clientError("downloadPolicy is required")
 	}
 	switch policy {
 	case store.DownloadPolicyLatest, store.DownloadPolicyNewOnly, store.DownloadPolicyEverything, store.DownloadPolicyStreamOnly:
@@ -166,8 +163,8 @@ func confirmEverything(req request, policy store.SubscriptionPolicy, catalogByte
 }
 
 func (h *Handler) followFeed(ctx context.Context, scope auth.Scope, req request) (SubscriptionInfo, error) {
-	if !canFollowFeeds(scope) {
-		return SubscriptionInfo{}, clientError("adult profile required to follow feeds")
+	if err := h.mayFollowFeeds(ctx, scope, "follow feeds"); err != nil {
+		return SubscriptionInfo{}, err
 	}
 	feedURL := strings.TrimSpace(stringVar(req, "feedURL"))
 	if feedURL == "" {
@@ -176,7 +173,7 @@ func (h *Handler) followFeed(ctx context.Context, scope auth.Scope, req request)
 	if !publicFeedURL(feedURL) {
 		return SubscriptionInfo{}, clientError("feedURL must be a public http or https address")
 	}
-	policy, err := downloadPolicyVariables(req, false)
+	policy, err := h.requestedOrDefaultPolicy(ctx, req)
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}
@@ -345,6 +342,28 @@ func feedRootKey(root string) string {
 	return strings.ToLower(filepath.Clean(root))
 }
 
+// autoFeedRoot is the automatic folder for a Manager-added feed, or blank
+// when the Library has no roots yet, which keeps the blank root as before.
+func (h *Handler) autoFeedRoot(ctx context.Context, library store.LibraryID, title, feedURL string) (string, error) {
+	roots, err := h.store.LibraryRoots(ctx, library)
+	if err != nil || len(roots) == 0 {
+		return "", err
+	}
+	if strings.TrimSpace(title) == "" {
+		title = feedFolderFallback(feedURL)
+	}
+	return h.followRoot(ctx, library, title)
+}
+
+// feedFolderFallback names a feed's folder when it has no title: its host.
+func feedFolderFallback(feedURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(feedURL))
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
+}
+
 // sanitizeFeedFolder makes a feed title a safe folder name: letters and
 // digits kept, runs of separators collapsed, anything else a hyphen.
 func sanitizeFeedFolder(title string) string {
@@ -407,7 +426,7 @@ func (h *Handler) setSubscriptionDownloadPolicy(ctx context.Context, scope auth.
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}
-	policy, err := downloadPolicyVariables(req, true)
+	policy, err := downloadPolicyVariables(req)
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}

@@ -108,6 +108,7 @@ var resultTypes = map[string]any{
 	"navoverride":                   NavOverrideInfo{},        // WEB-5J (ADR-0061 §Layout editor): current override blob
 	"navoverridehistory":            NavOverrideHistoryInfo{}, // WEB-5J (ADR-0061 §Layout editor): audit-log entry shape
 	"subscriptions":                 SubscriptionInfo{},
+	"feedsettings":                  FeedSettingsInfo{},
 	"subscriptionentries":           SubscriptionEntryInfo{},
 	"subscriptionfollow":            FollowInfo{},
 	"followfeed":                    SubscriptionInfo{},
@@ -303,6 +304,8 @@ var resultTypes = map[string]any{
 	"setfollownewentryroute":             FollowInfo{},
 	"refreshsubscription":                SubscriptionRefreshInfo{},
 	"refreshallsubscriptions":            SubscriptionRefreshAllInfo{},
+	"setfeedsettings":                    FeedSettingsInfo{},
+	"setfeeddirectorycredential":         FeedSettingsInfo{},
 	"associatesubscriptionentry":         SubscriptionEntryAssociationInfo{},
 	"setmute":                            MuteResult{},
 	"clearmute":                          MuteResult{},

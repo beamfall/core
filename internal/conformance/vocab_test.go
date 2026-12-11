@@ -154,15 +154,16 @@ var vocabAllowedLines = map[string][]vocabAllowed{
 	"cmd/beamfall/hooks_shared.go": {
 		{"audiobook", `github.com/beamfall/plugin-audiobook`},
 		{"podcasts", `github.com/beamfall/plugin-podcasts`},
+	},
+	"cmd/beamfall/feed_directory_credentials.go": {
 		{"podcast", `podcast-index-key`},
 		{"podcast", `podcast-index-secret`},
+		{"podcast", `podcast index`},
 	},
 	"cmd/beamfall/feed_trending.go": {
 		{"podcasts", `api.podcastindex.org/api/1.0/podcasts/trending`},
 		{"podcasts", `/podcasts/top/%d/podcasts.json`},
 		{"podcast", `entity=podcast`},
-		{"podcast", `podcast-index-key`},
-		{"podcast", `podcast-index-secret`},
 	},
 	"internal/conductor/conductor.go": {
 		{"podcast", `queue composition stays plugin-owned (music/podcast)`},

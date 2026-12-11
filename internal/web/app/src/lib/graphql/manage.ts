@@ -26,6 +26,7 @@ import type {
   DuplicateGroupInfo,
   EntityFieldInfo,
   EntityRelationDetail,
+  FeedSettingsInfo,
   FieldLockInfo,
   FileChangeInfo,
   FixMatchCandidateInfo,
@@ -1169,7 +1170,7 @@ export async function pinArtworkCandidate(
 // --- Subscriptions (ADR-0030) ---------------------------------------------
 
 const SUBSCRIPTIONS_QUERY =
-  "query Subscriptions($libraryID: String!) { subscriptions(libraryID: $libraryID) { id feedURL title root retentionKind retentionN } }";
+  "query Subscriptions($libraryID: String!) { subscriptions(libraryID: $libraryID) { id libraryID feedURL title root retentionKind retentionN downloadPolicy downloadLatestN entryCount downloadedCount catalogBytes healthStatus lastErrorClass failingSince nextPollAt lastPolledAt retiredAt movedAt followers } }";
 
 /** Subscriptions — the feed Subscriptions for one Library. */
 export async function fetchSubscriptions(libraryID: string): Promise<SubscriptionInfo[]> {
@@ -1204,17 +1205,77 @@ export async function removeSubscription(id: string): Promise<IDRef> {
 }
 
 const ADD_SUBSCRIPTION_MUTATION =
-  "mutation AddSubscription($libraryID: String!, $feedURL: String!, $root: String, $authHeader: String) { addSubscription(libraryID: $libraryID, feedURL: $feedURL, root: $root, authHeader: $authHeader) { id } }";
+  "mutation AddSubscription($libraryID: String!, $feedURL: String!, $root: String, $authHeader: String, $downloadPolicy: String, $latestN: Int) { addSubscription(libraryID: $libraryID, feedURL: $feedURL, root: $root, authHeader: $authHeader, downloadPolicy: $downloadPolicy, latestN: $latestN) { id } }";
 
-/** AddSubscription — add a feed Subscription to a Library. */
+/** AddSubscription — add a feed Subscription to a Library. A blank root lets
+ * the server pick a folder for the show; a missing policy takes the
+ * household default. */
 export async function addSubscription(vars: {
   libraryID: string;
   feedURL: string;
   root?: string | null;
   authHeader?: string | null;
+  downloadPolicy?: string | null;
+  latestN?: number | null;
 }): Promise<IDRef> {
   const data = await graphql<{ addSubscription: IDRef }>(ADD_SUBSCRIPTION_MUTATION, vars);
   return data.addSubscription;
+}
+
+const REFRESH_ALL_SUBSCRIPTIONS_MUTATION =
+  "mutation RefreshAllSubscriptions { refreshAllSubscriptions { refreshed } }";
+
+/** RefreshAllSubscriptions — make every feed due for a poll (Manager). */
+export async function refreshAllSubscriptions(): Promise<number> {
+  const data = await graphql<{ refreshAllSubscriptions: { refreshed: number } }>(
+    REFRESH_ALL_SUBSCRIPTIONS_MUTATION,
+  );
+  return data.refreshAllSubscriptions.refreshed;
+}
+
+const FEED_SETTINGS_FIELDS =
+  "viewerFollowAllowed defaultDownloadPolicy defaultLatestN directoryCredentialSupported directoryCredentialConfigured directoryProvider";
+
+/** FeedSettings — the household feed settings (CORE-2962). */
+export async function fetchFeedSettings(): Promise<FeedSettingsInfo> {
+  const data = await graphql<{ feedSettings: FeedSettingsInfo }>(
+    "query FeedSettings { feedSettings { " + FEED_SETTINGS_FIELDS + " } }",
+  );
+  return data.feedSettings;
+}
+
+/** SetFeedSettings — change any of the household feed settings (Manager). */
+export async function setFeedSettings(patch: {
+  viewerFollowAllowed?: boolean;
+  defaultDownloadPolicy?: string;
+  defaultLatestN?: number;
+}): Promise<FeedSettingsInfo> {
+  const data = await graphql<{ setFeedSettings: FeedSettingsInfo }>(
+    "mutation SetFeedSettings($viewerFollowAllowed: Boolean, $defaultDownloadPolicy: String, $defaultLatestN: Int) { setFeedSettings(viewerFollowAllowed: $viewerFollowAllowed, defaultDownloadPolicy: $defaultDownloadPolicy, defaultLatestN: $defaultLatestN) { " +
+      FEED_SETTINGS_FIELDS +
+      " } }",
+    {
+      viewerFollowAllowed: patch.viewerFollowAllowed ?? null,
+      defaultDownloadPolicy: patch.defaultDownloadPolicy ?? null,
+      defaultLatestN: patch.defaultLatestN ?? null,
+    },
+  );
+  return data.setFeedSettings;
+}
+
+/** SetFeedDirectoryCredential — store the directory key and secret, or clear
+ * both with empty strings. The secret is write-only (Manager). */
+export async function setFeedDirectoryCredential(
+  key: string,
+  secret: string,
+): Promise<FeedSettingsInfo> {
+  const data = await graphql<{ setFeedDirectoryCredential: FeedSettingsInfo }>(
+    "mutation SetFeedDirectoryCredential($key: String!, $secret: String!) { setFeedDirectoryCredential(key: $key, secret: $secret) { " +
+      FEED_SETTINGS_FIELDS +
+      " } }",
+    { key, secret },
+  );
+  return data.setFeedDirectoryCredential;
 }
 
 // --- Collections / Smart Collections (ADR-0001 / ADR-0061) ---------------

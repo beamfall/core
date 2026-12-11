@@ -53,7 +53,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"addsubscription": {
 		{Name: "authHeader", Kind: "string", Optional: true},
+		{Name: "downloadPolicy", Kind: "string", Optional: true},
 		{Name: "feedURL", Kind: "string"},
+		{Name: "latestN", Kind: "number", Optional: true},
 		{Name: "libraryID", Kind: "string"},
 		{Name: "root", Kind: "string", Optional: true},
 		{Name: "title", Kind: "string", Optional: true},
@@ -841,6 +843,16 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "mediaID", Kind: "string", Optional: true},
 	},
 	"refreshallsubscriptions": {},
+	"feedsettings":            {},
+	"setfeedsettings": {
+		{Name: "defaultDownloadPolicy", Kind: "string", Optional: true},
+		{Name: "defaultLatestN", Kind: "number", Optional: true},
+		{Name: "viewerFollowAllowed", Kind: "boolean", Optional: true},
+	},
+	"setfeeddirectorycredential": {
+		{Name: "key", Kind: "string", Optional: true},
+		{Name: "secret", Kind: "string", Optional: true},
+	},
 	"refreshsubscription": {
 		{Name: "id", Kind: "string"},
 	},

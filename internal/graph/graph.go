@@ -3920,6 +3920,8 @@ type SubscriptionInfo struct {
 	NextPollAt     string `json:"nextPollAt,omitempty"`
 	RetiredAt      string `json:"retiredAt,omitempty"`
 	MovedAt        string `json:"movedAt,omitempty"`
+	// Followers counts the Profiles following the feed. Manager reads only.
+	Followers int `json:"followers"`
 }
 
 // SubscriptionRefreshInfo is the viewer-safe refreshSubscription echo: the
@@ -4136,6 +4138,28 @@ func (h *Handler) addSubscription(ctx context.Context, scope auth.Scope, req req
 	if !visible {
 		return SubscriptionInfo{}, clientError("unknown library")
 	}
+	policy, err := h.requestedOrDefaultPolicy(ctx, req)
+	if err != nil {
+		return SubscriptionInfo{}, err
+	}
+	// Everything is never a silent default here: the Console confirms it
+	// per feed through setSubscriptionDownloadPolicy.
+	if policy.Policy == store.DownloadPolicyEverything {
+		return SubscriptionInfo{}, clientError("downloadPolicy everything must be set per feed after adding it")
+	}
+	// A blank root is the automatic folder: the Library's first root plus the
+	// feed's title. A public feed is probed for its title when none is given;
+	// a private one is not, since the probe carries no credential.
+	if strings.TrimSpace(root) == "" {
+		if strings.TrimSpace(title) == "" && !hasAuth && h.feedProber != nil && publicFeedURL(strings.TrimSpace(feedURL)) {
+			if probe, err := h.feedProber.ProbeFeed(ctx, strings.TrimSpace(feedURL)); err == nil {
+				title = strings.TrimSpace(probe.Title)
+			}
+		}
+		if root, err = h.autoFeedRoot(ctx, store.LibraryID(libraryID), title, feedURL); err != nil {
+			return SubscriptionInfo{}, err
+		}
+	}
 	// Persist the row WITHOUT the credential. The auth_ref is set in a second
 	// step because it derives from the server-issued Subscription ID.
 	subscription, err := h.store.AddSubscription(ctx, store.Subscription{
@@ -4145,6 +4169,9 @@ func (h *Handler) addSubscription(ctx context.Context, scope auth.Scope, req req
 		Title:     title,
 	}, time.Now().UTC())
 	if err != nil {
+		return SubscriptionInfo{}, err
+	}
+	if err := h.catalogue().SetSubscriptionDownloadPolicy(ctx, subscription.ID, policy); err != nil {
 		return SubscriptionInfo{}, err
 	}
 	if hasAuth {
@@ -4222,12 +4249,17 @@ func (h *Handler) subscriptions(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return nil, err
 	}
+	followers, err := h.store.SubscriptionFollowerCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	infos := make([]SubscriptionInfo, len(subscriptions))
 	for i, subscription := range subscriptions {
 		info, err := h.subscriptionInfo(ctx, scope, subscription)
 		if err != nil {
 			return nil, err
 		}
+		info.Followers = followers[subscription.ID]
 		infos[i] = info
 	}
 	return infos, nil
@@ -7736,6 +7768,7 @@ var queryFields = map[string]bool{
 	"navoverridehistory":     true, // WEB-5J (ADR-0061 §Layout editor): audit log of prior overrides
 	"subscriptions":          true,
 	"subscriptionentries":    true, // CORE-2957: catalogued feed entries, no enclosure URL
+	"feedsettings":           true, // CORE-2962: household feed defaults; credential presence for Managers
 	"subscriptionfollow":     true, // CORE-2959: the caller's follow state and route
 	"jobs":                   true,
 	"job":                    true,
@@ -8017,6 +8050,8 @@ var mutationFields = map[string]bool{
 	"previewfeed":                        true, // CORE-3672: adult previews a public feed and registers one entry stream, no Subscription
 	"refreshsubscription":                true, // CORE-2955: follower manual feed refresh, rate-limited
 	"refreshallsubscriptions":            true, // CORE-2955: Manager refresh of every feed
+	"setfeedsettings":                    true, // CORE-2962: household feed defaults
+	"setfeeddirectorycredential":         true, // CORE-2962: write-only directory key and secret
 	"runjob":                             true,
 	"runeventscompaction":                true,
 	"jobcancel":                          true,

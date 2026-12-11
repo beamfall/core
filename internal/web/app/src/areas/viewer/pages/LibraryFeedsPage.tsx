@@ -7,6 +7,7 @@ import { displayString } from "@/lib/display";
 import {
   type FeedSubscription,
   type FollowInfo,
+  fetchFeedSettings,
   fetchFeedSubscriptions,
   fetchSubscriptionEntries,
   fetchSubscriptionFollow,
@@ -89,7 +90,25 @@ export function LibraryFeedsPage() {
   const [followedHere, setFollowedHere] = useState<FeedSubscription[]>([]);
   const [attempt, setAttempt] = useState(0);
   const manager = session?.deviceRole === "manager";
-  const canFollow = session?.profile === "adult" || manager;
+  const adult = session?.profile === "adult";
+  // The household can turn following off for everyone but Managers (CORE-2962).
+  const [followAllowed, setFollowAllowed] = useState(true);
+  const canFollow = manager || (adult && followAllowed);
+
+  useEffect(() => {
+    if (manager || !adult) return;
+    let live = true;
+    fetchFeedSettings()
+      .then((settings) => {
+        if (live) setFollowAllowed(settings.viewerFollowAllowed);
+      })
+      .catch(() => {
+        // The server refuses a follow it does not allow; keep the panel.
+      });
+    return () => {
+      live = false;
+    };
+  }, [manager, adult]);
 
   useEffect(() => {
     if (!libraryID) return;
@@ -137,6 +156,9 @@ export function LibraryFeedsPage() {
           heading={displayString(node.title, displayLocale)}
         />
         {canFollow && <FeedFollowPanel libraryID={libraryID} onFollowed={onFollowed} />}
+        {adult && !canFollow && (
+          <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsFollowTurnedOff")}</p>
+        )}
         <section aria-labelledby={listID} className="flex flex-col gap-3">
           <h2 id={listID} className="bf-section-title m-0 text-lg font-semibold">
             {t("feedsListHeading")}
