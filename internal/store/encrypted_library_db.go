@@ -309,6 +309,12 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 	if err := s.flushSourceEndsLocked(ctx, libraryID); err != nil {
 		return err
 	}
+	// Pending audit rows leave the plane before its key is the only way to
+	// read them, so destroying a sealed Library keeps its audit (CORE-3792).
+	// A failed carry leaves the DB usable and unsealed, like the retry above.
+	if err := s.carryEncryptedActivityOutboxLocked(ctx, db); err != nil {
+		return err
+	}
 	db.state = "sealing"
 	var err error
 	if db.reader != nil {
