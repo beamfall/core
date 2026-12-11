@@ -212,12 +212,15 @@ describe("MediaDetailPage", () => {
 
     const assign = screen.queryByRole("button", { name: "Assign…" });
     const edit = screen.queryByRole("link", { name: "Edit metadata" });
+    const markers = screen.queryByRole("link", { name: "Edit markers" });
     if (allowed) {
+      expect(markers).toHaveAttribute("href", "/manage/markers?media=m1");
       expect(assign).toBeEnabled();
       expect(edit).toHaveAttribute("href", "/manage/items/m1");
     } else {
       expect(assign).not.toBeInTheDocument();
       expect(edit).not.toBeInTheDocument();
+      expect(markers).not.toBeInTheDocument();
     }
   });
 

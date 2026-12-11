@@ -807,6 +807,12 @@ export function MediaDetailPage() {
                     >
                       {t("assignEditMetadata")}
                     </Link>
+                    <Link
+                      className={buttonVariants({ variant: "outline", size: "sm" })}
+                      to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
+                    >
+                      {t("markersEdit")}
+                    </Link>
                     <AssignDialog
                       key={mediaId}
                       selection={[{ mediaID: mediaId, title, year: media.year }]}

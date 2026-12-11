@@ -213,8 +213,8 @@ func (h *Handler) groupOrderedSearchRows(ctx context.Context, items []SearchResu
 		group := members[root]
 		sort.SliceStable(group, func(a, b int) bool {
 			left, right := items[group[a]], items[group[b]]
-			if left.Sequence != right.Sequence {
-				return left.Sequence < right.Sequence
+			if ls, rs := orZero(left.Sequence), orZero(right.Sequence); ls != rs {
+				return ls < rs
 			}
 			return left.Index < right.Index
 		})
@@ -898,4 +898,12 @@ func (h *Handler) setLibraryAIIndexing(ctx context.Context, scope auth.Scope, re
 		return nil, err
 	}
 	return h.libraryIndexStatus(ctx, scope)
+}
+
+// orZero reads an optional ordinal, where nil sorts as 0.
+func orZero(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
