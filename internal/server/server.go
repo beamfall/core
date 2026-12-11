@@ -36,6 +36,7 @@ import (
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/moderation"
+	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/pairing"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/reveal"
@@ -61,10 +62,13 @@ type Route struct {
 
 // Server is the HTTP handler for the Beamfall process.
 type Server struct {
-	mux               *http.ServeMux
-	handler           http.Handler
-	routes            []Route
-	accessClasses     map[string]AccessClass
+	mux           *http.ServeMux
+	handler       http.Handler
+	routes        []Route
+	accessClasses map[string]AccessClass
+	// audit records privileged route operations (route_audit.go); nil uses
+	// the default logger.
+	audit             observability.AuditRecorder
 	manifest          *manifest.Service
 	playback          *playback.Service
 	beam              *beam.Service
@@ -1106,6 +1110,9 @@ func (s *Server) handle(method, pattern string, class reveal.SurfaceClass, h htt
 			return
 		}
 		s.requireCompatDecision(next)(w, r)
+	}
+	if routeAudited(method, pattern) {
+		h = s.auditRoute(auditRouteOperation(method, pattern), h)
 	}
 	s.mux.HandleFunc(method+" "+pattern, h)
 }

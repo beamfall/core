@@ -20,6 +20,35 @@ unclassified — a new route cannot ship without a reviewed classification.
 | `admin-automation` | Admin/automation surface authorized by an admin API token. Core currently layers admin authorization onto the private-UI surface via scope rather than dedicated admin-only paths, so no route carries this class today; it exists so a future dedicated admin route is classified and audited deliberately. | Admin API token. |
 | `internal-only` | Unauthenticated ops / bootstrap / loopback: liveness, metrics, AGPL source offer, developer API reference (`/api/docs`), pre-enrollment first-run probe, published moderation contact, RFC 9116 security contact (`/.well-known/security.txt`), root redirect, loopback-only test-fault control. | None (exposes no library content, resolves no session). |
 
+## Privileged route audit
+
+Routes that act with admin or automation authority write `privileged operation`
+audit records (`internal/server/route_audit.go`), as admin GraphQL fields do.
+A route is audited when it is:
+
+- in `adminAuditedRoutes`: the private-ui routes whose handler demands an admin
+  or manager credential, or grants one (setup, promote, admin sign-in, sign-in
+  security, OIDC links, pairing codes and requests, subscription export,
+  artwork and media uploads);
+- classed `admin-automation` (none today);
+- a `/v1` automation mutation: any method but GET on a route that accepts a
+  scoped key or an upload grant (playback control, scans, backups).
+
+Each request writes an `attempt` record before the handler runs and an outcome
+record after it (`success` below 400, `refused` for 4xx, `error` for 5xx or a
+panic). The operation is `http:METHOD PATTERN`. The outcome names the
+credential the handler resolved (session, device, profile, API token or scoped
+key ids, never a secret); a request that resolved none is recorded
+unauthenticated. If the attempt record cannot be written the route answers 503
+`privileged audit unavailable` and the handler does not run. A request the
+access-policy layer refuses (no credential, a foreign origin, a cookie write
+without the CSRF header) never reaches the handler and is not audited here.
+`/api/graphql` audits per
+admin field, and the unmatched-artwork upload audits through its command.
+`internal/server/route_audit_test.go` pins the audited `/v1` set, ties the
+admin list to the management registry's admin and manager routes, and drives
+every audited route through `ServeHTTP`.
+
 ## Private → public promotion rule
 
 The `/v1/` surface is the **only** public line. Promoting a private route to the
