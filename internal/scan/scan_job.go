@@ -216,7 +216,7 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 	var workStarted time.Time
 	tally := newIdentifyTally(checkpoint.Unidentified)
 	result, err := scanFromCheckpoint(withIdentifyTally(ctx, tally), st, prober, grabber, parsers, interactiveSidecarExts, identifier, localExtractors, metadataHydrators, gov, imageDeriver, req, checkpoint, scanStarted, func(checkpoint jobCheckpoint, progress store.JobProgress) error {
-		checkpoint.Unidentified = tally.snapshot()
+		checkpoint.Unidentified = tally.snapshotExcluding(checkpoint.rewalked)
 		data, err := marshalScanCheckpoint(checkpoint)
 		if err != nil {
 			return err
@@ -242,7 +242,7 @@ func runScanJob(ctx context.Context, st *store.Store, prober Prober, grabber Fra
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			if result.interrupted != nil {
 				interrupted := *result.interrupted
-				interrupted.Unidentified = tally.snapshot()
+				interrupted.Unidentified = tally.snapshotExcluding(interrupted.rewalked)
 				latest, _ = marshalScanCheckpoint(interrupted)
 			} else if len(latest) == 0 {
 				latest, _ = marshalScanCheckpoint(checkpoint)
