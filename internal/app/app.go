@@ -1122,6 +1122,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// parking) + the FREEZE-3 import match-pin (rescan respects an operator fix),
 	// then hand the configured service to the scan adapter created above.
 	identifyService.SetAutoStores(st, st)
+	identifyService.SetExternalIDStore(st)
 	autoIdentifier.service = identifyService
 	if err := installLibraryHealthProfile(ctx, st, identifyService, hooks.HydrationMappers, artworkService); err != nil {
 		return nil, err
@@ -3738,6 +3739,9 @@ func registerIdentifyScorers(service *identify.Service, registry *plugin.Registr
 			continue
 		}
 		service.RegisterScorer(pluginID, hook.Scorer, hook.Threshold)
+		for scraperID, scheme := range hook.CandidateIDSchemes {
+			service.BindCandidateIDScheme(pluginID, scraperID, scheme)
+		}
 	}
 }
 

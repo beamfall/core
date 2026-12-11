@@ -106,7 +106,13 @@ func addMusicHooks(hooks *app.Hooks) {
 	hooks.HydrationMappers[music.PluginID] = musicHydrationMapper{}
 	// Music candidates rank by the plugin's own scorer and auto-apply cut;
 	// without it they fell to the default scorer (CORE-1206).
-	hooks.IdentifyScorers[music.PluginID] = app.IdentifyScorerHook{Scorer: music.NewScorer(), Threshold: music.AutoApplyThreshold}
+	// An embedded MusicBrainz recording ID decides which recording applies:
+	// the musicbrainz scraper's candidate IDs are recording MBIDs (CORE-3027).
+	hooks.IdentifyScorers[music.PluginID] = app.IdentifyScorerHook{
+		Scorer:             music.NewScorer(),
+		Threshold:          music.AutoApplyThreshold,
+		CandidateIDSchemes: map[string]string{"musicbrainz": music.SchemeMusicBrainzRecording},
+	}
 	// With no provider artwork an album shows the cover of its first track
 	// that has one, and an artist the cover of one of its albums, else of a
 	// track it appears on. Albums come first so artists see this sweep's covers.
