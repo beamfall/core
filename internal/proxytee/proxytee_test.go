@@ -821,6 +821,37 @@ func TestRangedRequestsNeverWritePartial(t *testing.T) {
 	}
 }
 
+// CORE-3046: one viewer's full GET promotes the copy and drops the
+// registration; another viewer's unexpired token must keep seeking, now from
+// the archive rather than a 404.
+func TestPromotedArchiveServesOutstandingTokens(t *testing.T) {
+	h := newHarness(t)
+	first, second := h.proxyToken(t), h.proxyToken(t)
+
+	full := httptest.NewRecorder()
+	h.svc.ServeProxy(full, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+first, nil))
+	if full.Code != http.StatusOK || h.svc.Registered(h.mediaID) {
+		t.Fatalf("full GET status = %d, registered = %v; want 200 and a promoted copy", full.Code, h.svc.Registered(h.mediaID))
+	}
+	if _, err := os.Stat(h.archivePath); err != nil {
+		t.Fatalf("archive copy missing after promotion: %v", err)
+	}
+
+	seek := httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+second, nil)
+	seek.Header.Set("Range", "bytes=10-19")
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, seek)
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("seek after promotion status = %d, want 206: %s", rec.Code, rec.Body.String())
+	}
+	if got, want := rec.Body.String(), string(enclosureBody[10:20]); got != want {
+		t.Fatalf("seek body = %q, want %q", got, want)
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "sandbox") {
+		t.Fatalf("archive response CSP = %q, want the proxy sandbox", got)
+	}
+}
+
 func TestConcurrentFullRequestsHaveOneArchiveOwner(t *testing.T) {
 	h := newHarness(t)
 	peerBody := []byte(strings.Repeat("peer-multichunk-", 8192))

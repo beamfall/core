@@ -132,6 +132,40 @@ func TestInfoReportsFeedStreamUnavailableWhenRegistrationFails(t *testing.T) {
 	}
 }
 
+// CORE-3047: a file-less entry is judged against the receiver's capabilities
+// before its origin is registered; raw FLAC never reaches an AAC-only receiver.
+func TestInfoJudgesFeedEnclosureAgainstReceiverCapabilities(t *testing.T) {
+	aacOnly := CapabilityProfile{Containers: []string{"m4a", "mp4"}, AudioCodecs: []AudioCodecCap{{Codec: "aac"}}}
+	for _, tc := range []struct {
+		enclosureType string
+		wantDecision  Decision
+	}{
+		{"audio/flac", DecisionUnavailable},
+		{"audio/mp4", DecisionDirectPlay},
+		{"application/x-unknown", DecisionDirectPlay},
+	} {
+		t.Run(tc.enclosureType, func(t *testing.T) {
+			service, scope := newTestService(t, "session-default")
+			registrar := &fakeFeedRegistrar{mediaID: "media-alpha"}
+			entries := feedEntryFor("")
+			entries.entry.EnclosureType = tc.enclosureType
+			service.feedEntries = entries
+			service.SetFeedStreams(registrar)
+
+			resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: "media-alpha", CapabilityProfile: aacOnly})
+			if err != nil {
+				t.Fatalf("Info: %v", err)
+			}
+			if resp.Decision != tc.wantDecision {
+				t.Fatalf("Decision = %q reason %q, want %q", resp.Decision, resp.Reason, tc.wantDecision)
+			}
+			if tc.wantDecision == DecisionUnavailable && (resp.Reason != ReasonFeedStreamUnavailable || len(resp.Streams) != 0 || len(registrar.calls) != 0) {
+				t.Fatalf("refusal = reason %q, %d streams, %d registrations; want %q with no stream or registration", resp.Reason, len(resp.Streams), len(registrar.calls), ReasonFeedStreamUnavailable)
+			}
+		})
+	}
+}
+
 func TestInfoKeepsDirectPathForDownloadedFeedEntry(t *testing.T) {
 	service, scope := newTestService(t, "session-default")
 	mediaID := seedAudio(t, service, "fingerprint-downloaded-entry")
