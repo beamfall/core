@@ -199,6 +199,7 @@ describe("Timeline Library pivots (CORE-2985)", () => {
       "Recommended",
       "Collections",
       "Categories",
+      "Places",
     ]);
     expect(screen.getByRole("link", { name: "Timeline" })).toHaveAttribute("aria-current", "page");
   });
@@ -306,5 +307,32 @@ describe("Following pivot (CORE-3036)", () => {
     renderPivots();
     await screen.findByRole("link", { name: "Recommended" });
     expect(screen.queryByRole("link", { name: "Following" })).toBeNull();
+  });
+});
+
+describe("Places pivot (CORE-2993)", () => {
+  afterEach(() => {
+    session.manifest.libraries = [];
+  });
+
+  it("shows Places for a Photos Library, before Favorites and Following", () => {
+    session.manifest.libraries = [{ id: NODE.libraryID, pluginID: "photos" }];
+    renderAt("/n/library-films/places");
+    const links = screen.getByRole("navigation", { name: "Library views" }).querySelectorAll("a");
+    expect([...links].map((link) => link.textContent)).toEqual([
+      "Timeline",
+      "Recommended",
+      "Collections",
+      "Categories",
+      "Places",
+    ]);
+    expect(screen.getByRole("link", { name: "Places" })).toHaveAttribute("aria-current", "page");
+    expect(pivotOfPath("/n/library-films/places")).toBe("/places");
+  });
+
+  it("hides Places for any other Library", () => {
+    session.manifest.libraries = [{ id: NODE.libraryID, pluginID: "films" }];
+    renderAt("/n/library-films");
+    expect(screen.queryByRole("link", { name: "Places" })).toBeNull();
   });
 });

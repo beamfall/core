@@ -1,6 +1,7 @@
 import { graphql } from "@/lib/api";
 import { displayString } from "@/lib/display";
 import type { DisplayString, SourceItem } from "@/lib/graphql/types";
+import { onViewerCacheClear } from "@/lib/viewerCache";
 import { readEngagementEpoch } from "../actions/engagementSync";
 import {
   browseStateParams,
@@ -139,11 +140,19 @@ export function cachedLibraryEntities(
   return entry && entry.epoch === readEngagementEpoch() ? entry.page : undefined;
 }
 
+// Bumped by every clear, so a read that began before it (another profile's,
+// across a sign-out or profile switch) never lands in the cache after it.
+let entityGeneration = 0;
+
 /** Drops every cached libraryEntities read. */
 export function clearLibraryEntitiesCache(): void {
+  entityGeneration += 1;
   entityCache.clear();
   entityReads.clear();
 }
+
+// The cache is not keyed by identity: drop it whenever the viewer cache is.
+onViewerCacheClear(clearLibraryEntitiesCache);
 
 /**
  * Reads one libraryEntities page and caches it. Callers asking for the same
@@ -162,8 +171,10 @@ export function fetchLibraryEntities(
   const readKey = `${epoch}:${key}`;
   let read = entityReads.get(readKey);
   if (!read) {
+    const generation = entityGeneration;
     read = readLibraryEntities(request)
       .then((page) => {
+        if (generation !== entityGeneration) return page;
         rememberLibraryEntities(key, epoch, page);
         if (!request.kind && page.kind) {
           rememberLibraryEntities(

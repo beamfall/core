@@ -1,0 +1,100 @@
+/* The Places pivot (CORE-2993): countries as quiet headings, each city a row
+ * with its cover first, then the name and a muted photo count. Spacing
+ * 4/8/12/16 and --radius-card only; motion is the token hover and focus ring,
+ * removed under reduce-motion. No effect code: visual effects belong to
+ * Oscillux. */
+
+[data-register="viewer"] .bf-places {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-register="viewer"] .bf-places-country {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-register="viewer"] .bf-places-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+[data-register="viewer"] .bf-places-count {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+[data-register="viewer"] .bf-places-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+[data-register="viewer"] .bf-place-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-place-row:hover {
+  background: var(--bg-raised);
+}
+
+[data-register="viewer"] .bf-place-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+[data-register="viewer"] .bf-place-cover {
+  flex: none;
+  width: 96px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--library-accent, var(--accent)) 12%, var(--bg-surface));
+}
+
+[data-register="viewer"] .bf-place-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+[data-register="viewer"] .bf-place-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+[data-register="viewer"] .bf-place-city {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-register="viewer"] .bf-place-row {
+    transition: none;
+  }
+}
