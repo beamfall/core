@@ -4,6 +4,7 @@ import {
   filmstripWindow,
   isClipClass,
   isImageClass,
+  motionPartURL,
   nextZoom,
   trashStepTarget,
   viewerNeighbours,
@@ -75,5 +76,27 @@ describe("imageViewer helpers", () => {
     expect(isImageClass("video")).toBe(false);
     expect(isClipClass("video")).toBe(true);
     expect(isClipClass(undefined)).toBe(false);
+  });
+});
+
+describe("motionPartURL (CORE-2987)", () => {
+  const stream = { kind: "direct-play", url: "/api/media/direct/tok?x=1" };
+
+  it("addresses the motion Part on the still's direct stream", () => {
+    const info = {
+      mediaClass: "image",
+      streams: [stream],
+      parts: [
+        { ordinal: 0, selector: "s0" },
+        { ordinal: 1, selector: "s/1", partRole: "motion" },
+      ],
+    };
+    expect(motionPartURL(info)).toBe("/api/media/direct/tok/parts/s%2F1?x=1");
+  });
+
+  it("is empty when the still has no motion Part or no direct stream", () => {
+    expect(motionPartURL({ streams: [stream], parts: [{ ordinal: 0, selector: "s0" }] })).toBe("");
+    expect(motionPartURL({ streams: [stream] })).toBe("");
+    expect(motionPartURL({ parts: [{ ordinal: 1, selector: "s1", partRole: "motion" }] })).toBe("");
   });
 });

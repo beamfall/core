@@ -2235,11 +2235,13 @@ func primaryMediaFileSQL(ctx context.Context, db *sql.DB, id MediaID) (MediaFile
 	// A Media may now have many files (Versions x Parts, ADR-0009 §2); the
 	// primary is the first in (version_label, part_ordinal) order — the default
 	// Version's first Part — so the choice is deterministic, not whichever row
-	// SQLite returns first.
+	// SQLite returns first. A still's motion Part is never the primary: while
+	// the still is missing the Media has none, so no reader serves the clip as
+	// the still (ADR-0045 A.2 §3).
 	err := db.QueryRowContext(ctx, `
 		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, last_seen_at_ms, size_bytes, mtime_ms
 		FROM media_file
-		WHERE media_id = ? AND missing_at_ms IS NULL
+		WHERE media_id = ? AND missing_at_ms IS NULL AND part_role = ''
 		ORDER BY version_label, part_ordinal
 		LIMIT 1
 	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS)

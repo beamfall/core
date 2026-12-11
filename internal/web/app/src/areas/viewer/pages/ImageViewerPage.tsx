@@ -1,6 +1,8 @@
 import {
   ChevronLeft,
   ChevronRight,
+  CirclePlay,
+  CircleStop,
   FolderPlus,
   Heart,
   ImageIcon,
@@ -31,6 +33,7 @@ import { artworkBucketURL } from "../lib/artwork";
 import {
   clampZoom,
   fetchDirectStream,
+  fetchMotionStream,
   filmstripWindow,
   isClipClass,
   isImageClass,
@@ -64,10 +67,19 @@ import {
 // inline from its direct stream (CORE-2977). On a manager device, Delete moves
 // the item to the server trash and offers Undo. The chrome (bar, step buttons,
 // filmstrip) hides when the pointer goes idle; show and hide are plain CSS,
-// with no transition (effects come only from Oscillux).
+// with no transition (effects come only from Oscillux). A still with a motion
+// clip (ADR-0045 A.2, CORE-2987) offers Play motion, which fetches the clip's
+// Part only when pressed and plays it muted over the still.
 
 type Loaded = { id: string; media: GenericMediaInfo | null };
 type Original = { id: string; url: string; state: "loading" | "ready" | "failed" };
+/** A still's motion clip: playing or stopped once fetched; shown once its first frame plays. */
+type Motion = {
+  id: string;
+  url: string;
+  state: "loading" | "playing" | "stopped" | "failed";
+  shown?: boolean;
+};
 type Toast = {
   kind: "trashed" | "trashFailed" | "restoreFailed";
   id: string;
@@ -100,6 +112,8 @@ export function ImageViewerPage() {
   const [favoritePending, setFavoritePending] = useState<ReadonlySet<string>>(() => new Set());
   const favoriteInFlight = useRef(new Set<string>());
   const [original, setOriginal] = useState<Original | null>(null);
+  const [motion, setMotion] = useState<Motion | null>(null);
+  const motionRequest = useRef(0);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [rotation, setRotation] = useState(0);
@@ -166,6 +180,8 @@ export function ImageViewerPage() {
     setOffset({ x: 0, y: 0 });
     setRotation(0);
     setClipPlaying(false);
+    setMotion(null);
+    motionRequest.current += 1;
     // Leaving an item drops its stream, which ends its playback session, and
     // supersedes a stream request still in flight.
     if (streamItem.current !== mediaId) {
@@ -252,6 +268,56 @@ export function ImageViewerPage() {
     if (!originalID) return;
     return () => endPlayback(originalID);
   }, [originalID]);
+
+  // Fetching a motion clip opens a playback session too: close it on leaving.
+  const motionID = motion?.id;
+  useEffect(() => {
+    if (!motionID) return;
+    return () => endPlayback(motionID);
+  }, [motionID]);
+
+  const hasMotion = !!media && isImageClass(media.mediaClass) && !!media.motionPart;
+  const motionHere = motion && motion.id === mediaId ? motion : null;
+  const motionActive = motionHere?.state === "loading" || motionHere?.state === "playing";
+  const toggleMotion = useCallback(() => {
+    if (!mediaId || !hasMotion) return;
+    const id = mediaId;
+    if (motionActive && motionHere) {
+      setMotion({ ...motionHere, state: "stopped", shown: false });
+      return;
+    }
+    if (motionHere?.url) {
+      setMotion({ ...motionHere, state: "playing" });
+      return;
+    }
+    const request = ++motionRequest.current;
+    setMotion({ id, url: "", state: "loading" });
+    fetchMotionStream(id).then(
+      (url) => {
+        if (request !== motionRequest.current) {
+          if (currentId.current !== id) endPlayback(id);
+          return;
+        }
+        setMotion((current) =>
+          current?.id === id
+            ? {
+                id,
+                url,
+                state: !url ? "failed" : current.state === "stopped" ? "stopped" : "playing",
+              }
+            : current,
+        );
+      },
+      (err) => {
+        if (request !== motionRequest.current) return;
+        if (err instanceof ApiError && isRevealTerminalStatus(err.status)) {
+          setTerminal(true);
+          resetIdentityEpoch();
+        }
+        setMotion((current) => (current?.id === id ? { id, url: "", state: "failed" } : current));
+      },
+    );
+  }, [hasMotion, mediaId, motionActive, motionHere]);
 
   const ensureOriginal = useCallback(() => {
     if (!mediaId || !media || (original && original.id === mediaId)) return;
@@ -571,6 +637,7 @@ export function ImageViewerPage() {
       : null;
   const strip = filmstripWindow(items, index);
   const clipFailed = clip && originalHere?.state === "failed";
+  const motionShown = motionHere?.state === "playing" && !!motionHere.shown;
 
   return (
     <main
@@ -628,6 +695,18 @@ export function ImageViewerPage() {
             >
               <RotateCw aria-hidden />
             </button>
+            {hasMotion && (
+              <button
+                type="button"
+                className="bf-image-viewer-button"
+                onClick={toggleMotion}
+                disabled={motionHere?.state === "failed"}
+                aria-pressed={motionActive}
+                aria-label={t(motionActive ? "imageViewerStopMotion" : "imageViewerPlayMotion")}
+              >
+                {motionActive ? <CircleStop aria-hidden /> : <CirclePlay aria-hidden />}
+              </button>
+            )}
           </>
         )}
         {isManager && (
@@ -695,7 +774,7 @@ export function ImageViewerPage() {
               transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale}) rotate(${rotation}deg)`,
             }}
           >
-            {derivative && !showOriginal && (
+            {derivative && !showOriginal && !motionShown && (
               <img key={derivative} src={derivative} alt={title} draggable={false} />
             )}
             {clip && originalHere?.url && originalHere.state !== "failed" && (
@@ -729,7 +808,7 @@ export function ImageViewerPage() {
                 key={originalHere.url}
                 src={originalHere.url}
                 alt={showOriginal ? title : ""}
-                hidden={!showOriginal}
+                hidden={!showOriginal || motionShown}
                 draggable={false}
                 data-original="true"
                 onLoad={() =>
@@ -744,7 +823,38 @@ export function ImageViewerPage() {
                 }
               />
             )}
-            {media && !derivative && !showOriginal && (
+            {motionHere?.state === "playing" && motionHere.url && (
+              <video
+                key={motionHere.url}
+                src={motionHere.url}
+                aria-label={title}
+                hidden={!motionHere.shown}
+                muted
+                playsInline
+                autoPlay
+                data-motion="true"
+                onPlaying={() =>
+                  setMotion((current) =>
+                    current?.url === motionHere.url ? { ...current, shown: true } : current,
+                  )
+                }
+                onEnded={() =>
+                  setMotion((current) =>
+                    current?.url === motionHere.url
+                      ? { ...current, state: "stopped", shown: false }
+                      : current,
+                  )
+                }
+                onError={() =>
+                  setMotion((current) =>
+                    current?.url === motionHere.url
+                      ? { ...current, state: "failed", shown: false }
+                      : current,
+                  )
+                }
+              />
+            )}
+            {media && !derivative && !showOriginal && !motionShown && (
               <ImageIcon
                 aria-hidden
                 data-glyph="image"
@@ -774,10 +884,14 @@ export function ImageViewerPage() {
                 {t("imageViewerOpenInPlayer")}
               </button>
             </div>
+          ) : failed || originalHere?.state === "failed" ? (
+            <p className="bf-image-viewer-notice" role="status">
+              {t("imageViewerOriginalUnavailable")}
+            </p>
           ) : (
-            (failed || originalHere?.state === "failed") && (
+            motionHere?.state === "failed" && (
               <p className="bf-image-viewer-notice" role="status">
-                {t("imageViewerOriginalUnavailable")}
+                {t("imageViewerMotionUnavailable")}
               </p>
             )
           )}
