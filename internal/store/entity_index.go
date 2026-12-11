@@ -587,6 +587,7 @@ func (s *Store) SearchEntities(ctx context.Context, filter LibraryFilter, query 
 		return nil, err
 	}
 	var visible []LibraryID
+	var visibleLibraries []Library
 	restricted := map[LibraryID]bool{}
 	for _, library := range libraries {
 		if library.IsRestricted {
@@ -594,12 +595,20 @@ func (s *Store) SearchEntities(ctx context.Context, filter LibraryFilter, query 
 		}
 		if libraryVisible(library, filter) {
 			visible = append(visible, library.ID)
+			visibleLibraries = append(visibleLibraries, library)
 		}
 	}
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
-	items, err := s.fuzzySearchEntitiesLocked(ctx, visible, restricted, query, limit, "", nil)
+	// Entities the browse ceiling hides from libraryEntities are not matched
+	// either, so a title never reaches a scope that sees none of its Media
+	// (CORE-3832).
+	hidden, err := s.libraryEntitiesHiddenInLocked(ctx, filter, visibleLibraries)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.fuzzySearchEntitiesLocked(ctx, visible, restricted, hidden, query, limit, "", nil)
 	if err != nil {
 		return nil, err
 	}

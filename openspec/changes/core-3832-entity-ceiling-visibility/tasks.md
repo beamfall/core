@@ -2,5 +2,6 @@
 - [x] `internal/graph`: pass each declared kind's reach kinds to both `libraryEntities` store reads
 - [x] Store tests: restricted Totals, Total, page, Letters, bylines and child counts; unrestricted, Locked and granted reads unchanged
 - [x] Graph test: reach kinds derived from the plugin's declarations
+- [x] `internal/store`: single-Entity reads, entity search and related groups hide the same Entities; store tests pin them and their agreement with the list
 - [ ] `make gate`
 - [ ] `openspec archive core-3832-entity-ceiling-visibility` after landing
