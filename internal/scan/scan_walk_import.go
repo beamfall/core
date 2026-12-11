@@ -127,7 +127,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	imported := store.ImportMediaFile{
 		LibraryID:          s.req.LibraryID,
 		Path:               path,
-		Title:              titleFromPath(path),
+		Title:              extraDisplayTitle(s.extrasRoot, path, titleFromPath(path)),
 		Container:          containerFromPath(path),
 		Codec:              "h264",
 		ContentFingerprint: stored.ContentFingerprint,
@@ -184,7 +184,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
 		if parsedOK {
-			imported.Title = parsedMediaTitle(s.parser, path, parseProbe, parsed.Title)
+			imported.Title = extraDisplayTitle(s.extrasRoot, path, parsedMediaTitle(s.parser, path, parseProbe, parsed.Title))
 			imported.Year = parsed.Year
 		}
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
@@ -336,7 +336,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	imported := store.ImportMediaFile{
 		LibraryID:          s.req.LibraryID,
 		Path:               path,
-		Title:              titleFromPath(path),
+		Title:              extraDisplayTitle(s.extrasRoot, path, titleFromPath(path)),
 		Container:          containerFromPath(path),
 		Codec:              "h264",
 		ContentFingerprint: fingerprint,
@@ -392,7 +392,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
 		if parsedOK {
-			imported.Title = parsedMediaTitle(s.parser, path, parseProbe, parsed.Title)
+			imported.Title = extraDisplayTitle(s.extrasRoot, path, parsedMediaTitle(s.parser, path, parseProbe, parsed.Title))
 			imported.Year = parsed.Year
 		}
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
