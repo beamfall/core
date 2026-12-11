@@ -82,6 +82,8 @@ function PlayerProfileRow({
   onChanged: () => void;
 }) {
   const t = useT();
+  // The wire type leaves libraryIDs optional; an absent list is no grants.
+  const granted = profile.libraryIDs ?? [];
   return (
     <li className="console-card-pad space-y-4" data-player-profile-id={profile.id}>
       <div className="flex flex-wrap items-center gap-3">
@@ -109,9 +111,9 @@ function PlayerProfileRow({
         <LibraryGrantEditor
           // Remounts only the grant editor when the saved grants change, so
           // unsaved controller edits survive a grant save.
-          key={profile.libraryIDs.join(",")}
+          key={granted.join(",")}
           profileID={profile.id}
-          granted={profile.libraryIDs}
+          granted={granted}
           libraries={libraries.data ?? []}
           failed={libraries.failed && libraries.data === null}
           onChanged={onChanged}

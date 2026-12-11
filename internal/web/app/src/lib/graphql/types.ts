@@ -2519,7 +2519,8 @@ export interface EnforcedFilterProfile {
   id: string;
   name: string;
   kind: string;
-  libraryIDs: string[];
+  /** Not served by the `profiles` read (ProfileSummary carries no grants). */
+  libraryIDs?: string[];
   /** The Profile's remote bitrate cap in bits per second; 0 or absent is no cap (CORE-1717). */
   remoteMaxBitrate?: number;
   certificationCeilings: CertificationCeilingInfo[];
@@ -2537,7 +2538,8 @@ export interface ProfileAdminInfo {
   id: string;
   name: string;
   kind: string;
-  libraryIDs: string[];
+  /** Returned by createProfile/updateProfile; the `profiles` read does not serve it. */
+  libraryIDs?: string[];
   disabled: boolean;
   /** The avatar token (see ProfileSummary.avatar). */
   avatar?: string;

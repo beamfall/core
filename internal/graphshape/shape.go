@@ -1,13 +1,17 @@
 package graphshape
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 )
 
-var timeType = reflect.TypeOf(time.Time{})
+var (
+	timeType      = reflect.TypeOf(time.Time{})
+	marshalerType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+)
 
 // Field is one node in a JSON-shaped reflection tree.
 type Field struct {
@@ -18,6 +22,11 @@ type Field struct {
 	Recursive bool    `json:"recursive,omitempty"`
 	Elem      *Field  `json:"elem,omitempty"`
 	Children  []Field `json:"children,omitempty"`
+	// Open marks an object whose type has its own JSON marshaler: its wire
+	// form may carry fields the reflected Children do not list, so a
+	// selection validator accepts any field below it. It is not part of the
+	// committed schema.
+	Open bool `json:"-"`
 }
 
 // Shape describes v's recursive JSON serialization shape.
@@ -46,10 +55,14 @@ func shape(t reflect.Type, stack []reflect.Type) Field {
 		if slices.Contains(stack, t) {
 			return Field{Kind: "object", Recursive: true}
 		}
-		return Field{Kind: "object", Children: structFields(t, append(stack, t))}
+		return Field{Kind: "object", Children: structFields(t, append(stack, t)), Open: customJSON(t)}
 	default:
 		return Field{Kind: "scalar"}
 	}
+}
+
+func customJSON(t reflect.Type) bool {
+	return t.Implements(marshalerType) || reflect.PointerTo(t).Implements(marshalerType)
 }
 
 func structFields(t reflect.Type, stack []reflect.Type) []Field {

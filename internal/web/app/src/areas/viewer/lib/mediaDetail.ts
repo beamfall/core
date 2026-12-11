@@ -19,7 +19,7 @@ const MEDIA_RELATIONS_QUERY =
   "query MediaRelations($mediaID: String!, $relation: String!) { mediaRelations(mediaID: $mediaID, relation: $relation) { locked media { id title year durationSeconds mediaClass artworkSlots } } }";
 
 const MEDIA_TRACKS_QUERY =
-  "query MediaTracks($mediaID: String!) { mediaTracks(mediaID: $mediaID) { versions { id label videoCodec hdr resolution audioTracks { streamIndex codec language channels default commentary visualImpaired } captionTracks { id format streamIndex language forced sdh visualImpaired commentary title } } } }";
+  "query MediaTracks($mediaID: String!) { mediaTracks(mediaID: $mediaID) { versions { id label videoCodec hdr resolution audioTracks { streamIndex codec language channels default commentary visualImpaired } captionTracks { id format streamIndex language forced sdh visualImpaired commentary } } } }";
 
 const MEDIA_LYRICS_QUERY =
   "query MediaLyrics($mediaID: String!) { mediaLyrics(mediaID: $mediaID) { synced source lines { startMs text } } }";
