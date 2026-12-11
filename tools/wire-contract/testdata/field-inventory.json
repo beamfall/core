@@ -144,8 +144,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -209,7 +211,6 @@
         "failingSince",
         "feedURL",
         "followed",
-        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -416,31 +417,6 @@
         "lastSuccess",
         "updateGateClear",
         "upgradeGate"
-      ]
-    },
-    {
-      "field": "batcheditapply",
-      "effect": "write",
-      "tier": "session",
-      "children": [
-        "error",
-        "field",
-        "mediaID",
-        "ok"
-      ]
-    },
-    {
-      "field": "batcheditpreview",
-      "effect": "read",
-      "tier": "session",
-      "children": [
-        "error",
-        "field",
-        "libraryID",
-        "mediaID",
-        "new",
-        "old",
-        "title"
       ]
     },
     {
@@ -696,21 +672,23 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
       ]
     },
     {
-      "field": "combinemedia",
-      "effect": "write",
+      "field": "collectionshares",
+      "effect": "read",
       "tier": "session",
       "children": [
-        "affected",
-        "batchID",
-        "kind"
+        "ambient",
+        "collectionID",
+        "profileIDs"
       ]
     },
     {
@@ -826,8 +804,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -930,9 +910,7 @@
       "children": [
         "bytesReady",
         "bytesTotal",
-        "clientKey",
         "createdAt",
-        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -1085,8 +1063,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -1131,7 +1111,6 @@
         "excludedLibraries",
         "exclusionMessage",
         "historyToken",
-        "packGeneration",
         "scope",
         "sealedLibrariesExcluded"
       ]
@@ -1410,19 +1389,6 @@
       ]
     },
     {
-      "field": "feedsettings",
-      "effect": "read",
-      "tier": "session",
-      "children": [
-        "defaultDownloadPolicy",
-        "defaultLatestN",
-        "directoryCredentialConfigured",
-        "directoryCredentialSupported",
-        "directoryProvider",
-        "viewerFollowAllowed"
-      ]
-    },
-    {
       "field": "fetchpluginregistrykeys",
       "effect": "read",
       "tier": "admin",
@@ -1569,7 +1535,6 @@
         "failingSince",
         "feedURL",
         "followed",
-        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -2101,11 +2066,9 @@
       "effect": "read",
       "tier": "session",
       "children": [
-        "dates",
         "facets",
         "items",
         "letters",
-        "offset",
         "total"
       ]
     },
@@ -2657,8 +2620,7 @@
       "tier": "session",
       "children": [
         "historyToken",
-        "ownerID",
-        "packGeneration"
+        "ownerID"
       ]
     },
     {
@@ -2668,9 +2630,7 @@
       "children": [
         "bytesReady",
         "bytesTotal",
-        "clientKey",
         "createdAt",
-        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -4097,8 +4057,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -4156,7 +4118,6 @@
         "failingSince",
         "feedURL",
         "followed",
-        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -4194,21 +4155,13 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
-      ]
-    },
-    {
-      "field": "reorderparts",
-      "effect": "write",
-      "tier": "session",
-      "children": [
-        "affected",
-        "batchID",
-        "kind"
       ]
     },
     {
@@ -4390,8 +4343,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -4488,9 +4443,7 @@
       "children": [
         "bytesReady",
         "bytesTotal",
-        "clientKey",
         "createdAt",
-        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -4605,9 +4558,7 @@
       "children": [
         "bytesReady",
         "bytesTotal",
-        "clientKey",
         "createdAt",
-        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -5101,6 +5052,16 @@
       ]
     },
     {
+      "field": "setcollectionshares",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "ambient",
+        "collectionID",
+        "profileIDs"
+      ]
+    },
+    {
       "field": "setconsoleconfig",
       "effect": "write",
       "tier": "admin",
@@ -5204,32 +5165,6 @@
         "videoHeight",
         "videoWidth",
         "year"
-      ]
-    },
-    {
-      "field": "setfeeddirectorycredential",
-      "effect": "write",
-      "tier": "session",
-      "children": [
-        "defaultDownloadPolicy",
-        "defaultLatestN",
-        "directoryCredentialConfigured",
-        "directoryCredentialSupported",
-        "directoryProvider",
-        "viewerFollowAllowed"
-      ]
-    },
-    {
-      "field": "setfeedsettings",
-      "effect": "write",
-      "tier": "session",
-      "children": [
-        "defaultDownloadPolicy",
-        "defaultLatestN",
-        "directoryCredentialConfigured",
-        "directoryCredentialSupported",
-        "directoryProvider",
-        "viewerFollowAllowed"
       ]
     },
     {
@@ -5801,7 +5736,6 @@
         "failingSince",
         "feedURL",
         "followed",
-        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -5844,7 +5778,6 @@
         "failingSince",
         "feedURL",
         "followed",
-        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -6043,16 +5976,6 @@
       ]
     },
     {
-      "field": "splitmedia",
-      "effect": "write",
-      "tier": "session",
-      "children": [
-        "affected",
-        "batchID",
-        "kind"
-      ]
-    },
-    {
       "field": "stagedrestore",
       "effect": "read",
       "tier": "admin",
@@ -6218,7 +6141,6 @@
         "failingSince",
         "feedURL",
         "followed",
-        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -6277,9 +6199,7 @@
       "children": [
         "bytesReady",
         "bytesTotal",
-        "clientKey",
         "createdAt",
-        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -6586,8 +6506,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"

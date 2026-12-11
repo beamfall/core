@@ -553,6 +553,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"activity":                           newFieldHandler("activity", "activity", fieldRead, roleSession, 84),
 	"activitylog":                        newFieldHandler("activityLog", "activityLog", fieldRead, roleSession, 83),
 	"addcollectionmedia":                 newFieldHandler("addCollectionMedia", "addCollectionMedia", fieldMutation, roleSession, 57),
+	"setcollectionshares":                newFieldHandler("setCollectionShares", "setCollectionShares", fieldMutation, roleSession, 57),
 	"addmediaexternalid":                 newFieldHandler("addMediaExternalID", "addMediaExternalID", fieldMutation, roleSession|roleManager, 61),
 	"addpathpickerroot":                  newFieldHandler("addPathPickerRoot", "addPathPickerRoot", fieldMutation, roleSession|roleManager|roleAdmin, 109),
 	"addsubscription":                    newFieldHandler("addSubscription", "addSubscription", fieldMutation, roleSession|roleManager, 54),
@@ -603,6 +604,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"savedefaulthometemplate":            newFieldHandler("saveDefaultHomeTemplate", "saveDefaultHomeTemplate", fieldMutation, roleSession|roleManager, 160),
 	"resetdefaulthometemplate":           newFieldHandler("resetDefaultHomeTemplate", "resetDefaultHomeTemplate", fieldMutation, roleSession|roleManager, 160),
 	"collections":                        newFieldHandler("collections", "collections", fieldRead, roleSession, 57),
+	"collectionshares":                   newFieldHandler("collectionShares", "collectionShares", fieldRead, roleSession, 57),
 	"connectionendpoints":                newFieldHandler("connectionEndpoints", "", fieldRead, roleSession, 104),
 	"consoleconfig":                      newFieldHandler("consoleConfig", "consoleConfig", fieldRead, roleSession|roleAdmin, 66),
 	"controlrenderersession":             newFieldHandler("controlRendererSession", "controlRendererSession", fieldMutation, roleSession, 130),
@@ -2303,7 +2305,7 @@ func dispatchFieldBlock057(dispatch *fieldDispatchContext) response {
 	// open to any session. Smart Collection edits require the manager role;
 	// Collection edits check authority in the handler, since a private
 	// Collection belongs to its owner Profile on any Device (CORE-2992).
-	if fields["collections"] || fields["smartcollections"] || fields["channels"] || fields["createcollection"] || fields["updatecollection"] || fields["deletecollection"] || fields["restorecollection"] || fields["addcollectionmedia"] || fields["removecollectionmedia"] || fields["reordercollectionmedia"] || fields["createsmartcollection"] || fields["updatesmartcollection"] || fields["deletesmartcollection"] || fields["createchannel"] || fields["updatechannel"] || fields["deletechannel"] {
+	if fields["collections"] || fields["smartcollections"] || fields["channels"] || fields["createcollection"] || fields["updatecollection"] || fields["deletecollection"] || fields["restorecollection"] || fields["addcollectionmedia"] || fields["removecollectionmedia"] || fields["reordercollectionmedia"] || fields["collectionshares"] || fields["setcollectionshares"] || fields["createsmartcollection"] || fields["updatesmartcollection"] || fields["deletesmartcollection"] || fields["createchannel"] || fields["updatechannel"] || fields["deletechannel"] {
 		if fields["collections"] {
 			collections, err := h.collections(ctx, scope, req)
 			if resp := resolveField(dispatch, "collections", collections, err); len(resp.Errors) > 0 {
@@ -2337,6 +2339,18 @@ func dispatchFieldBlock057(dispatch *fieldDispatchContext) response {
 		if fields["restorecollection"] {
 			collection, err := h.restoreCollection(ctx, scope, req)
 			if resp := resolveField(dispatch, "restorecollection", collection, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["collectionshares"] {
+			shares, err := h.collectionShares(ctx, scope, req)
+			if resp := resolveField(dispatch, "collectionshares", shares, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setcollectionshares"] {
+			shares, err := h.setCollectionShares(ctx, scope, req)
+			if resp := resolveField(dispatch, "setcollectionshares", shares, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

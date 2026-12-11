@@ -255,8 +255,11 @@ var clientErrorCodes = map[string]ErrorCode{
 	"no profile with that display name":                                ErrorCodeNotFound,
 	// Also returned by the store as a ValidationError for a Library the
 	// caller's filter hides or that does not exist.
-	"unknown library": ErrorCodeNotFound,
-	"unknown profile": ErrorCodeNotFound,
+	"unknown library":                              ErrorCodeNotFound,
+	"unknown profile":                              ErrorCodeNotFound,
+	"collection is shared read-only":               ErrorCodeForbidden,
+	"only a private collection can be shared":      ErrorCodeInvalid,
+	"a collection cannot be shared with its owner": ErrorCodeInvalid,
 	// An uploaded artwork candidate whose original bytes were never kept or
 	// were purged (CORE-2937): the client must upload the image again.
 	"uploaded artwork is no longer available; upload it again": ErrorCodeNotFound,

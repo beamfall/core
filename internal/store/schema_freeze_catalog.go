@@ -206,4 +206,6 @@ package store
 // Offline Pack create, seal and list paths, off the entity-query hot path.
 // CORE-3137 adds 0167_media_file_part_pin, the media_file.part_pinned flag an
 // operator Part edit sets so a rescan keeps the combined or reordered Parts.
-const schemaFreezeCatalogMigrations = 163
+// CORE-2988 adds 0168_collection_share, read shares of a private Collection to
+// Profiles and shared screens, read only by Collection visibility checks.
+const schemaFreezeCatalogMigrations = 164

@@ -2523,7 +2523,12 @@ func narrowLibraryFilter(base store.LibraryFilter, requested []store.LibraryID) 
 //
 // It deliberately reuses sourceItems: an Ambient Queue is just a Source feed
 // consumed by the ambient posture, not a new query vocabulary.
+//
+// The Ambient posture reads as a shared screen (CORE-2988): a private
+// Collection feeds it only when its owner shared it to Ambient, so a private
+// album never surfaces on a screen the household walks past.
 func (h *Handler) ambientQueue(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
+	scope.AmbientPosture = true
 	return h.sourceItems(ctx, scope, req)
 }
 
@@ -7850,6 +7855,7 @@ var queryFields = map[string]bool{
 	"scanestimate":            true,
 	"savedfilters":            true,
 	"collections":             true,
+	"collectionshares":        true, // CORE-2988: owner-only read of a private Collection's shares
 	"smartcollections":        true,
 	"channels":                true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
 	"livesources":             true, // ADR-0244 D2: a live Library's lineup with now/next
@@ -8152,6 +8158,7 @@ var mutationFields = map[string]bool{
 	"addcollectionmedia":       true,
 	"removecollectionmedia":    true,
 	"reordercollectionmedia":   true,
+	"setcollectionshares":      true, // CORE-2988: owner shares a private Collection to Profiles / Ambient screens
 	"createofflinepack":        true, // MUSIC-6 (ADR-0098 area 6): build an Offline Pack from an opaque (kind, ref) target
 	"revokeofflinepack":        true, // MUSIC-6 (ADR-0098 area 6): revoke an owned Offline Pack (serving layer then denies bytes)
 	"retryofflinepack":         true, // CORE-1743: retry an owned failed background pack build by its pack ID

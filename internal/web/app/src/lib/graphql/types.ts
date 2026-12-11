@@ -1412,6 +1412,18 @@ export interface CollectionInfo {
   private?: boolean;
   /** The member chosen as cover; absent when none is set or the viewer cannot see it. */
   coverMediaID?: string;
+  /** Another Profile's private Collection read through a share; read-only (CORE-2988). */
+  sharedWithMe?: boolean;
+  /** The owner of a private Collection; absent for a household one. */
+  ownerProfileID?: string;
+}
+
+/** Who a private Collection is shared with; only its owner reads it (CORE-2988). */
+export interface CollectionSharesInfo {
+  collectionID: string;
+  profileIDs: string[];
+  /** Shared screens (Ambient displays, player Devices) may show it. */
+  ambient: boolean;
 }
 
 /** A bare {id} reference (removeSubscription / addSubscription results). */

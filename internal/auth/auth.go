@@ -161,8 +161,12 @@ type Scope struct {
 	// SessionFixed marks a session issued by the device session route whose
 	// Profile never changes (CORE-3618, C3); switchProfile refuses it.
 	SessionFixed bool
-	Profile      store.ProfileKind
-	Revealed     bool
+	// AmbientPosture marks a request-local read for the Ambient posture
+	// (CORE-2988): it reads as a shared screen, so a private Collection
+	// shows only when shared to Ambient. Never persisted.
+	AmbientPosture bool
+	Profile        store.ProfileKind
+	Revealed       bool
 	// Admin is true when the session currently holds an Admin Session:
 	// an adult Profile whose session was re-authenticated with
 	// the server admin password within the short-lived window. It gates the
@@ -1357,6 +1361,7 @@ func (s Scope) LibraryFilter() store.LibraryFilter {
 		Certification:   s.Certification,
 		GrantedMediaIDs: s.GrantedMediaIDs,
 		ViewerProfileID: s.ProfileID,
+		SharedScreen:    s.IsPlayerBound() || s.AmbientPosture,
 	}
 }
 

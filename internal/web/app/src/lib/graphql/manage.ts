@@ -21,6 +21,7 @@ import type {
   BulkEditChangeInfo,
   BulkOpResult,
   CollectionInfo,
+  CollectionSharesInfo,
   CreateLibraryResult,
   DuplicateCopySet,
   DuplicateGroupInfo,
@@ -1282,7 +1283,7 @@ export async function setFeedDirectoryCredential(
 
 const SMART_COLLECTION_FIELDS = "id libraryID name sourceExpr sortExpr createdAt";
 const COLLECTION_FIELDS =
-  "id libraryID parentID name sortOrder trashedAt createdAt updatedAt memberCount members { mediaID sortOrder addedAt } private coverMediaID";
+  "id libraryID parentID name sortOrder trashedAt createdAt updatedAt memberCount members { mediaID sortOrder addedAt } private coverMediaID sharedWithMe ownerProfileID";
 
 const SMART_COLLECTIONS_QUERY =
   "query SmartCollections($libraryID: String!) { smartCollections(libraryID: $libraryID) { " +
@@ -1360,6 +1361,45 @@ export async function fetchCollections(
     includeTrashed,
   });
   return data.collections ?? [];
+}
+
+const COLLECTION_SHARE_FIELDS = "collectionID profileIDs ambient";
+
+/** The owner's share set for a private Collection (CORE-2988). */
+export async function fetchCollectionShares(id: string): Promise<CollectionSharesInfo> {
+  const data = await graphql<{ collectionShares: CollectionSharesInfo }>(
+    "query CollectionShares($id: String!) { collectionShares(id: $id) { " +
+      COLLECTION_SHARE_FIELDS +
+      " } }",
+    { id },
+  );
+  return data.collectionShares;
+}
+
+/** Replaces who a private Collection is shared with; takes effect at once (CORE-2988). */
+export async function setCollectionShares(vars: {
+  id: string;
+  profileIDs: string[];
+  ambient: boolean;
+}): Promise<CollectionSharesInfo> {
+  const data = await graphql<{ setCollectionShares: CollectionSharesInfo }>(
+    "mutation SetCollectionShares($id: String!, $profileIDs: [String!], $ambient: Boolean) { setCollectionShares(id: $id, profileIDs: $profileIDs, ambient: $ambient) { " +
+      COLLECTION_SHARE_FIELDS +
+      " } }",
+    vars,
+  );
+  return data.setCollectionShares;
+}
+
+/** The household's Profiles, for naming a share's owner or grantees. */
+export async function fetchHouseholdProfiles(): Promise<
+  { id: string; name: string; kind: string }[]
+> {
+  const data = await graphql<{ profiles: { id: string; name: string; kind: string }[] | null }>(
+    "query HouseholdProfiles { profiles { id name kind } }",
+    {},
+  );
+  return data.profiles ?? [];
 }
 
 const CREATE_COLLECTION_MUTATION =
