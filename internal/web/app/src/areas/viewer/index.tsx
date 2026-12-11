@@ -19,7 +19,7 @@ import { useT } from "@/lib/i18n";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
-import { enrollReturnPath } from "../enroll/returnTo";
+import { enrollPathFor } from "../enroll/returnTo";
 import { AmbientRemotePage } from "../slideshow/AmbientRemotePage";
 import { SlideshowPage } from "../slideshow/SlideshowPage";
 import { useScreensaver } from "../slideshow/useScreensaver";
@@ -267,8 +267,7 @@ export function ViewerArea() {
   // The pending probe shows a neutral placeholder, not the chrome: the chrome's
   // enroll banner is exactly the flash this wait avoids.
   if (needsEnroll) {
-    const next = enrollReturnPath(location.pathname, location.search);
-    const enrollPath = next ? `/enroll?next=${encodeURIComponent(next)}` : "/enroll";
+    const enrollPath = enrollPathFor(location.pathname, location.search);
     if (setupProbe === "pending") return <SetupProbePending />;
     if (setupProbe === "timeout") {
       return (

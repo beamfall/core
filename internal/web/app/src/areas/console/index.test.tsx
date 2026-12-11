@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import {
@@ -557,5 +557,44 @@ describe("Console settings search pages", () => {
       label,
     }));
     expect(indexed).toEqual(nav);
+  });
+});
+
+// CORE-3710: a phone that scans a TV's sign-in QR before it has signed in to
+// this server goes to the enroll gate carrying the approval path; any other
+// Console path keeps the plain hand-off.
+describe("Console enroll hand-off", () => {
+  function LandedAt() {
+    const location = useLocation();
+    return <p data-testid="landed">{location.pathname + location.search}</p>;
+  }
+
+  function renderUnenrolled(path: string) {
+    vi.mocked(useSession).mockReturnValue({
+      loading: false,
+      needsEnroll: true,
+    } as unknown as ReturnType<typeof useSession>);
+    return render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/console/*" element={<ConsoleArea />} />
+            <Route path="*" element={<LandedAt />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+
+  it("carries the TV sign-in QR path through enrollment", () => {
+    renderUnenrolled("/console/access?code=ABCD2345");
+    expect(screen.getByTestId("landed")).toHaveTextContent(
+      "/enroll?next=%2Fconsole%2Faccess%3Fcode%3DABCD2345",
+    );
+  });
+
+  it("sends any other Console path to the plain hand-off", () => {
+    renderUnenrolled("/console/api-keys?code=ABCD2345");
+    expect(screen.getByTestId("landed")).toHaveTextContent(/^\/$/);
   });
 });
