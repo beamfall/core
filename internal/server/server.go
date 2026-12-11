@@ -83,6 +83,7 @@ type Server struct {
 	v1                V1Store
 	partyGuests       PartyGuestStore
 	v1ScanEnqueue     V1ScanEnqueuer
+	v1ProviderSchemes map[string][]store.MetadataScraper
 	v1Progress        V1ProgressRecorder
 	backupEncryptor   store.BackupIngestEncryptor
 	readiness         ReadinessProvider

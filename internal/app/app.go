@@ -1636,6 +1636,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// reveal-filtered catalog/session reads, while scan-job construction lives
 	// here at the composition root since server cannot import internal/scan.
 	srv.SetV1Store(st)
+	// /v1/availability matches a container identifier through the scrapers
+	// whose candidates are that scheme's IDs, the mapping compat reads too.
+	srv.SetV1ProviderSchemes(providerSchemeScrapers(plugins))
 	srv.SetPartyGuestStore(st)
 	// Party entries name what their Library plugin's subtitle template
 	// renders; the store cannot read plugin bundles itself (CORE-3048).
