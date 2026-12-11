@@ -265,6 +265,14 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	if err := p.store.SubscriptionPrivacyCheck(ctx, subscription.ID); err != nil {
 		return 0, err
 	}
+	// Only a plaintext Library stages downloads in its root. Staging this
+	// Subscription left there before its Library turned Encrypted is
+	// plaintext, so it goes before anything else (CORE-3811).
+	if subscription.Encrypted {
+		if err := store.DiscardSubscriptionStaging(subscription.Root, subscription.ID); err != nil {
+			return 0, err
+		}
+	}
 	now := p.now()
 	root, err := filepath.Abs(subscription.Root)
 	if err != nil {
@@ -485,7 +493,7 @@ func (p *Poller) ingestEntry(ctx context.Context, subscription store.Subscriptio
 	}
 	if catalogued {
 		if err := p.store.SetSubscriptionEntryDownload(ctx, subscription.ID, entry.GUID, store.EntryDownloadQueued, ""); err != nil {
-			return err
+			return discardOrphanedStage(subscription.Root, key, err)
 		}
 	}
 	if staged == "" {
@@ -505,12 +513,12 @@ func (p *Poller) ingestEntry(ctx context.Context, subscription store.Subscriptio
 				// entry stays a download candidate.
 				_ = p.store.SetSubscriptionEntryDownload(ctx, subscription.ID, entry.GUID, store.EntryDownloadFailed, "")
 			}
-			return err
+			return discardOrphanedStage(subscription.Root, key, err)
 		}
 	}
 	// Acknowledge the durable stage without exposing a path to scan or retention.
 	if err := p.store.MarkSubscriptionFeedEntrySeen(ctx, subscription.ID, entry.GUID, "", now, position); err != nil {
-		return err
+		return discardOrphanedStage(subscription.Root, key, err)
 	}
 	if err := p.faultAt("receipt-recorded"); err != nil {
 		return err
@@ -536,10 +544,15 @@ func (p *Poller) downloadToStage(ctx context.Context, root, key, base string, en
 	if err != nil {
 		return "", err
 	}
-	// The three abort paths below discard the close error deliberately: the
+	// The abort paths below discard the close error deliberately: the
 	// partial is abandoned before the durable point, and the next attempt
 	// deletes and re-downloads it, so durability never depends on this close.
-	if _, err := p.engine.DownloadResourceAuth(ctx, entry.EnclosureURL, file, scrape.EnclosureDownloadLimit, authHeader); err != nil {
+	writer, err := newStageWriter(file, partial)
+	if err != nil {
+		_ = file.Close() // #nosec G104 -- abandoning a pre-durable partial; next attempt deletes it
+		return "", err
+	}
+	if _, err := p.engine.DownloadResourceAuth(ctx, entry.EnclosureURL, writer, scrape.EnclosureDownloadLimit, authHeader); err != nil {
 		_ = file.Close() // #nosec G104 -- abandoning a pre-durable partial; next attempt deletes it
 		return "", err
 	}
@@ -582,7 +595,7 @@ func (p *Poller) publishStagedPayload(ctx context.Context, subscription store.Su
 		return path, p.faultAt("payload-linked")
 	})
 	if err != nil {
-		return err
+		return discardOrphanedStage(root, stageKey(subscription.ID, guid), err)
 	}
 	if err := p.enqueueScan(ctx, subscription, now); err != nil {
 		return err
@@ -813,7 +826,7 @@ func availablePath(dir, name string) string {
 const (
 	stagePrefix    = store.SubscriptionStagePrefix
 	stageSeparator = store.SubscriptionStageSeparator
-	partialSuffix  = ".partial"
+	partialSuffix  = store.SubscriptionStagePartialSuffix
 	stagedSuffix   = store.SubscriptionStageSuffix
 )
 
@@ -940,6 +953,57 @@ func sweepStaleArtifacts(root string, subscriptionID store.SubscriptionID) error
 		}
 	}
 	return nil
+}
+
+// discardOrphanedStage removes the entry's plaintext staging when err shows
+// the Subscription no longer belongs to a plaintext Library: the Library
+// turned Encrypted, or the Subscription was removed, while the entry was
+// downloading (CORE-3811). Nothing would publish or sweep that staging
+// otherwise. Any other error keeps it for the next poll to resume.
+func discardOrphanedStage(root, key string, err error) error {
+	if !errors.Is(err, store.ErrSubscriptionNotFound) && !errors.Is(err, store.ErrEncryptedLibrarySubscription) {
+		return err
+	}
+	return errors.Join(err, removeStageArtifacts(root, key, partialSuffix), removeStageArtifacts(root, key, stagedSuffix))
+}
+
+// stageCheckBytes is how much a download writes between checks that its
+// partial file is still in place.
+const stageCheckBytes = 1 << 20
+
+// errStageDiscarded stops a download whose partial file was removed under
+// it, as the store does when the Library turns Encrypted (CORE-3811).
+var errStageDiscarded = errors.New("ingest: staged download was discarded")
+
+// stageWriter writes a download into its partial file and stops it once the
+// partial no longer sits at its path, so a Library that turns Encrypted
+// part-way does not keep receiving plaintext bytes.
+type stageWriter struct {
+	file      *os.File
+	path      string
+	info      os.FileInfo
+	unchecked int
+}
+
+func newStageWriter(file *os.File, path string) (*stageWriter, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return &stageWriter{file: file, path: path, info: info}, nil
+}
+
+func (w *stageWriter) Write(b []byte) (int, error) {
+	if w.unchecked >= stageCheckBytes {
+		current, err := os.Lstat(w.path)
+		if err != nil || !os.SameFile(w.info, current) {
+			return 0, errStageDiscarded
+		}
+		w.unchecked = 0
+	}
+	n, err := w.file.Write(b)
+	w.unchecked += n
+	return n, err
 }
 
 // syncDir flushes a directory so a completed rename survives power loss:
