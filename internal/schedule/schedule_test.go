@@ -623,6 +623,8 @@ type memoryStore struct {
 	// writes succeed and every later one is refused.
 	failAfterWrites int
 	jobSequence     int
+	// updateHook, if set, runs after UpdateSchedule persists a row.
+	updateHook func(store.Schedule)
 }
 
 var errMemoryStoreCrash = errors.New("persistent write refused")
@@ -664,6 +666,9 @@ func (m *memoryStore) UpdateSchedule(_ context.Context, id store.ScheduleID, tri
 		row.Enabled = *enabled
 	}
 	m.rows[id] = row
+	if m.updateHook != nil {
+		m.updateHook(row)
+	}
 	return row, nil
 }
 
@@ -879,5 +884,72 @@ func TestUnregisterStopsScheduleUntilRegisteredAgain(t *testing.T) {
 	}
 	if got := len(st.enqueued); got != 1 {
 		t.Fatalf("enqueued after re-Register = %d, want 1", got)
+	}
+}
+
+// TestAuditConcurrentDisable pins CORE-0750: a cadence edit whose store write
+// lands before an overlapping disable must not install its older enabled
+// snapshot over the disable. The disable arrives while the edit sits between
+// its store write and its cache install; if the service mutex is free there,
+// the disable runs to completion at that point (the reproduced interleaving),
+// otherwise it waits for the edit to finish.
+func TestAuditConcurrentDisable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := newMemoryStore()
+	service := NewService(st)
+	spec := Spec{ID: "database-backup", JobKind: "database-backup", DefaultTrigger: Every(1, Hours), BuildJobs: oneJob("database-backup")}
+	service.Register(spec)
+	start := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
+	if err := service.Reconcile(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+
+	disabled := false
+	disableDone := make(chan error, 1)
+	disable := func() {
+		_, err := service.Update(ctx, "database-backup", nil, &disabled)
+		disableDone <- err
+	}
+	st.updateHook = func(row store.Schedule) {
+		if !row.Enabled {
+			return
+		}
+		st.updateHook = nil
+		if service.mu.TryLock() {
+			// Unserialized: the disable commits before the edit's cache install.
+			service.mu.Unlock()
+			disable()
+			return
+		}
+		go disable()
+	}
+	edited := Every(2, Hours)
+	if _, err := service.Update(ctx, "database-backup", &edited, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-disableDone; err != nil {
+		t.Fatal(err)
+	}
+
+	if st.mustSchedule("database-backup").Enabled {
+		t.Fatal("durable schedule enabled after disable returned")
+	}
+	if err := service.Tick(ctx, start.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(st.enqueued); got != 0 {
+		t.Fatalf("enqueued after disable = %d, want 0", got)
+	}
+	restarted := NewService(st)
+	restarted.Register(spec)
+	if err := restarted.Reconcile(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Tick(ctx, start.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(st.enqueued); got != 0 {
+		t.Fatalf("enqueued after restart = %d, want 0", got)
 	}
 }

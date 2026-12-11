@@ -302,14 +302,18 @@ func scheduleCompletionInstant(last time.Time, trigger Trigger, now time.Time) t
 	return last.Add(intervals * interval)
 }
 
+// Update persists a trigger or enabled edit and installs the stored row in the
+// cache under one hold of mu, so overlapping edits commit to the store and the
+// cache in the same order: an older snapshot can never overwrite a newer one,
+// and no Tick runs between the write and the cache install (CORE-0750).
 func (s *Service) Update(ctx context.Context, id store.ScheduleID, trigger *Trigger, enabled *bool) (store.Schedule, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	row, err := s.store.UpdateSchedule(ctx, id, trigger, enabled)
 	if err != nil {
 		return store.Schedule{}, err
 	}
-	s.mu.Lock()
 	s.rows[id] = row
-	s.mu.Unlock()
 	return row, nil
 }
 
