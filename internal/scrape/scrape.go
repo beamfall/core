@@ -14,6 +14,7 @@ package scrape
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -252,7 +253,8 @@ const (
 	// exchange runs again. TheTVDB v4's swagger documents its tokens as valid
 	// for one month (read 2026-11-15); reuse stops a few days short of that,
 	// a 401 still forces a fresh exchange, and rotating or disabling any
-	// credential the exchange sent drops the token (InvalidateCredential).
+	// credential the exchange sent drops the token (InvalidateCredential, and
+	// the secret digest loginToken checks on every reuse).
 	loginTokenTTL = 27 * 24 * time.Hour
 	// defaultReferenceCacheHours is how long a reference document is reused
 	// when its declaration sets no CacheHours: a week, the usual guidance for
@@ -297,7 +299,8 @@ type cachedReference struct {
 type cachedToken struct {
 	token   string
 	expires time.Time
-	refs    []string // every AuthRef the login exchange sent
+	refs    []string          // every AuthRef the login exchange sent
+	secrets [sha256.Size]byte // digest of the login body the token was exchanged for
 }
 
 type requestClock interface {
@@ -1357,16 +1360,12 @@ func (e *Engine) loginToken(ctx context.Context, spec plugin.ScraperSpec, secret
 		return "", fmt.Errorf("scrape: scraper %q uses login-bearer without a Login declaration", spec.ID)
 	}
 	key := spec.Endpoint + "\x00" + spec.AuthRef
-	e.mu.Lock()
-	cached, ok := e.tokens[key]
-	e.mu.Unlock()
-	if ok && e.clock.Now().Before(cached.expires) {
-		return cached.token, nil
-	}
 	fields := map[string]string{spec.Login.SecretField: secret}
 	refs := []string{spec.AuthRef}
 	// SecretFields adds further body keys, each resolved like the scraper's own
 	// AuthRef; a missing one fails the exchange rather than logging in without it.
+	// They resolve before the cache is consulted, so a secret that went missing
+	// fails closed even while a token is cached.
 	for field, ref := range spec.Login.SecretFields {
 		extra, err := resolveCredential(e.credentials, ref, fmt.Sprintf("scraper %q login field %q: ", spec.ID, field))
 		if err != nil {
@@ -1375,9 +1374,21 @@ func (e *Engine) loginToken(ctx context.Context, spec plugin.ScraperSpec, secret
 		fields[field] = extra
 		refs = append(refs, ref)
 	}
+	// json.Marshal sorts map keys, so the payload is a canonical encoding of
+	// every secret the exchange sends.
 	payload, err := json.Marshal(fields)
 	if err != nil {
 		return "", fmt.Errorf("scrape: scraper %q login: %w", spec.ID, err)
+	}
+	// A cached token is reused only while every secret it was exchanged for is
+	// unchanged: rotating any of them, the AuthRef or a SecretFields extra,
+	// forces a fresh exchange even when nothing called InvalidateCredential.
+	fingerprint := sha256.Sum256(payload)
+	e.mu.Lock()
+	cached, ok := e.tokens[key]
+	e.mu.Unlock()
+	if ok && cached.secrets == fingerprint && e.clock.Now().Before(cached.expires) {
+		return cached.token, nil
 	}
 	// The login exchange is a real request to the source: it waits its
 	// rate-limit turn like any other.
@@ -1399,7 +1410,7 @@ func (e *Engine) loginToken(ctx context.Context, spec plugin.ScraperSpec, secret
 		return "", fmt.Errorf("scrape: scraper %q login response has no token at %q", spec.ID, spec.Login.TokenPath)
 	}
 	e.mu.Lock()
-	e.tokens[key] = cachedToken{token: token, expires: e.clock.Now().Add(loginTokenTTL), refs: refs}
+	e.tokens[key] = cachedToken{token: token, expires: e.clock.Now().Add(loginTokenTTL), refs: refs, secrets: fingerprint}
 	e.mu.Unlock()
 	return token, nil
 }

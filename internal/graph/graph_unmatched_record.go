@@ -222,8 +222,10 @@ func (h *Handler) PrepareUploadedArtwork(
 		return store.ArtworkCandidateApply{}, store.ValidationError("unknown media")
 	}
 	// The upload handler's request-time role check is not enough: the pin
-	// commits later, so the write scope is re-resolved under its writer.
-	return h.prepareUploadedArtwork(ctx, scope, media, slot, data, false, scope.LibraryWriteFilter(store.LibraryWriteManager|store.LibraryWriteAdult))
+	// commits later, so the write scope is re-resolved under its writer. An
+	// upload is the operator's manual pick, so like a pinned candidate it
+	// overrides a slot a local sidecar locked against scrapes (CORE-1489).
+	return h.prepareUploadedArtwork(ctx, scope, media, slot, data, true, scope.LibraryWriteFilter(store.LibraryWriteManager|store.LibraryWriteAdult))
 }
 
 // uploadedCandidateKeeper is the optional ArtworkCandidateImporter extension
