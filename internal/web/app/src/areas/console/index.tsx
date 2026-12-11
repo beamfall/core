@@ -4,6 +4,7 @@ import {
   Cable,
   Clock,
   Database,
+  Flag,
   Gauge,
   HardDrive,
   History,
@@ -63,6 +64,7 @@ import { Capabilities } from "./sections/Capabilities";
 import { Config } from "./sections/Config";
 import { HostGraphs, LiveSessionCount, LiveSessions } from "./sections/Dashboard";
 import { Health } from "./sections/Health";
+import { ItemReports } from "./sections/ItemReports";
 import { JellyfinCompat } from "./sections/JellyfinCompat";
 import { Libraries } from "./sections/Libraries";
 import { UpdateAwareness } from "./sections/Operations";
@@ -328,6 +330,13 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         icon: TriangleAlert,
         element: <PlaybackStalls />,
         placement: "Monitor/Play History",
+      },
+      {
+        path: "reports",
+        label: "itemReportsHeading",
+        icon: Flag,
+        element: <ItemReports />,
+        placement: "Monitor/Library Health",
       },
       {
         path: "health",

@@ -396,6 +396,8 @@ function notificationKindLabel(kind: string, t: TFunction): string {
       return t("notificationKindWatchPartyInvite");
     case "watch-party-request":
       return t("notificationKindWatchPartyRequest");
+    case "item-report":
+      return t("notificationKindItemReport");
     case "system":
       return t("notificationKindSystem");
     default:

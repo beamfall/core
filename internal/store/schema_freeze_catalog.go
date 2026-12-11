@@ -247,4 +247,7 @@ package store
 // columns on media_file (device, inode, ctime) and a partial (device, inode)
 // index, read by the scan's per-file fast-path lookup and its moved-file
 // relink only, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 177
+// CORE-4256 adds 0186_item_reports, Profile problem reports on Media and their
+// admin comments, read only by the report surfaces, off the entity-query hot
+// path.
+const schemaFreezeCatalogMigrations = 178

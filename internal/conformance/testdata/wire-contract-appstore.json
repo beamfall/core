@@ -273,6 +273,11 @@
       "tier": "session"
     },
     {
+      "field": "commentitemreport",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write",
       "tier": "admin"
@@ -678,6 +683,11 @@
       "tier": "session"
     },
     {
+      "field": "itemreports",
+      "effect": "read",
+      "tier": "admin"
+    },
+    {
       "field": "itemstate",
       "effect": "read",
       "tier": "session"
@@ -919,6 +929,11 @@
     },
     {
       "field": "myengagementlog",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "myitemreports",
       "effect": "read",
       "tier": "session"
     },
@@ -1418,6 +1433,11 @@
       "tier": "session"
     },
     {
+      "field": "reportitemproblem",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "reportplayback",
       "effect": "write",
       "tier": "session"
@@ -1801,6 +1821,11 @@
       "field": "setitemfavorite",
       "effect": "write",
       "tier": "session"
+    },
+    {
+      "field": "setitemreportstatus",
+      "effect": "write",
+      "tier": "admin"
     },
     {
       "field": "setlibraryaiindexing",
@@ -5546,6 +5571,104 @@
         },
         {
           "name": "kind",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "commentitemreport",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
           "kind": "scalar"
         }
       ]
@@ -16349,6 +16472,104 @@
         },
         {
           "name": "partyID",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "itemreports",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
           "kind": "scalar"
         }
       ]
@@ -27270,6 +27491,104 @@
         },
         {
           "name": "total",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "myitemreports",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
           "kind": "scalar"
         }
       ]
@@ -58657,6 +58976,104 @@
       ]
     },
     {
+      "field": "reportitemproblem",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "reportplayback",
       "kind": "object",
       "arguments": [
@@ -69378,6 +69795,104 @@
         },
         {
           "name": "watchlisted",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setitemreportstatus",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
           "kind": "scalar"
         }
       ]
@@ -85836,6 +86351,10 @@
         "effect": "write"
       },
       {
+        "field": "commentitemreport",
+        "effect": "write"
+      },
+      {
         "field": "commitscanpreview",
         "effect": "write"
       },
@@ -85918,6 +86437,10 @@
       {
         "field": "inspectbackup",
         "effect": "write"
+      },
+      {
+        "field": "itemreports",
+        "effect": "read"
       },
       {
         "field": "job",
@@ -86169,6 +86692,10 @@
       },
       {
         "field": "setextensionpreauthorization",
+        "effect": "write"
+      },
+      {
+        "field": "setitemreportstatus",
         "effect": "write"
       },
       {

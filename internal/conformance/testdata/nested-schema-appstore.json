@@ -3246,6 +3246,104 @@
     ]
   },
   {
+    "field": "commentitemreport",
+    "kind": "object",
+    "children": [
+      {
+        "name": "category",
+        "kind": "scalar"
+      },
+      {
+        "name": "comment",
+        "kind": "scalar"
+      },
+      {
+        "name": "comments",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "authorName",
+            "kind": "scalar"
+          },
+          {
+            "name": "body",
+            "kind": "scalar"
+          },
+          {
+            "name": "createdAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaTitle",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterName",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterProfileID",
+        "kind": "scalar"
+      },
+      {
+        "name": "resolvedAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "status",
+        "kind": "scalar"
+      },
+      {
+        "name": "updatedAt",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "commitscanpreview",
     "kind": "object",
     "children": [
@@ -14044,6 +14142,104 @@
       },
       {
         "name": "partyID",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "itemreports",
+    "kind": "object",
+    "children": [
+      {
+        "name": "category",
+        "kind": "scalar"
+      },
+      {
+        "name": "comment",
+        "kind": "scalar"
+      },
+      {
+        "name": "comments",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "authorName",
+            "kind": "scalar"
+          },
+          {
+            "name": "body",
+            "kind": "scalar"
+          },
+          {
+            "name": "createdAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaTitle",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterName",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterProfileID",
+        "kind": "scalar"
+      },
+      {
+        "name": "resolvedAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "status",
+        "kind": "scalar"
+      },
+      {
+        "name": "updatedAt",
         "kind": "scalar"
       }
     ]
@@ -24965,6 +25161,104 @@
       },
       {
         "name": "total",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "myitemreports",
+    "kind": "object",
+    "children": [
+      {
+        "name": "category",
+        "kind": "scalar"
+      },
+      {
+        "name": "comment",
+        "kind": "scalar"
+      },
+      {
+        "name": "comments",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "authorName",
+            "kind": "scalar"
+          },
+          {
+            "name": "body",
+            "kind": "scalar"
+          },
+          {
+            "name": "createdAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaTitle",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterName",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterProfileID",
+        "kind": "scalar"
+      },
+      {
+        "name": "resolvedAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "status",
+        "kind": "scalar"
+      },
+      {
+        "name": "updatedAt",
         "kind": "scalar"
       }
     ]
@@ -56352,6 +56646,104 @@
     ]
   },
   {
+    "field": "reportitemproblem",
+    "kind": "object",
+    "children": [
+      {
+        "name": "category",
+        "kind": "scalar"
+      },
+      {
+        "name": "comment",
+        "kind": "scalar"
+      },
+      {
+        "name": "comments",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "authorName",
+            "kind": "scalar"
+          },
+          {
+            "name": "body",
+            "kind": "scalar"
+          },
+          {
+            "name": "createdAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaTitle",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterName",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterProfileID",
+        "kind": "scalar"
+      },
+      {
+        "name": "resolvedAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "status",
+        "kind": "scalar"
+      },
+      {
+        "name": "updatedAt",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "reportplayback",
     "kind": "object",
     "arguments": [
@@ -67073,6 +67465,104 @@
       },
       {
         "name": "watchlisted",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "setitemreportstatus",
+    "kind": "object",
+    "children": [
+      {
+        "name": "category",
+        "kind": "scalar"
+      },
+      {
+        "name": "comment",
+        "kind": "scalar"
+      },
+      {
+        "name": "comments",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "authorName",
+            "kind": "scalar"
+          },
+          {
+            "name": "body",
+            "kind": "scalar"
+          },
+          {
+            "name": "createdAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaTitle",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterName",
+        "kind": "scalar"
+      },
+      {
+        "name": "reporterProfileID",
+        "kind": "scalar"
+      },
+      {
+        "name": "resolvedAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "status",
+        "kind": "scalar"
+      },
+      {
+        "name": "updatedAt",
         "kind": "scalar"
       }
     ]

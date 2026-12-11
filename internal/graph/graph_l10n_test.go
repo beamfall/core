@@ -108,6 +108,7 @@ func TestEveryCreatedNotificationKindHasATitle(t *testing.T) {
 
 		store.NotificationWatchPartyInvite,
 		store.NotificationWatchPartyRequest,
+		store.NotificationItemReport,
 	} {
 		if _, ok := notificationTitleKeys[kind]; !ok {
 			t.Errorf("notification kind %q has no title key", kind)

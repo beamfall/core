@@ -542,9 +542,15 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	171: dispatchFieldBlock171,
 	172: dispatchFieldBlock172,
 	173: dispatchFieldBlock173,
+	174: dispatchFieldBlock174,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
+	"reportitemproblem":                   newFieldHandler("reportItemProblem", "reportItemProblem", fieldMutation, roleSession, 174),
+	"myitemreports":                       newFieldHandler("myItemReports", "myItemReports", fieldRead, roleSession, 174),
+	"itemreports":                         newFieldHandler("itemReports", "itemReports", fieldRead, roleSession|roleAdmin, 174),
+	"commentitemreport":                   newFieldHandler("commentItemReport", "commentItemReport", fieldMutation, roleSession|roleAdmin, 174),
+	"setitemreportstatus":                 newFieldHandler("setItemReportStatus", "setItemReportStatus", fieldMutation, roleSession|roleAdmin, 174),
 	"notification":                        newFieldHandler("notification", "notification", fieldRead, roleSession, 162),
 	"subscriptionnotificationsettings":    newFieldHandler("subscriptionNotificationSettings", "subscriptionNotificationSettings", fieldRead, roleSession, 162),
 	"setfollownotifications":              newFieldHandler("setFollowNotifications", "setFollowNotifications", fieldMutation, roleSession, 162),
@@ -5691,6 +5697,43 @@ func dispatchFieldBlock173(dispatch *fieldDispatchContext) response {
 	if fields["resolvedtheme"] {
 		result, err := h.resolvedTheme(ctx, scope)
 		if resp := resolveField(dispatch, "resolvedtheme", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock174 resolves the item problem report fields (CORE-4256).
+func dispatchFieldBlock174(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["reportitemproblem"] {
+		result, err := h.reportItemProblem(ctx, scope, req)
+		if resp := resolveField(dispatch, "reportitemproblem", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["commentitemreport"] {
+		result, err := h.commentItemReport(ctx, scope, req)
+		if resp := resolveField(dispatch, "commentitemreport", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["setitemreportstatus"] {
+		result, err := h.setItemReportStatus(ctx, scope, req)
+		if resp := resolveField(dispatch, "setitemreportstatus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["myitemreports"] {
+		result, err := h.myItemReports(ctx, scope, req)
+		if resp := resolveField(dispatch, "myitemreports", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["itemreports"] {
+		result, err := h.itemReports(ctx, scope, req)
+		if resp := resolveField(dispatch, "itemreports", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

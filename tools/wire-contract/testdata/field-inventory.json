@@ -749,6 +749,26 @@
       ]
     },
     {
+      "field": "commentitemreport",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "category",
+        "comment",
+        "comments",
+        "createdAt",
+        "id",
+        "libraryID",
+        "mediaID",
+        "mediaTitle",
+        "reporterName",
+        "reporterProfileID",
+        "resolvedAt",
+        "status",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write",
       "tier": "admin",
@@ -1922,6 +1942,26 @@
       ]
     },
     {
+      "field": "itemreports",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "category",
+        "comment",
+        "comments",
+        "createdAt",
+        "id",
+        "libraryID",
+        "mediaID",
+        "mediaTitle",
+        "reporterName",
+        "reporterProfileID",
+        "resolvedAt",
+        "status",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "itemstate",
       "effect": "read",
       "tier": "session",
@@ -2644,6 +2684,26 @@
       "children": [
         "events",
         "total"
+      ]
+    },
+    {
+      "field": "myitemreports",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "category",
+        "comment",
+        "comments",
+        "createdAt",
+        "id",
+        "libraryID",
+        "mediaID",
+        "mediaTitle",
+        "reporterName",
+        "reporterProfileID",
+        "resolvedAt",
+        "status",
+        "updatedAt"
       ]
     },
     {
@@ -4405,6 +4465,26 @@
       ]
     },
     {
+      "field": "reportitemproblem",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "category",
+        "comment",
+        "comments",
+        "createdAt",
+        "id",
+        "libraryID",
+        "mediaID",
+        "mediaTitle",
+        "reporterName",
+        "reporterProfileID",
+        "resolvedAt",
+        "status",
+        "updatedAt"
+      ]
+    },
+    {
       "field": "reportplayback",
       "effect": "write",
       "tier": "session",
@@ -5564,6 +5644,26 @@
         "rating",
         "watched",
         "watchlisted"
+      ]
+    },
+    {
+      "field": "setitemreportstatus",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "category",
+        "comment",
+        "comments",
+        "createdAt",
+        "id",
+        "libraryID",
+        "mediaID",
+        "mediaTitle",
+        "reporterName",
+        "reporterProfileID",
+        "resolvedAt",
+        "status",
+        "updatedAt"
       ]
     },
     {

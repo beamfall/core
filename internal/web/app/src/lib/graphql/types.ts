@@ -2274,6 +2274,38 @@ export interface PlaybackStallAnalysisInfo {
   uploadCapacityEstimated: boolean;
 }
 
+/** The closed problem-report categories (store.ItemReportCategory). */
+export type ItemReportCategory = "video" | "audio" | "subtitles" | "metadata" | "other";
+
+/** Whether an item problem report still needs an admin. */
+export type ItemReportStatus = "open" | "resolved";
+
+/** One admin comment on a problem report (graph.ItemReportCommentInfo). */
+export interface ItemReportCommentInfo {
+  id: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+/** A Profile's problem report on a Media item (graph.ItemReportInfo,
+ * CORE-4256). resolvedAt is empty while the report is open. */
+export interface ItemReportInfo {
+  id: string;
+  mediaID: string;
+  mediaTitle: string;
+  libraryID: string;
+  category: ItemReportCategory;
+  comment: string;
+  status: ItemReportStatus;
+  reporterProfileID: string;
+  reporterName: string;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string;
+  comments: ItemReportCommentInfo[];
+}
+
 /** How a play was delivered: as stored, remuxed or transcoded (CORE-1703).
  * "unknown" is a play recorded before the method was, or with no decision. */
 export type PlayMethod = "direct" | "remux" | "transcode" | "unknown";

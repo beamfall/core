@@ -384,6 +384,41 @@ func TestActivityEventsResolveNames(t *testing.T) {
 	}
 }
 
+// An item report is Library-scoped, so it is gated like media.added: a
+// readable item in an open Library is announced with the reporter's name, and
+// a restricted, sealed or vanished one yields nothing (CORE-4256).
+func TestItemReportedIsGatedLikeMediaAdded(t *testing.T) {
+	f := newDeriveFixture(t, []string{KindItemReported})
+	f.sealed["vault"] = true
+	f.catalog.profiles["p1"] = store.Profile{ID: "p1", Name: "Ada"}
+	f.catalog.media["m1"] = store.Media{ID: "m1", LibraryID: "lib", Title: "Sample Clip", Year: 2024, Class: store.MediaClassVideo}
+	f.catalog.media["m2"] = store.Media{ID: "m2", LibraryID: "vault", Title: "Hidden"}
+	f.catalog.activity = []store.ActivityEntry{
+		{ID: 1, Action: store.ActivityItemReportCreate, ProfileID: "p1", TargetType: "media", TargetID: "m1", LibraryID: "lib"},
+		{ID: 2, Action: store.ActivityItemReportCreate, ProfileID: "p1", TargetType: "media", TargetID: "m2", LibraryID: "vault"},
+		{ID: 3, Action: store.ActivityItemReportCreate, ProfileID: "p1", TargetType: "media", TargetID: "gone", LibraryID: "restricted"},
+	}
+	f.tick(t, 0)
+	reqs := f.doer.all()
+	if len(reqs) != 1 {
+		t.Fatalf("want only the open Library's report, got %d deliveries", len(reqs))
+	}
+	if reqs[0].eventID != "activity-1" {
+		t.Fatalf("event id = %q", reqs[0].eventID)
+	}
+	p := decodeDerived(t, reqs[0].body)
+	if p.Kind != KindItemReported || p.Payload.Title != "Sample Clip" || p.Payload.Profile != "Ada" {
+		t.Fatalf("payload = %+v", p)
+	}
+	n := Notification{Kind: KindItemReported, Title: "Sample Clip", Year: 2024, ProfileName: "Ada"}
+	if got := n.message(); got != "Ada reported a problem with Sample Clip (2024)." {
+		t.Fatalf("message = %q", got)
+	}
+	if f.state.ActivityCursor() != 3 {
+		t.Fatalf("activity cursor = %d, want 3", f.state.ActivityCursor())
+	}
+}
+
 func TestSeedKeepsOutboxCursorOnUpgrade(t *testing.T) {
 	f := newDeriveFixture(t, []string{KindMediaAdded})
 	f.catalog.latestSeq = 50

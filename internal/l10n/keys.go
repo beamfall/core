@@ -36,6 +36,13 @@ const (
 	FixMatchInvalidParentOrdinal Key = "fix_match.invalid_parent_ordinal"
 )
 
+// Item problem report notices (CORE-4256): the title, and the body of a
+// resolve notice, which stores no text of its own.
+const (
+	NotificationItemReportTitle    Key = "notification.item_report.title"
+	NotificationItemReportResolved Key = "notification.item_report.resolved"
+)
+
 // Notification inbox titles, rendered per request from the notification kind.
 const (
 	NotificationSubscriptionNewTitle  Key = "notification.subscription_new.title"

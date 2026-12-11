@@ -34,6 +34,8 @@
   "notification.invalid_quiet_hours": "Gib unterschiedliche Start- und Endzeiten und eine gültige Zeitzone ein.",
   "notification.access_request.title": "Zugriff angefragt",
   "notification.extension_request.title": "Mehr Zeit angefragt",
+  "notification.item_report.title": "Neuigkeiten zu deiner Problemmeldung",
+  "notification.item_report.resolved": "Das gemeldete Problem wurde als behoben markiert.",
   "notification.watch_party_invite.title": "Watch-Party-Einladung",
   "notification.watch_party_request.title": "Watch-Party-Spulanfrage",
   "queue.media_locked": "Dieses Element ist gesperrt.",

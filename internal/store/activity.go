@@ -290,6 +290,17 @@ const (
 	// the request id. No LibraryID — the request names no content beyond the
 	// opaque media id (invariant #5).
 	ActivityAccessRequest = "access.request"
+	// ActivityItemReportCreate records a Profile filing a problem report on a
+	// Media item (CORE-4256). TargetType is "media", TargetID the Media id and
+	// LibraryID its Library, so the entry is reveal-filtered like the item.
+	ActivityItemReportCreate = "item_report.create"
+	// ActivityItemReportComment records an admin commenting on a problem
+	// report. TargetType is "item_report", TargetID the report id; LibraryID is
+	// the reported item's Library.
+	ActivityItemReportComment = "item_report.comment"
+	// ActivityItemReportStatus records an admin resolving or reopening a
+	// problem report. Same target shape as ActivityItemReportComment.
+	ActivityItemReportStatus = "item_report.status"
 	// ActivityAccessResolve records an adult Profile resolving (granting, denying,
 	// or suppressing) an access request. scope.ProfileID is the
 	// responding adult; TargetType is "access_request", TargetID the request id.
