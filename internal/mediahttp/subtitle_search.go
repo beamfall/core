@@ -135,20 +135,31 @@ func (h *Handler) SearchSubtitles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	query := SubtitleSearchQuery{
-		OSHash:    target.file.OSHash,
-		ByteSize:  target.file.SizeBytes,
 		Title:     target.media.Title,
 		Year:      target.media.Year,
 		Languages: languages,
 	}
 	query.Sequence, query.Index = h.orderedPosition(r.Context(), target.media.ID)
-	results, err := h.subtitleSearch.Search(r.Context(), query)
-	if err != nil {
-		writeSubtitleSearchError(w, err)
-		return
-	}
-	if results == nil {
-		results = []SubtitleSearchResult{}
+	// Every Version is a different encode with its own hash, so each is
+	// searched and a hash match on any of them is kept.
+	results := []SubtitleSearchResult{}
+	seen := map[[2]string]int{}
+	for _, file := range target.files {
+		query.OSHash, query.ByteSize = file.OSHash, file.SizeBytes
+		found, err := h.subtitleSearch.Search(r.Context(), query)
+		if err != nil {
+			writeSubtitleSearchError(w, err)
+			return
+		}
+		for _, result := range found {
+			key := [2]string{result.Provider, result.FileID}
+			if at, dup := seen[key]; dup {
+				results[at].HashMatch = results[at].HashMatch || result.HashMatch
+				continue
+			}
+			seen[key] = len(results)
+			results = append(results, result)
+		}
 	}
 	writeSubtitleJSON(w, map[string]any{"results": results})
 }
@@ -181,26 +192,42 @@ func (h *Handler) DownloadSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeSubtitleWriteError(w, err, "subtitle download failed")
 		return
 	}
-	name, remove, err := writeSidecarExclusive(roots, target.file.Path, language, req.SDH, req.Forced, body)
-	if err != nil {
-		if errors.Is(err, fs.ErrPermission) || isReadOnlyFS(err) {
-			http.Error(w, "the media folder is not writable", http.StatusConflict)
+	// The subtitle lands beside every Version, so it is there whichever one
+	// plays; any failure removes what this request already wrote.
+	var undo []func() error
+	rollback := func() {
+		for _, remove := range undo {
+			if rerr := remove(); rerr != nil {
+				slog.Error("subtitle download rollback failed", "media", target.media.ID, "error", rerr)
+			}
+		}
+	}
+	name := ""
+	for i, file := range target.files {
+		written, remove, err := writeSidecarExclusive(roots, file.Path, language, req.SDH, req.Forced, body)
+		if err != nil {
+			rollback()
+			if errors.Is(err, fs.ErrPermission) || isReadOnlyFS(err) {
+				http.Error(w, "the media folder is not writable", http.StatusConflict)
+				return
+			}
+			slog.Error("subtitle download write failed", "media", target.media.ID, "error", err)
+			http.Error(w, "subtitle download failed", http.StatusInternalServerError)
 			return
 		}
-		slog.Error("subtitle download write failed", "media", target.media.ID, "error", err)
-		http.Error(w, "subtitle download failed", http.StatusInternalServerError)
-		return
-	}
-	caption := store.MediaFileSidecarCaption{
-		RelPath: name, Kind: store.SidecarKindCaption, Format: "srt",
-		Language: language, SDH: req.SDH, Forced: req.Forced,
-	}
-	if err := h.store.AddMediaFileSidecarCaption(r.Context(), target.file.ContentFingerprint, caption); err != nil {
-		if rerr := remove(); rerr != nil {
-			slog.Error("subtitle download rollback failed", "media", target.media.ID, "file", name, "error", rerr)
+		undo = append(undo, remove)
+		if i == 0 {
+			name = written
 		}
-		writeSubtitleWriteError(w, err, "subtitle download failed")
-		return
+		caption := store.MediaFileSidecarCaption{
+			RelPath: written, Kind: store.SidecarKindCaption, Format: "srt",
+			Language: language, SDH: req.SDH, Forced: req.Forced,
+		}
+		if err := h.store.AddMediaFileSidecarCaption(r.Context(), file.ContentFingerprint, caption); err != nil {
+			rollback()
+			writeSubtitleWriteError(w, err, "subtitle download failed")
+			return
+		}
 	}
 	if err := h.store.AppendActivity(r.Context(), store.ActivityEntry{
 		OccurredAt: time.Now().UTC(),
@@ -220,7 +247,8 @@ func (h *Handler) DownloadSubtitle(w http.ResponseWriter, r *http.Request) {
 type subtitleSearchTarget struct {
 	scope auth.Scope
 	media store.Media
-	file  store.MediaFile
+	// files is the first Part of each Version, the primary Version first.
+	files []store.MediaFile
 }
 
 // subtitleSearchTarget runs the shared preamble: a Profile session allowed to
@@ -262,12 +290,26 @@ func (h *Handler) subtitleSearchTarget(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "online subtitles are not available for this Library", http.StatusConflict)
 		return subtitleSearchTarget{}, false
 	}
-	file, err := h.store.PrimaryMediaFile(r.Context(), id, scope.PlaybackFilter())
-	if err != nil || file.Path == "" {
+	primary, err := h.store.PrimaryMediaFile(r.Context(), id, scope.PlaybackFilter())
+	if err != nil || primary.Path == "" {
 		http.Error(w, "media has no file", http.StatusConflict)
 		return subtitleSearchTarget{}, false
 	}
-	return subtitleSearchTarget{scope: scope, media: media, file: file}, true
+	files := []store.MediaFile{primary}
+	all, err := h.store.MediaFilesForMedia(r.Context(), id, scope.PlaybackFilter())
+	if err != nil {
+		http.Error(w, "media has no file", http.StatusConflict)
+		return subtitleSearchTarget{}, false
+	}
+	versions := map[string]bool{primary.VersionLabel: true}
+	for _, file := range all { // ordered by Version, then Part
+		if file.Path == "" || versions[file.VersionLabel] {
+			continue
+		}
+		versions[file.VersionLabel] = true
+		files = append(files, file)
+	}
+	return subtitleSearchTarget{scope: scope, media: media, files: files}, true
 }
 
 // subtitleSearchAllowed: searching reaches the network and downloading writes
