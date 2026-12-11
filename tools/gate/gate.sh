@@ -1226,6 +1226,7 @@ run_support_orchestration_tests() {
   (
     unset GATE_PREFLIGHT
     script/check-quarantine_test.sh &&
+    script/l10n-add-locale_test.sh &&
     python3 script/check_contract_registry_test.py &&
     script/client-drm-eme-check_test.sh &&
     python3 script/source_artifact_test.py &&
