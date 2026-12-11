@@ -170,6 +170,11 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/v1/scans", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/v1/backups/{libraryID}/status", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/v1/backups/media", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPut, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}/finalize", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodDelete, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/v1/events", RevealClass: reveal.EventFanout},
 	}
 	if len(got) != len(want) {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -17,27 +18,54 @@ import (
 )
 
 const backupIngestMinFreeBytes int64 = 64 << 20
+
+// backupIngestPlainTempPattern names plaintext scratch left by builds that
+// staged uploads in the clear; startup still wipes any that remain.
 const backupIngestPlainTempPattern = ".backup-upload-*.plain"
+
+// backupIngestStagedSuffix ends an upload staged as ciphertext.
+const backupIngestStagedSuffix = ".staged"
 
 var (
 	ErrBackupIngestPaused        = errors.New("backup ingest is paused")
 	ErrBackupIngestQuotaExceeded = errors.New("backup ingest quota exceeded")
 	ErrBackupIngestHeadroom      = errors.New("backup ingest disk headroom exhausted")
-	backupIngestSyncPayload      = syncTree
-	backupIngestSyncParents      = syncCreatedParents
+	// ErrBackupIngestFingerprintMismatch means the ingested bytes did not hash
+	// to the request's ExpectedFingerprint; nothing was encrypted or imported.
+	ErrBackupIngestFingerprintMismatch = errors.New("backup ingest bytes do not match the expected sha256")
+	// ErrBackupKeyUnavailable means the library key is sealed or missing, so
+	// upload bytes cannot be sealed at rest and nothing is staged.
+	ErrBackupKeyUnavailable = errors.New("backup library key is unavailable")
+	backupIngestSyncPayload = syncTree
+	backupIngestSyncParents = syncCreatedParents
 )
 
 type BackupIngestEncryptor interface {
 	EncryptFile(libraryID, plaintextPath, ciphertextPath string) error
 }
 
-// BackupIngestObjectEncryptor is the identity-bound extension of
-// BackupIngestEncryptor: the upload's persisted content
-// fingerprint travels with the write so the ciphertext is cryptographically
-// bound to the object's immutable identity, never its path. The ingest path
-// prefers this interface whenever the encryptor implements it.
-type BackupIngestObjectEncryptor interface {
-	EncryptObjectFile(libraryID, plaintextPath, ciphertextPath, contentFingerprint string) error
+// BackupStagingCipher streams media bytes into and out of the library's
+// at-rest format (class media-bytes, bound to immutableObjectID, with a fresh
+// per-object salt and nonce). Upload bytes reach disk only through it, so a
+// backup upload never stages plaintext (CORE-0087). Implementations return an
+// error wrapping ErrBackupKeyUnavailable while the library key is sealed or
+// missing, and OpenMediaObject must not wait indefinitely for the library
+// lease, because callers open it while another object write holds one.
+type BackupStagingCipher interface {
+	EncryptMediaObject(libraryID LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error
+	OpenMediaObject(ctx context.Context, libraryID LibraryID, ciphertextPath, immutableObjectID string) (io.ReadCloser, error)
+}
+
+// backupStagedObjectPrefix marks the identity of bytes staged before their
+// sha256 is known, so a staged object can never pass for a media object.
+const backupStagedObjectPrefix = "staged:"
+
+func backupStagingCipher(encryptor BackupIngestEncryptor) (BackupStagingCipher, error) {
+	cipher, ok := encryptor.(BackupStagingCipher)
+	if !ok {
+		return nil, errors.New("backup encryptor cannot seal staged bytes at rest")
+	}
+	return cipher, nil
 }
 
 type BackupIngestPolicy struct {
@@ -60,16 +88,14 @@ type BackupIngestRequest struct {
 	Filter      LibraryFilter
 	Encryptor   BackupIngestEncryptor
 	PlainReader io.Reader
-}
-
-// backupIngestEncryptFile routes one upload write through the identity-bound
-// encryptor when available, falling back to the legacy context-free seam only
-// for encryptors that predate object binding.
-func backupIngestEncryptFile(encryptor BackupIngestEncryptor, libraryID, plaintextPath, ciphertextPath, contentFingerprint string) error {
-	if objectEncryptor, ok := encryptor.(BackupIngestObjectEncryptor); ok {
-		return objectEncryptor.EncryptObjectFile(libraryID, plaintextPath, ciphertextPath, contentFingerprint)
-	}
-	return encryptor.EncryptFile(libraryID, plaintextPath, ciphertextPath)
+	// ExpectedFingerprint, when set, is the lowercase hex sha256 the bytes
+	// must hash to before anything is encrypted or imported (CORE-0087).
+	ExpectedFingerprint string
+	// SealDirect seals PlainReader straight to its media object under
+	// ExpectedFingerprint, with no staging copy. Set it only when PlainReader
+	// is local (staged chunks), since sealing holds the library lease for as
+	// long as the reader takes; a mismatch removes what was written.
+	SealDirect bool
 }
 
 type BackupIngestResult struct {
@@ -132,6 +158,10 @@ func (s *Store) BackupIngest(ctx context.Context, req BackupIngestRequest) (Back
 	if req.Encryptor == nil {
 		return BackupIngestResult{}, errors.New("backup encryptor is required")
 	}
+	stagingCipher, cipherErr := backupStagingCipher(req.Encryptor)
+	if cipherErr != nil {
+		return BackupIngestResult{}, cipherErr
+	}
 	if req.SizeBytes <= 0 {
 		return BackupIngestResult{}, ValidationError("backup size is required")
 	}
@@ -182,46 +212,19 @@ func (s *Store) BackupIngest(ctx context.Context, req BackupIngestRequest) (Back
 	}
 	s.mu.RUnlock()
 
-	tmpPath, fingerprint, actualSize, err := s.writeBackupIngestPlainTemp(req.PlainReader, req.SizeBytes)
+	var (
+		fingerprint       string
+		ciphertextPath    string
+		deduplicated      bool
+		createdCiphertext bool
+	)
+	if req.SealDirect {
+		fingerprint, ciphertextPath, deduplicated, createdCiphertext, err = s.sealBackupIngestDirect(stagingCipher, req)
+	} else {
+		fingerprint, ciphertextPath, deduplicated, createdCiphertext, err = s.sealBackupIngestSpooled(stagingCipher, req)
+	}
 	if err != nil {
 		return BackupIngestResult{}, err
-	}
-	defer wipeAndRemove(tmpPath)
-	if actualSize != req.SizeBytes {
-		return BackupIngestResult{}, ValidationError("backup size does not match bytes")
-	}
-
-	ciphertextPath := s.backupIngestCiphertextPath(req.LibraryID, fingerprint)
-	deduplicated := false
-	createdCiphertext := false
-	if _, err := os.Stat(ciphertextPath); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(ciphertextPath), 0o700); err != nil {
-			return BackupIngestResult{}, err
-		}
-		cipherTmp, err := os.CreateTemp(filepath.Dir(ciphertextPath), "."+filepath.Base(ciphertextPath)+".*.partial")
-		if err != nil {
-			return BackupIngestResult{}, err
-		}
-		cipherTmpPath := cipherTmp.Name()
-		if err := cipherTmp.Close(); err != nil {
-			os.Remove(cipherTmpPath)
-			return BackupIngestResult{}, err
-		}
-		if err := os.Remove(cipherTmpPath); err != nil {
-			return BackupIngestResult{}, err
-		}
-		defer os.Remove(cipherTmpPath)
-		if err := backupIngestEncryptFile(req.Encryptor, string(req.LibraryID), tmpPath, cipherTmpPath, "sha256:"+fingerprint); err != nil {
-			return BackupIngestResult{}, err
-		}
-		if err := os.Rename(cipherTmpPath, ciphertextPath); err != nil {
-			return BackupIngestResult{}, err
-		}
-		createdCiphertext = true
-	} else if err != nil {
-		return BackupIngestResult{}, err
-	} else {
-		deduplicated = true
 	}
 	if err := backupIngestSyncPayload(ciphertextPath); err != nil {
 		if createdCiphertext {
@@ -318,32 +321,128 @@ func (s *Store) backupIngestHasHeadroom(sizeBytes int64) error {
 	return nil
 }
 
-func (s *Store) writeBackupIngestPlainTemp(r io.Reader, expectedSize int64) (string, string, int64, error) {
+// sealBackupIngestSpooled spools bytes whose sha256 is not yet known, then
+// seals them under sha256:<fingerprint>. The spool needs no library lease,
+// and the seal reads it at disk speed.
+func (s *Store) sealBackupIngestSpooled(cipher BackupStagingCipher, req BackupIngestRequest) (fingerprint, ciphertextPath string, deduplicated, created bool, err error) {
 	dir := s.backupIngestWorkingDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", "", 0, err
+		return "", "", false, false, err
 	}
-	tmp, err := os.CreateTemp(dir, backupIngestPlainTempPattern)
-	if err != nil {
-		return "", "", 0, err
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", "", false, false, err
 	}
-	tmpPath := tmp.Name()
-	hash := sha256.New()
-	limit := expectedSize
+	// The startup sweep removes a spool a crash left behind by this name.
+	path := filepath.Join(dir, ".backup-upload-"+hex.EncodeToString(nonce[:])+backupIngestStagedSuffix)
+	limit := req.SizeBytes
 	if limit < math.MaxInt64 {
 		limit++
 	}
-	written, copyErr := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(r, limit))
-	closeErr := tmp.Close()
-	if copyErr != nil {
-		_ = wipeAndRemove(tmpPath)
-		return "", "", 0, copyErr
+	hash := sha256.New()
+	counter := &byteCounter{}
+	spool, err := writeBackupSpool(path, io.TeeReader(io.LimitReader(req.PlainReader, limit), io.MultiWriter(hash, counter)))
+	if err != nil {
+		return "", "", false, false, err
 	}
-	if closeErr != nil {
-		_ = wipeAndRemove(tmpPath)
-		return "", "", 0, closeErr
+	defer spool.remove()
+	fingerprint = hex.EncodeToString(hash.Sum(nil))
+	if counter.n != req.SizeBytes {
+		return "", "", false, false, ValidationError("backup size does not match bytes")
 	}
-	return tmpPath, hex.EncodeToString(hash.Sum(nil)), written, nil
+	if req.ExpectedFingerprint != "" && fingerprint != req.ExpectedFingerprint {
+		return "", "", false, false, ErrBackupIngestFingerprintMismatch
+	}
+	ciphertextPath, deduplicated, created, err = s.sealBackupIngestObject(req.LibraryID, fingerprint, func(tmpPath string) error {
+		plain, err := spool.open()
+		if err != nil {
+			return err
+		}
+		defer plain.Close()
+		return cipher.EncryptMediaObject(req.LibraryID, plain, tmpPath, "sha256:"+fingerprint)
+	})
+	return fingerprint, ciphertextPath, deduplicated, created, err
+}
+
+// sealBackupIngestDirect seals local bytes whose sha256 the caller already
+// knows straight to their media object, hashing on the way. Bytes that do not
+// match leave nothing behind. When the object already exists the bytes are
+// only hashed, so a dedup still proves the caller holds the same original.
+func (s *Store) sealBackupIngestDirect(cipher BackupStagingCipher, req BackupIngestRequest) (fingerprint, ciphertextPath string, deduplicated, created bool, err error) {
+	fingerprint = req.ExpectedFingerprint
+	if fingerprint == "" {
+		return "", "", false, false, errors.New("a direct backup seal needs the expected sha256")
+	}
+	limit := req.SizeBytes
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	hash := sha256.New()
+	counter := &byteCounter{}
+	src := io.TeeReader(io.LimitReader(req.PlainReader, limit), io.MultiWriter(hash, counter))
+	verify := func() error {
+		if counter.n != req.SizeBytes {
+			return ValidationError("backup size does not match bytes")
+		}
+		if hex.EncodeToString(hash.Sum(nil)) != fingerprint {
+			return ErrBackupIngestFingerprintMismatch
+		}
+		return nil
+	}
+	ciphertextPath = s.backupIngestCiphertextPath(req.LibraryID, fingerprint)
+	if _, statErr := os.Stat(ciphertextPath); statErr == nil {
+		if _, err := io.Copy(io.Discard, src); err != nil {
+			return "", "", false, false, err
+		}
+		if err := verify(); err != nil {
+			return "", "", false, false, err
+		}
+		return fingerprint, ciphertextPath, true, false, nil
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return "", "", false, false, statErr
+	}
+	ciphertextPath, deduplicated, created, err = s.sealBackupIngestObject(req.LibraryID, fingerprint, func(tmpPath string) error {
+		if err := cipher.EncryptMediaObject(req.LibraryID, src, tmpPath, "sha256:"+fingerprint); err != nil {
+			return err
+		}
+		return verify()
+	})
+	return fingerprint, ciphertextPath, deduplicated, created, err
+}
+
+// sealBackupIngestObject writes the media object for fingerprint through seal
+// into a temp path and renames it into place. An object that already exists
+// is a dedup and seal is not called.
+func (s *Store) sealBackupIngestObject(libraryID LibraryID, fingerprint string, seal func(tmpPath string) error) (path string, deduplicated, created bool, err error) {
+	path = s.backupIngestCiphertextPath(libraryID, fingerprint)
+	if _, err := os.Stat(path); err == nil {
+		return path, true, false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false, false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", false, false, err
+	}
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", false, false, err
+	}
+	tmpPath := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+hex.EncodeToString(nonce[:])+".partial")
+	defer os.Remove(tmpPath)
+	if err := seal(tmpPath); err != nil {
+		return "", false, false, err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return "", false, false, err
+	}
+	return path, false, true, nil
+}
+
+type byteCounter struct{ n int64 }
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
 }
 
 func (s *Store) backupIngestWorkingDir() string {
@@ -360,9 +459,11 @@ func (s *Store) sweepBackupIngestPlainScratch() error {
 		return err
 	}
 	for _, entry := range entries {
-		// Match the fixed scratch pattern against the filename, not its parent path.
-		matches, _ := filepath.Match(backupIngestPlainTempPattern, entry.Name())
-		if entry.IsDir() || !matches {
+		// Match the fixed scratch patterns against the filename, not its
+		// parent path: legacy plaintext scratch and ciphertext staged uploads.
+		plain, _ := filepath.Match(backupIngestPlainTempPattern, entry.Name())
+		staged, _ := filepath.Match(".backup-upload-*"+backupIngestStagedSuffix, entry.Name())
+		if entry.IsDir() || (!plain && !staged) {
 			continue
 		}
 		if err := wipeAndRemove(filepath.Join(dir, entry.Name())); err != nil {

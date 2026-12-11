@@ -264,12 +264,18 @@ func writeFileExclusive(path string, data []byte) error {
 	return f.Close()
 }
 
-// SweepMediaUploads expires idle upload sessions; the periodic maintenance
-// sweep calls it so a discarded upload does not wait for the next create.
+// SweepMediaUploads expires idle upload sessions, the staged admin uploads
+// and the resumable camera-backup sessions (CORE-0087); the periodic
+// maintenance sweep calls it so a discarded upload does not wait for the next
+// create.
 func (s *Store) SweepMediaUploads(now time.Time) error {
 	if s.dataDir == "" {
 		return nil
 	}
+	return errors.Join(s.sweepStagedMediaUploads(now), s.SweepBackupUploads(context.Background(), now))
+}
+
+func (s *Store) sweepStagedMediaUploads(now time.Time) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {

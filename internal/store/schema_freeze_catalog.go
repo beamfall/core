@@ -210,4 +210,7 @@ package store
 // Profiles and shared screens, read only by Collection visibility checks.
 // CORE-2991 adds 0169_media_orientation_override, one optional row per rotated
 // photo read by primary key while deriving artwork, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 165
+// CORE-0087 adds 0170_backup_upload_session, the resumable camera-backup
+// upload cursor read only by the v1 backup upload routes and the sweep, off
+// the entity-query hot path.
+const schemaFreezeCatalogMigrations = 166
