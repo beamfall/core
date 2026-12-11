@@ -72,7 +72,14 @@ func TestAuthorityEndpointRequiresAuthenticatedSession(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
-	if rec.Body.String() != "invalid session\n" {
-		t.Fatalf("body = %q, want generic auth failure", rec.Body.String())
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body %q is not JSON: %v", rec.Body.String(), err)
+	}
+	if len(body) != 1 || body["error"] != "invalid session" {
+		t.Fatalf("body = %#v, want generic auth failure envelope", body)
 	}
 }
