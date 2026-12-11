@@ -89,6 +89,70 @@ describe("groupProviderKeys", () => {
     expect(key.credentialHelp).toEqual(help);
     expect(other.credentialHelp).toBeUndefined();
   });
+
+  it("emits a deduplicated optional ProviderKey per scraper clientAuth (CORE-4284)", () => {
+    const clientHelp = {
+      label: { en: "Personal API key" },
+      signupURL: "https://provider.example/personal",
+    };
+    const keys = groupProviderKeys([
+      scraper({
+        scraperID: "a",
+        displayName: "Example (Movies)",
+        authRef: "example-project",
+        endpoint: "https://api.example.org/movies",
+        credentialStatus: "configured",
+        clientAuth: {
+          authRef: "example-personal",
+          authStyle: "header",
+          credentialHelp: clientHelp,
+          credentialConfigured: false,
+          credentialStatus: "missing",
+        },
+      }),
+      scraper({
+        scraperID: "b",
+        displayName: "Example (TV)",
+        authRef: "example-project",
+        endpoint: "https://tv.example.org/shows",
+        credentialStatus: "configured",
+        clientAuth: {
+          authRef: "example-personal",
+          authStyle: "header",
+          credentialConfigured: false,
+          credentialStatus: "missing",
+        },
+      }),
+      scraper({
+        scraperID: "c",
+        displayName: "Solo Client",
+        authRef: "",
+        credentialRequired: false,
+        clientAuth: {
+          authRef: "solo-personal",
+          authStyle: "query",
+          credentialConfigured: true,
+          credentialStatus: "configured",
+        },
+      }),
+    ]);
+
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toMatchObject({
+      authRef: "example-personal",
+      label: "Example",
+      hosts: ["api.example.org", "tv.example.org"],
+      required: false,
+      status: "missing",
+      credentialHelp: clientHelp,
+    });
+    expect(keys[2]).toMatchObject({
+      authRef: "solo-personal",
+      label: "Solo Client",
+      required: false,
+      status: "configured",
+    });
+  });
 });
 
 describe("optional and unused provider keys (CORE-2311)", () => {

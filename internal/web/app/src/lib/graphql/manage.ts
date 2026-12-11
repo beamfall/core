@@ -252,7 +252,7 @@ export async function createLibrary(
 }
 
 const LIBRARY_TYPES_QUERY =
-  "query LibraryTypes { libraryTypes { pluginID id displayName description icon group familyScope setup { kind folders { min max } folderLabel folderHelp fields { name type label description required default options { value label } pattern maxLength maxItems search secret advanced visibleWhen { field equals } } } } }";
+  "query LibraryTypes { libraryTypes { pluginID id displayName description icon group familyScope setup { kind folders { min max } folderLabel folderHelp fields { name type label description required default options { value label } pattern maxLength maxItems search secret advanced visibleWhen { field equals } credential { ref scope signupURL signupLabel degraded configured status error } } } } }";
 
 /**
  * LibraryTypes — every kind of Library the visible plugins offer (ADR-0248):

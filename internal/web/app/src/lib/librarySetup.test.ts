@@ -166,3 +166,48 @@ describe("library setup refusals (CORE-4028)", () => {
     expect(librarySetupRefusals("nope")).toBeNull();
   });
 });
+
+describe("library setup credentials (CORE-4284)", () => {
+  it("allows a blank configured server credential while requiring an unconfigured one", () => {
+    const setup: LibrarySetupInfo = {
+      kind: "feed",
+      folders: { min: 0, max: 0 },
+      fields: [
+        field("configuredKey", "secret", {
+          required: true,
+          credential: {
+            ref: "podcasts:configured",
+            scope: "server",
+            configured: true,
+            status: "configured",
+          },
+        }),
+        field("missingKey", "secret", {
+          required: true,
+          credential: {
+            ref: "podcasts:missing",
+            scope: "server",
+            configured: false,
+            status: "missing",
+          },
+        }),
+        field("libraryKey", "text", {
+          required: true,
+          default: "never-prefilled",
+          credential: {
+            ref: "podcasts:library",
+            scope: "library",
+            configured: true,
+            status: "not-required",
+          },
+        }),
+      ],
+    };
+    const draft = initialSetupDraft(setup);
+    expect(draft.libraryKey.value).toBe("");
+    expect(checkSetupDraft(setup, draft)).toEqual({
+      missingKey: [{ index: -1, code: "required" }],
+      libraryKey: [{ index: -1, code: "required" }],
+    });
+  });
+});

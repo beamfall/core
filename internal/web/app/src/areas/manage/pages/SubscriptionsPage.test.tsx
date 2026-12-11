@@ -9,6 +9,7 @@ import {
   acceptSubscriptionSeedFolder,
   addSubscription,
   fetchFeedSettings,
+  fetchLibraryTypes,
   fetchSubscriptionSeedFolders,
   fetchSubscriptions,
   refreshSubscription,
@@ -19,7 +20,12 @@ import {
   setSubscriptionRetention,
   skipSubscriptionSeedFolder,
 } from "@/lib/graphql";
-import type { FeedSettingsInfo, SeedFolderInfo, SubscriptionInfo } from "@/lib/graphql/types";
+import type {
+  FeedSettingsInfo,
+  LibraryTypeInfo,
+  SeedFolderInfo,
+  SubscriptionInfo,
+} from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { SubscriptionsPage } from "./SubscriptionsPage";
 
@@ -27,6 +33,7 @@ vi.mock("@/lib/graphql", () => ({
   acceptSubscriptionSeedFolder: vi.fn(),
   addSubscription: vi.fn(),
   browseServerFolders: vi.fn(),
+  fetchLibraryTypes: vi.fn(async () => []),
   fetchSubscriptionSeedFolders: vi.fn(async () => []),
   seedSubscriptionFolder: vi.fn(),
   skipSubscriptionSeedFolder: vi.fn(),
@@ -98,6 +105,7 @@ describe("SubscriptionsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fetchFeedSettings).mockResolvedValue(SETTINGS);
+    vi.mocked(fetchLibraryTypes).mockResolvedValue([]);
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -294,6 +302,61 @@ describe("SubscriptionsPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("API secret")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove key" })).toBeInTheDocument();
+  });
+
+  it("shows directory signup link and credential status chip from libraryTypes (CORE-4284)", async () => {
+    mockFeeds({});
+    const feedTypes: LibraryTypeInfo[] = [
+      {
+        pluginID: "podcasts",
+        id: "podcasts",
+        displayName: "Podcasts",
+        setup: {
+          kind: "feed",
+          folders: { min: 0, max: 1 },
+          fields: [
+            {
+              name: "dirKey",
+              type: "secret",
+              label: "Directory key",
+              required: false,
+              secret: true,
+              advanced: false,
+              credential: {
+                ref: "podcasts:dir-key",
+                scope: "server",
+                signupURL: "https://directory.example/signup",
+                signupLabel: { en: "Get a directory key" },
+                configured: true,
+                status: "configured",
+              },
+            },
+            {
+              name: "dirSecret",
+              type: "secret",
+              label: "Directory secret",
+              required: false,
+              secret: true,
+              advanced: false,
+              credential: {
+                ref: "podcasts:dir-secret",
+                scope: "server",
+                configured: false,
+                status: "missing",
+              },
+            },
+          ],
+        },
+      },
+    ];
+    vi.mocked(fetchLibraryTypes).mockResolvedValue(feedTypes);
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "Get a directory key" });
+    expect(link).toHaveAttribute("href", "https://directory.example/signup");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByText("Not set")).toBeVisible();
   });
 });
 

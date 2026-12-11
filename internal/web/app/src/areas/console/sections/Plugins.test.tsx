@@ -517,6 +517,37 @@ describe("Plugins", () => {
     expect(within(card).queryByRole("link", { name: "Subscribe" })).toBeNull();
   });
 
+  it("renders a separate https signupURL link when it differs from helpURL (CORE-4284)", async () => {
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        {
+          ...keyedPlugin,
+          scrapers: keyedPlugin.scrapers.map((row) => ({
+            ...row,
+            credentialHelp: {
+              label: "Example API key",
+              helpURL: "https://docs.example.org/keys",
+              helpLabel: "Read key docs",
+              signupURL: "https://signup.example.org/keys",
+            },
+          })),
+        },
+      ],
+    });
+    renderPanel();
+
+    const card = await screen.findByRole("article", { name: "Catalog Metadata" });
+    expect(within(card).getByRole("link", { name: "Read key docs" })).toHaveAttribute(
+      "href",
+      "https://docs.example.org/keys",
+    );
+    const signup = within(card).getByRole("link", { name: "Get a key" });
+    expect(signup).toHaveAttribute("href", "https://signup.example.org/keys");
+    expect(signup).toHaveAttribute("target", "_blank");
+    expect(signup).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
   it("says Disable stops a built-in key and shows the disabled state", async () => {
     // CORE-1540: an official build answers this AuthRef with a built-in key, so
     // the row reads configured with no owner key saved. Disable must say it

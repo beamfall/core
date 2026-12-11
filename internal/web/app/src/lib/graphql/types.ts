@@ -840,6 +840,18 @@ export type LibrarySetupFieldType =
   | "secret"
   | "header-list";
 
+/** A setup field declared as an API credential (graph.LibrarySetupCredentialInfo). */
+export interface LibrarySetupCredentialInfo {
+  ref: string;
+  scope: "server" | "library";
+  signupURL?: string | null;
+  signupLabel?: DisplayString | null;
+  degraded?: DisplayString | null;
+  configured: boolean;
+  status: string;
+  error?: string | null;
+}
+
 /** One declared setup input of a library type (graph.LibrarySetupFieldInfo). */
 export interface LibrarySetupFieldInfo {
   name: string;
@@ -859,6 +871,8 @@ export interface LibrarySetupFieldInfo {
   secret: boolean;
   advanced: boolean;
   visibleWhen?: { field: string; equals: string } | null;
+  /** Declared API credential metadata (wire 3.37.0); never carries a secret value. */
+  credential?: LibrarySetupCredentialInfo | null;
 }
 
 /** A library type's setup step (graph.LibrarySetupInfo). */
@@ -1908,6 +1922,17 @@ export interface PluginScraperInfo {
   credentialError?: string;
   /** Plugin-declared presentation for the AuthRef credential (CORE-1127). */
   credentialHelp?: PluginCredentialHelpInfo;
+  /** Optional personal key sent beside the project key (wire 3.37.0). */
+  clientAuth?: PluginClientAuthInfo | null;
+}
+
+/** A scraper's optional personal key (graph.PluginClientAuthInfo). Never a secret value. */
+export interface PluginClientAuthInfo {
+  authRef: string;
+  authStyle: string;
+  credentialHelp?: PluginCredentialHelpInfo | null;
+  credentialConfigured: boolean;
+  credentialStatus: string;
 }
 
 /** How a plugin names its credential and where an owner gets one (never secret bytes). */
@@ -1915,6 +1940,7 @@ export interface PluginCredentialHelpInfo {
   label: DisplayString;
   helpURL?: string;
   helpLabel?: DisplayString;
+  signupURL?: string;
 }
 
 /** AuthRef-scoped scraper credential state (never secret bytes). */
