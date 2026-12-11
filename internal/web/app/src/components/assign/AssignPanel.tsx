@@ -361,6 +361,13 @@ export function AssignPanel({
     }
   };
 
+  // The row a deepest-level row was listed under (such as the release a track
+  // is on). Apply sends it so the server applies that release and keeps it.
+  const parentOf = (level: number) => {
+    const parentKey = columns[level - 1]?.parent?.key;
+    return parentKey ? { parentKey } : undefined;
+  };
+
   const pickChild = (level: number, row: FixMatchChildInfo) => {
     if (level < levels.length) {
       void loadChildren(target(selectedID), level + 1, row);
@@ -375,7 +382,7 @@ export function AssignPanel({
     } else {
       setOrdinalEntry(undefined);
       void loadPreview(selectedID, false, [
-        { mediaID: first.mediaID, ordinal: { sequence, index: row.index } },
+        { mediaID: first.mediaID, ordinal: { sequence, index: row.index, ...parentOf(level) } },
       ]);
     }
   };
@@ -393,7 +400,8 @@ export function AssignPanel({
         if (!row) return [];
         const index = row.index ?? ordinalIndex(choice.index);
         if (index === undefined) return [];
-        return [{ mediaID, ordinal: { sequence: row.sequence ?? "", index } }];
+        const parent = row.index == null ? undefined : parentOf(levels.length);
+        return [{ mediaID, ordinal: { sequence: row.sequence ?? "", index, ...parent } }];
       })
     : [];
   const canPreviewPairs =

@@ -61,6 +61,11 @@ export function AssignChildColumn({
                 <span className="min-w-0 break-words text-sm font-medium">
                   <span aria-hidden={row.artworkURL ? true : undefined}>{row.label}</span>
                   {row.year ? ` (${row.year})` : ""}
+                  {row.detail?.length ? (
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      {row.detail.join(" · ")}
+                    </span>
+                  ) : null}
                 </span>
               </>
             );
