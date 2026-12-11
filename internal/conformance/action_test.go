@@ -49,7 +49,7 @@ func TestEveryActionHasBehaviorTest(t *testing.T) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(testDir, e.Name()))
+		data, err := os.ReadFile(filepath.Join(testDir, e.Name())) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 		if err != nil {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}

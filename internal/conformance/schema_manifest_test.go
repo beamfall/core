@@ -32,7 +32,7 @@ func TestSchemaManifest(t *testing.T) {
 	live = append(live, '\n')
 
 	if os.Getenv("BEAMFALL_UPDATE_GOLDEN") == "1" {
-		if err := os.WriteFile(schemaManifestPath, live, 0o644); err != nil {
+		if err := os.WriteFile(schemaManifestPath, live, 0o600); err != nil {
 			t.Fatalf("write %s: %v", schemaManifestPath, err)
 		}
 		t.Logf("schema manifest updated: %s", schemaManifestPath)

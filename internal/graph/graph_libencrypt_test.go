@@ -445,11 +445,11 @@ func TestRewrapEncryptedLibraryRotatesFilesAndRecoveryKey(t *testing.T) {
 		t.Fatalf("BackupWithOptions: %v", err)
 	}
 	backupSetName := filepath.Base(filepath.Dir(backupResult.Manifest))
-	originalBefore, err := os.ReadFile(originalCipher)
+	originalBefore, err := os.ReadFile(originalCipher) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
-	assetBefore, err := os.ReadFile(assetCipher)
+	assetBefore, err := os.ReadFile(assetCipher) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,11 +496,11 @@ func TestRewrapEncryptedLibraryRotatesFilesAndRecoveryKey(t *testing.T) {
 	if artifacts[2].Kind != "pre-migration-snapshot" || artifacts[2].Path != preMigrationSnapshot || artifacts[2].Action != "destroy-or-explicitly-retain" {
 		t.Fatalf("pre-migration artifact = %#v", artifacts[2])
 	}
-	originalAfter, err := os.ReadFile(originalCipher)
+	originalAfter, err := os.ReadFile(originalCipher) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
-	assetAfter, err := os.ReadFile(assetCipher)
+	assetAfter, err := os.ReadFile(assetCipher) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +530,7 @@ func TestRewrapEncryptedLibraryRotatesFilesAndRecoveryKey(t *testing.T) {
 	if err := mgr.DecryptFile(libID, originalCipher, originalOut, originalObj); err != nil {
 		t.Fatalf("DecryptFile original after rewrap: %v", err)
 	}
-	gotOriginal, err := os.ReadFile(originalOut)
+	gotOriginal, err := os.ReadFile(originalOut) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestRewrapEncryptedLibraryRotatesFilesAndRecoveryKey(t *testing.T) {
 	if err := mgr.DecryptFile(libID, assetCipher, assetOut, assetObj); err != nil {
 		t.Fatalf("DecryptFile asset after rewrap: %v", err)
 	}
-	gotAsset, err := os.ReadFile(assetOut)
+	gotAsset, err := os.ReadFile(assetOut) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}

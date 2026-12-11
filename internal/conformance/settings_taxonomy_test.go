@@ -92,7 +92,7 @@ func TestSettingsTaxonomyForbiddenClassifier(t *testing.T) {
 // BEAMFALL_* env names parsed in internal/config/config.go.
 func TestSettingsTaxonomyConfigEnvSurface(t *testing.T) {
 	configPath := filepath.Join(requireRoot(t, "internal"), "config", "config.go")
-	data, err := os.ReadFile(configPath)
+	data, err := os.ReadFile(configPath) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read config.go: %v", err)
 	}

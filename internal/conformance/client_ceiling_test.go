@@ -84,7 +84,7 @@ func scanForClientCeilingViolations(root string) ([]string, error) {
 			strings.HasSuffix(name, ".d.ts") {
 			return nil
 		}
-		src, err := os.ReadFile(path)
+		src, err := os.ReadFile(path) // #nosec G304 G122 -- path comes from walking the repository source tree in a test, not external input
 		if err != nil {
 			return err
 		}
@@ -124,7 +124,7 @@ func TestClientCeilingCheckCatchesInjectedDrift(t *testing.T) {
 	dir := t.TempDir()
 	driftedPath := filepath.Join(dir, "drifted.ts")
 	drifted := "export function render(tpl: string) {\n  return eval(tpl);\n}\n"
-	if err := os.WriteFile(driftedPath, []byte(drifted), 0o644); err != nil {
+	if err := os.WriteFile(driftedPath, []byte(drifted), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -184,7 +184,7 @@ func scanForDynamicDispatchByKey(root string) ([]string, error) {
 			strings.HasSuffix(name, ".d.ts") {
 			return nil
 		}
-		src, err := os.ReadFile(path)
+		src, err := os.ReadFile(path) // #nosec G304 G122 -- path comes from walking the repository source tree in a test, not external input
 		if err != nil {
 			return err
 		}
@@ -272,7 +272,7 @@ func TestClientCeilingCompiledInVocabularyCatchesDynamicDispatch(t *testing.T) {
 	// scan, not the forbidden-pattern list.
 	drifted := "const renderers = { grid: renderGrid, shelf: renderShelf };\n" +
 		"function render(section) {\n  return renderers[section.kind](section);\n}\n"
-	if err := os.WriteFile(driftedPath, []byte(drifted), 0o644); err != nil {
+	if err := os.WriteFile(driftedPath, []byte(drifted), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -323,7 +323,7 @@ func TestClientCeilingCatchesDynamicDispatchInRealClientContext(t *testing.T) {
 
 	dir := t.TempDir()
 	driftedPath := filepath.Join(dir, "LayoutView.tsx")
-	if err := os.WriteFile(driftedPath, []byte(drifted), 0o644); err != nil {
+	if err := os.WriteFile(driftedPath, []byte(drifted), 0o600); err != nil { // #nosec G703 -- path is a test temp path built by the test, not external input
 		t.Fatal(err)
 	}
 

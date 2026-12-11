@@ -164,7 +164,7 @@ func TestPathPickerGraphRejectsBlocklistedBrowse(t *testing.T) {
 
 func TestPathPickerGraphTypedAndBrowsedRootMatch(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "child"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "child"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	canonicalRoot, err := filepath.EvalSymlinks(root)

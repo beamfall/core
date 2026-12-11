@@ -29,7 +29,7 @@ func TestVocab(t *testing.T) {
 			if !strings.HasSuffix(path, ".go") {
 				return nil
 			}
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) // #nosec G304 G122 -- path comes from walking the repository source tree in a test, not external input
 			if err != nil {
 				return err
 			}

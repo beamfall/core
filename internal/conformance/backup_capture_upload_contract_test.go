@@ -91,7 +91,7 @@ func TestBackupCaptureUploadContract(t *testing.T) {
 
 func readBackupCaptureJSON(t *testing.T, path string) map[string]any {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}

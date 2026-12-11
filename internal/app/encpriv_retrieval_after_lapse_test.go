@@ -101,7 +101,7 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		t.Fatalf("decode playback-info: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("playback-info status = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
@@ -155,7 +155,7 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	if exportedFile == nil {
 		t.Fatalf("bulk export manifest missing seeded Media %s: %#v", media.ID, manifest)
 	}
-	exportedBytes, err := os.ReadFile(filepath.Join(exportDest, exportedFile.RelPath))
+	exportedBytes, err := os.ReadFile(filepath.Join(exportDest, exportedFile.RelPath)) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read exported original: %v", err)
 	}
@@ -192,7 +192,7 @@ func readFull(resp *http.Response, buf []byte) (int, error) {
 // involved anywhere in this path (Core has none to invoke).
 func TestRestoreToFreshBoxUnsealsWithRecoveryKeyNoAccountNoPremium(t *testing.T) {
 	dataDir := t.TempDir()
-	adminPassword := "encpriv-13-restore-admin"
+	adminPassword := "encpriv-13-restore-admin" // #nosec G101 -- test-only admin password for a throwaway data dir
 
 	bootBox := func() *App {
 		cfg := testConfig(t)

@@ -57,7 +57,7 @@ func writeTestFrame(t *testing.T, buf *bytes.Buffer, frame testRelayFrame) {
 		t.Fatalf("marshal test relay frame: %v", err)
 	}
 	var hdr [4]byte
-	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload))) // #nosec G115 -- payload is a small test-built frame, length far below uint32 range
 	buf.Write(hdr[:])
 	buf.Write(payload)
 }

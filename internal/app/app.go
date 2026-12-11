@@ -2659,7 +2659,9 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		jobsDone.Add(1)
 		go func() {
 			defer jobsDone.Done()
-			a.integration.Run(jobsCtx)
+			if err := a.integration.Run(jobsCtx); err != nil && !errors.Is(err, context.Canceled) {
+				a.logger.Error("integration worker supervisor stopped", "error", err)
+			}
 		}()
 	}
 	defer func() {

@@ -31,15 +31,16 @@ func releaseCommand(_ context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("release subcommand is required (attest|verify|build-catalog)\n\n%s", releaseHelp)
 	}
-	switch args[0] {
+	sub, rest := args[0], args[1:] // #nosec G602 -- len(args) == 0 returns above, so args[0] and args[1:] are in range
+	switch sub {
 	case "attest":
-		return releaseAttest(args[1:], stdout)
+		return releaseAttest(rest, stdout)
 	case "verify":
-		return releaseVerify(args[1:], stdout)
+		return releaseVerify(rest, stdout)
 	case "build-catalog":
-		return releaseBuildCatalog(args[1:], stdout) // #nosec G602 -- args length checked above
+		return releaseBuildCatalog(rest, stdout)
 	default:
-		return fmt.Errorf("unknown release subcommand %q (want attest|verify|build-catalog)", args[0]) // #nosec G602 -- args length checked above
+		return fmt.Errorf("unknown release subcommand %q (want attest|verify|build-catalog)", sub)
 	}
 }
 

@@ -31,7 +31,7 @@ func TestImportManagedFileOverGraphQLImportsViaServerToken(t *testing.T) {
 	}
 
 	src := filepath.Join(t.TempDir(), "drag-in.mkv")
-	if err := os.WriteFile(src, []byte("payload-bytes"), 0o644); err != nil {
+	if err := os.WriteFile(src, []byte("payload-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +75,7 @@ func TestImportManagedFileOverGraphQLImportsViaServerToken(t *testing.T) {
 	if filepath.Base(importedPath) != "drag-in.mkv" {
 		t.Fatalf("imported base = %q, want drag-in.mkv", filepath.Base(importedPath))
 	}
-	if data, err := os.ReadFile(importedPath); err != nil || string(data) != "payload-bytes" {
+	if data, err := os.ReadFile(importedPath); err != nil || string(data) != "payload-bytes" { // #nosec G304 -- path is a test fixture path built by the test, not external input
 		t.Fatalf("imported contents = %q (err %v), want payload-bytes", data, err)
 	}
 
@@ -100,7 +100,7 @@ func TestImportManagedFileOverGraphQLRefusesRawJSPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := filepath.Join(t.TempDir(), "smuggled.mkv")
-	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

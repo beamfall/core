@@ -35,7 +35,7 @@ func TestSecretFilesReadsMode0600Secret(t *testing.T) {
 
 func TestSecretFilesRefusesBroadPermissions(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "tmdb-api-key"), []byte("s3cret"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "tmdb-api-key"), []byte("s3cret"), 0o644); err != nil { // #nosec G306 -- test deliberately writes a group/other-readable secret to assert the refusal
 		t.Fatal(err)
 	}
 	source := secretFiles{dir: dir}

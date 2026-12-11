@@ -22,18 +22,20 @@ func tokenCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("token subcommand is required\n\n%s", tokenHelp)
 	}
-	switch args[0] {
+	sub, rest := args[0], args[1:] // #nosec G602 -- len(args) == 0 returns above, so args[0] and args[1:] are in range
+	switch sub {
 	case "create":
-		return tokenCreate(ctx, args[1:], stdout)
+		return tokenCreate(ctx, rest, stdout)
 	case "list":
-		return tokenList(ctx, args[1:], stdout)
+		return tokenList(ctx, rest, stdout)
 	case "revoke":
-		return tokenRevoke(ctx, args[1:], stdout)
+		return tokenRevoke(ctx, rest, stdout)
 	default:
-		return fmt.Errorf("unknown token subcommand %q", args[0])
+		return fmt.Errorf("unknown token subcommand %q", sub)
 	}
 }
 
+// #nosec G101 -- CLI help text, not a credential
 const tokenHelp = `Usage: beamfall token <command>
 
 Commands:

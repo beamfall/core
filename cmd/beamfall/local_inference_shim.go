@@ -31,30 +31,35 @@ func applyLocalInferenceSandbox(
 
 func parseLocalInferenceShimArgs(args []string) (inputRoot, modelRoot, workRoot string, argv []string, err error) {
 	for i := 0; i < len(args); {
-		switch args[i] {
+		arg := args[i]
+		next, hasNext := "", i+1 < len(args)
+		if hasNext {
+			next = args[i+1]
+		}
+		switch arg {
 		case "--input-ro":
-			if i+1 >= len(args) {
+			if !hasNext {
 				return "", "", "", nil, errors.New("local-inference-shim: --input-ro requires a path")
 			}
-			inputRoot = args[i+1]
+			inputRoot = next
 			i += 2
 		case "--model-ro":
-			if i+1 >= len(args) {
+			if !hasNext {
 				return "", "", "", nil, errors.New("local-inference-shim: --model-ro requires a path")
 			}
-			modelRoot = args[i+1]
+			modelRoot = next
 			i += 2
 		case "--work-rw":
-			if i+1 >= len(args) {
+			if !hasNext {
 				return "", "", "", nil, errors.New("local-inference-shim: --work-rw requires a path")
 			}
-			workRoot = args[i+1]
+			workRoot = next
 			i += 2
 		case "--":
 			argv = args[i+1:]
 			i = len(args)
 		default:
-			return "", "", "", nil, fmt.Errorf("local-inference-shim: unexpected argument %q", args[i])
+			return "", "", "", nil, fmt.Errorf("local-inference-shim: unexpected argument %q", arg)
 		}
 	}
 	if inputRoot == "" || modelRoot == "" || workRoot == "" {

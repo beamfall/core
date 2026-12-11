@@ -152,17 +152,17 @@ func TestGoldenCorpus(t *testing.T) {
 		}
 		for rel, content := range files {
 			abs := filepath.FromSlash(filepath.Join(corpusDir, rel))
-			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(abs, content, 0o644); err != nil {
+			if err := os.WriteFile(abs, content, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(corpusVersionPath, []byte(version+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(corpusVersionPath, []byte(version+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(corpusManifestPath, corpusManifestBytes(files), 0o644); err != nil {
+		if err := os.WriteFile(corpusManifestPath, corpusManifestBytes(files), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("contract corpus updated (%d files, version %s)", len(files), version)
@@ -174,7 +174,7 @@ func TestGoldenCorpus(t *testing.T) {
 	// files may exist.
 	for rel, want := range files {
 		abs := filepath.FromSlash(filepath.Join(corpusDir, rel))
-		got, err := os.ReadFile(abs)
+		got, err := os.ReadFile(abs) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 		if err != nil {
 			t.Fatalf("corpus file %s missing (%v) — regenerate with BEAMFALL_UPDATE_GOLDEN=1 go test ./internal/conformance -run TestGoldenCorpus", rel, err)
 		}

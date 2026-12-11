@@ -13,10 +13,10 @@ func TestBrowseServerFoldersOverGraphQL(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "media"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "media"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	openManagerAdminSession(t, st)

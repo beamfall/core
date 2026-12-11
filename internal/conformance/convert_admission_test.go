@@ -68,7 +68,7 @@ func TestConvertWorkflowHasNoDirectLibraryRootWriter(t *testing.T) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		body, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 		if err != nil {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}
@@ -90,7 +90,7 @@ func TestConvertStagingIsOwnerOnly(t *testing.T) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatalf("mkdir staging: %v", err)
 	}
-	if err := os.Chmod(root, 0o700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil { // #nosec G302 -- directory needs the owner search bit; 0o700 is owner-only
 		t.Fatalf("chmod staging: %v", err)
 	}
 	info, err := os.Stat(root)
@@ -141,7 +141,7 @@ func TestFFmpegSandboxOSRejectsWriteOutsideAllowList(t *testing.T) {
 	}, "\n")
 
 	// Write INSIDE the allow-list: must succeed.
-	inside := exec.Command(sandboxExec, "-p", profile,
+	inside := exec.Command(sandboxExec, "-p", profile, // #nosec G204 -- test runs sandbox-exec with a test-built profile and fixed arguments
 		"/usr/bin/touch", filepath.Join(allow, "ok"))
 	inside.Dir = allow
 	if out, err := inside.CombinedOutput(); err != nil {
@@ -152,7 +152,7 @@ func TestFFmpegSandboxOSRejectsWriteOutsideAllowList(t *testing.T) {
 	}
 
 	// Write OUTSIDE the allow-list: the OS must reject it.
-	outside := exec.Command(sandboxExec, "-p", profile,
+	outside := exec.Command(sandboxExec, "-p", profile, // #nosec G204 -- test runs sandbox-exec with a test-built profile and fixed arguments
 		"/usr/bin/touch", filepath.Join(deny, "escape"))
 	outside.Dir = allow
 	out, err := outside.CombinedOutput()
@@ -180,7 +180,7 @@ func realPath(t *testing.T, p string) string {
 func readSource(t *testing.T, rel string) string {
 	t.Helper()
 	abs := filepath.Join(repoRoot(t), filepath.FromSlash(rel))
-	body, err := os.ReadFile(abs)
+	body, err := os.ReadFile(abs) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read %s: %v", rel, err)
 	}

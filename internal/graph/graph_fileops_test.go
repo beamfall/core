@@ -16,10 +16,10 @@ import (
 
 func importGraphFile(t *testing.T, st *store.Store, libraryID, path, title, oshash string) store.MediaID {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(title), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(title), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	media, _, err := st.ImportMediaFile(t.Context(), store.ImportMediaFile{

@@ -38,22 +38,22 @@ func TestLocalInferenceSandboxProfileOSRejectsEscapes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	allowed := exec.Command(sandboxExec, "-p", profile, "/bin/cat", filepath.Join(input, "media.bin"))
+	allowed := exec.Command(sandboxExec, "-p", profile, "/bin/cat", filepath.Join(input, "media.bin")) // #nosec G204 -- test runs sandbox-exec with a test-built profile and fixed arguments
 	allowed.Dir = work
 	if out, err := allowed.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "ok" {
 		t.Fatalf("allowed input read failed: %v\n%s", err, out)
 	}
-	allowed = exec.Command(sandboxExec, "-p", profile, "/usr/bin/touch", filepath.Join(work, "ok"))
+	allowed = exec.Command(sandboxExec, "-p", profile, "/usr/bin/touch", filepath.Join(work, "ok")) // #nosec G204 -- test runs sandbox-exec with a test-built profile and fixed arguments
 	allowed.Dir = work
 	if out, err := allowed.CombinedOutput(); err != nil {
 		t.Fatalf("allowed work write failed: %v\n%s", err, out)
 	}
-	deniedRead := exec.Command(sandboxExec, "-p", profile, "/bin/cat", filepath.Join(deny, "secret"))
+	deniedRead := exec.Command(sandboxExec, "-p", profile, "/bin/cat", filepath.Join(deny, "secret")) // #nosec G204 -- test runs sandbox-exec with a test-built profile and fixed arguments
 	deniedRead.Dir = work
 	if out, err := deniedRead.CombinedOutput(); err == nil {
 		t.Fatalf("read outside the three local-inference roots was not OS-rejected:\n%s", out)
 	}
-	deniedWrite := exec.Command(sandboxExec, "-p", profile, "/usr/bin/touch", filepath.Join(model, "escape"))
+	deniedWrite := exec.Command(sandboxExec, "-p", profile, "/usr/bin/touch", filepath.Join(model, "escape")) // #nosec G204 -- test runs sandbox-exec with a test-built profile and fixed arguments
 	deniedWrite.Dir = work
 	if out, err := deniedWrite.CombinedOutput(); err == nil {
 		t.Fatalf("write outside local-inference work root was not OS-rejected:\n%s", out)

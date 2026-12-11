@@ -620,7 +620,7 @@ func (b *storeConfigBackend) setLibraryRoots(ctx context.Context, libraryID stri
 // no path is given.
 func readConfigInput(file string, stdin io.Reader) ([]byte, error) {
 	if file != "" {
-		data, err := os.ReadFile(file)
+		data, err := os.ReadFile(file) // #nosec G304 -- operator-supplied config file path from the local CLI, read with the operator own privileges
 		if err != nil {
 			return nil, fmt.Errorf("reading config document: %w", err)
 		}

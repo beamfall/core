@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -740,15 +741,7 @@ func itemIDs(items []SourceItem) []string {
 }
 
 func equalStringSlices(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(a, b)
 }
 
 func TestJobsQueryRedactsRestrictedLibraryErrorsUntilRevealed(t *testing.T) {
@@ -3944,7 +3937,7 @@ func TestPrivateFeedSecretGoesToSecureStoreNotDB(t *testing.T) {
 	secrets := &fakeSubscriptionSecrets{}
 	handler.SetSubscriptionSecrets(secrets)
 
-	const secret = "Bearer super-private-feed-token"
+	const secret = "Bearer super-private-feed-token" // #nosec G101 -- test-only marker string used to assert it never leaks
 	body, err := json.Marshal(map[string]any{
 		"query": `mutation Add($libraryID: String!, $feedURL: String!, $root: String!, $authHeader: String) {
 			addSubscription(libraryID: $libraryID, feedURL: $feedURL, root: $root, authHeader: $authHeader) { id feedURL hasAuth }
