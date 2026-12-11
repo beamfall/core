@@ -1044,8 +1044,10 @@ type SourceItem struct {
 	// (BCP-47 tag → text), set by the graph (CORE-1226); nil means none.
 	Subtitle map[string]string
 	// Sequence and Index are a media-kind item's stored structural ordinals,
-	// set by the graph from MediaCardFieldValues; 0 means absent.
-	Sequence float64
+	// set by the graph from MediaCardFieldValues. Sequence is nil when absent,
+	// so a stored 0 (a Specials season, CORE-3081) stays distinct; Index 0
+	// means absent.
+	Sequence *float64
 	Index    float64
 	// ContainerID and ContainerTitle name the outermost container Entity
 	// holding a media-kind item, set by the graph from the Library plugin's

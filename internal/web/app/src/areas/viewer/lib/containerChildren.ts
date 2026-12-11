@@ -29,16 +29,29 @@ export interface NextUpChild {
 }
 
 /**
+ * Whether a Media child sits in a Specials season: a stored sequence of 0
+ * while a sibling carries a positive one (CORE-3081). A set with no positive
+ * sequence has no regular season to prefer, so nothing in it is a special.
+ */
+function specialsOf(items: readonly SourceItem[]): ReadonlySet<SourceItem> {
+  if (!items.some((item) => (item.sequence ?? 0) > 0)) return new Set();
+  return new Set(items.filter((item) => item.sequence === 0));
+}
+
+/**
  * The child the container's primary action plays: the first one in progress,
- * else the first not yet finished, else (all finished) the first. Locked and
- * non-playable children are skipped. Null when nothing can play.
+ * else the first not yet finished outside the Specials season, else the first
+ * unfinished special, else (all finished) the first. Locked and non-playable
+ * children are skipped. Null when nothing can play.
  */
 export function nextUpChild(items: readonly SourceItem[]): NextUpChild | null {
   const playable = items.filter((item) => item.kind === "media" && !item.locked);
   const inProgress = playable.find((item) => resumeProgress(item));
   if (inProgress) return { item: inProgress, resume: true };
-  const unfinished = playable.find((item) => item.engagement?.completed !== true);
-  if (unfinished) return { item: unfinished, resume: false };
+  const specials = specialsOf(playable);
+  const unfinished = playable.filter((item) => item.engagement?.completed !== true);
+  const next = unfinished.find((item) => !specials.has(item)) ?? unfinished[0];
+  if (next) return { item: next, resume: false };
   return playable.length > 0 ? { item: playable[0], resume: false } : null;
 }
 
