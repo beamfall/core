@@ -82,6 +82,7 @@ func (r Result) checkpoint(stage string) jobCheckpoint {
 		FilesAdded:           r.FilesAdded,
 		FilesChanged:         r.FilesChanged,
 		FilesModifiedInPlace: r.FilesModifiedInPlace,
+		FilesDropped:         r.FilesDropped,
 		MediaUnmatched:       r.MediaUnmatched,
 		UnmatchedRecords:     pendingIDs(r.unmatchedRecords),
 		VersionMedia:         versionMedia,

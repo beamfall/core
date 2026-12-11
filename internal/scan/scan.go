@@ -316,6 +316,10 @@ type Request struct {
 	// Unmatched queue, so a scorer or provider that has improved since the
 	// item was queued can match it. A normal scan leaves queued items alone.
 	RetryUnmatched bool
+	// MinVideoBytes drops video files smaller than this many bytes, as
+	// partial or junk downloads, and reports each drop (CORE-0364). Zero, the
+	// default, keeps every size: short clips and demo media are real Media.
+	MinVideoBytes int64
 }
 
 // JobRequest describes a Library root scan to enqueue as a durable job.
@@ -359,6 +363,7 @@ type jobCheckpoint struct {
 	// FilesModifiedInPlace carries Result.FilesModifiedInPlace (CORE-0369).
 	FilesModifiedInPlace int `json:"files_modified_in_place,omitempty"`
 	MediaUnmatched       int `json:"media_unmatched,omitempty"`
+	FilesDropped         int `json:"files_dropped,omitempty"`
 	// UnmatchedRecords lists the folder-level Unmatched records already
 	// counted in MediaUnmatched, so a resumed scan counts each folder once.
 	UnmatchedRecords []string `json:"unmatched_records,omitempty"`
@@ -398,15 +403,19 @@ type Result struct {
 	// first time and the ones it re-read because their size or mtime moved.
 	// FilesMissing counts the files the post-walk pass marked missing, and
 	// MediaUnmatched the items and refused folders this scan left in the
-	// Unmatched queue (CORE-2040). FilesModifiedInPlace counts the changed
-	// files whose new bytes kept the Media their path held (CORE-0369).
-	FilesAdded           int
-	FilesChanged         int
+	// Unmatched queue (CORE-2040).
+	FilesAdded   int
+	FilesChanged int
+	// FilesModifiedInPlace counts the changed files whose new bytes kept the
+	// Media their path held (CORE-0369).
 	FilesModifiedInPlace int
 	FilesMissing         int
 	MediaUnmatched       int
-	seenMedia            map[store.MediaID]bool
-	totalFiles           int
+	// FilesDropped counts the video files the walk left out as samples or
+	// as smaller than Request.MinVideoBytes (CORE-0364).
+	FilesDropped int
+	seenMedia    map[store.MediaID]bool
+	totalFiles   int
 	// unmatchedRecords holds the folder-level Unmatched records this scan
 	// noted, true for the pending ones counted in MediaUnmatched (see
 	// noteUnmatchedRecord).

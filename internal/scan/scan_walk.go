@@ -49,7 +49,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		progress:            progress,
 		workers:             workers,
 		workBudget:          make(chan struct{}, workers),
-		result:              Result{FilesSeen: checkpoint.FilesSeen, MediaImported: checkpoint.MediaImported, LastPath: checkpoint.LastPath, MissingCredentials: append([]string(nil), checkpoint.MissingCredentials...), FilesAdded: checkpoint.FilesAdded, FilesChanged: checkpoint.FilesChanged, FilesModifiedInPlace: checkpoint.FilesModifiedInPlace, MediaUnmatched: checkpoint.MediaUnmatched, seenMedia: mediaSetOf(checkpoint.GroupMedia), totalFiles: checkpoint.TotalFiles, unmatchedRecords: setOf(checkpoint.UnmatchedRecords), versionMedia: mediaSetOf(checkpoint.VersionMedia), countedVersionMedia: mediaSetOf(checkpoint.CountedVersionMedia), groupMedia: mediaSetOf(checkpoint.GroupMedia)},
+		result:              Result{FilesSeen: checkpoint.FilesSeen, MediaImported: checkpoint.MediaImported, LastPath: checkpoint.LastPath, MissingCredentials: append([]string(nil), checkpoint.MissingCredentials...), FilesAdded: checkpoint.FilesAdded, FilesChanged: checkpoint.FilesChanged, FilesModifiedInPlace: checkpoint.FilesModifiedInPlace, MediaUnmatched: checkpoint.MediaUnmatched, FilesDropped: checkpoint.FilesDropped, seenMedia: mediaSetOf(checkpoint.GroupMedia), totalFiles: checkpoint.TotalFiles, unmatchedRecords: setOf(checkpoint.UnmatchedRecords), versionMedia: mediaSetOf(checkpoint.VersionMedia), countedVersionMedia: mediaSetOf(checkpoint.CountedVersionMedia), groupMedia: mediaSetOf(checkpoint.GroupMedia)},
 		directoryContexts:   map[string]ParseContext{},
 		directoryPreflights: map[string]*contextualDirectoryPreflight{},
 		versionAnchors:      map[string]versionAnchor{},
@@ -143,7 +143,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if state.result.totalFiles == 0 {
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
-		err := filepath.WalkDir(req.Root, func(path string, entry fs.DirEntry, err error) error {
+		err := walkScanTree(req.Root, func(path string, entry fs.DirEntry, err error) error {
 			// The count lists the whole tree; a preempted scan must not
 			// finish it first (CORE-2430).
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -176,7 +176,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if workers > 1 {
 		err = runScanPipeline(ctx, req.Root, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
 	} else {
-		err = filepath.WalkDir(req.Root, func(path string, entry fs.DirEntry, walkErr error) error {
+		err = walkScanTree(req.Root, func(path string, entry fs.DirEntry, walkErr error) error {
 			// Entries the walk skips (folders, sidecars, files at or before
 			// the resume checkpoint) reach no later context check, and a
 			// resumed scan lists the tree up to its checkpoint before any

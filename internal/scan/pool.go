@@ -4,7 +4,6 @@ import (
 	"context"
 	"io/fs"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -273,7 +272,7 @@ func runScanPipeline(
 	go func() {
 		defer close(ordered)
 		defer close(work)
-		walkDone <- filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		walkDone <- walkScanTree(root, func(path string, entry fs.DirEntry, walkErr error) error {
 			if err := pipeCtx.Err(); err != nil {
 				return err
 			}

@@ -70,36 +70,37 @@ type candidateSchemeKey struct {
 }
 
 // embeddedCandidateIDs returns the IDs in the scheme bound to this scraper's
-// candidate IDs that the Media records, plus the one the parser found beside
-// the file (a sidecar NFO's uniqueid, CORE-0395), or none when no scheme is
-// bound.
-func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaID, pluginID, scraperID string, parsed ParsedMedia) ([]string, error) {
+// candidate IDs that the Media records, and the one the parser found beside
+// the file (a sidecar NFO's uniqueid or a filename tag, CORE-0395), or none
+// when no scheme is bound.
+func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaID, pluginID, scraperID string, parsed ParsedMedia) (recorded []string, hinted string, err error) {
 	scheme := s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}]
 	if scheme == "" {
-		return nil, nil
+		return nil, "", nil
 	}
-	var values []string
 	if s.externalIDs != nil {
 		ids, err := s.externalIDs.MediaExternalIDs(ctx, mediaID)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		for _, id := range ids {
 			if id.Scheme == scheme && strings.TrimSpace(id.Value) != "" {
-				values = append(values, strings.TrimSpace(id.Value))
+				recorded = append(recorded, strings.TrimSpace(id.Value))
 			}
 		}
 	}
-	if hinted := strings.TrimSpace(parsed.ProviderIDs[scheme]); hinted != "" && parsed.HintSource != "" {
-		values = append(values, hinted)
+	if parsed.HintSource != "" {
+		hinted = strings.TrimSpace(parsed.ProviderIDs[scheme])
 	}
-	return values, nil
+	return recorded, hinted, nil
 }
 
 // preferEmbedded applies an embedded ID to the scored choice: the candidate
 // carrying it wins and applies, and with no such candidate nothing applies,
 // because a different provider item would contradict the file (CORE-3027).
-func (s *Service) preferEmbedded(pluginID string, candidates []Candidate, parsed ParsedMedia, embedded []string, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
+// A parser hint (veto false) only picks: an episode NFO's ID never names its
+// series candidate, so with no candidate carrying it the scored choice stands.
+func (s *Service) preferEmbedded(pluginID string, candidates []Candidate, parsed ParsedMedia, embedded []string, veto bool, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
 	if len(embedded) == 0 {
 		return best, decision, hasBest
 	}
@@ -112,7 +113,9 @@ func (s *Service) preferEmbedded(pluginID string, candidates []Candidate, parsed
 			}
 		}
 	}
-	decision.AutoApply = false
+	if veto {
+		decision.AutoApply = false
+	}
 	return best, decision, hasBest
 }
 
@@ -225,12 +228,16 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if err != nil {
 		return AutoOutcome{}, err
 	}
-	embedded, err := s.embeddedCandidateIDs(ctx, mediaID, pluginID, scraper.ID, parsed)
+	recorded, hinted, err := s.embeddedCandidateIDs(ctx, mediaID, pluginID, scraper.ID, parsed)
 	if err != nil {
 		return AutoOutcome{}, err
 	}
 	best, decision, hasBest := s.bestCandidate(ctx, pluginID, scraper, candidates, parsed)
-	best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, embedded, best, decision, hasBest)
+	if len(recorded) > 0 {
+		best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, recorded, true, best, decision, hasBest)
+	} else if hinted != "" {
+		best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, []string{hinted}, false, best, decision, hasBest)
+	}
 	// A Fix Match can land while the provider search runs. It pins the file
 	// under this lock, so check the pin again before writing: the operator's
 	// match is neither overwritten nor sent back to the queue (CORE-3866).

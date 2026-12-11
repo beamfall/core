@@ -128,7 +128,7 @@ func (s *scanWalkState) releaseBudget() {
 
 func (s *scanWalkState) isSupportedMediaFile(path string, info fs.FileInfo) bool {
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	return info.Mode().IsRegular() && titleFromPath(path) != "" && mediaExtensions[ext] && !s.imageRule.skips(path)
+	return info.Mode().IsRegular() && titleFromPath(path) != "" && mediaExtensions[ext] && !s.imageRule.skips(path) && s.dropReason(path, info.Size()) == ""
 }
 
 func (s *scanWalkState) directoryContext(path string) ParseContext {
@@ -195,6 +195,11 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	if reason := s.dropReason(path, info.Size()); reason != "" {
+		s.result.FilesDropped++
+		slog.Info("scan: dropped file", "library", string(s.req.LibraryID), "path", path, "reason", reason, "bytes", info.Size())
 		return nil, nil
 	}
 	if s.imageRule.skips(path) {

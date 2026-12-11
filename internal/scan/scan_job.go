@@ -314,6 +314,8 @@ type ScanSummary struct {
 	ModifiedInPlace int `json:"modifiedInPlace"`
 	Missing         int `json:"missing"`
 	Unmatched       int `json:"unmatched"`
+	// Dropped counts sample and undersized video files left out (CORE-0364).
+	Dropped int `json:"dropped,omitempty"`
 }
 
 func appendScanSummary(ctx context.Context, st *store.Store, id store.JobID, result Result) error {
@@ -324,6 +326,7 @@ func appendScanSummary(ctx context.Context, st *store.Store, id store.JobID, res
 		ModifiedInPlace: result.FilesModifiedInPlace,
 		Missing:         result.FilesMissing,
 		Unmatched:       result.MediaUnmatched,
+		Dropped:         result.FilesDropped,
 	})
 	if err != nil {
 		return err
