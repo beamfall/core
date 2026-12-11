@@ -325,6 +325,11 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if kind == opKindGroupStillVersion {
 		return BulkOpBatch{}, ValidationError("a still Version grouping cannot be undone as a batch")
 	}
+	// A scan regroup (CORE-3092) follows the files on disk; the next scan
+	// would only regroup them again.
+	if kind == opKindRegroupParts {
+		return BulkOpBatch{}, ValidationError("a scan regroup cannot be undone as a batch")
+	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return BulkOpBatch{}, err

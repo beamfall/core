@@ -11,9 +11,10 @@ import (
 func TestBackupCaptureUploadContract(t *testing.T) {
 	root := repoRoot(t)
 	fixtures := readBackupCaptureJSON(t, filepath.Join(root, "contracts/backup/capture-upload/v1/fixtures.json"))
-	if fixtures["contractVersion"] != "1.0.0" {
-		t.Fatalf("contractVersion = %v, want 1.0.0", fixtures["contractVersion"])
+	if fixtures["contractVersion"] != "1.1.0" {
+		t.Fatalf("contractVersion = %v, want 1.1.0", fixtures["contractVersion"])
 	}
+	pairedMedia := map[string]map[string]string{} // pairingKey -> partRole -> mediaID
 	for _, fixture := range fixtures["fixtures"].([]any) {
 		f := fixture.(map[string]any)
 		endpoint := f["endpoint"].(map[string]any)
@@ -32,6 +33,33 @@ func TestBackupCaptureUploadContract(t *testing.T) {
 		if deleteGate["requiresConfirmedStorage"] != true {
 			t.Fatalf("%s delete gate must require confirmed storage", f["name"])
 		}
+		if pairing, ok := f["pairing"].(map[string]any); ok {
+			key, _ := pairing["pairingKey"].(string)
+			role, _ := pairing["partRole"].(string)
+			if key == "" || (role != "" && role != "motion") {
+				t.Fatalf("%s pairing = %#v, want a key and role '' or motion", f["name"], pairing)
+			}
+			if pairedMedia[key] == nil {
+				pairedMedia[key] = map[string]string{}
+			}
+			pairedMedia[key][role] = f["serverResult"].(map[string]any)["mediaID"].(string)
+		}
+	}
+	// Both halves of one Live Photo answer with the anchor Media, whichever
+	// arrived first (ADR-0045 Amendment A.2.2).
+	pairs := 0
+	for key, roles := range pairedMedia {
+		if still, ok := roles[""]; ok {
+			if motion, ok := roles["motion"]; ok {
+				pairs++
+				if still != motion {
+					t.Fatalf("pairing key %s: still Media %s, motion Media %s, want one", key, still, motion)
+				}
+			}
+		}
+	}
+	if pairs < 2 {
+		t.Fatalf("paired fixtures = %d, want still-first and motion-first", pairs)
 	}
 
 	openapi := readBackupCaptureJSON(t, filepath.Join(root, "docs/api/openapi.json"))
@@ -43,6 +71,15 @@ func TestBackupCaptureUploadContract(t *testing.T) {
 	required := backupCaptureStrings(form["required"].([]any))
 	if !slices.Contains(required, "libraryID") || !slices.Contains(required, "file") {
 		t.Fatalf("/v1/backups/media required fields = %v, want libraryID and file", required)
+	}
+	properties := form["properties"].(map[string]any)
+	for _, field := range []string{"pairingKey", "partRole"} {
+		if _, ok := properties[field]; !ok {
+			t.Fatalf("/v1/backups/media form lacks optional %s", field)
+		}
+	}
+	if slices.Contains(required, "pairingKey") || slices.Contains(required, "partRole") {
+		t.Fatalf("/v1/backups/media must keep pairingKey and partRole optional, required = %v", required)
 	}
 	responses := upload["responses"].(map[string]any)
 	for _, status := range []string{"201", "423", "507"} {

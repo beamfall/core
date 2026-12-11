@@ -37,6 +37,77 @@ func (s *Service) SetAutoStores(queue UnmatchedStore, pins MatchPinStore) {
 	s.pins = pins
 }
 
+// ExternalIDStore reads the provider IDs recorded on a Media item, such as an
+// ID embedded in the file's tags; *store.Store satisfies it.
+type ExternalIDStore interface {
+	MediaExternalIDs(ctx context.Context, id store.MediaID) ([]store.MediaExternalID, error)
+}
+
+// SetExternalIDStore wires the store AutoIdentify reads embedded IDs from.
+// Nil leaves auto-identification on the scorer alone.
+func (s *Service) SetExternalIDStore(ids ExternalIDStore) {
+	s.externalIDs = ids
+}
+
+// BindCandidateIDScheme declares that the candidate IDs pluginID's scraperID
+// returns are values of the external ID scheme. A Media item that already
+// records an ID in that scheme only auto-applies the candidate carrying it
+// (CORE-3027).
+func (s *Service) BindCandidateIDScheme(pluginID, scraperID, scheme string) {
+	if pluginID == "" || scraperID == "" || scheme == "" {
+		return
+	}
+	if s.candidateSchemes == nil {
+		s.candidateSchemes = map[candidateSchemeKey]string{}
+	}
+	s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}] = scheme
+}
+
+type candidateSchemeKey struct {
+	pluginID  string
+	scraperID string
+}
+
+// embeddedCandidateIDs returns the IDs the Media records in the scheme bound
+// to this scraper's candidate IDs, or none when no scheme is bound.
+func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaID, pluginID, scraperID string) ([]string, error) {
+	scheme := s.candidateSchemes[candidateSchemeKey{pluginID: pluginID, scraperID: scraperID}]
+	if scheme == "" || s.externalIDs == nil {
+		return nil, nil
+	}
+	ids, err := s.externalIDs.MediaExternalIDs(ctx, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	var values []string
+	for _, id := range ids {
+		if id.Scheme == scheme && strings.TrimSpace(id.Value) != "" {
+			values = append(values, strings.TrimSpace(id.Value))
+		}
+	}
+	return values, nil
+}
+
+// preferEmbedded applies an embedded ID to the scored choice: the candidate
+// carrying it wins and applies, and with no such candidate nothing applies,
+// because a different provider item would contradict the file (CORE-3027).
+func (s *Service) preferEmbedded(pluginID string, candidates []Candidate, parsed ParsedMedia, embedded []string, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
+	if len(embedded) == 0 {
+		return best, decision, hasBest
+	}
+	for _, candidate := range candidates {
+		for _, id := range embedded {
+			if strings.EqualFold(strings.TrimSpace(candidate.ID), id) {
+				matched := s.ScoreMatch(pluginID, candidate, parsed)
+				matched.AutoApply = matched.Scored
+				return candidate, matched, true
+			}
+		}
+	}
+	decision.AutoApply = false
+	return best, decision, hasBest
+}
+
 // AutoOutcome reports what AutoIdentify did with one scanned item, so the caller
 // (scan, via the composition-root adapter) can log honestly and tests can assert
 // the branch taken. Exactly one of Applied/Queued/Skipped is true on success.
@@ -129,7 +200,12 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if err != nil {
 		return AutoOutcome{}, err
 	}
+	embedded, err := s.embeddedCandidateIDs(ctx, mediaID, pluginID, scraper.ID)
+	if err != nil {
+		return AutoOutcome{}, err
+	}
 	best, decision, hasBest := s.bestCandidate(pluginID, candidates, parsed)
+	best, decision, hasBest = s.preferEmbedded(pluginID, candidates, parsed, embedded, best, decision, hasBest)
 	// A Fix Match can land while the provider search runs. It pins the file
 	// under this lock, so check the pin again before writing: the operator's
 	// match is neither overwritten nor sent back to the queue (CORE-3866).

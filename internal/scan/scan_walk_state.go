@@ -83,9 +83,11 @@ type scanWalkState struct {
 	committed string
 	// held are the files completed while a part group was pending, which the
 	// resume point has not passed yet (see completeFirst).
-	held              []heldCompletion
-	localArtwork      LocalArtworkImporter
-	folderPosters     bool
+	held          []heldCompletion
+	localArtwork  LocalArtworkImporter
+	folderPosters bool
+	// parserReadsTags is set when the parser implements embeddedTagParser.
+	parserReadsTags   bool
 	containerArtwork  ContainerArtworkImporter
 	containerResolver ContainerEntityResolver
 	containerArt      map[store.EntityID]*containerArtChoice

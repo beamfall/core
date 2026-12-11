@@ -224,8 +224,11 @@ func (s *scanWalkState) retryAutoIdentify(task *workerTask, mediaID store.MediaI
 		return nil
 	}
 	// A fast-path retry can run after a restart, when only the file still
-	// holds the embedded tags. Probe only Media eligible for a retry.
-	if len(s.tagHints) > 0 && s.parser != nil && s.prober != nil && !task.probe.succeeded &&
+	// holds the embedded tags. Probe only Media eligible for a retry, and only
+	// when the tags feed the search: the bundle declares embedded tag hints,
+	// or the parser reads the tag title and year itself, so a filename that
+	// contradicts the tags is not what gets searched (CORE-3026).
+	if (len(s.tagHints) > 0 || s.parserReadsTags) && s.parser != nil && s.prober != nil && !task.probe.succeeded &&
 		s.directoryPreflights[filepath.Dir(task.path)] == nil && !imageClassForPath(task.path) {
 		if err := s.acquireBudget(s.ctx); err != nil {
 			return err

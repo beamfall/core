@@ -142,7 +142,7 @@ func TestFuzzySearchEntitiesFiltersInsideScanBeforeLimit(t *testing.T) {
 	filters := []EntityField{{Name: "genre", Type: EntityFieldText, Text: "scifi"}}
 
 	st.mu.RLock()
-	filtered, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, "boundcommon", 10, "widget", filters)
+	filtered, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, nil, "boundcommon", 10, "widget", filters)
 	st.mu.RUnlock()
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestFuzzySearchEntitiesFilterPreservesRankOrder(t *testing.T) {
 
 	visible, restricted := visibleAndRestricted(t, st, filter)
 	st.mu.RLock()
-	filtered, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, "beacon", 10, "widget",
+	filtered, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, nil, "beacon", 10, "widget",
 		[]EntityField{{Name: "genre", Type: EntityFieldText, Text: "scifi"}})
 	st.mu.RUnlock()
 	if err != nil {
@@ -297,7 +297,7 @@ func TestFuzzySearchEntitiesFilterHonoursRevealForBothScans(t *testing.T) {
 	visible, restricted := visibleAndRestricted(t, st, unrevealed)
 
 	st.mu.RLock()
-	filtered, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, "beacon", 10, "widget", filters)
+	filtered, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, nil, "beacon", 10, "widget", filters)
 	st.mu.RUnlock()
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestFuzzySearchEntitiesFilterRejectsUnregisteredField(t *testing.T) {
 	}
 	for i, field := range cases {
 		st.mu.RLock()
-		_, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, "anything", 10, "widget", []EntityField{field})
+		_, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, nil, "anything", 10, "widget", []EntityField{field})
 		st.mu.RUnlock()
 		if err == nil {
 			t.Fatalf("case %d: invalid filter %#v accepted instead of erroring", i, field)

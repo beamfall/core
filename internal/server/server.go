@@ -1452,6 +1452,12 @@ func (s *Server) manifestDocument(w http.ResponseWriter, r *http.Request) {
 		writeScopeError(w, r, err, "invalid session")
 		return
 	}
+	// The manifest is part of the UI surface; a scoped developer key reads the
+	// catalog through /v1 only.
+	if scope.IsScopedKey() {
+		writeError(w, r, http.StatusForbidden, "the navigation manifest is not available to API keys")
+		return
+	}
 	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
 		return
 	}

@@ -274,8 +274,13 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 	if err != nil {
 		return err
 	}
-	_, err = upsertMediaFieldsTx(ctx, tx, id, commit.Fields, MutationSourceOperator, false)
-	return err
+	if _, err = upsertMediaFieldsTx(ctx, tx, id, commit.Fields, MutationSourceOperator, false); err != nil {
+		return err
+	}
+	if metadata.OperatorOrdinal != nil {
+		return syncTrackFromOrdinalTx(ctx, tx, id, *metadata.OperatorOrdinal)
+	}
+	return nil
 }
 
 func appendIdentificationRevisionTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, digest, kind, detail string, now time.Time) (int64, error) {

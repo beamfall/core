@@ -149,6 +149,10 @@ func (s *Store) RelatedEntityGroupsBy(ctx context.Context, entityID EntityID, fi
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	groups, ordered, err = s.dropCeilingHiddenRelatedLocked(ctx, filter, groups, ordered)
+	if err != nil {
+		return nil, err
+	}
 	for i := range groups {
 		slices.SortStableFunc(groups[i].Items[ordered[i]:], func(a, b SourceItem) int {
 			return cmp.Or(naturalCompare(a.Title, b.Title), cmp.Compare(a.Title, b.Title), cmp.Compare(a.ID, b.ID))
@@ -170,6 +174,39 @@ func (s *Store) RelatedEntityGroupsBy(ctx context.Context, entityID EntityID, fi
 		}
 	}
 	return result, nil
+}
+
+// dropCeilingHiddenRelatedLocked leaves out of groups the related Entities
+// the browse ceiling hides (CORE-3832), by the predicate the libraryEntities
+// list uses, keeping each group's count of leading sort-ordered rows in step
+// and dropping a group left empty.
+func (s *Store) dropCeilingHiddenRelatedLocked(ctx context.Context, filter LibraryFilter, groups []RelatedEntityGroup, ordered []int) ([]RelatedEntityGroup, []int, error) {
+	var targets []Entity
+	for _, group := range groups {
+		for _, item := range group.Items {
+			targets = append(targets, Entity{ID: EntityID(item.ID), LibraryID: item.LibraryID})
+		}
+	}
+	hidden, err := s.entitiesHiddenByCeilingLocked(ctx, filter, targets)
+	if err != nil || len(hidden) == 0 {
+		return groups, ordered, err
+	}
+	keptGroups := groups[:0]
+	keptOrdered := ordered[:0]
+	for i, group := range groups {
+		lead := 0
+		for _, item := range group.Items[:ordered[i]] {
+			if !hidden[EntityID(item.ID)] {
+				lead++
+			}
+		}
+		group.Items = slices.DeleteFunc(group.Items, func(item SourceItem) bool { return hidden[EntityID(item.ID)] })
+		if len(group.Items) > 0 {
+			keptGroups = append(keptGroups, group)
+			keptOrdered = append(keptOrdered, lead)
+		}
+	}
+	return keptGroups, keptOrdered, nil
 }
 
 func relatedGroupsByOwner(group RelatedEntityGroup, owners map[LibraryID]string, groupField func(pluginID, kind string) string) []RelatedEntityGroup {

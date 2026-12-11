@@ -32,3 +32,16 @@ SHALL be the Media browse's, AccessGrants and Locked ceilings included.
 
 - **WHEN** an Entity links no Media and no child with Media, under a ceiling
 - **THEN** it is listed and totalled as before
+
+### Requirement: Entity reads beyond the list hide the same Entities
+
+Under the same ceiling, the single-Entity reads (`entity` detail and the reads scoped to one
+Entity, such as its Media, its Media search and its relations), entity search and an Entity's
+related groups SHALL treat an Entity the `libraryEntities` read leaves out as missing.
+
+#### Scenario: Detail, search and related groups of a hidden place
+
+- **WHEN** a managed Profile's ceiling hides every Media a place reaches
+- **THEN** looking the place up answers as for an unknown Entity, entity search does not match
+  it, and no related group names it
+- **AND** an Entity with one visible Media is still found, matched and named

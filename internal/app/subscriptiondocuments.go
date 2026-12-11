@@ -143,8 +143,8 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 }
 
 // itemMediaFields types, per item GUID, the values the bundle's rss scrapers
-// map onto declared Media fields ("media.date", "media.season", ...), which the
-// poll writes onto each episode (CORE-3860). The first scraper mapping a
+// map onto declared Media fields ("media.date", "media.duration", ...), which the
+// poll writes onto each item's Media (CORE-3860). The first scraper mapping a
 // field wins.
 func (p *subscriptionDocuments) itemMediaFields(data []byte, bundle plugin.Bundle) (map[string][]store.MediaField, error) {
 	out := map[string][]store.MediaField{}

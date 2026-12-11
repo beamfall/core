@@ -324,11 +324,68 @@ func (s *Store) entitiesHiddenByCeilingLocked(ctx context.Context, filter Librar
 	if err != nil {
 		return nil, err
 	}
-	for _, library := range libraries {
-		ids := byLibrary[library.ID]
-		if len(ids) == 0 {
-			continue
+	libraries = slices.DeleteFunc(libraries, func(library Library) bool { return len(byLibrary[library.ID]) == 0 })
+	inLibraries, err := s.libraryEntitiesHiddenInLocked(ctx, filter, libraries)
+	if err != nil {
+		return nil, err
+	}
+	for _, target := range targets {
+		if inLibraries[target.ID] {
+			hidden[target.ID] = true
 		}
+	}
+	return hidden, nil
+}
+
+// entityHiddenByCeilingLocked reports whether the browse certification
+// ceiling in filter hides entity, an untrashed Entity of library, by the rule
+// libraryEntitiesHiddenByCeiling applies to the whole Library: it reaches
+// Media, its own or a descendant's through the plugin's reach kinds at any
+// depth, and none the ceiling admits. It reads only entity's own reach, so a
+// read that names one Entity at a time (detail, watchlist rows, tags) does not
+// scan the Library per row.
+func (s *Store) entityHiddenByCeilingLocked(ctx context.Context, filter LibraryFilter, library Library, entity EntityID) (bool, error) {
+	if len(filter.Certification) == 0 {
+		return false, nil
+	}
+	reader, certClause, certArgs, ok := s.libraryCeilingLocked(library, filter)
+	if !ok || certClause == "" {
+		return false, nil
+	}
+	children := map[EntityID][]EntityID{}
+	if err := libraryEntityDescendants(ctx, reader, library.ID, s.libraryReachKinds(library), map[EntityID]int{entity: 0}, children); err != nil {
+		return false, err
+	}
+	encoded, err := json.Marshal(append([]EntityID{entity}, children[entity]...))
+	if err != nil {
+		return true, err
+	}
+	var reached, visible int
+	// #nosec G202 -- only closed certification SQL is interpolated; values are bound args.
+	err = reader.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(MAX(CASE WHEN 1`+certClause+` THEN 1 ELSE 0 END), 0)
+		FROM entity_relation r
+		JOIN media m ON m.id = r.to_media_id
+		WHERE r.from_entity_id IN (SELECT value FROM json_each(?))
+			AND m.trashed_at_ms IS NULL AND m.library_id = ?
+	`, slices.Concat(certArgs, []any{string(encoded), library.ID})...).Scan(&reached, &visible)
+	if err != nil {
+		return true, err
+	}
+	return reached > 0 && visible == 0, nil
+}
+
+// libraryEntitiesHiddenInLocked returns every Entity of libraries the browse
+// certification ceiling in filter hides, by libraryEntitiesHiddenByCeiling
+// with each Library plugin's reach kinds. A read that matches Entities across
+// Libraries (entity search) leaves these out, so it never names an Entity the
+// libraryEntities list hides. No ceiling hides nothing.
+func (s *Store) libraryEntitiesHiddenInLocked(ctx context.Context, filter LibraryFilter, libraries []Library) (map[EntityID]bool, error) {
+	hidden := map[EntityID]bool{}
+	if len(filter.Certification) == 0 {
+		return hidden, nil
+	}
+	for _, library := range libraries {
 		reader, certClause, certArgs, ok := s.libraryCeilingLocked(library, filter)
 		if !ok || certClause == "" {
 			continue
@@ -337,11 +394,7 @@ func (s *Store) entitiesHiddenByCeilingLocked(ctx context.Context, filter Librar
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range ids {
-			if inLibrary[id] {
-				hidden[id] = true
-			}
-		}
+		maps.Copy(hidden, inLibrary)
 	}
 	return hidden, nil
 }

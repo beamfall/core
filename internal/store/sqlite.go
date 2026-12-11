@@ -3694,14 +3694,20 @@ func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID,
 	return media, created, nil
 }
 
-func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane, parts []ImportMediaFilePart, resetMethods []string, now time.Time) (Media, []MediaFile, bool, error) {
+// importMediaFilePartsSQL upserts the ordered Parts onto one Media. With
+// trashEmptied, every other Media in the Library that a Part moved away from
+// and that is left holding no file row goes to Trash in the same transaction
+// (CORE-3092): a regroup that folds per-disc Media into one would otherwise
+// leave each emptied Media searchable but unplayable. It returns the Media it
+// trashed.
+func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane, parts []ImportMediaFilePart, resetMethods []string, trashEmptied bool, now time.Time) (Media, []MediaFile, bool, []MediaID, error) {
 	ordered := append([]ImportMediaFilePart(nil), parts...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		return ordered[i].SourceOrdinal < ordered[j].SourceOrdinal
 	})
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return Media{}, nil, false, err
+		return Media{}, nil, false, nil, err
 	}
 	defer tx.Rollback()
 
@@ -3711,7 +3717,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	for _, part := range ordered {
 		owner, foreign, err := importFingerprintOwnerTx(ctx, tx, part.File)
 		if err != nil {
-			return Media{}, nil, false, err
+			return Media{}, nil, false, nil, err
 		}
 		if foreign {
 			foreignPaths = append(foreignPaths, part.File.Path)
@@ -3719,7 +3725,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 		occupied, err := importPathOwnedByOtherLibraryTx(ctx, tx, part.File)
 		if err != nil {
-			return Media{}, nil, false, err
+			return Media{}, nil, false, nil, err
 		}
 		if occupied {
 			pathConflict = true
@@ -3729,13 +3735,13 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 	}
 	if len(foreignPaths) > 0 {
-		return Media{}, nil, false, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
+		return Media{}, nil, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
 	}
 	if mediaID == "" {
 		if plane.encrypted {
 			mediaID, err = s.allocateEncryptedMediaIDLocked(ctx)
 			if err != nil {
-				return Media{}, nil, false, err
+				return Media{}, nil, false, nil, err
 			}
 		} else {
 			mediaID = mediaIDForFingerprint(ordered[0].File.ContentFingerprint)
@@ -3747,7 +3753,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	totalDuration, allDurationKnown := sumPartDurationHints(ordered)
 	var durationMillis int64
 	if err := tx.QueryRowContext(ctx, "SELECT multipart_duration_ms FROM media WHERE id = ?", mediaID).Scan(&durationMillis); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return Media{}, nil, false, err
+		return Media{}, nil, false, nil, err
 	}
 	changed := false
 	if len(resetMethods) > 0 || durationMillis > 0 {
@@ -3757,7 +3763,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 		current, err := mediaPartFingerprintsTx(ctx, tx, mediaID, 0)
 		if err != nil {
-			return Media{}, nil, false, err
+			return Media{}, nil, false, nil, err
 		}
 		changed = !slices.Equal(current, expected)
 		if changed {
@@ -3774,37 +3780,40 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	if primary.KeepProbeFacts {
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
 		if err != nil {
-			return Media{}, nil, false, err
+			return Media{}, nil, false, nil, err
 		}
 		keepProbeFacts = first == primary.ContentFingerprint
 	}
 	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, false, keepProbeFacts)
 	if err != nil {
-		return Media{}, nil, false, err
+		return Media{}, nil, false, nil, err
 	}
 	media.MultiPartDurationMillis = durationMillis
 	if allDurationKnown && media.DurationSeconds != totalDuration {
 		if _, err := tx.ExecContext(ctx, `UPDATE media SET duration_seconds = ? WHERE id = ?`, totalDuration, media.ID); err != nil {
-			return Media{}, nil, false, err
+			return Media{}, nil, false, nil, err
 		}
 		media.DurationSeconds = totalDuration
 	}
 	if !created && changed {
 		if err := resetGroupTimelineTx(ctx, tx, plane, mediaID, resetMethods); err != nil {
-			return Media{}, nil, false, err
+			return Media{}, nil, false, nil, err
+		}
+	}
+	var sources []MediaID
+	if len(resetMethods) > 0 || trashEmptied {
+		sources, err = partSourceMediaTx(ctx, tx, mediaID, ordered)
+		if err != nil {
+			return Media{}, nil, false, nil, err
 		}
 	}
 	if len(resetMethods) > 0 {
 		// A Part moving in from another Media regroups that Media too: its
 		// remaining membership already matches on its next scan, so its stale
 		// group Markers are reset here, in the same transaction.
-		sources, err := partSourceMediaTx(ctx, tx, mediaID, ordered)
-		if err != nil {
-			return Media{}, nil, false, err
-		}
 		for _, source := range sources {
 			if err := resetGroupTimelineTx(ctx, tx, plane, source, resetMethods); err != nil {
-				return Media{}, nil, false, err
+				return Media{}, nil, false, nil, err
 			}
 		}
 	}
@@ -3823,24 +3832,89 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 			LastSeenAt:         now,
 		}
 		if err := upsertMediaFilePartTx(ctx, tx, file, now); err != nil {
-			return Media{}, nil, false, err
+			return Media{}, nil, false, nil, err
 		}
 		if imported.Streams != nil || imported.FontAttachments != nil {
 			if err := replaceMediaFileInventoryTx(ctx, tx, plane.encrypted, imported.ContentFingerprint, imported.Streams, imported.FontAttachments); err != nil {
-				return Media{}, nil, false, err
+				return Media{}, nil, false, nil, err
 			}
 		}
 		if imported.Sidecars != nil {
 			if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
-				return Media{}, nil, false, err
+				return Media{}, nil, false, nil, err
 			}
 		}
 		files = append(files, file)
 	}
-	if err := tx.Commit(); err != nil {
-		return Media{}, nil, false, err
+	var trashed []MediaID
+	if trashEmptied {
+		trashed, err = trashEmptiedMediaTx(ctx, tx, mediaID, sources, now)
+		if err != nil {
+			return Media{}, nil, false, nil, err
+		}
 	}
-	return media, files, created, nil
+	if err := tx.Commit(); err != nil {
+		return Media{}, nil, false, nil, err
+	}
+	return media, files, created, trashed, nil
+}
+
+// opKindRegroupParts journals a scan regroup that moved every file of a Media
+// onto another Media and left it in Trash as an empty tombstone (CORE-3092).
+// Like a motion pairing, the tombstone is not restorable on its own while its
+// files play elsewhere (mergedAsVersion), and the regroup is not undoable as a
+// batch: the next scan would only regroup again.
+const opKindRegroupParts = "regroup-parts"
+
+// regroupItemState is the journal entry of one regroup tombstone: the Media
+// its files moved to.
+type regroupItemState struct {
+	Survivor MediaID `json:"survivor"`
+}
+
+// trashEmptiedMediaTx moves to Trash each of ids that no longer owns any file
+// row, missing ones included, journals those it moved as one regroup batch
+// onto survivor, and returns them.
+func trashEmptiedMediaTx(ctx context.Context, tx *sql.Tx, survivor MediaID, ids []MediaID, now time.Time) ([]MediaID, error) {
+	var trashed []MediaID
+	for _, id := range ids {
+		var empty bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT NOT EXISTS (SELECT 1 FROM media_file WHERE media_id = ?)`, id,
+		).Scan(&empty); err != nil {
+			return nil, err
+		}
+		if !empty {
+			continue
+		}
+		moved, err := setMediaTrashedAt(ctx, tx, id, now)
+		if err != nil {
+			return nil, err
+		}
+		if moved {
+			trashed = append(trashed, id)
+		}
+	}
+	if len(trashed) == 0 {
+		return nil, nil
+	}
+	batchID, err := newBatchID()
+	if err != nil {
+		return nil, err
+	}
+	if err := insertBatchTx(ctx, tx, batchID, opKindRegroupParts, now); err != nil {
+		return nil, err
+	}
+	journal, err := json.Marshal(regroupItemState{Survivor: survivor})
+	if err != nil {
+		return nil, err
+	}
+	for seq, id := range trashed {
+		if err := appendBatchItemTx(ctx, tx, batchID, seq, id, journal); err != nil {
+			return nil, err
+		}
+	}
+	return trashed, nil
 }
 
 // partSourceMediaTx lists the Media other than mediaID, in mediaID's Library,
