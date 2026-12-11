@@ -788,6 +788,13 @@ type ImportMediaFilePart struct {
 // a query's positional argument list.
 const mediaExcludeExtrasClause = ` AND m.extra = 0`
 
+// mediaPresentClause excludes Media whose media_file rows are all marked
+// missing on disk, while keeping Media with no media_file rows (for example
+// metadata-only or live items). Like mediaExcludeExtrasClause, it carries no
+// bound parameters and assumes the media table is aliased m.
+const mediaPresentClause = ` AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`
+
 // MediaFileStream is one stream of a media file's per-stream inventory.
 // The fields mirror ffmpeg.ProbeStream; scan maps the probe
 // onto these so the store stays free of an ffmpeg import. Generic container
