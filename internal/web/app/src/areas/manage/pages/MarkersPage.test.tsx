@@ -213,7 +213,7 @@ describe("MarkersPage recovery", () => {
     vi.mocked(fetchMarkers).mockRejectedValueOnce(new Error("down"));
     const user = userEvent.setup();
     renderPage();
-    await user.type(screen.getByLabelText("Media ID"), "media-7f3a{Enter}");
+    await user.type(screen.getByLabelText("Media item"), "media-7f3a{Enter}");
     expect(await screen.findByText("Markers are unavailable right now.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByDisplayValue("Opening titles")).toBeVisible();
