@@ -183,7 +183,7 @@ func (h *Handler) setRetentionCandidateHold(ctx context.Context, scope auth.Scop
 	if mediaID == "" {
 		return nil, clientError("mediaID is required")
 	}
-	if err := h.store.SetRetentionCandidateHold(ctx, ruleID, store.MediaID(mediaID), hold, scope.LibraryFilter(), time.Now().UTC()); err != nil {
+	if err := h.store.SetRetentionCandidateHold(ctx, ruleID, store.MediaID(mediaID), hold, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC()); err != nil {
 		return nil, err
 	}
 	return map[string]any{"ruleID": ruleID, "mediaID": mediaID, "hold": hold}, nil

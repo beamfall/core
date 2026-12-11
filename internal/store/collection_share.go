@@ -82,7 +82,12 @@ func (s *Store) SetCollectionShares(ctx context.Context, id CollectionID, shares
 	if err := s.guardLocked(); err != nil {
 		return CollectionShares{}, err
 	}
-	plane, c, err := s.collectionEditableLocked(ctx, id, true, filter)
+	plane, _, tx, live, release, err := s.beginCollectionWrite(ctx, id, true, filter)
+	if err != nil {
+		return CollectionShares{}, err
+	}
+	defer release()
+	c, err := s.collectionInPlaneLocked(ctx, plane, id, true)
 	if err != nil {
 		return CollectionShares{}, err
 	}
@@ -92,11 +97,6 @@ func (s *Store) SetCollectionShares(ctx context.Context, id CollectionID, shares
 	if slices.Contains(profiles, c.OwnerProfileID) {
 		return CollectionShares{}, ValidationError("a collection cannot be shared with its owner")
 	}
-	tx, err := plane.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return CollectionShares{}, err
-	}
-	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM collection_share WHERE collection_id = ?`, id); err != nil {
 		return CollectionShares{}, err
 	}
@@ -112,7 +112,7 @@ func (s *Store) SetCollectionShares(ctx context.Context, id CollectionID, shares
 			return CollectionShares{}, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return CollectionShares{}, err
 	}
 	return collectionShares(ctx, plane.reader, id)

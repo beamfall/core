@@ -515,7 +515,7 @@ func (h *Handler) addCollectionMedia(ctx context.Context, scope auth.Scope, req 
 	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
 		return CollectionInfo{}, err
 	}
-	updated, err := h.store.AddCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryFilter(), time.Now().UTC())
+	updated, err := h.store.AddCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryWriteFilter(0), time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, store.ErrCollectionNotFound) {
 			return CollectionInfo{}, clientError("unknown collection")
@@ -543,7 +543,7 @@ func (h *Handler) removeCollectionMedia(ctx context.Context, scope auth.Scope, r
 	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
 		return CollectionInfo{}, err
 	}
-	updated, err := h.store.RemoveCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryFilter(), time.Now().UTC())
+	updated, err := h.store.RemoveCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryWriteFilter(0), time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, store.ErrCollectionNotFound) {
 			return CollectionInfo{}, clientError("unknown collection")
@@ -571,7 +571,7 @@ func (h *Handler) reorderCollectionMedia(ctx context.Context, scope auth.Scope, 
 	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
 		return CollectionInfo{}, err
 	}
-	updated, err := h.store.ReorderCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryFilter(), time.Now().UTC())
+	updated, err := h.store.ReorderCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryWriteFilter(0), time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, store.ErrCollectionNotFound) {
 			return CollectionInfo{}, clientError("unknown collection")
@@ -710,7 +710,7 @@ func (h *Handler) setCollectionShares(ctx context.Context, scope auth.Scope, req
 			grantees = append(grantees, pid)
 		}
 	}
-	shares, err := h.store.SetCollectionShares(ctx, id, store.CollectionShares{ProfileIDs: grantees, Ambient: boolVar(req, "ambient")}, scope.LibraryFilter(), time.Now().UTC())
+	shares, err := h.store.SetCollectionShares(ctx, id, store.CollectionShares{ProfileIDs: grantees, Ambient: boolVar(req, "ambient")}, scope.LibraryWriteFilter(0), time.Now().UTC())
 	if err != nil {
 		return CollectionSharesInfo{}, collectionShareError(err)
 	}

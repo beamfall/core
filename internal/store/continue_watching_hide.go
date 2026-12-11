@@ -43,7 +43,12 @@ func (s *Store) SetContinueWatchingHidden(ctx context.Context, profileID Profile
 	if err := s.ensureNotPlayerProfileLocked(ctx, profileID); err != nil {
 		return ItemState{}, err
 	}
-	if err := s.itemTargetVisibleLocked(ctx, target, filter); err != nil {
+	_, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return ItemState{}, err
+	}
+	defer release()
+	if err := s.liveItemTargetVisibleLocked(ctx, target, filter, live); err != nil {
 		return ItemState{}, err
 	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
@@ -75,6 +80,9 @@ func (s *Store) SetContinueWatchingHidden(ctx context.Context, profileID Profile
 	}
 	state, err := s.itemStateLocked(ctx, tx, profileID, target, ItemTargetMedia, string(mediaID), filter)
 	if err != nil {
+		return ItemState{}, err
+	}
+	if err := s.checkLibraryWriteDeadline(live); err != nil {
 		return ItemState{}, err
 	}
 	return state, tx.Commit()

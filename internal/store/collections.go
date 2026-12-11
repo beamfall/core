@@ -627,11 +627,19 @@ func (s *Store) AddCollectionMedia(ctx context.Context, collectionID CollectionI
 	if err := s.guardLocked(); err != nil {
 		return Collection{}, err
 	}
-	plane, c, err := s.collectionEditableLocked(ctx, collectionID, false, filter)
+	// One transaction for the whole membership change: a mid-loop failure
+	// must not leave the collection partially mutated. Membership lives on the
+	// Collection's plane, beside the same-Library Media it references.
+	plane, catalog, tx, live, release, err := s.beginCollectionWrite(ctx, collectionID, false, filter)
 	if err != nil {
 		return Collection{}, err
 	}
-	visible, err := s.visibleMediaBatchSQL(ctx, ids, filter)
+	defer release()
+	c, err := s.collectionInPlaneLocked(ctx, plane, collectionID, false)
+	if err != nil {
+		return Collection{}, err
+	}
+	visible, err := visibleProfileStateWriteMedia(ctx, s.liveWriteMediaReaders(catalog), ids, filter, live)
 	if err != nil {
 		return Collection{}, err
 	}
@@ -643,14 +651,6 @@ func (s *Store) AddCollectionMedia(ctx context.Context, collectionID CollectionI
 		return Collection{}, err
 	}
 	nowMS := now.UTC().UnixMilli()
-	// One transaction for the whole membership change: a mid-loop failure
-	// must not leave the collection partially mutated. Membership lives on the
-	// Collection's plane, beside the same-Library Media it references.
-	tx, err := plane.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return Collection{}, err
-	}
-	defer tx.Rollback()
 	for _, id := range ids {
 		if visible[id].LibraryID != c.LibraryID {
 			return Collection{}, ValidationError("collection media must be in the same library")
@@ -678,7 +678,7 @@ func (s *Store) AddCollectionMedia(ctx context.Context, collectionID CollectionI
 	if _, err := tx.ExecContext(ctx, `UPDATE collection SET updated_at_ms = ? WHERE id = ?`, nowMS, collectionID); err != nil {
 		return Collection{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return Collection{}, err
 	}
 	return s.collectionInPlaneLocked(ctx, plane, collectionID, true)
@@ -697,17 +697,13 @@ func (s *Store) RemoveCollectionMedia(ctx context.Context, collectionID Collecti
 	if err := s.guardLocked(); err != nil {
 		return Collection{}, err
 	}
-	plane, _, err := s.collectionEditableLocked(ctx, collectionID, true, filter)
-	if err != nil {
-		return Collection{}, err
-	}
 	// One transaction for the whole membership change: a mid-loop failure
 	// must not leave the collection partially mutated.
-	tx, err := plane.writer.BeginTx(ctx, nil)
+	plane, _, tx, live, release, err := s.beginCollectionWrite(ctx, collectionID, true, filter)
 	if err != nil {
 		return Collection{}, err
 	}
-	defer tx.Rollback()
+	defer release()
 	// Set-based DELETE chunked by ID: one statement per
 	// 500-ID chunk instead of one DELETE per Media, still inside the single
 	// transaction above.
@@ -738,7 +734,7 @@ func (s *Store) RemoveCollectionMedia(ctx context.Context, collectionID Collecti
 	`, now.UTC().UnixMilli(), collectionID, collectionID); err != nil {
 		return Collection{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return Collection{}, err
 	}
 	return s.collectionInPlaneLocked(ctx, plane, collectionID, true)
@@ -757,17 +753,13 @@ func (s *Store) ReorderCollectionMedia(ctx context.Context, collectionID Collect
 	if err := s.guardLocked(); err != nil {
 		return Collection{}, err
 	}
-	plane, _, err := s.collectionEditableLocked(ctx, collectionID, false, filter)
-	if err != nil {
-		return Collection{}, err
-	}
 	// One transaction for the whole reorder: failing on member N must not
 	// leave members 1..N-1 with their new sort order committed.
-	tx, err := plane.writer.BeginTx(ctx, nil)
+	plane, _, tx, live, release, err := s.beginCollectionWrite(ctx, collectionID, false, filter)
 	if err != nil {
 		return Collection{}, err
 	}
-	defer tx.Rollback()
+	defer release()
 	// Set-based UPDATE chunked by ID: one CASE-driven
 	// statement assigns every id's new sort_order per 500-ID chunk instead of
 	// one UPDATE per Media. RowsAffected for the chunk must still equal the
@@ -805,7 +797,7 @@ func (s *Store) ReorderCollectionMedia(ctx context.Context, collectionID Collect
 	if _, err := tx.ExecContext(ctx, `UPDATE collection SET updated_at_ms = ? WHERE id = ?`, now.UTC().UnixMilli(), collectionID); err != nil {
 		return Collection{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return Collection{}, err
 	}
 	return s.collectionInPlaneLocked(ctx, plane, collectionID, true)
@@ -902,6 +894,33 @@ func (s *Store) collectionEditableLocked(ctx context.Context, id CollectionID, i
 		return catalogPlane{}, Collection{}, ErrCollectionReadOnly
 	}
 	return plane, c, nil
+}
+
+// beginCollectionWrite reserves the catalog writer and the Collection's plane
+// writer, then admits the Collection only while the request and the live
+// policy both may edit it (collectionEditableLocked). release frees both
+// writers.
+func (s *Store) beginCollectionWrite(ctx context.Context, id CollectionID, includeTrash bool, filter LibraryFilter) (plane catalogPlane, catalog, tx *sql.Tx, live LibraryFilter, release func(), err error) {
+	plane, err = s.collectionPlaneLocked(ctx, id)
+	if err != nil {
+		return catalogPlane{}, nil, nil, LibraryFilter{}, nil, err
+	}
+	catalog, tx, release, err = s.beginCatalogPlaneWrite(ctx, plane)
+	if err != nil {
+		return catalogPlane{}, nil, nil, LibraryFilter{}, nil, err
+	}
+	live, err = s.liveLibraryWriteFilter(ctx, catalog, filter)
+	if err == nil {
+		err = checkLibraryWritePolicies(filter, profileStateWriteFilter(filter, live), func(policy LibraryFilter) error {
+			_, _, err := s.collectionEditableLocked(ctx, id, includeTrash, policy)
+			return err
+		})
+	}
+	if err != nil {
+		release()
+		return catalogPlane{}, nil, nil, LibraryFilter{}, nil, err
+	}
+	return plane, catalog, tx, live, release, nil
 }
 
 // VisibleCollection returns a Collection only when the filter may see it: its

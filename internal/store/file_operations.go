@@ -106,7 +106,15 @@ func (s *Store) OrganizeApply(ctx context.Context, libraryID LibraryID, template
 	if err := s.guardLocked(); err != nil {
 		return BulkOpBatch{}, err
 	}
-	root, ok, err := s.libraryRootForOrganize(ctx, libraryID, filter)
+	// The live write scope is resolved under the catalog writer before any
+	// filesystem step, and the writer is held through the commit, so a Reveal
+	// exit or Library or device revocation since authentication refuses it.
+	tx, live, release, err := s.beginManagedLibraryWrite(ctx, libraryID, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	defer release()
+	root, ok, err := s.libraryRootForOrganize(ctx, libraryID, live)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -125,12 +133,6 @@ func (s *Store) OrganizeApply(ctx context.Context, libraryID LibraryID, template
 		return BulkOpBatch{}, err
 	}
 
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		return BulkOpBatch{}, err
-	}
-	defer tx.Rollback()
-
 	batchID, err := newBatchID()
 	if err != nil {
 		return BulkOpBatch{}, err
@@ -143,7 +145,7 @@ func (s *Store) OrganizeApply(ctx context.Context, libraryID LibraryID, template
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		// The catalog write failed after the bytes already moved on disk;
 		// move them back so disk and catalog stay consistent.
 		return BulkOpBatch{}, compensateFileMoves(err, plan[:moved])

@@ -107,7 +107,7 @@ func (h *Handler) markNotificationRead(ctx context.Context, scope auth.Scope, re
 	if id == "" {
 		return NotificationReadResult{}, clientError("id is required")
 	}
-	found, err := h.store.MarkNotificationRead(ctx, id, scope.ProfileID, scope.LibraryFilter())
+	found, err := h.store.MarkNotificationRead(ctx, id, scope.ProfileID, scope.LibraryWriteFilter(0))
 	if err != nil {
 		return NotificationReadResult{}, err
 	}

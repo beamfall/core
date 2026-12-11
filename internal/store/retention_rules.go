@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -294,8 +295,7 @@ func (s *Store) SetRetentionCandidateHold(ctx context.Context, ruleID string, me
 	if err != nil {
 		return err
 	}
-	c, isCandidate := candidates[mediaID]
-	if !isCandidate {
+	if _, isCandidate := candidates[mediaID]; !isCandidate {
 		matches, err := s.retentionRuleMatches(ctx, rule, mediaID)
 		if err != nil {
 			return err
@@ -304,6 +304,42 @@ func (s *Store) SetRetentionCandidateHold(ctx context.Context, ruleID string, me
 			return ValidationError("media is not a retention candidate")
 		}
 	}
+	return s.writeRetentionCandidateHold(ctx, rule, mediaID, hold, filter, now)
+}
+
+// writeRetentionCandidateHold records the hold under the catalog writer, after
+// rechecking the Media against the request and the live policy, so a Reveal
+// exit, Library revocation or device revocation since authentication refuses
+// it. The candidate set is reread under the writer so a concurrent sweep's
+// update is not lost.
+func (s *Store) writeRetentionCandidateHold(ctx context.Context, rule RetentionRule, mediaID MediaID, hold bool, filter LibraryFilter, now time.Time) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	tx, live, release, err := s.beginLiveLibraryWrite(ctx, filter)
+	if err != nil {
+		return err
+	}
+	defer release()
+	media, err := s.liveWriteMedia(ctx, tx, mediaID, filter, live)
+	if err != nil {
+		return err
+	}
+	if media.LibraryID != rule.TargetLibraryID {
+		return ValidationError("media not found")
+	}
+	key := retentionCandidateKey(rule.ID)
+	var raw string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM server_config WHERE key = ?`, key).Scan(&raw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	candidates, err := decodeRetentionCandidates(raw)
+	if err != nil {
+		return err
+	}
+	c := candidates[mediaID]
 	if c.FirstMatchedAt.IsZero() {
 		c.FirstMatchedAt = now.UTC()
 	}
@@ -314,7 +350,20 @@ func (s *Store) SetRetentionCandidateHold(ctx context.Context, ruleID string, me
 		c.HeldAt = time.Time{}
 	}
 	candidates[mediaID] = c
-	return s.saveRetentionCandidates(ctx, rule.ID, candidates, now)
+	encoded, err := encodeRetentionCandidates(candidates)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO server_config(key, value, updated_at_ms)
+		VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET
+			value = excluded.value,
+			updated_at_ms = excluded.updated_at_ms`,
+		key, encoded, timeToMillis(now)); err != nil {
+		return err
+	}
+	return s.commitLibraryWrite(tx, live)
 }
 
 // retentionRuleByID resolves one configured rule. A missing ID returns the
@@ -538,7 +587,10 @@ func (s *Store) retentionCandidates(ctx context.Context, ruleID string) (map[Med
 	if err != nil {
 		return nil, err
 	}
-	raw := values[retentionCandidateKey(ruleID)]
+	return decodeRetentionCandidates(values[retentionCandidateKey(ruleID)])
+}
+
+func decodeRetentionCandidates(raw string) (map[MediaID]retentionCandidate, error) {
 	if strings.TrimSpace(raw) == "" {
 		return map[MediaID]retentionCandidate{}, nil
 	}
@@ -561,6 +613,14 @@ func (s *Store) saveRetentionCandidates(ctx context.Context, ruleID string, cand
 	if len(candidates) == 0 {
 		return s.clearServerConfigValues(ctx, []string{retentionCandidateKey(ruleID)})
 	}
+	raw, err := encodeRetentionCandidates(candidates)
+	if err != nil {
+		return err
+	}
+	return s.setServerConfigValues(ctx, map[string]string{retentionCandidateKey(ruleID): raw}, now)
+}
+
+func encodeRetentionCandidates(candidates map[MediaID]retentionCandidate) (string, error) {
 	cfg := retentionCandidatesConfig{Candidates: map[string]retentionCandidateJSON{}}
 	for id, c := range candidates {
 		row := retentionCandidateJSON{
@@ -574,9 +634,9 @@ func (s *Store) saveRetentionCandidates(ctx context.Context, ruleID string, cand
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.setServerConfigValues(ctx, map[string]string{retentionCandidateKey(ruleID): string(raw)}, now)
+	return string(raw), nil
 }
 
 func retentionCandidateKey(ruleID string) string {
