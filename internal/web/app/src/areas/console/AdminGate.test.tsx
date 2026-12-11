@@ -94,6 +94,18 @@ function gateNode() {
   );
 }
 
+describe("AdminGate pending read (CORE-0060)", () => {
+  it("shows the card's skeleton shape, not bare text, while the Admin Session read is in flight", () => {
+    vi.mocked(fetchAdminSession).mockReturnValue(new Promise(() => {}));
+    const { container } = renderGate();
+    const pending = container.querySelector('[data-state="admin-session-pending"]');
+    expect(pending).toHaveAttribute("aria-busy", "true");
+    expect(pending?.querySelector(".sr-only")).toHaveTextContent(/\S/);
+    expect(screen.queryByText("UNLOCKED CONTENT")).not.toBeInTheDocument();
+    expect(pending?.querySelector("button, input, a")).toBeNull();
+  });
+});
+
 describe("AdminGate first admin password (CORE-1132)", () => {
   it("offers a choose-and-confirm form instead of unlock when no password is set", async () => {
     vi.mocked(fetchSetupState).mockResolvedValue({ adminPasswordSet: false } as never);
