@@ -1,0 +1,108 @@
+package identify_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/beamfall/core/internal/identify"
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/scrape"
+	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
+)
+
+// albumBundles declares a one-cardinality album → Media relation hydrated
+// from the lookup document's root, the shape a release-scoped track lookup
+// uses (CORE-3814).
+func albumBundles() fakeBundles {
+	bundles := demoBundles(plugin.ScraperSpec{ID: "lookup", EntityMaps: []plugin.EntityMap{
+		{Kind: "album", Relation: "album-track", Path: "$", NamePath: "title"},
+	}})
+	demo := bundles["demo"]
+	demo.EntityKinds = []plugin.EntityKind{{Name: "album", Archetype: "collection",
+		Relations: []plugin.RelationSpec{{Name: "album-track", ToKind: plugin.MediaKindName, Cardinality: "one"}}}}
+	bundles["demo"] = demo
+	return bundles
+}
+
+func albumLookup(album string) scrape.Result {
+	return scrape.Result{
+		Fields:   map[string]any{"title": "Song"},
+		Entities: []scrape.EntityResult{{Kind: "album", Relation: "album-track", Name: album}},
+	}
+}
+
+func albumLinks(t *testing.T, st *store.Store, media store.MediaID) []store.RelatedEntity {
+	t.Helper()
+	rows, err := st.EntitiesForMedia(t.Context(), media, "album-track", store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func assignRequest(ordinal *store.MediaOrdinal, lock bool) identify.FixMatchRequest {
+	req := identify.FixMatchRequest{
+		RequestID: "assign-release", MediaID: "media-alpha", PluginID: "demo", ScraperID: "lookup",
+		CandidateID: "rec-1", Ordinal: ordinal, Actor: "profile-default",
+		Filter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+	}
+	if lock {
+		req.RelationLock = &identify.RelationLock{
+			Activity: store.ActivityEntry{OperationID: "mutation-assign", OccurredAt: time.Now(), ProfileID: "profile-default"},
+			Filter:   store.LibraryFilter{AllLibraries: true},
+		}
+	}
+	return req
+}
+
+func TestFixMatchOnParentRowPersistsParentAndLocksAlbumLink(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	engine := &fakeEngine{lookupResult: albumLookup("Album B")}
+	service := identify.NewService(engine, albumBundles(), st)
+	service.SetEntities(st)
+
+	ordinal := &store.MediaOrdinal{Sequence: "2", Index: 3, Parent: "rel-2"}
+	if err := service.ApplyFixMatchRequest(ctx, assignRequest(ordinal, true)); err != nil {
+		t.Fatal(err)
+	}
+	if engine.seenVars.Parent != "rel-2" || engine.seenVars.Sequence != "2" || engine.seenVars.Index != 3 {
+		t.Fatalf("lookup vars = %+v, want the chosen parent and ordinal", engine.seenVars)
+	}
+	stored, err := st.MediaOperatorOrdinal(ctx, "media-alpha")
+	if err != nil || stored == nil || stored.Parent != "rel-2" || stored.Index != 3 {
+		t.Fatalf("stored ordinal = %+v, %v; want parent rel-2", stored, err)
+	}
+	if rows := albumLinks(t, st, "media-alpha"); len(rows) != 1 || rows[0].Entity.Title != "Album B" || !rows[0].OperatorLocked {
+		t.Fatalf("album links = %+v, want Album B operator-locked", rows)
+	}
+
+	// A refresh looks up the stored parent again, and a provider that now
+	// names another album cannot move the locked link.
+	engine.seenVars = scrape.Variables{}
+	engine.lookupResult = albumLookup("Album C")
+	if err := service.Apply(ctx, "media-alpha", "demo", "lookup", "rec-1"); err != nil {
+		t.Fatal(err)
+	}
+	if engine.seenVars.Parent != "rel-2" {
+		t.Fatalf("refresh lookup vars = %+v, want the stored parent", engine.seenVars)
+	}
+	if rows := albumLinks(t, st, "media-alpha"); len(rows) != 1 || rows[0].Entity.Title != "Album B" || !rows[0].OperatorLocked {
+		t.Fatalf("album links after refresh = %+v, want Album B still locked", rows)
+	}
+}
+
+func TestFixMatchWithoutParentLeavesAlbumLinkUnlocked(t *testing.T) {
+	st := storetest.Open(t)
+	engine := &fakeEngine{lookupResult: albumLookup("Album B")}
+	service := identify.NewService(engine, albumBundles(), st)
+	service.SetEntities(st)
+
+	if err := service.ApplyFixMatchRequest(t.Context(), assignRequest(&store.MediaOrdinal{Sequence: "2", Index: 3}, true)); err != nil {
+		t.Fatal(err)
+	}
+	if rows := albumLinks(t, st, "media-alpha"); len(rows) != 1 || rows[0].OperatorLocked {
+		t.Fatalf("album links = %+v, want one hydrated, unlocked link", rows)
+	}
+}
