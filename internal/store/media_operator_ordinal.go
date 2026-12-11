@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 const MediaOrdinalLockField = "ordinal"
@@ -40,6 +41,33 @@ func (s *Store) MediaOperatorOrdinal(ctx context.Context, id MediaID) (*MediaOrd
 		return nil, err
 	}
 	return &ordinal, nil
+}
+
+// SetMediaOrdinal writes the manual tier for a Media item without a lookup
+// candidate (CORE-3133: moving a track onto a library album). A rescan,
+// re-hydrate or plugin upgrade keeps it; ClearMediaOrdinal returns the item to
+// the parser's reading. It reports false when the Media does not exist.
+func (s *Store) SetMediaOrdinal(ctx context.Context, id MediaID, ordinal MediaOrdinal, actor ProfileID) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if errors.Is(err, errPlaneMediaNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = plane.writer.ExecContext(ctx, `
+		INSERT INTO media_operator_ordinal(media_id, sequence, ordinal_index, set_at_ms, actor_profile_id)
+		VALUES (?, ?, ?, ?, NULLIF(?, ''))
+		ON CONFLICT(media_id) DO UPDATE SET sequence = excluded.sequence,
+			ordinal_index = excluded.ordinal_index, set_at_ms = excluded.set_at_ms,
+			actor_profile_id = excluded.actor_profile_id`,
+		id, ordinal.Sequence, ordinal.Index, timeToMillis(time.Now().UTC()), actor)
+	return err == nil, err
 }
 
 // ClearMediaOrdinal removes the manual tier without changing match pins.

@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/
 import { fixMatchCurrent, fixMatchSources } from "@/lib/graphql";
 import type { FixMatchSourceInfo } from "@/lib/graphql/manage";
 import { useT } from "@/lib/i18n";
+import { AssignLibraryPanel } from "./AssignLibraryPanel";
 import { type AssignItem, AssignPanel } from "./AssignPanel";
 
 type Selection = Pick<AssignItem, "mediaID"> & Partial<AssignItem>;
@@ -13,6 +14,12 @@ interface Assignment {
   items: [AssignItem, ...AssignItem[]];
   sources: FixMatchSourceInfo[];
   allSources: FixMatchSourceInfo[];
+}
+
+// The From library tab files tracks under an existing album: it applies when
+// a source walks release and track levels, as the music plugin's does.
+function musicTracks(assignment: Assignment) {
+  return assignment.sources.some((source) => source.childLevels.includes("track"));
 }
 
 async function loadAssignment(
@@ -66,6 +73,7 @@ export function AssignDialog({
   const [failed, setFailed] = useState(false);
   const [writing, setWriting] = useState(false);
   const [changed, setChanged] = useState(false);
+  const [tab, setTab] = useState<"source" | "library">("source");
 
   useEffect(() => {
     if (!opened) return;
@@ -94,6 +102,7 @@ export function AssignDialog({
           setFailed(false);
           if (changed) onChanged?.();
           setChanged(false);
+          setTab("source");
         }
       }}
     >
@@ -116,7 +125,31 @@ export function AssignDialog({
         <DialogTitle>{t("assignHeading")}</DialogTitle>
         {failed && <p role="alert">{t("assignLoadFailed")}</p>}
         {!failed && !assignment && <p role="status">{t("loading")}</p>}
-        {assignment && (
+        {assignment && musicTracks(assignment) && (
+          <div className="flex gap-2" role="group" aria-label={t("assignHeading")}>
+            {(["source", "library"] as const).map((entry) => (
+              <Button
+                key={entry}
+                type="button"
+                size="sm"
+                variant={tab === entry ? "default" : "outline"}
+                aria-pressed={tab === entry}
+                disabled={writing}
+                onClick={() => setTab(entry)}
+              >
+                {t(entry === "source" ? "assignTabSource" : "assignTabLibrary")}
+              </Button>
+            ))}
+          </div>
+        )}
+        {assignment && tab === "library" && musicTracks(assignment) && (
+          <AssignLibraryPanel
+            items={assignment.items}
+            onWriteChange={setWriting}
+            onFinished={() => setChanged(true)}
+          />
+        )}
+        {assignment && (tab === "source" || !musicTracks(assignment)) && (
           <AssignPanel
             items={assignment.items}
             sources={assignment.sources}

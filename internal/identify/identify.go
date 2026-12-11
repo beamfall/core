@@ -793,6 +793,20 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 	return false, "", nil
 }
 
+// SetMediaOrdinal serializes an operator ordinal write with lookups and writes
+// for the same Media.
+func (s *Service) SetMediaOrdinal(ctx context.Context, mediaID store.MediaID, ordinal store.MediaOrdinal, actor store.ProfileID) (bool, error) {
+	unlock := s.writes.lock(mediaID)
+	defer unlock()
+	writer, ok := s.store.(interface {
+		SetMediaOrdinal(context.Context, store.MediaID, store.MediaOrdinal, store.ProfileID) (bool, error)
+	})
+	if !ok {
+		return false, errors.New("identify: operator ordinal store unavailable")
+	}
+	return writer.SetMediaOrdinal(ctx, mediaID, ordinal, actor)
+}
+
 // ClearMediaOrdinal serializes unlock with lookups and writes for the same Media.
 func (s *Service) ClearMediaOrdinal(ctx context.Context, mediaID store.MediaID) (bool, error) {
 	unlock := s.writes.lock(mediaID)

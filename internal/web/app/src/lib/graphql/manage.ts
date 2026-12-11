@@ -516,6 +516,19 @@ export async function setMediaRelation(
   return data.setMediaRelation;
 }
 
+const SET_MEDIA_ORDINAL_MUTATION =
+  "mutation SetMediaOrdinal($mediaID: String!, $sequence: String, $index: Int) { setMediaOrdinal(mediaID: $mediaID, sequence: $sequence, index: $index) }";
+
+/** setMediaOrdinal — the operator disc (sequence) and track (index) of a Media item, no candidate needed. */
+export async function setMediaOrdinal(vars: {
+  mediaID: string;
+  sequence: string;
+  index: number;
+}): Promise<boolean> {
+  const data = await graphql<{ setMediaOrdinal: boolean }>(SET_MEDIA_ORDINAL_MUTATION, vars);
+  return data.setMediaOrdinal;
+}
+
 const REMOVE_MEDIA_RELATION_MUTATION =
   "mutation RemoveMediaRelation($mediaID: String!, $relation: String!, $entityID: String!) { removeMediaRelation(mediaID: $mediaID, relation: $relation, entityID: $entityID) { relation sourceID targetID } }";
 

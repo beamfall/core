@@ -6,6 +6,7 @@ import { activityPluginStrings } from "./activity-plugins";
 import { activitySecurityStrings } from "./activity-security";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
+import { assignLibraryStrings } from "./assign-library";
 import { backupKeyStrings } from "./backup-key";
 import { backupOpsStrings } from "./backup-ops";
 import { backupRetentionStrings } from "./backup-retention";
@@ -137,6 +138,7 @@ export const en = {
   ...migrationStrings.en,
   ...migrationUnmatchedStrings.en,
   ...migrationFixmatchStrings.en,
+  ...assignLibraryStrings.en,
   ...migrationCreateStrings.en,
   ...metadataManagementStrings.en,
   ...metadataManagementCurationStrings.en,
@@ -230,6 +232,7 @@ export const fr = {
   ...migrationStrings.fr,
   ...migrationUnmatchedStrings.fr,
   ...migrationFixmatchStrings.fr,
+  ...assignLibraryStrings.fr,
   ...migrationCreateStrings.fr,
   ...metadataManagementStrings.fr,
   ...metadataManagementCurationStrings.fr,
@@ -323,6 +326,7 @@ export const de = {
   ...migrationStrings.de,
   ...migrationUnmatchedStrings.de,
   ...migrationFixmatchStrings.de,
+  ...assignLibraryStrings.de,
   ...migrationCreateStrings.de,
   ...metadataManagementStrings.de,
   ...metadataManagementCurationStrings.de,
@@ -416,6 +420,7 @@ export const es = {
   ...migrationStrings.es,
   ...migrationUnmatchedStrings.es,
   ...migrationFixmatchStrings.es,
+  ...assignLibraryStrings.es,
   ...migrationCreateStrings.es,
   ...metadataManagementStrings.es,
   ...metadataManagementCurationStrings.es,
@@ -509,6 +514,7 @@ export const pt = {
   ...migrationStrings.pt,
   ...migrationUnmatchedStrings.pt,
   ...migrationFixmatchStrings.pt,
+  ...assignLibraryStrings.pt,
   ...migrationCreateStrings.pt,
   ...metadataManagementStrings.pt,
   ...metadataManagementCurationStrings.pt,
