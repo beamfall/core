@@ -654,38 +654,3 @@ func (s *Service) FinishLibraryArtworkPublications(ctx context.Context, owner st
 	}
 	return nil
 }
-
-// DiscardArtworkPublications removes interrupted plaintext staging while the
-// store keeps the Media ineligible for plaintext writes.
-func (s *Service) DiscardArtworkPublications(ids []store.MediaID) error {
-	for _, id := range ids {
-		dir := filepath.Dir(s.PosterPath(id))
-		if err := os.RemoveAll(filepath.Join(dir, selectionDir)); err != nil {
-			return err
-		}
-		for _, stagingDir := range []string{dir, filepath.Join(dir, uploadedCandidateDir)} {
-			if err := discardArtworkTempFiles(stagingDir); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func discardArtworkTempFiles(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".image-fingerprint-") {
-			if err := discardArtworkSelection(filepath.Join(dir, entry.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return syncDir(dir)
-}
