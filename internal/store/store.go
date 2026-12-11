@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -4208,15 +4209,96 @@ func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID
 	}
 	prefix := dirPrefix(root)
 	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
-	_, err = plane.writer.ExecContext(ctx, `
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Copies the scan did not see are gone; a file that is gone moves onto a
+	// copy that remains before the rest is marked missing (CORE-2775).
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy
+		WHERE last_seen_at_ms < ?
+		  AND (path = ? OR path LIKE ? ESCAPE '\')
+		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+	`, timeToMillis(since), root, likePrefix, libraryID); err != nil {
+		return err
+	}
+	if err := promoteMediaFileCopiesTx(ctx, tx, libraryID, timeToMillis(since),
+		`f.path = ? OR f.path LIKE ? ESCAPE '\'`, root, likePrefix); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
 		SET missing_at_ms = ?
 		WHERE missing_at_ms IS NULL
 		  AND last_seen_at_ms < ?
 		  AND (path = ? OR path LIKE ? ESCAPE '\')
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-	`, timeToMillis(time.Now().UTC()), timeToMillis(since), root, likePrefix, libraryID)
-	return err
+	`, timeToMillis(time.Now().UTC()), timeToMillis(since), root, likePrefix, libraryID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// promoteMediaFileCopiesTx moves each live file of the Library not seen since
+// sinceMS whose path matches pathClause (over media_file f) onto its most
+// recently seen copy, so its Media stays playable from a copy that remains
+// (CORE-2775). A copy whose path a live file already holds is left alone.
+func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, sinceMS int64, pathClause string, pathArgs ...any) error {
+	args := append([]any{sinceMS}, pathArgs...)
+	args = append(args, libraryID)
+	//nolint:gosec // G202: pathClause is one of two fixed clauses in this file; values stay bound.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT f.content_fingerprint, c.path, c.size_bytes, c.mtime_ms, c.last_seen_at_ms
+		FROM media_file f
+		JOIN media_file_copy c ON c.path = (
+		  SELECT cc.path FROM media_file_copy cc
+		  WHERE cc.content_fingerprint = f.content_fingerprint
+		    AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.path = cc.path AND o.missing_at_ms IS NULL)
+		  ORDER BY cc.last_seen_at_ms DESC, cc.path LIMIT 1)
+		WHERE f.missing_at_ms IS NULL AND f.last_seen_at_ms < ? AND (`+pathClause+`)
+		  AND f.media_id IN (SELECT id FROM media WHERE library_id = ?)
+	`, args...)
+	if err != nil {
+		return err
+	}
+	type promotion struct {
+		fingerprint, path       string
+		size, mtime, lastSeenMS int64
+	}
+	var promotions []promotion
+	for rows.Next() {
+		var p promotion
+		if err := rows.Scan(&p.fingerprint, &p.path, &p.size, &p.mtime, &p.lastSeenMS); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		promotions = append(promotions, p)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, p := range promotions {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, p.path); err != nil {
+			return err
+		}
+		// The copy has its own inode, so the recorded identity is cleared and
+		// the next scan matches on size and mtime.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file
+			SET path = ?, size_bytes = ?, mtime_ms = ?, last_seen_at_ms = ?,
+			  stat_device = 0, stat_inode = 0, stat_ctime_ns = 0
+			WHERE content_fingerprint = ?
+		`, p.path, p.size, p.mtime, p.lastSeenMS, p.fingerprint); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MarkMediaFileMissing marks one live file of a Library missing. A scan calls
@@ -4239,14 +4321,34 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 	if err != nil {
 		return err
 	}
-	_, err = plane.writer.ExecContext(ctx, `
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// A copy at path just stops being one; a file at path moves onto a copy
+	// that remains (CORE-2775).
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy
+		WHERE path = ?
+		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+	`, path, libraryID); err != nil {
+		return err
+	}
+	if err := promoteMediaFileCopiesTx(ctx, tx, libraryID, math.MaxInt64, `f.path = ?`, path); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
 		SET missing_at_ms = ?
 		WHERE missing_at_ms IS NULL
 		  AND path = ?
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-	`, timeToMillis(time.Now().UTC()), path, libraryID)
-	return err
+	`, timeToMillis(time.Now().UTC()), path, libraryID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // KeepMediaFilesPresentUnder refreshes last_seen for the live files of a
@@ -4275,12 +4377,21 @@ func (s *Store) KeepMediaFilesPresentUnder(ctx context.Context, libraryID Librar
 		return err
 	}
 	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(dirPrefix(path)) + "%"
-	_, err = plane.writer.ExecContext(ctx, `
+	if _, err := plane.writer.ExecContext(ctx, `
 		UPDATE media_file
 		SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
 		WHERE missing_at_ms IS NULL
 		  AND (path = ? OR path LIKE ? ESCAPE '\')
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
+	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID); err != nil {
+		return err
+	}
+	_, err = plane.writer.ExecContext(ctx, `
+		UPDATE media_file_copy
+		SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+		WHERE (path = ? OR path LIKE ? ESCAPE '\')
+		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
 	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID)
 	return err
 }

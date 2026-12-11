@@ -247,4 +247,7 @@ package store
 // columns on media_file (device, inode, ctime) and a partial (device, inode)
 // index, read by the scan's per-file fast-path lookup and its moved-file
 // relink only, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 177
+// CORE-2775 adds 0190_media_file_copy: one row per further path holding a
+// file's bytes, keyed by path with a fingerprint index, read by the scan's
+// import and missing pass and by folder browse, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 178

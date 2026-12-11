@@ -3174,19 +3174,60 @@ func (s *Store) upsertMediaFile(ctx context.Context, file MediaFile, now time.Ti
 		return err
 	}
 	defer tx.Rollback()
-	if err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
+	if _, err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) error {
+// mediaFileCopyTx reports whether path holds a further copy of the bytes of
+// a live file recorded at another path that is still on disk. Such a path is
+// recorded in media_file_copy; a path whose recorded copy is gone is a move
+// and takes the row over (CORE-2775).
+func mediaFileCopyTx(ctx context.Context, tx *sql.Tx, fingerprint, path string) (bool, error) {
+	var recorded string
+	err := tx.QueryRowContext(ctx, `
+		SELECT path FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
+	`, fingerprint).Scan(&recorded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || recorded == path {
+		return false, err
+	}
+	info, err := os.Stat(recorded)
+	return err == nil && info.Mode().IsRegular(), nil
+}
+
+// upsertMediaFileTx records file at its path. Bytes already live at another
+// path that still exists are recorded as a copy, leaving the row's path
+// alone; the result reports that (CORE-2775).
+func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
 		SET missing_at_ms = ?
 		WHERE path = ? AND content_fingerprint <> ? AND missing_at_ms IS NULL
 	`, timeToMillis(now), file.Path, file.ContentFingerprint); err != nil {
-		return err
+		return false, err
+	}
+	copied, err := mediaFileCopyTx(ctx, tx, file.ContentFingerprint, file.Path)
+	if err != nil {
+		return false, err
+	}
+	if copied {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO media_file_copy(path, content_fingerprint, size_bytes, mtime_ms, last_seen_at_ms)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(path) DO UPDATE SET
+			  content_fingerprint = excluded.content_fingerprint,
+			  size_bytes = excluded.size_bytes,
+			  mtime_ms = excluded.mtime_ms,
+			  last_seen_at_ms = excluded.last_seen_at_ms
+		`, file.Path, file.ContentFingerprint, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(now))
+		return true, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, file.Path); err != nil {
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO media_file(id, content_fingerprint, media_id, path, oshash, phash, size_bytes, mtime_ms, missing_at_ms, last_seen_at_ms)
@@ -3205,9 +3246,9 @@ func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time
 		  missing_at_ms = NULL,
 		  last_seen_at_ms = excluded.last_seen_at_ms
 	`, file.ContentFingerprint, file.ContentFingerprint, file.MediaID, file.Path, file.OSHash, file.PHash, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(now)); err != nil {
-		return err
+		return false, err
 	}
-	return nil
+	return false, nil
 }
 
 // replaceMediaFileInventoryTx full-replaces the per-stream inventory and font
@@ -3554,8 +3595,17 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		keepTitle = first != "" && first != imported.ContentFingerprint
 		keepProbeFacts = keepTitle || (first != "" && imported.KeepProbeFacts)
 	}
-	if boundEntry {
+	// A further copy of bytes already live elsewhere leaves the Media as the
+	// recorded copy describes it (CORE-2775).
+	copied, err := mediaFileCopyTx(ctx, tx, imported.ContentFingerprint, imported.Path)
+	if err != nil {
+		return Media{}, MediaFile{}, false, nil, err
+	}
+	if boundEntry || copied {
 		keepTitle = true
+	}
+	if copied {
+		keepProbeFacts = true
 	}
 	if boundEntry {
 		// The downloaded file replaces the range cache a stream of the entry
@@ -3583,7 +3633,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		ModTime:            imported.ModTime,
 		LastSeenAt:         now,
 	}
-	if err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
+	if _, err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
 		return Media{}, MediaFile{}, false, nil, err
 	}
 	if !strings.HasPrefix(imported.ContentFingerprint, "sha256:") {
@@ -3625,7 +3675,9 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	// refresh — a removed sidecar drops, a new one appears). A nil slice (the
 	// cheap-triple fast-path, which does not re-walk the directory) leaves the
 	// stored sidecars intact, like the empty-never-clobbers inventory above.
-	if imported.Sidecars != nil {
+	// Sidecar paths are relative to the recorded copy's folder, so a further
+	// copy leaves them alone.
+	if imported.Sidecars != nil && !copied {
 		if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
 			return Media{}, MediaFile{}, false, nil, err
 		}

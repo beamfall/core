@@ -174,7 +174,7 @@ func importMediaFileVersionSQL(ctx context.Context, plane catalogPlane, req Medi
 				return MediaFile{}, err
 			}
 		}
-		if err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
+		if _, err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
 			return MediaFile{}, err
 		}
 	case errors.Is(err, sql.ErrNoRows):
