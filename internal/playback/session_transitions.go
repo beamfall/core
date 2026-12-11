@@ -88,6 +88,7 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 		if t.live != nil {
 			t.live.Cutoff()
 		}
+		session.abandonTailLocked()
 		if session.run != nil {
 			t.liveRun = session.run.live
 			if session.proc != nil {

@@ -3,12 +3,14 @@ package playback
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +42,13 @@ const (
 	stagedFileSizeLimit = 256 << 20
 )
 
+// stagedPlaylistName is the playlist FFmpeg writes into the stage with
+// temp_file; nothing serves it. maxStagedPlaylistBytes bounds its read.
+const (
+	stagedPlaylistName     = "live.m3u8"
+	maxStagedPlaylistBytes = 4 << 20
+)
+
 // errStagedBudget marks a generation killed for exceeding maxStagedBytes.
 var errStagedBudget = errors.New("playback: staged encoder output exceeds the staging budget")
 
@@ -53,6 +62,11 @@ type encoderStage struct {
 	dir          string // the stage directory, the encoder's output directory
 	poll         time.Duration
 	beforeCommit func(n int)
+	// base is the segment the generation's encoder started at.
+	base int
+	// limit is the demand limit Publish runs under (L7a wires demand; until
+	// then noDemandLimit, or a test hook).
+	limit func() int
 
 	proc   atomic.Pointer[ffmpeg.HLSProcess]
 	failed atomic.Bool
@@ -67,9 +81,40 @@ type encoderStage struct {
 	ticks   <-chan time.Time
 	stepped func()
 
+	// kick asks the watcher for one drain now (drainNow).
+	kick chan chan struct{}
+	// tail is set by the reaper when a clean exit left playable commits
+	// unpublished (CORE-2640). The watcher then closes settled once none is
+	// left, or once the generation fails.
+	tail       atomic.Bool
+	settled    chan struct{}
+	settleOnce sync.Once
+	// abandoned is closed when a replacement or teardown discards the tail.
+	abandoned   chan struct{}
+	abandonOnce sync.Once
+
+	// mu guards view, the watcher's summary of the validated-commit set for
+	// readers off the watcher goroutine.
+	mu   sync.Mutex
+	view stageView
+
 	// Owned by the watcher goroutine.
 	sawMedia      bool
 	initPublished bool
+}
+
+// stageView summarizes a generation's validated-commit set.
+type stageView struct {
+	// frontier is the generation's own frontier: the highest segment n with
+	// every segment base..n committed by this generation, base-1 before the
+	// first. Segments earlier runs left in the rung directory never count.
+	frontier int
+	// last is the highest committed segment, base-1 before the first.
+	last int
+	// lastMedia is the highest committed segment with media, base-1 if none.
+	lastMedia int
+	// pending counts playable commits not yet public.
+	pending int
 }
 
 // stagesOutput reports whether session's next VOD launch writes through a
@@ -90,7 +135,7 @@ func (s *Sessions) stagesOutput(session *hlsSession) bool {
 // watcher. A composed timed-text picture is copied into the stage, since the
 // encoder reads it from its output directory. The caller must finish the
 // stage.
-func (s *Sessions) openEncoderStage(rungDir string, rendition ffmpeg.Rendition) (*encoderStage, ffmpeg.Rendition, error) {
+func (s *Sessions) openEncoderStage(rungDir string, base int, rendition ffmpeg.Rendition) (*encoderStage, ffmpeg.Rendition, error) {
 	root, err := os.OpenRoot(rungDir)
 	if err != nil {
 		return nil, rendition, err
@@ -110,8 +155,17 @@ func (s *Sessions) openEncoderStage(rungDir string, rendition ffmpeg.Rendition) 
 		dir:          filepath.Join(rungDir, pub.stage),
 		poll:         defaultStagePoll,
 		beforeCommit: s.stageBeforeCommit,
+		base:         base,
+		limit:        noDemandLimit,
 		stop:         make(chan struct{}),
 		done:         make(chan struct{}),
+		kick:         make(chan chan struct{}),
+		settled:      make(chan struct{}),
+		abandoned:    make(chan struct{}),
+		view:         stageView{frontier: base - 1, last: base - 1, lastMedia: base - 1},
+	}
+	if s.stageLimit != nil {
+		st.limit = s.stageLimit
 	}
 	if s.stagePoll > 0 {
 		st.poll = s.stagePoll
@@ -210,6 +264,9 @@ func (st *encoderStage) watch() {
 				st.step()
 			}
 			return
+		case reply := <-st.kick:
+			st.step()
+			close(reply)
 		case <-ticks:
 			st.step()
 			if st.stepped != nil {
@@ -219,11 +276,31 @@ func (st *encoderStage) watch() {
 	}
 }
 
+// drainNow runs one drain on the watcher and waits for it. The reaper calls
+// it once the encoder has exited, so every fragment the encoder committed is
+// in the validated-commit set before it decides on a tail.
+func (st *encoderStage) drainNow() {
+	reply := make(chan struct{})
+	select {
+	case st.kick <- reply:
+		<-reply
+	case <-st.done:
+	}
+}
+
 // step drains the stage once. It first checks the staging budget, so a poll
 // that finds the budget exceeded publishes nothing. A refused fragment or
 // initialization segment fails the generation; any other error is retried on
 // the next poll.
 func (st *encoderStage) step() {
+	st.stepOnce()
+	view := st.summarize()
+	if st.tail.Load() && (view.pending == 0 || st.failed.Load()) {
+		st.settleOnce.Do(func() { close(st.settled) })
+	}
+}
+
+func (st *encoderStage) stepOnce() {
 	if st.failed.Load() {
 		return
 	}
@@ -276,7 +353,118 @@ func (st *encoderStage) drain() error {
 		}
 		st.initPublished = true
 	}
-	return st.pub.Publish(noDemandLimit)
+	return st.pub.Publish(st.limit)
+}
+
+// summarize refreshes view from the validated-commit set. Only the watcher
+// calls it while it runs.
+func (st *encoderStage) summarize() stageView {
+	view := stageView{frontier: st.base - 1, last: st.base - 1, lastMedia: st.base - 1}
+	for n, c := range st.pub.commits {
+		view.last = max(view.last, n)
+		if !c.empty {
+			view.lastMedia = max(view.lastMedia, n)
+			if !c.public {
+				view.pending++
+			}
+		}
+	}
+	for {
+		if _, ok := st.pub.commits[view.frontier+1]; !ok {
+			break
+		}
+		view.frontier++
+	}
+	st.mu.Lock()
+	st.view = view
+	st.mu.Unlock()
+	return view
+}
+
+// snapshot returns the latest view.
+func (st *encoderStage) snapshot() stageView {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.view
+}
+
+// covers reports whether segment is one the generation committed and so will
+// publish, or consume as empty, without its encoder.
+func (st *encoderStage) covers(segment int) bool {
+	view := st.snapshot()
+	return segment >= st.base && segment <= view.last
+}
+
+// abandon discards a tail: a replacement or teardown no longer wants its
+// remaining output. The reaper then removes the generation.
+func (st *encoderStage) abandon() {
+	st.abandonOnce.Do(func() { close(st.abandoned) })
+}
+
+// endedListing reads the playlist the encoder left in the stage and returns
+// the last segment it lists when it is well formed, lists segments base..last
+// contiguously and ends with ENDLIST. The reaper reads it after the exit and
+// before the stage is removed.
+func (st *encoderStage) endedListing() (int, bool) {
+	f, err := st.pub.openChecked(st.pub.stage, stagedPlaylistName)
+	if err != nil {
+		return 0, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxStagedPlaylistBytes+1))
+	if err = errors.Join(err, f.Close()); err != nil || len(data) > maxStagedPlaylistBytes {
+		return 0, false
+	}
+	return parseStagedPlaylist(string(data), st.base)
+}
+
+// parseStagedPlaylist checks an FFmpeg media playlist: #EXTM3U first, segment
+// URIs contiguous from base, and #EXT-X-ENDLIST after the last one.
+func parseStagedPlaylist(data string, base int) (int, bool) {
+	lines := strings.Split(data, "\n")
+	if strings.TrimRight(lines[0], "\r") != "#EXTM3U" {
+		return 0, false
+	}
+	last, ended := base-1, false
+	for _, line := range lines[1:] {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case line == "":
+		case line == "#EXT-X-ENDLIST":
+			ended = true
+		case line[0] == '#':
+		default:
+			match := segmentName.FindStringSubmatch(line)
+			if ended || match == nil {
+				return 0, false
+			}
+			n, err := strconv.Atoi(match[1])
+			if err != nil || n != last+1 {
+				return 0, false
+			}
+			last = n
+		}
+	}
+	return last, ended && last >= base
+}
+
+// finalized reports whether a generation that exited cleanly accounted for
+// the whole run (finalizeStaged's commit half): the playlist ended listing
+// base..listed, listed is the generation's last commit, every segment from
+// base through it was committed by this generation, and each one is public or
+// was consumed as empty. A file an earlier generation left at a listed name
+// does not count. Call it only after finish, once the commit set is final.
+func (st *encoderStage) finalized(listed int, listedOK bool) bool {
+	if !listedOK || st.failed.Load() {
+		return false
+	}
+	for n := st.base; n <= listed; n++ {
+		c, ok := st.pub.commit(n)
+		if !ok || !c.empty && !c.public {
+			return false
+		}
+	}
+	view := st.snapshot()
+	return view.last == listed && view.frontier == listed
 }
 
 // committedSegments lists the segment numbers the encoder has renamed into
@@ -304,4 +492,34 @@ func (st *encoderStage) committedSegments() ([]int, error) {
 	}
 	slices.Sort(segments)
 	return segments, nil
+}
+
+// stageTail is a session's tail generation (CORE-2640): a staged run whose
+// encoder exited cleanly before all its commits were public, and its rung.
+type stageTail struct {
+	run  *encoderRun
+	rung string
+}
+
+// tailCoversLocked returns the session's tail run when it covers rung's
+// segment, so a request waits on it instead of starting an encoder. Callers
+// hold the manager lock.
+func (h *hlsSession) tailCoversLocked(rung string, segment int) *encoderRun {
+	if t := h.tail; t != nil && t.rung == rung && t.run.stage.covers(segment) {
+		return t.run
+	}
+	return nil
+}
+
+// abandonTailLocked discards the session's tail for a replacement or a
+// teardown. Its waiters see a stopped run and follow the session's next one.
+// Callers hold the manager lock.
+func (h *hlsSession) abandonTailLocked() {
+	t := h.tail
+	if t == nil {
+		return
+	}
+	h.tail = nil
+	t.run.acceptReasonLocked(exitStopped)
+	t.run.stage.abandon()
 }

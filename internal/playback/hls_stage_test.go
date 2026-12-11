@@ -27,10 +27,20 @@ type stagedTranscoder struct {
 	// fragment, when set, replaces validTestFragment.
 	fragment      func(n int) []byte
 	segmentsToLay int
+	// exitChild starts a child that exits 0: at once, or when exitGate
+	// exists. holdChild takes precedence.
+	exitChild bool
+	exitGate  string
+	// playlist writes the encoder's live.m3u8 listing the laid segments and
+	// ending with ENDLIST; omitLastURI leaves the final segment out.
+	playlist    bool
+	omitLastURI bool
 
 	mu         sync.Mutex
 	dirs       []string
 	renditions []ffmpeg.Rendition
+	starts     []int
+	pids       []int
 }
 
 func validTestFragment() []byte {
@@ -54,6 +64,7 @@ func (f *stagedTranscoder) StartHLSSegments(ctx context.Context, _, dir string, 
 	defer f.mu.Unlock()
 	f.dirs = append(f.dirs, dir)
 	f.renditions = append(f.renditions, rendition)
+	f.starts = append(f.starts, startSegment)
 	if err := writeCommitted(dir, initSegmentName, testInitSegment()); err != nil {
 		return nil, err
 	}
@@ -70,10 +81,54 @@ func (f *stagedTranscoder) StartHLSSegments(ctx context.Context, _, dir string, 
 			return nil, err
 		}
 	}
-	if !f.holdChild {
+	if f.playlist {
+		last := startSegment + count - 1
+		if f.omitLastURI {
+			last--
+		}
+		if err := writeCommitted(dir, stagedPlaylistName, testStagedPlaylist(startSegment, last)); err != nil {
+			return nil, err
+		}
+	}
+	var cmd *exec.Cmd
+	switch {
+	case f.holdChild:
+		cmd = exec.CommandContext(ctx, "sleep", "60")
+	case f.exitChild && f.exitGate != "":
+		cmd = exec.CommandContext(ctx, "sh", "-c", `while [ ! -e "$0" ]; do sleep 0.01; done`, f.exitGate) // #nosec G204 -- a fixed test script; the gate is a test temp path
+	case f.exitChild:
+		cmd = exec.CommandContext(ctx, "true")
+	default:
 		return &ffmpeg.HLSProcess{}, nil
 	}
-	return ffmpeg.StartHLSCommand(exec.CommandContext(ctx, "sleep", "60"))
+	proc, err := ffmpeg.StartHLSCommand(cmd)
+	if err == nil {
+		f.pids = append(f.pids, cmd.Process.Pid)
+	}
+	return proc, err
+}
+
+// testStagedPlaylist is an ended FFmpeg event playlist listing first..last.
+func testStagedPlaylist(first, last int) []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:%d\n#EXT-X-MAP:URI=\"init.mp4\"\n", first)
+	for n := first; n <= last; n++ {
+		fmt.Fprintf(&b, "#EXTINF:4.000000,\nseg%05d.m4s\n", n)
+	}
+	b.WriteString("#EXT-X-ENDLIST\n")
+	return []byte(b.String())
+}
+
+func (f *stagedTranscoder) launchStarts() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.starts...)
+}
+
+func (f *stagedTranscoder) childPids() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.pids...)
 }
 
 func (f *stagedTranscoder) launchDirs() []string {
