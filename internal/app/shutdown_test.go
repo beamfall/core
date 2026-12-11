@@ -39,16 +39,18 @@ func TestShutdownSequenceStopsClaimsBeforeCancelJoinCheckpointAndStoreClose(t *t
 	close(claimsDrained)
 
 	sequence := shutdownSequence{
-		stopClaims:    record("stop-claims"),
-		claimsDrained: claimsDrained,
-		gracePeriod:   time.Second,
-		after:         time.After,
-		cancelJobs:    record("cancel-jobs"),
-		joinWorkers:   record("join-workers"),
-		joinBound:     time.Second,
-		joinAfter:     time.After,
-		checkpoint:    recordErr("checkpoint-state"),
-		closeStore:    recordErr("close-store"),
+		stopClaims:      record("stop-claims"),
+		claimsDrained:   claimsDrained,
+		gracePeriod:     time.Second,
+		after:           time.After,
+		cancelJobs:      record("cancel-jobs"),
+		joinWorkers:     record("join-workers"),
+		joinBound:       time.Second,
+		joinAfter:       time.After,
+		checkpoint:      recordErr("checkpoint-state"),
+		checkpointBound: time.Second,
+		checkpointAfter: time.After,
+		closeStore:      recordErr("close-store"),
 	}
 	if err := sequence.run(); err != nil {
 		t.Fatalf("run: %v", err)
@@ -361,8 +363,10 @@ func TestShutdownSequenceCheckpointsAndClosesStorePastTheWorkerJoinBound(t *test
 			}
 			return joinBound
 		},
-		checkpoint: recordErr("checkpoint-state"),
-		closeStore: recordErr("close-store"),
+		checkpoint:      recordErr("checkpoint-state"),
+		checkpointBound: time.Second,
+		checkpointAfter: time.After,
+		closeStore:      recordErr("close-store"),
 	}
 
 	done := make(chan error, 1)
@@ -409,16 +413,18 @@ func TestShutdownSequencePreservesJoinCheckpointAndCloseFaultsTogether(t *testin
 	joinBound <- time.Now()
 
 	sequence := shutdownSequence{
-		stopClaims:    func() {},
-		claimsDrained: claimsDrained,
-		gracePeriod:   time.Second,
-		after:         time.After,
-		cancelJobs:    func() {},
-		joinWorkers:   func() { <-releaseWorker },
-		joinBound:     time.Second,
-		joinAfter:     func(time.Duration) <-chan time.Time { return joinBound },
-		checkpoint:    failWith("checkpoint-state", checkpointFault),
-		closeStore:    failWith("close-store", closeFault),
+		stopClaims:      func() {},
+		claimsDrained:   claimsDrained,
+		gracePeriod:     time.Second,
+		after:           time.After,
+		cancelJobs:      func() {},
+		joinWorkers:     func() { <-releaseWorker },
+		joinBound:       time.Second,
+		joinAfter:       func(time.Duration) <-chan time.Time { return joinBound },
+		checkpoint:      failWith("checkpoint-state", checkpointFault),
+		checkpointBound: time.Second,
+		checkpointAfter: time.After,
+		closeStore:      failWith("close-store", closeFault),
 	}
 
 	err := sequence.run()
@@ -874,5 +880,66 @@ func TestAddrReturnsEmptyPromptlyAfterListenFailure(t *testing.T) {
 	}
 	if waited := time.Since(start); waited > 5*time.Second {
 		t.Fatalf("Addr after listen failure blocked %v, want an immediate return", waited)
+	}
+}
+
+// A worker that outlived the join can still hold the lock the checkpoint needs
+// (hls.Close waits on Sessions.mu). The checkpoint must give up at its bound
+// and the store must still close (CORE-0730).
+func TestShutdownSequenceClosesStoreWhenCheckpointNeverReturns(t *testing.T) {
+	claimsDrained := make(chan struct{})
+	close(claimsDrained)
+	wedged := make(chan struct{})
+	t.Cleanup(func() { close(wedged) })
+	checkpointBoundHit := make(chan time.Time, 1)
+	storeClosed := make(chan struct{})
+
+	sequence := shutdownSequence{
+		stopClaims:    func() {},
+		claimsDrained: claimsDrained,
+		gracePeriod:   time.Second,
+		after:         time.After,
+		cancelJobs:    func() {},
+		joinWorkers:   func() {},
+		joinBound:     time.Second,
+		joinAfter:     time.After,
+		checkpoint: func() error {
+			<-wedged
+			return nil
+		},
+		checkpointBound: 7 * time.Second,
+		checkpointAfter: func(got time.Duration) <-chan time.Time {
+			if got != 7*time.Second {
+				t.Errorf("checkpoint bound = %v, want %v", got, 7*time.Second)
+			}
+			return checkpointBoundHit
+		},
+		closeStore: func() error {
+			close(storeClosed)
+			return nil
+		},
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- sequence.run() }()
+	select {
+	case <-done:
+		t.Fatal("shutdown abandoned the checkpoint before its bound elapsed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	checkpointBoundHit <- time.Now()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, errCheckpointTimedOut) {
+			t.Fatalf("run past the checkpoint bound = %v, want %v", err, errCheckpointTimedOut)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown hung on a checkpoint that never returns")
+	}
+	select {
+	case <-storeClosed:
+	default:
+		t.Fatal("store was not closed after the checkpoint bound elapsed")
 	}
 }
