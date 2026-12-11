@@ -195,7 +195,14 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 	}
 	var one int
 	var provisional int
-	err = tx.QueryRowContext(ctx, `SELECT path, provisional FROM media_file WHERE media_id = ?`, mediaID).Scan(&previousPath, &provisional)
+	// Only a live file counts: a kept download a scan marked missing no longer
+	// plays, so the entry streams through the proxy again (CORE-3044). A live
+	// kept file sorts first and refuses the registration.
+	err = tx.QueryRowContext(ctx, `
+		SELECT path, provisional FROM media_file
+		WHERE media_id = ? AND missing_at_ms IS NULL
+		ORDER BY provisional LIMIT 1
+	`, mediaID).Scan(&previousPath, &provisional)
 	if err == nil {
 		if provisional == 0 {
 			return "", "", ErrProvisionalRegistrationConflict
@@ -276,11 +283,24 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 }
 
 func insertProvisionalMediaFile(ctx context.Context, tx *sql.Tx, mediaID MediaID, teePath string) error {
-	_, err := tx.ExecContext(ctx, `
+	// A promotion keeps the provisional row ID, so a file a scan marked
+	// missing can hold it: that row turns provisional again at the new tee path
+	// (CORE-3044). Callers have already refused any live file.
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO media_file(id, content_fingerprint, media_id, path, provisional, last_seen_at_ms)
 		VALUES (?, ?, ?, ?, 1, ?)
+		ON CONFLICT(id) DO UPDATE SET content_fingerprint = excluded.content_fingerprint,
+		  path = excluded.path, provisional = 1, missing_at_ms = NULL,
+		  last_seen_at_ms = excluded.last_seen_at_ms
+		WHERE media_file.media_id = excluded.media_id AND media_file.missing_at_ms IS NOT NULL
 	`, provisionalFingerprint(mediaID), provisionalFingerprint(mediaID), mediaID, teePath, timeToMillis(time.Now().UTC()))
-	return err
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows != 1 {
+		return ErrProvisionalRegistrationConflict
+	}
+	return nil
 }
 
 // IsProvisionalMediaFile reports whether a file is a provisional placeholder:
@@ -467,6 +487,14 @@ func (s *Store) PromoteProvisionalMediaGeneration(ctx context.Context, mediaID M
 			}
 			return false, &ProvisionalPromotionDuplicateError{KeepArchive: keep}
 		}
+	}
+	// The same bytes refetched after a scan marked this Media's kept file
+	// missing (CORE-3044) replace that file's row, whose fingerprint is unique.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file
+		WHERE media_id = ? AND content_fingerprint = ? AND missing_at_ms IS NOT NULL AND provisional = 0
+	`, mediaID, contentFingerprint); err != nil {
+		return false, err
 	}
 	query := `
 		UPDATE media_file

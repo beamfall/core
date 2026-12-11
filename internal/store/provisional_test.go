@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -504,6 +505,59 @@ func TestRegisterProvisionalAttachesToFilelessCataloguedMedia(t *testing.T) {
 	var entries int
 	if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM subscription_entry WHERE media_id = ?`, mediaID).Scan(&entries); err != nil || entries != 1 {
 		t.Fatalf("subscription entries = %d, %v; want 1", entries, err)
+	}
+}
+
+// A kept download a scan marked missing no longer plays: the entry reports
+// not downloaded, the proxy registers over the missing row, and promoting the
+// same bytes again replaces that row (CORE-3044). The kept file came from an
+// earlier proxy promotion or from the poller's import.
+func TestMissingDownloadStreamsAndPromotesAgain(t *testing.T) {
+	for _, imported := range []bool{false, true} {
+		t.Run(fmt.Sprintf("imported=%v", imported), func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			guid := "sub-1\x00entry-missing"
+			mediaID := seedFilelessEntryMedia(t, st, guid, true)
+			finalPath := filepath.Join(t.TempDir(), "episode.mp3")
+			download := func(teePath string) {
+				t.Helper()
+				if _, _, err := st.RegisterProvisionalMedia(ctx, ProvisionalMedia{
+					LibraryID: "library-local", GUID: guid, Title: "T", TeePath: teePath,
+				}); err != nil {
+					t.Fatalf("RegisterProvisionalMedia(%s) = %v", teePath, err)
+				}
+				if ok, err := st.PromoteProvisionalMediaGeneration(ctx, mediaID, teePath, "sha256:episode", "", finalPath); err != nil || !ok {
+					t.Fatalf("promote(%s) = %v, %v", teePath, ok, err)
+				}
+			}
+			if imported {
+				if _, err := st.catalogW.ExecContext(ctx, `
+					INSERT INTO media_file(id, content_fingerprint, media_id, path, last_seen_at_ms)
+					VALUES ('sha256:episode', 'sha256:episode', ?, ?, 100)
+				`, mediaID, finalPath); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				download(finalPath + ".partial")
+			}
+			if _, err := st.catalogW.ExecContext(ctx, `UPDATE subscription_entry SET download_state = 'downloaded' WHERE media_id = ?`, mediaID); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.MarkMediaFileMissing(ctx, "library-local", finalPath); err != nil {
+				t.Fatal(err)
+			}
+			entry, _, found, err := st.SubscriptionEntryForMedia(ctx, mediaID)
+			if err != nil || !found || entry.Downloaded || entry.DownloadState != EntryDownloadDownloaded {
+				t.Fatalf("entry = %+v, %v, %v; want persisted downloaded state without a live file", entry, found, err)
+			}
+
+			download(finalPath + ".partial2")
+			files, err := st.MediaFilesForMedia(ctx, mediaID, LibraryFilter{AllLibraries: true, Revealed: true})
+			if err != nil || len(files) != 1 || files[0].Path != finalPath || IsProvisionalMediaFile(files[0]) {
+				t.Fatalf("files = %+v, %v; want one kept file at the archive path", files, err)
+			}
+		})
 	}
 }
 
