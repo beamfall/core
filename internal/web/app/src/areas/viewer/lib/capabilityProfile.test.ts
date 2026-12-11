@@ -187,7 +187,8 @@ describe("probeCapabilityProfile", () => {
       video: fakeVideo([]),
       clientPrefs: [],
       mediaCapabilities: fakeMediaCapabilities(
-        (config) => config.audio?.contentType.includes("ec-3") === true && config.audio.channels === "6",
+        (config) =>
+          config.audio?.contentType.includes("ec-3") === true && config.audio.channels === "6",
       ),
     });
 
@@ -203,9 +204,7 @@ describe("probeCapabilityProfile", () => {
         decodingInfo(config);
         const video = config.video;
         if (!video?.transferFunction) return false;
-        return (
-          video.contentType.includes("dvhe.08") || video.hdrMetadataType === "smpteSt2094-40"
-        );
+        return video.contentType.includes("dvhe.08") || video.hdrMetadataType === "smpteSt2094-40";
       }),
     });
 
