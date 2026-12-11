@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -245,5 +246,87 @@ func TestEncryptedLibraryEditedInPlaceUnchanged(t *testing.T) {
 	}
 	if edited.ID == media.ID {
 		t.Fatalf("encrypted in-place edit kept Media %q; the encrypted plane must stay unchanged", media.ID)
+	}
+}
+
+// TestMediaFileFingerprintFallsBackToRecordedCopy verifies that
+// MediaFileFingerprintByPath and MediaFileFingerprintInLibrary fall back to
+// media_file_copy joined to a live media_file row, returning FromCopy=true and
+// zero Identity while respecting the library filter (CORE-4297).
+func TestMediaFileFingerprintFallsBackToRecordedCopy(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	root := t.TempDir()
+	origPath := filepath.Join(root, "orig.mkv")
+	copyPath := filepath.Join(root, "copy", "orig.mkv")
+	for _, p := range []string{origPath, copyPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("copy bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imp := versionImport("library-local", origPath, "Night Harbor")
+	imp.SizeBytes = int64(len("copy bytes"))
+	imp.ModTime = time.Unix(1700000123, 0).UTC()
+	media, _, err := st.ImportMediaFile(ctx, imp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordMediaFileIdentity(ctx, "library-local", origPath, imp.ContentFingerprint, FileIdentity{Device: 1, Inode: 42, CtimeNS: 99}); err != nil {
+		t.Fatal(err)
+	}
+	copyImp := imp
+	copyImp.Path = copyPath
+	copyImp.ModTime = time.Unix(1700000456, 0).UTC()
+	if _, _, err := st.ImportMediaFile(ctx, copyImp); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.MediaFileFingerprintByPath(ctx, copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.OK || !got.FromCopy || got.MediaID != media.ID || got.ContentFingerprint != imp.ContentFingerprint ||
+		got.SizeBytes != copyImp.SizeBytes || !got.ModTime.Equal(copyImp.ModTime) || got.Identity != (FileIdentity{}) {
+		t.Fatalf("MediaFileFingerprintByPath(copy) = %+v", got)
+	}
+	inLib, err := st.MediaFileFingerprintInLibrary(ctx, "library-local", copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inLib != got {
+		t.Fatalf("MediaFileFingerprintInLibrary(copy) = %+v, want %+v", inLib, got)
+	}
+	other, err := st.CreateLibrary(ctx, "Other", false, "", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherLib, err := st.MediaFileFingerprintInLibrary(ctx, other.ID, copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherLib.OK {
+		t.Fatalf("MediaFileFingerprintInLibrary(other) = %+v, want OK=false", otherLib)
+	}
+	origGot, err := st.MediaFileFingerprintByPath(ctx, origPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !origGot.OK || origGot.FromCopy {
+		t.Fatalf("MediaFileFingerprintByPath(orig) = %+v, want OK=true FromCopy=false", origGot)
+	}
+
+	// If the backing media_file row is marked missing, the copy lookup misses too.
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media_file SET missing_at_ms = 1 WHERE path = ?`, origPath); err != nil {
+		t.Fatal(err)
+	}
+	afterMissing, err := st.MediaFileFingerprintByPath(ctx, copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterMissing.OK {
+		t.Fatalf("MediaFileFingerprintByPath(copy) after missing = %+v, want OK=false", afterMissing)
 	}
 }

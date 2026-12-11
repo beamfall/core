@@ -62,8 +62,9 @@ type scanWalkState struct {
 	// bytes (refreshMovedRow, CORE-2210; recountedOnResume, CORE-2200).
 	movedFingerprints map[string]string
 	// copiedPaths records paths whose import wrote a media_file_copy row
-	// rather than taking the media_file row: a resume walks them without a
-	// stored row and counts them again (recountedOnResume, CORE-2775).
+	// rather than taking the media_file row: a resume finds that copy row via
+	// the fast path instead of re-importing (recountedOnResume, CORE-2775,
+	// CORE-4297).
 	copiedPaths         map[string]bool
 	progress            func(jobCheckpoint, store.JobProgress) error
 	workers             int

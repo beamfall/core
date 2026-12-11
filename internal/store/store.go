@@ -3575,6 +3575,9 @@ type StoredFingerprint struct {
 	// Identity is the file-system identity the last scan recorded for the
 	// file; zero when none was recorded (CORE-0701).
 	Identity FileIdentity
+	// FromCopy reports whether the lookup fell back to media_file_copy
+	// (CORE-4297).
+	FromCopy bool
 	OK       bool
 }
 
@@ -3883,7 +3886,26 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 	err := reader.QueryRowContext(ctx, query, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS,
 		&fp.Identity.Device, &fp.Identity.Inode, &fp.Identity.CtimeNS)
 	if errors.Is(err, sql.ErrNoRows) {
-		return StoredFingerprint{}, nil
+		copyQuery := `
+			SELECT f.media_id, c.content_fingerprint, c.size_bytes, c.mtime_ms
+			FROM media_file_copy c
+			JOIN media_file f ON f.content_fingerprint = c.content_fingerprint AND f.missing_at_ms IS NULL
+			WHERE c.path = ?
+		`
+		if libraryID != "" {
+			copyQuery += " AND (SELECT library_id FROM media WHERE id = f.media_id) = ?"
+		}
+		err = reader.QueryRowContext(ctx, copyQuery, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS)
+		if errors.Is(err, sql.ErrNoRows) {
+			return StoredFingerprint{}, nil
+		}
+		if err != nil {
+			return StoredFingerprint{}, err
+		}
+		fp.ModTime = mediaFileMillisToTime(mtimeMS)
+		fp.FromCopy = true
+		fp.OK = true
+		return fp, nil
 	}
 	if err != nil {
 		return StoredFingerprint{}, err

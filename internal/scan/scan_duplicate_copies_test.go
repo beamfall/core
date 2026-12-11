@@ -62,6 +62,45 @@ func TestScanKeepsByteIdenticalCopiesInEachFolder(t *testing.T) {
 	}
 }
 
+// TestScanRescanDoesNotRehashRecordedCopies: rescans of an unchanged library
+// hit the fast path for paths recorded in media_file_copy as well as the
+// primary media_file row, without re-hashing any file, and keep the copy row
+// alive across the end-of-scan missing pass (CORE-4297).
+func TestScanRescanDoesNotRehashRecordedCopies(t *testing.T) {
+	for _, workers := range []int{1, 4} {
+		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			st := storetest.Open(t)
+			libraryID, identifier := imageRuleLibrary(t, st, nil)
+			if err := st.SetLibraryRoots(ctx, libraryID, []string{root}); err != nil {
+				t.Fatal(err)
+			}
+			song := []byte("the same song bytes kept in two folders")
+			first := writeScanFile(t, root, "Adele/21/song.mp4", song)
+			second := writeScanFile(t, root, "Various Artists/Liked songs/song.mp4", song)
+			writeScanFile(t, root, "Other/keep.mp4", []byte("a file that stays unchanged"))
+
+			scanImageRuleLibrary(t, st, identifier, libraryID, root, workers)
+			recorded, mediaID := copyRow(t, st, libraryID, first, second)
+
+			hashes := countHashesAtomic(t)
+			scanImageRuleLibrary(t, st, identifier, libraryID, root, workers)
+			if got := hashes.Load(); got != 0 {
+				t.Fatalf("rescan hashed %d file(s), want 0", got)
+			}
+			if again, againID := copyRow(t, st, libraryID, first, second); again != recorded || againID != mediaID {
+				t.Fatalf("rescan moved the row to %s (%s), want %s (%s)", again, againID, recorded, mediaID)
+			}
+			for _, path := range []string{first, second} {
+				if !folderLists(t, st, libraryID, filepath.Dir(path), mediaID) {
+					t.Fatalf("folder %s does not list Media %s after rescan", filepath.Dir(path), mediaID)
+				}
+			}
+		})
+	}
+}
+
 // copyRow returns the one live row holding either path, and its Media.
 func copyRow(t *testing.T, st *store.Store, libraryID store.LibraryID, paths ...string) (string, store.MediaID) {
 	t.Helper()
