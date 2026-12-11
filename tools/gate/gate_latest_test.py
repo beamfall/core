@@ -903,13 +903,13 @@ class GateLatestTest(unittest.TestCase):
                     self.assertIsNone(waiter.poll(), "capacity waiter did not queue")
                     self.assertFalse(self.event_seen(f"start waiter-{suffix}"))
                     waiter.send_signal(signum)
-                    self.assertEqual(waiter.wait(timeout=5), 128 + signum)
+                    self.assertEqual(waiter.wait(timeout=30), 128 + signum)
                     self.assertFalse(waiter_pids.exists(), "queued waiter spawned descendants")
                 finally:
                     # Release capacity even on failure so the next subtest's
                     # holder is not stranded behind this one.
                     holder_release.touch()
-                self.assertEqual(holder.wait(timeout=5), 0)
+                self.assertEqual(holder.wait(timeout=30), 0)
                 self.assertTrue(self.event_seen(f"end holder-{suffix}"))
                 self.assert_capacity_available(self.repository)
 
@@ -1035,10 +1035,10 @@ class GateLatestTest(unittest.TestCase):
                 )
                 self.assertFalse(self.event_seen(f"start released-{suffix}"))
                 holder.send_signal(signum)
-                self.assertEqual(holder.wait(timeout=5), 128 + signum)
+                self.assertEqual(holder.wait(timeout=30), 128 + signum)
                 for raw_pid in self.pids.read_text(encoding="utf-8").splitlines():
                     self.assert_process_gone(int(raw_pid))
-                self.assertEqual(waiter.wait(timeout=5), 0)
+                self.assertEqual(waiter.wait(timeout=30), 0)
                 self.assertTrue(self.event_seen(f"start released-{suffix}"))
                 self.assert_capacity_available(self.repository)
 
@@ -1108,7 +1108,8 @@ class GateLatestTest(unittest.TestCase):
         self.assertFalse(self.event_seen("start holder-sigkill-released"))
 
         os.kill(direct_holder, signal.SIGKILL)
-        self.assertEqual(holder_wrapper.wait(timeout=5), 137)
+        # Load-tolerant exit wait (CORE-1410): returns as soon as the wrapper exits; 30s only bounds a hang.
+        self.assertEqual(holder_wrapper.wait(timeout=30), 137)
         self.wait_for(
             lambda: self.event_seen("start holder-sigkill-released"),
             "capacity remained unavailable after direct holder SIGKILL",
@@ -1122,7 +1123,7 @@ class GateLatestTest(unittest.TestCase):
             residual,
             f"capacity became available before stable holder descendants retired: {residual}",
         )
-        self.assertEqual(waiter.wait(timeout=5), 0)
+        self.assertEqual(waiter.wait(timeout=30), 0)
         self.assert_capacity_available(self.repository)
 
     def test_distinct_runs_share_persistent_cache(self) -> None:
