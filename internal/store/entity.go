@@ -545,6 +545,19 @@ func (s *Store) upsertEntityRelation(ctx context.Context, relation EntityRelatio
 // as they are. Every row must target mediaID and the source Entities must
 // already exist on the Media's catalog plane.
 func (s *Store) ReplaceMediaRelations(ctx context.Context, mediaID MediaID, relations []EntityRelation) error {
+	return s.replaceMediaRelations(ctx, mediaID, relations, false)
+}
+
+// ReplaceUnwrittenMediaRelations is the additive ReplaceMediaRelations: under
+// each relation name it replaces only the Media's rows no writer owns, so a
+// row a scraper or a local sidecar wrote survives whether or not the new rows
+// name it, and a new row never takes a written row over. Operator locks
+// still protect their rows and block conflicting rows.
+func (s *Store) ReplaceUnwrittenMediaRelations(ctx context.Context, mediaID MediaID, relations []EntityRelation) error {
+	return s.replaceMediaRelations(ctx, mediaID, relations, true)
+}
+
+func (s *Store) replaceMediaRelations(ctx context.Context, mediaID MediaID, relations []EntityRelation, keepWritten bool) error {
 	// Authority face: Entity-relation catalog rows are main-only.
 	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
 		return err
@@ -612,10 +625,14 @@ func (s *Store) ReplaceMediaRelations(ctx context.Context, mediaID MediaID, rela
 		return err
 	}
 	defer tx.Rollback()
+	kept := `writer IS NOT '` + LocalRelationWriter + `'`
+	if keepWritten {
+		kept = `writer IS NULL`
+	}
 	for _, name := range names {
 		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM entity_relation WHERE relation = ? AND to_media_id = ? AND operator_locked_at_ms IS NULL
-				AND writer IS NOT '`+LocalRelationWriter+`'`, name, mediaID,
+				AND `+kept, name, mediaID,
 		); err != nil {
 			return err
 		}
@@ -624,6 +641,12 @@ func (s *Store) ReplaceMediaRelations(ctx context.Context, mediaID MediaID, rela
 		blocked, err := hydrationRelationBlocked(ctx, tx, r.relation)
 		if err != nil {
 			return err
+		}
+		if !blocked && keepWritten {
+			blocked, err = writtenMediaRelationExists(ctx, tx, r.relation)
+			if err != nil {
+				return err
+			}
 		}
 		if blocked {
 			continue
@@ -906,6 +929,16 @@ func entityRelationRowValues(relation EntityRelation) (attributes, sortOrder any
 		sortOrder = *relation.SortOrder
 	}
 	return attributes, sortOrder, nil
+}
+
+// writtenMediaRelationExists reports whether a writer already owns the
+// Media-target row relation would upsert.
+func writtenMediaRelationExists(ctx context.Context, tx *sql.Tx, relation EntityRelation) (bool, error) {
+	var exists bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM entity_relation
+		WHERE from_entity_id = ? AND relation = ? AND to_media_id = ? AND writer IS NOT NULL)`,
+		relation.FromEntityID, relation.Name, relation.ToMediaID).Scan(&exists)
+	return exists, err
 }
 
 // insertMediaRelationTx upserts one Media-target row. A row a local sidecar
