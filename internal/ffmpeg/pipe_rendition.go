@@ -60,5 +60,6 @@ func pipeRenditionArgs(inputURL string, timeout time.Duration, rendition Renditi
 	args = append(args, "-force_key_frames", "expr:gte(t,n_forced*"+strconv.Itoa(segmentSeconds)+")")
 	args = append(args, rendition.args()...)
 	args = append(args, rendition.audioArgs()...)
+	args = append(args, clientMetadataStripArgs()...)
 	return append(args, "-movflags", pipeMovflags, "-f", "mp4", "pipe:1")
 }

@@ -61,7 +61,7 @@ func pipeSampleClipArgs(inputURL string, timeout time.Duration, offsets []float6
 	}
 	filter := fmt.Sprintf("%sconcat=n=%d:v=1:a=0,scale=%d:-2,fps=%d[v]",
 		concatInputs.String(), len(offsets), width, maxFPS)
-	return append(args,
+	args = append(args,
 		"-an",
 		"-filter_complex", filter,
 		"-map", "[v]",
@@ -69,6 +69,9 @@ func pipeSampleClipArgs(inputURL string, timeout time.Duration, offsets []float6
 		"-preset", "veryfast",
 		"-crf", "28",
 		"-pix_fmt", "yuv420p",
+	)
+	args = append(args, clientMetadataStripArgs()...)
+	return append(args,
 		"-movflags", pipeMovflags,
 		"-f", "mp4", "pipe:1")
 }

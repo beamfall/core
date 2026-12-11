@@ -891,6 +891,9 @@ func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, 
 		"-preset", "veryfast",
 		"-crf", "28",
 		"-pix_fmt", "yuv420p",
+	)
+	args = append(args, clientMetadataStripArgs()...)
+	args = append(args,
 		"-movflags", "+faststart",
 		"-f", "mp4",
 		"-y", "--", out.Path,
@@ -3378,9 +3381,10 @@ func audioOnlyMap(rendition Rendition) string {
 
 // hlsMuxArgs is the CMAF fMP4 HLS muxer tail every file-to-HLS encode shares:
 // 4-second segments, an event playlist written through temp files, and the
-// init/segment/playlist names the HLS serving path expects in dir.
+// init/segment/playlist names the HLS serving path expects in dir. The output
+// goes to clients, so it carries no source location or device metadata.
 func hlsMuxArgs(dir string) []string {
-	return []string{
+	return append(clientMetadataStripArgs(),
 		"-f", "hls",
 		"-hls_time", "4",
 		"-hls_playlist_type", "event",
@@ -3389,7 +3393,7 @@ func hlsMuxArgs(dir string) []string {
 		"-hls_fmp4_init_filename", "init.mp4",
 		"-hls_segment_filename", filepath.Join(dir, "seg%05d.m4s"),
 		"--", filepath.Join(dir, "index.m3u8"),
-	}
+	)
 }
 
 // StartHLSSegments transcodes src into numbered fMP4 segments (init.mp4 +
@@ -3614,9 +3618,10 @@ func fileSegmentIO(src, dir string) segmentIO {
 	}
 }
 
-// segmentMuxBase is the muxer configuration every segmenting encode shares.
+// segmentMuxBase is the muxer configuration every segmenting encode shares,
+// led by the client metadata strip.
 func segmentMuxBase(startSegment int, outputOffset, hlsTime string) []string {
-	return []string{
+	return append(clientMetadataStripArgs(),
 		"-output_ts_offset", outputOffset,
 		"-f", "hls",
 		"-hls_time", hlsTime,
@@ -3624,7 +3629,7 @@ func segmentMuxBase(startSegment int, outputOffset, hlsTime string) []string {
 		"-hls_segment_type", "fmp4",
 		"-hls_fmp4_init_filename", "init.mp4",
 		"-start_number", strconv.Itoa(startSegment),
-	}
+	)
 }
 
 // segmentMuxArgs is the numbered-segment muxer tail StartHLSSegments
