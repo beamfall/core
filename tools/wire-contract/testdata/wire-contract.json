@@ -1843,6 +1843,11 @@
       "tier": "session"
     },
     {
+      "field": "setitemfavorite",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "setjellyfincompat",
       "effect": "write",
       "tier": "admin"
@@ -16729,6 +16734,10 @@
       ],
       "children": [
         {
+          "name": "favorite",
+          "kind": "scalar"
+        },
+        {
           "name": "id",
           "kind": "scalar"
         },
@@ -26571,6 +26580,34 @@
             },
             {
               "name": "value",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "entityFavorites",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "entityID",
+                "kind": "scalar"
+              },
+              {
+                "name": "favoritedAt",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "entityID",
+              "kind": "scalar"
+            },
+            {
+              "name": "favoritedAt",
               "kind": "scalar"
             }
           ]
@@ -68933,6 +68970,10 @@
       "kind": "object",
       "children": [
         {
+          "name": "favorite",
+          "kind": "scalar"
+        },
+        {
           "name": "id",
           "kind": "scalar"
         },
@@ -69771,6 +69812,36 @@
           "kind": "scalar",
           "optional": true,
           "nullable": true
+        }
+      ]
+    },
+    {
+      "field": "setitemfavorite",
+      "kind": "object",
+      "children": [
+        {
+          "name": "favorite",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        },
+        {
+          "name": "rating",
+          "kind": "scalar"
+        },
+        {
+          "name": "watched",
+          "kind": "scalar"
+        },
+        {
+          "name": "watchlisted",
+          "kind": "scalar"
         }
       ]
     },
@@ -77837,6 +77908,10 @@
       "kind": "object",
       "children": [
         {
+          "name": "favorite",
+          "kind": "scalar"
+        },
+        {
           "name": "id",
           "kind": "scalar"
         },
@@ -78534,6 +78609,10 @@
       "kind": "object",
       "children": [
         {
+          "name": "favorite",
+          "kind": "scalar"
+        },
+        {
           "name": "id",
           "kind": "scalar"
         },
@@ -78559,6 +78638,10 @@
       "field": "setwatchlisted",
       "kind": "object",
       "children": [
+        {
+          "name": "favorite",
+          "kind": "scalar"
+        },
         {
           "name": "id",
           "kind": "scalar"
