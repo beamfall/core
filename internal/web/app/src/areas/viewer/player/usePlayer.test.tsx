@@ -2140,6 +2140,75 @@ describe("usePlayer", () => {
       await waitFor(() => expect(shown(video)).toEqual(["muxed-main-3"]));
       expect(fetchPlaybackInfo).toHaveBeenCalledTimes(3);
     });
+
+    // CORE-0484: stream indices belong to one file, so a Version switch
+    // carries the picks by what they are and asks for the new file's indices.
+    const versionFiles: Record<string, Awaited<ReturnType<typeof fetchPlaybackInfo>>> = {
+      "v-a": {
+        decision: "direct-stream",
+        streams: [{ kind: "hls", url: "/api/media/hls/a.m3u8" }],
+        audioTracks: [
+          { streamIndex: 1, codec: "aac", language: "eng", selected: true },
+          { streamIndex: 2, codec: "ac3", language: "fra" },
+        ],
+        captionTracks: [
+          { id: "muxed-a-5", format: "hdmv_pgs_subtitle", streamIndex: 5, language: "eng" },
+          { id: "muxed-a-6", format: "hdmv_pgs_subtitle", streamIndex: 6, language: "fra" },
+        ],
+      },
+      "v-b": {
+        decision: "direct-stream",
+        streams: [{ kind: "hls", url: "/api/media/hls/b.m3u8" }],
+        audioTracks: [
+          { streamIndex: 2, codec: "aac", language: "eng", selected: true },
+          { streamIndex: 4, codec: "ac3", language: "fra" },
+        ],
+        captionTracks: [
+          { id: "muxed-b-6", format: "hdmv_pgs_subtitle", streamIndex: 6, language: "eng" },
+          { id: "muxed-b-8", format: "hdmv_pgs_subtitle", streamIndex: 8, language: "fra" },
+        ],
+      },
+      "v-c": {
+        decision: "direct-stream",
+        streams: [{ kind: "hls", url: "/api/media/hls/c.m3u8" }],
+        audioTracks: [{ streamIndex: 2, codec: "aac", language: "eng", selected: true }],
+        captionTracks: [
+          { id: "muxed-c-6", format: "hdmv_pgs_subtitle", streamIndex: 6, language: "eng" },
+        ],
+      },
+    };
+    const pickedFrench = { mediaID: "media-alpha", audioIndex: 2, captionID: "muxed-a-6" };
+
+    async function switchVersion(to: string) {
+      vi.mocked(fetchPlaybackInfo).mockImplementation(async (_id, _next, _adj, version) => {
+        return versionFiles[version ?? ""];
+      });
+      const view = render(<Harness selectedVersion="v-a" startTracks={pickedFrench} />);
+      await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+      expect(vi.mocked(fetchPlaybackInfo).mock.calls.at(-1)?.[4]).toEqual({
+        selectedAudioIndex: 2,
+        selectedSubtitleIndex: 6,
+      });
+      const before = vi.mocked(fetchPlaybackInfo).mock.calls.length;
+      view.rerender(<Harness selectedVersion={to} startTracks={pickedFrench} />);
+      fireEvent.click(screen.getByRole("button", { name: "retry" }));
+      await waitFor(() => expect(fetchPlaybackInfo).toHaveBeenCalledTimes(before + 1));
+      await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+      return vi
+        .mocked(fetchPlaybackInfo)
+        .mock.calls.slice(before)
+        .map((call) => call[4]);
+    }
+
+    it("carries the audio and burned-in picks to another Version by identity, not index", async () => {
+      const requests = await switchVersion("v-b");
+      expect(requests).toEqual([undefined, { selectedAudioIndex: 4, selectedSubtitleIndex: 8 }]);
+    });
+
+    it("leaves a pick the other Version lacks to the server's own choice", async () => {
+      const requests = await switchVersion("v-c");
+      expect(requests).toEqual([undefined]);
+    });
   });
 
   it("leaves no loadedmetadata listener on the video after cleanup", async () => {

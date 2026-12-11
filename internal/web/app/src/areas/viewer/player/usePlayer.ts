@@ -16,10 +16,12 @@ import {
   hlsStreamOf,
   isRevealTerminalStatus,
   type PlaybackAdjustment,
+  type PlaybackAudioTrack,
   type PlaybackCaptionTrack,
   type PlaybackInfo,
   type PlaybackMessageAction,
   type PlaybackRendition,
+  type PlaybackSelectedSubtitle,
   type PlaybackStream,
   serverErrorReason,
   songSecondsPerStreamSecond,
@@ -58,9 +60,13 @@ import {
 import { loadSleepMark, sleepHoldsAutoplay, sleepStopMark } from "./sleepStop";
 import { smartRewindPosition } from "./smartRewind";
 import {
+  type AudioTrackIdentity,
   attachCaptionElements,
+  audioTrackIdentity,
+  captionIdentity,
   captionLocale,
   isBurnInCaption,
+  matchAudioTrack,
   matchSelectedCaption,
   preferredLanguageIndex,
   removeCaptionElements,
@@ -150,6 +156,8 @@ interface TrackChoice {
   captionID?: string | null;
   /** The server's start-of-playback subtitle pick has been taken up (CORE-1680). */
   startCaptionAdopted?: boolean;
+  /** Picks carried by identity to another Version, matched on its next load (CORE-0484). */
+  carry?: { audio?: AudioTrackIdentity; caption?: PlaybackSelectedSubtitle };
 }
 
 /** The picks a detail page made before playback (CORE-2442), as this Media's first choice. */
@@ -181,6 +189,63 @@ function adoptStartCaption(choice: TrackChoice, info: PlaybackInfo): boolean {
   if (!isBurnInCaption(track)) return false;
   choice.burnIndex = track.streamIndex;
   return true;
+}
+
+/**
+ * Moves the picks to another Version (CORE-0484). Stream indices and caption
+ * ids belong to one file, so the picks keep only what they are (language,
+ * roles, subtitle kind) and drop their indices; subtitles off stays off.
+ */
+function carryToVersion(
+  choice: TrackChoice,
+  audioTracks: readonly PlaybackAudioTrack[] | undefined,
+  captionTracks: readonly PlaybackCaptionTrack[],
+): void {
+  const audio =
+    choice.audioIndex === undefined
+      ? undefined
+      : audioTracks?.find((track) => track.streamIndex === choice.audioIndex);
+  const caption = choice.captionID
+    ? captionTracks.find((track) => track.id === choice.captionID)
+    : undefined;
+  // A switch before the last one's load matched keeps that one's picks.
+  choice.carry = {
+    audio: audio ? audioTrackIdentity(audio) : choice.carry?.audio,
+    caption: caption ? captionIdentity(caption) : choice.carry?.caption,
+  };
+  choice.audioIndex = undefined;
+  choice.burnIndex = undefined;
+  if (choice.captionID !== null) {
+    choice.captionID = undefined;
+    choice.startCaptionAdopted = false;
+  }
+}
+
+/**
+ * Matches carried picks against the new Version's tracks. A match is asked
+ * for by its own index; a pick the file has no match for is left to the
+ * server. Reports whether the stream has to be asked for again.
+ */
+function matchCarried(choice: TrackChoice, info: PlaybackInfo): boolean {
+  const carry = choice.carry;
+  if (!carry) return false;
+  choice.carry = undefined;
+  let again = false;
+  const audio = carry.audio && matchAudioTrack(info.audioTracks, carry.audio);
+  if (audio) {
+    choice.audioIndex = audio.streamIndex;
+    again = !audio.selected;
+  }
+  const caption = carry.caption && matchSelectedCaption(info.captionTracks, carry.caption);
+  if (caption) {
+    choice.captionID = caption.id;
+    choice.startCaptionAdopted = true;
+    if (isBurnInCaption(caption)) {
+      choice.burnIndex = caption.streamIndex;
+      again = true;
+    }
+  }
+  return again;
 }
 
 const REPORT_INTERVAL_MS = 15000;
@@ -643,13 +708,6 @@ export function usePlayer(
   // Also a ref: a new pick reloads through retry(), so the reload resumes at
   // the playhead, and a renewed token keeps the Version that is playing.
   const selectedVersionRef = useRef(selectedVersion);
-  useEffect(() => {
-    if (selectedVersionRef.current === selectedVersion) return;
-    selectedVersionRef.current = selectedVersion;
-    // The reload cleanup has already unbound the reporting ref.
-    const play = playRef.current;
-    if (play?.mediaID === mediaID) clearQueuedFinish(play.queue);
-  }, [mediaID, selectedVersion]);
   // The viewer's audio and caption picks: refs, since a pick that needs a new
   // stream reloads through retry() at the playhead. Another Media starts with
   // the server's choice.
@@ -665,6 +723,18 @@ export function usePlayer(
   const captionTracksRef = useRef<PlaybackCaptionTrack[]>([]);
   const stateRef = useRef(state);
   stateRef.current = state;
+  useEffect(() => {
+    if (selectedVersionRef.current === selectedVersion) return;
+    selectedVersionRef.current = selectedVersion;
+    // Runs before the reload's load effect, while the old file's tracks are known.
+    if (stateRef.current.mediaID === mediaID) {
+      const tracks = stateRef.current.info?.audioTracks;
+      carryToVersion(trackChoiceRef.current, tracks, captionTracksRef.current);
+    }
+    // The reload cleanup has already unbound the reporting ref.
+    const play = playRef.current;
+    if (play?.mediaID === mediaID) clearQueuedFinish(play.queue);
+  }, [mediaID, selectedVersion]);
   // Bound by the load effect once a stream is attached.
   const switchRef = useRef<((renditionKey?: string) => SwitchResult) | null>(null);
   const switchToHls = useCallback(
@@ -1079,9 +1149,11 @@ export function usePlayer(
       };
       let loaded = await loadInfo();
       if (!loaded || !alive || identity?.aborted) return;
-      // The server burns a picture-based subtitle in only when asked by
-      // stream index, so its start pick of one is asked for once more.
-      if (adoptStartCaption(trackChoiceRef.current, loaded)) {
+      // Picks carried from another Version are asked for by this file's
+      // indices, and the server burns a picture-based subtitle in only when
+      // asked by stream index, so its start pick of one is asked for once more.
+      const rematched = matchCarried(trackChoiceRef.current, loaded);
+      if (adoptStartCaption(trackChoiceRef.current, loaded) || rematched) {
         loaded = await loadInfo();
         if (!loaded || !alive || identity?.aborted) return;
       }
