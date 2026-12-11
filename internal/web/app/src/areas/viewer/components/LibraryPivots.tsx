@@ -6,7 +6,7 @@ import { type LibraryPivotPath, pivotOfPath, writeLibraryPivot } from "@/lib/lib
 import { nodePath } from "@/lib/nodePath";
 import type { StringKey } from "@/strings";
 import { useLibraryHasFavorites } from "../lib/favorites";
-import { useLibraryHasFeeds } from "../lib/feeds";
+import { useIsFeedLibrary, useLibraryHasFeeds } from "../lib/feeds";
 import { useIsKaraokeLibrary } from "../lib/karaoke";
 import { useTimelineField } from "../lib/timeline";
 
@@ -42,9 +42,11 @@ const TIMELINE_PIVOTS: { path: LibraryPivotPath; label: StringKey }[] = [
   { path: "/categories", label: "libraryPivotCategories" },
 ];
 
-// Following (CORE-2957) lists the Library's followed feeds. The wire has no
-// per-Library "can follow feeds" signal yet, so it shows once the Library has
-// a followed feed; its page stays reachable by address before that.
+// Following (CORE-2957) lists the Library's followed feeds. It shows in a
+// podcast Library from the start, so a fresh household can reach the follow
+// form (CORE-3036), and in any other Library once it has a followed feed. The
+// wire has no per-Library "can follow feeds" signal yet, so the plugin stands
+// in for it.
 const FEEDS_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
   path: "/feeds",
   label: "feedsPivot",
@@ -62,6 +64,7 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
   const t = useT();
   const { pathname } = useLocation();
   const hasFeeds = useLibraryHasFeeds(libraryID);
+  const feedLibrary = useIsFeedLibrary(libraryID);
   const onFeeds = pivotOfPath(pathname) === FEEDS_PIVOT.path;
   const karaoke = useIsKaraokeLibrary(libraryID);
   const timeline = !!useTimelineField(libraryID);
@@ -71,7 +74,7 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
   const pivots = [
     ...base,
     ...(hasFavorites || onFavorites ? [FAVORITES_PIVOT] : []),
-    ...(hasFeeds || onFeeds ? [FEEDS_PIVOT] : []),
+    ...(hasFeeds || feedLibrary || onFeeds ? [FEEDS_PIVOT] : []),
   ];
   useEffect(() => {
     writeLibraryPivot(libraryID, pivotOfPath(pathname));

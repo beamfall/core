@@ -7,6 +7,7 @@ import {
   type SubscriptionEntry,
   type SubscriptionHealth,
 } from "@/lib/graphql";
+import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
 
 // Display rules for followed feeds (CORE-2957): download policies, health
@@ -278,6 +279,23 @@ export function markLibraryHasFeeds(libraryID: string): void {
 /** Test seam: forget every probe. */
 export function resetLibraryFeedsCache(): void {
   libraryFeeds.clear();
+}
+
+/** The plugin ID of the first-party podcast plugin, which declares a subscriptions importer. */
+export const PODCAST_PLUGIN_ID = "podcasts";
+
+/**
+ * Whether a Library is one that holds followed feeds (CORE-3036): its plugin
+ * is the podcast plugin. The wire has no per-Library feed-capable flag yet, so
+ * the manifest's plugin ID stands in; a Library with a followed feed shows the
+ * pivot either way (see useLibraryHasFeeds).
+ */
+export function useIsFeedLibrary(libraryID: string | undefined): boolean {
+  const { manifest } = useSession();
+  if (!libraryID) return false;
+  return (manifest?.libraries ?? []).some(
+    (library) => library.id === libraryID && library.pluginID === PODCAST_PLUGIN_ID,
+  );
 }
 
 export function useLibraryHasFeeds(libraryID: string | undefined): boolean {

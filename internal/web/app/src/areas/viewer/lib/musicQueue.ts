@@ -10,6 +10,7 @@ import { ApiError, getIdentityEpochSignal, graphql } from "@/lib/api";
 import { queueAddManyEnd, queueAddMedia, queuePlayNextMedia } from "@/lib/graphql";
 import type { GenericMediaInfo, SessionInfo } from "@/lib/graphql/types";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import type { RepeatMode } from "../player/nowPlaying";
 import { isUnknownMedia } from "./mediaDetail";
 
 export const MUSIC_QUEUE_PARAM = "playQueue";
@@ -32,6 +33,8 @@ const QUEUE_QUERY = `query MusicQueue($query: String, $limit: Int, $offset: Int)
   }
   playQueue {
     currentEntryID
+    shuffle
+    repeatMode
     entries { id mediaID }
   }
 }`;
@@ -46,6 +49,12 @@ const MEDIA_QUERY = `query MusicQueueMedia($id: String!) {
 const QUEUE_MOVE_MUTATION = `mutation MusicQueueMove($mediaID: String!, $position: Int!, $expectedProfileID: String) {
   queueMove(mediaID: $mediaID, position: $position, expectedProfileID: $expectedProfileID) { id }
 }`;
+const QUEUE_SHUFFLE_MUTATION = `mutation MusicQueueShuffle($enabled: Boolean!, $expectedProfileID: String) {
+  queueSetShuffle(enabled: $enabled, expectedProfileID: $expectedProfileID) { shuffle repeatMode }
+}`;
+const QUEUE_REPEAT_MUTATION = `mutation MusicQueueRepeat($mode: String!, $expectedProfileID: String) {
+  queueSetRepeat(mode: $mode, expectedProfileID: $expectedProfileID) { shuffle repeatMode }
+}`;
 const QUEUE_REMOVE_MUTATION = `mutation MusicQueueRemove($mediaID: String!, $expectedProfileID: String) {
   queueRemove(mediaID: $mediaID, expectedProfileID: $expectedProfileID) { id }
 }`;
@@ -56,9 +65,16 @@ type Page = {
   sourceItems: MusicQueueRow[];
   playQueue?: {
     currentEntryID?: string | null;
+    shuffle?: boolean;
+    repeatMode?: RepeatMode;
     entries?: PlayQueueEntryRef[];
   } | null;
 };
+/** The server queue's own shuffle and repeat (CORE-2848): the one place they live. */
+export interface QueueModes {
+  shuffle: boolean;
+  repeat: RepeatMode;
+}
 type SessionResult = { currentSession?: SessionInfo | null };
 
 export interface QueueSnapshot {
@@ -67,6 +83,13 @@ export interface QueueSnapshot {
   entries: PlayQueueEntryRef[];
   entryMediaIDs: readonly string[];
   session?: SessionInfo | null;
+  modes?: QueueModes;
+}
+
+function queueModesOf(queue: Page["playQueue"]): QueueModes | undefined {
+  if (!queue || typeof queue.shuffle !== "boolean") return undefined;
+  const repeat = queue.repeatMode;
+  return { shuffle: queue.shuffle, repeat: repeat === "all" || repeat === "one" ? repeat : "off" };
 }
 
 const queueEntryMediaIDs = new WeakMap<readonly MusicQueueRow[], readonly string[]>();
@@ -77,6 +100,7 @@ async function readMusicQueue(
     currentEntryID: string | null;
     entries: PlayQueueEntryRef[];
     session?: SessionInfo | null;
+    modes?: QueueModes;
   }) => void,
 ): Promise<MusicQueueRow[]> {
   // The first row of each later page must still be the preceding page's last
@@ -87,6 +111,7 @@ async function readMusicQueue(
     let entryRefs: PlayQueueEntryRef[] | undefined;
     let currentEntryID: string | null = null;
     let session: SessionInfo | null | undefined;
+    let modes: QueueModes | undefined;
     for (let offset = 0; ; offset += PAGE_SIZE - 1) {
       // An explicit read includes muted rows; playback skips locked and non-audio rows.
       const page = await readPage(offset);
@@ -94,6 +119,7 @@ async function readMusicQueue(
       if (offset === 0) {
         session = page.currentSession;
         currentEntryID = page.playQueue?.currentEntryID ?? null;
+        modes = queueModesOf(page.playQueue);
         if (Array.isArray(page.playQueue?.entries)) {
           entryRefs = page.playQueue.entries;
         }
@@ -118,7 +144,7 @@ async function readMusicQueue(
             entryRefs.map((entry) => entry.mediaID),
           );
         }
-        onSnapshotMeta?.({ currentEntryID, entries: entryRefs ?? [], session });
+        onSnapshotMeta?.({ currentEntryID, entries: entryRefs ?? [], session, modes });
         return rows;
       }
     }
@@ -471,6 +497,7 @@ export async function readMusicQueueSnapshot(
     currentEntryID: string | null;
     entries: PlayQueueEntryRef[];
     session?: SessionInfo | null;
+    modes?: QueueModes;
   } = { currentEntryID: null, entries: [] };
   const rows = await readMusicQueue(
     async (offset) => {
@@ -506,6 +533,7 @@ export async function readMusicQueueSnapshot(
     entries: meta.entries,
     entryMediaIDs,
     session: meta.session,
+    modes: meta.modes,
   };
 }
 
@@ -670,6 +698,66 @@ export async function editServerQueue({
       }
       throw err;
     }
+  });
+}
+
+/**
+ * Sets the server queue's shuffle or repeat (CORE-2848). The server reorders
+ * the entries (shuffle keeps the current one first and restores the original
+ * order when turned off) and stores both modes on the Profile's queue, so they
+ * survive reload and relock. Serialized with other edits; the confirmed queue
+ * is reread and published rather than patched locally.
+ */
+export function setServerQueueMode({
+  change,
+  expectedProfileID,
+  expectedIdentity,
+  signal,
+  applyConfirmed,
+  onIdentityChanged,
+}: {
+  change: { shuffle: boolean } | { repeat: RepeatMode };
+  expectedProfileID?: string;
+  expectedIdentity?: QueueIdentity;
+  signal?: AbortSignal;
+  applyConfirmed?: (snapshot: QueueSnapshot) => void;
+  onIdentityChanged?: () => void;
+}): Promise<QueueSnapshot> {
+  return enqueueQueueEdit(async () => {
+    signal?.throwIfAborted();
+    const profile = expectedIdentity?.profileID ?? expectedProfileID;
+    const variables = profile ? { expectedProfileID: profile } : {};
+    try {
+      if ("shuffle" in change) {
+        await graphql(QUEUE_SHUFFLE_MUTATION, { ...variables, enabled: change.shuffle }, signal, {
+          adminUnlock: false,
+        });
+      } else {
+        await graphql(QUEUE_REPEAT_MUTATION, { ...variables, mode: change.repeat }, signal, {
+          adminUnlock: false,
+        });
+      }
+    } catch (err) {
+      if (isProfileMismatchError(err)) onIdentityChanged?.();
+      await rereadSnapshotSafely(
+        profile,
+        expectedIdentity,
+        signal,
+        undefined,
+        applyConfirmed,
+        onIdentityChanged,
+      );
+      throw err;
+    }
+    const after = await readSnapshotChecked({
+      expectedProfileID: profile,
+      expectedIdentity,
+      signal,
+      onIdentityChanged,
+    });
+    applyConfirmed?.(after);
+    publishMusicQueueSnapshot(after.session ?? expectedIdentity ?? profile ?? undefined, after);
+    return after;
   });
 }
 
@@ -907,6 +995,8 @@ export interface MusicQueueView {
   failed?: boolean;
   invalid?: boolean;
   pending?: boolean;
+  /** The server queue's shuffle and repeat, once read. */
+  modes?: QueueModes;
   refresh?: () => Promise<MusicQueueRow[] | null | undefined>;
 }
 
@@ -983,7 +1073,13 @@ export function useMusicQueue() {
         queueEntryMediaIDs.set(snapshot.rows, snapshot.entryMediaIDs);
       }
       read.rows = snapshot.rows;
-      setResult({ scope, pending: false, failed: false, rows: snapshot.rows });
+      setResult({
+        scope,
+        pending: false,
+        failed: false,
+        rows: snapshot.rows,
+        modes: snapshot.modes,
+      });
     };
     snapshotListeners.add(listener);
     return () => {
@@ -1015,8 +1111,18 @@ export function useMusicQueue() {
       setResult((previous) =>
         previous?.scope === scope ? { ...previous, pending: true } : { scope, pending: true },
       );
-      const promise = readMusicQueue((offset) =>
-        readScoped<Page>(QUEUE_QUERY, { query: "queue", limit: PAGE_SIZE, offset }, scope, signal),
+      let readModes: QueueModes | undefined;
+      const promise = readMusicQueue(
+        (offset) =>
+          readScoped<Page>(
+            QUEUE_QUERY,
+            { query: "queue", limit: PAGE_SIZE, offset },
+            scope,
+            signal,
+          ),
+        (meta) => {
+          readModes = meta.modes;
+        },
       )
         .catch((error: unknown) => {
           if (error instanceof QueueIdentityChanged && !signal.aborted && current() === read) {
@@ -1033,6 +1139,7 @@ export function useMusicQueue() {
             pending: false,
             failed: rows === null,
             rows: rows ?? (previous?.scope === scope ? previous.rows : undefined),
+            modes: rows ? readModes : previous?.scope === scope ? previous.modes : undefined,
           }));
           return rows;
         });
@@ -1090,7 +1197,13 @@ export function useMusicQueue() {
         queueEntryMediaIDs.set(snapshot.rows, snapshot.entryMediaIDs);
       }
       read.rows = snapshot.rows;
-      setResult({ scope, pending: false, failed: false, rows: snapshot.rows });
+      setResult({
+        scope,
+        pending: false,
+        failed: false,
+        rows: snapshot.rows,
+        modes: snapshot.modes,
+      });
     },
     [scope, current, invalidate],
   );

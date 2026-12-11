@@ -36,6 +36,7 @@ import {
   musicQueueNeighbours,
   playableMusic,
   type QueueIdentity,
+  setServerQueueMode,
   useHasPendingQueueEdits,
   useMusicQueue,
   waitForPendingQueueEdits,
@@ -125,6 +126,7 @@ import {
   nextRepeat,
   type PlayModes,
   pinNextInShuffleOrder,
+  type RepeatMode,
   readPlayModes,
   upcomingItems,
   writePlayModes,
@@ -391,8 +393,43 @@ function FeaturePlayer({
     () => musicQueueNeighbours(musicQueue?.rows, mediaId),
     [musicQueue?.rows, mediaId],
   );
-  // Shuffle and repeat (CORE-1637): a view over the queue below, kept in this browser.
-  const [playModes, setPlayModes] = useState<PlayModes>(readPlayModes);
+  // Shuffle and repeat (CORE-1637): a view over the queue below. A server queue
+  // run keeps both on the server queue itself (CORE-2848): shuffle is already in
+  // its entry order, so only repeat shapes the neighbours. A card queue keeps
+  // them in this browser.
+  const [localModes, setPlayModes] = useState<PlayModes>(readPlayModes);
+  const serverModes = serverQueueRun && queueMatchesProfile ? musicQueue?.modes : undefined;
+  const playModes = useMemo<PlayModes>(
+    () => (serverModes ? { ...DEFAULT_PLAY_MODES, repeat: serverModes.repeat } : localModes),
+    [serverModes, localModes],
+  );
+  const setServerMode = useCallback(
+    (change: { shuffle: boolean } | { repeat: RepeatMode }) => {
+      const expected = queueProfile || profileID || getExpectedProfile?.() || undefined;
+      void setServerQueueMode({
+        change,
+        expectedProfileID: expected,
+        expectedIdentity:
+          expectedIdentity && expected === expectedIdentity.profileID
+            ? expectedIdentity
+            : undefined,
+        signal: isCurrent()?.signal,
+        applyConfirmed: applyConfirmedSnapshot,
+        onIdentityChanged: invalidateMusicQueue,
+      }).catch(() => {
+        // The failed write reread the queue, so the buttons show what the server holds.
+      });
+    },
+    [
+      queueProfile,
+      profileID,
+      getExpectedProfile,
+      expectedIdentity,
+      isCurrent,
+      applyConfirmedSnapshot,
+      invalidateMusicQueue,
+    ],
+  );
   const updatePlayModes = useCallback((change: (modes: PlayModes) => PlayModes) => {
     setPlayModes((modes) => {
       const next = change(modes);
@@ -2384,14 +2421,16 @@ function FeaturePlayer({
                 shuffle={
                   showAudioStage && (queue?.length ?? 0) >= 2
                     ? {
-                        on: playModes.shuffle,
+                        on: serverModes ? serverModes.shuffle : localModes.shuffle,
                         onToggle: () =>
-                          updatePlayModes((modes) => ({
-                            ...modes,
-                            shuffle: !modes.shuffle,
-                            seed: Math.floor(Math.random() * 0x7fffffff),
-                            anchor: mediaId || "",
-                          })),
+                          serverModes
+                            ? setServerMode({ shuffle: !serverModes.shuffle })
+                            : updatePlayModes((modes) => ({
+                                ...modes,
+                                shuffle: !modes.shuffle,
+                                seed: Math.floor(Math.random() * 0x7fffffff),
+                                anchor: mediaId || "",
+                              })),
                       }
                     : undefined
                 }
@@ -2400,10 +2439,12 @@ function FeaturePlayer({
                     ? {
                         mode: playModes.repeat,
                         onCycle: () =>
-                          updatePlayModes((modes) => ({
-                            ...modes,
-                            repeat: nextRepeat(modes.repeat),
-                          })),
+                          serverModes
+                            ? setServerMode({ repeat: nextRepeat(serverModes.repeat) })
+                            : updatePlayModes((modes) => ({
+                                ...modes,
+                                repeat: nextRepeat(modes.repeat),
+                              })),
                       }
                     : undefined
                 }

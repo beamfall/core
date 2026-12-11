@@ -17,6 +17,7 @@ import {
   QueueIdentityChanged,
   readMusicQueueSnapshot,
   resetQueueCoordinatorForTest,
+  setServerQueueMode,
   useMusicQueue,
   waitForPendingQueueEdits,
 } from "./musicQueue";
@@ -45,6 +46,9 @@ class InMemoryServerQueue {
   entries: { id: string; mediaID: string }[] = [];
   currentEntryID: string | null = null;
   profileID = "profile-a";
+  shuffle = false;
+  repeatMode = "off";
+  private original: { id: string; mediaID: string }[] | null = null;
   private seq = 0;
 
   rowFor(mediaID: string) {
@@ -64,9 +68,25 @@ class InMemoryServerQueue {
       sourceItems: rows,
       playQueue: {
         currentEntryID: this.currentEntryID,
+        shuffle: this.shuffle,
+        repeatMode: this.repeatMode,
         entries: [...this.entries],
       },
     };
+  }
+
+  /** Like the server: the current entry leads the shuffled order; off restores the original. */
+  setShuffle(enabled: boolean) {
+    if (enabled && !this.shuffle) {
+      this.original = [...this.entries];
+      const current = this.entries.find((e) => e.id === this.currentEntryID);
+      const rest = this.entries.filter((e) => e !== current).reverse();
+      this.entries = current ? [current, ...rest] : rest;
+    } else if (!enabled && this.original) {
+      this.entries = this.original.filter((e) => this.entries.includes(e));
+      this.original = null;
+    }
+    this.shuffle = enabled;
   }
 
   seed(ids: readonly string[]) {
@@ -162,6 +182,71 @@ describe("musicQueue CORE-2845 server edits, conversion, and serialization", () 
       expectedProfileID: "profile-a",
     });
     expect(afterTail.rows.map((r) => r.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("sets shuffle and repeat on the server queue and reads them back after a reload (CORE-2848)", async () => {
+    const queue = new InMemoryServerQueue();
+    queue.seed(["a", "b", "c"]);
+    const graphql = vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueue")) return queue.snapshot();
+      if (query.startsWith("mutation MusicQueueShuffle")) queue.setShuffle(vars.enabled === true);
+      if (query.startsWith("mutation MusicQueueRepeat")) queue.repeatMode = String(vars.mode);
+      return {};
+    });
+
+    const shuffled = await setServerQueueMode({
+      change: { shuffle: true },
+      expectedProfileID: "profile-a",
+    });
+    expect(graphql).toHaveBeenCalledWith(
+      expect.stringContaining("queueSetShuffle"),
+      { enabled: true, expectedProfileID: "profile-a" },
+      undefined,
+      { adminUnlock: false },
+    );
+    expect(shuffled.modes).toEqual({ shuffle: true, repeat: "off" });
+    expect(shuffled.rows.map((r) => r.id)).toEqual(["a", "c", "b"]);
+
+    for (const mode of ["all", "one", "off"] as const) {
+      const after = await setServerQueueMode({
+        change: { repeat: mode },
+        expectedProfileID: "profile-a",
+      });
+      expect(after.modes).toEqual({ shuffle: true, repeat: mode });
+    }
+    await setServerQueueMode({ change: { repeat: "all" }, expectedProfileID: "profile-a" });
+
+    // A reload or relock reads the same modes: they live on the queue, not in the browser.
+    const reloaded = await readMusicQueueSnapshot({ expectedProfileID: "profile-a" });
+    expect(reloaded.modes).toEqual({ shuffle: true, repeat: "all" });
+
+    const restored = await setServerQueueMode({
+      change: { shuffle: false },
+      expectedProfileID: "profile-a",
+    });
+    expect(restored.rows.map((r) => r.id)).toEqual(["a", "b", "c"]);
+    expect(restored.modes).toEqual({ shuffle: false, repeat: "all" });
+  });
+
+  it("rereads the queue when a mode write fails (CORE-2848)", async () => {
+    const queue = new InMemoryServerQueue();
+    queue.seed(["a", "b"]);
+    const applyConfirmed = vi.fn();
+    vi.spyOn(api, "graphql").mockImplementation(async (query) => {
+      if (query.startsWith("mutation MusicQueueRepeat")) throw new Error("offline");
+      return queue.snapshot();
+    });
+    await expect(
+      setServerQueueMode({
+        change: { repeat: "one" },
+        expectedProfileID: "profile-a",
+        applyConfirmed,
+      }),
+    ).rejects.toThrow("offline");
+    expect(applyConfirmed).toHaveBeenCalledWith(
+      expect.objectContaining({ modes: { shuffle: false, repeat: "off" } }),
+    );
   });
 
   it("drops edits on PROFILE_MISMATCH without applying mismatched confirmation", async () => {
