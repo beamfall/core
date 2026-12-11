@@ -2721,9 +2721,13 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 		return err
 	}
 	if encrypted {
-		// Backing is durable before disposable caches are removed. A retry or
-		// startup reconciles again if this process is interrupted here.
-		return s.reconcileArtworkCandidatePreviewsLocked(context.WithoutCancel(ctx))
+		// Backing is durable before disposable caches and plaintext upload
+		// staging are removed. A retry, startup or the periodic upload sweep
+		// reconciles again if this process is interrupted here.
+		return errors.Join(
+			s.reconcileArtworkCandidatePreviewsLocked(context.WithoutCancel(ctx)),
+			s.discardEncryptedMediaUploadStagingLocked(context.WithoutCancel(ctx)),
+		)
 	}
 	return nil
 }
