@@ -188,7 +188,8 @@ package store
 // Encrypted-library 0031 (CORE-3811) keeps an Encrypted Library's Subscription
 // poll state on its plane, cascades unsubscribe there, and indexes the entry
 // lookups its downloads and retention use.
+// Encrypted-library 0032 (CORE-2987) mirrors catalog 0173's motion Part pairing.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 31
+	schemaFreezeEncryptedLibraryMigrations = 32
 )

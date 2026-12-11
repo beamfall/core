@@ -776,7 +776,13 @@ type ImportMediaFilePart struct {
 // MediaRelationExtraOf) does NOT use it, so Extras remain directly addressable.
 // It is a const string with no bound parameters, so appending it never disturbs
 // a query's positional argument list.
-const mediaExcludeExtrasClause = ` AND m.extra = 0`
+//
+// It also hides a motion Media paired to an untrashed still (CORE-2987): the
+// pair reads as the still with a motion Part. Trashing the still shows the
+// motion Media again, and restoring the still hides it once more.
+const mediaExcludeExtrasClause = ` AND m.extra = 0 AND NOT EXISTS (
+		SELECT 1 FROM media_motion_part mmp JOIN media mstill ON mstill.id = mmp.media_id
+		WHERE mmp.motion_media_id = m.id AND mstill.trashed_at_ms IS NULL)`
 
 // MediaFileStream is one stream of a media file's per-stream inventory.
 // The fields mirror ffmpeg.ProbeStream; scan maps the probe
