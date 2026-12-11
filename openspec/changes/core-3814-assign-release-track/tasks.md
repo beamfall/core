@@ -17,7 +17,7 @@
 
 - [x] 3.1 Grouped child listings and row detail strings
 - [x] 3.2 `EntityMap.KindRelations` hydration
-- [x] 3.3 Wire 3.27.0: `ChildRow.detail`, `parentKey`
+- [x] 3.3 Wire 3.42.0: `ChildRow.detail`, `parentKey`
 - [x] 3.4 Web Assign panel sends `parentKey` and shows detail strings
 
 ## 4. Gate and archive

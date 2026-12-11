@@ -28,7 +28,7 @@ the track to a different release.
 - Child rows parse a partial date (`YYYY-MM`, `YYYY-MM-DD`) as their year.
 - An entity map whose path is `$` takes the document root as one element.
 - With plugin-sdk v0.7.7: grouped child listings (`GroupsPath`, `GroupSequence`), row `Detail`
-  strings, `EntityMap.KindRelations`, the `parentKey` and `detail` wire fields (wire 3.27.0) and the
+  strings, `EntityMap.KindRelations`, the `parentKey` and `detail` wire fields (wire 3.42.0) and the
   web Assign panel.
 
 ## Non-goals
