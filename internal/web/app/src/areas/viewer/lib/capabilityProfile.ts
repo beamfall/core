@@ -10,6 +10,12 @@ interface AudioCodecCandidate {
   contentType: string;
   maxChannels: number;
   /**
+   * Lower channel counts tried, in order, when Media Capabilities refuses
+   * {@link maxChannels} (7.1 first, then 5.1). Without Media Capabilities the
+   * lowest step is declared, never more than the browser is known to decode.
+   */
+  fallbackChannels?: number[];
+  /**
    * How the codec reaches the decoder: "media-source" (inside an MSE-fed
    * video stream) by default, or "file" for codecs the browser plays only as a
    * direct audio file (a bare mp3 track).
@@ -94,9 +100,21 @@ const VIDEO_CANDIDATES: VideoCodecCandidate[] = [
 const AUDIO_CANDIDATES: AudioCodecCandidate[] = [
   { codec: "aac", contentType: 'audio/mp4; codecs="mp4a.40.2"', maxChannels: 2 },
   { codec: "ac3", contentType: 'audio/mp4; codecs="ac-3"', maxChannels: 6 },
-  { codec: "eac3", contentType: 'audio/mp4; codecs="ec-3"', maxChannels: 6 },
+  {
+    codec: "eac3",
+    contentType: 'audio/mp4; codecs="ec-3"',
+    maxChannels: 8,
+    fallbackChannels: [6],
+  },
+  { codec: "truehd", contentType: 'audio/mp4; codecs="mlpa"', maxChannels: 8 },
   { codec: "opus", contentType: 'audio/webm; codecs="opus"', maxChannels: 2 },
-  { codec: "flac", contentType: 'audio/mp4; codecs="flac"', maxChannels: 2, file: "audio/flac" },
+  {
+    codec: "flac",
+    contentType: 'audio/mp4; codecs="flac"',
+    maxChannels: 8,
+    fallbackChannels: [2],
+    file: "audio/flac",
+  },
   { codec: "mp3", contentType: "audio/mpeg", maxChannels: 2, source: "file", file: "audio/mpeg" },
   {
     codec: "vorbis",
@@ -198,43 +216,78 @@ async function probeAudioCodec(
   video: Pick<HTMLVideoElement, "canPlayType"> | null,
   mediaCapabilities: MediaCapabilities | null,
 ): Promise<AudioCodecCap | null> {
-  const supported = await mediaCapabilitiesSupports(mediaCapabilities, {
-    type: candidate.source ?? "media-source",
-    audio: { contentType: candidate.contentType, channels: String(candidate.maxChannels) },
-  });
-  if (
-    supported !== true &&
-    !(supported === null && canPlayTypeSupported(video, candidate.contentType)) &&
-    !(candidate.file && video && canPlayTypeSupported(video, candidate.file))
-  ) {
-    return null;
+  const steps = [candidate.maxChannels, ...(candidate.fallbackChannels ?? [])];
+  let unanswered = false;
+  for (const channels of steps) {
+    const supported = await mediaCapabilitiesSupports(mediaCapabilities, {
+      type: candidate.source ?? "media-source",
+      audio: { contentType: candidate.contentType, channels: String(channels) },
+    });
+    if (supported === true) return { codec: candidate.codec, maxChannels: channels };
+    if (supported === null) unanswered = true;
   }
-  return { codec: candidate.codec, maxChannels: candidate.maxChannels };
+  const lowest = steps[steps.length - 1] ?? candidate.maxChannels;
+  if (
+    (unanswered && canPlayTypeSupported(video, candidate.contentType)) ||
+    (candidate.file && video && canPlayTypeSupported(video, candidate.file))
+  ) {
+    return { codec: candidate.codec, maxChannels: lowest };
+  }
+  return null;
 }
 
+interface HDRCheck {
+  format: string;
+  contentType: string;
+  transferFunction?: "pq" | "hlg";
+  hdrMetadataType?: string;
+}
+
+const HEVC_HDR = 'video/mp4; codecs="hev1.2.4.L120.B0"';
+
+// The closed HDR vocabulary of ADR-0017 §4. Dolby Vision is probed per
+// profile: dvh1.05 (P5, no HDR10 base) and dvhe.08 (P8, HDR10-compatible).
+const HDR_CHECKS: HDRCheck[] = [
+  { format: "hdr10", contentType: HEVC_HDR, transferFunction: "pq" },
+  { format: "hlg", contentType: HEVC_HDR, transferFunction: "hlg" },
+  {
+    format: "hdr10plus",
+    contentType: HEVC_HDR,
+    transferFunction: "pq",
+    hdrMetadataType: "smpteSt2094-40",
+  },
+  {
+    format: "dolby-vision-p5",
+    contentType: 'video/mp4; codecs="dvh1.05.06"',
+    transferFunction: "pq",
+    hdrMetadataType: "smpteSt2094-10",
+  },
+  {
+    format: "dolby-vision-p8",
+    contentType: 'video/mp4; codecs="dvhe.08.06"',
+    transferFunction: "pq",
+    hdrMetadataType: "smpteSt2094-10",
+  },
+];
+
 async function probeHDR(mediaCapabilities: MediaCapabilities | null): Promise<string[]> {
-  const checks = [
-    { format: "hdr10", transferFunction: "pq" as const },
-    { format: "hlg", transferFunction: "hlg" as const },
-  ];
-  const formats: string[] = [];
-  for (const check of checks) {
-    const supported = await mediaCapabilitiesSupports(mediaCapabilities, {
-      type: "media-source",
-      video: {
-        contentType: 'video/mp4; codecs="hev1.2.4.L120.B0"',
-        width: 1920,
-        height: PROBE_HEIGHT_1080,
-        bitrate: 8_000_000,
-        framerate: 30,
-        transferFunction: check.transferFunction,
-      },
-    });
-    if (supported === true) {
-      formats.push(check.format);
-    }
-  }
-  return formats;
+  const results = await Promise.all(
+    HDR_CHECKS.map((check) =>
+      mediaCapabilitiesSupports(mediaCapabilities, {
+        type: "media-source",
+        video: {
+          contentType: check.contentType,
+          width: 1920,
+          height: PROBE_HEIGHT_1080,
+          bitrate: 8_000_000,
+          framerate: 30,
+          ...(check.transferFunction ? { transferFunction: check.transferFunction } : {}),
+          ...(check.hdrMetadataType ? { hdrMetadataType: check.hdrMetadataType } : {}),
+        } as VideoConfiguration,
+      }),
+    ),
+  );
+  return HDR_CHECKS.filter((_, i) => results[i] === true).map((check) => check.format);
 }
 
 async function downstreamAudioHint(clientPrefs: ClientPref[] | null | undefined): Promise<string> {
