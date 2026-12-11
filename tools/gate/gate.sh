@@ -104,6 +104,23 @@ gate_group_inventory() {
     | awk -v group="$group" '$3 == group' >&2 || true
 }
 
+# Name each live member of a group as "pid=P age=ETIME command=C" so a residual
+# group fails with what survived and how long it ran, not a bare pgid or count
+# (CORE-0845). Prints "no live member" when the group emptied while being read.
+gate_group_members() {
+  local group="$1" owner="${2:-unknown}" rows
+  rows="$({ ps -ax -o pid=,pgid=,etime=,command= 2>/dev/null || true; } \
+    | awk -v group="$group" '$2 == group {
+        pid = $1; age = $3; $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, "")
+        printf "  pgid=%s pid=%s age=%s command=%s\n", group, pid, age, $0
+      }' || true)"
+  if [ -n "$rows" ]; then
+    printf 'residual process group %s (owner: %s):\n%s\n' "$group" "$owner" "$rows"
+  else
+    printf 'residual process group %s (owner: %s): no live member left to name\n' "$group" "$owner"
+  fi
+}
+
 gate_register_group() {
   local group="$1" owner="${2:-}" held
   for held in ${GATE_OWNED_GROUPS:-}; do [ "$held" = "$group" ] && return 0; done
@@ -174,7 +191,7 @@ gate_retire_group() {
 
 gate_cleanup_children() {
   local status=$? group held duplicate any attempt ticks full_rss_status=0
-  local had_residual=0 survivors=""
+  local had_residual=0 survivors="" residual_members=""
   # Fixtures that source this function without the sentinel leave it unset.
   if [ "$status" -eq 0 ] && [ "${GATE_EXIT_OK-1}" = 0 ]; then
     echo "ERROR gate aborted without a successful exit (bash 3.2 reports status 0 in an EXIT trap after a set -u abort)" >&2
@@ -208,6 +225,9 @@ gate_cleanup_children() {
           "$group" "$(gate_group_owner "$group")" >&2
       fi
       gate_group_inventory "$group"
+      # Capture names before the reap below removes them.
+      residual_members="$residual_members$(gate_group_members "$group" "$(gate_group_owner "$group")")
+"
     fi
   done
   # Bash can print asynchronous termination notices while polling, before
@@ -258,10 +278,14 @@ gate_cleanup_children() {
   [ -z "${GATE_PARALLEL_RSS_DIR:-}" ] || rm -rf "$GATE_PARALLEL_RSS_DIR"
   if [ -n "$survivors" ]; then
     echo "ERROR gate cleanup could not reap process groups:${survivors}" >&2
-    for group in $survivors; do gate_group_inventory "$group"; done
+    for group in $survivors; do
+      gate_group_inventory "$group"
+      gate_group_members "$group" "$(gate_group_owner "$group")" >&2
+    done
     [ "$status" -ne 0 ] || status=1
   elif [ "$had_residual" -eq 1 ] && [ "$status" -eq 0 ]; then
-    echo "ERROR gate reached successful exit with residual process groups" >&2
+    echo "ERROR gate reached successful exit with residual process groups:" >&2
+    printf '%s' "$residual_members" >&2
     status=1
   fi
   gate_full_rss_stop "$status" || full_rss_status=$?
@@ -1066,10 +1090,13 @@ run_step() {
     rm -f "$signal_file"
   fi
   if [ "$owns_group" -eq 1 ]; then
+    local step_members=""
+    gate_group_alive "$command_pid" && step_members="$(gate_group_members "$command_pid" "step:$name")"
     gate_retire_group "$command_pid" || retire_status=$?
     if [ "$retire_status" -ne 0 ]; then
       printf 'ERROR gate step left a residual process group: pgid=%s cleanup_status=%s\n' \
         "$command_pid" "$retire_status" >>"$log"
+      [ -z "$step_members" ] || printf '%s\n' "$step_members" >>"$log"
       [ "$status" -ne 0 ] || status=1
     fi
   fi
@@ -1166,16 +1193,19 @@ start_parallel_step() {
 }
 
 wait_parallel() {
-  local status=0 pid wait_status retire_status tracker_var file_var rss_tracker_pid rss_tracker_file
+  local status=0 pid wait_status retire_status lane_members tracker_var file_var rss_tracker_pid rss_tracker_file
   for pid in "$@"; do
     wait_status=0
     wait "$pid" 2>/dev/null || wait_status=$?
     [ "$wait_status" -eq 0 ] || status=1
     if gate_group_is_registered "$pid"; then
       retire_status=0
+      lane_members=""
+      gate_group_alive "$pid" && lane_members="$(gate_group_members "$pid" "$(gate_group_owner "$pid")")"
       gate_retire_group "$pid" || retire_status=$?
       if [ "$retire_status" -ne 0 ]; then
         echo "ERROR parallel gate lane left a residual process group: pgid=$pid cleanup_status=$retire_status" >&2
+        [ -z "$lane_members" ] || printf '%s\n' "$lane_members" >&2
         status=1
       fi
     fi
