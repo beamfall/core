@@ -272,6 +272,7 @@ describe("Library folder view (CORE-2359)", () => {
         items: [media("m1")],
         facets: { groupings: [], decades: [], qualities: [] },
         letters: [],
+        dates: [],
       }));
       const user = userEvent.setup();
       renderAt("/n/archive/all");

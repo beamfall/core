@@ -18,6 +18,7 @@ import {
   useHideWatched,
 } from "../actions";
 import { LibraryBrowseEmpty, LibraryBrowseToolbar } from "../components/LibraryBrowseToolbar";
+import { LibraryDateRail } from "../components/LibraryDateRail";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
 import { LibraryHeader } from "../components/LibraryPivots";
@@ -31,20 +32,24 @@ import { isKaraokeLibrary } from "../lib/karaoke";
 import {
   browseFollowsEngagement,
   browseStateParams,
+  DEFAULT_BROWSE_STATE,
   fetchLibraryItems,
   isAudioOnly,
   LIBRARY_BROWSE_PAGE,
   type LibraryBrowseState,
+  type LibraryItemsDate,
   type LibraryItemsFacets,
   type LibraryItemsLetter,
   type LibraryItemsPage,
   type LibraryViewMode,
   libraryViewClass,
   parseBrowseState,
+  TIMELINE_BROWSE_STATE,
 } from "../lib/libraryBrowse";
 import { LIBRARY_VIEW_PARAM } from "../lib/libraryViews";
 import { mediaPath } from "../lib/mediaAddress";
 import { startPlayQueue } from "../lib/playQueue";
+import { useTimelineField } from "../lib/timeline";
 import { navTitleFor, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
 
@@ -127,8 +132,12 @@ function LibraryBrowse({
   const navigate = useNavigate();
   const identity = useViewerIdentity();
   const [searchParams, setSearchParams] = useSearchParams();
-  const state = useMemo(() => parseBrowseState(searchParams), [searchParams]);
-  const stateKey = browseStateParams(state).toString();
+  // A Library with a date to lay out (photos) opens on its Timeline, newest
+  // first (CORE-2985); that default stays out of the URL like any other.
+  const timelineField = useTimelineField(libraryID);
+  const defaults = timelineField ? TIMELINE_BROWSE_STATE : DEFAULT_BROWSE_STATE;
+  const state = useMemo(() => parseBrowseState(searchParams, defaults), [searchParams, defaults]);
+  const stateKey = browseStateParams(state, defaults).toString();
   const heading = displayString(title, displayLocale);
 
   const [viewMode, chooseViewMode] = useLibraryViewMode(libraryID);
@@ -136,6 +145,7 @@ function LibraryBrowse({
   const [total, setTotal] = useState<number | null>(null);
   const [facets, setFacets] = useState<LibraryItemsFacets>(EMPTY_FACETS);
   const [letters, setLetters] = useState<LibraryItemsLetter[]>([]);
+  const [dates, setDates] = useState<LibraryItemsDate[]>([]);
   const [failed, setFailed] = useState(false);
   const [starting, setStarting] = useState(false);
   // Pages arrive out of order as the window moves; the map is keyed by page
@@ -156,6 +166,7 @@ function LibraryBrowse({
     if (pageIndex === 0) {
       setFacets(page.facets);
       setLetters(page.letters);
+      setDates(page.dates);
     }
     setLoadedTick((tick) => tick + 1);
   }, []);
@@ -168,6 +179,7 @@ function LibraryBrowse({
       fetchLibraryItems({
         libraryID,
         state,
+        timelineField,
         limit: LIBRARY_BROWSE_PAGE,
         offset: pageIndex * LIBRARY_BROWSE_PAGE,
       })
@@ -185,7 +197,7 @@ function LibraryBrowse({
     // `state` is derived from stateKey; keying on the string keeps loadPage
     // stable across unrelated renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [applyPage, libraryID, stateKey],
+    [applyPage, libraryID, stateKey, timelineField],
   );
 
   // A new query (or a retry) drops every cached page and starts again.
@@ -196,6 +208,7 @@ function LibraryBrowse({
     setFailed(false);
     setTotal(null);
     setLetters([]);
+    setDates([]);
     loadPage(0);
   }, [loadPage, retryTick]);
 
@@ -235,6 +248,7 @@ function LibraryBrowse({
         fetchLibraryItems({
           libraryID,
           state,
+          timelineField,
           limit: LIBRARY_BROWSE_PAGE,
           offset: pageIndex * LIBRARY_BROWSE_PAGE,
         })
@@ -311,8 +325,30 @@ function LibraryBrowse({
     resultKey: `${stateKey}:${retryTick}`,
   });
 
+  // The Timeline's date rail (CORE-2985) reuses the letter jump with each
+  // month as an entry: the server reports where every month starts.
+  const showDateRail =
+    state.sort === "timeline" && dates.length > 0 && itemCount > LETTER_RAIL_MIN_ITEMS;
+  const monthEntries = useMemo(
+    () => dates.map((date) => ({ letter: date.key, offset: date.offset, count: date.count })),
+    [dates],
+  );
+  const dateJump = useLetterJump({
+    listRef,
+    letters: monthEntries,
+    enabled: showDateRail,
+    columns: rowColumns,
+    titleAt: () => undefined,
+    loadedTick,
+    resultKey: `${stateKey}:${retryTick}`,
+  });
+  const currentMonth = Math.max(
+    0,
+    dates.findIndex((date) => date.key === dateJump.currentLetter),
+  );
+
   function update(patch: Partial<LibraryBrowseState>) {
-    const params = browseStateParams({ ...state, ...patch });
+    const params = browseStateParams({ ...state, ...patch }, defaults);
     const view = searchParams.get(LIBRARY_VIEW_PARAM);
     if (view) params.set(LIBRARY_VIEW_PARAM, view);
     setSearchParams(params, { replace: true });
@@ -331,7 +367,7 @@ function LibraryBrowse({
     setStarting(true);
     try {
       const first = await startPlayQueue(
-        { libraryID, state, shuffleSeed: shuffle ? newSeed() : undefined },
+        { libraryID, state, timelineField, shuffleSeed: shuffle ? newSeed() : undefined },
         leavingRef.current.signal,
       );
       // The player reads its heading from navigation state.
@@ -432,6 +468,7 @@ function LibraryBrowse({
           audioOnly={audioOnly}
           onUpdate={update}
           libraryName={heading}
+          timeline={!!timelineField}
           leading={switcher}
           trailing={
             <>
@@ -466,6 +503,9 @@ function LibraryBrowse({
           </ul>
           {showLetterRail && (
             <LibraryLetterRail letters={letters} current={currentLetter} onJump={jumpTo} />
+          )}
+          {showDateRail && (
+            <LibraryDateRail dates={dates} current={currentMonth} onJump={dateJump.jumpTo} />
           )}
         </div>
       </div>
