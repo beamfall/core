@@ -230,6 +230,20 @@ func (r Receipt) vouchesFor(digest string, version int) error {
 	return nil
 }
 
+// newSpool creates a private (0600, O_EXCL) temporary file for staging
+// ciphertext before it is verified and decrypted. cleanup closes and removes it.
+func newSpool() (*os.File, func(), error) {
+	spool, err := os.CreateTemp("", "beamfall-restore-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("backup: create restore spool: %w", err)
+	}
+	cleanup := func() {
+		spool.Close()           //nolint:errcheck,gosec // read-only use; nothing to flush
+		os.Remove(spool.Name()) //nolint:errcheck,gosec // best-effort removal of a private temp file
+	}
+	return spool, cleanup, nil
+}
+
 // spoolEnvelope reads the stored envelope for backupID exactly once into a
 // private temporary file and returns it rewound, with the digest and version
 // of those bytes. Verification and decryption both use the spooled bytes, so a
@@ -241,13 +255,9 @@ func (s *Service) spoolEnvelope(ctx context.Context, backupID string) (spool *os
 		return nil, "", 0, nil, fmt.Errorf("backup: get ciphertext: %w", err)
 	}
 	defer rc.Close()
-	spool, err = os.CreateTemp("", "beamfall-restore-*")
+	spool, cleanup, err = newSpool()
 	if err != nil {
-		return nil, "", 0, nil, fmt.Errorf("backup: create restore spool: %w", err)
-	}
-	cleanup = func() {
-		spool.Close()           //nolint:errcheck,gosec // read-only use; nothing to flush
-		os.Remove(spool.Name()) //nolint:errcheck,gosec // best-effort removal of a private temp file
+		return nil, "", 0, nil, err
 	}
 	digest, version, err = digestEnvelope(ctx, rc, spool)
 	if err == nil {

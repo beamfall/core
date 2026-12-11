@@ -261,10 +261,8 @@ func (b *failNthObjectGetBucket) Get(ctx context.Context, key string) (io.ReadCl
 }
 
 func TestReplicationRestoreRetryRestartsObjectStream(t *testing.T) {
-	// COREREV-18 retry contract: the streaming sink cannot be transparently
-	// resumed mid-object, so a transient fetch/decrypt failure re-invokes the
-	// handler with a fresh stream from byte 0 and the retried delivery is the
-	// complete, correct plaintext.
+	// COREREV-18 retry contract: a transient fetch failure restarts the whole
+	// object from byte 0 and the delivered plaintext is complete and correct.
 	key, err := MintBackupKey()
 	if err != nil {
 		t.Fatal(err)
@@ -288,9 +286,9 @@ func TestReplicationRestoreRetryRestartsObjectStream(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Object-key Gets: #1 is verifyCiphertext, #2 is the first restore attempt
-	// (poisoned mid-stream), #3 is the retry.
-	flaky := &failNthObjectGetBucket{BucketClient: inner, key: manifest.Objects[0].ObjectKey, n: 2}
+	// Object-key Gets: #1 is the first restore attempt (poisoned mid-stream
+	// while staging), #2 is the retry.
+	flaky := &failNthObjectGetBucket{BucketClient: inner, key: manifest.Objects[0].ObjectKey, n: 1}
 	restoring, err := NewReplicator(ReplicationOptions{
 		Enabled: true,
 		Bucket:  flaky,
@@ -314,8 +312,10 @@ func TestReplicationRestoreRetryRestartsObjectStream(t *testing.T) {
 	}); err != nil {
 		t.Fatal("Restore:", err)
 	}
-	if invocations != 2 {
-		t.Fatalf("handler invocations = %d, want 2 (poisoned attempt + fresh retry)", invocations)
+	// The drop happens while staging, before verification, so the poisoned
+	// attempt never reaches the handler (CORE-3964).
+	if invocations != 1 {
+		t.Fatalf("handler invocations = %d, want 1 (poisoned attempt fails before the handler)", invocations)
 	}
 	if final := deliveries[len(deliveries)-1]; final != payload {
 		t.Fatalf("final delivery = %q, want full payload", final)
