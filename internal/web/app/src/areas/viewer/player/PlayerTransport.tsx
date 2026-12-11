@@ -1,4 +1,3 @@
-import { DirectionProvider } from "@base-ui/react/direction-provider";
 import type Hls from "hls.js";
 import {
   AudioLines,
@@ -41,7 +40,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Slider } from "@/components/ui/astryx-primitives";
+import { DirectionProvider, Slider } from "@/components/ui/astryx-primitives";
 import { NativeSelect } from "@/components/ui/select";
 import type { MetadataAttribution } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";

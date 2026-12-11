@@ -1,5 +1,5 @@
-import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { DirectionProvider } from "@/components/ui/astryx-primitives";
 import {
   localeDirection,
   OFFERED_LOCALE_TAGS,
