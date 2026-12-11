@@ -170,3 +170,54 @@ func TestSectionSourceEntityYearsReadOpenEncryptedCatalog(t *testing.T) {
 		t.Fatalf("sealed encrypted Source = %+v, want no items", items)
 	}
 }
+
+// TestAnnotateMediaClassKeepsFactsWithTheSelectedRow pins that a card which
+// names its Library takes its facts from the row in that Library, not from
+// another plane's row under the same ID left behind by a move (CORE-2795).
+func TestAnnotateMediaClassKeepsFactsWithTheSelectedRow(t *testing.T) {
+	st, moved := seededEncryptedMedia(t, "Moved Film 2795")
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	tx, err := st.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`CREATE TEMP TABLE stale_media AS SELECT * FROM media WHERE id = 'media-archive'`,
+		`UPDATE stale_media SET id = '` + string(moved.ID) + `', library_id = 'library-archive', media_class = 'audio', year = 1999, duration_seconds = 42`,
+		`INSERT INTO media SELECT * FROM stale_media`,
+		`DROP TABLE stale_media`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	items := []SourceItem{
+		{ID: moved.ID, Kind: "media", LibraryID: "library-archive"},
+		{ID: moved.ID, Kind: "media", LibraryID: moved.LibraryID},
+		{ID: moved.ID, Kind: "media"},
+	}
+	if err := st.AnnotateMediaClass(ctx, items); err != nil {
+		t.Fatalf("AnnotateMediaClass: %v", err)
+	}
+	want := []struct {
+		class    MediaClass
+		year     int
+		duration int
+	}{
+		{MediaClassAudio, 1999, 42},
+		{MediaClassVideo, moved.Year, moved.DurationSeconds},
+		{MediaClassAudio, 1999, 42}, // no Library named: the first plane's row
+	}
+	for i, item := range items {
+		if item.MediaClass != want[i].class || item.Year != want[i].year || item.DurationSeconds != want[i].duration {
+			t.Errorf("item %d (%s) = class %q year %d duration %d, want %q %d %d",
+				i, item.LibraryID, item.MediaClass, item.Year, item.DurationSeconds, want[i].class, want[i].year, want[i].duration)
+		}
+	}
+}
