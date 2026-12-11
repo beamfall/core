@@ -716,6 +716,12 @@ func mergeCells(into, from map[string]map[string]bool) {
 func scanMarkers(job scanJob) (proven, shared map[string]map[string]bool) {
 	proven = map[string]map[string]bool{}
 	shared = map[string]map[string]bool{}
+	// WalkDir does not descend into a symlinked root, so a symlinked client
+	// checkout (a self-contained gate workspace) would silently count zero
+	// proven cells. Walk the resolved root instead (CORE-1317).
+	if resolved, err := filepath.EvalSymlinks(job.dir); err == nil {
+		job.dir = resolved
+	}
 	_ = filepath.WalkDir(job.dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
