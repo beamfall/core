@@ -1,7 +1,7 @@
 import { imageViewerStrings } from "./image-viewer";
 import { karaokeStrings } from "./karaoke";
-import { liveTvStrings } from "./live-tv";
 import { libraryTimelineStrings } from "./library-timeline";
+import { liveTvStrings } from "./live-tv";
 import { mediaDetailStrings } from "./media-detail";
 import { slideshowStrings } from "./slideshow";
 
