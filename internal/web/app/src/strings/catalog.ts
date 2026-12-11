@@ -81,6 +81,7 @@ import { setupFinishStrings } from "./setup-finish";
 import { setupLibraryStrings } from "./setup-library";
 import { sharedStateStrings } from "./shared-states";
 import { sidebarStrings } from "./sidebar";
+import { songbookStrings } from "./songbook";
 import { stagedRestoreStrings } from "./staged-restore";
 import { viewerAccountStrings } from "./viewer-account";
 import { viewerAccountMyDataStrings } from "./viewer-account-mydata";
@@ -133,6 +134,7 @@ export const en = {
   ...sessionUpdateHistoryStrings.en,
   ...sessionUpdateUpdatesStrings.en,
   ...accessBulkStrings.en,
+  ...songbookStrings.en,
   ...onboardingStrings.en,
   ...profileDeviceStrings.en,
   ...profileDevicePairingStrings.en,
@@ -228,6 +230,7 @@ export const fr = {
   ...sessionUpdateHistoryStrings.fr,
   ...sessionUpdateUpdatesStrings.fr,
   ...accessBulkStrings.fr,
+  ...songbookStrings.fr,
   ...onboardingStrings.fr,
   ...profileDeviceStrings.fr,
   ...profileDevicePairingStrings.fr,
@@ -323,6 +326,7 @@ export const de = {
   ...sessionUpdateHistoryStrings.de,
   ...sessionUpdateUpdatesStrings.de,
   ...accessBulkStrings.de,
+  ...songbookStrings.de,
   ...onboardingStrings.de,
   ...profileDeviceStrings.de,
   ...profileDevicePairingStrings.de,
@@ -418,6 +422,7 @@ export const es = {
   ...sessionUpdateHistoryStrings.es,
   ...sessionUpdateUpdatesStrings.es,
   ...accessBulkStrings.es,
+  ...songbookStrings.es,
   ...onboardingStrings.es,
   ...profileDeviceStrings.es,
   ...profileDevicePairingStrings.es,
@@ -513,6 +518,7 @@ export const pt = {
   ...sessionUpdateHistoryStrings.pt,
   ...sessionUpdateUpdatesStrings.pt,
   ...accessBulkStrings.pt,
+  ...songbookStrings.pt,
   ...onboardingStrings.pt,
   ...profileDeviceStrings.pt,
   ...profileDevicePairingStrings.pt,

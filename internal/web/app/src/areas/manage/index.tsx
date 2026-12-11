@@ -11,6 +11,7 @@ import {
   ListTodo,
   Lock,
   type LucideProps,
+  Music,
   PanelsTopLeft,
   PencilLine,
   Rss,
@@ -61,6 +62,7 @@ import { OperationsPage } from "./pages/OperationsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RenamePage } from "./pages/RenamePage";
 import { RestrictionsPage } from "./pages/RestrictionsPage";
+import { SongbookPage } from "./pages/SongbookPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { TagsPage } from "./pages/TagsPage";
 import { TrashPage } from "./pages/TrashPage";
@@ -148,6 +150,13 @@ export const MANAGE_NAV_GROUPS: NavItem[][] = [
       icon: ListTodo,
       label: "bulkOpsHeading",
       lead: "bulkOpsLead",
+      advanced: true,
+    },
+    {
+      to: "/manage/songbook",
+      icon: Music,
+      label: "songbookHeading",
+      lead: "songbookLead",
       advanced: true,
     },
     { to: "/manage/tags", icon: Tags, label: "tagsHeading", lead: "tagsLead" },
@@ -466,6 +475,7 @@ function ManageWorkspace({
               <Route path="subscriptions" element={<SubscriptionsPage />} />
               <Route path="collections" element={<CollectionsPage />} />
               <Route path="bulk" element={<BulkOpsPage />} />
+              <Route path="songbook" element={<SongbookPage />} />
               <Route path="tags" element={<TagsPage />} />
               <Route path="curation" element={<CurationPage />} />
               <Route path="entities" element={<EntityPage />} />
