@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sort"
 	"strings"
 
 	"github.com/beamfall/core/internal/plugin"
@@ -132,6 +133,20 @@ type AutoOutcome struct {
 	// Decision carries the top candidate's score vs threshold when one was scored
 	// (Applied or Queued-with-candidate); the zero value otherwise.
 	Decision MatchDecision
+	// MatchSource says how an Applied item was matched: MatchSourceSearch for
+	// a scored search candidate, or "hint:<source>" (for example
+	// "hint:filename") when a parser-carried provider ID resolved it by ID
+	// lookup (CORE-0360). "" unless Applied.
+	MatchSource string
+}
+
+// MatchSourceSearch marks an Applied match chosen by search and scoring.
+const MatchSourceSearch = "search"
+
+// matchPinWriter is the optional pin write side of the MatchPinStore;
+// *store.Store satisfies it. A hint match is pinned through it.
+type matchPinWriter interface {
+	SetMatchPinned(ctx context.Context, fingerprint string, pinned bool) (bool, error)
 }
 
 // Why AutoIdentify skipped an item. A skip writes nothing, not even an
@@ -196,6 +211,9 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 	if !ok {
 		return skipped(SkipNoScraper), nil
 	}
+	if outcome, applied, err := s.applyProviderHint(ctx, mediaID, pluginID, fingerprint, scraper, parsed); err != nil || applied {
+		return outcome, err
+	}
 	candidates, err := s.search(ctx, pluginID, scraper.ID, parsed.Title, mediaID, parsed.Year, parsed.Hints)
 	if err != nil {
 		return AutoOutcome{}, err
@@ -222,7 +240,7 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 		if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
 			return AutoOutcome{}, err
 		}
-		return AutoOutcome{Applied: true, ScraperID: scraper.ID, Decision: decision}, nil
+		return AutoOutcome{Applied: true, ScraperID: scraper.ID, Decision: decision, MatchSource: MatchSourceSearch}, nil
 	}
 	// Below threshold (or no candidate): park it, never guess.
 	item := store.UnmatchedItem{
@@ -240,6 +258,69 @@ func (s *Service) AutoIdentify(ctx context.Context, mediaID store.MediaID, plugi
 		return AutoOutcome{}, err
 	}
 	return AutoOutcome{Queued: true, ScraperID: scraper.ID, Decision: decision}, nil
+}
+
+// applyProviderHint resolves the item by a provider ID its parser carried
+// (ParsedMedia.ProviderIDs, a "{tmdb-603}" tag or an NFO uniqueid) before any
+// search (CORE-0360). Only a provider that is the scraper's own record ID —
+// its LookupByIDTemplate entry is the LookupTemplate itself — is used, so the
+// hint is the candidate ID the lookup and every later refresh run with. The
+// match applies without scoring, is pinned like an operator Fix Match so a
+// rescan keeps it, and reports MatchSource "hint:<HintSource>". A lookup that
+// finds nothing (a stale or mistyped ID) is logged and the search runs as if
+// no hint had been carried; nothing is queued for the hint. The caller has
+// already checked the operator pin, which the hint never overrides.
+func (s *Service) applyProviderHint(ctx context.Context, mediaID store.MediaID, pluginID, fingerprint string, scraper plugin.ScraperSpec, parsed ParsedMedia) (AutoOutcome, bool, error) {
+	ids := nativeHintIDs(scraper, parsed.ProviderIDs)
+	if len(ids) == 0 {
+		return AutoOutcome{}, false, nil
+	}
+	unlock := s.writes.lock(mediaID)
+	defer unlock()
+	if pinned, err := s.matchPinned(ctx, fingerprint); err != nil || pinned {
+		return skipped(SkipPinned), true, err
+	}
+	for _, id := range ids {
+		err := s.apply(ctx, mediaID, pluginID, scraper.ID, id, store.MediaMetadata{})
+		var failed hintLookupError
+		if errors.As(err, &failed) {
+			slog.Info("identify: provider-ID hint did not resolve; searching", "plugin", pluginID, "scraper", scraper.ID, "id", id, "error", err.Error())
+			continue
+		}
+		if err != nil {
+			return AutoOutcome{}, false, err
+		}
+		if pins, ok := s.pins.(matchPinWriter); ok && fingerprint != "" {
+			if _, err := pins.SetMatchPinned(ctx, fingerprint, true); err != nil {
+				return AutoOutcome{}, false, err
+			}
+		}
+		if _, err := s.queue.ClearUnmatched(ctx, mediaID); err != nil {
+			return AutoOutcome{}, false, err
+		}
+		return AutoOutcome{Applied: true, ScraperID: scraper.ID, MatchSource: "hint:" + string(parsed.HintSource)}, true, nil
+	}
+	return AutoOutcome{}, false, nil
+}
+
+// nativeHintIDs returns the carried provider IDs that are scraper's own record
+// IDs, in provider-name order.
+func nativeHintIDs(scraper plugin.ScraperSpec, carried map[string]string) []string {
+	if scraper.LookupTemplate == "" {
+		return nil
+	}
+	providers := make([]string, 0, len(carried))
+	for provider := range carried {
+		if scraper.LookupByIDTemplate[provider] == scraper.LookupTemplate && strings.TrimSpace(carried[provider]) != "" {
+			providers = append(providers, provider)
+		}
+	}
+	sort.Strings(providers)
+	ids := make([]string, len(providers))
+	for i, provider := range providers {
+		ids[i] = strings.TrimSpace(carried[provider])
+	}
+	return ids
 }
 
 // matchPinned reports whether the file with this content fingerprint carries

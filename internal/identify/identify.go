@@ -829,6 +829,15 @@ func (s *Service) ClearMediaOrdinal(ctx context.Context, mediaID store.MediaID) 
 	return writer.ClearMediaOrdinal(ctx, mediaID)
 }
 
+// hintLookupError marks an apply that failed before anything was written:
+// the candidate's lookup failed or returned no usable fields. A provider-ID
+// hint that fails this way falls back to search. It reads as the error it
+// wraps.
+type hintLookupError struct{ err error }
+
+func (e hintLookupError) Error() string { return e.err.Error() }
+func (e hintLookupError) Unwrap() error { return e.err }
+
 func (s *Service) apply(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata) error {
 	return s.applyCommit(ctx, mediaID, pluginID, scraperID, candidateID, edit, nil)
 }
@@ -853,11 +862,11 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	}
 	bundle, spec, result, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
 	if err != nil {
-		return err
+		return hintLookupError{err}
 	}
 	metadata := metadataFromResult(result)
 	if metadata.Title == nil && metadata.Summary == nil && metadata.Year == nil && metadata.SortTitle == nil {
-		return fmt.Errorf("identify: scraper %q returned no usable fields", scraperID)
+		return hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", scraperID)}
 	}
 	if metadata.SortTitle == nil {
 		// A candidate without a sort title retracts one an earlier
