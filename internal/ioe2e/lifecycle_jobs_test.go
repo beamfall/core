@@ -43,7 +43,12 @@ func scanRealMediaRoot(t *testing.T) (*apptest.Harness, string, string) {
 	h, client, dataDir := bootFS(t, adminPassword)
 	openAdminSession(t, client, adminPassword)
 
-	root := t.TempDir()
+	// Canonical root: the store resolves symlinks (macOS /var -> /private/var),
+	// so a symlinked temp dir would diverge from the cataloged paths.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve library root: %v", err)
+	}
 	src, err := os.ReadFile(fixtures(t).Path("av_basic"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
