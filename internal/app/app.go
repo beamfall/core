@@ -1406,8 +1406,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		updateOpts = append(updateOpts, updatecheck.WithBaseURL(baseURL))
 	}
 	graphUpdateChecker := updateCheckAdapter{service: updatecheck.New(updateOpts...)}
+	// The directory searcher signs Podcast Index requests with the operator's
+	// key pair, else the pair an official build bundled (CORE-3005).
 	graphFeedSearcher := activeFeedSearcher(executablePlugins, hooks.FeedSearcher, scrapeEngine,
-		secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, filepath.Join(cfg.DataDir, "feed-directory-budget.json"), FeedSearcherOptions{AppleChart: cfg.PodcastAppleChart})
+		newFeedDirectoryCredentials(scraperCredentials), filepath.Join(cfg.DataDir, "feed-directory-budget.json"), FeedSearcherOptions{AppleChart: cfg.PodcastAppleChart})
 	// Directory artwork reaches clients only through the server (CORE-2966):
 	// the graph registers each remote image address and hands out a
 	// server-relative path, fetched through the same egress-guarded engine.

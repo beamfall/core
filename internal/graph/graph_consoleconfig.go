@@ -622,6 +622,13 @@ func (h *Handler) pluginStatusInfo(active bool, bundle plugin.Bundle) []PluginSt
 			})
 		}
 	}
+	if noticer, ok := h.feedSearcher.(FeedDirectoryNoticer); ok && active {
+		for _, notice := range noticer.DirectoryNotices() {
+			if notice.PluginID == string(bundle.ID) {
+				items = append(items, PluginStatusInfo{ID: notice.ID, Label: notice.Label, State: notice.State, Detail: notice.Detail})
+			}
+		}
+	}
 	return items
 }
 
