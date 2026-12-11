@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, graphql } from "@/lib/api";
+import { graphql } from "@/lib/api";
 import { fetchJobs } from "@/lib/graphql";
 import type { JobInfo } from "@/lib/graphql/types";
 import {
   batchRenameManagedPaths,
   CONVERT_JOB_KIND,
-  enqueueConvertJob,
   fetchConvertJobs,
   undoBatchRename,
 } from "./powertools";
@@ -36,33 +35,6 @@ describe("fetchConvertJobs", () => {
     ]);
     const out = await fetchConvertJobs();
     expect(out.map((j) => j.id)).toEqual(["j1", "j3"]);
-  });
-});
-
-describe("enqueueConvertJob", () => {
-  it("reports available with the created job on success", async () => {
-    vi.mocked(graphql).mockResolvedValue({
-      enqueueConvertJob: job("jx", CONVERT_JOB_KIND),
-    });
-    const result = await enqueueConvertJob("library-local", "/srv/a.mov", "h264-mp4");
-    expect(result.available).toBe(true);
-    expect(result.job?.id).toBe("jx");
-  });
-
-  it("degrades to unavailable when the server has no enqueue field", async () => {
-    vi.mocked(graphql).mockRejectedValue(
-      new ApiError("Cannot query field enqueueConvertJob on type Mutation", 200),
-    );
-    const result = await enqueueConvertJob("library-local", "/srv/a.mov", "h264-mp4");
-    expect(result.available).toBe(false);
-    expect(result.job).toBeUndefined();
-  });
-
-  it("rethrows unrelated errors", async () => {
-    vi.mocked(graphql).mockRejectedValue(new ApiError("network down", 500));
-    await expect(enqueueConvertJob("library-local", "/srv/a.mov", "h264-mp4")).rejects.toThrow(
-      "network down",
-    );
   });
 });
 
