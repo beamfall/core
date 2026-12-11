@@ -421,3 +421,55 @@ func TestHealthAdvertisesScanPreview(t *testing.T) {
 	}
 	t.Fatalf("health features = %v, want scan-preview", features)
 }
+
+// TestHealthAdvertisesLiveReadOnlyWhenWired asserts /health lists
+// live-read-v1 only when the live read surface is wired, the live HLS route
+// has a handler and FFmpeg resolves (CORE-4128). Every partial composition
+// omits it, and advertising never mutates the shared feature list.
+func TestHealthAdvertisesLiveReadOnlyWhenWired(t *testing.T) {
+	liveHandler := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	cases := []struct {
+		name   string
+		wired  bool
+		tune   bool
+		ffmpeg bool
+		want   bool
+	}{
+		{name: "unwired default", want: false},
+		{name: "wired without live route", wired: true, ffmpeg: true, want: false},
+		{name: "live route without wiring", tune: true, ffmpeg: true, want: false},
+		{name: "wired without ffmpeg", wired: true, tune: true, want: false},
+		{name: "wired", wired: true, tune: true, ffmpeg: true, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, _ := newTestServerWithMetrics(t)
+			srv.lookPath = func(name string) (string, error) {
+				if name == "ffmpeg" && !tc.ffmpeg {
+					return "", exec.ErrNotFound
+				}
+				return "/usr/bin/" + name, nil
+			}
+			srv.SetLiveRead(tc.wired)
+			if tc.tune {
+				srv.SetLiveTune(liveHandler)
+			}
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+			body := decodeHealth(t, rec.Body.String())
+			features, ok := body["features"].([]any)
+			if !ok {
+				t.Fatalf("health features = %#v, want a list: %v", body["features"], body)
+			}
+			if got := slices.Contains(features, any("live-read-v1")); got != tc.want {
+				t.Fatalf("health features = %v, live-read-v1 advertised = %v, want %v", features, got, tc.want)
+			}
+			if !slices.Contains(features, any("scan-preview")) {
+				t.Fatalf("health features = %v, want scan-preview kept", features)
+			}
+			if slices.Contains(serverFeatures, "live-read-v1") {
+				t.Fatalf("serverFeatures = %v, advertising mutated the shared list", serverFeatures)
+			}
+		})
+	}
+}

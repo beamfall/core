@@ -40,8 +40,18 @@ def quoted_values(text: str) -> set[str]:
     return set(re.findall(r'"([a-z0-9-]+)"', text))
 
 
+LIVE_FORBIDDEN_WIRE = (
+    r'json:"(?:provider(?:ID|URL)?|plugin(?:ID)?|locator|sourceURL|originURL|credentials?|authRef|playlist)'
+)
+
+
 def live_runtime_evidence(core: Path) -> None:
-    """Require production tune/proxy code plus an executable end-to-end proof.
+    """Require the production live tune composition plus an executable proof.
+
+    Production live delivery is the live tuner's shared HLS session (ADR-0244
+    D4) under /api/media/live/, composed in the app root together with the
+    provider-gated live-read switch and the visible live Library projection
+    (CORE-4128).
 
     Merely having the normalized read seam is insufficient: that was the exact
     false-positive state that motivated this guard. The named Go test is run by
@@ -56,20 +66,32 @@ def live_runtime_evidence(core: Path) -> None:
         production_sources.append(source)
     production = "\n".join(production_sources)
     require(
-        re.search(r"\.LiveSourceLocator\s*\(", production) is not None,
-        "Core advertises live-read-v1 without a production LiveSourceLocator tune path",
+        re.search(r"\.SetLiveTune\s*\(", production) is not None
+        and re.search(r"\.SetLiveTuner\s*\(", production) is not None,
+        "Core advertises live-read-v1 without a production live tuner tune path",
     )
     require(
-        "TargetMediaProxy" in production and "/api/media/proxy/" in production,
-        "Core advertises live-read-v1 without binding its Live Source tune to the media proxy",
+        "TargetMediaLive" in production and "/api/media/live/" in production,
+        "Core advertises live-read-v1 without binding its Live Source tune to the live HLS route",
     )
     require(
-        re.search(r"\.RegisterLive\s*\(", production) is not None,
-        "Core advertises live-read-v1 without an ephemeral live proxy registration",
-    )
-    require(
-        re.search(r"\.SetLiveStreams\s*\(", production) is not None,
+        re.search(r"\.SetLiveRead\s*\(", production) is not None
+        and re.search(r"\.SetLiveLibraryServer\s*\(", production) is not None,
         "Core advertises live-read-v1 without production composition wiring",
+    )
+
+    projection_path = core / "internal/graph/graph_live_libraries.go"
+    require(projection_path.exists(), "Core advertises live-read-v1 without the visible live Library projection")
+    projection = read(projection_path)
+    require("type LiveLibraryInfo struct" in projection, "visible live Library wire lost LiveLibraryInfo")
+    leaked = re.findall(LIVE_FORBIDDEN_WIRE, projection, flags=re.IGNORECASE)
+    require(not leaked, f"visible live Library wire exposes acquisition fields: {leaked}")
+    require(
+        re.search(
+            r'"livelibraries"\s*:\s*newFieldHandler\([^)]*\broleSession\b[^)]*\)',
+            read(core / "internal/graph/graph_dispatch.go"),
+        ) is not None,
+        "Graph livelibraries is not an authenticated session read",
     )
 
     proofs: list[str] = []
@@ -96,6 +118,17 @@ def live_runtime_evidence(core: Path) -> None:
         "TestLiveReadV1RejectsPlaylistBodyWithMediaMIME",
         "TestLiveReadV1SniffDoesNotReadAheadAfterDecisiveBinary",
         "TestLiveReadV1SniffPreservesShortBinaryBody",
+        "TestLiveTuneResolverAsksTheLibraryPluginAtTuneTime",
+        "TestInfoTunesLiveSourceAsLiveHLS",
+        "TestInfoAttachedRoleDoesNotTuneLiveSource",
+        "TestLiveRouteDispatchesAndDegrades",
+        "TestHealthAdvertisesLiveReadOnlyWhenWired",
+        "TestLiveReadWithoutProviderIsNotAdvertised",
+        "TestLiveLibrariesListsOnlyUsableLibraries",
+        "TestLiveLibrariesHonoursCertification",
+        "TestLiveLibrariesStoreScopeAdmitsOnlyPolicyProviders",
+        "TestLiveLibrariesFailsClosed",
+        "TestLiveLibrariesGraphIsSessionOnlyAndProviderNeutral",
     )
     for test in required_tests:
         require(
@@ -104,7 +137,7 @@ def live_runtime_evidence(core: Path) -> None:
         )
     for witness in (
         "live-read-v1",
-        "/api/media/proxy/",
+        "/api/media/live/",
         "origin URL reached client",
         "locator reached client",
     ):
@@ -168,11 +201,7 @@ def check_core(core: Path) -> None:
             ) is not None,
             f"Graph {field} is not an authenticated session read",
         )
-    forbidden_wire = re.findall(
-        r'json:"(?:provider(?:ID|URL)?|plugin(?:ID)?|locator|sourceURL|originURL|credentials?|authRef|playlist)',
-        graph_live,
-        flags=re.IGNORECASE,
-    )
+    forbidden_wire = re.findall(LIVE_FORBIDDEN_WIRE, graph_live, flags=re.IGNORECASE)
     require(not forbidden_wire, f"normalized live wire exposes acquisition fields: {forbidden_wire}")
     for field in ("LiveSourceInfo", "ScheduleSlotInfo", "LiveScheduleInfo"):
         require(f"type {field} struct" in graph_live, f"normalized live wire lost {field}")

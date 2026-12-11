@@ -199,6 +199,7 @@ var resultTypes = map[string]any{
 	"livesourcepage":         LiveSourcePageInfo{},
 	"liveschedule":           LiveScheduleInfo{},
 	"liveschedulepage":       LiveSchedulePageInfo{},
+	"livelibraries":          []LiveLibraryInfo{},
 	"stations":               SavedStationInfo{},
 	"stationgenerate":        StationGenerateResult{},
 	"foldertree":             FolderEntryInfo{},

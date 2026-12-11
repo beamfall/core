@@ -1563,6 +1563,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}
+	// The visible live Library projection and the live-read-v1 advertisement
+	// exist only when a live-source provider is composed; the tuner and its
+	// route are always built, so the provider is the deciding piece
+	// (CORE-4128). An App Store build composes none.
+	liveReadWired := len(liveProviderFactories) > 0
+	if liveReadWired {
+		graphHandler.SetLiveLibraryServer(liveProviders)
+	}
 	graphServer := serverGraphHandler{Handler: graphHandler}
 	srv := server.New(
 		manifests,
@@ -1894,6 +1902,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	srv.SetProxyTee(proxyTee.ServeProxy)
 	srv.SetLiveTune(livetune.NewHandler(liveTune, st, authService, tokenService).ServeHTTP)
 	playbackInfo.SetLiveTuner(liveTune)
+	srv.SetLiveRead(liveReadWired)
 	srv.SetRemoteArtwork(remoteArtwork)
 	// Live Sources play through the live tuner (ADR-0244 D4: no tee), so the
 	// proxy passthrough registrar stays unwired.

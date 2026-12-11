@@ -157,6 +157,19 @@ func TestNestedSchemaLivePageContracts(t *testing.T) {
 	}
 }
 
+// TestNestedSchemaLiveLibrariesIsProviderNeutral pins the liveLibraries
+// projection to an argument-free list of ID and title only (CORE-4128): no
+// plugin, provider, locator or setup field may join it.
+func TestNestedSchemaLiveLibrariesIsProviderNeutral(t *testing.T) {
+	field := topLevel(t, "livelibraries")
+	if len(field.Arguments) != 0 {
+		t.Fatalf("liveLibraries arguments = %v, want none", argumentNames(field.Arguments))
+	}
+	if got, want := childNames(field.Children), []string{"id", "title"}; !slices.Equal(got, want) {
+		t.Fatalf("liveLibraries fields = %v, want %v", got, want)
+	}
+}
+
 // TestNestedSchemaSourceItemShape pins the sourceItems wire shape — the H17/H2
 // client-drift case. The reflected SourceItem has id/kind/title/summary/
 // artworkSlots/artwork plus restricted (FIDELITY-IOS-REVEAL-QA: the Library-level

@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -109,7 +111,6 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 		originPath  = "/live-origin-path-canary"
 	)
 	body := liveRuntimeTSPacket("LIVE-ORIGIN-BYTES-NOT-ARCHIVED")
-	_ = feature // The health assertion is enabled with feature advertisement.
 
 	var logs lockedBuffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
@@ -183,6 +184,22 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 		t.Fatalf("live sources = %+v, %v", sources, err)
 	}
 	mediaID := sources[0].MediaID
+
+	// The feature follows the wired composition: a live-source provider, the
+	// live tuner and its route, and FFmpeg resolving on PATH (CORE-4128).
+	_, ffmpegErr := exec.LookPath("ffmpeg")
+	if got := liveRuntimeHealthAdvertises(t, beamfall, feature); got != (ffmpegErr == nil) {
+		t.Fatalf("/health advertises %s = %v, want %v (ffmpeg on PATH: %v)", feature, got, ffmpegErr == nil, ffmpegErr == nil)
+	}
+	libraries := liveRuntimeLiveLibraries(t, beamfall, liveRuntimeAuthorizeViewer)
+	if !strings.Contains(libraries, `"id":"`+string(library.ID)+`"`) || !strings.Contains(libraries, `"title":"Live"`) {
+		t.Fatalf("liveLibraries = %s, want the Live Library", libraries)
+	}
+	for _, secret := range []string{pluginID, locator, "pluginID", "plugin"} {
+		if strings.Contains(libraries, secret) {
+			t.Fatalf("liveLibraries leaked %q: %s", secret, libraries)
+		}
+	}
 
 	for role, authorize := range map[string]func(*http.Request){
 		"viewer":  liveRuntimeAuthorizeViewer,
@@ -291,6 +308,77 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestLiveReadWithoutProviderIsNotAdvertised composes a live-source bundle
+// with no provider factory, the App Store build's shape: /health never
+// advertises live-read-v1 and liveLibraries lists nothing, even for a
+// Library with a normalized lineup (CORE-4128).
+func TestLiveReadWithoutProviderIsNotAdvertised(t *testing.T) {
+	const pluginID = "live-provider-absent"
+	bundle := testBundle(pluginID)
+	bundle.FeatureEligibility = append(bundle.FeatureEligibility, plugin.FeatureLiveSource)
+	cfg := testConfig(t)
+	cfg.SeedDevelopmentData = true
+	beamfall, err := New(t.Context(), cfg, slog.New(slog.DiscardHandler), []plugin.Bundle{bundle}, Hooks{})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	t.Cleanup(func() { _ = beamfall.Close() })
+	library, err := beamfall.store.CreateLibrary(t.Context(), "Live", false, pluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := beamfall.store.ReplaceLiveLineup(t.Context(), library.ID, []livesource.Source{{
+		Key: "source-one", Title: "One", Locator: "absent/one", MaxTunes: 1,
+	}}, nil, livesource.RollingWindow(time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	if liveRuntimeHealthAdvertises(t, beamfall, "live-read-v1") {
+		t.Fatal("/health advertises live-read-v1 with no live-source provider")
+	}
+	if got := liveRuntimeLiveLibraries(t, beamfall, liveRuntimeAuthorizeViewer); got != `[]` {
+		t.Fatalf("liveLibraries = %s, want [] with no live-source provider", got)
+	}
+}
+
+func liveRuntimeHealthAdvertises(t *testing.T, app *App, feature string) bool {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	var health struct {
+		Features []string `json:"features"`
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/health = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatalf("decode /health: %v: %s", err, rec.Body.String())
+	}
+	return slices.Contains(health.Features, feature)
+}
+
+// liveRuntimeLiveLibraries returns the raw liveLibraries JSON a session reads.
+func liveRuntimeLiveLibraries(t *testing.T, app *App, authorize func(*http.Request)) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"{ liveLibraries { id title } }"}`))
+	req.Header.Set("Content-Type", "application/json")
+	authorize(req)
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	var resp struct {
+		Data struct {
+			LiveLibraries json.RawMessage `json:"liveLibraries"`
+		} `json:"data"`
+		Errors []json.RawMessage `json:"errors"`
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("liveLibraries = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Errors) != 0 {
+		t.Fatalf("liveLibraries = %s (%v)", rec.Body.String(), err)
+	}
+	return string(resp.Data.LiveLibraries)
 }
 
 type liveRegistrarFixture struct {

@@ -104,6 +104,7 @@ type Server struct {
 	ffmpegSourceDir     string
 	proxyTee            http.HandlerFunc
 	liveTune            http.HandlerFunc
+	liveRead            bool
 	remoteArtwork       RemoteArtworkServer
 	packAuthority       http.HandlerFunc
 	packManifest        http.HandlerFunc
@@ -929,6 +930,14 @@ func (s *Server) SetLiveTune(h http.HandlerFunc) {
 	s.liveTune = h
 }
 
+// SetLiveRead records whether the composition wired the live read surface: a
+// live-source provider, the live tuner behind playback and the visible live
+// Library projection (CORE-4128). /health advertises live-read-v1 only while
+// this is set, the live HLS route has a handler and FFmpeg resolves.
+func (s *Server) SetLiveRead(wired bool) {
+	s.liveRead = wired
+}
+
 // liveStream dispatches the Stream-Token-gated live HLS route.
 func (s *Server) liveStream(w http.ResponseWriter, r *http.Request) {
 	w = mediahttp.MarkStreamTokenResponseNonStorable(w)
@@ -1164,9 +1173,24 @@ func (s *Server) SetObservability(observability ObservabilityController) {
 // before enabling a control. They are protocol features, not power-tool
 // capabilities, so they stay out of the capability registry and compat policy.
 // "scan-preview" is the Graph scanPreview/commitScanPreview pair (CORE-1054).
-// `live-read-v1` is reserved by the CORE-243 policy, but MUST NOT be advertised
-// until Core has a production Live Source tune/proxy path and end-to-end proof.
 var serverFeatures = []string{"scan-preview"}
+
+// liveReadFeature is the CORE-243 store-normalized live read feature. It is
+// never a static entry: healthFeatures adds it per response only when the
+// running composition wired the live surface (CORE-4128).
+const liveReadFeature = "live-read-v1"
+
+// healthFeatures returns the features this response advertises without
+// mutating serverFeatures. live-read-v1 needs the wired live read surface, a
+// live HLS handler and FFmpeg on PATH; any missing piece omits it, so a client
+// keeps its live surface closed.
+func (s *Server) healthFeatures(ffmpegResolves bool) []string {
+	features := slices.Clone(serverFeatures)
+	if s.liveRead && s.liveTune != nil && ffmpegResolves {
+		features = append(features, liveReadFeature)
+	}
+	return features
+}
 
 // health answers liveness and readiness in one document. Liveness
 // is implicit: the handler responding at all proves the process is up, so live
@@ -1178,7 +1202,7 @@ var serverFeatures = []string{"scan-preview"}
 // status follows ready ("ok" or "not_ready"). ffmpeg and ffprobe report whether
 // each binary resolves on PATH; they are informational and never gate
 // readiness, because a server without FFmpeg still serves direct play.
-// features lists the optional endpoints this server offers (serverFeatures).
+// features lists the optional endpoints this server offers (healthFeatures).
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ready := false
 	if s.readiness != nil {
@@ -1208,7 +1232,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		"seedProfile":  s.seedProfile,
 		"seedVersion":  s.seedVersion,
 		"capabilities": s.capabilities,
-		"features":     serverFeatures,
+		"features":     s.healthFeatures(ffmpegErr == nil),
 		"version":      s.buildIdentity.Version,
 		"commit":       s.buildIdentity.Commit,
 	}
