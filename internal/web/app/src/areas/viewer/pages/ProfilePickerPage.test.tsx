@@ -100,4 +100,35 @@ describe("ProfilePickerPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Choose another profile" }));
     expect(screen.getByRole("heading", { name: "Who's watching?" })).toBeInTheDocument();
   });
+
+  it("explains when an adult Profile has no Entry PIN instead of opening the PIN prompt", async () => {
+    vi.mocked(useSession).mockReturnValue({
+      session: { deviceRole: "viewer", profileID: "p1", profile: "adult", revealed: false },
+      profiles: [
+        { id: "p1", name: "Robin", kind: "adult", entryPinSet: true },
+        { id: "p2", name: "Sam", kind: "adult", entryPinSet: true },
+        { id: "p3", name: "Salon", kind: "adult", entryPinSet: false },
+        { id: "p4", name: "Kid", kind: "managed" },
+      ],
+      switchProfile,
+    } as unknown as ReturnType<typeof useSession>);
+    renderPage();
+
+    await userEvent.click(screen.getByRole("button", { name: /Salon/ }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "This Profile needs an Entry PIN. Ask the owner to set one in Profiles & access.",
+    );
+    expect(screen.queryByLabelText("PIN")).not.toBeInTheDocument();
+    expect(switchProfile).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: /Sam/ }));
+    expect(screen.getByRole("heading", { name: "Hi, Sam" })).toBeInTheDocument();
+    expect(screen.getByLabelText("PIN")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Choose another profile" }));
+    expect(
+      screen.queryByText(
+        "This Profile needs an Entry PIN. Ask the owner to set one in Profiles & access.",
+      ),
+    ).not.toBeInTheDocument();
+  });
 });

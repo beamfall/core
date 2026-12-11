@@ -68,6 +68,7 @@ export function Profiles() {
     announcePlayerProfilesChanged();
   }
   const rows = profiles.data ?? [];
+  const [offerPinFor, setOfferPinFor] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [reorderFailed, setReorderFailed] = useState(false);
@@ -155,9 +156,12 @@ export function Profiles() {
         )}
         {!unavailable && (
           <CreateProfileForm
-            onCreated={(kind) => {
+            onCreated={(kind, id) => {
               if (kind === "player") refreshPlayers();
-              else refreshAfterChange();
+              else {
+                setOfferPinFor(kind === "adult" ? id : null);
+                refreshAfterChange();
+              }
             }}
           />
         )}
@@ -183,6 +187,7 @@ export function Profiles() {
                   count={rows.length}
                   locked={recovering}
                   dragging={dragging}
+                  autoOpenPin={p.id === offerPinFor && p.entryPinSet === false}
                   onDragging={setDragging}
                   onMove={(from, to) => void move(from, to)}
                   onDropHere={() => {
@@ -205,7 +210,7 @@ export function Profiles() {
   );
 }
 
-function CreateProfileForm({ onCreated }: { onCreated: (kind: string) => void }) {
+function CreateProfileForm({ onCreated }: { onCreated: (kind: string, id: string) => void }) {
   const t = useT();
   const [name, setName] = useState("");
   const [kind, setKind] = useState("adult");
@@ -219,10 +224,10 @@ function CreateProfileForm({ onCreated }: { onCreated: (kind: string) => void })
     setBusy(true);
     setError(false);
     try {
-      await createProfile(trimmed, kind);
+      const created = await createProfile(trimmed, kind);
       setName("");
       setKind("adult");
-      onCreated(kind);
+      onCreated(kind, created.id);
     } catch {
       setError(true);
     } finally {
@@ -280,6 +285,7 @@ function ProfileRow({
   count,
   locked,
   dragging,
+  autoOpenPin,
   onDragging,
   onMove,
   onDropHere,
@@ -290,6 +296,7 @@ function ProfileRow({
   count: number;
   locked: boolean;
   dragging: string | null;
+  autoOpenPin: boolean;
   onDragging: (id: string | null) => void;
   onMove: (from: number, to: number) => void;
   onDropHere: () => void;
@@ -413,7 +420,9 @@ function ProfileRow({
         >
           {t("consoleProfilesSave")}
         </Button>
-        {profile.kind === "adult" && <ProfileEntryPin profile={profile} />}
+        {profile.kind === "adult" && (
+          <ProfileEntryPin profile={profile} autoOpen={autoOpenPin} onSaved={onChanged} />
+        )}
         <ConfirmButton
           label={t("consoleProfilesDisable")}
           confirm="consoleProfilesDisableConfirm"
@@ -426,14 +435,27 @@ function ProfileRow({
         >
           {t("consoleProfilesDisableEffect")}
         </ConfirmButton>
+        {profile.kind === "adult" && profile.entryPinSet === false && (
+          <p className="m-0 w-full text-sm text-muted-foreground">
+            {t("consoleProfilesPinNeededNote")}
+          </p>
+        )}
       </div>
     </li>
   );
 }
 
-function ProfileEntryPin({ profile }: { profile: AdminProfile }) {
+function ProfileEntryPin({
+  profile,
+  autoOpen = false,
+  onSaved,
+}: {
+  profile: AdminProfile;
+  autoOpen?: boolean;
+  onSaved: () => void;
+}) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(autoOpen);
   const [saved, setSaved] = useState(false);
   const saving = useRef(false);
   const title = t("pinSetupProfileTitle", { name: profile.name });
@@ -471,6 +493,7 @@ function ProfileEntryPin({ profile }: { profile: AdminProfile }) {
             onSaved={() => {
               setOpen(false);
               setSaved(true);
+              onSaved();
             }}
             onCancel={() => setOpen(false)}
           />

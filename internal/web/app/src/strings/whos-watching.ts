@@ -5,6 +5,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Choose your profile to pick up where you left off.",
     whosWatchingCurrent: "Current profile",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "This Profile needs an Entry PIN. Ask the owner to set one in Profiles & access.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, watching now",
     whosWatchingTileAriaPin: "{name}, needs a PIN",
@@ -59,6 +61,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Choisissez votre profil pour reprendre là où vous en étiez.",
     whosWatchingCurrent: "Profil actuel",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Ce profil a besoin d'un code PIN d'entrée. Demandez au propriétaire d'en définir un dans Profils et accès.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, profil en cours",
     whosWatchingTileAriaPin: "{name}, code PIN requis",
@@ -114,6 +118,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Wähle dein Profil und mach dort weiter, wo du aufgehört hast.",
     whosWatchingCurrent: "Aktuelles Profil",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Dieses Profil benötigt eine Eintritts-PIN. Bitten Sie den Inhaber, unter Profile und Zugriff eine festzulegen.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, aktives Profil",
     whosWatchingTileAriaPin: "{name}, PIN erforderlich",
@@ -169,6 +175,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Elige tu perfil para seguir donde lo dejaste.",
     whosWatchingCurrent: "Perfil actual",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Este perfil necesita un PIN de entrada. Pide al propietario que lo establezca en Perfiles y acceso.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, perfil en uso",
     whosWatchingTileAriaPin: "{name}, requiere PIN",
@@ -224,6 +232,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Escolha seu perfil para continuar de onde parou.",
     whosWatchingCurrent: "Perfil atual",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Este perfil precisa de um PIN de entrada. Peça ao proprietário que defina um em Perfis e acesso.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, perfil em uso",
     whosWatchingTileAriaPin: "{name}, exige PIN",
