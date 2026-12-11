@@ -364,7 +364,7 @@ function LibraryCard({
         {/* A live source is read on save and on the guide schedule, not by a
             folder scan, so its card has nothing to rescan or match. */}
         {!live && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button asChild size="sm" variant="ghost">
               <Link to="/manage/unmatched">
                 <SearchCheck className="console-nav-icon" aria-hidden />
