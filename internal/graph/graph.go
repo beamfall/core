@@ -25,6 +25,7 @@ import (
 	"github.com/beamfall/core/internal/conductor"
 	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/governor"
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/ingest"
 	"github.com/beamfall/core/internal/integrationhost"
@@ -281,6 +282,35 @@ type OperationsGovernorInfo struct {
 	GenerationAllowed             bool `json:"generationAllowed"`
 	LowPowerMode                  bool `json:"lowPowerMode"`
 	TranscodePreemptingBackground bool `json:"transcodePreemptingBackground"`
+}
+
+// GovernorStateInfo is the live per-kind admission state of the resource
+// governor (CORE-4040): which background job kinds hold the CPU budget, which
+// wait for it and in what order, and how often each has yielded. Admin-only
+// and read-only. Available is false when the server runs without a governor.
+type GovernorStateInfo struct {
+	Available bool                    `json:"available"`
+	Kinds     []GovernorKindStateInfo `json:"kinds"`
+}
+
+// GovernorKindStateInfo is one background job kind the governor has seen.
+// State is "running" (holds a lease), "waiting" (queued for the budget) or
+// "idle". WaitingPosition is 1-based and 0 unless waiting; Reason says what
+// the waiting kind is held behind: "transcode", "scan", "budget" or "turn".
+type GovernorKindStateInfo struct {
+	Kind            string  `json:"kind"`
+	State           string  `json:"state"`
+	Holding         int     `json:"holding"`
+	Yields          int     `json:"yields"`
+	WaitingPosition int     `json:"waitingPosition"`
+	WaitingSince    *string `json:"waitingSince,omitempty"`
+	Reason          *string `json:"reason,omitempty"`
+}
+
+// GovernorKindStateProvider is the optional per-kind view a governor offers
+// beyond GovernorStatusProvider; *governor.Governor satisfies it.
+type GovernorKindStateProvider interface {
+	KindStates() []governor.KindState
 }
 
 // ArtworkLocator reports stored-artwork presence and a cache-busting version
@@ -2768,6 +2798,36 @@ func (h *Handler) jobRetry(ctx context.Context, scope auth.Scope, req request) (
 		return JobInfo{}, err
 	}
 	return h.jobInfo(ctx, scope, job), nil
+}
+
+// governorState reports the governor's per-kind admission state; kinds come
+// back in the governor's order (sorted by kind).
+func (h *Handler) governorState() GovernorStateInfo {
+	provider, ok := h.governor.(GovernorKindStateProvider)
+	if !ok {
+		return GovernorStateInfo{Kinds: []GovernorKindStateInfo{}}
+	}
+	states := provider.KindStates()
+	kinds := make([]GovernorKindStateInfo, 0, len(states))
+	for _, state := range states {
+		info := GovernorKindStateInfo{Kind: state.Kind, State: "idle", Holding: state.Holding, Yields: int(state.Yields), WaitingPosition: state.Position}
+		switch {
+		case state.Holding > 0:
+			info.State = "running"
+		case state.Position > 0:
+			info.State = "waiting"
+		}
+		if state.Position > 0 {
+			since := state.WaitingSince.UTC().Format(time.RFC3339)
+			info.WaitingSince = &since
+			if state.Reason != "" {
+				reason := string(state.Reason)
+				info.Reason = &reason
+			}
+		}
+		kinds = append(kinds, info)
+	}
+	return GovernorStateInfo{Available: true, Kinds: kinds}
 }
 
 func (h *Handler) operationsGovernor(ctx context.Context) (OperationsGovernorInfo, error) {
@@ -7550,7 +7610,7 @@ func (h *Handler) jobInfoWithTitles(ctx context.Context, scope auth.Scope, job s
 		Class:      string(job.Class),
 		Status:     string(job.Status),
 		Progress:   jobProgressInfo(job.Progress),
-		Attempts:   job.Attempts,
+		Attempts:   job.RealAttempts(),
 		CreatedAt:  formatOptionalTime(job.CreatedAt),
 		UpdatedAt:  formatOptionalTime(job.UpdatedAt),
 		StartedAt:  formatOptionalTime(job.StartedAt),
@@ -7895,6 +7955,7 @@ var queryFields = map[string]bool{
 	"job":                    true,
 	"jobevents":              true,
 	"operationsgovernor":     true,
+	"governorstate":          true, // CORE-4040: per-kind governor admission state
 	"schedules":              true,
 	"backuphistory":          true,
 	"apitokens":              true,
@@ -8473,6 +8534,7 @@ var adminFields = map[string]bool{
 	"job":                 true,
 	"jobevents":           true,
 	"operationsgovernor":  true,
+	"governorstate":       true,
 	"runjob":              true,
 	"runeventscompaction": true,
 	"jobcancel":           true,

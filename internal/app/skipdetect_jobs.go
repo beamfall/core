@@ -52,7 +52,7 @@ func configureSkipDetectionJobs(
 
 	projection, err := loadAudioAdProjection(filepath.Join(dataDir, "models", audioAdModelDirectory), trustRoots)
 	if err != nil {
-		registerAudioAdHandlers(registry, resourceGovernor, nil)
+		registerAudioAdHandlers(registry, resourceGovernor, logger, nil)
 		if errors.Is(err, os.ErrNotExist) {
 			logger.Info("audio ad detector inactive", "reason", "model-absent")
 		} else {
@@ -62,12 +62,12 @@ func configureSkipDetectionJobs(
 	}
 	audio, err := composeAudioAdJobs(st, extractor, projection, audioAdMetricLogger(logger))
 	if err != nil {
-		registerAudioAdHandlers(registry, resourceGovernor, nil)
+		registerAudioAdHandlers(registry, resourceGovernor, logger, nil)
 		logger.Warn("audio ad detector inactive", "reason", "projection-rejected", "error", err)
 		return configured
 	}
 	configured.audio = audio
-	registerAudioAdHandlers(registry, resourceGovernor, audio)
+	registerAudioAdHandlers(registry, resourceGovernor, logger, audio)
 	logger.Info("audio ad detector active",
 		"artifact_identity", projection.Manifest.ArtifactID,
 		"model_id", projection.Manifest.ModelID,
@@ -76,15 +76,15 @@ func configureSkipDetectionJobs(
 	return configured
 }
 
-func registerAudioAdHandlers(registry *jobs.Registry, resourceGovernor *governor.Governor, audio *skipdetect.AudioAdJobs) {
+func registerAudioAdHandlers(registry *jobs.Registry, resourceGovernor *governor.Governor, logger *slog.Logger, audio *skipdetect.AudioAdJobs) {
 	arm := jobs.Handler(func(context.Context, store.Job) (jobs.Result, error) { return jobs.Result{}, nil })
 	child := arm
 	if audio != nil {
 		arm = audio.ArmHandler()
 		child = audio.Handler()
 	}
-	registry.Register(skipdetect.AudioAdArmJobKind, governedGeneration(resourceGovernor, arm))
-	registry.Register(skipdetect.AudioAdJobKind, governedGeneration(resourceGovernor, child))
+	registry.Register(skipdetect.AudioAdArmJobKind, governedGeneration(resourceGovernor, logger, arm))
+	registry.Register(skipdetect.AudioAdJobKind, governedGeneration(resourceGovernor, logger, child))
 }
 
 func loadAudioAdProjection(root string, trustRoots plugin.PluginTrustRoots) (integrationhost.ModelProjection, error) {

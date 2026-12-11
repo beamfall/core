@@ -271,6 +271,7 @@ var originalScopedFields = []string{
 	"navigationmanifest",
 	"notifications",
 	"operationsgovernor",
+	"governorstate", // CORE-4040: per-kind governor admission state
 	"operatordeleteprofiledata",
 	"organizeapply",
 	"organizepreview",

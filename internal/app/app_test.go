@@ -4376,7 +4376,7 @@ func TestGovernedGenerationYieldsOnTranscodePreemption(t *testing.T) {
 	g := governor.New()
 	started := make(chan struct{})
 	checkpoint := []byte(`{"cursor":"preempted"}`)
-	handler := governedGeneration(g, func(ctx context.Context, _ store.Job) (jobs.Result, error) {
+	handler := governedGeneration(g, nil, func(ctx context.Context, _ store.Job) (jobs.Result, error) {
 		close(started)
 		<-ctx.Done() // block until the transcode preempts this generation
 		return jobs.Result{Checkpoint: checkpoint}, ctx.Err()
@@ -4474,7 +4474,7 @@ func TestGovernedGenerationThrottleYieldsWithoutRunning(t *testing.T) {
 	g.BeginTranscode() // a transcode already holds the CPU
 
 	ran := false
-	handler := governedGeneration(g, func(context.Context, store.Job) (jobs.Result, error) {
+	handler := governedGeneration(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
 		ran = true
 		return jobs.Result{}, nil
 	})
@@ -4499,7 +4499,7 @@ func TestGovernedGenerationThrottleYieldsWithoutRunning(t *testing.T) {
 func TestGovernedGenerationCompletesWhenUnpreempted(t *testing.T) {
 	g := governor.New()
 	want := jobs.Result{Checkpoint: []byte(`{"cursor":"done"}`)}
-	handler := governedGeneration(g, func(context.Context, store.Job) (jobs.Result, error) {
+	handler := governedGeneration(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
 		return want, nil
 	})
 	result, err := handler(context.Background(), store.Job{ID: "gen-3"})
@@ -4515,7 +4515,7 @@ func TestGovernedGenerationCompletesWhenUnpreempted(t *testing.T) {
 
 	// An unrelated handler error still surfaces as a failure, not a yield.
 	boom := errors.New("boom")
-	failHandler := governedGeneration(g, func(context.Context, store.Job) (jobs.Result, error) {
+	failHandler := governedGeneration(g, nil, func(context.Context, store.Job) (jobs.Result, error) {
 		return jobs.Result{}, boom
 	})
 	if _, err := failHandler(context.Background(), store.Job{ID: "gen-4"}); !errors.Is(err, boom) {

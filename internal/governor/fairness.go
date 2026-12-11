@@ -1,6 +1,9 @@
 package governor
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Fair admission between background job kinds (CORE-4040).
 //
@@ -29,12 +32,88 @@ const (
 	waiterTTL = 2 * time.Minute
 )
 
+// Reason says why the governor refused a background admission (CORE-4040).
+type Reason string
+
+const (
+	// ReasonTranscode: a realtime transcode is active and preempts background
+	// work.
+	ReasonTranscode Reason = "transcode"
+	// ReasonScan: a library scan is active and sweeps wait for it.
+	ReasonScan Reason = "scan"
+	// ReasonBudget: every background-CPU budget slot is held.
+	ReasonBudget Reason = "budget"
+	// ReasonTurn: a slot is free but reserved for a kind that waited longer.
+	ReasonTurn Reason = "turn"
+)
+
 // waiter is a job kind refused a budget slot, in arrival order. since is when
-// it began waiting and seen when it last asked.
+// it began waiting, seen when it last asked and reason why it was last
+// refused.
 type waiter struct {
-	kind  string
-	since time.Time
-	seen  time.Time
+	kind   string
+	since  time.Time
+	seen   time.Time
+	reason Reason
+}
+
+// Refusal explains a refused background admission for logging: why, which
+// kinds hold budget slots, and which kinds wait, oldest first.
+type Refusal struct {
+	Reason Reason
+	// Holders lists the kinds holding a budget slot, sorted.
+	Holders []string
+	// Waiting lists the waiting kinds in the order they will be served.
+	Waiting []string
+	// Position is the kind's 1-based place in Waiting; 0 when it is not
+	// queued, such as a scan or an unkeyed admission.
+	Position int
+}
+
+// Refusal explains why kind was last refused a slot. A queued kind reports
+// the reason recorded at its refusal; any other admission (a scan, or one
+// that skipped fair admission) reports what blocks background work now.
+func (g *Governor) Refusal(kind string) Refusal {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var r Refusal
+	for k, t := range g.turns {
+		if t.leases > 0 {
+			r.Holders = append(r.Holders, k)
+		}
+	}
+	slices.Sort(r.Holders)
+	for i, w := range g.waiters {
+		r.Waiting = append(r.Waiting, w.kind)
+		if kind != "" && w.kind == kind {
+			r.Position = i + 1
+			r.Reason = w.reason
+		}
+	}
+	if r.Reason == "" {
+		switch {
+		case g.activeTranscodes != 0:
+			r.Reason = ReasonTranscode
+		case g.activeScans != 0:
+			r.Reason = ReasonScan
+		default:
+			r.Reason = ReasonBudget
+		}
+	}
+	return r
+}
+
+// blockerLocked reports what refuses a background admission regardless of the
+// budget: an active transcode, or for a sweep an active scan. Empty means
+// nothing does. The caller holds g.mu.
+func (g *Governor) blockerLocked(sweep bool) Reason {
+	switch {
+	case g.activeTranscodes != 0:
+		return ReasonTranscode
+	case sweep && g.activeScans != 0:
+		return ReasonScan
+	}
+	return ""
 }
 
 // turn is a kind's current spell with the slot: when it began, how many
@@ -46,18 +125,25 @@ type turn struct {
 }
 
 // takeSlotLocked reports whether kind may take a budget slot now and, when it
-// may not, queues it. blocked is true when playback or a scan refuses the
-// admission regardless of the budget. An empty kind skips fair admission. The
-// caller holds g.mu and registers the lease on true.
-func (g *Governor) takeSlotLocked(kind string, blocked bool) bool {
-	free := !blocked && g.activeGeneration < g.budget
+// may not, queues it with the reason. blocked, from blockerLocked, is what
+// refuses the admission regardless of the budget. An empty kind skips fair
+// admission. The caller holds g.mu and registers the lease on true.
+func (g *Governor) takeSlotLocked(kind string, blocked Reason) bool {
+	free := blocked == "" && g.activeGeneration < g.budget
 	if kind == "" {
 		return free
 	}
 	now := g.now()
 	g.pruneLocked(now)
-	if !free || g.mustWaitLocked(kind, now) {
-		g.enqueueLocked(kind, now)
+	reason := blocked
+	if reason == "" && !free {
+		reason = ReasonBudget
+	}
+	if reason == "" && g.mustWaitLocked(kind, now) {
+		reason = ReasonTurn
+	}
+	if reason != "" {
+		g.enqueueLocked(kind, now, reason)
 		return false
 	}
 	g.dequeueLocked(kind)
@@ -92,7 +178,7 @@ func (g *Governor) mustWaitLocked(kind string, now time.Time) bool {
 // enqueueLocked records a refusal: kind yields once more and joins the back of
 // the queue or, when already queued, keeps its place. A kind holding no lease
 // loses its turn, so its next admission starts a new quantum.
-func (g *Governor) enqueueLocked(kind string, now time.Time) {
+func (g *Governor) enqueueLocked(kind string, now time.Time, reason Reason) {
 	g.yields[kind]++
 	g.dirty = true
 	if t := g.turns[kind]; t != nil && t.leases == 0 {
@@ -101,10 +187,11 @@ func (g *Governor) enqueueLocked(kind string, now time.Time) {
 	for i := range g.waiters {
 		if g.waiters[i].kind == kind {
 			g.waiters[i].seen = now
+			g.waiters[i].reason = reason
 			return
 		}
 	}
-	g.waiters = append(g.waiters, waiter{kind: kind, since: now, seen: now})
+	g.waiters = append(g.waiters, waiter{kind: kind, since: now, seen: now, reason: reason})
 }
 
 func (g *Governor) dequeueLocked(kind string) {

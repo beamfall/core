@@ -172,6 +172,8 @@ package store
 // benchmarked query shape changes.
 // Events 0038 (CORE-3322) adds entity_favorite, keyed by Profile and read only
 // by item state and the favorites Source, off the entity-query hot path.
+// Events 0039 (CORE-4040) adds job yield_count, raised by the yield
+// transition and read with the job row, so no benchmarked query shape changes.
 // Encrypted-library 0023 (CORE-3748) mirrors catalog 0155's activity outbox in
 // the owning Library plane, read only before activity reads.
 // Encrypted-library 0024 (CORE-2992) mirrors catalog 0158's Collection owner
@@ -195,6 +197,6 @@ package store
 // Encrypted-library 0033 (CORE-2984) mirrors catalog 0178's covering
 // media_field_date (field, value_ms, media_id) index for the date-field browse.
 const (
-	schemaFreezeEventsMigrations           = 38
+	schemaFreezeEventsMigrations           = 39
 	schemaFreezeEncryptedLibraryMigrations = 33
 )
