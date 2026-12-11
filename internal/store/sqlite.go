@@ -838,6 +838,10 @@ func acceptanceSeed(dataDir string) seedData {
 			{ID: "library-acc-open", Title: "Acceptance Open"},
 			{ID: "library-acc-archive", Title: "Acceptance Archive", IsRestricted: true},
 		},
+		// Direct play serves only files under a registered Library root
+		// (CORE-3652), and every playable asset above lives in the open Library
+		// (CORE-4078).
+		libraryRoots: map[LibraryID]string{"library-acc-open": filepath.Join(dataDir, "acceptance-media")},
 		// (2) N profiles: one adult (reveal-capable), one managed (no reveal).
 		profiles: []Profile{
 			{ID: "profile-acc-default", Name: "Acceptance", Kind: ProfileAdult, Library: []LibraryID{"library-acc-open", "library-acc-archive"}},

@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -238,5 +240,39 @@ func TestAcceptanceSeedIsDeterministic(t *testing.T) {
 	}
 	if fa.ContentFingerprint != fb.ContentFingerprint {
 		t.Fatalf("clear fingerprint not deterministic: %q vs %q", fa.ContentFingerprint, fb.ContentFingerprint)
+	}
+}
+
+// TestAcceptanceSeedRegistersPlayableAssetsUnderLibraryRoots covers CORE-4078:
+// direct play needs each playable file under a root of its Library, so the
+// acceptance seed must register the root its assets are written to.
+func TestAcceptanceSeedRegistersPlayableAssetsUnderLibraryRoots(t *testing.T) {
+	ctx := context.Background()
+	dataDir := migratedDataDir(t)
+	st, err := Open(ctx, dataDir, Options{SeedProfile: SeedProfileAcceptance})
+	if err != nil {
+		t.Fatalf("Open(acceptance): %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	seed := acceptanceSeed(dataDir)
+	libraryOf := make(map[MediaID]LibraryID, len(seed.media))
+	for _, m := range seed.media {
+		libraryOf[m.ID] = m.LibraryID
+	}
+	for _, file := range seed.mediaFiles {
+		roots, err := libraryRootsSQL(ctx, st.catalogR, libraryOf[file.MediaID])
+		if err != nil {
+			t.Fatalf("library roots for %s: %v", file.MediaID, err)
+		}
+		under := false
+		for _, root := range roots {
+			if rel, err := filepath.Rel(root, file.Path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				under = true
+			}
+		}
+		if !under {
+			t.Errorf("%s at %s is under none of its Library roots %v", file.MediaID, file.Path, roots)
+		}
 	}
 }

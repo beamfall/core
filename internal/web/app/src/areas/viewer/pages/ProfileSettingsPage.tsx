@@ -273,7 +273,13 @@ export function ProfileSettingsPage() {
                     setPreset(v as string);
                     void persist(PREF_KEYS.themePreset, v as string, {}).then((saved) => {
                       save.pending -= 1;
-                      if (saved && seq > save.confirmed) {
+                      if (saved && seq < save.confirmed) {
+                        // This older pick reached the server after a newer one was saved, so
+                        // the server now holds it: write the newest saved pick again (CORE-2153).
+                        void setClientPref(PREF_KEYS.themePreset, save.confirmedPreset).catch(() =>
+                          setSaveError(true),
+                        );
+                      } else if (saved && seq > save.confirmed) {
                         save.confirmed = seq;
                         save.confirmedPreset = v as string;
                         if (save.latestFailed) setPreset(v as string);

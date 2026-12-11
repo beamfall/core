@@ -290,6 +290,36 @@ describe("ProfileSettingsPage", () => {
     SLOW_FLOW_TIMEOUT,
   );
 
+  it(
+    "re-saves the newest theme when an older save lands after it (CORE-2153)",
+    async () => {
+      const user = userEvent.setup();
+      let saveMoss: () => void = () => {};
+      vi.mocked(setClientPref)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              saveMoss = () => resolve(undefined as never);
+            }),
+        )
+        .mockResolvedValueOnce(undefined as never);
+      renderPage();
+
+      await user.click(await screen.findByLabelText("Theme"));
+      await user.click(await screen.findByRole("option", { name: "Moss" }));
+      await user.click(screen.getByLabelText("Theme"));
+      await user.click(await screen.findByRole("option", { name: "Tide" }));
+      await waitFor(() => expect(setClientPref).toHaveBeenCalledTimes(2));
+
+      saveMoss();
+      await waitFor(() => expect(setClientPref).toHaveBeenCalledTimes(3));
+      expect(setClientPref).toHaveBeenLastCalledWith("theme.preset", "tide");
+      expect(screen.getByLabelText("Theme")).toHaveTextContent("Tide");
+      localStorage.clear();
+    },
+    SLOW_FLOW_TIMEOUT,
+  );
+
   it("persists the downstream audio preference", async () => {
     const user = userEvent.setup();
     renderPage();
