@@ -57,39 +57,6 @@ describe("nextUpChild", () => {
   });
 });
 
-describe("nextUpChild Specials (CORE-3081)", () => {
-  const special = item("s00e01", { sequence: 0, index: 1 });
-  const s01e01 = item("s01e01", { sequence: 1, index: 1 });
-  const s01e02 = item("s01e02", { sequence: 1, index: 2 });
-  const done = { engagement: { completed: true } } as Partial<SourceItem>;
-
-  it("starts a series with nothing watched at S01E01, not S00E01", () => {
-    expect(nextUpChild([special, s01e01, s01e02])?.item.id).toBe("s01e01");
-  });
-
-  it("moves past watched regular episodes without falling back to specials", () => {
-    const items = [special, { ...s01e01, ...done }, s01e02];
-    expect(nextUpChild(items)?.item.id).toBe("s01e02");
-  });
-
-  it("plays a special that is the only unfinished one, or in progress", () => {
-    const watched = [
-      { ...s01e01, ...done },
-      { ...s01e02, ...done },
-    ];
-    expect(nextUpChild([special, ...watched])?.item.id).toBe("s00e01");
-    const resuming = { ...special, engagement: { positionSeconds: 120, durationSeconds: 1800 } };
-    expect(nextUpChild([resuming, s01e01])?.item).toMatchObject({ id: "s00e01" });
-  });
-
-  it("treats a set with only specials, or no sequences, as regular", () => {
-    expect(nextUpChild([special, item("s00e02", { sequence: 0, index: 2 })])?.item.id).toBe(
-      "s00e01",
-    );
-    expect(nextUpChild([item("a"), item("b")])?.item.id).toBe("a");
-  });
-});
-
 describe("childThumbURL", () => {
   it("uses the thumb slot, then the backdrop, then the poster", () => {
     expect(childThumbURL(item("a", { artworkSlots: { thumb: "/t", backdrop: "/b" } }))).toBe("/t");

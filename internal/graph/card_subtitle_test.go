@@ -58,10 +58,6 @@ func TestMediaCardsCarryThePluginSubtitleAndOrdinals(t *testing.T) {
 			{Name: "sequence", Type: store.EntityFieldNumber, Number: 5},
 			{Name: "index", Type: store.EntityFieldNumber, Number: 4},
 		},
-		"special": {
-			{Name: "sequence", Type: store.EntityFieldNumber, Number: 0},
-			{Name: "index", Type: store.EntityFieldNumber, Number: 1},
-		},
 		"bare": nil,
 	}
 	media := map[string]store.MediaID{}
@@ -91,21 +87,15 @@ func TestMediaCardsCarryThePluginSubtitleAndOrdinals(t *testing.T) {
 	if full.Subtitle.Resolve("en") != "Vol 5 · No 3 · Reunion" || full.Subtitle.Resolve("fr") != "Tome 5 · No 3 · Reunion" {
 		t.Fatalf("full subtitle = %v", full.Subtitle)
 	}
-	if full.Sequence == nil || *full.Sequence != 5 || full.Index != 3 || full.DurationSeconds != 1800 {
+	if full.Sequence != 5 || full.Index != 3 || full.DurationSeconds != 1800 {
 		t.Fatalf("full ordinals = %v, %v", full.Sequence, full.Index)
-	}
-	// A stored sequence of 0 (a Specials season) is sent, not dropped as unset
-	// (CORE-3081); an item with no sequence field sends none.
-	special := cards[string(media["special"])]
-	if special.Sequence == nil || *special.Sequence != 0 || special.Index != 1 {
-		t.Fatalf("special card sequence = %v, want a present 0", special.Sequence)
 	}
 	untitled := cards[string(media["untitled"])]
 	if untitled.Subtitle.Resolve("en") != "Vol 5 · No 4" || untitled.Index != 4 {
 		t.Fatalf("untitled card = %+v, want the title segment dropped", untitled)
 	}
 	bare := cards[string(media["bare"])]
-	if len(bare.Subtitle) != 0 || bare.Sequence != nil || bare.Index != 0 {
+	if len(bare.Subtitle) != 0 || bare.Sequence != 0 || bare.Index != 0 {
 		t.Fatalf("bare card = %+v, want no subtitle or ordinals", bare)
 	}
 

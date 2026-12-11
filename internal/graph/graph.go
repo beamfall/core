@@ -192,10 +192,9 @@ type SourceItem struct {
 	// words. Absent when the plugin declares none or the item has no value.
 	Subtitle plugin.LocaleString `json:"subtitle,omitempty"`
 	// Sequence and Index are a Media item's stored structural ordinals, so a
-	// client can number and order siblings (CORE-2386). Absent when unset; a
-	// stored 0 is sent, so a client can tell a Specials season (CORE-3081).
-	Sequence *float64 `json:"sequence,omitempty"`
-	Index    float64  `json:"index,omitempty"`
+	// client can number and order siblings (CORE-2386). Absent when unset.
+	Sequence float64 `json:"sequence,omitempty"`
+	Index    float64 `json:"index,omitempty"`
 	// Container names the outermost container Entity holding a Media item,
 	// found through the Library plugin's declared container relations, so a
 	// card can name what the item belongs to and group siblings without a
