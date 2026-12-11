@@ -5610,7 +5610,13 @@ func (s *Store) FirstRunSetupComplete(ctx context.Context) (bool, error) {
 // reused as the owner (the designated owner first, else the oldest adult
 // Profile) and renamed to profileName, so a retry never adds a second owner.
 // mode is the owner's sign-in security choice (CORE-1110); empty means Home.
-func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device Device, session Session, mode SignInSecurityMode) (Profile, error) {
+//
+// A non-empty adminPassword is set as the server admin password in the same
+// transaction (CORE-0633), with the same random-salt verifier and Admin Session
+// reset as SetAdminPassword, so a failed setup never leaves a password behind
+// with no owner. Empty leaves the admin credential untouched. The plaintext
+// never leaves this function.
+func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device Device, session Session, mode SignInSecurityMode, adminPassword string) (Profile, error) {
 	profileName = strings.TrimSpace(profileName)
 	if profileName == "" {
 		return Profile{}, ValidationError("profile name is required")
@@ -5618,6 +5624,14 @@ func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device D
 	mode, err := ParseSignInSecurityMode(string(mode))
 	if err != nil {
 		return Profile{}, err
+	}
+	var credential *adminCredential
+	if adminPassword != "" {
+		derived, err := newAdminCredential(ctx, adminPassword)
+		if err != nil {
+			return Profile{}, err
+		}
+		credential = &derived
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -5637,6 +5651,13 @@ func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device D
 		return Profile{}, err
 	}
 	defer tx.Rollback()
+	// Written before the Session insert: the write clears every Admin Session
+	// window, and the new Session's own window must survive it.
+	if credential != nil {
+		if err := credential.writeTx(ctx, tx, s.serverNow()); err != nil {
+			return Profile{}, err
+		}
+	}
 	profileID, err := partialOwnerTx(ctx, tx)
 	if err != nil {
 		return Profile{}, err
