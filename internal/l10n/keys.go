@@ -71,6 +71,17 @@ const (
 	ManifestShelfFocusFavorites       Key = "manifest.shelf.focus_favorites"
 )
 
+// Default manifest navigation and Home shelf titles, rendered into every
+// shipped locale (CORE-2123).
+const (
+	ManifestNavHome               Key = "manifest.nav.home"
+	ManifestNavAmbient            Key = "manifest.nav.ambient"
+	ManifestShelfContinueWatching Key = "manifest.shelf.continue_watching"
+	ManifestShelfWatchlist        Key = "manifest.shelf.watchlist"
+	ManifestShelfRecentlyAdded    Key = "manifest.shelf.recently_added"
+	ManifestShelfMostPlayed       Key = "manifest.shelf.most_played"
+)
+
 // Station explanations (ADR-0098 area 5, CORE-2772): why an item joined a
 // generated Station, and the Station-level scarcity note.
 const (

@@ -12,8 +12,11 @@
             "kind": "continue-watching"
           },
           "title": {
+            "de": "Weiterschauen",
             "en": "Continue Watching",
-            "fr": "Reprendre la lecture"
+            "es": "Seguir viendo",
+            "fr": "Reprendre la lecture",
+            "pt": "Continuar a assistir"
           }
         },
         {
@@ -56,8 +59,11 @@
             "kind": "watchlist"
           },
           "title": {
+            "de": "Merkliste",
             "en": "Watchlist",
-            "fr": "Ma liste"
+            "es": "Mi lista",
+            "fr": "Ma liste",
+            "pt": "Minha lista"
           }
         },
         {
@@ -68,8 +74,11 @@
             "kind": "recently-added"
           },
           "title": {
+            "de": "Zuletzt hinzugefügt",
             "en": "Recently Added",
-            "fr": "Ajouts récents"
+            "es": "Añadidos recientemente",
+            "fr": "Ajouts récents",
+            "pt": "Adicionados recentemente"
           }
         },
         {
@@ -80,8 +89,11 @@
             "kind": "most-played"
           },
           "title": {
+            "de": "Am häufigsten gespielt",
             "en": "Your Most-Played",
-            "fr": "Vos plus lus"
+            "es": "Más reproducido",
+            "fr": "Vos plus lus",
+            "pt": "Mais reproduzidos"
           }
         }
       ]
@@ -126,8 +138,11 @@
       "id": "home",
       "layoutID": "layout-home",
       "title": {
+        "de": "Startseite",
         "en": "Home",
-        "fr": "Accueil"
+        "es": "Inicio",
+        "fr": "Accueil",
+        "pt": "Início"
       },
       "view": "layout"
     },
@@ -135,8 +150,11 @@
       "id": "ambient",
       "layoutID": "",
       "title": {
+        "de": "Ambiente",
         "en": "Ambient",
-        "fr": "Ambiance"
+        "es": "Ambiente",
+        "fr": "Ambiance",
+        "pt": "Ambiente"
       },
       "view": "ambient"
     },

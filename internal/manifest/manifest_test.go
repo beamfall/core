@@ -9,6 +9,7 @@ import (
 
 	"github.com/beamfall/core/internal/apptest/plugintest"
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -1148,5 +1149,42 @@ func TestLibrarySummaryPluginStandingAndMobileOfficialFlag(t *testing.T) {
 	}
 	if strings.Contains(string(wireUnbound), "officialSigned") || strings.Contains(string(wireUnbound), "pluginProvenance") {
 		t.Fatalf("unbound library serialized standing keys: %s", wireUnbound)
+	}
+}
+
+func TestDefaultTitlesCarryEveryShippedLocale(t *testing.T) {
+	st := storetest.Open(t)
+	service := NewService(st, func() time.Time { return time.Unix(0, 0).UTC() }, nil)
+	scope, err := auth.NewService(st).Scope(context.Background(), "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := service.Document(context.Background(), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string, title plugin.LocaleString) {
+		t.Helper()
+		for _, locale := range l10n.Shipped() {
+			if strings.TrimSpace(title[locale]) == "" {
+				t.Errorf("%s has no %s text: %v", what, locale, title)
+			}
+		}
+		if title["de"] == title["en"] {
+			t.Errorf("%s de text is untranslated: %v", what, title)
+		}
+	}
+	for _, node := range document.Navigation {
+		if strings.HasPrefix(node.ID, "library-") {
+			continue // library titles are user data
+		}
+		check("navigation "+node.ID, node.Title)
+	}
+	for _, layout := range document.Layouts {
+		for _, section := range layout.Sections {
+			if layout.ID == "layout-home" {
+				check("section "+section.ID, section.Title)
+			}
+		}
 	}
 }
