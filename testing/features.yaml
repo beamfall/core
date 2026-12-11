@@ -1470,6 +1470,20 @@ features:
     status: partial
     release:
       androidmobile: "1.0"
+  - id: checkout-live-feedback
+    area: account
+    summary: Polite live-region checkout feedback next to the chosen tier (beamfall-web pricing page).
+    adr: ["0024"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com pricing page; native clients check out through their store or link out to the web.
+      androidtv: beamfall.com pricing page; native clients check out through their store or link out to the web.
+      iphone: beamfall.com pricing page; native clients check out through their store or link out to the web.
+      ipad: beamfall.com pricing page; native clients check out through their store or link out to the web.
+      androidmobile: beamfall.com pricing page; native clients check out through their store or link out to the web.
+      macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
   - id: checkout-preview-buttons
     area: account
     summary: Marketing checkout preview call-to-action states.
@@ -1578,6 +1592,22 @@ features:
     status: partial
     release:
       androidmobile: "1.0"
+  # legal-pages is area marketing, not the strict legal area: beamfall-web serves these pages and
+  # featurecheck scans no beamfall-web root, so no core marker could truthfully prove them (CORE-2171).
+  - id: legal-pages
+    area: marketing
+    summary: beamfall.com legal and support pages (Terms, Privacy, AUP, DMCA, CSAM, Accessibility, Support) served by beamfall-web.
+    adr: ["0099"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com page; native clients link out to it.
+      androidtv: beamfall.com page; native clients link out to it.
+      iphone: beamfall.com page; native clients link out to it.
+      ipad: beamfall.com page; native clients link out to it.
+      androidmobile: beamfall.com page; native clients link out to it.
+      macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
   - id: license-notices
     area: legal
     summary: Native legal and license notice surface.
@@ -1814,6 +1844,20 @@ features:
     status: partial
     release:
       androidmobile: "1.0"
+  - id: visual-lab
+    area: marketing
+    summary: beamfall.com /lab route hosting the pinned Oscillux visuals (beamfall-web).
+    adr: ["0228"]
+    applies: [web]
+    status: partial
+    unsupported:
+      tvos: beamfall.com route; native clients host Oscillux visuals in their own player.
+      androidtv: beamfall.com route; native clients host Oscillux visuals in their own player.
+      iphone: beamfall.com route; native clients host Oscillux visuals in their own player.
+      ipad: beamfall.com route; native clients host Oscillux visuals in their own player.
+      androidmobile: beamfall.com route; native clients host Oscillux visuals in their own player.
+      macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+      windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
   - id: work-queues
     area: manage
     summary: Work queue management visual state.
