@@ -41,6 +41,15 @@ type Transcoder interface {
 	StartHLSSegments(ctx context.Context, src, dir string, startSegment, segmentSeconds int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
 }
 
+// multiRungTranscoder emits a rung and its ladder neighbour from one
+// uploaded process (CORE-0025). SharesEncode answers, before any endpoint is
+// opened, whether two renditions can share that process. *ffmpeg.Runner
+// satisfies it.
+type multiRungTranscoder interface {
+	SharesEncode(ctx context.Context, src string, renditions []ffmpeg.Rendition) bool
+	StartUploadedHLSSegmentsMulti(ctx context.Context, src string, outputs []ffmpeg.UploadedRungOutput, startSegment, segmentSeconds int) (*ffmpeg.HLSProcess, error)
+}
+
 // styledSubtitleExtractor is a transcoder that can pull a styled (ASS/SSA)
 // subtitle stream and its file's font attachments, so a text burn-in renders
 // with libass in the script's own fonts. *ffmpeg.Runner satisfies it.
@@ -219,6 +228,14 @@ type encoderRun struct {
 	// stage is the run's staged output generation, nil for direct output. It
 	// is set before launch; the reaper finishes it once the process exits.
 	stage *encoderStage
+	// pair is the second rung this run's process emits beside the one it
+	// was started for, or "" for a single-rung run (CORE-0025). Set before
+	// spawn under the manager lock.
+	pair string
+	// preexisting is the segment files the rungs this run may write held
+	// before it wrote anything; set once before launch and read-only
+	// afterwards (CORE-0022).
+	preexisting *segmentSnapshot
 }
 
 // encoderPace is a run's measured encode speed (CORE-0023): an EWMA of the
@@ -271,6 +288,80 @@ func (s *Sessions) advanceFrontierLocked(session *hlsSession, run *encoderRun, r
 		run.noteAdvanceLocked(session.segmentStart(rung, scanned), s.now())
 	}
 	return true
+}
+
+// segmentSnapshot records the segment files a run's rung directories held
+// when the run started: the rung it was started for and the pair it may also
+// emit (CORE-0025). A backward seek restarts the encoder below segments an
+// earlier run left behind; counting those as the new run's frontier would
+// pause it at once and delay its resume until the playhead starves, so
+// scanFrontier skips files the run's snapshot still matches.
+type segmentSnapshot struct {
+	rungs map[string]map[int]fs.FileInfo
+}
+
+func (h *hlsSession) snapshotSegmentsIn(root string, base int, rungs ...string) *segmentSnapshot {
+	snap := &segmentSnapshot{rungs: map[string]map[int]fs.FileInfo{}}
+	for _, rung := range rungs {
+		if rung == "" {
+			continue
+		}
+		files := map[int]fs.FileInfo{}
+		snap.rungs[rung] = files
+		entries, err := h.readRungIn(root, rung)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			match := segmentName.FindStringSubmatch(entry.Name())
+			if match == nil {
+				continue
+			}
+			segment, _ := strconv.Atoi(match[1])
+			if segment < base {
+				continue
+			}
+			if info, err := entry.Info(); err == nil {
+				files[segment] = info
+			}
+		}
+	}
+	return snap
+}
+
+// covers reports whether the snapshot was taken for rung, so its absence of
+// a file means the run wrote it.
+func (p *segmentSnapshot) covers(rung string) bool {
+	if p == nil {
+		return false
+	}
+	_, ok := p.rungs[rung]
+	return ok
+}
+
+// written reports whether info is a segment the run wrote itself: absent from
+// the snapshot, replaced (another inode, or another segment-memory entry), or
+// rewritten in place. A rung the snapshot does not cover counts every file,
+// as before CORE-0022.
+func (p *segmentSnapshot) written(rung string, segment int, info fs.FileInfo) bool {
+	if !p.covers(rung) {
+		return true
+	}
+	old, ok := p.rungs[rung][segment]
+	if !ok {
+		return true
+	}
+	// Segment memory entries carry no inode (Sys is nil); memory never
+	// rewrites a held segment, so an unchanged mtime and size is the same one.
+	same := os.SameFile(old, info) || (old.Sys() == nil && info.Sys() == nil)
+	return !same || !old.ModTime().Equal(info.ModTime()) || old.Size() != info.Size()
+}
+
+func (r *encoderRun) prior() *segmentSnapshot {
+	if r == nil {
+		return nil
+	}
+	return r.preexisting
 }
 
 func (r *encoderRun) pauseIfIdle() {
@@ -451,10 +542,16 @@ type hlsSession struct {
 	// timeline lays out the audio-copy rung's segments at the source's own
 	// keyframes (CORE-0021); nil keeps the uniform grid.
 	timeline *keyframeTimeline
-	// currentRung is the rendition the live FFmpeg process encodes; "" until
-	// the first segment request starts one (one rendition per live session,
-	// ADR-0010 §8 — switching rungs replaces the process).
+	// currentRung is the rendition the live FFmpeg process was started for;
+	// "" until the first segment request starts one. pairRung is the ladder
+	// neighbour the same process also emits, or "" (one process per live
+	// session, at most two renditions, ADR-0010 §8 — a switch to a rung the
+	// process does not emit replaces it). See emitsRungLocked.
 	currentRung string
+	pairRung    string
+	// pairOff stops pairing for the rest of the session once a paired
+	// process's second rung failed an upload: the next encoder runs one rung.
+	pairOff bool
 	// deliveredRung is the rendition whose media the viewer was last served,
 	// from a running encoder or from segments already on disk. Unlike
 	// currentRung it outlives the encoder: a finished encode is still what the
@@ -1677,7 +1774,7 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 		}
 		if session.proc != nil {
 			run = session.run
-			writes = session.currentRung == rung.ID && session.baseSegment <= max(segment, 0)
+			writes = session.emitsRungLocked(rung.ID) && session.baseSegment <= max(segment, 0)
 			s.mu.Unlock()
 			return run, writes, nil
 		}
@@ -1730,7 +1827,7 @@ func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKe
 func (s *Sessions) rungEncoder(session *hlsSession, rung Rung) (run *encoderRun, base int, tracked bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if session.state != sessionRunning || session.proc == nil || session.currentRung != rung.ID {
+	if session.state != sessionRunning || session.proc == nil || !session.emitsRungLocked(rung.ID) {
 		return nil, 0, false
 	}
 	return session.run, session.baseSegment, true
@@ -2188,7 +2285,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		}
 		if ready {
 			var resumeRun *encoderRun
-			if session.currentRung == rung.ID && requested >= 0 {
+			if session.emitsRungLocked(rung.ID) && requested >= 0 {
 				if requested > session.requestedFrontier {
 					session.requestedFrontier = requested
 				}
@@ -2234,7 +2331,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			segment = session.resumeSegmentLocked(rung)
 		}
 		old := session.run
-		if session.proc != nil && session.currentRung == rung.ID {
+		if session.proc != nil && session.emitsRungLocked(rung.ID) {
 			if requested >= 0 && requested > session.requestedFrontier {
 				session.requestedFrontier = requested
 			}
@@ -2252,7 +2349,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			}
 			base := session.baseSegment
 			s.mu.Unlock()
-			frontier, scanned := session.scanFrontier(rung.ID, base)
+			frontier, scanned := session.scanFrontier(rung.ID, base, old.prior())
 			ready = s.rungArtifactReady(session, path)
 			s.mu.Lock()
 			if session.state != sessionRunning {
@@ -2285,9 +2382,11 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		} else {
 			session.requestedFrontier = segment
 		}
-		if mark, ok := session.evictedBelow[rung.ID]; ok && segment < mark {
-			// The new run produces the released segments again from here.
-			session.evictedBelow[rung.ID] = segment
+		for _, id := range []string{rung.ID, session.pairForLocked(rung).ID} {
+			if mark, ok := session.evictedBelow[id]; ok && segment < mark {
+				// The new run produces the released segments again from here.
+				session.evictedBelow[id] = segment
+			}
 		}
 		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		run := &encoderRun{session: session, ctx: runCtx, cancel: cancel, reaped: make(chan struct{}), exited: make(chan struct{})}
@@ -2350,6 +2449,44 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 		proc, err = s.transcoder.StartHLSSegments(ctx, session.src, outDir, segment, rungSegmentSeconds(rung), rendition)
 	}
 	return stage.launched(proc, err)
+}
+
+// emitsRungLocked reports whether the session's live process writes id.
+func (session *hlsSession) emitsRungLocked(id string) bool {
+	return id != "" && (session.currentRung == id || session.pairRung == id)
+}
+
+// pairForLocked is the ladder neighbour a process started for rung also
+// emits: the next lower rung, or the next higher when rung is the lowest. It
+// is the zero Rung when the session cannot pair: a copied or audio-only rung,
+// a keyframe timeline, a composed picture, an audio adjustment, an encrypted
+// session, a segment length that differs, a one-rung ladder, or a session
+// whose earlier pair upload failed (pairOff).
+func (session *hlsSession) pairForLocked(rung Rung) Rung {
+	if session.pairOff || session.secure != nil || session.composed != nil || session.timeline != nil || !session.adjust.IsZero() || !pairableRung(rung) {
+		return Rung{}
+	}
+	i := slices.IndexFunc(session.rungs, func(r Rung) bool { return r.ID == rung.ID })
+	if i < 0 {
+		return Rung{}
+	}
+	var pair Rung
+	switch {
+	case i+1 < len(session.rungs):
+		pair = session.rungs[i+1]
+	case i > 0:
+		pair = session.rungs[i-1]
+	default:
+		return Rung{}
+	}
+	if !pairableRung(pair) || pair.Codec != rung.Codec || rungSegmentSeconds(pair) != rungSegmentSeconds(rung) {
+		return Rung{}
+	}
+	return pair
+}
+
+func pairableRung(rung Rung) bool {
+	return rung.ID != "" && !rung.CopyVideo && !rung.AudioOnly
 }
 
 // resumeSegmentLocked is the segment an encoder started for an init.mp4
@@ -2464,7 +2601,7 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	base := session.baseSegment
 	s.mu.Unlock()
 
-	frontier, scanned := session.scanFrontier(rungID, base)
+	frontier, scanned := session.scanFrontier(rungID, base, run.preexisting)
 	if !scanned {
 		return
 	}
@@ -2595,6 +2732,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		}
 		s.mu.Lock()
 		s.acceptEndpointFailureLocked(run)
+		s.notePairFailureLocked(run)
 		s.childReapedLocked(run)
 		s.mu.Unlock()
 		if run.live != nil {
@@ -2602,6 +2740,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		}
 		s.mu.Lock()
 		s.acceptEndpointFailureLocked(run)
+		s.notePairFailureLocked(run)
 		outcome := exitCrashed
 		switch {
 		case run.hasReason:
@@ -2621,7 +2760,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		s.mu.Unlock()
 		// Filesystem reads stay off-lock, as with ensureRung's frontier scan.
 		rungDir := filepath.Join(ownerDir, rung.ID)
-		frontier, scanned := owner.scanFrontierIn(ownerDir, rung.ID, base)
+		frontier, scanned := owner.scanFrontierIn(ownerDir, rung.ID, base, nil)
 		wroteSegment := owner.segmentWrittenSinceIn(ownerDir, rung.ID, base, started)
 		sourceEnd := -1 // the first segment with no media, when the source ends early
 		if outcome == exitEndOfInput && scanned && owner.durationSeconds > 0 {
@@ -2698,13 +2837,19 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 }
 
 // scanFrontier reads the held rung directory. Callers fold the result back
-// into the session's cached frontier under the manager lock.
-func (h *hlsSession) scanFrontierIn(root, rung string, base int) (int, bool) {
-	frontier := base - 1
+// into the session's cached frontier under the manager lock. A non-nil prior
+// limits the answer to segments the run wrote itself (see segmentSnapshot);
+// the common case costs one lstat, of the highest segment.
+func (h *hlsSession) scanFrontierIn(root, rung string, base int, prior *segmentSnapshot) (int, bool) {
 	entries, err := h.readRungIn(root, rung)
 	if err != nil {
-		return frontier, false
+		return base - 1, false
 	}
+	type candidate struct {
+		segment int
+		entry   os.DirEntry
+	}
+	var candidates []candidate
 	for _, entry := range entries {
 		match := segmentName.FindStringSubmatch(entry.Name())
 		if match == nil {
@@ -2713,16 +2858,28 @@ func (h *hlsSession) scanFrontierIn(root, rung string, base int) (int, bool) {
 		if !entry.Type().IsRegular() {
 			return base - 1, false
 		}
-		segment, _ := strconv.Atoi(match[1])
-		if segment >= base && segment > frontier {
-			frontier = segment
+		if segment, _ := strconv.Atoi(match[1]); segment >= base {
+			candidates = append(candidates, candidate{segment, entry})
 		}
 	}
-	return frontier, true
+	slices.SortFunc(candidates, func(a, b candidate) int { return b.segment - a.segment })
+	for _, c := range candidates {
+		if !prior.covers(rung) {
+			return c.segment, true
+		}
+		info, err := c.entry.Info()
+		if err != nil {
+			continue // removed since the read; a lower segment may still count
+		}
+		if prior.written(rung, c.segment, info) {
+			return c.segment, true
+		}
+	}
+	return base - 1, true
 }
 
-func (h *hlsSession) scanFrontier(rung string, base int) (int, bool) {
-	return h.scanFrontierIn(h.dir, rung, base)
+func (h *hlsSession) scanFrontier(rung string, base int, prior *segmentSnapshot) (int, bool) {
+	return h.scanFrontierIn(h.dir, rung, base, prior)
 }
 
 const composedSegmentSeconds = 2
@@ -3194,24 +3351,35 @@ func (s *Sessions) evictBehind(h *hlsSession, rung Rung, segment int) {
 	if g := h.sharedGroup; g != nil && (g.leader != h || len(g.leases) > 1) {
 		return
 	}
-	if h.state != sessionRunning || first <= h.evictedBelow[rung.ID] {
+	if h.state != sessionRunning {
 		return
 	}
-	if h.evictedBelow == nil {
-		h.evictedBelow = make(map[string]int)
+	ids := []string{rung.ID}
+	if h.emitsRungLocked(rung.ID) && h.pairRung != "" {
+		// The process also uploads its pair rung on the same grid (CORE-0025);
+		// unserved, those segments would stay in memory for the whole run.
+		ids = []string{h.currentRung, h.pairRung}
 	}
-	h.evictedBelow[rung.ID] = first
-	h.segMem.EvictIf(filepath.Join(h.mediaDir(), rung.ID), func(name string) bool {
-		if match := segmentName.FindStringSubmatch(name); match != nil {
-			n, _ := strconv.Atoi(match[1])
-			return n < first
+	for _, id := range ids {
+		if first <= h.evictedBelow[id] {
+			continue
 		}
-		if match := joinedSegmentName.FindStringSubmatch(name); match != nil {
-			n, _ := strconv.Atoi(match[1])
-			return n < keep
+		if h.evictedBelow == nil {
+			h.evictedBelow = make(map[string]int)
 		}
-		return false
-	})
+		h.evictedBelow[id] = first
+		h.segMem.EvictIf(filepath.Join(h.mediaDir(), id), func(name string) bool {
+			if match := segmentName.FindStringSubmatch(name); match != nil {
+				n, _ := strconv.Atoi(match[1])
+				return n < first
+			}
+			if match := joinedSegmentName.FindStringSubmatch(name); match != nil {
+				n, _ := strconv.Atoi(match[1])
+				return n < keep
+			}
+			return false
+		})
+	}
 }
 
 // SetSegmentMemory makes new plaintext live sessions hold their media segments

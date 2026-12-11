@@ -715,6 +715,13 @@ type LiveRunConfig struct {
 	// and macOS the encoder uploads over Unix sockets (see unixOutput), and
 	// the segment sockets are bound from here.
 	StartSegment int
+	// PairRung, when set, is a second rendition directory the same encoder
+	// uploads to from the same start segment (one process, two rungs, ADR-0010
+	// §8). Its sockets sit in a directory inside the first rung's, so the
+	// encoder's confinement is the single-rung one. Only the Unix socket
+	// output carries a pair; elsewhere StartLiveRun returns
+	// ErrLivePairUnsupported and the caller runs one rung.
+	PairRung string
 
 	now  func() time.Time
 	peer peerChecker
@@ -731,7 +738,14 @@ type LiveRunConfig struct {
 // sink it uploads to, under one token. Revoke ends both.
 type LiveRun struct {
 	ep *endpoint
+	// pair is a two-rung run's second rung (see LiveRunConfig.PairRung). Its
+	// failures also fail ep.
+	pair *endpoint
 }
+
+// ErrLivePairUnsupported refuses a two-rung run where the encoder would
+// upload over loopback HTTP: only the Unix socket output carries a pair.
+var ErrLivePairUnsupported = errors.New("encderiv: a two-rung live run needs the Unix socket output")
 
 // StartLiveRun opens a run's loopback endpoint.
 func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
@@ -744,6 +758,8 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		return nil, errors.New("encderiv: invalid live rung")
 	case cfg.StartSegment < 0 || cfg.StartSegment > maxSegmentIndex:
 		return nil, errors.New("encderiv: invalid live start segment")
+	case cfg.PairRung != "" && (!liveRungName.MatchString(cfg.PairRung) || cfg.PairRung == cfg.Rung):
+		return nil, errors.New("encderiv: invalid live pair rung")
 	}
 	if cfg.TTL <= 0 {
 		cfg.TTL = DefaultTTL
@@ -763,8 +779,34 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 	if cfg.NoSource {
 		cfg.Open, cfg.Size = refuseSource, 0
 	}
-	sink := &liveSink{session: cfg.Session, rung: cfg.Rung, admit: cfg.AdmitUpload}
 	unixOut := unixOutputSupported && !cfg.httpOutput
+	if cfg.PairRung != "" && !unixOut {
+		return nil, ErrLivePairUnsupported
+	}
+	ep, err := startLiveEndpoint(cfg, cfg.Rung, unixOut, "")
+	if err != nil {
+		return nil, err
+	}
+	run := &LiveRun{ep: ep}
+	if cfg.PairRung != "" {
+		// The pair reads no source: the encoder's one input is ep's.
+		pairCfg := cfg
+		pairCfg.Open, pairCfg.Size, pairCfg.NoSource = refuseSource, 0, true
+		pair, err := startLiveEndpoint(pairCfg, cfg.PairRung, true, ep.out.dir)
+		if err != nil {
+			ep.Revoke()
+			return nil, err
+		}
+		pair.link = ep
+		run.pair = pair
+	}
+	return run, nil
+}
+
+// startLiveEndpoint opens one rung's endpoint and, with unixOut, its Unix
+// socket output (inside parent when that is set).
+func startLiveEndpoint(cfg LiveRunConfig, rung string, unixOut bool, parent string) (*endpoint, error) {
+	sink := &liveSink{session: cfg.Session, rung: rung, admit: cfg.AdmitUpload}
 	var httpSink uploadSink = sink
 	if unixOut {
 		httpSink = nil
@@ -779,7 +821,7 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		now:      cfg.now,
 		peer:     cfg.peer,
 		sink:     httpSink,
-		rung:     cfg.Rung,
+		rung:     rung,
 
 		noListener: cfg.NoSource && unixOut,
 	})
@@ -787,12 +829,12 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		return nil, err
 	}
 	if unixOut {
-		if err := startUnixOutput(ep, sink, cfg.StartSegment, cfg.peerUID, cfg.acceptGate); err != nil {
+		if err := startUnixOutput(ep, sink, cfg.StartSegment, cfg.peerUID, cfg.acceptGate, parent); err != nil {
 			ep.Revoke()
 			return nil, err
 		}
 	}
-	return &LiveRun{ep: ep}, nil
+	return ep, nil
 }
 
 // SourceURL is the plaintext source the encoder reads. It carries the token.
@@ -820,6 +862,15 @@ func (r *LiveRun) OutputURL() string {
 	return r.ep.OutputURL()
 }
 
+// PairOutputURL is a two-rung run's second rung base (unix:<dir>, a
+// directory inside OutputURL's), or empty for a one-rung run.
+func (r *LiveRun) PairOutputURL() string {
+	if r.pair == nil {
+		return ""
+	}
+	return "unix:" + r.pair.out.dir
+}
+
 // Port is the loopback port the encoder's sandbox must allow.
 func (r *LiveRun) Port() int { return r.ep.Port() }
 
@@ -828,25 +879,63 @@ func (r *LiveRun) Secret() string { return r.ep.token }
 
 // Enable admits requests for a registered run. An aborted run stays closed.
 func (r *LiveRun) Enable() {
-	r.ep.mu.Lock()
-	r.ep.disabled = false
-	r.ep.mu.Unlock()
+	for _, ep := range r.endpoints() {
+		ep.mu.Lock()
+		ep.disabled = false
+		ep.mu.Unlock()
+	}
+}
+
+// endpoints is the pair (when there is one) and then the first rung: the
+// order every teardown takes, so the first rung's socket directory, which
+// holds the pair's, is removed last.
+func (r *LiveRun) endpoints() []*endpoint {
+	if r.pair == nil {
+		return []*endpoint{r.ep}
+	}
+	return []*endpoint{r.pair, r.ep}
 }
 
 // Abort refuses new requests and closes connections without joining handlers.
-func (r *LiveRun) Abort() { r.ep.Abort() }
+func (r *LiveRun) Abort() {
+	for _, ep := range r.endpoints() {
+		ep.Abort()
+	}
+}
 
 // Revoke ends the token and waits for requests in flight; an upload cut off
 // leaves no file behind.
-func (r *LiveRun) Revoke() { r.ep.Revoke() }
+func (r *LiveRun) Revoke() {
+	if r.pair != nil {
+		// Close both rungs before joining either, so neither keeps
+		// accepting while the other's handlers drain.
+		r.Abort()
+	}
+	for _, ep := range r.endpoints() {
+		ep.Revoke()
+	}
+}
 
 // Finish ends the token after the encoder has exited, once the uploads it
 // already sent are stored (see endpoint.Drain).
-func (r *LiveRun) Finish() { r.ep.Drain() }
+func (r *LiveRun) Finish() {
+	for _, ep := range r.endpoints() {
+		ep.Drain()
+	}
+}
 
 // Failed is closed once the endpoint refused a request with the token, saw an
-// upload fail, or expired.
+// upload fail, or expired. A two-rung run's pair failing closes it too.
 func (r *LiveRun) Failed() <-chan struct{} { return r.ep.Failed() }
 
 // Err is the endpoint's first failure, or nil.
 func (r *LiveRun) Err() error { return r.ep.Err() }
+
+// PairErr is a two-rung run's second rung's own first failure, or nil: the
+// rung whose upload broke, so the owner can run the next encoder on one rung.
+func (r *LiveRun) PairErr() error {
+	if r.pair == nil {
+		return nil
+	}
+	return r.pair.Err()
+}

@@ -143,9 +143,11 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 	if _, ok := session.rendition(rung).Picture(); !ok && session.durationSeconds <= 0 {
 		first = 0 // StartUploadedHLS numbers its segments from zero
 	}
-	live, err := encderiv.StartLiveRun(encderiv.LiveRunConfig{
+	pair, multi := s.uploadedPair(ctx, session, rung)
+	cfg := encderiv.LiveRunConfig{
 		Session:      session.upload,
 		Rung:         rung.ID,
+		PairRung:     pair.ID,
 		NoSource:     true, // FFmpeg reads session.src itself
 		Disabled:     true,
 		StartSegment: first,
@@ -155,14 +157,21 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 			}
 			return s.admitScratchWrite(session.scratch, uint64(bytes))
 		},
-	})
+	}
+	live, err := encderiv.StartLiveRun(cfg)
+	if err != nil && pair.ID != "" {
+		// The pair's endpoint could not open (its nested socket path, say):
+		// run the requested rung alone.
+		pair, cfg.PairRung = Rung{}, ""
+		live, err = encderiv.StartLiveRun(cfg)
+	}
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	valid := s.liveStartLocked(start)
 	if valid {
-		run.live = live
+		run.live, run.pair = live, pair.ID
 	}
 	s.mu.Unlock()
 	if !valid {
@@ -177,6 +186,12 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 		}
 	}
 	ep := ffmpeg.UploadedLiveEndpoint{Output: live.OutputURL(), Secret: live.Secret()}
+	if pair.ID != "" {
+		return multi.StartUploadedHLSSegmentsMulti(ctx, session.src, []ffmpeg.UploadedRungOutput{
+			{Endpoint: ep, Rendition: session.rendition(rung)},
+			{Endpoint: ffmpeg.UploadedLiveEndpoint{Output: live.PairOutputURL(), Secret: live.Secret()}, Rendition: session.rendition(pair)},
+		}, segment, rungSegmentSeconds(rung))
+	}
 	if picture, ok := session.rendition(rung).Picture(); ok {
 		return starter.StartUploadedComposedHLSSegments(ctx, session.src, filepath.Join(session.dir, rung.ID), ep, picture, segment, rungSegmentSeconds(rung), session.rendition(rung))
 	}
@@ -187,6 +202,25 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 		return starter.StartUploadedHLSKeyframeSegments(ctx, session.src, ep, segment, timeline.segmentStart(segment), session.rendition(rung))
 	}
 	return starter.StartUploadedHLSSegments(ctx, session.src, ep, segment, rungSegmentSeconds(rung), session.rendition(rung))
+}
+
+// uploadedPair is the rung an uploaded process started for rung also emits
+// (CORE-0025), or the zero Rung when it runs alone: the transcoder has no
+// two-rung start, the source has no known duration, the session cannot pair
+// (pairForLocked), or the two renditions cannot share one decode. The last
+// is settled here, before any endpoint opens, so a refusal costs nothing.
+func (s *Sessions) uploadedPair(ctx context.Context, session *hlsSession, rung Rung) (Rung, multiRungTranscoder) {
+	multi, ok := s.transcoder.(multiRungTranscoder)
+	if !ok || session.durationSeconds <= 0 {
+		return Rung{}, nil
+	}
+	s.mu.Lock()
+	pair := session.pairForLocked(rung)
+	s.mu.Unlock()
+	if pair.ID == "" || !multi.SharesEncode(ctx, session.src, []ffmpeg.Rendition{session.rendition(rung), session.rendition(pair)}) {
+		return Rung{}, nil
+	}
+	return pair, multi
 }
 
 func (s *Sessions) watchLiveRun(run *encoderRun) {

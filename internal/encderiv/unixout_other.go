@@ -18,7 +18,7 @@ func (*unixOutput) abort() {}
 func (*unixOutput) close() {}
 func (*unixOutput) drain() {}
 
-func startUnixOutput(*endpoint, *liveSink, int, func(*net.UnixConn) (int, error), <-chan struct{}) error {
+func startUnixOutput(*endpoint, *liveSink, int, func(*net.UnixConn) (int, error), <-chan struct{}, string) error {
 	return errors.New("encderiv: Unix socket output is unsupported on this platform")
 }
 

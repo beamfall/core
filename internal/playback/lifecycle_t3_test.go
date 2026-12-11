@@ -1682,9 +1682,15 @@ for arg do output="$arg"; done
 send() { perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new(Peer => shift) or exit 1; local $/; print $s <STDIN>; close $s or exit 1' "$1"; }
 case "$output" in
   unix:*)
-    dir="${output#unix:}"; dir="${dir%/*}"
-    printf '\000\000\000\014ftypiso6\000\000\000\010moov' | send "$dir/init.mp4" || exit 1
-    printf '#EXTM3U\n' | send "$dir/live.m3u8" || exit 1 ;;
+    # A two-rung process has one unix output per rung (CORE-0025).
+    for arg do
+      case "$arg" in
+        unix:*/live.m3u8)
+          dir="${arg#unix:}"; dir="${dir%/*}"
+          printf '\000\000\000\014ftypiso6\000\000\000\010moov' | send "$dir/init.mp4" || exit 1
+          printf '#EXTM3U\n' | send "$dir/live.m3u8" || exit 1 ;;
+      esac
+    done ;;
   http:*) curl -fsS -X PUT --data-binary init "${output%/*}/init.mp4" >/dev/null || exit 1 ;;
   *) printf init > "${output%/*}/init.mp4" ;;
 esac

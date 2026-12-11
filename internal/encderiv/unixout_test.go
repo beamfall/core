@@ -1102,3 +1102,104 @@ func TestLiveRunNoSourceRefusesSourceOverHTTP(t *testing.T) {
 		t.Fatal("a source request on a NoSource run did not fail it")
 	}
 }
+
+// pairUnixRun is startUnixRun with a second rung, testPairRung, uploaded by
+// the same encoder (CORE-0025).
+const testPairRung = "q"
+
+func pairUnixRun(t *testing.T) (*unixRunFixture, *unixRunFixture) {
+	t.Helper()
+	f := startUnixRun(t, func(c *LiveRunConfig) {
+		if err := os.Mkdir(filepath.Join(c.Session.Dir(), testPairRung), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		c.PairRung = testPairRung
+	})
+	pairDir, ok := strings.CutPrefix(f.run.PairOutputURL(), "unix:")
+	if !ok {
+		t.Fatalf("pair output = %q, want a unix: directory", f.run.PairOutputURL())
+	}
+	return f, &unixRunFixture{run: f.run, session: f.session, dir: pairDir}
+}
+
+func (f *unixRunFixture) publishedIn(rung, name string) bool {
+	lf, err := f.session.Open(rung + "/" + name)
+	if err != nil {
+		return false
+	}
+	_ = lf.Close()
+	return true
+}
+
+func TestLiveRunPairUploadsBothRungsFromNestedSockets(t *testing.T) {
+	t.Parallel()
+	f, p := pairUnixRun(t)
+	if filepath.Dir(p.dir) != f.dir {
+		t.Fatalf("pair socket dir %q is not directly inside %q", p.dir, f.dir)
+	}
+	for _, out := range []*unixRunFixture{f, p} {
+		out.send(t, liveInitName, testInitSegment())
+		out.send(t, "seg00000.m4s", testMediaSegment(0))
+		out.send(t, "seg00001.m4s", testMediaSegment(1))
+		out.send(t, livePlaylistName, testPlaylist(1))
+	}
+	for _, rung := range []string{testLiveRung, testPairRung} {
+		for _, name := range []string{liveInitName, "seg00000.m4s", "seg00001.m4s"} {
+			waitUntil(t, rung+"/"+name+" published", func() bool { return f.publishedIn(rung, name) })
+		}
+	}
+	f.run.Finish()
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+	if _, err := os.Lstat(f.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket dir left after Finish: %v", err)
+	}
+}
+
+func TestLiveRunPairUploadFailureFailsRunAndNamesPair(t *testing.T) {
+	t.Parallel()
+	f, p := pairUnixRun(t)
+	f.send(t, liveInitName, testInitSegment())
+	p.send(t, liveInitName, testInitSegment())
+	seg := testMediaSegment(0)
+	p.send(t, "seg00000.m4s", seg[:len(seg)-1])
+	if err := f.waitFailed(t); !errors.Is(err, errUploadFailure) {
+		t.Fatalf("run error = %v, want errUploadFailure", err)
+	}
+	if err := f.run.PairErr(); !errors.Is(err, errUploadFailure) {
+		t.Fatalf("pair error = %v, want errUploadFailure", err)
+	}
+	f.run.Revoke()
+	if _, err := os.Lstat(f.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket dir left after Revoke: %v", err)
+	}
+}
+
+func TestLiveRunPrimaryFailureLeavesPairErrNil(t *testing.T) {
+	t.Parallel()
+	f, _ := pairUnixRun(t)
+	init := testInitSegment()
+	f.send(t, liveInitName, init[:len(init)-3])
+	if err := f.waitFailed(t); !errors.Is(err, errUploadFailure) {
+		t.Fatalf("run error = %v, want errUploadFailure", err)
+	}
+	if err := f.run.PairErr(); err != nil {
+		t.Fatalf("pair error = %v, want nil", err)
+	}
+}
+
+func TestLiveRunPairNeedsUnixOutput(t *testing.T) {
+	t.Parallel()
+	session := newTestLiveSession(t)
+	_, err := StartLiveRun(LiveRunConfig{
+		Session: session, Rung: testLiveRung, PairRung: testPairRung, NoSource: true,
+		peer: acceptPeer, httpOutput: true,
+	})
+	if !errors.Is(err, ErrLivePairUnsupported) {
+		t.Fatalf("StartLiveRun over HTTP with a pair = %v, want ErrLivePairUnsupported", err)
+	}
+	if _, err := StartLiveRun(LiveRunConfig{Session: session, Rung: testLiveRung, PairRung: testLiveRung, NoSource: true}); err == nil {
+		t.Fatal("a pair equal to the rung was accepted")
+	}
+}
