@@ -2188,6 +2188,15 @@
       ]
     },
     {
+      "field": "libraryhealthissues",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "counts",
+        "items"
+      ]
+    },
+    {
       "field": "libraryhealthitems",
       "effect": "read",
       "tier": "admin",

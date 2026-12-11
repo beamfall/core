@@ -82,6 +82,9 @@ vi.mock("./sections/Dashboard", () => ({
 }));
 vi.mock("./sections/PlayHistory", () => ({ PlayHistory: () => <div>play-history-panel</div> }));
 vi.mock("./sections/Health", () => ({ Health: () => <div>health-panel</div> }));
+vi.mock("./sections/AudiobookHealth", () => ({
+  AudiobookHealth: () => <div>audiobook-health-panel</div>,
+}));
 vi.mock("./sections/PlaybackCache", () => ({
   PlaybackCache: () => <div>playback-cache-panel</div>,
 }));

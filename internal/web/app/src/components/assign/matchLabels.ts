@@ -10,6 +10,12 @@ const REASON_STRING_KEYS: Record<string, StringKey> = {
   "below-threshold": "unmatchedReasonBelowThreshold",
   ambiguous: "unmatchedReasonAmbiguous",
   unscored: "unmatchedReasonUnscored",
+  "file has a part ordinal tag but no book (album) tag": "bookHealthRefusalMissingAlbum",
+  "file has a book (album) tag but no positive part ordinal (track) tag":
+    "bookHealthRefusalMissingTrack",
+  "untagged file does not start with a positive part number": "bookHealthRefusalMissingNumber",
+  "untagged file's folder does not name the book": "bookHealthRefusalFolderName",
+  "folder mixes files with conflicting book (album) tags": "bookHealthRefusalConflictingAlbums",
 };
 
 /**
