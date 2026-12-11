@@ -390,6 +390,21 @@ func TestHealthReportsBuildIdentity(t *testing.T) {
 	}
 }
 
+// TestHealthReportsNoCapabilitiesAsEmptyList asserts /health serialises an
+// empty capability set as [] rather than null, in every build: App Store builds
+// enable none, and clients read the field as a list (CORE-4267).
+func TestHealthReportsNoCapabilitiesAsEmptyList(t *testing.T) {
+	srv := newTestServer(t)
+	srv.SetCapabilities(nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	body := decodeHealth(t, rec.Body.String())
+	got, isList := body["capabilities"].([]any)
+	if !isList || len(got) != 0 {
+		t.Fatalf("health capabilities = %#v (%T), want an empty list", body["capabilities"], body["capabilities"])
+	}
+}
+
 // TestHealthReportsFFmpegPresenceWithoutGatingReadiness asserts /health names
 // whether ffmpeg and ffprobe resolve, derives status from ready, and keeps a
 // missing FFmpeg from changing readiness or the response status.
