@@ -4173,6 +4173,8 @@ func (s *Store) importMediaFileLocked(ctx context.Context, imported ImportMediaF
 // ImportMediaFileParts upserts one logical Media backed by many ordered Parts
 // in the default Version. Server-internal scan path only: parser-confirmed
 // grouping resolves the authority; caller-owned reads remain reveal-filtered.
+// While Trash is on, another Media of the Library that the Parts moved away
+// from and that is left with no file goes to Trash (CORE-3092).
 func (s *Store) ImportMediaFileParts(ctx context.Context, parts []ImportMediaFilePart) (Media, []MediaFile, error) {
 	return s.ImportMediaFilePartsResettingMarkers(ctx, parts, nil)
 }
@@ -4220,7 +4222,10 @@ func (s *Store) ImportMediaFilePartsResettingMarkers(ctx context.Context, parts 
 	if err != nil {
 		return Media{}, nil, err
 	}
-	media, files, created, err := s.importMediaFilePartsSQL(ctx, plane, parts, resetMethods, now)
+	// Trash is a shared-plane soft delete, and an autonomous one only while
+	// Trash is on (hard invariant 6), like the other scan-side merges.
+	trashEmptied := !s.trashDisabled && !plane.encrypted
+	media, files, created, trashed, err := s.importMediaFilePartsSQL(ctx, plane, parts, resetMethods, trashEmptied, now)
 	if err != nil {
 		return Media{}, nil, err
 	}
@@ -4233,6 +4238,23 @@ func (s *Store) ImportMediaFilePartsResettingMarkers(ctx context.Context, parts 
 	}
 	if eventErr := s.appendMediaEventLocked(ctx, kind, media.ID, nil, now); eventErr != nil {
 		slog.Warn("media outbox event append failed", "kind", kind, "media", media.ID, "error", eventErr)
+	}
+	// The catalog write committed; like the events, a failed audit entry must
+	// not fail the import.
+	deleted := mediaDeletedPayload(media.LibraryID)
+	for _, id := range trashed {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, id, deleted, now); eventErr != nil {
+			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", id, "error", eventErr)
+		}
+		if err := appendActivitySQL(ctx, s.eventsW, ActivityEntry{
+			OccurredAt: now,
+			Action:     ActivityMediaTrash,
+			TargetType: "media",
+			TargetID:   string(id),
+			LibraryID:  media.LibraryID,
+		}); err != nil {
+			slog.Warn("emptied media trash activity append failed", "media", id, "error", err)
+		}
 	}
 	return media, files, nil
 }
