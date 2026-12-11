@@ -255,4 +255,7 @@ package store
 // CORE-4299 adds 0191_media_file_copy_sidecar: sidecar tracks discovered beside
 // a copy path in media_file_copy, keyed by (path, rel_path), read by copy
 // sidecar reads and promotion only, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 180
+// CORE-3814 adds 0192_media_operator_ordinal_parent, the parent row key of a
+// manual ordinal, read with the ordinal by Media ID off the entity-query hot
+// path.
+const schemaFreezeCatalogMigrations = 181
