@@ -27,7 +27,13 @@ async function capture(page: Page, testInfo: TestInfo, name: string): Promise<vo
   const dir = process.env.RECOVERY_EVIDENCE_DIR;
   // Let entrance transitions finish so the evidence shows the settled state.
   await page.evaluate(() =>
-    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+    Promise.all(
+      document
+        .getAnimations()
+        // A skeleton's pulse loops forever; only finite transitions settle.
+        .filter((a) => a.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
   );
   await page.screenshot({ path: dir ? join(dir, file) : testInfo.outputPath(file) });
 }
@@ -82,6 +88,70 @@ for (const width of WIDTHS) {
       });
       await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
       await capture(page, testInfo, "timeout");
+    });
+
+    test(`a server-side refusal reaches the generic needs-attention state ${width.name}`, async ({
+      page,
+    }, testInfo) => {
+      await page.route("**/api/graphql", async (route) => {
+        const query = (route.request().postDataJSON() as { query?: string } | null)?.query ?? "";
+        if (!/\bquery CurrentSession\b/.test(query)) return route.fallback();
+        return route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          body: JSON.stringify({ messageClass: "compat-server-too-old" }),
+        });
+      });
+      await page.goto("/web/");
+      await expect(page.getByRole("alert")).toContainText(
+        "This server needs attention before Beamfall can connect.",
+      );
+      await capture(page, testInfo, "generic");
+    });
+
+    test(`a rejected session converges on sign-in, not a blank root ${width.name}`, async ({
+      page,
+    }, testInfo) => {
+      await page.route("**/api/graphql", async (route) => {
+        const query = (route.request().postDataJSON() as { query?: string } | null)?.query ?? "";
+        if (!/\bquery CurrentSession\b/.test(query)) return route.fallback();
+        return route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "unauthorized" }),
+        });
+      });
+      await page.goto("/web/");
+      await expect(page).toHaveURL(/\/(enroll|sign-?in|login)/);
+      await expect(page.locator("#root")).not.toBeEmpty();
+      await capture(page, testInfo, "auth-rejection");
+    });
+
+    test.describe("console", () => {
+      test.use({
+        storageState: join(
+          import.meta.dirname,
+          ".auth",
+          process.env.BEAMFALL_E2E_PORT ?? "8830",
+          "console.json",
+        ),
+      });
+
+      test(`the Admin Session read shows the unlock card's skeleton ${width.name}`, async ({
+        page,
+      }, testInfo) => {
+        await page.route("**/api/graphql", async (route) => {
+          const query = (route.request().postDataJSON() as { query?: string } | null)?.query ?? "";
+          if (!/\bquery AdminSession\b/.test(query)) return route.fallback();
+          // Never answered: the gate stays in its pending state.
+        });
+        await page.goto("/web/console");
+        const pending = page.locator("[data-state=admin-session-pending]");
+        await expect(pending).toBeVisible();
+        await expect(pending).toHaveAttribute("aria-busy", "true");
+        await expect(page.getByText("Loading", { exact: true })).toBeHidden();
+        await capture(page, testInfo, "admin-session-pending");
+      });
     });
 
     test.describe("unenrolled", () => {
