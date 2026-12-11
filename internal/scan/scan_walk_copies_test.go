@@ -659,7 +659,7 @@ func TestScanVerifiedCopyHashCancellationCanResume(t *testing.T) {
 	data := []byte("identical bytes")
 	legacy := writeScanFile(t, root, "first/legacy.mp4", data)
 	seedLegacyCopy(t, st, libraryID, legacy)
-	sample := writeScanFile(t, root, "second/sample.mp4", data)
+	sample := writeScanFile(t, root, "second/sampled.mp4", data)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	original := sampleScanFile
