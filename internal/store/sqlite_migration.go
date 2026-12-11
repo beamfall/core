@@ -155,6 +155,9 @@ func (set migrationSet) migrate(ctx context.Context, logger *slog.Logger, db *sq
 		if _, err := tx.ExecContext(ctx, string(sqlText)); err != nil {
 			return 0, fmt.Errorf("apply %s migration %s: %w", name, entry.Name(), err)
 		}
+		if err := finishMigrationConversion(ctx, tx, name, entry.Name()); err != nil {
+			return 0, fmt.Errorf("convert %s migration %s: %w", name, entry.Name(), err)
+		}
 		if err := checkForeignKeys(ctx, tx, name, entry.Name()); err != nil {
 			return 0, err
 		}
@@ -704,6 +707,15 @@ func prepareMigrationCompatibility(ctx context.Context, tx *sql.Tx, dbName, migr
 				return fmt.Errorf("repair media_file_stream.%s: %w", column, err)
 			}
 		}
+	}
+	return nil
+}
+
+// finishMigrationConversion runs the data conversion a migration needs after
+// its SQL, in the same transaction, for conversions SQL cannot express.
+func finishMigrationConversion(ctx context.Context, tx *sql.Tx, dbName, migrationName string) error {
+	if dbName == "catalog" && migrationName == "0177_home_layout_document.sql" {
+		return convertHomeLayoutsV1Tx(ctx, tx, time.Now())
 	}
 	return nil
 }
