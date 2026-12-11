@@ -120,7 +120,9 @@ func BehaviorFlagVocabulary() []string {
 // agree on one canonical form.
 var canonicalVideoCodecs = []string{"av1", "h264", "hevc", "mpeg2video", "vc1", "vp9", "vvc"}
 
-// canonicalHDRFormats is the closed set hdrFormat can emit.
+// canonicalHDRFormats is the closed set hdrFormat can emit. It excludes the
+// HDRFormatSDR declaration token: SDR streams emit no format, so a quirk denying
+// "sdr" would deny nothing and is rejected as unknown.
 var canonicalHDRFormats = []string{
 	"hdr10", "hdr10plus", "hlg",
 	hdrDolbyVisionP5, hdrDolbyVisionP7, hdrDolbyVisionP8, hdrDolbyVisionGeneric,

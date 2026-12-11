@@ -126,6 +126,9 @@ type CapabilityProfile struct {
 	// every client, so it plays base-layer-only via the honesty path — see
 	// dolbyVisionP7BaseLayerReason) and the generic "dolby-vision" sentinel for DV
 	// shapes without an HDR10-compatible base (they take the transcode path).
+	// HDRFormatSDR ("sdr") declares an SDR-only display: a list holding only
+	// "sdr" turns the gate on, so every HDR stream transcodes (tone-maps) and SDR
+	// content direct-plays. An empty or unset list stays ungated.
 	HDRFormats []string `json:"hdrFormats,omitempty"`
 	// SubtitleFormats lists the subtitle formats the engine renders without a
 	// burn-in transcode ("srt", "webvtt", "ass", "pgs"). When non-empty it
@@ -3494,8 +3497,13 @@ const (
 	hdrDolbyVisionP7      = "dolby-vision-p7"
 	hdrDolbyVisionP8      = "dolby-vision-p8"
 	hdrDolbyVisionGeneric = "dolby-vision"
-	doViBLCompatHDR10     = 1 // HDR10 base layer (profile 8.1)
-	doViBLCompatBluRay    = 6 // Ultra HD Blu-ray HDR10 base layer
+	// HDRFormatSDR is a declaration-only token for CapabilityProfile.HDRFormats:
+	// the client's display is SDR-only. It is never emitted by hdrFormat (SDR
+	// streams yield "") and a quirk cannot deny it (it is not in
+	// canonicalHDRFormats, because denying "no HDR" selects nothing).
+	HDRFormatSDR       = "sdr"
+	doViBLCompatHDR10  = 1 // HDR10 base layer (profile 8.1)
+	doViBLCompatBluRay = 6 // Ultra HD Blu-ray HDR10 base layer
 )
 
 // doViHDR10BaseLayer reports whether a Dolby Vision base-layer compatibility ID
