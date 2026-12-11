@@ -370,7 +370,9 @@ func (s *Store) AllSubscriptions(ctx context.Context) ([]Subscription, error) {
 // removing a Subscription stops future polls, never destroys the archive.
 // Entries never downloaded leave Media that could only stream through the
 // Subscription; those move to the recoverable trash (CORE-3045). Trash is
-// shared-plane only, so an Encrypted Library keeps them.
+// shared-plane only, so an Encrypted Library keeps them with their play state,
+// and a later follow of the same feed rebinds them instead of minting
+// duplicates (unfollowedSubscriptionMediaTx).
 func (s *Store) RemoveSubscription(ctx context.Context, id SubscriptionID) (Subscription, error) {
 	if id == "" {
 		return Subscription{}, errors.New("subscription ID is required")

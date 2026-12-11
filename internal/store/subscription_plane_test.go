@@ -342,3 +342,108 @@ func TestEncryptedLibrarySubscriptionCannotBeFollowed(t *testing.T) {
 		t.Fatalf("follow rows naming the encrypted Subscription = %d, %v; want 0", rows, err)
 	}
 }
+
+// TestEncryptedLibraryRefollowRebindsEntryMedia unfollows and re-follows an
+// Encrypted Library feed: the plane has no trash, so the re-follow must rebind
+// the Media the first follow left instead of minting duplicates, and their
+// play state must survive (CORE-3045).
+func TestEncryptedLibraryRefollowRebindsEntryMedia(t *testing.T) {
+	ctx := context.Background()
+	st, media := seededEncryptedMedia(t, "encrypted-refollow")
+	defer func() { _ = st.Close() }()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	const olderGUID = "guid-older-7c1f"
+	entries := []FeedCatalogEntry{
+		{GUID: planeGUID, Title: "Newest private episode", EnclosureURL: "https://feeds.example.com/new.mp3", EnclosureType: "audio/mpeg", Position: 0, FeedTitle: planeFeedTitle},
+		{GUID: olderGUID, Title: "Older private episode", EnclosureURL: "https://feeds.example.com/old.mp3", EnclosureType: "audio/mpeg", Position: 1, FeedTitle: planeFeedTitle},
+	}
+	follow := func(at time.Time) Subscription {
+		t.Helper()
+		sub, err := st.AddSubscription(ctx, Subscription{LibraryID: media.LibraryID, FeedURL: planeFeedURL}, at)
+		if err != nil {
+			t.Fatalf("AddSubscription: %v", err)
+		}
+		if _, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, entries, at); err != nil {
+			t.Fatalf("UpsertSubscriptionCatalog: %v", err)
+		}
+		return sub
+	}
+	entryMedia := func(id SubscriptionID) map[string]SubscriptionEntry {
+		t.Helper()
+		got, err := st.SubscriptionEntries(ctx, id)
+		if err != nil || len(got) != len(entries) {
+			t.Fatalf("SubscriptionEntries = %+v, %v", got, err)
+		}
+		byGUID := map[string]SubscriptionEntry{}
+		for _, entry := range got {
+			byGUID[entry.GUID] = entry
+		}
+		return byGUID
+	}
+	plane := st.encryptedDBs[media.LibraryID].reader
+	mediaPerEpisode := func() map[string]int {
+		t.Helper()
+		counts := map[string]int{}
+		for _, entry := range entries {
+			var n int
+			if err := plane.QueryRowContext(ctx, `
+				SELECT COUNT(*) FROM media_external_id x JOIN media m ON m.id = x.media_id
+				WHERE x.scheme = ? AND x.value = ? AND m.trashed_at_ms IS NULL
+			`, subscriptionFeedGUIDScheme, feedGUIDExternalID(entry.GUID)).Scan(&n); err != nil {
+				t.Fatalf("media per episode: %v", err)
+			}
+			counts[entry.GUID] = n
+		}
+		return counts
+	}
+
+	first := follow(now)
+	downloaded := storePlaneEnclosure(t, st, first.ID, planeGUID, 0, now)
+	before := entryMedia(first.ID)
+	if before[planeGUID].MediaID != downloaded.ID || !before[planeGUID].Downloaded || before[olderGUID].Downloaded {
+		t.Fatalf("first follow entries = %+v, download %s", before, downloaded.ID)
+	}
+	resume := true
+	for _, entry := range before {
+		if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+			ProfileID: "profile-default", MediaID: entry.MediaID, PositionSeconds: 300, DurationSeconds: 600, EventTimeMS: timeToMillis(now),
+		}, false, ResumePolicy{Class: MediaClassAudio, Override: &resume}); err != nil {
+			t.Fatalf("UpsertPlaybackProgress(%s): %v", entry.GUID, err)
+		}
+		if progress, ok, err := st.PlaybackProgressFor(ctx, "profile-default", entry.MediaID); err != nil || !ok || progress.PositionSeconds != 300 {
+			t.Fatalf("play state of %s = %+v, %v, %v; want position 300", entry.GUID, progress, ok, err)
+		}
+	}
+
+	if _, err := st.RemoveSubscription(ctx, first.ID); err != nil {
+		t.Fatalf("RemoveSubscription: %v", err)
+	}
+	second := follow(now.Add(time.Minute))
+	if _, err := st.UpsertSubscriptionCatalog(ctx, second.ID, entries, now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("second poll: %v", err)
+	}
+
+	for guid, n := range mediaPerEpisode() {
+		if n != 1 {
+			t.Errorf("episode %s has %d Media after re-follow, want 1", guid, n)
+		}
+	}
+	after := entryMedia(second.ID)
+	for guid, old := range before {
+		got := after[guid]
+		if got.MediaID != old.MediaID || got.Downloaded != old.Downloaded {
+			t.Errorf("re-follow entry %s = %s downloaded=%v, want the first follow's %s downloaded=%v",
+				guid, got.MediaID, got.Downloaded, old.MediaID, old.Downloaded)
+		}
+		progress, ok, err := st.PlaybackProgressFor(ctx, "profile-default", old.MediaID)
+		if err != nil || !ok || progress.PositionSeconds != 300 {
+			t.Errorf("play state of %s after re-follow = %+v, %v, %v; want position 300", guid, progress, ok, err)
+		}
+	}
+	if got := after[planeGUID]; got.DownloadState != EntryDownloadDownloaded || got.DownloadPath == "" {
+		t.Errorf("rebound download = %+v, want it recorded as downloaded", got)
+	}
+	if n := catalogLeaks(t, st, second.ID); n != 0 {
+		t.Fatalf("catalog rows name the encrypted Subscription: %d", n)
+	}
+}
