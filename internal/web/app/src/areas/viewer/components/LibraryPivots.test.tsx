@@ -185,6 +185,56 @@ describe("karaoke Library pivots", () => {
   });
 });
 
+describe("Timeline Library pivots (CORE-2985)", () => {
+  afterEach(() => {
+    session.manifest.libraries = [];
+  });
+
+  it("leads with the Timeline, ahead of Recommended", () => {
+    session.manifest.libraries = [{ id: NODE.libraryID, pluginID: "photos" }];
+    renderAt("/n/library-films/all");
+    const links = screen.getByRole("navigation", { name: "Library views" }).querySelectorAll("a");
+    expect([...links].map((link) => link.textContent)).toEqual([
+      "Timeline",
+      "Recommended",
+      "Collections",
+      "Categories",
+    ]);
+    expect(screen.getByRole("link", { name: "Timeline" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens a Timeline Library from the sidebar on its Timeline until another pivot is used", () => {
+    function sidebar() {
+      return render(
+        <I18nProvider>
+          <MemoryRouter>
+            <LibrarySidebar
+              id="side"
+              navigation={NAVIGATION}
+              libraries={[
+                { id: "library-films", title: "Films", pluginID: "photos", previewClips: false },
+              ]}
+              activeNodeId="home"
+              collapsed={false}
+              drawer={false}
+              onNavigate={() => {}}
+            />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+    }
+    sidebar();
+    expect(screen.getByRole("link", { name: "Films" })).toHaveAttribute(
+      "href",
+      "/n/library-films/all",
+    );
+    cleanup();
+    window.localStorage.setItem("beamfall.libraryPivotByLibrary.library-films", "");
+    sidebar();
+    expect(screen.getByRole("link", { name: "Films" })).toHaveAttribute("href", "/n/library-films");
+  });
+});
+
 describe("Favorites pivot (CORE-2992)", () => {
   afterEach(() => {
     vi.mocked(fetchSourceItems).mockReset();

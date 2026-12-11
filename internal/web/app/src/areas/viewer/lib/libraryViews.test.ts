@@ -67,6 +67,17 @@ describe("library views (CORE-2362)", () => {
     ]);
   });
 
+  it("leads with the Timeline in place of the Media view's own label (CORE-2985)", () => {
+    expect(
+      libraryViews(kinds, { en: "Library" }, "en", "All items", "Folders", "Timeline").map(
+        (view) => view.id,
+      ),
+    ).toEqual([MEDIA_VIEW, "maker", "record", "bare", FOLDER_VIEW]);
+    const views = libraryViews(kinds, { en: "Library" }, "en", "All items", "Folders", "Timeline");
+    expect(views[0]).toEqual({ id: MEDIA_VIEW, label: "Timeline" });
+    expect(selectedView(views, null)?.id).toBe(MEDIA_VIEW);
+  });
+
   it("selects the named view, else the first", () => {
     const views = libraryViews(kinds, undefined, "en", "All items", "Folders");
     expect(selectedView(views, "record")?.id).toBe("record");

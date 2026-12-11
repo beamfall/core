@@ -231,6 +231,7 @@ export function libraryViews(
   locale: string,
   mediaFallback: string,
   foldersLabel: string,
+  timelineLabel?: string,
 ): LibraryView[] {
   const views: LibraryView[] = kinds.map((kind) => ({
     id: kind.kind,
@@ -238,7 +239,10 @@ export function libraryViews(
     label:
       displayString(kind.label, locale) || displayString(kind.kindDisplayName, locale) || kind.kind,
   }));
-  views.push({ id: MEDIA_VIEW, label: displayString(allLabel, locale) || mediaFallback });
+  // A Library with a Timeline (photos) leads with it, so it opens there
+  // (CORE-2985, photos design §3.1 W1: Timeline | Albums | Places).
+  if (timelineLabel) views.unshift({ id: MEDIA_VIEW, label: timelineLabel });
+  else views.push({ id: MEDIA_VIEW, label: displayString(allLabel, locale) || mediaFallback });
   views.push({ id: FOLDER_VIEW, label: foldersLabel });
   return views;
 }

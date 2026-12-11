@@ -329,6 +329,16 @@ export function virtualGridScrollTop(
   return Math.max(0, top + Math.floor(index / columns) * rowHeight);
 }
 
+/** The first index of the row holding `index`. */
+export function virtualGridRowStart(
+  grid: HTMLElement,
+  index: number,
+  fixedColumns?: number,
+): number {
+  const { columns } = gridGeometry(grid, fixedColumns);
+  return Math.floor(index / columns) * columns;
+}
+
 /** The index of the first item in the row at page offset `pageY`. */
 export function virtualGridIndexAt(
   grid: HTMLElement,

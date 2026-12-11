@@ -48,6 +48,7 @@ import {
   selectedView,
   viewSearchParams,
 } from "../lib/libraryViews";
+import { useTimelineField } from "../lib/timeline";
 import { LibraryFolders } from "./LibraryFolders";
 
 // A wide viewport shows more cards than the See All cap allows for.
@@ -80,8 +81,9 @@ const NO_FACETS: LibraryFacets = {
 // Library is browsed by, then shows the view the URL names: an Entity kind's
 // paged card grid, the Media view (`media`, the flat Library browse) or the
 // Folders view (`folders`, CORE-2359). With no view named it opens on the first
-// kind. A Library with no browse kinds, or whose kinds cannot be read, opens on
-// the Media view with a switcher to Folders.
+// kind, except a Library with a Timeline (photos), whose Media view leads as
+// "Timeline" and opens first (CORE-2985). A Library with no browse kinds, or
+// whose kinds cannot be read, opens on the Media view with a switcher to Folders.
 export function LibraryViews({
   libraryID,
   nodeID,
@@ -98,12 +100,15 @@ export function LibraryViews({
   const displayLocale = useDisplayLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get(LIBRARY_VIEW_PARAM);
+  // A Library with a Timeline opens on the Media view, which is that Timeline.
+  const timeline = !!useTimelineField(libraryID);
+  const opensOnMedia = requested === MEDIA_VIEW || (timeline && !requested);
   // One read per Library learns its kinds. It already asks for the first page
   // of the kind the URL names (or of the first kind), so that grid paints from
   // it; the Media and Folders views need only the kinds. A Library opened
   // again paints its kinds from the cached read while this one runs.
   const [first] = useState(() => {
-    const kindless = requested === MEDIA_VIEW || requested === FOLDER_VIEW;
+    const kindless = opensOnMedia || requested === FOLDER_VIEW;
     const limit = kindless ? 1 : LIBRARY_ENTITY_PAGE;
     const state = parseBrowseState(searchParams);
     const request: LibraryEntitiesRequest = {
@@ -166,6 +171,7 @@ export function LibraryViews({
           displayLocale,
           t("libraryViewAll"),
           t("libraryBrowseViewFolders"),
+          timeline ? t("libraryBrowseSortTimeline") : undefined,
         );
   const view = selectedView(views, requested);
   const facets = useLibraryFacets(libraryID, !!view?.kind && plan !== null && plan !== "failed");
@@ -186,7 +192,7 @@ export function LibraryViews({
       />
     );
   }
-  if (plan === null && requested !== MEDIA_VIEW) {
+  if (plan === null && !opensOnMedia) {
     return (
       <EntityPageFrame
         nodeID={nodeID}
