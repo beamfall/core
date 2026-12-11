@@ -16,7 +16,7 @@ var xmpUUID = []byte{
 
 var freeBoxType = []byte("free")
 
-// StripMovie inspects the QuickTime/MP4 movie in src (size bytes) and returns
+// StripMovie inspects the QuickTime/MP4 clip in src (size bytes) and returns
 // a View that neutralises user-data and metadata boxes (moov/udta, moov/meta,
 // trak/udta, trak/meta, top-level udta/meta and the XMP uuid box) by renaming
 // them "free" and zeroing their payload in place (CORE-4303). Sample data
@@ -47,9 +47,9 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 			targets = append(targets, b)
 		case "uuid":
 			if b.end-b.body < 16 {
-				return nil, malformed("movie uuid box too short")
+				return nil, malformed("clip uuid box too short")
 			}
-			id, err := readAt(src, b.body, 16, "movie uuid")
+			id, err := readAt(src, b.body, 16, "clip uuid")
 			if err != nil {
 				return nil, err
 			}

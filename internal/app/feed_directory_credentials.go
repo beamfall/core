@@ -6,13 +6,13 @@ var podcastIndexCredentialPairs = map[string]string{ // #nosec G101 -- secret-st
 	"podcast-index-secret": "podcast-index-key",
 }
 
-// feedDirectoryCredentials is the feed searcher's credential source. Podcast
-// Index keys are per-operator only (owner decision 2026-12-11, CORE-4266):
-// the Podcast Index ToS v1.1 4.2.1 bars developer credentials embedded in
-// open source projects, so no build bundles one. The Podcast Index refs
-// resolve from the operator's secure store alone and never from
-// BundledCredentials; without an operator pair the searcher sends no Podcast
-// Index request. Other refs keep the bundled fallback.
+// feedDirectoryCredentials is the feed searcher's credential source.
+// Podcast Index keys are per-operator only (owner decision 2026-12-11,
+// CORE-4266): the Podcast Index ToS v1.1 4.2.1 bars developer credentials
+// embedded in open source projects, so no build bundles one. The
+// Podcast Index refs resolve from the operator's secure store alone and
+// never from BundledCredentials; without an operator pair the searcher
+// sends no Podcast Index request. Other refs keep the bundled fallback.
 type feedDirectoryCredentials struct {
 	source bundledSecrets
 	pairs  map[string]string
