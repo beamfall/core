@@ -1543,6 +1543,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		LibEncrypt:                   libEncryptManager,
 		EncryptedLibraryDBLifecycle:  hydrationBackfillOnUnseal{encryptedLibraryDBLifecycle: st, backfill: backfillHydration},
 		EncryptedGeneratedAssets:     assetService,
+		EncryptedArtwork:             artworkService,
 		EncryptedDerivativePurgers:   []graph.EncryptedDerivativePurger{mediaHTTP, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}},
 		ExtensionPusher:              extensionPusher,
 		AccessRequestPusher:          accessRequestPusher,
@@ -4949,6 +4950,30 @@ func (c appOperationDBCipher) UnsealDBFile(_ context.Context, libraryID store.Li
 func (c appOperationDBCipher) SealDBFile(_ context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
 	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
+
+// SealObjectFile seals one Library object (CORE-3761 artwork) under the
+// boot-unseal operation key.
+func (c appOperationDBCipher) SealObjectFile(_ context.Context, libraryID store.LibraryID, plaintextPath, ciphertextPath, objectClass, immutableObjectID string) error {
+	return c.cipher.EncryptFile(string(libraryID), plaintextPath, ciphertextPath, libencrypt.ObjectContext{
+		LibraryID:         string(libraryID),
+		ObjectClass:       libencrypt.ObjectClass(objectClass),
+		ImmutableObjectID: immutableObjectID,
+	})
+}
+
+// SealObjectFile seals one Library object under the committed Library key.
+func (c appLibEncryptDBCipher) SealObjectFile(_ context.Context, libraryID store.LibraryID, plaintextPath, ciphertextPath, objectClass, immutableObjectID string) error {
+	return c.manager.EncryptFile(string(libraryID), plaintextPath, ciphertextPath, libencrypt.ObjectContext{
+		LibraryID:         string(libraryID),
+		ObjectClass:       libencrypt.ObjectClass(objectClass),
+		ImmutableObjectID: immutableObjectID,
+	})
+}
+
+var (
+	_ store.EncryptedObjectSealer = appOperationDBCipher{}
+	_ store.EncryptedObjectSealer = appLibEncryptDBCipher{}
+)
 
 // OpenDecryptReader adapts internal path-based reads to libencrypt's
 // context-bound, seekable reader.

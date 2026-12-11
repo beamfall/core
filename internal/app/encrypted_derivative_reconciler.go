@@ -30,8 +30,9 @@ import (
 // exposes a purge keyed the same way it writes, so the sweep cannot drift from
 // the layout:
 //
-//   - artwork     — per-Media dir {dataDir}/artwork/<mediaID>/ (all slots+buckets)
-//     and uploaded previews under {dataDir}/artwork/candidate-<id>/
+//   - artwork     — per-Media dir {dataDir}/artwork/<mediaID>/ (all slots+buckets,
+//     except slot and upload originals sealed by SealEncryptedArtwork) and
+//     uploaded previews under {dataDir}/artwork/candidate-<id>/
 //   - generated   — per-fingerprint dir {dataDir}/generated/<fp>/ (trickplay,
 //     preview, marker thumbs, waveform/loudness/silence,
 //     image-enrich)
@@ -45,7 +46,8 @@ import (
 //     as a set once per reconcile rather than per-Media — every dir not held by a
 //     live session is an orphan and is purged.
 //
-// Ciphertext derivatives are the exception (ADR-0235): the Library's encrypted
+// Ciphertext derivatives are the exception (ADR-0235, CORE-3761): sealed
+// artwork originals stay, and the Library's encrypted
 // subtitle cache {dataDir}/subtitles/encrypted/<library hash>/ and each live
 // fingerprint's generated-asset dir keep every validly named object that
 // carries a libencrypt header, and anything else in them (plaintext, staging
@@ -145,6 +147,32 @@ func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx contex
 	return nil
 }
 
+var _ store.EncryptedArtworkSealer = (*encryptedDerivativeReconciler)(nil)
+
+// SealEncryptedArtwork seals each Media's active slot originals and kept
+// upload originals in place under the Library key before
+// ReconcileEncryptedDerivatives purges the rest, so encrypting a Library keeps
+// manager-chosen artwork with no plaintext copy at rest (CORE-3761). Members
+// already sealed are skipped, so a retried unseal finishes a crashed one.
+func (r *encryptedDerivativeReconciler) SealEncryptedArtwork(ctx context.Context, libraryID store.LibraryID, keys []store.MediaDerivativeKey, sealer store.EncryptedObjectSealer) error {
+	if r.artwork == nil {
+		return nil
+	}
+	var joined error
+	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		joined = errors.Join(joined, r.artwork.SealMediaArtwork(key.MediaID, libencrypt.HasObjectHeader, func(path, objectID string) error {
+			return sealer.SealObjectFile(ctx, libraryID, path, path, string(libencrypt.ObjectClassGeneratedAsset), objectID)
+		}))
+	}
+	if joined != nil {
+		return fmt.Errorf("encrypted-library %s artwork seal: %w", libraryID, joined)
+	}
+	return nil
+}
+
 // purgeMedia removes the per-Media classes (artwork, precompute), its uploaded
 // candidate previews, and the fingerprint-keyed classes
 // (generated assets, subtitle sidecars) once per content fingerprint. A
@@ -153,7 +181,9 @@ func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx contex
 func (r *encryptedDerivativeReconciler) purgeMedia(libraryID store.LibraryID, key store.MediaDerivativeKey) error {
 	var joined error
 	if r.artwork != nil {
-		joined = errors.Join(joined, r.artwork.PurgeMediaArtwork(key.MediaID))
+		// Sealed slot and upload originals stay (SealEncryptedArtwork,
+		// CORE-3761); every plaintext member is removed.
+		joined = errors.Join(joined, r.artwork.PurgePlaintextMediaArtwork(key.MediaID, libencrypt.HasObjectHeader))
 		for _, candidateID := range key.UploadedCandidateIDs {
 			joined = errors.Join(joined, r.artwork.PurgeMediaArtwork(artwork.CandidateCacheID(candidateID)))
 		}
