@@ -69,6 +69,10 @@ type InfoRequest struct {
 	// Spec is not filtered, which is how clients older than the field behave.
 	// An empty list keeps only the guaranteed controls and tabs.
 	RenderingCapabilities []string `json:"renderingCapabilities,omitempty"`
+	// RetryOf names a failed stream and asks for a more conservative route
+	// (CORE-1353). Published ahead of server support: until the server honours
+	// it, it negotiates as if RetryOf were absent.
+	RetryOf *RetryOf `json:"retryOf,omitempty"`
 }
 
 // PreviewInfoRequest asks for the card-preview Generated Asset only. It is
@@ -342,9 +346,13 @@ type InfoResponse struct {
 	// Profile/Library/Reveal filter, so an unavailable restricted item remains
 	// indistinguishable from an unknown item. Receivers use this bit to discard
 	// stale Cast state immediately when Reveal is lost.
-	RestrictedOrigin    bool           `json:"restrictedOrigin,omitempty"`
-	Decision            Decision       `json:"decision"`
-	Reason              string         `json:"reason,omitempty"`
+	RestrictedOrigin bool     `json:"restrictedOrigin,omitempty"`
+	Decision         Decision `json:"decision"`
+	Reason           string   `json:"reason,omitempty"`
+	// Recovery is the closed-vocabulary recovery hint for an unavailable
+	// decision (CORE-1353). Reason stays free text; clients branch on
+	// Recovery.Outcome and Recovery.Action. Published ahead of server support.
+	Recovery            *Recovery      `json:"recovery,omitempty"`
 	StreamTokenRequired bool           `json:"streamTokenRequired"`
 	Streams             []StreamChoice `json:"streams"`
 	Timeline            Timeline       `json:"timeline"`

@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "contract": "CORE-1353 shared playback copy: one messageKey and English source per outcome in playbackInfo.recovery.outcomes. Hosts localize the key; the English is the translation source.",
+  "keys": [
+    {
+      "outcome": "unknown",
+      "messageKey": "playbackFailedUnknown",
+      "en": "Something went wrong playing this. Try again."
+    },
+    {
+      "outcome": "media-unavailable",
+      "messageKey": "playbackMediaUnavailable",
+      "en": "This item isn't available."
+    },
+    {
+      "outcome": "media-file-unavailable",
+      "messageKey": "playbackMediaFileUnavailable",
+      "en": "The file for this item can't be found on the server. Ask the person who runs the server to check it."
+    },
+    {
+      "outcome": "media-source-incomplete",
+      "messageKey": "playbackMediaSourceIncomplete",
+      "en": "This item isn't complete on the server yet. Try again later."
+    },
+    {
+      "outcome": "transcode-disallowed",
+      "messageKey": "playbackTranscodeDisallowed",
+      "en": "This item needs converting to play here, and converting is turned off for this profile."
+    },
+    {
+      "outcome": "stream-limit-reached",
+      "messageKey": "playbackStreamLimitReached",
+      "en": "This profile has reached its stream limit. Stop another stream, then try again."
+    },
+    {
+      "outcome": "transcode-capacity-reached",
+      "messageKey": "playbackTranscodeCapacityReached",
+      "en": "The server is busy converting other streams. Try again in a moment."
+    },
+    {
+      "outcome": "dolby-vision-p5-transcode-unavailable",
+      "messageKey": "playbackDolbyVisionUnavailable",
+      "en": "This Dolby Vision video can't be converted to play on this device. Try another device."
+    },
+    {
+      "outcome": "hdr-tone-map-disabled",
+      "messageKey": "playbackHdrToneMapDisabled",
+      "en": "HDR conversion is turned off on this server, so this video can't play on this device."
+    },
+    {
+      "outcome": "hdr-tone-map-unverified",
+      "messageKey": "playbackHdrToneMapUnavailable",
+      "en": "This server can't convert this HDR video for this device. Try another device."
+    },
+    {
+      "outcome": "live-stream-unavailable",
+      "messageKey": "playbackLiveStreamUnavailable",
+      "en": "This live stream isn't available right now."
+    },
+    {
+      "outcome": "live-source-unavailable",
+      "messageKey": "playbackLiveSourceUnavailable",
+      "en": "This channel can't be tuned right now."
+    },
+    {
+      "outcome": "live-tune-limit",
+      "messageKey": "playbackLiveTuneLimit",
+      "en": "All tuners for this channel are in use. Stop another live stream, then try again."
+    },
+    {
+      "outcome": "feed-stream-unavailable",
+      "messageKey": "playbackFeedStreamUnavailable",
+      "en": "This episode can't be streamed right now."
+    },
+    {
+      "outcome": "access-schedule-ended",
+      "messageKey": "playbackAccessScheduleEnded",
+      "en": "Your viewing time for now has ended."
+    },
+    {
+      "outcome": "session-invalid",
+      "messageKey": "playbackSessionInvalid",
+      "en": "This device needs to sign in again."
+    },
+    {
+      "outcome": "token-expired",
+      "messageKey": "playbackTokenExpired",
+      "en": "Playback timed out. Start it again."
+    },
+    {
+      "outcome": "token-invalid",
+      "messageKey": "playbackTokenInvalid",
+      "en": "Playback was interrupted. Start it again."
+    },
+    {
+      "outcome": "source-ended",
+      "messageKey": "playbackSourceEndsEarly",
+      "en": "This file ends early. The rest of it is missing or damaged on the server. Ask the person who runs the server to replace it."
+    },
+    {
+      "outcome": "stream-file-unknown",
+      "messageKey": "playbackStreamFileUnknown",
+      "en": "This stream changed on the server. Trying another way to play it."
+    },
+    {
+      "outcome": "stale-generation",
+      "messageKey": "playbackStaleGeneration",
+      "en": "The server switched how it converts this item. Resuming."
+    },
+    {
+      "outcome": "stream-revoked",
+      "messageKey": "playbackStreamRevoked",
+      "en": "Playback was stopped on the server."
+    },
+    {
+      "outcome": "session-reaped",
+      "messageKey": "playbackSessionReaped",
+      "en": "Playback was idle too long. Resuming."
+    },
+    {
+      "outcome": "session-preempted",
+      "messageKey": "playbackSessionPreempted",
+      "en": "Another stream took priority on the server. Try again later."
+    },
+    {
+      "outcome": "stream-not-ready",
+      "messageKey": "playbackStreamNotReady",
+      "en": "The stream is still starting. Trying again."
+    },
+    {
+      "outcome": "encoder-failed",
+      "messageKey": "playbackEncoderFailed",
+      "en": "The server couldn't convert this item for this device."
+    },
+    {
+      "outcome": "stall-timeout",
+      "messageKey": "playbackStallTimeout",
+      "en": "This is taking too long to load."
+    },
+    {
+      "outcome": "decode-failed",
+      "messageKey": "playbackDecodeFailed",
+      "en": "This device couldn't play this stream."
+    }
+  ]
+}
