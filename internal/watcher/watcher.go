@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -823,7 +824,14 @@ func (s *rootState) addTree(root string) error {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		realRoot = resolved
 	}
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	// WalkDir Lstats its root, so a root that is itself a symlink reads as a
+	// non-directory and arms nothing. A trailing separator makes the Lstat
+	// follow the link while paths stay under the configured root (CORE-4254).
+	walkRoot := root
+	if info, err := os.Lstat(root); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		walkRoot = root + string(filepath.Separator)
+	}
+	return filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if skippable(path, err) {
 				if entry != nil && !entry.IsDir() {
