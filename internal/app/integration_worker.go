@@ -223,16 +223,14 @@ func (w integrationStatusWriter) WriteStatus(ctx context.Context, pluginID, kind
 	if kind == "" {
 		return store.ValidationError("status kind is required")
 	}
-	state, ok, err := w.st.IntegrationWorker(ctx, pluginID)
-	if err != nil {
-		return err
+	// The worker reports status only: the lifecycle State column stays
+	// host-owned, and the write is one column-scoped statement rather than a
+	// read-modify-write that could restore a stale lifecycle state.
+	status := kind
+	if detail != "" {
+		status += ": " + detail
 	}
-	if !ok {
-		state.PluginID = pluginID
-	}
-	state.State = kind
-	state.LastError = detail
-	return w.st.SetIntegrationWorker(ctx, state, time.Now().UTC())
+	return w.st.SetIntegrationWorkerStatus(ctx, pluginID, status, time.Now().UTC())
 }
 
 type integrationProfileLinker struct {

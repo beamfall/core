@@ -68,8 +68,8 @@ func TestIntegrationHostDepsBuildsHost(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("worker after status-write: ok=%v err=%v", ok, err)
 	}
-	if worker.State != "deadletter" || worker.LastError != "retry later" {
-		t.Fatalf("worker status = state %q lastError %q, want deadletter/retry later", worker.State, worker.LastError)
+	if worker.State != "installed" || worker.LastError != "deadletter: retry later" {
+		t.Fatalf("worker status = state %q lastError %q, want installed / deadletter: retry later", worker.State, worker.LastError)
 	}
 	if err := grants.SetGrant(ctx, integrationhost.Grant{
 		PluginID: "p", Kind: integrationhost.PermProfileLink, Approved: true,

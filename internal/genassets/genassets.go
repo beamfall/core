@@ -810,14 +810,19 @@ func (s *Service) GenerateMarkerThumbs(ctx context.Context, id store.MediaID) er
 	if err != nil {
 		return err
 	}
+	// The keep-set covers every live Marker before any (cancelable) grab
+	// runs, so an interrupted pass never treats an unvisited Marker's
+	// thumbnail as an orphan.
+	expected := make(map[string]bool, len(markers))
+	for _, marker := range markers {
+		expected[MarkerThumbName(marker.StartSeconds)] = true
+	}
 	var errs []error
-	expected := map[string]bool{}
 	for _, marker := range markers {
 		if ctx.Err() != nil {
 			break
 		}
 		name := MarkerThumbName(marker.StartSeconds)
-		expected[name] = true
 		dst := filepath.Join(s.assetDir(file.ContentFingerprint), name)
 		if regularFileExists(dst) {
 			continue
@@ -838,6 +843,10 @@ func (s *Service) GenerateMarkerThumbs(ctx context.Context, id store.MediaID) er
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("marker %s: %w", marker.ID, err))
 		}
+	}
+	if ctx.Err() != nil {
+		// Incomplete pass: skip orphan cleanup and leave it to a full one.
+		return errors.Join(errs...)
 	}
 	if err := s.removeOrphanMarkerThumbs(file.ContentFingerprint, expected); err != nil {
 		errs = append(errs, err)
