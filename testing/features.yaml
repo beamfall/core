@@ -99,6 +99,8 @@ features:
       androidmobile: beamfall.com page; native clients have no equivalent surface.
       macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4322
   - id: home-get-panel
     area: marketing
     summary: beamfall.com home Get Beamfall panel (beamfall-web).
@@ -113,6 +115,8 @@ features:
       androidmobile: beamfall.com home panel; native clients have no equivalent surface.
       macos: beamfall.com home panel the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com home panel the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4322
   - id: home-stats
     area: marketing
     summary: beamfall.com home stats band (beamfall-web).
@@ -127,6 +131,8 @@ features:
       androidmobile: beamfall.com home band; native clients have no equivalent surface.
       macos: beamfall.com home band the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com home band the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4322
   - id: home-tour
     area: marketing
     summary: beamfall.com home product tour (beamfall-web).
@@ -141,6 +147,8 @@ features:
       androidmobile: beamfall.com home section; native clients have no equivalent surface.
       macos: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4322
   - id: magic-link-callback
     area: account
     summary: beamfall-web AuthGuard magic-link callback states (ready, redeeming, invalid link, auth error).
@@ -155,12 +163,20 @@ features:
       androidmobile: beamfall-web sign-in callback; native clients have no equivalent surface.
       macos: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4317
   - id: pairing-enroll
     area: auth
     summary: Pairing code -> device credential enrollment.
     adr: ["0012"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    tickets:
+      tvos: CORE-4329
+      iphone: CORE-4359
+      ipad: CORE-4375
+      androidmobile: CORE-4398
+      macos: CORE-4404
     release:
       web: "1.0"
       tvos: "1.0"
@@ -173,6 +189,12 @@ features:
     adr: ["0012"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    tickets:
+      tvos: CORE-4329
+      androidtv: CORE-4344
+      iphone: CORE-4359
+      ipad: CORE-4375
+      macos: CORE-4404
     release:
       web: "1.0"
       tvos: "1.0"
@@ -185,6 +207,11 @@ features:
     adr: ["0004"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4329
+      androidtv: CORE-4344
+      iphone: CORE-4359
+      ipad: CORE-4375
     release:
       web: "1.0"
       tvos: "1.0"
@@ -196,6 +223,10 @@ features:
     adr: ["0004", "0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4339
+      iphone: CORE-4370
+      ipad: CORE-4393
     release:
       web: "1.0"
       tvos: "1.0"
@@ -207,6 +238,11 @@ features:
     adr: ["0004", "0022"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4339
+      iphone: CORE-4370
+      ipad: CORE-4393
+      androidmobile: CORE-4402
     release:
       web: "1.0"
       tvos: "1.0"
@@ -218,6 +254,9 @@ features:
     adr: ["0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4375
+      macos: CORE-4404
     release:
       web: "1.0"
       ipad: "1.0"
@@ -228,6 +267,9 @@ features:
     adr: ["0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4375
+      macos: CORE-4404
     release:
       web: "1.0"
       ipad: "1.0"
@@ -238,6 +280,9 @@ features:
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4385
+      macos: CORE-4414
     release:
       web: "1.0"
       ipad: "1.0"
@@ -250,6 +295,11 @@ features:
     adr: ["0001", "0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      iphone: CORE-4360
+      ipad: CORE-4377
+      androidmobile: CORE-4399
     release:
       web: "1.0"
       tvos: "1.0"
@@ -261,6 +311,11 @@ features:
     adr: ["0014"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      iphone: CORE-4360
+      ipad: CORE-4377
+      androidmobile: CORE-4399
     release:
       web: "1.0"
       tvos: "1.0"
@@ -272,6 +327,11 @@ features:
     adr: ["0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      iphone: CORE-4360
+      ipad: CORE-4377
+      androidmobile: CORE-4399
     release:
       web: "1.0"
       tvos: "1.0"
@@ -283,6 +343,10 @@ features:
     adr: ["0003", "0014"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      iphone: CORE-4360
+      ipad: CORE-4377
     release:
       web: "1.0"
       tvos: "1.0"
@@ -294,6 +358,11 @@ features:
     adr: ["0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      iphone: CORE-4360
+      ipad: CORE-4377
+      androidmobile: CORE-4399
     release:
       web: "1.0"
       tvos: "1.0"
@@ -305,6 +374,11 @@ features:
     adr: ["0003"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      androidtv: CORE-4345
+      iphone: CORE-4360
+      ipad: CORE-4377
     release:
       web: "1.0"
       tvos: "1.0"
@@ -316,6 +390,11 @@ features:
     adr: ["0003", "0009", "0014"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      iphone: CORE-4360
+      ipad: CORE-4377
+      androidmobile: CORE-4399
     release:
       web: "1.0"
       tvos: "1.0"
@@ -327,6 +406,10 @@ features:
     adr: ["0011"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4330
+      iphone: CORE-4360
+      ipad: CORE-4377
     release:
       web: "1.0"
       tvos: "1.0"
@@ -338,6 +421,12 @@ features:
     adr: ["0034"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    tickets:
+      tvos: CORE-4334
+      androidtv: CORE-4350
+      iphone: CORE-4364
+      ipad: CORE-4383
+      macos: CORE-4411
     release:
       web: "1.0"
       tvos: "1.0"
@@ -352,6 +441,11 @@ features:
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       web: "1.0"
       tvos: "1.0"
@@ -363,6 +457,11 @@ features:
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       web: "1.0"
       tvos: "1.0"
@@ -374,6 +473,11 @@ features:
     adr: ["0010", "0007"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       web: "1.0"
       tvos: "1.0"
@@ -385,6 +489,11 @@ features:
     adr: ["0008", "0017", "0023"]
     applies: [tvos, androidtv, iphone, ipad, androidmobile]
     status: planned
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       tvos: "1.0"
       androidmobile: "1.0"
@@ -402,6 +511,8 @@ features:
       androidmobile: beamfall-web sign-in card; native clients have no equivalent surface.
       macos: beamfall-web sign-in card the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall-web sign-in card the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4317
   - id: status-board
     area: marketing
     summary: beamfall.com home status board (beamfall-web).
@@ -416,6 +527,8 @@ features:
       androidmobile: beamfall.com home section; native clients have no equivalent surface.
       macos: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com home section the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4322
   - id: step-up-callback
     area: account
     summary: beamfall-web AuthGuard step-up callback states (passkey required).
@@ -430,12 +543,19 @@ features:
       androidmobile: beamfall-web sign-in callback; native clients have no equivalent surface.
       macos: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall-web sign-in callback the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4317
   - id: stream-token
     area: playback
     summary: Stream Token issue/verify, expiry, live revocation + reveal recheck.
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: shipped
+    tickets:
+      tvos: CORE-4335
+      iphone: CORE-4366
+      ipad: CORE-4388
+      androidmobile: CORE-4400
     release:
       web: "1.0"
       tvos: "1.0"
@@ -447,6 +567,11 @@ features:
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      iphone: CORE-4366
+      ipad: CORE-4388
+      androidmobile: CORE-4400
     release:
       web: "1.0"
       tvos: "1.0"
@@ -458,6 +583,10 @@ features:
     adr: ["0008", "0023"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       web: "1.0"
       tvos: "1.0"
@@ -469,6 +598,9 @@ features:
     adr: ["0008", "0023"]
     applies: [web, tvos, androidtv, ipad]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      ipad: CORE-4388
     release:
       web: "1.0"
       tvos: "1.0"
@@ -479,6 +611,11 @@ features:
     adr: ["0010", "0029", "0030"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      iphone: CORE-4366
+      ipad: CORE-4388
+      androidmobile: CORE-4400
     release:
       web: "1.0"
       tvos: "1.0"
@@ -490,6 +627,12 @@ features:
     adr: ["0033"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
+      androidmobile: CORE-4400
     release:
       web: "1.0"
       tvos: "1.0"
@@ -500,6 +643,11 @@ features:
     adr: ["0027", "0033"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      iphone: CORE-4366
+      ipad: CORE-4388
+      androidmobile: CORE-4400
     release:
       web: "1.0"
       tvos: "1.0"
@@ -511,6 +659,11 @@ features:
     adr: ["0005", "0010"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       web: "1.0"
       tvos: "1.0"
@@ -522,6 +675,11 @@ features:
     adr: ["0010"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       web: "1.0"
       tvos: "1.0"
@@ -533,6 +691,9 @@ features:
     adr: ["0022", "0023", "0029"]
     applies: [iphone, ipad]
     status: planned
+    tickets:
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       ipad: "1.0"
   - id: pip
@@ -541,6 +702,9 @@ features:
     adr: ["0022", "0023"]
     applies: [iphone, ipad, androidmobile]
     status: planned
+    tickets:
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       ipad: "1.0"
       androidmobile: "1.0"
@@ -550,6 +714,9 @@ features:
     adr: ["0023"]
     applies: [iphone, ipad]
     status: planned
+    tickets:
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       ipad: "1.0"
   - id: cast
@@ -566,6 +733,9 @@ features:
     adr: ["0023"]
     applies: [iphone, ipad]
     status: planned
+    tickets:
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       ipad: "1.0"
   - id: beam-session-handoff
@@ -574,6 +744,10 @@ features:
     adr: ["0023"]
     applies: [server, tvos, iphone, ipad]
     status: planned
+    tickets:
+      tvos: CORE-4335
+      iphone: CORE-4366
+      ipad: CORE-4388
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -583,6 +757,9 @@ features:
     adr: ["0008", "0014"]
     applies: [tvos, androidtv]
     status: partial
+    tickets:
+      tvos: CORE-4339
+      androidtv: CORE-4354
     release:
       tvos: "1.0"
 
@@ -593,6 +770,9 @@ features:
     adr: ["0003", "0006", "0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -603,6 +783,9 @@ features:
     adr: ["0005", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -613,6 +796,9 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -623,6 +809,9 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -633,6 +822,9 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -643,6 +835,9 @@ features:
     adr: ["0005", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -653,6 +848,9 @@ features:
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -663,6 +861,9 @@ features:
     adr: ["0027", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -677,6 +878,10 @@ features:
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -687,6 +892,10 @@ features:
     adr: ["0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -713,6 +922,10 @@ features:
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -723,6 +936,10 @@ features:
     adr: ["0004", "0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -733,6 +950,10 @@ features:
     adr: ["0004", "0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -743,6 +964,10 @@ features:
     adr: ["0042"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -753,6 +978,10 @@ features:
     adr: ["0012"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -763,6 +992,10 @@ features:
     adr: ["0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -773,6 +1006,10 @@ features:
     adr: ["0040"]
     applies: [server, web, ipad, macos, windows]
     status: planned
+    tickets:
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -789,6 +1026,11 @@ features:
     adr: ["0036"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4337
+      iphone: CORE-4368
+      ipad: CORE-4391
+      androidmobile: CORE-4401
     release:
       web: "1.0"
       tvos: "1.0"
@@ -814,6 +1056,9 @@ features:
     adr: ["0020"]
     applies: [server, web, ipad, macos]
     status: shipped
+    tickets:
+      ipad: CORE-4382
+      macos: CORE-4410
     release:
       web: "1.0"
       ipad: "1.0"
@@ -824,6 +1069,9 @@ features:
     adr: ["0032"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4386
+      macos: CORE-4415
     release:
       web: "1.0"
       ipad: "1.0"
@@ -834,6 +1082,9 @@ features:
     adr: ["0032"]
     applies: [server, web, ipad, macos]
     status: partial
+    tickets:
+      ipad: CORE-4386
+      macos: CORE-4415
     release:
       web: "1.0"
       ipad: "1.0"
@@ -844,6 +1095,12 @@ features:
     adr: ["0033", "0035"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4328
+      androidtv: CORE-4343
+      iphone: CORE-4358
+      ipad: CORE-4374
+      androidmobile: CORE-4397
     release:
       web: "1.0"
       tvos: "1.0"
@@ -854,6 +1111,9 @@ features:
     adr: ["0037"]
     applies: [server, web, ipad, macos]
     status: planned
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
     release:
       web: "1.0"
       ipad: "1.0"
@@ -866,6 +1126,12 @@ features:
     adr: ["0012"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    tickets:
+      tvos: CORE-4340
+      androidtv: CORE-4355
+      iphone: CORE-4371
+      ipad: CORE-4394
+      macos: CORE-4420
     release:
       web: "1.0"
       tvos: "1.0"
@@ -878,6 +1144,12 @@ features:
     adr: ["0012"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    tickets:
+      tvos: CORE-4340
+      androidtv: CORE-4355
+      iphone: CORE-4371
+      ipad: CORE-4394
+      macos: CORE-4420
     release:
       web: "1.0"
       tvos: "1.0"
@@ -890,6 +1162,12 @@ features:
     adr: ["0012"]
     applies: [tvos, androidtv, iphone, ipad, androidmobile, macos, web]
     status: partial
+    tickets:
+      tvos: CORE-4340
+      androidtv: CORE-4355
+      iphone: CORE-4371
+      ipad: CORE-4394
+      macos: CORE-4420
     release:
       web: "1.0"
       tvos: "1.0"
@@ -905,6 +1183,12 @@ features:
     # status resolver are real; the carrier byte-forwarding wire is scaffolding
     # until the beamfall-relay binary defines the SniTun handshake.
     status: partial
+    tickets:
+      tvos: CORE-4340
+      androidtv: CORE-4355
+      iphone: CORE-4371
+      ipad: CORE-4394
+      macos: CORE-4420
     release:
       web: "1.0"
       tvos: "1.0"
@@ -920,6 +1204,9 @@ features:
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
     tickets:
+      tvos: CORE-4336
+      iphone: CORE-4367
+      ipad: CORE-4389
       androidmobile: CORE-3374
     release:
       web: "1.0"
@@ -932,6 +1219,11 @@ features:
     adr: ["0029"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: planned
+    tickets:
+      tvos: CORE-4336
+      androidtv: CORE-4352
+      iphone: CORE-4367
+      ipad: CORE-4389
     release:
       web: "1.0"
       tvos: "1.0"
@@ -943,6 +1235,11 @@ features:
     adr: ["0030"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: planned
+    tickets:
+      tvos: CORE-4336
+      androidtv: CORE-4352
+      iphone: CORE-4367
+      ipad: CORE-4389
     release:
       web: "1.0"
       tvos: "1.0"
@@ -956,6 +1253,13 @@ features:
     adr: ["0063"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    tickets:
+      tvos: CORE-4332
+      androidtv: CORE-4347
+      iphone: CORE-4362
+      ipad: CORE-4380
+      macos: CORE-4408
+      windows: CORE-4428
     release:
       web: "1.0"
       tvos: "1.0"
@@ -970,6 +1274,9 @@ features:
     status: partial
     tickets:
       web: CORE-2014
+      ipad: CORE-4379
+      macos: CORE-4407
+      windows: CORE-4427
     release:
       web: "1.0"
       ipad: "1.0"
@@ -980,6 +1287,10 @@ features:
     adr: ["0064", "0116"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
+      windows: CORE-4430
     release:
       web: "1.0"
       ipad: "1.0"
@@ -990,6 +1301,10 @@ features:
     adr: ["0065"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
+      windows: CORE-4430
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1000,6 +1315,10 @@ features:
     adr: ["0067"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
+      windows: CORE-4430
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1010,6 +1329,10 @@ features:
     adr: ["0072"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4384
+      macos: CORE-4413
+      windows: CORE-4430
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1020,12 +1343,21 @@ features:
     adr: ["0073"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      web: CORE-4321
+      ipad: CORE-4384
+      macos: CORE-4413
+      windows: CORE-4430
   - id: backup-restore-export
     area: backup
     summary: Backup guidance, restore handoff, and metadata export.
     adr: ["0077"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4376
+      macos: CORE-4405
+      windows: CORE-4425
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1036,6 +1368,10 @@ features:
     adr: ["0079"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4386
+      macos: CORE-4415
+      windows: CORE-4431
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1046,6 +1382,10 @@ features:
     adr: ["0081"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4375
+      macos: CORE-4404
+      windows: CORE-4424
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1057,7 +1397,12 @@ features:
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
     tickets:
+      tvos: CORE-4329
+      androidtv: CORE-4344
+      iphone: CORE-4359
+      ipad: CORE-4375
       macos: CORE-2124
+      windows: CORE-4424
     release:
       web: "1.0"
       tvos: "1.0"
@@ -1070,6 +1415,13 @@ features:
     adr: ["0113"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    tickets:
+      tvos: CORE-4329
+      androidtv: CORE-4344
+      iphone: CORE-4359
+      ipad: CORE-4375
+      macos: CORE-4404
+      windows: CORE-4424
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1097,6 +1449,10 @@ features:
     adr: ["0085"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4375
+      macos: CORE-4404
+      windows: CORE-4424
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1107,6 +1463,10 @@ features:
     adr: ["0086"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4375
+      macos: CORE-4404
+      windows: CORE-4424
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1117,6 +1477,10 @@ features:
     adr: ["0087"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4375
+      macos: CORE-4404
+      windows: CORE-4424
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1127,6 +1491,13 @@ features:
     adr: ["0100"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    tickets:
+      tvos: CORE-4327
+      androidtv: CORE-4342
+      iphone: CORE-4357
+      ipad: CORE-4373
+      macos: CORE-4403
+      windows: CORE-4423
     release:
       web: "1.0"
       tvos: "1.0"
@@ -1139,6 +1510,13 @@ features:
     adr: ["0101"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    tickets:
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       web: "1.0"
       tvos: "1.0"
@@ -1151,6 +1529,13 @@ features:
     adr: ["0106"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    tickets:
+      tvos: CORE-4333
+      androidtv: CORE-4349
+      iphone: CORE-4363
+      ipad: CORE-4381
+      macos: CORE-4409
+      windows: CORE-4429
     release:
       web: "1.0"
       tvos: "1.0"
@@ -1165,6 +1550,14 @@ features:
     status: planned
     unsupported:
       androidmobile: Photo-culling loupe affordance in UI catalogs; no loupe code in Android app-mobile or android-ui; desktop/photo-oriented.
+    tickets:
+      web: CORE-4325
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1177,6 +1570,14 @@ features:
     status: planned
     unsupported:
       androidmobile: Keyboard cheat-sheet overlay; no code on phone. CORE-0272 adds shortcuts but not a cheat-sheet overlay.
+    tickets:
+      web: CORE-4325
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1187,6 +1588,14 @@ features:
     adr: ["0122"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: planned
+    tickets:
+      web: CORE-4325
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1200,6 +1609,14 @@ features:
     status: planned
     unsupported:
       androidmobile: Keyboard-driven photo culling is a desktop affordance; nothing on Android phone.
+    tickets:
+      web: CORE-4325
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1212,6 +1629,14 @@ features:
     status: planned
     unsupported:
       androidmobile: Zoom/position lock for comparison is desktop/photo oriented; no code in Android.
+    tickets:
+      web: CORE-4325
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1224,6 +1649,14 @@ features:
     status: planned
     unsupported:
       androidmobile: Settings scene is a desktop scene concept; phone has MobileSettingsScreen.kt as plain screen.
+    tickets:
+      web: CORE-4325
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1236,6 +1669,14 @@ features:
     status: planned
     unsupported:
       androidmobile: Synchronized comparison affordance is desktop/photo oriented; no Android code.
+    tickets:
+      web: CORE-4325
+      tvos: CORE-4341
+      androidtv: CORE-4356
+      iphone: CORE-4372
+      ipad: CORE-4395
+      macos: CORE-4421
+      windows: CORE-4436
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1249,7 +1690,11 @@ features:
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
     tickets:
+      web: CORE-4323
       tvos: CORE-3287
+      androidtv: CORE-4352
+      iphone: CORE-4367
+      ipad: CORE-4389
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1262,6 +1707,12 @@ features:
     status: partial
     unsupported:
       androidmobile: Core cache objects are server-side; client only plays resulting streams.
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
+      windows: CORE-4432
     release:
       web: "1.0"
       tvos: "1.0"
@@ -1272,6 +1723,13 @@ features:
     adr: ["0112"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
+      macos: CORE-4417
+      windows: CORE-4432
     release:
       web: "1.0"
       tvos: "1.0"
@@ -1286,12 +1744,24 @@ features:
     status: planned
     unsupported:
       androidmobile: Beat Grid is a Core-generated asset; no Android consumer. Oscillux handles beats client-side.
+    tickets:
+      web: CORE-4318
+      tvos: CORE-4328
+      androidtv: CORE-4343
+      iphone: CORE-4358
+      ipad: CORE-4374
   - id: watch-party-privacy
     area: playback
     summary: Watch Party hides restricted identity/state across cross-surface sync.
     adr: ["0038", "0111"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      androidtv: CORE-4351
+      iphone: CORE-4366
+      ipad: CORE-4388
+      androidmobile: CORE-4400
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1303,6 +1773,10 @@ features:
     adr: ["0104"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      ipad: CORE-4389
+      macos: CORE-4418
+      windows: CORE-4433
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1321,12 +1795,21 @@ features:
     status: planned
     unsupported:
       ipad: Workflow Plugins are server-orchestrated; client only hosts console, no client-side surface
+    tickets:
+      web: CORE-4326
+      macos: CORE-4422
+      windows: CORE-4437
   - id: capability-manifest
     area: workflow
     summary: Binary self-reports embedded and runtime-enabled capability IDs, versions, and build tags.
     adr: ["0124"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      web: CORE-4326
+      ipad: CORE-4396
+      macos: CORE-4422
+      windows: CORE-4437
   - id: integration-worker-events
     area: integration
     summary: Integration Workers subscribe to the Reveal-filtered event outbox tail.
@@ -1347,12 +1830,22 @@ features:
     adr: ["0115"]
     applies: [server, web, ipad, macos, windows]
     status: planned
+    tickets:
+      web: CORE-4319
+      ipad: CORE-4376
+      macos: CORE-4405
+      windows: CORE-4425
   - id: recovery-key-compromise
     area: backup
     summary: Recovery-key compromise response re-wraps DEKs and step-up gates exports.
     adr: ["0117"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      web: CORE-4319
+      ipad: CORE-4376
+      macos: CORE-4405
+      windows: CORE-4425
   - id: relay-e2e-static-cert
     area: transport
     summary: Guarded static carrier cert enables relay-path E2E without weakening byte-blindness.
@@ -1367,6 +1860,10 @@ features:
     status: planned
     unsupported:
       ipad: Origin Nodes are server-side byte serving; clients unaware (CORE-0678 is server epic)
+    tickets:
+      web: CORE-4324
+      macos: CORE-4420
+      windows: CORE-4435
   - id: node-host-contract
     area: contract
     summary: Closed versioned node-to-main operation surface with fail-closed revision negotiation.
@@ -1381,6 +1878,8 @@ features:
     adr: ["0088", "0102"]
     applies: [androidtv, androidmobile]
     status: planned
+    tickets:
+      androidtv: CORE-4346
     release:
       androidmobile: "1.0"
   - id: android-playback-system
@@ -1390,6 +1889,7 @@ features:
     applies: [androidtv, androidmobile]
     status: planned
     tickets:
+      androidtv: CORE-4351
       androidmobile: CORE-2561
     release:
       androidmobile: "1.0"
@@ -1408,6 +1908,7 @@ features:
     applies: [androidtv, androidmobile]
     status: planned
     tickets:
+      androidtv: CORE-4353
       androidmobile: CORE-0378
     release:
       androidmobile: "1.0"
@@ -1417,6 +1918,11 @@ features:
     adr: ["0092"]
     applies: [tvos, iphone, ipad, macos]
     status: partial
+    tickets:
+      tvos: CORE-4331
+      iphone: CORE-4361
+      ipad: CORE-4378
+      macos: CORE-4406
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1427,6 +1933,11 @@ features:
     adr: ["0093"]
     applies: [tvos, iphone, ipad, macos]
     status: partial
+    tickets:
+      tvos: CORE-4335
+      iphone: CORE-4366
+      ipad: CORE-4388
+      macos: CORE-4417
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1437,6 +1948,10 @@ features:
     adr: ["0094"]
     applies: [iphone, ipad, macos]
     status: planned
+    tickets:
+      iphone: CORE-4366
+      ipad: CORE-4388
+      macos: CORE-4417
     release:
       ipad: "1.0"
   - id: ipad-console-firewall
@@ -1445,6 +1960,8 @@ features:
     adr: ["0095"]
     applies: [ipad]
     status: partial
+    tickets:
+      ipad: CORE-4390
     release:
       ipad: "1.0"
   - id: tvos-shell-focus
@@ -1453,6 +1970,8 @@ features:
     adr: ["0096"]
     applies: [tvos]
     status: partial
+    tickets:
+      tvos: CORE-4331
     release:
       tvos: "1.0"
   - id: apple-release-safety
@@ -1461,6 +1980,11 @@ features:
     adr: ["0097"]
     applies: [tvos, iphone, ipad, macos]
     status: partial
+    tickets:
+      tvos: CORE-4338
+      iphone: CORE-4369
+      ipad: CORE-4392
+      macos: CORE-4419
     release:
       tvos: "1.0"
       ipad: "1.0"
@@ -1471,6 +1995,8 @@ features:
     adr: ["0099"]
     applies: [server, macos]
     status: partial
+    tickets:
+      macos: CORE-4406
     release:
       macos: "1.0"
   - id: windows-standalone-core
@@ -1479,18 +2005,24 @@ features:
     adr: ["0128"]
     applies: [server, windows]
     status: planned
+    tickets:
+      windows: CORE-4426
   - id: windows-playback-stack
     area: playback
     summary: Windows native-media/libmpv engine ladder, SMTC controls, fixture matrix, and media-stack compliance.
     adr: ["0128"]
     applies: [server, windows]
     status: planned
+    tickets:
+      windows: CORE-4432
   - id: windows-release-safety
     area: release
     summary: Windows signing, SBOM/source delivery, Microsoft Store suppression, privacy, and support bundle gates.
     adr: ["0128"]
     applies: [windows]
     status: planned
+    tickets:
+      windows: CORE-4434
 
   # -- UI catalog traceability ids (AUDIT-DESIGN-5) --------------------------
   - id: a11y-high-contrast
@@ -1499,6 +2031,9 @@ features:
     adr: ["0100"]
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4357
+      ipad: CORE-4373
     release:
       ipad: "1.0"
       androidmobile: "1.0"
@@ -1508,6 +2043,9 @@ features:
     adr: ["0100"]
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4357
+      ipad: CORE-4373
     release:
       ipad: "1.0"
       androidmobile: "1.0"
@@ -1517,6 +2055,9 @@ features:
     adr: ["0100"]
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4357
+      ipad: CORE-4373
     release:
       ipad: "1.0"
       androidmobile: "1.0"
@@ -1526,6 +2067,9 @@ features:
     adr: ["0100"]
     applies: [iphone, ipad]
     status: partial
+    tickets:
+      iphone: CORE-4357
+      ipad: CORE-4373
     release:
       ipad: "1.0"
   - id: accessibility-visual
@@ -1534,18 +2078,24 @@ features:
     adr: ["0100"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4316
   - id: account-cta
     area: marketing
     summary: Marketing home primary action links to the implemented /app Account entry, replacing the former waitlist route.
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4322
   - id: account-deletion-ui
     area: account
     summary: Account deletion portal state presentation.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: adaptive-navigation
     area: client
     summary: Compact and expanded navigation adaptation.
@@ -1580,6 +2130,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4365
     release:
       androidmobile: "1.0"
   - id: checkout-live-feedback
@@ -1596,24 +2148,32 @@ features:
       androidmobile: beamfall.com pricing page; native clients check out through their store or link out to the web.
       macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4317
   - id: checkout-preview-buttons
     area: account
     summary: Marketing checkout preview call-to-action states.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: checkout-session-preview
     area: account
     summary: Marketing checkout session preview state.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: client-api-fetch-guard
     area: account
     summary: Client-side API fetch error guard presentation.
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4317
   - id: detail
     area: browse
     summary: Android mobile Media detail visual state.
@@ -1628,18 +2188,24 @@ features:
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: device-code-result-rendering
     area: account
     summary: Device-code success and failure result rendering.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: device-code-verify
     area: account
     summary: Device-code verification entry flow.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: downloads
     area: playback
     summary: Android mobile Offline Packs visual state.
@@ -1662,6 +2228,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4365
     release:
       androidmobile: "1.0"
   - id: hero-headline
@@ -1670,24 +2238,32 @@ features:
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4322
   - id: home-route
     area: marketing
     summary: Marketing home route render states.
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4322
   - id: i18n-lang-attribute
     area: l10n
     summary: Marketing page language attribute state.
     adr: ["0034"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4320
   - id: i18n-resolution
     area: l10n
     summary: Marketing locale resolution states.
     adr: ["0034"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4320
   - id: library
     area: browse
     summary: Library tab and library empty-state shell.
@@ -1720,12 +2296,16 @@ features:
       androidmobile: beamfall.com page; native clients link out to it.
       macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4322
   - id: license-notices
     area: legal
     summary: Native legal and license notice surface.
     adr: ["0099"]
     applies: [macos]
     status: partial
+    tickets:
+      macos: CORE-4412
     release:
       macos: "1.0"
   - id: link-route
@@ -1734,18 +2314,24 @@ features:
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: magic-link-client-flow
     area: account
     summary: Magic-link client-side account flow.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: magic-link-request
     area: account
     summary: Magic-link request form state.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: mini-player
     area: playback
     summary: Mobile mini-player visual state.
@@ -1760,12 +2346,16 @@ features:
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: my-data
     area: privacy
     summary: Native My Data profile entry point.
     adr: ["0036"]
     applies: [iphone]
     status: partial
+    tickets:
+      iphone: CORE-4368
   - id: my-data-delete
     area: privacy
     summary: My Data hard-delete UI state.
@@ -1788,12 +2378,16 @@ features:
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4322
   - id: offline-honesty
     area: photo-backup
     summary: Offline camera backup pauses visibly and resumes without claiming server progress.
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4365
     release:
       androidmobile: "1.0"
   - id: phase-aware-entitlement
@@ -1802,24 +2396,32 @@ features:
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: phase-aware-pricing
     area: account
     summary: Marketing pricing copy varies by product phase.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: phase-rendering
     area: marketing
     summary: Marketing pages render phase-specific content.
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4322
   - id: permission
     area: photo-backup
     summary: Camera-library access gates metadata and upload until the user grants permission.
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4365
     release:
       androidmobile: "1.0"
   - id: pin-keypad
@@ -1828,36 +2430,48 @@ features:
     adr: ["0004", "0010"]
     applies: [iphone]
     status: partial
+    tickets:
+      iphone: CORE-4370
   - id: portal-active
     area: account
     summary: Account portal active subscription state.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: portal-deleted
     area: account
     summary: Account portal deleted-account state.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: portal-lapsed
     area: account
     summary: Account portal lapsed subscription state.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: portal-lifetime
     area: account
     summary: Account portal lifetime purchase state.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: premium-gate
     area: photo-backup
     summary: Premium gates new automatic backup client-side without restricting retrieval or informing Core.
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4365
     release:
       androidmobile: "1.0"
   - id: pricing-route
@@ -1866,18 +2480,24 @@ features:
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4317
   - id: privacy-pledge-band
     area: marketing
     summary: Privacy pledge marketing band.
     adr: ["0024"]
     applies: [web]
     status: partial
+    tickets:
+      web: CORE-4322
   - id: privacy
     area: photo-backup
     summary: Camera-backup metadata and originals remain private across access, storage, and transfer states.
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4365
     release:
       androidmobile: "1.0"
   - id: reauth
@@ -1886,12 +2506,16 @@ features:
     adr: ["0085"]
     applies: [iphone]
     status: partial
+    tickets:
+      iphone: CORE-4359
   - id: recoverable-delete
     area: photo-backup
     summary: Phone deletion is opt-in and separately confirmed only after byte-exact server storage.
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    tickets:
+      iphone: CORE-4365
     release:
       androidmobile: "1.0"
   - id: restrictions
@@ -1900,24 +2524,32 @@ features:
     adr: ["0004"]
     applies: [iphone]
     status: partial
+    tickets:
+      iphone: CORE-4370
   - id: route-honesty
     area: playback
     summary: Playback route honesty and fallback messaging.
     adr: ["0010"]
     applies: [iphone]
     status: partial
+    tickets:
+      iphone: CORE-4366
   - id: search
     area: browse
     summary: Native search screen visual states.
     adr: ["0003", "0011"]
     applies: [iphone]
     status: partial
+    tickets:
+      iphone: CORE-4360
   - id: server-enrollment
     area: onboarding
     summary: Standalone Core enrollment workbench state.
     adr: ["0099"]
     applies: [macos]
     status: partial
+    tickets:
+      macos: CORE-4414
     release:
       macos: "1.0"
   - id: signed-in-devices
@@ -1926,18 +2558,24 @@ features:
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: signed-out-pending-pre-auth
     area: account
     summary: Signed-out and pending pre-auth account states.
     adr: ["0024"]
     applies: [web]
     status: planned
+    tickets:
+      web: CORE-4317
   - id: source-offer
     area: legal
     summary: Source-offer legal notice surface.
     adr: ["0099"]
     applies: [macos]
     status: partial
+    tickets:
+      macos: CORE-4412
     release:
       macos: "1.0"
   - id: tag-assignment
@@ -1970,12 +2608,16 @@ features:
       androidmobile: beamfall.com route; native clients host Oscillux visuals in their own player.
       macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
+    tickets:
+      web: CORE-4322
   - id: work-queues
     area: manage
     summary: Work queue management visual state.
     adr: ["0099"]
     applies: [macos]
     status: partial
+    tickets:
+      macos: CORE-4413
     release:
       macos: "1.0"
 
@@ -1989,6 +2631,8 @@ features:
     tickets:
       web: CORE-2992
       tvos: CORE-2992
+      ipad: CORE-4387
+      macos: CORE-4416
     release:
       web: "1.0"
       tvos: "1.0"
@@ -2066,8 +2710,10 @@ features:
     applies: [web, tvos, ipad, androidmobile, macos]
     status: planned
     tickets:
+      tvos: CORE-4336
       ipad: CORE-2967
       androidmobile: CORE-2967
+      macos: CORE-4418
     release:
       web: "1.0"
       tvos: "1.0"
