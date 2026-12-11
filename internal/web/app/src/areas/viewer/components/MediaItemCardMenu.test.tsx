@@ -45,6 +45,24 @@ vi.mock("@/lib/session", () => ({
   useSession: () => ({ manifest: { libraries: [{ id: "lib-1" }] }, isManager: true }),
 }));
 
+vi.mock("@/lib/sessionContext", () => ({
+  useManifest: () => ({
+    libraries: [
+      { id: "lib-1", pluginID: "plugin-stations" },
+      { id: "lib-no-stations", pluginID: "plugin-plain-audio" },
+    ],
+  }),
+}));
+
+vi.mock("@/components/chrome/experienceLens", () => ({
+  useExperienceLens: () => ({
+    plugins: [
+      { id: "plugin-stations", capabilities: ["audio-station"] },
+      { id: "plugin-plain-audio", capabilities: [] },
+    ],
+  }),
+}));
+
 beforeEach(() => {
   vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
   vi.mocked(fetchItemState).mockReset().mockResolvedValue({
@@ -105,6 +123,7 @@ function renderMenu(
   credits?: readonly MediaCredit[],
   continueWatching = false,
   onReveal?: () => void,
+  libraryID: string | undefined = "lib-1",
 ) {
   render(
     <I18nProvider initialLocale={locale}>
@@ -115,6 +134,7 @@ function renderMenu(
           isMedia
           isAudio={isAudio}
           credits={credits}
+          libraryID={libraryID}
           href="https://example.test/watch/t1"
           target={{ mediaID: "t1" }}
           onPrimary={() => {}}
@@ -200,11 +220,19 @@ describe("MediaItemCardMenu wording", () => {
     expect(fetchMedia).not.toHaveBeenCalled();
   });
 
-  it("offers Start radio from audio Media only (CORE-2772)", async () => {
-    renderMenu(true, undefined, "en", [artist, album]);
+  it("offers Start radio from audio Media only when its plugin declares audio-station (CORE-2772, CORE-3115)", async () => {
+    renderMenu(true, undefined, "en", [artist, album], false, undefined, "lib-1");
     expect(await screen.findByRole("menuitem", { name: "Start radio" })).toBeInTheDocument();
     cleanup();
-    renderMenu(false);
+    renderMenu(true, undefined, "en", [artist, album], false, undefined, "lib-no-stations");
+    await screen.findByRole("menuitem", { name: "Mark played" });
+    expect(screen.queryByRole("menuitem", { name: "Start radio" })).toBeNull();
+    cleanup();
+    renderMenu(true, undefined, "en", [artist, album], false, undefined, "");
+    await screen.findByRole("menuitem", { name: "Mark played" });
+    expect(screen.queryByRole("menuitem", { name: "Start radio" })).toBeNull();
+    cleanup();
+    renderMenu(false, undefined, "en", undefined, false, undefined, "lib-1");
     await screen.findByRole("menuitem", { name: "Mark watched" });
     expect(screen.queryByRole("menuitem", { name: "Start radio" })).toBeNull();
   });

@@ -29,6 +29,7 @@ import { useViewerIdentity } from "@/lib/session";
 import { removeFromContinueWatching, useItemActions, useItemHide } from "../actions";
 import { entityPath } from "../lib/entityAddress";
 import { editServerQueue } from "../lib/musicQueue";
+import { useLibraryOffersStations } from "../lib/radio";
 import { moreWithLead } from "../lib/related";
 import {
   dispatchAddToQueueToActivePlayer,
@@ -67,6 +68,7 @@ export function MediaItemCardMenu({
   expectedProfileID,
   credits,
   containerID,
+  libraryID,
   href,
   target,
   onPrimary,
@@ -88,6 +90,8 @@ export function MediaItemCardMenu({
   /** Credit rows already read by the listing, when available. */
   credits?: readonly MediaCredit[];
   containerID?: string;
+  /** The Library owning the item; gates Start radio on plugin capability (CORE-3115). */
+  libraryID?: string;
   /** Absolute link to the item, for Copy link. */
   href: string;
   /** The item the watched entry acts on. */
@@ -125,18 +129,22 @@ export function MediaItemCardMenu({
   const watched = state?.watched ?? false;
   const hide = useItemHide(target, title, { enabled: opened });
   const radio = useStartRadio();
+  const offersStations = useLibraryOffersStations(libraryID);
   const resetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioID = isAudio && isMedia && "mediaID" in target ? target.mediaID : undefined;
   const effectiveLockState: CardLockState = locked ? "locked" : lockState;
   const canQueue =
     isMedia && "mediaID" in target && mediaClass !== "image" && effectiveLockState === "unlocked";
   const isCurrentPlaying = isMedia && "mediaID" in target && activePlayingID === target.mediaID;
-  // Radio starts from an audio Media item, or from an Entity whose card lists audio (CORE-2772).
-  const radioSeed = audioID
-    ? ({ seedKind: "media", seedID: audioID } as const)
-    : isAudio && "entityID" in target
-      ? ({ seedKind: "entity", seedID: target.entityID } as const)
-      : null;
+  // Radio starts from an audio Media item, or from an Entity whose card lists audio,
+  // only when its Library's plugin declares audio-station (CORE-2772, CORE-3115).
+  const radioSeed = !offersStations
+    ? null
+    : audioID
+      ? ({ seedKind: "media", seedID: audioID } as const)
+      : isAudio && "entityID" in target
+        ? ({ seedKind: "entity", seedID: target.entityID } as const)
+        : null;
   const loadedCredits =
     creditRead && creditRead.identity === identity && creditRead.mediaID === audioID
       ? creditRead.credits
