@@ -162,11 +162,7 @@ async function mockSetupAtLibraryStep(
     { id: "filmtv", displayName: { en: "Film & TV" } },
   ],
 ): Promise<void> {
-  // A reload resumes at the Library step only when the wizard remembers that
-  // the plugin step finished in this tab (CORE-1604).
-  await page.addInitScript(() => {
-    window.sessionStorage.setItem("beamfall.setup.resumeStep", "library");
-  });
+  // A bootstrapped server resumes at the Library step (CORE-1605).
   await page.route("**/api/setup", async (route) => {
     await route.fulfill({
       contentType: "application/json",
