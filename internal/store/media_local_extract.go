@@ -197,6 +197,18 @@ const scanGroupedStillShape = `(m.media_class = 'image' AND NOT EXISTS (
 		      AND NOT ((sf.part_ordinal = 0 AND sf.part_role = '')
 		               OR (sf.version_label = '' AND sf.part_ordinal > 0 AND sf.part_role = 'motion'))))`
 
+// supersededInPlaceFile is a SQL predicate for a media_file row, aliased as
+// alias, whose bytes were replaced in place: it is missing and a live row of
+// the same Media holds its path under other bytes (CORE-0369). Such a row is
+// the old bytes' history, not another Version or Part, so reconcile neither
+// counts nor splits it.
+func supersededInPlaceFile(alias string) string {
+	return `(` + alias + `.missing_at_ms IS NOT NULL AND EXISTS (
+		    SELECT 1 FROM media_file successor
+		    WHERE successor.media_id = ` + alias + `.media_id AND successor.path = ` + alias + `.path
+		      AND successor.missing_at_ms IS NULL AND successor.content_fingerprint <> ` + alias + `.content_fingerprint))`
+}
+
 type reconcileGroupedFile struct {
 	mediaID            MediaID
 	mediaClass         string
@@ -239,16 +251,16 @@ func (s *Store) ReconcileStandaloneLibraryMedia(ctx context.Context, libraryID L
 		return err
 	}
 
-	const groupedQuery = `
+	groupedQuery := `
 		SELECT m.id, m.media_class, m.extra, m.title_identified,
 		       f.id, f.content_fingerprint, f.path, f.version_label, f.part_ordinal,
 		       f.missing_at_ms IS NOT NULL
 		FROM media m
-		JOIN media_file f ON f.media_id = m.id
+		JOIN media_file f ON f.media_id = m.id AND NOT ` + supersededInPlaceFile("f") + `
 		WHERE m.library_id = ?
 		  AND m.trashed_at_ms IS NULL
 		  AND (
-			(SELECT COUNT(*) FROM media_file allf WHERE allf.media_id = m.id) > 1
+			(SELECT COUNT(*) FROM media_file allf WHERE allf.media_id = m.id AND NOT ` + supersededInPlaceFile("allf") + `) > 1
 			OR EXISTS (
 			  SELECT 1 FROM media_file gf
 			  WHERE gf.media_id = m.id AND gf.missing_at_ms IS NULL
@@ -265,11 +277,11 @@ func (s *Store) ReconcileStandaloneLibraryMedia(ctx context.Context, libraryID L
 	if err := plane.reader.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM media m
-		JOIN media_file f ON f.media_id = m.id
+		JOIN media_file f ON f.media_id = m.id AND NOT `+supersededInPlaceFile("f")+`
 		WHERE m.library_id = ?
 		  AND m.trashed_at_ms IS NULL
 		  AND (
-			(SELECT COUNT(*) FROM media_file allf WHERE allf.media_id = m.id) > 1
+			(SELECT COUNT(*) FROM media_file allf WHERE allf.media_id = m.id AND NOT `+supersededInPlaceFile("allf")+`) > 1
 			OR EXISTS (
 			  SELECT 1 FROM media_file gf
 			  WHERE gf.media_id = m.id AND gf.missing_at_ms IS NULL
