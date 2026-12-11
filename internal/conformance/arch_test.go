@@ -78,7 +78,7 @@ var archWhitelist = map[string][]string{
 	"auth":              {"store"},
 	"beam":              {"store", "auth"},
 	"pairing":           {"store", "auth"},
-	"artwork":           {"store", "jobs", "ffmpeg"}, // CORE-2991: photo rotation travels as a context value the ffmpeg scaler reads
+	"artwork":           {"store", "jobs", "ffmpeg", "libencrypt"}, // CORE-2991: photo rotation travels as a context value the ffmpeg scaler reads
 	"genassets":         {"store", "jobs"},
 	"skipdetect":        {"store", "jobs", "ffmpeg"}, // skip-segment detector (ENR-7 / ADR-0048): byte-level intro/recap/credits detection over the generic relation graph; imports store (markers + sibling walk), jobs (the sweep handler), ffmpeg (the hardened chapter/fingerprint seam)
 	"scan":              {"store", "jobs", "ffmpeg"},
@@ -108,7 +108,7 @@ var archWhitelist = map[string][]string{
 	"web":          {},                     // leaf; the go:embed shim only
 	"remoteaccess": {"config"},             // direct-HTTPS/ACME + relay carrier; reads config, owns autocert (ADR-0012/0018/0025)
 	"moderation":   {"store", "jsonstate"}, // App Store Guideline 1.2 UGC substrate (NATIVEMGR-4): file-backed report/block/contact store; imports store only for its ProfileID/DeviceID id types (no schema/graph)
-	"server":       {"auth", "beam", "capabilities", "l10n", "manifest", "moderation", "oidc", "pairing", "mediahttp", "playback", "reveal", "searchquery", "store", "streamtoken", "web"},
+	"server":       {"auth", "beam", "capabilities", "l10n", "manifest", "moderation", "observability", "oidc", "pairing", "mediahttp", "playback", "reveal", "searchquery", "store", "streamtoken", "web"},
 }
 
 // archAnythingExcept lists packages whose §4 row is "anything except …".

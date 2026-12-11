@@ -985,7 +985,7 @@ func identifiedFieldTexts(bundle plugin.Bundle, spec plugin.ScraperSpec, result 
 // ScrapedMediaFields types the "media.<name>" values of one scraped result
 // against the bundle's declared Media fields, name-sorted. Unlike an
 // identification it carries no implied constants: the feed poller uses it to
-// persist per-item values without re-identifying the episode.
+// persist per-item values without re-identifying the item.
 func ScrapedMediaFields(bundle plugin.Bundle, scraperID string, result scrape.Result) []store.MediaField {
 	values := map[string]store.MediaField{}
 	mergeResultMediaFields(values, bundle.MediaFieldTypes(), scraperID, result)

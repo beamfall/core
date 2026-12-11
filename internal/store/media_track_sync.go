@@ -12,7 +12,7 @@ import (
 // ordinal's Index for sequenced music Media (a karaoke disc track, "03"). The
 // operator ordinal is authoritative for lookups; a manual edit to either side
 // is copied to the other in the same transaction, so the field's sort and the
-// Assign panel never show different track numbers.
+// Assign panel never disagree on track numbers.
 const MediaTrackField = "track"
 
 // syncOrdinalFromTrackTx copies a manual edit of the track field into the
