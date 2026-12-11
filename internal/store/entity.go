@@ -443,7 +443,8 @@ func (s *Store) EntitiesByKind(ctx context.Context, library LibraryID, kind stri
 // ToEntityID / ToMediaID must be set; re-upserting the same (from, name, to)
 // replaces the attributes and sort order. A "one"-cardinality write to a
 // Media target replaces any other source entity's row for the same relation
-// name on that Media.
+// name on that Media; a derived (hydrated) write leaves operator-locked and
+// local-sidecar rows alone.
 func (s *Store) UpsertEntityRelation(ctx context.Context, relation EntityRelation) error {
 	_, err := s.upsertEntityRelation(ctx, relation, false)
 	return err
@@ -522,7 +523,7 @@ func (s *Store) upsertEntityRelation(ctx context.Context, relation EntityRelatio
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM entity_relation
 			WHERE relation = ? AND to_media_id = ? AND from_entity_id <> ?
-			  AND (NOT ? OR operator_locked_at_ms IS NULL)
+			  AND (NOT ? OR (operator_locked_at_ms IS NULL AND writer IS NOT '`+LocalRelationWriter+`'))
 		`, relation.Name, relation.ToMediaID, relation.FromEntityID, hydrated); err != nil {
 			return false, err
 		}
@@ -539,7 +540,8 @@ func (s *Store) upsertEntityRelation(ctx context.Context, relation EntityRelatio
 // ReplaceMediaRelations rewrites the Media-target relations of one Media for
 // every relation name the given rows carry: the Media's previous rows under
 // each name are replaced in one transaction. Operator locks protect their
-// rows and block conflicting derived rows. Names absent from the input stay
+// rows and block conflicting derived rows, and rows a local sidecar owns
+// (LocalRelationWriter) survive the replace. Names absent from the input stay
 // as they are. Every row must target mediaID and the source Entities must
 // already exist on the Media's catalog plane.
 func (s *Store) ReplaceMediaRelations(ctx context.Context, mediaID MediaID, relations []EntityRelation) error {
@@ -612,7 +614,8 @@ func (s *Store) ReplaceMediaRelations(ctx context.Context, mediaID MediaID, rela
 	defer tx.Rollback()
 	for _, name := range names {
 		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM entity_relation WHERE relation = ? AND to_media_id = ? AND operator_locked_at_ms IS NULL`, name, mediaID,
+			`DELETE FROM entity_relation WHERE relation = ? AND to_media_id = ? AND operator_locked_at_ms IS NULL
+				AND writer IS NOT '`+LocalRelationWriter+`'`, name, mediaID,
 		); err != nil {
 			return err
 		}
