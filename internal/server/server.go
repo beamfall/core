@@ -85,12 +85,15 @@ type Server struct {
 	v1ScanEnqueue     V1ScanEnqueuer
 	v1Progress        V1ProgressRecorder
 	backupEncryptor   store.BackupIngestEncryptor
-	readiness         ReadinessProvider
-	sessions          SessionCountProvider
-	transcode         TranscodeCountProvider
-	library           LibrarySizeProvider
-	relayMetrics      RelayMetricsProvider
-	publicMetrics     bool
+	// uploadGrants holds the short-lived per-session grants that authorize
+	// backup upload chunk PUTs and finalize (CORE-4186).
+	uploadGrants  *backupUploadGrants
+	readiness     ReadinessProvider
+	sessions      SessionCountProvider
+	transcode     TranscodeCountProvider
+	library       LibrarySizeProvider
+	relayMetrics  RelayMetricsProvider
+	publicMetrics bool
 	// metricsScrapeDigest is the SHA-256 of this run's /metrics scrape
 	// credential; nil means none was established, which refuses every bearer.
 	metricsScrapeDigest []byte
@@ -292,6 +295,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s := &Server{
 		mux:             http.NewServeMux(),
 		accessClasses:   make(map[string]AccessClass),
+		uploadGrants:    newBackupUploadGrants(time.Now),
 		ffmpegSourceDir: ffmpegSourceDir,
 		manifest:        manifests,
 		playback:        playbackInfo,
@@ -1023,6 +1027,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var ok bool
 	w, r, ok = s.applyBaseURL(w, r)
 	if !ok {
+		return
+	}
+	if !backupUploadPathCanonical(r) {
+		writeError(w, r, http.StatusNotFound, "route not found")
 		return
 	}
 	if r.Method == http.MethodOptions && apiPath(r.URL.Path) {

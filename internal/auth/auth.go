@@ -501,6 +501,23 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 		noteCredentialRefusal(ctx, RefusalScopedKeyInvalid)
 		return Scope{}, err
 	}
+	return s.scopeFromVerifiedKey(ctx, verified)
+}
+
+// ScopeFromScopedKeyID re-resolves the Scope of the scoped key with this id,
+// for a short-lived credential minted from that key (a backup upload grant,
+// CORE-4186). A key revoked since, or a Profile disabled or outside its access
+// schedule, is refused exactly as a presented key would be.
+func (s *Service) ScopeFromScopedKeyID(ctx context.Context, id string) (Scope, error) {
+	verified, err := s.store.ActiveScopedAPIKey(ctx, id)
+	if err != nil {
+		noteCredentialRefusal(ctx, RefusalScopedKeyInvalid)
+		return Scope{}, err
+	}
+	return s.scopeFromVerifiedKey(ctx, verified)
+}
+
+func (s *Service) scopeFromVerifiedKey(ctx context.Context, verified store.ScopedAPIKey) (Scope, error) {
 	scope := Scope{
 		APIKeyID:   verified.ID,
 		APIScopes:  verified.Scopes,

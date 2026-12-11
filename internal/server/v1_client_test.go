@@ -94,17 +94,22 @@ func TestV1CatalogReadsAcceptDeviceSessions(t *testing.T) {
 }
 
 // TestV1AutomationRoutesRejectDeviceSessions keeps the automation routes
-// scoped-key only (ADR-0234 D1).
+// scoped-key only (ADR-0234 D1). An upload-grant route reads no Authorization
+// header at all, so a device session there is a missing credential (CORE-4186).
 func TestV1AutomationRoutesRejectDeviceSessions(t *testing.T) {
 	srv := newTestServer(t)
 	for _, route := range v1RouteContracts {
 		if slices.Contains(route.Credentials, V1CredentialDeviceSession) {
 			continue
 		}
-		path := strings.NewReplacer("{libraryID}", "library-local", "{mediaID}", "media-alpha").Replace(route.Pattern)
+		want := http.StatusForbidden
+		if slices.Equal(route.Credentials, []V1Credential{V1CredentialUploadGrant}) {
+			want = http.StatusUnauthorized
+		}
+		path := strings.NewReplacer("{libraryID}", "library-local", "{mediaID}", "media-alpha", "{uploadID}", testBackupUploadID).Replace(route.Pattern)
 		rec := v1DeviceRequest(t, srv, route.Method, path, `{}`, "", authorizeViewer)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("device session %s %s = %d, want 403: %s", route.Method, route.Pattern, rec.Code, rec.Body.String())
+		if rec.Code != want {
+			t.Errorf("device session %s %s = %d, want %d: %s", route.Method, route.Pattern, rec.Code, want, rec.Body.String())
 		}
 	}
 }

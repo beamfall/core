@@ -21,8 +21,9 @@ type V1RouteContract struct {
 	OperationID string `json:"operationID"`
 	Method      string `json:"method"`
 	Pattern     string `json:"pattern"`
-	// Scope is the API scope a scoped developer key must hold. It is empty
-	// for a route that does not accept scoped keys.
+	// Scope is the API scope a scoped developer key must hold. On an
+	// upload-grant route it is the scope the key that minted the grant must
+	// still hold. It is empty for a route that accepts neither.
 	Scope store.APIScope `json:"scope,omitempty"`
 	// Credentials lists the credential kinds the route accepts.
 	Credentials []V1Credential      `json:"credentials"`
@@ -43,12 +44,19 @@ const (
 	// a client app holds after pairing. The request acts as the Session's
 	// Profile, with its reveal state and library grants.
 	V1CredentialDeviceSession V1Credential = "deviceSession"
+	// V1CredentialUploadGrant is a short-lived grant that createBackupUpload or
+	// getBackupUpload minted for one upload session, sent in the
+	// X-Beamfall-Upload-Grant header (CORE-4186). It authorizes only that
+	// session's chunk PUTs and finalize and expires; the route's Scope is the
+	// one the minting key had to hold.
+	V1CredentialUploadGrant V1Credential = "uploadGrant"
 )
 
 var (
 	v1KeyOnly     = []V1Credential{V1CredentialScopedKey}
 	v1KeyOrDevice = []V1Credential{V1CredentialScopedKey, V1CredentialDeviceSession}
 	v1DeviceOnly  = []V1Credential{V1CredentialDeviceSession}
+	v1UploadGrant = []V1Credential{V1CredentialUploadGrant}
 )
 
 // V1ListBound records how an array-valued response field is kept bounded.
@@ -125,8 +133,8 @@ var v1RouteContracts = []V1RouteContract{
 	), Response: jsonMessage[v1BackupMediaResponse]()},
 	{OperationID: "createBackupUpload", Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Request: jsonMessage[v1BackupUploadCreateRequest](), Response: jsonMessage[v1BackupUploadResponse]()},
 	{OperationID: "getBackupUpload", Method: http.MethodGet, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Response: jsonMessage[v1BackupUploadResponse]()},
-	{OperationID: "putBackupUploadChunk", Method: http.MethodPut, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Request: binaryMessage(), Response: jsonMessage[v1BackupUploadResponse]()},
-	{OperationID: "finalizeBackupUpload", Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}/finalize", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Request: jsonMessage[v1BackupUploadFinalizeRequest](), Response: jsonMessage[v1BackupUploadResponse]()},
+	{OperationID: "putBackupUploadChunk", Method: http.MethodPut, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1UploadGrant, RevealClass: reveal.ContentJSON, Request: binaryMessage(), Response: jsonMessage[v1BackupUploadResponse]()},
+	{OperationID: "finalizeBackupUpload", Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}/finalize", Scope: store.ScopeBackup, Credentials: v1UploadGrant, RevealClass: reveal.ContentJSON, Request: jsonMessage[v1BackupUploadFinalizeRequest](), Response: jsonMessage[v1BackupUploadResponse]()},
 	{OperationID: "cancelBackupUpload", Method: http.MethodDelete, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON},
 	{OperationID: "subscribeEvents", Method: http.MethodGet, Pattern: "/v1/events", Scope: store.ScopeEventsSubscribe, Credentials: v1KeyOnly, RevealClass: reveal.EventFanout},
 }
