@@ -49,7 +49,10 @@ func TestFsManagedRenameJourney(t *testing.T) {
 		t.Fatalf("renameManagedPath errors: %+v", out.Errors)
 	}
 	newPath := filepath.Join(filepath.Dir(oldPath), "clip-renamed.mp4")
-	if got := out.Data.RenameManagedPath; got.Path != newPath || got.Kind != "file" {
+	// The mutation reports the resolved path, while the catalog keeps the
+	// scanner's spelling of the root, which differs when the root passes
+	// through a symlink (macOS /var -> /private/var; CORE-4439).
+	if got := out.Data.RenameManagedPath; !sameFile(t, got.Path, newPath) || got.Kind != "file" {
 		t.Fatalf("renameManagedPath = %+v, want file at %s", got, newPath)
 	}
 
@@ -67,6 +70,14 @@ func TestFsManagedRenameJourney(t *testing.T) {
 	if len(errs) != 0 || len(paths) != 1 || paths[0] != newPath {
 		t.Fatalf("catalog paths for %s after rename = %v (errors %v), want [%s]", mediaID, paths, errs, newPath)
 	}
+}
+
+// sameFile reports whether a and b resolve to the same existing path.
+func sameFile(t *testing.T, a, b string) bool {
+	t.Helper()
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
 }
 
 // findScannedMediaFile lists the Media directly in the scanned root over HTTP
