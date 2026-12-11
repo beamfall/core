@@ -86615,6 +86615,27 @@
                 }
               },
               {
+                "name": "title",
+                "shape": {
+                  "type": "string",
+                  "optional": true
+                }
+              },
+              {
+                "name": "artist",
+                "shape": {
+                  "type": "string",
+                  "optional": true
+                }
+              },
+              {
+                "name": "artworkURL",
+                "shape": {
+                  "type": "string",
+                  "optional": true
+                }
+              },
+              {
                 "name": "mediaClass",
                 "shape": {
                   "type": "string",
