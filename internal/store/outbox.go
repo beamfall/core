@@ -982,12 +982,18 @@ const (
 	// watched, watchlist or rating state by an explicit action, so its other
 	// sessions refresh the lists built from that state. It never names the item.
 	InvalidationReasonEngagementChanged = "engagement-changed"
+	// InvalidationReasonNotificationsChanged fires when an inbox notification
+	// row is created for a Profile, so its open sessions refresh the bell count
+	// and inbox. Content-free and Profile-gated: it names no notification or
+	// Library.
+	InvalidationReasonNotificationsChanged = "notifications-changed"
 )
 
 var invalidationReasons = map[string]bool{
 	InvalidationReasonAccessChanged:             true,
 	InvalidationReasonLibraryRestrictionChanged: true,
 	InvalidationReasonEngagementChanged:         true,
+	InvalidationReasonNotificationsChanged:      true,
 }
 
 // InvalidationReasonValid reports whether reason is a member of the closed

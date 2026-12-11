@@ -256,3 +256,45 @@ func TestPlaybackProgressInvalidatesSameProfileSessionsAndThrottles(t *testing.T
 		t.Fatalf("different Profile received finish invalidation: %s", managedBody)
 	}
 }
+
+func TestNotificationInvalidationDeliveredToRecipientProfileOnly(t *testing.T) {
+	srv, st := newTestServerWithStore(t)
+	ctx := context.Background()
+
+	events, err := st.ReadEventOutbox(ctx, 0, 1000)
+	if err != nil {
+		t.Fatalf("outbox: %v", err)
+	}
+	var cursor int64
+	if len(events) > 0 {
+		cursor = events[len(events)-1].Seq
+	}
+
+	if err := st.CreateNotification(ctx, store.Notification{
+		ID:                 "notif-sse-1",
+		RecipientProfileID: "profile-default",
+		Kind:               store.NotificationSystem,
+		Title:              "Private system notice",
+	}); err != nil {
+		t.Fatalf("CreateNotification: %v", err)
+	}
+
+	recipientBody := collectSSE(t, srv, func(req *http.Request) {
+		authorizeViewer(req)
+		req.Header.Set("Last-Event-ID", strconv.FormatInt(cursor, 10))
+	})
+	if !strings.Contains(recipientBody, "event: client.invalidate\n") || !strings.Contains(recipientBody, `"reason":"notifications-changed"`) {
+		t.Fatalf("recipient session missed notifications-changed invalidation: %s", recipientBody)
+	}
+	if strings.Contains(recipientBody, "notif-sse-1") || strings.Contains(recipientBody, "Private system notice") {
+		t.Fatalf("content-free invalidation leaked notification details: %s", recipientBody)
+	}
+
+	otherBody := collectSSE(t, srv, func(req *http.Request) {
+		authorizeManaged(req)
+		req.Header.Set("Last-Event-ID", strconv.FormatInt(cursor, 10))
+	})
+	if strings.Contains(otherBody, "client.invalidate") {
+		t.Fatalf("different Profile received notifications-changed invalidation: %s", otherBody)
+	}
+}

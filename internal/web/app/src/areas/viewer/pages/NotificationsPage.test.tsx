@@ -218,6 +218,17 @@ describe("NotificationsPage", () => {
     }
   });
 
+  it("refreshes immediately on beamfall:notifications-changed without advancing timers", async () => {
+    renderNotificationsPage();
+    await screen.findByText("More time requested");
+    vi.mocked(fetchNotifications).mockResolvedValue([inviteNotification, unreadNotification]);
+
+    window.dispatchEvent(new Event("beamfall:notifications-changed"));
+
+    expect(await screen.findByText("Join the party")).toBeVisible();
+    expect(screen.getByText("2 unread")).toBeVisible();
+  });
+
   it("offers Join only on a Watch Party invite", async () => {
     vi.mocked(fetchNotifications).mockResolvedValue([unreadNotification, inviteNotification]);
     renderNotificationsPage();

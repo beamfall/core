@@ -139,4 +139,46 @@ describe("engagement events", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
     expect(vi.mocked(subscribeEvents)).toHaveBeenCalledTimes(2);
   });
+
+  it("dispatches beamfall:notifications-changed on notifications-changed, fullRefresh, and reconnect without bumping engagement on notifications-changed", () => {
+    vi.mocked(subscribeEvents).mockClear();
+    const onNotificationsChanged = vi.fn();
+    window.addEventListener("beamfall:notifications-changed", onNotificationsChanged);
+    try {
+      renderHook(() => useEngagementEvents());
+      const [deliver, , onState] = vi.mocked(subscribeEvents).mock.calls[0]!;
+      const epoch = renderHook(() => useEngagementEpoch());
+      const read = () => epoch.result.current;
+      const send = (type: string, data = "{}") => {
+        deliver(new MessageEvent(type, { data }));
+        epoch.rerender();
+      };
+
+      const start = read();
+
+      // An engagement-changed frame bumps engagement and does not dispatch notifications-changed.
+      send("client.invalidate", JSON.stringify({ payload: { reason: "engagement-changed" } }));
+      expect(read()).toBe(start + 1);
+      expect(onNotificationsChanged).not.toHaveBeenCalled();
+
+      // A notifications-changed frame dispatches beamfall:notifications-changed and does not bump engagement.
+      send("client.invalidate", JSON.stringify({ payload: { reason: "notifications-changed" } }));
+      expect(onNotificationsChanged).toHaveBeenCalledTimes(1);
+      expect(read()).toBe(start + 1);
+
+      // A full refresh dispatches both.
+      send("client.fullRefresh");
+      expect(onNotificationsChanged).toHaveBeenCalledTimes(2);
+      expect(read()).toBe(start + 2);
+
+      // Reconnecting to live recovery dispatches both.
+      onState?.("reconnecting");
+      onState?.("live");
+      epoch.rerender();
+      expect(onNotificationsChanged).toHaveBeenCalledTimes(3);
+      expect(read()).toBe(start + 3);
+    } finally {
+      window.removeEventListener("beamfall:notifications-changed", onNotificationsChanged);
+    }
+  });
 });
