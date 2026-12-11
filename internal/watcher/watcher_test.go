@@ -625,3 +625,27 @@ func TestSymlinkRewalkDoesNotDoubleWatchArmedDirectory(t *testing.T) {
 		t.Fatalf("watchedCount = %d, want %d", got, liveBefore)
 	}
 }
+
+func TestObserveArmsWatchesWhenRootIsSymlink(t *testing.T) {
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "a", "b"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "lib")
+	if err := os.Symlink(target, root); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	be := newCountingBackend()
+	service := NewService(Options{NewWatcher: func() (watchBackend, error) { return be, nil }})
+	t.Cleanup(func() { _ = service.Close() })
+
+	if status := service.Observe("library-local", root); !status.Active {
+		t.Fatalf("status = %#v, want active", status)
+	}
+	if live := be.liveCount(); live != 3 {
+		t.Fatalf("live watches on symlinked root = %d, want 3 (root, a, a/b)", live)
+	}
+	if got := service.watchedCount("library-local", root); got != 3 {
+		t.Fatalf("watchedCount = %d, want 3", got)
+	}
+}
