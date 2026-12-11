@@ -104,6 +104,20 @@ func (f *unixRunFixture) send(t *testing.T, name string, body []byte) {
 	}
 }
 
+// sendRefused uploads to a socket whose peer check refuses the connection.
+// The run may close the socket before the body is written, so a write or close
+// error is the refusal racing the client, not a test failure (CORE-1577:
+// "write: broken pipe" under load); the caller asserts the refusal itself.
+func (f *unixRunFixture) sendRefused(t *testing.T, name string, body []byte) {
+	t.Helper()
+	conn, err := net.Dial("unix", filepath.Join(f.dir, name))
+	if err != nil {
+		t.Fatalf("dial %s: %v", name, err)
+	}
+	_, _ = conn.Write(body)
+	_ = conn.Close()
+}
+
 func (f *unixRunFixture) published(name string) bool {
 	if f.session.plaintext {
 		_, err := os.Lstat(filepath.Join(f.session.Dir(), testLiveRung, name))
@@ -183,7 +197,7 @@ func TestUnixOutputRefusesAnotherUserBySeam(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := startUnixRun(t, func(c *LiveRunConfig) { c.peerUID = peerUID })
-			f.send(t, liveInitName, testInitSegment())
+			f.sendRefused(t, liveInitName, testInitSegment())
 			if err := f.waitFailed(t); !errors.Is(err, errForbidden) {
 				t.Fatalf("run error = %v, want errForbidden", err)
 			}
