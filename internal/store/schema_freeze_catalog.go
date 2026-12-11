@@ -201,4 +201,9 @@ package store
 // CORE-3878 adds 0165_copy_peak_facts, measured copy-video HLS peak evidence
 // keyed by content fingerprint, read by playback decisions and written by a
 // background scan, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 161
+// CORE-4257 adds 0167_notification_preferences, a per-Profile kind × delivery
+// matrix read when a notification is created, and the watchlist arrival
+// container and seen tables written by a background pass. A partial index and
+// a media delete trigger cover watchlist-arrival rows only; neither table is
+// read on the entity-query hot path.
+const schemaFreezeCatalogMigrations = 162

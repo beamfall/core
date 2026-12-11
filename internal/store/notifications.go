@@ -57,6 +57,10 @@ const (
 	// carries no LibraryID: the item is checked against every member when the
 	// host approves.
 	NotificationWatchPartyRequest NotificationKind = "watch-party-request"
+	// NotificationWatchlistArrival tells a Profile that new ordered Media
+	// landed under a container on its watchlist (CORE-4257). Ref is the newest
+	// such Media and MediaCount how many arrived; see watchlist_arrivals.go.
+	NotificationWatchlistArrival NotificationKind = "watchlist-arrival"
 )
 
 // Notification is one inbox row addressed to a single recipient Profile.
@@ -88,6 +92,8 @@ type Notification struct {
 // address content the recipient hasn't revealed yet; the reveal filter is
 // enforced on READ (ListNotifications / UnreadNotificationCount), so a restricted
 // notification simply stays hidden until the recipient reveals.
+//
+// A kind the recipient keeps out of its inbox (CORE-4257) is not written.
 func (s *Store) CreateNotification(ctx context.Context, n Notification) error {
 	_, err := s.insertNotification(ctx, n, "")
 	return err
@@ -96,11 +102,22 @@ func (s *Store) CreateNotification(ctx context.Context, n Notification) error {
 // CreateRequestNotification persists an opaque inbox ID before it can be sent
 // to a push transport. The recipient, kind and request reference deduplicate
 // new rows. legacyID also matches rows written before inbox IDs were opaque.
-// A duplicate returns an empty ID so callers only dispatch newly inserted rows.
+// The returned ID is the one to push: it is empty for a duplicate, for a kind
+// the recipient keeps out of its inbox, and for a kind it does not want pushed
+// (CORE-4257), so callers only dispatch what the recipient asked for.
 func (s *Store) CreateRequestNotification(ctx context.Context, n Notification, legacyID string) (string, error) {
 	n.ID = rand.Text()
 	inserted, err := s.insertNotification(ctx, n, legacyID)
 	if !inserted || err != nil {
+		return "", err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return "", err
+	}
+	_, push, err := readNotificationDelivery(ctx, s.catalogR, n.RecipientProfileID, n.Kind)
+	if !push || err != nil {
 		return "", err
 	}
 	return n.ID, nil
@@ -132,13 +149,17 @@ func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID
 		INSERT INTO notification
 			(id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL
-		WHERE ? = '' OR NOT EXISTS (
+		WHERE (? = '' OR NOT EXISTS (
 			SELECT 1 FROM notification
 			WHERE recipient_profile_id = ? AND kind = ? AND (ref = ? OR id = ?)
+		)) AND NOT EXISTS (
+			SELECT 1 FROM notification_preference
+			WHERE profile_id = ? AND kind = ? AND inbox = 0
 		)
 	`, n.ID, string(n.RecipientProfileID), string(n.Kind), n.Title, n.Body,
 		string(n.LibraryID), n.Ref, createdMS,
-		legacyID, n.RecipientProfileID, n.Kind, n.Ref, legacyID)
+		legacyID, n.RecipientProfileID, n.Kind, n.Ref, legacyID,
+		n.RecipientProfileID, n.Kind)
 	if err != nil {
 		return false, err
 	}
@@ -327,7 +348,7 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 	}
 	certification, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
 	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")" + `
-		AND (kind <> 'subscription-new' OR EXISTS (
+		AND (kind NOT IN ('subscription-new', 'watchlist-arrival') OR EXISTS (
 			SELECT 1 FROM media m WHERE m.id = notification.ref AND m.library_id = notification.library_id
 			  AND m.trashed_at_ms IS NULL` + certification + `
 		))`

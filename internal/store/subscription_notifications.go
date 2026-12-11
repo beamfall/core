@@ -178,6 +178,13 @@ func (s *Store) recordSubscriptionNotifications(ctx context.Context, tx *sql.Tx,
 		if !prefs.Enabled {
 			continue
 		}
+		inbox, push, err := readNotificationDelivery(ctx, tx, profileID, NotificationSubscriptionNew)
+		if err != nil {
+			return nil, err
+		}
+		if !inbox {
+			continue
+		}
 		profile, err := readProfile(ctx, tx, profileID)
 		if err != nil {
 			return nil, err
@@ -234,7 +241,7 @@ func (s *Store) recordSubscriptionNotifications(ctx context.Context, tx *sql.Tx,
 		`, n.ID, n.RecipientProfileID, n.Kind, n.LibraryID, n.Ref, n.MediaCount, now.UnixMilli()); err != nil {
 			return nil, err
 		}
-		if !prefs.quietAt(now) {
+		if push && !prefs.quietAt(now) {
 			pushes = append(pushes, n)
 		}
 	}
