@@ -217,3 +217,46 @@ func TestSegmentMemoryRefusesEncryptedSession(t *testing.T) {
 		t.Fatal("an encrypted session accepted segment memory")
 	}
 }
+
+func TestSegmentMemoryStoresSegmentsExactSize(t *testing.T) {
+	t.Parallel()
+	m := NewSegmentMemory(1<<20, 1<<20)
+	dir, session, _ := memorySink(t, m)
+	rung := filepath.Join(dir, "r")
+
+	// Many small writes grow the staging buffer past len via append.
+	u := &memUpload{s: session, path: filepath.Join(rung, "small.m4s"), rel: filepath.Join("r", "small.m4s")}
+	m.mu.Lock()
+	m.pending[u.path] = struct{}{}
+	m.mu.Unlock()
+	for range 1000 {
+		if _, err := u.Write(bytes.Repeat([]byte("x"), 33)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := u.commit(); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	seg := m.files[u.path].data
+	m.mu.Unlock()
+	if len(seg) != 33000 || cap(seg) != len(seg) {
+		t.Fatalf("upload stored len=%d cap=%d, want cap == len", len(seg), cap(seg))
+	}
+
+	// Put copies a slice with large spare capacity.
+	big := append(make([]byte, 0, 1<<16), bytes.Repeat([]byte("y"), 1000)...)
+	path := filepath.Join(rung, "put.m4s")
+	if held, err := m.Put(dir, path, big); !held || err != nil {
+		t.Fatalf("Put = %v, %v", held, err)
+	}
+	m.mu.Lock()
+	seg = m.files[path].data
+	m.mu.Unlock()
+	if len(seg) != 1000 || cap(seg) != len(seg) {
+		t.Fatalf("Put stored len=%d cap=%d, want cap == len", len(seg), cap(seg))
+	}
+	if st := m.Stats(); st.Used != 34000 || st.StoredBytes != 34000 {
+		t.Fatalf("stats = %+v, want Used and StoredBytes 34000", st)
+	}
+}

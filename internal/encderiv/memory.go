@@ -56,8 +56,12 @@ type SegmentMemoryStats struct {
 
 type memSegment struct {
 	owner *memSession
-	data  []byte
-	mod   time.Time
+	// data is held exact-size (cap == len, within slack), so Used, which counts
+	// len(data), matches the heap. A reader opened before an eviction keeps
+	// its bytes alive after they leave Used; that overhang is bounded by the
+	// segments in flight to readers at the time.
+	data []byte
+	mod  time.Time
 }
 
 // memSession is one LiveSession's share of the store.
@@ -234,6 +238,7 @@ func (m *SegmentMemory) Put(dir, path string, data []byte) (bool, error) {
 	if m == nil {
 		return false, nil
 	}
+	data = exactSize(data) // copy outside the leaf lock
 	path = filepath.Clean(path)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -254,6 +259,16 @@ func (m *SegmentMemory) Put(dir, path string, data []byte) (bool, error) {
 	}
 	m.publishLocked(owner, path, data)
 	return true, nil
+}
+
+// exactSize returns data, or a copy with cap == len when data carries spare
+// capacity of more than 1/8 of its length (append and bytes.Buffer growth),
+// which the byte accounting does not see.
+func exactSize(data []byte) []byte {
+	if cap(data)-len(data) <= len(data)/8 {
+		return data
+	}
+	return append(make([]byte, 0, len(data)), data...)
 }
 
 func (m *SegmentMemory) reserveLocked(owner *memSession, n int64) bool {
@@ -441,6 +456,7 @@ func (u *memUpload) commit() error {
 		m.mu.Unlock()
 		return err
 	}
+	data := exactSize(u.buf) // copy outside the leaf lock
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.pending, u.path)
@@ -449,7 +465,7 @@ func (u *memUpload) commit() error {
 		u.reserved = 0
 		return ErrLiveSessionClosed
 	}
-	m.publishLocked(u.s.mem, u.path, u.buf)
+	m.publishLocked(u.s.mem, u.path, data)
 	u.buf, u.reserved = nil, 0
 	return nil
 }
