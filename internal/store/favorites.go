@@ -55,14 +55,21 @@ func (s *Store) SetMediaFavorite(ctx context.Context, profileID ProfileID, media
 	return catalog.Commit()
 }
 
-// favoriteItemsSQL backs the favorites Source: the Profile's favorited Media,
-// most recently favorited first (CORE-1635). Read-only over media_favorite.
+// favoriteItemsSQL backs the favorites Source: the Profile's favorited Media
+// (CORE-1635) and Entities (CORE-3322), most recently favorited first.
+// Read-only over media_favorite and entity_favorite; profileItemsSQL drops the
+// targets filter hides.
 func (s *Store) favoriteItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {
 	return s.profileItemsSQL(ctx, filter, `
-		SELECT 'media', media_id, 0
-		FROM media_favorite
-		WHERE profile_id = ?
-		ORDER BY favorited_at_ms DESC, media_id
+		WITH caller(profile_id) AS (SELECT ?)
+		SELECT kind, id, 0 FROM (
+			SELECT 'media' AS kind, f.media_id AS id, f.favorited_at_ms AS at
+			FROM media_favorite f JOIN caller c ON f.profile_id = c.profile_id
+			UNION ALL
+			SELECT 'entity', f.entity_id, f.favorited_at_ms
+			FROM entity_favorite f JOIN caller c ON f.profile_id = c.profile_id
+		)
+		ORDER BY at DESC, kind, id
 		LIMIT ? OFFSET ?
 	`, profileID, limit, offset)
 }

@@ -170,6 +170,8 @@ package store
 // Events 0037 (CORE-3619) adds the per-owner history token, erased deletion IDs
 // and the report event ledger; each is a point lookup by primary key, so no
 // benchmarked query shape changes.
+// Events 0038 (CORE-3322) adds entity_favorite, keyed by Profile and read only
+// by item state and the favorites Source, off the entity-query hot path.
 // Encrypted-library 0023 (CORE-3748) mirrors catalog 0155's activity outbox in
 // the owning Library plane, read only before activity reads.
 // Encrypted-library 0024 (CORE-2992) mirrors catalog 0158's Collection owner
@@ -189,6 +191,6 @@ package store
 // poll state on its plane, cascades unsubscribe there, and indexes the entry
 // lookups its downloads and retention use.
 const (
-	schemaFreezeEventsMigrations           = 37
+	schemaFreezeEventsMigrations           = 38
 	schemaFreezeEncryptedLibraryMigrations = 31
 )

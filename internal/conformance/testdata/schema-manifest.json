@@ -1840,6 +1840,11 @@
     "tier": "session"
   },
   {
+    "field": "setitemfavorite",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setjellyfincompat",
     "effect": "write",
     "tier": "admin"

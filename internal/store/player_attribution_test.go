@@ -48,6 +48,9 @@ func TestPlayerProfileEngagementWritersRefusePlayerProfile(t *testing.T) {
 	if err := st.SetItemRating(ctx, player.ID, ItemTarget{MediaID: "media-alpha"}, 8, all); err == nil {
 		t.Fatal("SetItemRating under player profile succeeded, want refusal")
 	}
+	if err := st.SetItemFavorite(ctx, player.ID, ItemTarget{MediaID: "media-alpha"}, true, all); err == nil {
+		t.Fatal("SetItemFavorite under player profile succeeded, want refusal")
+	}
 	if _, err := st.AppendEngagementEvent(ctx, EngagementEvent{
 		ProfileID: player.ID, MediaID: "media-alpha", Kind: "custom.counter", Value: 1,
 	}); err == nil {

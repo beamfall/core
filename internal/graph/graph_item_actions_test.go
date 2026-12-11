@@ -22,7 +22,7 @@ func (r *recordingWatchedObserver) Watched(t WatchedTransition) { r.seen = appen
 func itemActionCall(t *testing.T, handler http.Handler, authorize func(*http.Request), kind, field string, variables map[string]any) (ItemStateInfo, []graphError) {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
-		"query":     kind + " { " + field + " { id kind watched watchlisted rating } }",
+		"query":     kind + " { " + field + " { id kind watched watchlisted rating favorite } }",
 		"variables": variables,
 	})
 	if err != nil {
@@ -312,6 +312,49 @@ func TestSetWatchlistedAddsAndRemoves(t *testing.T) {
 	}
 }
 
+func TestSetItemFavoriteMediaAndEntity(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	ctx := context.Background()
+	for _, entity := range []store.Entity{
+		{ID: "entity-fav-album", LibraryID: "library-local", Kind: "album", Title: "Open Album"},
+		{ID: "entity-fav-hidden", LibraryID: "library-archive", Kind: "album", Title: "Hidden Album"},
+	} {
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, errs := itemActionCall(t, handler, authorizeViewer, "mutation", "setItemFavorite", map[string]any{"entityID": "entity-fav-album", "favorite": true})
+	if len(errs) != 0 || !state.Favorite || state.Kind != "entity" || state.ID != "entity-fav-album" {
+		t.Fatalf("setItemFavorite(entity) = %+v errors %v", state, errs)
+	}
+	state, errs = itemActionCall(t, handler, authorizeViewer, "mutation", "setItemFavorite", map[string]any{"mediaID": "media-alpha", "favorite": true})
+	if len(errs) != 0 || !state.Favorite || state.Kind != "media" {
+		t.Fatalf("setItemFavorite(media) = %+v errors %v", state, errs)
+	}
+	if fav, err := st.MediaFavorited(ctx, "profile-default", "media-alpha"); err != nil || !fav {
+		t.Fatalf("Media favourite is not the setFavorite bit: fav=%v err=%v", fav, err)
+	}
+	if state, errs := itemActionCall(t, handler, authorizeViewer, "query", "itemState", map[string]any{"entityID": "entity-fav-album"}); len(errs) != 0 || !state.Favorite {
+		t.Fatalf("itemState(entity) = %+v errors %v", state, errs)
+	}
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
+	items, err := st.SourceItems(ctx, filter, store.SourceQuery{Kind: "favorites", ProfileID: "profile-default"})
+	if err != nil || len(items) != 2 {
+		t.Fatalf("favorites Source = %+v err %v, want the Media and the Entity", items, err)
+	}
+	if _, errs := itemActionCall(t, handler, authorizeViewer, "mutation", "setItemFavorite", map[string]any{"entityID": "entity-fav-hidden", "favorite": true}); len(errs) == 0 {
+		t.Fatal("setItemFavorite accepted an Entity in a hidden Library")
+	}
+	state, errs = itemActionCall(t, handler, authorizeViewer, "mutation", "setItemFavorite", map[string]any{"entityID": "entity-fav-album", "favorite": false})
+	if len(errs) != 0 || state.Favorite {
+		t.Fatalf("clear = %+v errors %v", state, errs)
+	}
+	if _, errs := itemActionCall(t, handler, authorizeViewer, "mutation", "setItemFavorite", map[string]any{"entityID": "entity-fav-album"}); len(errs) == 0 {
+		t.Fatal("setItemFavorite accepted a call with no favorite value")
+	}
+}
+
 func TestSetRatingSetsClearsAndValidates(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -381,12 +424,12 @@ func TestSetContinueWatchingHiddenRemovesAndRestoresKeepingProgress(t *testing.T
 func TestItemActionsRefuseHiddenAndMalformedTargets(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
-	hidden := map[string]any{"mediaID": "media-archive", "watched": true, "watchlisted": true, "rating": 5, "hidden": true}
-	for _, call := range [][2]string{{"mutation", "setWatched"}, {"mutation", "setWatchlisted"}, {"mutation", "setRating"}, {"mutation", "setContinueWatchingHidden"}, {"query", "itemState"}} {
+	hidden := map[string]any{"mediaID": "media-archive", "watched": true, "watchlisted": true, "rating": 5, "hidden": true, "favorite": true}
+	for _, call := range [][2]string{{"mutation", "setWatched"}, {"mutation", "setWatchlisted"}, {"mutation", "setRating"}, {"mutation", "setItemFavorite"}, {"mutation", "setContinueWatchingHidden"}, {"query", "itemState"}} {
 		if _, errs := itemActionCall(t, handler, authorizeViewer, call[0], call[1], hidden); len(errs) == 0 {
 			t.Fatalf("%s accepted a Media in a hidden Library", call[1])
 		}
-		if _, errs := itemActionCall(t, handler, authorizeViewer, call[0], call[1], map[string]any{"watched": true, "watchlisted": true, "rating": 5, "hidden": true}); len(errs) == 0 {
+		if _, errs := itemActionCall(t, handler, authorizeViewer, call[0], call[1], map[string]any{"watched": true, "watchlisted": true, "rating": 5, "hidden": true, "favorite": true}); len(errs) == 0 {
 			t.Fatalf("%s accepted a call with no target", call[1])
 		}
 	}

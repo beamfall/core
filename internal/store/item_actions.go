@@ -66,6 +66,9 @@ type ItemState struct {
 	Watched     bool
 	Watchlisted bool
 	Rating      int
+	// Favorite is the Profile's favourite: media_favorite for a Media item,
+	// entity_favorite for an Entity (CORE-3322).
+	Favorite bool
 }
 
 type itemMedia struct {
@@ -487,7 +490,57 @@ func (s *Store) SetItemRating(ctx context.Context, profileID ProfileID, target I
 	return err
 }
 
-// ItemStateFor returns profileID's watched, watchlist and rating state for
+// SetItemFavorite sets or clears profileID's favourite for one visible Media
+// or Entity. A Media target writes media_favorite through SetMediaFavorite, the
+// same bit setFavorite and retention keep use. An Entity target writes
+// entity_favorite; its visibility check runs before both paths, so a hidden
+// Entity is indistinguishable from a missing one and a relocked caller cannot
+// clear a hidden row.
+func (s *Store) SetItemFavorite(ctx context.Context, profileID ProfileID, target ItemTarget, favorite bool, filter LibraryFilter) error {
+	// Authority face: a favourite is engagement, which is main-authored. An
+	// Attached node refuses.
+	if err := s.guardAuthority(serverrole.FaceEngagement); err != nil {
+		return err
+	}
+	if profileID == "" {
+		return ValidationError("profile ID is required")
+	}
+	kind, id, err := target.kindAndID()
+	if err != nil {
+		return err
+	}
+	if kind == ItemTargetMedia {
+		return s.SetMediaFavorite(ctx, profileID, target.MediaID, favorite, filter)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	if err := s.ensureNotPlayerProfileLocked(ctx, profileID); err != nil {
+		return err
+	}
+	if err := s.itemTargetVisibleLocked(ctx, target, filter); err != nil {
+		return err
+	}
+	if favorite {
+		// Re-favouriting bumps the time, as a Media favourite does.
+		_, err = s.eventsW.ExecContext(ctx, `
+			INSERT INTO entity_favorite(profile_id, entity_id, favorited_at_ms)
+			VALUES (?, ?, ?)
+			ON CONFLICT(profile_id, entity_id) DO UPDATE SET
+			  favorited_at_ms = excluded.favorited_at_ms
+		`, profileID, id, timeToMillis(time.Now().UTC()))
+		return err
+	}
+	_, err = s.eventsW.ExecContext(ctx, `
+		DELETE FROM entity_favorite
+		WHERE profile_id = ? AND entity_id = ?
+	`, profileID, id)
+	return err
+}
+
+// ItemStateFor returns profileID's watched, watchlist, rating and favourite state for
 // one visible Media or Entity. An Entity reads as watched only when its tree
 // holds at least one visible Media and every one of them is watched.
 func (s *Store) ItemStateFor(ctx context.Context, profileID ProfileID, target ItemTarget, filter LibraryFilter) (ItemState, error) {
@@ -544,6 +597,15 @@ func (s *Store) itemStateLocked(ctx context.Context, events itemStateQueryer, pr
 		return ItemState{}, err
 	}
 	state.Watchlisted = err == nil
+	favoriteQuery := `SELECT 1 FROM media_favorite WHERE profile_id = ? AND media_id = ?`
+	if kind == ItemTargetEntity {
+		favoriteQuery = `SELECT 1 FROM entity_favorite WHERE profile_id = ? AND entity_id = ?`
+	}
+	err = events.QueryRowContext(ctx, favoriteQuery, profileID, id).Scan(&one)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ItemState{}, err
+	}
+	state.Favorite = err == nil
 	err = events.QueryRowContext(ctx, `
 		SELECT rating FROM item_rating
 		WHERE profile_id = ? AND target_kind = ? AND target_id = ?

@@ -1745,6 +1745,11 @@
     "tier": "session"
   },
   {
+    "field": "setitemfavorite",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setlibraryaiindexing",
     "effect": "write",
     "tier": "admin"

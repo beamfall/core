@@ -250,6 +250,7 @@ var resultTypes = map[string]any{
 	"metadatacredits":                    []MetadataAttributionInfo{},
 	"setwatched":                         ItemStateInfo{},
 	"setwatchlisted":                     ItemStateInfo{},
+	"setitemfavorite":                    ItemStateInfo{},
 	"setrating":                          ItemStateInfo{},
 	"setcontinuewatchinghidden":          ItemStateInfo{},
 	"setfavorite":                        MediaInfo{},

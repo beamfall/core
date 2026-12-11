@@ -1862,6 +1862,7 @@
       "effect": "read",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -2537,6 +2538,7 @@
         "complete",
         "connections",
         "engagementEvents",
+        "entityFavorites",
         "excludedLibraries",
         "exclusionMessage",
         "exportedAt",
@@ -5201,6 +5203,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -5365,6 +5368,19 @@
         "mediaView",
         "modes",
         "nextChangeAt"
+      ]
+    },
+    {
+      "field": "setitemfavorite",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "favorite",
+        "id",
+        "kind",
+        "rating",
+        "watched",
+        "watchlisted"
       ]
     },
     {
@@ -5785,6 +5801,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -5977,6 +5994,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",
@@ -5989,6 +6007,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "favorite",
         "id",
         "kind",
         "rating",

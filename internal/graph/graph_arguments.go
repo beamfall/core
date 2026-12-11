@@ -1160,6 +1160,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "route", Kind: "string"},
 		{Name: "subscriptionID", Kind: "string"},
 	},
+	"setitemfavorite": {
+		{Name: "entityID", Kind: "string", Optional: true},
+		{Name: "favorite", Kind: "boolean"},
+		{Name: "mediaID", Kind: "string", Optional: true},
+	},
 	"setlibraryaiindexing": {
 		{Name: "enabled", Kind: "boolean"},
 		{Name: "libraryID", Kind: "string"},
