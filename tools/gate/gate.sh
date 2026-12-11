@@ -1241,6 +1241,7 @@ run_support_orchestration_tests() {
     python3 script/gate_slot_test.py &&
     python3 tools/gate/gate_latest_test.py &&
     tools/gate/web_runner_test.sh &&
+    tools/gate/design-token-drift_test.sh &&
     script/ui_catalog_test.sh &&
     tools/gate/race_short_cache_test.sh &&
     tools/gate/gate_rerun_test.sh &&
