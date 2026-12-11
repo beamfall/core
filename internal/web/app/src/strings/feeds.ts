@@ -44,7 +44,7 @@ export const feedStrings = {
       "Keeps the newest entries downloaded. The rest stream when you play them.",
     feedsPolicyNewOnlyHint: "Downloads entries published from now on.",
     feedsPolicyStreamOnlyHint: "Downloads nothing. Every entry streams when you play it.",
-    feedsPolicyEverythingHint: "Downloads the whole catalogue.",
+    feedsPolicyEverythingHint: "Downloads the whole catalog.",
     feedsPolicyFor: "Downloads for {title}",
     feedsEverythingTitle: "Download everything?",
     feedsEverythingBody:
