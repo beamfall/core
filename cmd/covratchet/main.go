@@ -121,10 +121,17 @@ func retainDiagnostics(dir string, m *measurement) {
 
 type coverageRunner func(profile string) ([]byte, error)
 
+// coverageTestTimeout replaces go test's 10m default, which is a hang detector,
+// not a budget: under coverage internal/app, internal/graph and internal/store
+// each take about 10m on a loaded Linux gate host (CORE-1577), so the default
+// turned slow-but-healthy runs red with "test timed out after 10m0s".
+const coverageTestTimeout = "30m"
+
 // measureCoverage runs `go test -coverprofile` and returns per-package coverage.
 func measureCoverage() (*measurement, error) {
 	return measureCoverageWith(func(profile string) ([]byte, error) {
-		cmd := exec.Command("go", "test", "-coverprofile="+profile, "./...")
+		// #nosec G204 -- fixed go test argv; profile is the process-created temp file.
+		cmd := exec.Command("go", "test", "-timeout="+coverageTestTimeout, "-coverprofile="+profile, "./...")
 		return cmd.CombinedOutput()
 	})
 }
