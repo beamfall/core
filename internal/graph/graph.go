@@ -1673,6 +1673,8 @@ func extensionRequestOnlyOperation(fields map[string]bool) bool {
 
 // ServeHTTP implements the starter GraphQL JSON-over-HTTP contract.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Errors and some fields render in the negotiated locale (CORE-2124).
+	w.Header().Add("Vary", "Accept-Language")
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		writeGraphError(w, http.StatusMethodNotAllowed, ErrorCodeInvalid, "method not allowed")
@@ -1783,7 +1785,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	resp := h.execute(r.Context(), scope, req, plan)
+	resp := h.execute(h.withProfileLocale(r, scope), scope, req, plan)
 	// Dispatch has run: the outcome records must land even if the client has
 	// since gone away, or the trail keeps an attempt with no finish.
 	auditCtx, cancelAudit := postDispatchAuditContext(r.Context())
@@ -7578,6 +7580,25 @@ func (h *Handler) setClientPref(ctx context.Context, scope auth.Scope, req reque
 		Value:     value,
 		UpdatedAt: now.Format(time.RFC3339),
 	}, nil
+}
+
+// withProfileLocale makes the Profile's stored interface language the first
+// choice for server-rendered text, ahead of Accept-Language (CORE-2124). The
+// preference is read only if something localizes; a failed read falls back
+// to Accept-Language.
+func (h *Handler) withProfileLocale(r *http.Request, scope auth.Scope) context.Context {
+	ctx := r.Context()
+	if h.store == nil || scope.ProfileID == "" {
+		return ctx
+	}
+	return l10n.WithPreference(ctx, r.Header.Get("Accept-Language"), func() string {
+		value, err := h.store.ClientPref(ctx, scope.ProfileID, store.ProfileLanguagePrefKey)
+		if err != nil {
+			slog.Debug("profile language preference unreadable", "error", err)
+			return ""
+		}
+		return value
+	})
 }
 
 // clientPrefs lists every stored preference for the session's Profile.

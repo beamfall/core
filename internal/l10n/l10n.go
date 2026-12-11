@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/language"
 )
@@ -169,10 +170,26 @@ func WithLocale(ctx context.Context, locale string) context.Context {
 	return context.WithValue(ctx, localeKey{}, locale)
 }
 
-// FromContext returns the locale WithLocale stored, or the source locale.
+// WithPreference returns ctx whose locale is negotiated on first use from the
+// stored profile preference, then acceptLanguage (CORE-2124). preference runs
+// at most once, and only when something renders server text, so a request
+// that localizes nothing never reads it.
+func WithPreference(ctx context.Context, acceptLanguage string, preference func() string) context.Context {
+	return context.WithValue(ctx, localeKey{}, sync.OnceValue(func() string {
+		return Negotiate(preference(), acceptLanguage)
+	}))
+}
+
+// FromContext returns the locale WithLocale or WithPreference stored, or the
+// source locale.
 func FromContext(ctx context.Context) string {
-	if locale, ok := ctx.Value(localeKey{}).(string); ok && locale != "" {
-		return locale
+	switch locale := ctx.Value(localeKey{}).(type) {
+	case string:
+		if locale != "" {
+			return locale
+		}
+	case func() string:
+		return locale()
 	}
 	return Source()
 }

@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/store"
@@ -179,5 +181,37 @@ func TestSubscriptionNotificationQuietHoursErrorIsLocalized(t *testing.T) {
 				t.Fatalf("errors=%+v, want %q", resp.Errors, want)
 			}
 		})
+	}
+}
+
+// CORE-2124: the Profile's stored interface language outranks the request's
+// Accept-Language for server-rendered text, and the response varies on it.
+func TestProfileLanguagePreferenceOutranksAcceptLanguage(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	ctx := context.Background()
+	if err := st.CreateNotification(ctx, store.Notification{
+		ID: "l10n-pref", Kind: store.NotificationWatchPartyInvite, RecipientProfileID: "profile-default",
+		Title: storedNotificationTitle(store.NotificationWatchPartyInvite),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetClientPref(ctx, "profile-default", store.ProfileLanguagePrefKey, "fr-CA", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(`{"query":"{ notifications { id title } }"}`)))
+	req.Header.Set("Accept-Language", "de")
+	authorizeViewer(req)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var resp notificationsResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v; body=%s", err, rec.Body.String())
+	}
+	if len(resp.Data.Notifications) != 1 || resp.Data.Notifications[0].Title != "Invitation Watch Party" {
+		t.Fatalf("notifications = %+v, want the French title", resp.Data.Notifications)
+	}
+	if vary := rec.Header().Values("Vary"); !slices.Contains(vary, "Accept-Language") {
+		t.Fatalf("Vary = %q, want Accept-Language", vary)
 	}
 }

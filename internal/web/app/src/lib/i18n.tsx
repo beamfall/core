@@ -1,5 +1,6 @@
-import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { OFFERED_LOCALE_TAGS, SOURCE_LOCALE } from "@/l10n/locales";
+import { setRequestLocale } from "@/lib/api";
 import { isCatalogLocale, type Locale, STRINGS, type StringKey } from "@/strings";
 import { expandText } from "@/test/pseudo";
 
@@ -11,7 +12,10 @@ import { expandText } from "@/test/pseudo";
 interface I18nValue {
   locale: Locale;
   displayLocale: string;
-  setLocale: (locale: Locale) => void;
+  /** The language the Profile chose, or null when the browser's languages decide. */
+  chosenLocale: Locale | null;
+  /** Show `locale` and name it to Core; null goes back to the browser's languages. */
+  setLocale: (locale: Locale | null) => void;
   t: (key: StringKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -21,6 +25,16 @@ const FALLBACK_LOCALE = SOURCE_LOCALE as Locale;
 export interface LocalePreference {
   locale: Locale;
   displayLocale: string;
+  chosen?: boolean;
+}
+
+/** The client preference holding a Profile's chosen interface language; Core reads it too. */
+export const INTERFACE_LANGUAGE_PREF_KEY = "profile.language";
+
+/** The offered catalog locale `tag` names exactly, if any (a stored Profile choice). */
+export function offeredLocale(tag: string | undefined): Locale | null {
+  if (!tag) return null;
+  return OFFERED_LOCALE_TAGS.includes(tag) && isCatalogLocale(tag) ? tag : null;
 }
 
 /** Pick the first browser language whose catalog is offered. `offered` defaults to the shared
@@ -252,11 +266,20 @@ export function I18nProvider({
     return resolveBrowserLocalePreference();
   });
 
+  const setLocale = useCallback((locale: Locale | null) => {
+    // Set before the re-render so the next request already names the choice.
+    setRequestLocale(locale ?? undefined);
+    setPreference(
+      locale ? { locale, displayLocale: locale, chosen: true } : resolveBrowserLocalePreference(),
+    );
+  }, []);
+
   const value = useMemo<I18nValue>(() => {
     const table = STRINGS[preference.locale] ?? STRINGS[FALLBACK_LOCALE];
     return {
       locale: preference.locale,
       displayLocale: preference.displayLocale,
+      chosenLocale: preference.chosen ? preference.locale : null,
       setLocale,
       t: (key, vars) => {
         const raw = table[key] ?? STRINGS[FALLBACK_LOCALE][key] ?? String(key);
@@ -269,13 +292,9 @@ export function I18nProvider({
         return import.meta.env.MODE === "pseudo-stress" ? expandText(text) : text;
       },
     };
-  }, [preference]);
+  }, [preference, setLocale]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
-
-  function setLocale(locale: Locale) {
-    setPreference({ locale, displayLocale: locale });
-  }
 }
 
 export function useI18n(): I18nValue {

@@ -8,6 +8,7 @@ import { ShellErrorBoundary } from "@/components/chrome/ErrorBoundary";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { handOffSplash } from "@/lib/brandSplash";
 import { I18nProvider } from "@/lib/i18n";
+import { LanguagePrefsSync } from "@/lib/LanguagePrefsSync";
 import { registerServiceWorker } from "@/lib/pwa";
 import { RegisterProvider } from "@/lib/register";
 import { SessionProvider } from "@/lib/session";
@@ -39,6 +40,7 @@ function render() {
               <RegisterProvider>
                 <SessionProvider>
                   <ThemePrefsSync />
+                  <LanguagePrefsSync />
                   <AssignInterruptionNotice>
                     <App />
                   </AssignInterruptionNotice>

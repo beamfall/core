@@ -193,6 +193,26 @@ func TestContextLocale(t *testing.T) {
 	}
 }
 
+// CORE-2124: a stored preference wins over Accept-Language, is read once,
+// and is not read at all when nothing localizes.
+func TestWithPreferenceIsLazyAndRanksFirst(t *testing.T) {
+	calls := 0
+	preference := func() string { calls++; return "pt-BR" }
+	ctx := WithPreference(context.Background(), "de", preference)
+	if calls != 0 {
+		t.Fatalf("preference read %d times before use", calls)
+	}
+	if got := FromContext(ctx); got != "pt" {
+		t.Fatalf("FromContext = %q, want pt", got)
+	}
+	if got := FromContext(ctx); got != "pt" || calls != 1 {
+		t.Fatalf("second FromContext = %q after %d reads", got, calls)
+	}
+	if got := FromContext(WithPreference(context.Background(), "de", func() string { return "" })); got != "de" {
+		t.Fatalf("FromContext(no preference) = %q, want de", got)
+	}
+}
+
 func TestTextFillsPlaceholdersAndFallsBack(t *testing.T) {
 	if got, want := Text("de", LibraryRootNotFolder, Args{"path": "/m/{x}"}), "/m/{x} ist eine Datei, kein Ordner."; got != want {
 		t.Fatalf("Text(de) = %q, want %q", got, want)
