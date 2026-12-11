@@ -37,6 +37,58 @@ function findDuplicateStringKeys(shards: Iterable<readonly [string, string]>): s
   return duplicates;
 }
 
+function findBritishEnglishSpellings(shards: Iterable<readonly [string, string]>): string[] {
+  const spellingPairs: ReadonlyArray<readonly [RegExp, string, string]> = [
+    [/\bfavourit\w*/i, "favourite", "favorite"],
+    [/\bcolour\w*/i, "colour", "color"],
+    [/\bcatalogue\w*/i, "catalogue", "catalog"],
+    [/\bvisualis(?:e|er)\w*/i, "visualise/visualiser", "visualize/visualizer"],
+    [/\borganis\w*/i, "organise", "organize"],
+    [/\bcustomis\w*/i, "customise", "customize"],
+    [/\bpersonalis\w*/i, "personalise", "personalize"],
+    [/\banalys(?:e|ed|es|ing)\b/i, "analyse", "analyze"],
+    [/\bbehaviour\w*/i, "behaviour", "behavior"],
+    [/\bcentre\w*/i, "centre", "center"],
+    [/\blicenc\w*/i, "licence", "license"],
+  ];
+  const violations: string[] = [];
+
+  for (const [file, text] of shards) {
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const shard = basename(file);
+    function visit(node: ts.Node) {
+      if (
+        ts.isPropertyAssignment(node) &&
+        ((ts.isIdentifier(node.name) && node.name.text === "en") ||
+          (ts.isStringLiteral(node.name) && node.name.text === "en")) &&
+        ts.isObjectLiteralExpression(node.initializer)
+      ) {
+        for (const prop of node.initializer.properties) {
+          if (ts.isPropertyAssignment(prop) && ts.isStringLiteralLike(prop.initializer)) {
+            const key =
+              ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)
+                ? prop.name.text
+                : prop.name.getText(source);
+            const value = prop.initializer.text;
+            for (const [pattern, british, american] of spellingPairs) {
+              const match = pattern.exec(value);
+              if (match) {
+                violations.push(
+                  `${shard}:${key} contains "${match[0]}" (${british} -> ${american})`,
+                );
+              }
+            }
+          }
+        }
+        return;
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  return violations;
+}
+
 describe("localized string sources", () => {
   const sourceDirectory = resolve(process.cwd(), "src");
   const shardDirectory = resolve(sourceDirectory, "strings");
@@ -72,6 +124,11 @@ describe("localized string sources", () => {
       ).toEqual(["transcodeAutomatic: settings-help.ts and sessions-updates.ts"]);
     },
   );
+
+  it("uses American spelling consistently in English string values", () => {
+    const shards = shardFiles.map((file) => [file, readFileSync(file, "utf8")] as const);
+    expect(findBritishEnglishSpellings(shards)).toEqual([]);
+  });
 
   it("keeps every authored registry source within 20 KB and 600 lines", () => {
     for (const file of sourceFiles) {

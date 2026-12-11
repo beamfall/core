@@ -16,9 +16,9 @@ export const whosWatchingStrings = {
     whosWatchingBack: "Choose another profile",
     avatarHeading: "Avatar",
     avatarLead:
-      "Upload a picture, or pick an icon and a colour. Everyone sees it on the Who's watching screen.",
+      "Upload a picture, or pick an icon and a color. Everyone sees it on the Who's watching screen.",
     avatarPictureGroup: "Icon",
-    avatarToneGroup: "Colour",
+    avatarToneGroup: "Color",
     avatarSaveFailed: "Could not save the avatar. Try again.",
     avatarPictureInitial: "My initial",
     avatarPictureRocket: "Rocket",

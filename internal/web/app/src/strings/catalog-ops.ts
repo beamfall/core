@@ -2,6 +2,7 @@
 // source size limit (strings.sources.test.ts). Spread once per locale in catalog.ts.
 import { backupKeyStrings } from "./backup-key";
 import { backupOpsStrings } from "./backup-ops";
+import { backupOpsGateStrings } from "./backup-ops-gate";
 import { backupRetentionStrings } from "./backup-retention";
 import { backupRetentionExportStrings } from "./backup-retention-export";
 import { backupRetentionHistoryStrings } from "./backup-retention-history";
@@ -21,6 +22,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.en,
     ...backupKeyStrings.en,
     ...backupOpsStrings.en,
+    ...backupOpsGateStrings.en,
   },
   fr: {
     ...consoleAccessStrings.fr,
@@ -32,6 +34,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.fr,
     ...backupKeyStrings.fr,
     ...backupOpsStrings.fr,
+    ...backupOpsGateStrings.fr,
   },
   de: {
     ...consoleAccessStrings.de,
@@ -43,6 +46,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.de,
     ...backupKeyStrings.de,
     ...backupOpsStrings.de,
+    ...backupOpsGateStrings.de,
   },
   es: {
     ...consoleAccessStrings.es,
@@ -54,6 +58,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.es,
     ...backupKeyStrings.es,
     ...backupOpsStrings.es,
+    ...backupOpsGateStrings.es,
   },
   pt: {
     ...consoleAccessStrings.pt,
@@ -65,5 +70,6 @@ export const opsStrings = {
     ...backupRetentionExportStrings.pt,
     ...backupKeyStrings.pt,
     ...backupOpsStrings.pt,
+    ...backupOpsGateStrings.pt,
   },
 } as const;

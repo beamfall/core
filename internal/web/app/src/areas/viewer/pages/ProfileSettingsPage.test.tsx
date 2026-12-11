@@ -430,7 +430,7 @@ describe("ProfileSettingsPage", () => {
     expect(screen.queryByRole("switch", { name: "Auto-reclaim watched Offline Packs" })).toBeNull();
     expect(screen.queryByLabelText("Theme")).toBeNull();
     expect(screen.queryByLabelText("Color scheme")).toBeNull();
-    expect(screen.queryByRole("group", { name: "Colour" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Color" })).toBeNull();
     expect(screen.getByText(/set by the person who runs the server/i)).toBeInTheDocument();
   });
 
@@ -448,7 +448,7 @@ describe("ProfileSettingsPage", () => {
   });
 
   function tones() {
-    const group = screen.getByRole("group", { name: "Colour" });
+    const group = screen.getByRole("group", { name: "Color" });
     return Array.from(group.querySelectorAll<HTMLInputElement>("input[type=radio]"));
   }
 
@@ -461,7 +461,7 @@ describe("ProfileSettingsPage", () => {
       refreshProfiles,
     } as unknown as ReturnType<typeof useSession>);
     renderPage();
-    await screen.findByRole("group", { name: "Colour" });
+    await screen.findByRole("group", { name: "Color" });
     const target = tones().findIndex((tone) => !tone.checked);
 
     await user.click(tones()[target]);
@@ -476,7 +476,7 @@ describe("ProfileSettingsPage", () => {
     const user = userEvent.setup();
     vi.mocked(setClientPref).mockRejectedValueOnce(new Error("boom"));
     renderPage();
-    await screen.findByRole("group", { name: "Colour" });
+    await screen.findByRole("group", { name: "Color" });
     const before = tones().findIndex((tone) => tone.checked);
     const target = tones().findIndex((tone) => !tone.checked);
 
