@@ -2700,6 +2700,40 @@ func TestScanStoresFingerprintHashes(t *testing.T) {
 	}
 }
 
+// TestScanStoresImagePHash: a still image gets its perceptual hash from its
+// own pixels in pure Go, with no prober or frame grabber (CORE-0308).
+func TestScanStoresImagePHash(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "photo.jpg")
+	writeImageFile(t, path, photoImage(320, 240, 1.0), 90)
+	settled := time.Now().Add(-time.Hour) // past the file-stability window
+	if err := os.Chtimes(path, settled, settled); err != nil {
+		t.Fatal(err)
+	}
+	want, err := ImagePHash(context.Background(), path)
+	if err != nil {
+		t.Fatalf("ImagePHash: %v", err)
+	}
+	st := storetest.Open(t)
+	result, err := Scan(context.Background(), st, nil, nil, nil, nil, nil, Request{
+		LibraryID: "library-local",
+		Root:      root,
+	})
+	if err != nil {
+		t.Fatalf("Scan returned error: %v", err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("imported %d files, want 1", len(result.Files))
+	}
+	file, err := st.PrimaryMediaFile(context.Background(), result.Files[0].MediaID, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
+	if err != nil {
+		t.Fatalf("PrimaryMediaFile returned error: %v", err)
+	}
+	if file.PHash != want {
+		t.Fatalf("PHash = %q, want %q", file.PHash, want)
+	}
+}
+
 func TestScanWithoutGrabberStillStoresOSHash(t *testing.T) {
 	root := t.TempDir()
 	writeScanFile(t, root, "clip.mp4", []byte{0xFF, 0x01, 0x02})

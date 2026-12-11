@@ -154,7 +154,15 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 	}
 	t.oshash = oshash
 	t.probeFile(ctx, prober)
-	if grabber != nil && t.probe.hasVideo {
+	if imageClassForPath(t.path) {
+		// Still images hash their own pixels in pure Go, no FFmpeg needed
+		// (CORE-0308); an undecodable container leaves phash empty.
+		if phash, phashErr := ImagePHash(ctx, t.path); phashErr == nil {
+			t.phash = phash
+		} else {
+			slog.Debug("scan: image perceptual hash failed", "path", t.path, "error", phashErr.Error())
+		}
+	} else if grabber != nil && t.probe.hasVideo {
 		// Best-effort, like the probe fallback: a failed grab (no FFmpeg,
 		// corrupt frame) leaves phash empty for a later scan — the store never
 		// overwrites a stored phash with "".
