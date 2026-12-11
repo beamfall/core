@@ -3,6 +3,8 @@ import { musicQueueStrings } from "./music-queue";
 export const playbackStrings = {
   en: {
     seeAll: "See all",
+    shelfScrollPrev: "Scroll left",
+    shelfScrollNext: "Scroll right",
     cardResume: "Resume",
     cardOpen: "Open",
     cardCopyLink: "Copy link",
@@ -91,6 +93,8 @@ export const playbackStrings = {
   },
   fr: {
     seeAll: "Tout voir",
+    shelfScrollPrev: "Défiler vers la gauche",
+    shelfScrollNext: "Défiler vers la droite",
     cardResume: "Reprendre",
     cardOpen: "Ouvrir",
     cardCopyLink: "Copier le lien",
@@ -179,6 +183,8 @@ export const playbackStrings = {
   },
   de: {
     seeAll: "Alle anzeigen",
+    shelfScrollPrev: "Nach links scrollen",
+    shelfScrollNext: "Nach rechts scrollen",
     cardResume: "Fortsetzen",
     cardOpen: "Öffnen",
     cardCopyLink: "Link kopieren",
@@ -267,6 +273,8 @@ export const playbackStrings = {
   },
   es: {
     seeAll: "Ver todo",
+    shelfScrollPrev: "Desplazar a la izquierda",
+    shelfScrollNext: "Desplazar a la derecha",
     cardResume: "Reanudar",
     cardOpen: "Abrir",
     cardCopyLink: "Copiar enlace",
@@ -355,6 +363,8 @@ export const playbackStrings = {
   },
   pt: {
     seeAll: "Ver tudo",
+    shelfScrollPrev: "Rolar para a esquerda",
+    shelfScrollNext: "Rolar para a direita",
     cardResume: "Retomar",
     cardOpen: "Abrir",
     cardCopyLink: "Copiar link",

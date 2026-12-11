@@ -1,5 +1,5 @@
-import { ChevronRight } from "lucide-react";
-import { type ReactNode, useMemo, useRef } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
@@ -105,52 +105,54 @@ export function SectionView({
         }
       />
       {controls}
-      <ul ref={gridRef} className={containerClass} aria-label={title}>
-        {window && window.topPad > 0 && (
-          <li
-            aria-hidden
-            role="presentation"
-            className="bf-grid-spacer"
-            style={{ gridColumn: "1 / -1", height: `${window.topPad}px` }}
-          />
-        )}
-        {visible.map((item, offset) => {
-          const index = start + offset;
-          return (
-            <MediaItemCard
-              key={`${item.id}-${index}`}
-              item={item}
-              posInSet={index + 1}
-              setSize={items.length}
-              queue={queue ?? playQueueOf([item])}
-              playOnActivate={!showPlayButton && playOnActivate}
-              showPlayButton={showPlayButton}
-              showYear={showsYear(item, repeated)}
-              nameContainer={nameContainer}
-              intrinsicArtwork={intrinsicArtwork}
-              quickPlay={containerClass !== "bf-stack"}
-              continueWatching={section.source?.kind === "continue-watching"}
-              focusAnchor={
-                navigationID
-                  ? {
-                      navigation: navigationID,
-                      section: section.id,
-                      item: item.id,
-                    }
-                  : undefined
-              }
+      <ShelfFrame enabled={section.kind === "shelf"} railRef={gridRef}>
+        <ul ref={gridRef} className={containerClass} aria-label={title}>
+          {window && window.topPad > 0 && (
+            <li
+              aria-hidden
+              role="presentation"
+              className="bf-grid-spacer"
+              style={{ gridColumn: "1 / -1", height: `${window.topPad}px` }}
             />
-          );
-        })}
-        {window && window.bottomPad > 0 && (
-          <li
-            aria-hidden
-            role="presentation"
-            className="bf-grid-spacer"
-            style={{ gridColumn: "1 / -1", height: `${window.bottomPad}px` }}
-          />
-        )}
-      </ul>
+          )}
+          {visible.map((item, offset) => {
+            const index = start + offset;
+            return (
+              <MediaItemCard
+                key={`${item.id}-${index}`}
+                item={item}
+                posInSet={index + 1}
+                setSize={items.length}
+                queue={queue ?? playQueueOf([item])}
+                playOnActivate={!showPlayButton && playOnActivate}
+                showPlayButton={showPlayButton}
+                showYear={showsYear(item, repeated)}
+                nameContainer={nameContainer}
+                intrinsicArtwork={intrinsicArtwork}
+                quickPlay={containerClass !== "bf-stack"}
+                continueWatching={section.source?.kind === "continue-watching"}
+                focusAnchor={
+                  navigationID
+                    ? {
+                        navigation: navigationID,
+                        section: section.id,
+                        item: item.id,
+                      }
+                    : undefined
+                }
+              />
+            );
+          })}
+          {window && window.bottomPad > 0 && (
+            <li
+              aria-hidden
+              role="presentation"
+              className="bf-grid-spacer"
+              style={{ gridColumn: "1 / -1", height: `${window.bottomPad}px` }}
+            />
+          )}
+        </ul>
+      </ShelfFrame>
       {gridStatus && (
         <p role="status" className="text-sm text-[var(--text-secondary)]">
           {gridStatus}
@@ -180,5 +182,74 @@ export function SectionHeading({
         </button>
       )}
     </Heading>
+  );
+}
+
+// A shelf's edge fade and arrow buttons (CWEB-12): the rail clips at the viewport
+// edge, so each overflowing side fades out and offers a button that scrolls by
+// nearly one rail width. Pointer affordance only; keyboard users already move
+// through the cards, so the buttons stay out of the tab order.
+function ShelfFrame({
+  enabled,
+  railRef,
+  children,
+}: {
+  enabled: boolean;
+  railRef: React.RefObject<HTMLUListElement | null>;
+  children: ReactNode;
+}) {
+  const t = useT();
+  const [more, setMore] = useState({ prev: false, next: false });
+  const measure = useCallback(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const prev = rail.scrollLeft > 4;
+    const next = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 4;
+    setMore((m) => (m.prev === prev && m.next === next ? m : { prev, next }));
+  }, [railRef]);
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!enabled || !rail) return;
+    measure();
+    rail.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(rail);
+    return () => {
+      rail.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [enabled, railRef, measure]);
+  if (!enabled) return <>{children}</>;
+  const scroll = (dir: 1 | -1) =>
+    railRef.current?.scrollBy({
+      left: dir * railRef.current.clientWidth * 0.85,
+      behavior: "smooth",
+    });
+  return (
+    <div className="bf-shelf-frame" data-more-prev={more.prev} data-more-next={more.next}>
+      {children}
+      <button
+        type="button"
+        tabIndex={-1}
+        className="bf-shelf-arrow"
+        data-dir="prev"
+        aria-label={t("shelfScrollPrev")}
+        hidden={!more.prev}
+        onClick={() => scroll(-1)}
+      >
+        <ChevronLeft aria-hidden className="size-5" />
+      </button>
+      <button
+        type="button"
+        tabIndex={-1}
+        className="bf-shelf-arrow"
+        data-dir="next"
+        aria-label={t("shelfScrollNext")}
+        hidden={!more.next}
+        onClick={() => scroll(1)}
+      >
+        <ChevronRight aria-hidden className="size-5" />
+      </button>
+    </div>
   );
 }

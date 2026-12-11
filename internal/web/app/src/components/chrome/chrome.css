@@ -1519,6 +1519,62 @@
   scroll-snap-type: x proximity;
 }
 
+/* Shelf edge fade and arrows (CWEB-12). */
+[data-register="viewer"] .bf-shelf-frame {
+  position: relative;
+}
+
+[data-register="viewer"] .bf-shelf-frame[data-more-next="true"] .bf-shelf {
+  mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+}
+
+[data-register="viewer"] .bf-shelf-frame[data-more-prev="true"] .bf-shelf {
+  mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent);
+}
+
+[data-register="viewer"] .bf-shelf-frame[data-more-prev="true"][data-more-next="true"] .bf-shelf {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 48px,
+    #000 calc(100% - 48px),
+    transparent
+  );
+}
+
+[data-register="viewer"] .bf-shelf-arrow {
+  position: absolute;
+  top: 35%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgb(255 255 255 / 0.16));
+  background: var(--surface-raised, rgb(20 20 20 / 0.85));
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+[data-register="viewer"] .bf-shelf-arrow[hidden] {
+  display: none;
+}
+
+[data-register="viewer"] .bf-shelf-arrow[data-dir="prev"] {
+  left: 4px;
+}
+
+[data-register="viewer"] .bf-shelf-arrow[data-dir="next"] {
+  right: 4px;
+}
+
+@media (hover: none) {
+  [data-register="viewer"] .bf-shelf-arrow {
+    display: none;
+  }
+}
+
 [data-register="viewer"] .bf-shelf > li {
   flex: 0 0 auto;
   scroll-snap-align: start;
@@ -1750,6 +1806,11 @@
   -webkit-box-orient: vertical;
 }
 
+/* Reserve two title lines so cards in a row keep one height (CWEB-23). */
+[data-register="viewer"] :is(.bf-grid, .bf-shelf) .bf-card-title {
+  min-height: calc(2 * 19px);
+}
+
 [data-register="viewer"] .bf-card-sub {
   font-size: 13px;
   line-height: 18px;
@@ -1763,6 +1824,7 @@
 [data-register="viewer"][data-poster-size="small"] :is(.bf-grid, .bf-shelf) .bf-card-title {
   font-size: 13px;
   line-height: 18px;
+  min-height: calc(2 * 18px);
 }
 
 [data-register="viewer"][data-poster-size="small"] :is(.bf-grid, .bf-shelf) .bf-card-sub {
@@ -1807,6 +1869,9 @@
   [data-register="viewer"] .bf-card-title {
     font-size: 13px;
     line-height: 18px;
+  }
+  [data-register="viewer"] :is(.bf-grid, .bf-shelf) .bf-card-title {
+    min-height: calc(2 * 18px);
   }
   [data-register="viewer"] .bf-card-sub {
     font-size: 12px;
