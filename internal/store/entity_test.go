@@ -1550,3 +1550,66 @@ func TestEntitiesForMediaConcurrentReadsDoNotExhaustThePool(t *testing.T) {
 		}
 	}
 }
+
+// CORE-0701: re-identification prunes only unlocked scraper-written links it
+// did not write again; kept links, preserved relations, operator, local and
+// locked rows and other Media stay.
+func TestPruneWrittenMediaRelationsKeepsNonScraperAndKeptRows(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	gadget := widgetEntity("entity-gadget", "library-local")
+	gadget.Kind = "gadget"
+	for _, entity := range []Entity{
+		widgetEntity("entity-kept", "library-local"), widgetEntity("entity-stale", "library-local"),
+		widgetEntity("entity-operator", "library-local"), widgetEntity("entity-local", "library-local"),
+		widgetEntity("entity-locked", "library-local"), gadget,
+	} {
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, relation := range []EntityRelation{
+		{FromEntityID: "entity-kept", Name: "cast", ToMediaID: "media-alpha", Writer: "scraper:demo/b"},
+		{FromEntityID: "entity-stale", Name: "cast", ToMediaID: "media-alpha", Writer: "scraper:demo/a"},
+		{FromEntityID: "entity-operator", Name: "cast", ToMediaID: "media-alpha"},
+		{FromEntityID: "entity-local", Name: "cast", ToMediaID: "media-alpha", Writer: LocalRelationWriter},
+		{FromEntityID: "entity-locked", Name: "cast", ToMediaID: "media-alpha", Writer: "scraper:demo/a"},
+		{FromEntityID: "entity-gadget", Name: "made-by", ToMediaID: "media-alpha", Writer: "scraper:demo/a"},
+		{FromEntityID: "entity-stale", Name: "cast", ToMediaID: "media-archive", Writer: "scraper:demo/a"},
+	} {
+		if err := st.UpsertEntityRelation(ctx, relation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.catalogW.ExecContext(ctx,
+		"UPDATE entity_relation SET operator_locked_at_ms = 1 WHERE from_entity_id = 'entity-locked'"); err != nil {
+		t.Fatal(err)
+	}
+	keep := []MediaRelationLink{{FromEntityID: "entity-kept", Name: "cast"}}
+	preserve := []WrittenRelation{{Kind: "gadget", Name: "made-by"}}
+	if err := st.PruneWrittenMediaRelations(ctx, "media-alpha", "scraper:", keep, preserve); err != nil {
+		t.Fatal(err)
+	}
+	sources := func(media MediaID, name string) string {
+		t.Helper()
+		related, err := st.EntitiesForMedia(ctx, media, name, LibraryFilter{AllLibraries: true, Revealed: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(related))
+		for _, item := range related {
+			ids = append(ids, string(item.Entity.ID))
+		}
+		slices.Sort(ids)
+		return strings.Join(ids, ",")
+	}
+	if got, want := sources("media-alpha", "cast"), "entity-kept,entity-local,entity-locked,entity-operator"; got != want {
+		t.Fatalf("media-alpha cast = %q, want %q", got, want)
+	}
+	if got := sources("media-alpha", "made-by"); got != "entity-gadget" {
+		t.Fatalf("preserved made-by = %q, want entity-gadget", got)
+	}
+	if got := sources("media-archive", "cast"); got != "entity-stale" {
+		t.Fatalf("other media cast = %q, want entity-stale", got)
+	}
+}

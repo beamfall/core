@@ -237,6 +237,9 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 	if err := updateMediaMetadataTx(ctx, tx, id, metadata); err != nil {
 		return err
 	}
+	if err := retractIdentificationFieldsTx(ctx, tx, id, commit); err != nil {
+		return err
+	}
 	if err := upsertMediaMetadataProvenance(ctx, tx, id, commit.Provenance); err != nil {
 		return err
 	}
