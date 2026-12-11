@@ -15,6 +15,12 @@
       "synthesis_args": []
     },
     {
+      "path": "stream_inventory_spatial_stereo_equirect.ffprobe.json",
+      "sha256": "08f05bd81f0de853707f7d75ce17f8c831d1262c07ad76a52bbef0dd1d3e0a04",
+      "mode": "fabricated",
+      "synthesis_args": []
+    },
+    {
       "path": "stream_inventory_subtitle_dispositions.ffprobe.json",
       "sha256": "a92a8a1a620366f69b2cd7a1367d70c2ff0dc3959419d5afe1722224ea9bb1c1",
       "mode": "fabricated",
