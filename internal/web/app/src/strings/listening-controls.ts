@@ -1,5 +1,5 @@
-// Audio listening controls: speed, removing long pauses and the sleep timer
-// (CORE-2960).
+// Audio listening controls: speed, removing long pauses, the sleep timer
+// (CORE-2960) and bookmarks (CORE-3703).
 export const listeningControlsStrings = {
   en: {
     listenControls: "Listening controls",
@@ -21,6 +21,14 @@ export const listeningControlsStrings = {
     listenSkipSeconds: "{seconds} s",
     listenSkipOff: "Off",
     listenSkipButton: "{label} for {title}: {value}",
+    bookmarks: "Bookmarks",
+    bookmarksButton: "Bookmarks: {count} saved",
+    bookmarkNote: "Note (optional)",
+    bookmarkAdd: "Add bookmark at this point",
+    bookmarksEmpty: "No bookmarks yet",
+    bookmarkPlay: "Play from {time} {note}",
+    bookmarkDelete: "Delete bookmark at {time}",
+    bookmarksFull: "This list is full. Delete a bookmark to add another.",
   },
   fr: {
     listenControls: "Commandes d’écoute",
@@ -42,6 +50,14 @@ export const listeningControlsStrings = {
     listenSkipSeconds: "{seconds} s",
     listenSkipOff: "Désactivé",
     listenSkipButton: "{label} pour {title} : {value}",
+    bookmarks: "Signets",
+    bookmarksButton: "Signets : {count} enregistrés",
+    bookmarkNote: "Note (facultatif)",
+    bookmarkAdd: "Ajouter un signet ici",
+    bookmarksEmpty: "Aucun signet pour l’instant",
+    bookmarkPlay: "Lire à partir de {time} {note}",
+    bookmarkDelete: "Supprimer le signet à {time}",
+    bookmarksFull: "La liste est pleine. Supprimez un signet pour en ajouter un.",
   },
   de: {
     listenControls: "Wiedergabe-Steuerung",
@@ -63,6 +79,14 @@ export const listeningControlsStrings = {
     listenSkipSeconds: "{seconds} s",
     listenSkipOff: "Aus",
     listenSkipButton: "{label} für {title}: {value}",
+    bookmarks: "Lesezeichen",
+    bookmarksButton: "Lesezeichen: {count} gespeichert",
+    bookmarkNote: "Notiz (optional)",
+    bookmarkAdd: "Lesezeichen an dieser Stelle hinzufügen",
+    bookmarksEmpty: "Noch keine Lesezeichen",
+    bookmarkPlay: "Ab {time} abspielen {note}",
+    bookmarkDelete: "Lesezeichen bei {time} löschen",
+    bookmarksFull: "Die Liste ist voll. Löschen Sie ein Lesezeichen, um ein neues hinzuzufügen.",
   },
   es: {
     listenControls: "Controles de escucha",
@@ -84,6 +108,14 @@ export const listeningControlsStrings = {
     listenSkipSeconds: "{seconds} s",
     listenSkipOff: "Desactivado",
     listenSkipButton: "{label} para {title}: {value}",
+    bookmarks: "Marcadores",
+    bookmarksButton: "Marcadores: {count} guardados",
+    bookmarkNote: "Nota (opcional)",
+    bookmarkAdd: "Añadir marcador en este punto",
+    bookmarksEmpty: "Aún no hay marcadores",
+    bookmarkPlay: "Reproducir desde {time} {note}",
+    bookmarkDelete: "Eliminar el marcador de {time}",
+    bookmarksFull: "La lista está llena. Elimina un marcador para añadir otro.",
   },
   pt: {
     listenControls: "Controles de audição",
@@ -105,5 +137,13 @@ export const listeningControlsStrings = {
     listenSkipSeconds: "{seconds} s",
     listenSkipOff: "Desativado",
     listenSkipButton: "{label} para {title}: {value}",
+    bookmarks: "Marcadores",
+    bookmarksButton: "Marcadores: {count} salvos",
+    bookmarkNote: "Nota (opcional)",
+    bookmarkAdd: "Adicionar marcador neste ponto",
+    bookmarksEmpty: "Nenhum marcador ainda",
+    bookmarkPlay: "Reproduzir a partir de {time} {note}",
+    bookmarkDelete: "Excluir o marcador em {time}",
+    bookmarksFull: "A lista está cheia. Exclua um marcador para adicionar outro.",
   },
 } as const;

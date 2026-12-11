@@ -251,6 +251,7 @@ export function PlayerTransport({
   listening?: (
     container: React.RefObject<HTMLElement | null>,
     side: "left" | "top",
+    playhead: { position: number; seek: (seconds: number) => void },
   ) => React.ReactNode;
   /** The audio stage shows the lyrics view (CORE-1638). */
   lyricsOpen?: boolean;
@@ -1337,7 +1338,7 @@ export function PlayerTransport({
                   {t("playbackSettings")}
                 </p>
                 {/* The audio stage has its own persisted Speed control (CORE-2960). */}
-                {audioStage && listening?.(layerRef, menuSide)}
+                {audioStage && listening?.(layerRef, menuSide, { position: current, seek: seekTo })}
                 {!audioStage && (
                   <label className="bf-settings-row">
                     <span aria-hidden="true" className="bf-settings-tile">

@@ -1,8 +1,17 @@
-import { ChevronRight, Gauge, Moon, Scissors, SkipForward } from "lucide-react";
-import { type RefObject, useId } from "react";
+import {
+  Bookmark as BookmarkIcon,
+  ChevronRight,
+  Gauge,
+  Moon,
+  Scissors,
+  SkipForward,
+  X,
+} from "lucide-react";
+import { type RefObject, useId, useState } from "react";
 import { Menu, Popover, Slider } from "@/components/ui/astryx-primitives";
 import { Switch } from "@/components/ui/switch";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { BOOKMARK_NOTE_MAX, type Bookmark } from "../lib/bookmarks";
 import { CONTAINER_SKIP_CHOICES, type ContainerSkipEdge } from "../lib/preferences";
 import { formatClockTime } from "../lib/transport";
 import {
@@ -31,6 +40,12 @@ export interface ListeningControlsProps {
   /** Whether the container's own speed is in effect. */
   forContainer: boolean;
   onForContainer: (on: boolean) => void;
+  /** This item's bookmarks (CORE-3703), ordered by position. */
+  bookmarks: Bookmark[];
+  /** Saves a bookmark at the playhead; false when the list is full. */
+  onAddBookmark: (note: string) => boolean;
+  onPlayBookmark: (bookmark: Bookmark) => void;
+  onDeleteBookmark: (bookmark: Bookmark) => void;
   /** Seconds skipped at the start and end of the container's items. */
   skips: ContainerSkips;
   onSkip: (edge: ContainerSkipEdge, seconds: number) => void;
@@ -90,6 +105,7 @@ export function ListeningControls(props: ListeningControlsProps) {
           aria-describedby={pausesNote ? `${pausesId}-note` : undefined}
         />
       </label>
+      <BookmarksPopover {...props} />
       <SleepMenu {...props} />
     </div>
   );
@@ -254,6 +270,115 @@ function SkipMenu({
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
+  );
+}
+
+// Saved positions with an optional note (CORE-3703): add one at the playhead,
+// play from one, or delete it.
+function BookmarksPopover({
+  container,
+  side = "left",
+  bookmarks,
+  onAddBookmark,
+  onPlayBookmark,
+  onDeleteBookmark,
+}: ListeningControlsProps) {
+  const t = useT();
+  const noteId = useId();
+  const [note, setNote] = useState("");
+  const [full, setFull] = useState(false);
+  const add = () => {
+    const saved = onAddBookmark(note);
+    setFull(!saved);
+    if (saved) setNote("");
+  };
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        className="bf-settings-row"
+        aria-label={t("bookmarksButton", { count: bookmarks.length })}
+      >
+        <span aria-hidden="true" className="bf-settings-tile">
+          <BookmarkIcon />
+        </span>
+        <span aria-hidden="true" className="bf-settings-label">
+          {t("bookmarks")}
+        </span>
+        <span aria-hidden="true" className="bf-settings-value">
+          {bookmarks.length > 0 ? bookmarks.length : ""}
+        </span>
+        <ChevronRight aria-hidden="true" className="bf-settings-chevron" />
+      </Popover.Trigger>
+      <Popover.Portal container={container}>
+        <Popover.Positioner
+          className="bf-menu-positioner bf-listen-positioner"
+          side={side}
+          align={side === "top" ? "end" : "center"}
+          sideOffset={10}
+          collisionPadding={12}
+        >
+          <Popover.Popup className="bf-menu bf-listen-popup">
+            <Popover.Title className="bf-listen-popup-title">{t("bookmarks")}</Popover.Title>
+            <form
+              className="bf-bookmark-add"
+              onSubmit={(event) => {
+                event.preventDefault();
+                add();
+              }}
+            >
+              <label htmlFor={noteId} className="bf-bookmark-label">
+                {t("bookmarkNote")}
+              </label>
+              <input
+                id={noteId}
+                className="bf-bookmark-note"
+                value={note}
+                maxLength={BOOKMARK_NOTE_MAX}
+                onChange={(event) => setNote(event.target.value)}
+              />
+              <button type="submit" className="bf-listen-preset">
+                {t("bookmarkAdd")}
+              </button>
+            </form>
+            {full && (
+              <p role="alert" className="bf-bookmark-full">
+                {t("bookmarksFull")}
+              </p>
+            )}
+            {bookmarks.length === 0 ? (
+              <p className="bf-bookmark-empty">{t("bookmarksEmpty")}</p>
+            ) : (
+              <ul className="bf-bookmark-list">
+                {bookmarks.map((bookmark) => {
+                  const time = formatClockTime(bookmark.positionSeconds);
+                  return (
+                    <li key={`${bookmark.createdAtMS}:${bookmark.positionSeconds}`}>
+                      <button
+                        type="button"
+                        className="bf-bookmark-play"
+                        aria-label={t("bookmarkPlay", { time, note: bookmark.note })}
+                        onClick={() => onPlayBookmark(bookmark)}
+                      >
+                        <span className="bf-bookmark-time">{time}</span>
+                        <span className="bf-bookmark-text">{bookmark.note}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="bf-bookmark-delete"
+                        aria-label={t("bookmarkDelete", { time })}
+                        onClick={() => onDeleteBookmark(bookmark)}
+                      >
+                        <X aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

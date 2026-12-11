@@ -122,5 +122,56 @@
       }
     ],
     "containerToggle": "Turning the container override on writes the speed to the container key and clears the media key; turning it off writes it to the media key and clears the container key."
+  },
+  "bookmarks": {
+    "transport": "clientPrefs / setClientPref",
+    "keyPrefix": "playback.bookmarks.media.",
+    "keySuffix": "encodeURIComponent(mediaID)",
+    "keyMaxLength": 200,
+    "valueShape": "JSON array of [positionSeconds, note, createdAtMS]",
+    "valueMaxBytes": 4096,
+    "noteMaxCharacters": 80,
+    "maxEntries": 50,
+    "emptyValueClearsKey": true,
+    "cases": [
+      {
+        "name": "two bookmarks, ordered by position",
+        "mediaID": "media/book-1",
+        "key": "playback.bookmarks.media.media%2Fbook-1",
+        "value": "[[600.5,\"Chapter 3 recap\",1790000000000],[12,\"\",1790000100000]]",
+        "want": [
+          {
+            "positionSeconds": 12,
+            "note": "",
+            "createdAtMS": 1790000100000
+          },
+          {
+            "positionSeconds": 600.5,
+            "note": "Chapter 3 recap",
+            "createdAtMS": 1790000000000
+          }
+        ]
+      },
+      {
+        "name": "malformed entries are dropped",
+        "mediaID": "media/book-1",
+        "key": "playback.bookmarks.media.media%2Fbook-1",
+        "value": "[[-1,\"x\",1],[\"a\",\"x\",1],[5,\"ok\",2],\"junk\"]",
+        "want": [
+          {
+            "positionSeconds": 5,
+            "note": "ok",
+            "createdAtMS": 2
+          }
+        ]
+      },
+      {
+        "name": "not JSON reads as none",
+        "mediaID": "media/book-1",
+        "key": "playback.bookmarks.media.media%2Fbook-1",
+        "value": "nope",
+        "want": []
+      }
+    ]
   }
 }
