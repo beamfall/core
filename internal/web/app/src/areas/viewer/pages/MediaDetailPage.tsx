@@ -847,6 +847,8 @@ export function MediaDetailPage() {
                     target={{ mediaID: mediaId }}
                     isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
                     className="bf-detail-item-actions"
+                    favorite={!!media}
+                    favorited={media?.favorited}
                     onWatched={onWatched}
                   />
                 )}

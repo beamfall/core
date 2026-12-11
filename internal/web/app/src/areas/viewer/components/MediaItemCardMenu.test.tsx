@@ -18,6 +18,8 @@ import {
 import type { MediaCredit } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import type { Locale } from "@/strings";
+import { setMediaFavorite } from "../lib/imageViewer";
+import { fetchMedia as fetchMediaDetail } from "../lib/mediaDetail";
 import { resetQueueCoordinatorForTest } from "../lib/musicQueue";
 import {
   resetPlayNextForTest,
@@ -39,6 +41,9 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   fetchTagAssignments: vi.fn(),
   setContinueWatchingHidden: vi.fn(),
 }));
+
+vi.mock("../lib/mediaDetail", () => ({ fetchMedia: vi.fn() }));
+vi.mock("../lib/imageViewer", () => ({ setMediaFavorite: vi.fn() }));
 
 vi.mock("@/lib/session", () => ({
   useViewerIdentity: () => "viewer-1",
@@ -65,6 +70,10 @@ vi.mock("@/components/chrome/experienceLens", () => ({
 
 beforeEach(() => {
   vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
+  vi.mocked(fetchMediaDetail)
+    .mockReset()
+    .mockResolvedValue({ id: "t1", title: "Track One", favorited: false });
+  vi.mocked(setMediaFavorite).mockReset().mockResolvedValue(true);
   vi.mocked(fetchItemState).mockReset().mockResolvedValue({
     id: "t1",
     kind: "media",
@@ -483,5 +492,22 @@ describe("MediaItemCardMenu queue actions (CORE-2845)", () => {
       expect(screen.queryByRole("menuitem", { name: "Add to queue" })).toBeNull();
       view.unmount();
     }
+  });
+});
+
+describe("MediaItemCardMenu favourite (CORE-3727)", () => {
+  it("adds the Media to favourites from the menu", async () => {
+    renderMenu(false);
+    const item = await screen.findByRole("menuitem", { name: "Add to favourites" });
+    await vi.waitFor(() => expect(item).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(item);
+    await vi.waitFor(() => expect(setMediaFavorite).toHaveBeenCalledWith("t1", true));
+  });
+
+  it("offers to remove a favourite", async () => {
+    vi.mocked(fetchMediaDetail).mockResolvedValue({ id: "t1", title: "T", favorited: true });
+    renderMenu(false);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favourites" }));
+    await vi.waitFor(() => expect(setMediaFavorite).toHaveBeenCalledWith("t1", false));
   });
 });
