@@ -207,7 +207,7 @@ type SpatialProbe struct {
 	// View says which views the frames carry: "packed" holds both in each
 	// frame, "left" or "right" one view of a multiview source.
 	View string
-	// PrimaryEye is the view a mono presentation should show, the base view
+	// PrimaryEye is the view a mono presentation should display, the base view
 	// of a multiview source ("left" or "right"); "none" or "" when undeclared.
 	PrimaryEye string
 	// Evidence lists each side data entry the fields came from, e.g.

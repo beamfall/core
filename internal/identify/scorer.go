@@ -53,7 +53,7 @@ type CandidateScoring struct {
 
 // CandidateScorerSource is an optional per-plugin hook (CORE-0362): it
 // returns the scorer to use for one search candidate, such as the Film & TV
-// scorer given the candidate show's episode order. A nil scorer keeps the
+// scorer given the candidate series' absolute order. A nil scorer keeps the
 // plugin's registered scorer, so a source that cannot help changes nothing.
 type CandidateScorerSource interface {
 	ScorerFor(ctx context.Context, request CandidateScoring) MatchScorer
@@ -100,9 +100,9 @@ func (s *Service) candidateScoring(scraper plugin.ScraperSpec, candidate Candida
 }
 
 // AbsoluteOrdinalPlacer is optionally implemented by a CandidateScorerSource
-// (CORE-0362). It places an absolute-numbered file on the candidate show's
-// sequence and index, such as the Film & TV source turning "[Group] Show - 13"
-// into season 2 episode 1 through the show's episode order. It reports false
+// (CORE-0362). It places an absolute-numbered file on the candidate series'
+// sequence and index, such as the Film & TV source turning "[Group] Title - 13"
+// into sequence 2 index 1 through the series' absolute order. It reports false
 // when it cannot place the ordinal.
 type AbsoluteOrdinalPlacer interface {
 	PlaceAbsolute(ctx context.Context, request CandidateScoring) (sequence string, index int, ok bool)
@@ -137,7 +137,7 @@ func (s *Service) placeAbsolute(ctx context.Context, mediaID store.MediaID, plug
 }
 
 // withPlacedOrdinal adds a placed sequence and index to an identification's
-// Media fields, so the item files under its season like a parsed SxxEyy file.
+// Media fields, so the item files under its sequence like a parsed SxxEyy file.
 // A value the scraper's own document supplied is kept.
 func withPlacedOrdinal(fields []store.MediaField, placed *store.MediaOrdinal) []store.MediaField {
 	if placed == nil {

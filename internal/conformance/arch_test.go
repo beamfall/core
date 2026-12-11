@@ -102,7 +102,7 @@ var archWhitelist = map[string][]string{
 	"scrape":          {"plugin", "providerfetch"},
 	"remoteart":       {}, // leaf; CORE-2966 registry-gated remote artwork proxy: fetches only server-registered image addresses through a consumer-side egress-guarded fetcher (scrape.Engine, adapted by app)
 
-	"watcher":      {"store"},
+	"watcher":      {"store", "scan"},
 	"schedule":     {"store"},
 	"manifest":     {"store", "plugin", "auth", "l10n"},
 	"web":          {},                     // leaf; the go:embed shim only

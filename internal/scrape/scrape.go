@@ -536,7 +536,7 @@ func (e *Engine) Lookup(ctx context.Context, spec plugin.ScraperSpec, id string,
 // LookupDocument fetches spec's LookupTemplate document for id through the
 // scraper's own authorization and pacing and returns the body unmapped, for a
 // hook that reads more of the document than the FieldMap declares, such as a
-// show's embedded episode list (CORE-0362). Only http-json scrapers qualify.
+// series' embedded item list (CORE-0362). Only http-json scrapers qualify.
 func (e *Engine) LookupDocument(ctx context.Context, spec plugin.ScraperSpec, id string) ([]byte, error) {
 	if spec.LookupTemplate == "" || spec.Kind != "http-json" {
 		return nil, fmt.Errorf("scrape: scraper %q has no http-json lookup template", spec.ID)

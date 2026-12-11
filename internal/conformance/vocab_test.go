@@ -152,6 +152,9 @@ var vocabAllowedLines = map[string][]vocabAllowed{
 	"cmd/beamfall/hooks_books_browse.go": {
 		{"audiobook", `github.com/beamfall/plugin-audiobook`},
 	},
+	"cmd/beamfall/hooks_filmtv.go": {
+		{"season", `strconv.itoa(placed.season)`},
+	},
 	"cmd/beamfall/hooks_shared.go": {
 		{"audiobook", `github.com/beamfall/plugin-audiobook`},
 		{"podcasts", `github.com/beamfall/plugin-podcasts`},

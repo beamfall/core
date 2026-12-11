@@ -292,7 +292,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `qbittorrent` | store, jobs, jsonstate |
 | `integrationhost` | causation, store, plugin, pluginsurface, signatureagility — ADR-0058/0125 third-party Integration Worker runtime: verifies native worker artifacts by hash/signing key, parses the optional CORE-3810 extension without changing acceptance, launches workers out-of-process behind a narrow local Integration Host API, and enforces the closed permission vocabulary and causation admission. |
 | `webhook` | store, jsonstate |
-| `watcher` | store |
+| `watcher` | store, scan (the `scan/scanignore` leaf only, CORE-0364) |
 | `schedule` | store |
 | `manifest` | store, plugin, auth, l10n |
 | `graphquery` | — |

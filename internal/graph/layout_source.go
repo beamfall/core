@@ -201,7 +201,7 @@ func declaresCreditRole(bundle plugin.Bundle, role string) bool {
 // the page keeps its requested length while the Source has enough items
 // (the backfill read stays within the 200-item sourceItems bound).
 // The comparison is by item ID: a hero item and a shelf item that are
-// different IDs for the same title (a show and one of its episodes) both stay.
+// different IDs for the same title (a series and one of its items) both stay.
 func (h *Handler) heroSourceItems(ctx context.Context, scope auth.Scope, req request, filter store.LibraryFilter, queryText string, hero *gridSourceSettings) ([]SourceItem, error) {
 	libraryID := trimmedVariable(req, "libraryID")
 	shown := map[string]bool{}

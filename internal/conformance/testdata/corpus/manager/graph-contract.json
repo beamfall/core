@@ -2,6 +2,7 @@
   "data": {
     "currentSession": {
       "deviceRole": "manager",
+      "expiresAt": "1970-01-01T00:00:00Z",
       "id": "session-manager",
       "profile": "adult",
       "profileID": "profile-default",

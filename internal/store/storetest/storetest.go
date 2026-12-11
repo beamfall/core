@@ -2,6 +2,7 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -417,5 +418,60 @@ func OpenDataDirDB(t testing.TB, dataDir, file string) *sql.DB {
 func StagedPublication(stage func() (func() error, error)) func(context.Context, func(store.ArtworkFilePublication) error) error {
 	return func(_ context.Context, commit func(store.ArtworkFilePublication) error) error {
 		return commit(store.ArtworkFilePublication{Stage: stage})
+	}
+}
+
+// CorruptCatalogAtRest damages a table at the tail of dataDir's catalog while
+// no store is open, leaving the header intact so the startup quick_check
+// finds it (CORE-0483).
+func CorruptCatalogAtRest(t testing.TB, dataDir string) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, dataDir, store.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dataDir, "db", "catalog.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pageSize, pages int64
+	for _, stmt := range []string{"VACUUM", "PRAGMA journal_mode=DELETE"} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE corruption_probe (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 400; i++ {
+		if _, err := db.ExecContext(ctx, `INSERT INTO corruption_probe(v) VALUES (?)`, strings.Repeat("x", 64)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0o600) // #nosec G304 -- test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(bytes.Repeat([]byte{0xff}, int(info.Size()-pages*pageSize)), pages*pageSize); err != nil {
+		t.Fatal(err)
 	}
 }

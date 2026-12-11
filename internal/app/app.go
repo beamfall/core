@@ -3945,7 +3945,7 @@ func (a *scanIdentifier) AutoIdentifyOutcome(ctx context.Context, mediaID store.
 		Sequence: parsed.Sequence,
 		Index:    parsed.Index,
 		IndexEnd: parsed.IndexEnd,
-		// An absolute-numbered file is placed by its show's order (CORE-0362).
+		// An absolute-numbered file is placed by its series' order (CORE-0362).
 		AbsoluteOrdinal: parsed.AbsoluteOrdinal,
 		Hints:           parsed.Hints,
 		// A carried provider ID, including one the parser read from a sidecar

@@ -190,7 +190,7 @@ type MediaOrdinalSource interface {
 
 // MediaAbsoluteOrdinalSource is optionally implemented by a MediaTitleSource.
 // It supplies the plugin parser's absolute ordinal for a Media item (the 13
-// in "[Group] Show - 13"), 0 when the parser supplies none (CORE-0362).
+// in "[Group] Title - 13"), 0 when the parser supplies none (CORE-0362).
 type MediaAbsoluteOrdinalSource interface {
 	ParsedMediaAbsoluteOrdinal(ctx context.Context, mediaID store.MediaID, pluginID string) (int, error)
 }
@@ -472,8 +472,8 @@ func (s *Service) PreviewLookup(ctx context.Context, pluginID, scraperID, candid
 
 // lookup resolves the scraper and runs the engine's lookup for candidateID
 // with mediaID's fingerprint and effective ordinal variables. placed is the
-// season and episode an absolute-numbered file was placed on through the
-// candidate's episode order (CORE-0362), nil otherwise.
+// sequence and index an absolute-numbered file was placed on through the
+// candidate's absolute order (CORE-0362), nil otherwise.
 func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID string, mediaID store.MediaID, ordinal *store.MediaOrdinal, clearOrdinal bool) (bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, placed *store.MediaOrdinal, err error) {
 	bundle, spec, err = s.spec(pluginID, scraperID)
 	if err != nil {

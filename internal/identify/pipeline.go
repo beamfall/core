@@ -98,7 +98,7 @@ func (s *Service) embeddedCandidateIDs(ctx context.Context, mediaID store.MediaI
 // preferEmbedded applies an embedded ID to the scored choice: the candidate
 // carrying it wins and applies, and with no such candidate nothing applies,
 // because a different provider item would contradict the file (CORE-3027).
-// A parser hint (veto false) only picks: an episode NFO's ID never names its
+// A parser hint (veto false) only picks: an item NFO's ID never names its
 // series candidate, so with no candidate carrying it the scored choice stands.
 func (s *Service) preferEmbedded(pluginID string, candidates []Candidate, parsed ParsedMedia, embedded []string, veto bool, best Candidate, decision MatchDecision, hasBest bool) (Candidate, MatchDecision, bool) {
 	if len(embedded) == 0 {

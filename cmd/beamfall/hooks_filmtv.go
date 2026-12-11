@@ -203,11 +203,11 @@ func parentTitle(path, parsed string) string {
 	return parsed
 }
 
-// filmtvEpisodeOrder places an absolute-numbered file ("[Group] Show - 13")
-// on its season and episode (CORE-0362). For a candidate found by a scraper
-// whose lookup embeds the show's episodes (TVmaze's embed=episodes), it
-// fetches that list once per show, caches it for filmtvEpisodeOrderTTL so a
-// scan's other files of the show reuse it, and scores the candidate with
+// filmtvEpisodeOrder places an absolute-numbered file ("[Group] Series - 13")
+// on its numbered slot in the series (CORE-0362). For a candidate found by a scraper
+// whose lookup embeds the series' episodes (TVmaze's embed=episodes), it
+// fetches that list once per series, caches it for filmtvEpisodeOrderTTL so a
+// scan's other files of the series reuse it, and scores the candidate with
 // filmtv's Scorer.WithAbsoluteOrder. A parse that is not absolute, a scraper
 // without the embed, or a failed fetch returns nil, which keeps the plain
 // scorer.
@@ -239,18 +239,18 @@ func (o *filmtvEpisodeOrder) ScorerFor(ctx context.Context, request identify.Can
 	return filmtv.NewScorer().WithAbsoluteOrder(episodes)
 }
 
-// PlaceAbsolute places the file on the season and episode the show's order
-// gives its absolute number, from the list ScorerFor cached for the show, so
-// the identified item files under its season (identify.AbsoluteOrdinalPlacer).
+// PlaceAbsolute places the file on the group and number the series' order
+// gives its absolute number, from the list ScorerFor cached for the series, so
+// the identified item files under its group (identify.AbsoluteOrdinalPlacer).
 func (o *filmtvEpisodeOrder) PlaceAbsolute(ctx context.Context, request identify.CandidateScoring) (string, int, bool) {
-	episode, ok := filmtv.AbsoluteEpisode(o.order(ctx, request), request.Parsed.AbsoluteOrdinal)
+	placed, ok := filmtv.AbsoluteEpisode(o.order(ctx, request), request.Parsed.AbsoluteOrdinal)
 	if !ok {
 		return "", 0, false
 	}
-	return strconv.Itoa(episode.Season), episode.Number, true
+	return strconv.Itoa(placed.Season), placed.Number, true
 }
 
-// order is the candidate show's episode order for an absolute-numbered parse,
+// order is the candidate series' absolute order for an absolute-numbered parse,
 // nil when the parse or the scraper does not qualify.
 func (o *filmtvEpisodeOrder) order(ctx context.Context, request identify.CandidateScoring) []filmtv.EpisodeRef {
 	if request.Parsed.AbsoluteOrdinal < 1 || request.Parsed.Sequence != "" || request.Candidate.ID == "" ||
@@ -260,9 +260,9 @@ func (o *filmtvEpisodeOrder) order(ctx context.Context, request identify.Candida
 	return o.episodes(ctx, request)
 }
 
-// episodes returns the show's cached episode order, fetching it on a miss. A
+// episodes returns the series' cached absolute order, fetching it on a miss. A
 // failed fetch or decode is cached empty for the same TTL, so a scan does not
-// refetch it for every file of the show.
+// refetch it for every file of the series.
 func (o *filmtvEpisodeOrder) episodes(ctx context.Context, request identify.CandidateScoring) []filmtv.EpisodeRef {
 	key := request.Scraper.ID + "\x00" + request.Candidate.ID
 	now := o.now()
@@ -281,7 +281,7 @@ func (o *filmtvEpisodeOrder) episodes(ctx context.Context, request identify.Cand
 		if ctx.Err() != nil {
 			return nil
 		}
-		slog.Warn("filmtv: episode order unavailable; scoring without it", "scraper", request.Scraper.ID, "candidate", request.Candidate.ID, "err", err)
+		slog.Warn("filmtv: absolute order unavailable; scoring without it", "scraper", request.Scraper.ID, "candidate", request.Candidate.ID, "err", err)
 		episodes = nil
 	}
 	o.mu.Lock()
