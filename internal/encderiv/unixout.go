@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -82,6 +83,9 @@ type unixOutput struct {
 	// be waiting than the limit allows: they wait here for a slot instead
 	// of tripping the limit and failing the run (CORE-3963).
 	slots chan struct{}
+	// freed is when a slot was last released, in Unix nanoseconds. A waiter
+	// gives up only once no slot has been freed for the idle timeout.
+	freed atomic.Int64
 
 	mu       sync.Mutex
 	reusable []*net.UnixListener
@@ -352,14 +356,10 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 		o.e.Abort()
 		return
 	}
-	select {
-	case o.slots <- struct{}{}:
-	case <-o.done:
-		return
-	case <-o.e.Failed():
+	if !o.acquireSlot() {
 		return
 	}
-	defer func() { <-o.slots }()
+	defer o.releaseSlot()
 	if _, err := o.e.enter(true); err != nil {
 		if err == errUploadConcurrency {
 			o.e.uploadFailure(err)
@@ -403,6 +403,44 @@ func (o *unixOutput) handle(conn *net.UnixConn, name string) {
 	default:
 		o.e.uploadFailure(body.err)
 	}
+}
+
+// acquireSlot waits for an upload slot. Slow storage makes it wait, which
+// is the backpressure FFmpeg needs, but storage that frees no slot for the
+// idle timeout expires the run as a stalled upload would. It reports false
+// when the output stops, the run fails or the wait expires.
+func (o *unixOutput) acquireSlot() bool {
+	idle := o.e.idle
+	var timer *time.Timer
+	var expiry <-chan time.Time
+	if idle > 0 {
+		timer = time.NewTimer(idle)
+		defer timer.Stop()
+		expiry = timer.C
+	}
+	for {
+		select {
+		case o.slots <- struct{}{}:
+			return true
+		case <-o.done:
+			return false
+		case <-o.e.Failed():
+			return false
+		case <-expiry:
+			if since := time.Since(time.Unix(0, o.freed.Load())); since < idle {
+				timer.Reset(idle - since)
+				continue
+			}
+			o.e.expire()
+			return false
+		}
+	}
+}
+
+// releaseSlot frees an upload slot and records when, for acquireSlot.
+func (o *unixOutput) releaseSlot() {
+	o.freed.Store(time.Now().UnixNano())
+	<-o.slots
 }
 
 // stage stores a media upload unpublished and publishes it at once if it

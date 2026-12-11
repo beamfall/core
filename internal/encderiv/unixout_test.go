@@ -506,6 +506,124 @@ func TestUnixOutputSlowStorageAppliesBackpressure(t *testing.T) {
 	}
 }
 
+// TestUnixOutputSlotWaitOutlastsIdleWhileStorageProgresses: an upload
+// queued behind slow storage can wait longer than the idle timeout, and
+// still completes while storage keeps freeing slots (CORE-3963).
+func TestUnixOutputSlotWaitOutlastsIdleWhileStorageProgresses(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits on real time")
+	}
+	t.Parallel()
+	const (
+		idle = time.Second
+		// Each upload takes two storage writes and storage grants one
+		// write per idle/6, so a slot frees about every idle/3. The last
+		// segment waits for the eight uploads ahead of it, over twice the
+		// idle timeout.
+		segments = 2*liveUploadConcurrency + 3
+	)
+	permits := make(chan struct{})
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		tick := time.NewTicker(idle / 6)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				select {
+				case permits <- struct{}{}:
+				case <-stop:
+					return
+				case <-tick.C:
+				}
+			}
+		}
+	}()
+	f := startUnixRun(t, func(c *LiveRunConfig) {
+		c.IdleTimeout = idle
+		c.AdmitUpload = func(int64) error {
+			select {
+			case <-permits:
+			case <-stop:
+			}
+			return nil
+		}
+	})
+	start := time.Now()
+	f.send(t, liveInitName, testInitSegment())
+	for i := range segments {
+		name := fmt.Sprintf("seg%05d.m4s", i)
+		// Sockets are bound a window ahead of the newest admitted segment.
+		waitUntil(t, name+" bound", func() bool {
+			_, err := os.Stat(filepath.Join(f.dir, name))
+			return err == nil
+		})
+		f.send(t, name, testMediaSegment(i))
+	}
+	f.send(t, livePlaylistName, testPlaylist(segments-1))
+	for i := range segments {
+		name := fmt.Sprintf("seg%05d.m4s", i)
+		waitUntil(t, name+" published", func() bool { return f.published(name) || f.run.Err() != nil })
+		if err := f.run.Err(); err != nil {
+			t.Fatalf("run error = %v", err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed <= 2*idle {
+		t.Fatalf("uploads stored in %v, want a queue longer than twice the %v idle timeout", elapsed, idle)
+	}
+	f.run.Finish()
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+// TestUnixOutputSlotWaitExpiresWhenStorageStalls: storage that frees no
+// upload slot for the idle timeout expires the run, as a stalled upload
+// does, instead of holding the waiting connections forever (CORE-3963).
+func TestUnixOutputSlotWaitExpiresWhenStorageStalls(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits on real time")
+	}
+	t.Parallel()
+	const idle = time.Second
+	storage := make(chan struct{})
+	var release sync.Once
+	restore := func() { release.Do(func() { close(storage) }) }
+	var blocked atomic.Int32
+	f := startUnixRun(t, func(c *LiveRunConfig) {
+		c.IdleTimeout = idle
+		c.AdmitUpload = func(int64) error {
+			blocked.Add(1)
+			defer blocked.Add(-1)
+			<-storage
+			return nil
+		}
+	})
+	// Registered after the run's Revoke, so it runs first: a handler held in
+	// storage would keep Revoke waiting.
+	t.Cleanup(restore)
+	f.send(t, liveInitName, testInitSegment())
+	for i := range liveUploadConcurrency + 2 {
+		f.send(t, fmt.Sprintf("seg%05d.m4s", i), testMediaSegment(i))
+	}
+	select {
+	case <-f.run.Failed():
+	case <-time.After(30 * time.Second):
+		t.Fatal("a stalled slot wait never ended the run")
+	}
+	if err := f.run.Err(); !errors.Is(err, ErrExpired) {
+		t.Fatalf("run error = %v, want ErrExpired", err)
+	}
+	if n := blocked.Load(); n > liveUploadConcurrency {
+		t.Fatalf("%d uploads stored at once, want at most %d", n, liveUploadConcurrency)
+	}
+	restore()
+	waitUntil(t, "stalled uploads released", func() bool { return blocked.Load() == 0 })
+}
+
 // TestUnixOutputPublishesSamplelessSegment: past the end of its source
 // FFmpeg writes a segment holding only a styp box, and lists it. It is
 // whole, so it is published for playback to read as the source end.
