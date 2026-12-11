@@ -92,7 +92,7 @@ func TestLatestDownloadsEveryArrivalAfterFirstPoll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, catalogued, err := poller.catalogue(ctx, sub, document, poller.now())
+	selected, _, catalogued, err := poller.catalogue(ctx, sub, document, poller.now())
 	if err != nil || !catalogued || len(selected) != 1 || !selected["g1"] {
 		t.Fatalf("initial selection = %v, catalogued = %v, err = %v", selected, catalogued, err)
 	}

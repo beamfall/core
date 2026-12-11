@@ -25,9 +25,11 @@ func catalogueEntries(document scrape.FeedDocument) []scrape.FeedEntry {
 }
 
 // catalogue upserts every enclosure-bearing entry and returns the GUIDs the
-// download policy selects. The boolean reports whether the Library holds a
-// file-less catalogue.
-func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, now time.Time) (map[string]bool, bool, error) {
+// download policy selects. Under everything it also returns the catalogued
+// entries the feed no longer lists and that have no file yet: the
+// confirmation counted their bytes, so they download too (CORE-3042). The
+// boolean reports whether the Library holds a file-less catalogue.
+func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, now time.Time) (map[string]bool, []scrape.FeedEntry, bool, error) {
 	entries := catalogueEntries(document)
 	rows := make([]store.FeedCatalogEntry, len(entries))
 	for i, entry := range entries {
@@ -46,7 +48,7 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 	}
 	policy, err := p.store.SubscriptionDownloadPolicy(ctx, subscription.ID)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	var selectInitial func() []string
 	if policy.Policy == store.DownloadPolicyLatest {
@@ -56,7 +58,7 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 	}
 	pushes, err := p.store.UpsertPolledSubscriptionCatalog(ctx, subscription.ID, rows, now, selectInitial, p.certification)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	if len(pushes) > 0 && p.notifyNewEntries != nil {
 		p.notifyNewEntries(ctx, pushes)
@@ -74,7 +76,7 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 	}
 	stored, err := p.store.SubscriptionEntries(ctx, subscription.ID)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	byGUID := make(map[string]store.SubscriptionEntry, len(stored))
 	for _, entry := range stored {
@@ -94,10 +96,31 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 	}
 	if initialLatest {
 		if err := p.store.RecordInitialSubscriptionDownloads(ctx, subscription.ID, queued, nil, now); err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 	}
-	return selected, true, nil
+	var offFeed []scrape.FeedEntry
+	if policy.Policy == store.DownloadPolicyEverything {
+		listed := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			listed[entry.GUID] = true
+		}
+		for _, entry := range stored {
+			if listed[entry.GUID] || entry.EnclosureURL == "" || entry.Downloaded || entry.DownloadState == store.EntryDownloadDownloaded {
+				continue
+			}
+			selected[entry.GUID] = true
+			offFeed = append(offFeed, scrape.FeedEntry{
+				GUID:            entry.GUID,
+				Title:           entry.Title,
+				EnclosureURL:    entry.EnclosureURL,
+				EnclosureType:   entry.EnclosureType,
+				EnclosureLength: entry.EnclosureLength,
+				PublishedAt:     entry.PublishedAt,
+			})
+		}
+	}
+	return selected, offFeed, true, nil
 }
 
 // selectByPolicy returns the GUIDs a policy wants on disk, before filtering

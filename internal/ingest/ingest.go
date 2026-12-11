@@ -32,6 +32,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -402,7 +403,7 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			seen[entry.GUID] = true
 		}
 	}
-	selected, catalogued, err := p.catalogue(ctx, subscription, document, now)
+	selected, offFeed, catalogued, err := p.catalogue(ctx, subscription, document, now)
 	if err != nil {
 		return published, err
 	}
@@ -440,7 +441,9 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	}
 	downloaded := 0
 	var firstErr error
-	for position, entry := range document.Entries {
+	// Catalogue-only entries follow the feed's own, so their receipt
+	// positions sort after every entry the feed still lists.
+	for position, entry := range slices.Concat(document.Entries, offFeed) {
 		if ctx.Err() != nil {
 			return published + downloaded, ctx.Err()
 		}

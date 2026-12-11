@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
@@ -27,4 +28,49 @@ func addDownloadAllSubscription(ctx context.Context, st *store.Store, subscripti
 func advancePollClock(p *Poller) {
 	at := p.now().Add(DefaultPollInterval + time.Minute)
 	p.now = func() time.Time { return at }
+}
+
+// Switching to everything downloads entries the feed no longer lists but the
+// catalogue still holds; the confirmation counts their bytes (CORE-3042).
+func TestEverythingDownloadsCatalogueOnlyEntries(t *testing.T) {
+	fs := newFeedServer(t)
+	st, sub, poller := healthFixture(t, fs.server.URL+"/feed.xml")
+	ctx := t.Context()
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyStreamOnly}); err != nil {
+		t.Fatal(err)
+	}
+	fs.enclosures["old.mp3"] = []byte("old-payload")
+	fs.enclosures["new.mp3"] = []byte("new-payload")
+	fs.setFeed(fs.item("g-new", "New", "new.mp3") + fs.item("g-old", "Old", "old.mp3"))
+	sub, err := st.Subscription(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 0 {
+		t.Fatalf("stream-only poll count = %d, %v", count, err)
+	}
+
+	// The old entry rolls out of the feed; only the catalogue keeps it.
+	fs.setFeed(fs.item("g-new", "New", "new.mp3"))
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyEverything}); err != nil {
+		t.Fatal(err)
+	}
+	advancePollClock(poller)
+	sub, err = st.Subscription(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 2 {
+		t.Fatalf("everything poll count = %d, %v; want both entries", count, err)
+	}
+	if fs.hits("old.mp3") != 1 || fs.hits("new.mp3") != 1 {
+		t.Fatalf("hits old = %d, new = %d; want 1 each", fs.hits("old.mp3"), fs.hits("new.mp3"))
+	}
+	seen, err := st.SubscriptionSeenGUIDs(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !seen["g-old"] || !seen["g-new"] {
+		t.Fatalf("seen = %v, want g-old and g-new", seen)
+	}
 }
