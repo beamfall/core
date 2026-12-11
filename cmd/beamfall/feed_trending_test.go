@@ -241,9 +241,10 @@ func TestTrendingCacheBoundsNovelInFlightLocalesAndKeepsJoining(t *testing.T) {
 		go func() { results <- state.cached(t.Context(), key, fetch) }()
 	}
 	waitForTrendingWaiters(t, state, trendingInFlightLimit)
-	if got := started.Load(); got != trendingInFlightLimit {
-		t.Fatalf("started fetches = %d, want %d", got, trendingInFlightLimit)
-	}
+	// A registered waiter's fetch runs in its own goroutine and counts itself
+	// later, so wait for every fetch to start before asserting none more do
+	// (CORE-3893).
+	waitForStartedFetches(t, &started, trendingInFlightLimit)
 	if got := state.cached(t.Context(), "pi:overflow", fetch); len(got) != 0 {
 		t.Fatalf("overflow result = %+v, want empty", got)
 	}
@@ -365,6 +366,26 @@ func TestTrendingFeedsCachesAnUpstream429(t *testing.T) {
 	}
 	if n := f.throttledHits.Load(); n != 1 {
 		t.Fatalf("throttled directory requests = %d, want 1 within the failure TTL", n)
+	}
+}
+
+// waitForStartedFetches waits until want fetches have started, failing if
+// more than want start or the deadline passes first.
+func waitForStartedFetches(t *testing.T, started *atomic.Int32, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := started.Load()
+		if got > want {
+			t.Fatalf("started fetches = %d, want %d", got, want)
+		}
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("started fetches = %d, want %d", got, want)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
