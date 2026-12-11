@@ -18,7 +18,8 @@ type KnownProxies struct {
 }
 
 // ParseKnownProxies parses a comma-separated allowlist of addresses and CIDRs;
-// a bare address is the single-host prefix for that address. By default only
+// a bare address is the single-host prefix for that address. An IPv6 zone
+// (fe80::1%eth0) is rejected, since a prefix cannot carry an interface. By default only
 // private, loopback, and link-local networks are accepted; public or unusually
 // broad networks require the deliberately separate escape hatch.
 func ParseKnownProxies(value string, allowBroad bool) (*KnownProxies, error) {
@@ -35,7 +36,7 @@ func ParseKnownProxies(value string, allowBroad bool) (*KnownProxies, error) {
 			return nil, err
 		}
 		if !allowBroad && !safeProxyPrefix(prefix) {
-			return nil, fmt.Errorf("CIDR %s is public or over-broad; set BEAMFALL_ALLOW_BROAD_KNOWN_PROXIES=true only after reviewing the trust boundary", prefix)
+			return nil, fmt.Errorf("known proxy %s is public or over-broad; set BEAMFALL_ALLOW_BROAD_KNOWN_PROXIES=true only after reviewing the trust boundary", prefix)
 		}
 		if _, ok := seen[prefix]; ok {
 			continue

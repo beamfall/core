@@ -287,3 +287,15 @@ func TestBareKnownProxyResolvesForwardedHeaders(t *testing.T) {
 		t.Fatalf("undeclared neighbour: RemoteAddr = %q, want the peer kept", neighbour.RemoteAddr)
 	}
 }
+
+func TestValidateStartupEnvKnownProxiesReturnsError(t *testing.T) {
+	t.Setenv("BEAMFALL_KNOWN_PROXIES", "not-an-address")
+	err := ValidateStartupEnv()
+	if err == nil || !strings.Contains(err.Error(), "not-an-address") {
+		t.Fatalf("ValidateStartupEnv() = %v, want error naming the entry", err)
+	}
+	t.Setenv("BEAMFALL_KNOWN_PROXIES", "10.0.0.1")
+	if err := ValidateStartupEnv(); err != nil {
+		t.Fatalf("valid entry rejected: %v", err)
+	}
+}

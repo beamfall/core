@@ -311,6 +311,9 @@ func renderNodeReports(nodes []ffmpeg.RenderNode) []config.RenderNodeReport {
 // executable composition root; callers that need only declarative bundles may
 // omit it. More than one Hooks value is invalid.
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []plugin.Bundle, hookValues ...Hooks) (_ *App, resultErr error) {
+	if err := server.ValidateStartupEnv(); err != nil {
+		return nil, err
+	}
 	executableBundles := append([]plugin.Bundle(nil), bundles...)
 	hooks, err := resolveHooks(hookValues)
 	if err != nil {

@@ -274,18 +274,35 @@ func WithSubscriptionLibrarySealed(sealed func(store.LibraryID) bool) Option {
 	return func(s *Server) { s.subscriptionSealed = sealed }
 }
 
-// New creates an HTTP server with every route mounted through the recording helper.
-func New(manifests *manifest.Service, playbackInfo *playback.Service, beamService *beam.Service, pairingService *pairing.Service, graphHandler http.Handler, mediaHandler *mediahttp.Handler, authService *auth.Service, jobStats JobStatsProvider, opts ...Option) *Server {
+// startupEnv reads and validates the environment-derived server settings.
+func startupEnv() (*url.URL, *KnownProxies, error) {
 	baseURL, err := parseBaseURL(os.Getenv("BEAMFALL_BASE_URL"))
 	if err != nil {
-		panic(fmt.Errorf("invalid BEAMFALL_BASE_URL: %w", err))
+		return nil, nil, fmt.Errorf("invalid BEAMFALL_BASE_URL: %w", err)
 	}
 	knownProxies, err := ParseKnownProxies(
 		os.Getenv("BEAMFALL_KNOWN_PROXIES"),
 		strings.EqualFold(strings.TrimSpace(os.Getenv("BEAMFALL_ALLOW_BROAD_KNOWN_PROXIES")), "true"),
 	)
 	if err != nil {
-		panic(fmt.Errorf("invalid BEAMFALL_KNOWN_PROXIES: %w", err))
+		return nil, nil, fmt.Errorf("invalid BEAMFALL_KNOWN_PROXIES: %w", err)
+	}
+	return baseURL, knownProxies, nil
+}
+
+// ValidateStartupEnv reports an invalid BEAMFALL_BASE_URL or
+// BEAMFALL_KNOWN_PROXIES as an error so the caller can fail startup cleanly
+// before New, which would otherwise panic on the same input.
+func ValidateStartupEnv() error {
+	_, _, err := startupEnv()
+	return err
+}
+
+// New creates an HTTP server with every route mounted through the recording helper.
+func New(manifests *manifest.Service, playbackInfo *playback.Service, beamService *beam.Service, pairingService *pairing.Service, graphHandler http.Handler, mediaHandler *mediahttp.Handler, authService *auth.Service, jobStats JobStatsProvider, opts ...Option) *Server {
+	baseURL, knownProxies, err := startupEnv()
+	if err != nil {
+		panic(err)
 	}
 	firstPartyBuilds, err := capabilities.FirstPartyBuildCatalog()
 	if err != nil {
