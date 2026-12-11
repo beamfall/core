@@ -1,8 +1,13 @@
 package app
 
 import (
+	"cmp"
+	"slices"
+	"strings"
+
 	"github.com/beamfall/core/internal/compat"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/store"
 )
 
 // compatInterop flattens each executable bundle's interop declaration into the
@@ -25,7 +30,7 @@ func compatInterop(reg *plugin.Registry) map[string]compat.Interop {
 		interop := compat.Interop{
 			MediaField: spec.MediaField,
 			MediaTypes: map[string]string{}, KindTypes: map[string]string{}, ScopeTypes: map[string]string{},
-			MemberRelations: map[string]bool{}, ParentRelations: map[string]bool{}, ProviderSchemes: map[string]string{},
+			MemberRelations: map[string]bool{}, ParentRelations: map[string]bool{},
 		}
 		for _, mapping := range spec.Media {
 			interop.MediaTypes[mapping.Value] = mapping.Type
@@ -49,17 +54,54 @@ func compatInterop(reg *plugin.Registry) map[string]compat.Interop {
 				}
 			}
 		}
-		for _, scraper := range bundle.Scrapers {
-			if scraper.LookupTemplate == "" {
-				continue
-			}
-			for scheme, template := range scraper.LookupByIDTemplate {
-				if template == scraper.LookupTemplate {
-					interop.ProviderSchemes[scraper.ID] = scheme
-				}
+		interop.ProviderSchemes = scraperProviderSchemes(bundle)
+		out[string(id)] = interop
+	}
+	return out
+}
+
+// scraperProviderSchemes maps each of a bundle's scrapers to its provider
+// scheme: the by-ID lookup key whose template is the scraper's own lookup
+// template, so the candidate IDs it stores are that scheme's IDs. The
+// compatibility catalog and the /v1 availability query both read it.
+func scraperProviderSchemes(bundle plugin.Bundle) map[string]string {
+	schemes := map[string]string{}
+	for _, scraper := range bundle.Scrapers {
+		if scraper.LookupTemplate == "" {
+			continue
+		}
+		for scheme, template := range scraper.LookupByIDTemplate {
+			if template == scraper.LookupTemplate {
+				schemes[scraper.ID] = scheme
 			}
 		}
-		out[string(id)] = interop
+	}
+	return schemes
+}
+
+// providerSchemeScrapers inverts scraperProviderSchemes across every
+// executable bundle: for each lowercased provider scheme, the plugin scrapers
+// whose stored metadata candidates are that scheme's IDs (CORE-4258). Core
+// names no scheme (invariant #1).
+func providerSchemeScrapers(reg *plugin.Registry) map[string][]store.MetadataScraper {
+	out := map[string][]store.MetadataScraper{}
+	if reg == nil {
+		return out
+	}
+	for _, id := range reg.IDs() {
+		bundle, ok := reg.Bundle(id)
+		if !ok {
+			continue
+		}
+		for scraperID, scheme := range scraperProviderSchemes(bundle) {
+			key := strings.ToLower(scheme)
+			out[key] = append(out[key], store.MetadataScraper{PluginID: string(id), ScraperID: scraperID})
+		}
+	}
+	for _, scrapers := range out {
+		slices.SortFunc(scrapers, func(a, b store.MetadataScraper) int {
+			return cmp.Or(strings.Compare(a.PluginID, b.PluginID), strings.Compare(a.ScraperID, b.ScraperID))
+		})
 	}
 	return out
 }

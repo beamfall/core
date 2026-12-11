@@ -6,6 +6,7 @@ import (
 
 	"github.com/beamfall/core/internal/compat"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/store"
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
@@ -57,5 +58,37 @@ func TestCompatInteropFlattensBundleDeclaration(t *testing.T) {
 	}
 	if got := compatInterop(nil); len(got) != 0 {
 		t.Fatalf("compatInterop(nil) = %#v, want empty", got)
+	}
+}
+
+// TestProviderSchemeScrapersInvertsScraperSchemes pins CORE-4258: /v1
+// availability reads the same scraper-to-scheme mapping the compatibility
+// catalog does, keyed by scheme, for every bundle.
+func TestProviderSchemeScrapersInvertsScraperSchemes(t *testing.T) {
+	first := testBundle("first")
+	first.Scrapers = []plugin.ScraperSpec{
+		{ID: "by-id", DisplayName: plugin.L("By ID"), Kind: "http-json", Endpoint: "https://example.invalid",
+			LookupTemplate: "/item/{id}", LookupByIDTemplate: map[string]string{"tvdb": "/item/{id}"}},
+		{ID: "unmatched", DisplayName: plugin.L("Unmatched"), Kind: "http-json", Endpoint: "https://example.invalid",
+			LookupTemplate: "/r/{id}", LookupByIDTemplate: map[string]string{"imdb": "/find/{id}"}},
+	}
+	second := testBundle("second")
+	second.Scrapers = []plugin.ScraperSpec{
+		{ID: "lookup", DisplayName: plugin.L("Lookup"), Kind: "http-json", Endpoint: "https://example.invalid",
+			LookupTemplate: "/x/{id}", LookupByIDTemplate: map[string]string{"tvdb": "/x/{id}", "imdb": "/y/{id}"}},
+	}
+	reg, err := plugin.NewRegistry([]plugin.Bundle{second, first})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	got := providerSchemeScrapers(reg)
+	want := map[string][]store.MetadataScraper{
+		"tvdb": {{PluginID: "first", ScraperID: "by-id"}, {PluginID: "second", ScraperID: "lookup"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("providerSchemeScrapers = %#v, want %#v", got, want)
+	}
+	if got := providerSchemeScrapers(nil); len(got) != 0 {
+		t.Fatalf("providerSchemeScrapers(nil) = %#v, want empty", got)
 	}
 }
