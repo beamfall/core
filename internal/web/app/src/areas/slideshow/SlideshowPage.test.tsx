@@ -256,7 +256,7 @@ describe("SlideshowPage", () => {
     renderAt("/slideshow");
     expect(await screen.findByRole("dialog", { name: "Slideshow settings" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Calm/ })).toBeChecked();
-    expect(screen.getByRole("radio", { name: /Visualiser/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Visualizer/ })).toBeDisabled();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(await screen.findByText("home")).toBeInTheDocument();
   });
