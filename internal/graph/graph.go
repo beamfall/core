@@ -1366,7 +1366,7 @@ func (h *Handler) annotateCardsForProfile(ctx context.Context, profileID store.P
 	if err := h.annotateBylines(ctx, filter, items, useReleaseYear); err != nil {
 		return err
 	}
-	if err := h.annotateContainers(ctx, items); err != nil {
+	if err := h.annotateContainers(ctx, filter, items); err != nil {
 		return err
 	}
 	if err := h.annotateSubtitles(ctx, items); err != nil {

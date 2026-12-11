@@ -264,11 +264,11 @@ func TestLibraryEntitiesListsThePluginsBrowseKinds(t *testing.T) {
 		t.Fatalf("default listing = kind %q total %d %v, want makers Em and Zed", resp.Kind, resp.Total, libraryEntityTitles(resp.Items))
 	}
 	em, zed := resp.Items[0], resp.Items[1]
-	// Em: box Alpha Quill's own p1, p2 and p4 (p1 is also Em's own credit);
-	// p3 sits under a lid, a grandchild, and is not counted.
-	// Zed: both boxes, plus p1 and the clip it is credited on.
-	if em.ChildCount != 1 || em.MediaCount != 3 || zed.ChildCount != 2 || zed.MediaCount != 4 {
-		t.Fatalf("maker counts = Em %d/%d Zed %d/%d, want 1/3 and 2/4", em.ChildCount, em.MediaCount, zed.ChildCount, zed.MediaCount)
+	// Em: box Alpha Quill's own p1, p2 and p4 (p1 is also Em's own credit),
+	// plus p3 under a lid, a grandchild its reach counts (CORE-3833).
+	// Zed: both boxes, p3 under the lid, plus p1 and the clip it is credited on.
+	if em.ChildCount != 1 || em.MediaCount != 4 || zed.ChildCount != 2 || zed.MediaCount != 5 {
+		t.Fatalf("maker counts = Em %d/%d Zed %d/%d, want 1/4 and 2/5", em.ChildCount, em.MediaCount, zed.ChildCount, zed.MediaCount)
 	}
 	if em.Kind != "entity" || len(em.Parents) != 0 {
 		t.Fatalf("maker card = %+v, want an entity card with no parents", em)
@@ -558,5 +558,84 @@ func TestLibraryBrowsePlanReachKinds(t *testing.T) {
 	want := map[string][]string{"box": {"lid"}, "maker": {"box"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("reachKinds = %v, want %v", got, want)
+	}
+}
+
+// TestLibraryEntitiesCeilingHidesDeepReach pins CORE-3833 through the
+// libraryEntities field: the maker Wren has no Media of its own and reaches
+// only Fifth Piece, above the ceiling, two hops down through box Gamma and its
+// lid. A restricted viewer gets neither Wren nor Gamma in any total or page;
+// an unrestricted one gets both, with Wren counting the grandchild's Media.
+func TestLibraryEntitiesCeilingHidesDeepReach(t *testing.T) {
+	handler, libraryID, _ := newShelfLibrary(t, false)
+	st := handler.store
+	ctx := context.Background()
+	fifth, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: libraryID, Path: "/shelf/p5.flac", Title: "Fifth Piece",
+		Container: "flac", Codec: "flac", Class: store.MediaClassAudio, ContentFingerprint: "fp-p5",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMediaFields(ctx, fifth.ID, []store.MediaField{{Name: "certification", Type: store.EntityFieldText, Text: "high"}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, entity := range map[store.EntityID][2]string{
+		"entity-box-g": {"box", "Gamma"}, "entity-lid-3": {"lid", "Lid 3"}, "entity-maker-w": {"maker", "Wren"},
+	} {
+		if err := st.UpsertEntity(ctx, store.Entity{ID: id, LibraryID: libraryID, Kind: entity[0], Title: entity[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, relation := range []store.EntityRelation{
+		{FromEntityID: "entity-lid-3", Name: "lid-of", ToEntityID: "entity-box-g"},
+		{FromEntityID: "entity-lid-3", Name: "lid-holds", ToMediaID: fifth.ID},
+		{FromEntityID: "entity-box-g", Name: "box-maker", ToEntityID: "entity-maker-w"},
+	} {
+		if err := st.UpsertEntityRelation(ctx, relation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restricted := auth.Scope{AllLibraries: true, Certification: []store.CertificationConstraint{
+		{PluginID: "shelfkit", Allowed: []string{"low"}, AllowUnrated: true},
+	}}
+	for _, tc := range []struct {
+		name               string
+		scope              auth.Scope
+		makers, boxes      []string
+		wrenMedia, emMedia int
+	}{
+		{"unrestricted", auth.Scope{AllLibraries: true}, []string{"Em", "Wren", "Zed"}, []string{"Alpha Quill", "beta", "Gamma"}, 1, 4},
+		{"restricted", restricted, []string{"Em", "Zed"}, []string{"Alpha Quill", "beta"}, 0, 4},
+	} {
+		makers, err := handler.libraryEntities(ctx, tc.scope, request{Variables: map[string]any{"libraryID": string(libraryID), "kind": "maker"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := libraryEntityTitles(makers.Items); !slices.Equal(got, tc.makers) || makers.Total != len(tc.makers) {
+			t.Fatalf("%s makers = %v (total %d), want %v", tc.name, got, makers.Total, tc.makers)
+		}
+		totals := map[string]int{}
+		for _, kind := range makers.Kinds {
+			totals[kind.Kind] = kind.Total
+		}
+		if totals["maker"] != len(tc.makers) || totals["box"] != len(tc.boxes) {
+			t.Fatalf("%s kind totals = %v, want %d makers and %d boxes", tc.name, totals, len(tc.makers), len(tc.boxes))
+		}
+		for _, item := range makers.Items {
+			if item.Title == "Wren" && item.MediaCount != tc.wrenMedia {
+				t.Fatalf("%s Wren mediaCount = %d, want %d", tc.name, item.MediaCount, tc.wrenMedia)
+			}
+			if item.Title == "Em" && item.MediaCount != tc.emMedia {
+				t.Fatalf("%s Em mediaCount = %d, want %d", tc.name, item.MediaCount, tc.emMedia)
+			}
+		}
+		boxes, err := handler.libraryEntities(ctx, tc.scope, request{Variables: map[string]any{"libraryID": string(libraryID), "kind": "box"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := libraryEntityTitles(boxes.Items); !slices.Equal(got, tc.boxes) {
+			t.Fatalf("%s boxes = %v, want %v", tc.name, got, tc.boxes)
+		}
 	}
 }

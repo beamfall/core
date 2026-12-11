@@ -291,7 +291,7 @@ func (h *Handler) describeSearchCards(ctx context.Context, filter store.LibraryF
 	if err := h.annotateSubtitles(ctx, cards); err != nil {
 		return err
 	}
-	if err := h.annotateContainers(ctx, cards); err != nil {
+	if err := h.annotateContainers(ctx, filter, cards); err != nil {
 		return err
 	}
 	h.annotateScoreLabels(ctx, cards)
@@ -457,7 +457,7 @@ func (h *Handler) searchResultRows(ctx context.Context, scope auth.Scope, req re
 	}
 	results = append(results, entities...)
 	hasMore := offset < len(results) && len(results)-offset > limit
-	results, err = h.orderKeywordResults(ctx, text, results, limit, offset)
+	results, err = h.orderKeywordResults(ctx, filter, text, results, limit, offset)
 	if err != nil {
 		return SearchResultResponse{}, err
 	}

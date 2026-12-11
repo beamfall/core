@@ -124,15 +124,39 @@ func (s *Store) MediaHolderLinksBatch(ctx context.Context, ids []MediaID, relati
 // EntityTargetLinksBatch returns, for each Entity id, the untrashed Entities
 // of its own Library it points at through entity→entity relations, ordered
 // like EntityTargetLinks. Like MediaHolderLinksBatch it reads every open
-// catalog plane and leaves visibility to the caller.
-func (s *Store) EntityTargetLinksBatch(ctx context.Context, ids []EntityID) (map[EntityID][]TitledEntityLink, error) {
-	return batchTitledLinks[EntityID](ctx, s, ids, `
+// catalog plane and leaves Library visibility to the caller, but it omits a
+// target the browse certification ceiling in filter hides (CORE-3833): its
+// title would name an Entity whose Media the caller may not browse.
+func (s *Store) EntityTargetLinksBatch(ctx context.Context, filter LibraryFilter, ids []EntityID) (map[EntityID][]TitledEntityLink, error) {
+	links, err := batchTitledLinks[EntityID](ctx, s, ids, `
 		SELECT r.from_entity_id, e.id, e.kind, r.relation, r.sort_order, e.library_id, e.title
 		FROM entity_relation r
 		JOIN entity e ON e.id = r.to_entity_id
 		JOIN entity source ON source.id = r.from_entity_id
 		WHERE r.from_entity_id IN (%s)
 			AND e.trashed_at_ms IS NULL AND e.library_id = source.library_id`)
+	if err != nil || len(links) == 0 || len(filter.Certification) == 0 {
+		return links, err
+	}
+	var targets []Entity
+	for _, keyed := range links {
+		for _, link := range keyed {
+			targets = append(targets, Entity{ID: link.EntityID, LibraryID: link.LibraryID})
+		}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	hidden, err := s.entitiesHiddenByCeilingLocked(ctx, filter, targets)
+	if err != nil {
+		return nil, err
+	}
+	for id, keyed := range links {
+		links[id] = slices.DeleteFunc(keyed, func(link TitledEntityLink) bool { return hidden[link.EntityID] })
+	}
+	return links, nil
 }
 
 // batchTitledLinks runs one keyed TitledEntityLink query over every open

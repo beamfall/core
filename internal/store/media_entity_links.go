@@ -96,8 +96,9 @@ type EntityCardCredit struct {
 // ReadEntityCardDetails reads the release date and outgoing Entity links of
 // visible cards in batches. Only Entities in Libraries the filter shows are
 // read, and each card keeps the first such Library it is found in. Links stay
-// within the card's Library, exclude trashed targets, and follow sort order,
-// then title. Sealed planes are skipped.
+// within the card's Library, exclude trashed targets and those the browse
+// certification ceiling hides (CORE-3833), and follow sort order, then title.
+// Sealed planes are skipped.
 func (s *Store) ReadEntityCardDetails(ctx context.Context, filter LibraryFilter, ids []EntityID) (map[EntityID]EntityCardDetails, error) {
 	details := make(map[EntityID]EntityCardDetails, len(ids))
 	if len(ids) == 0 {
@@ -113,6 +114,10 @@ func (s *Store) ReadEntityCardDetails(ctx context.Context, filter LibraryFilter,
 		return details, err
 	}
 	libraryPlaceholders, libraryArgs := libraryIDPlaceholders(visible)
+	// creditTargets keeps each card's credited Entity ids aligned with its
+	// Credits, so the ceiling can drop hidden targets after the read.
+	creditTargets := map[EntityID][]EntityID{}
+	var targets []Entity
 	for _, reader := range s.openCatalogReadersLocked() {
 		for start := 0; start < len(ids); start += engagementChunkSize {
 			chunk := ids[start:min(start+engagementChunkSize, len(ids))]
@@ -131,8 +136,8 @@ func (s *Store) ReadEntityCardDetails(ctx context.Context, filter LibraryFilter,
 				var libraryID LibraryID
 				var kind string
 				var date sql.NullInt64
-				var targetKind, title sql.NullString
-				if err := rows.Scan(&id, &libraryID, &kind, &date, &targetKind, &title); err != nil {
+				var targetID, targetKind, title sql.NullString
+				if err := rows.Scan(&id, &libraryID, &kind, &date, &targetID, &targetKind, &title); err != nil {
 					_ = rows.Close()
 					return nil, err
 				}
@@ -146,6 +151,9 @@ func (s *Store) ReadEntityCardDetails(ctx context.Context, filter LibraryFilter,
 				}
 				if targetKind.Valid {
 					detail.Credits = append(detail.Credits, EntityCardCredit{Kind: targetKind.String, Title: title.String})
+					target := EntityID(targetID.String)
+					creditTargets[id] = append(creditTargets[id], target)
+					targets = append(targets, Entity{ID: target, LibraryID: libraryID})
 				}
 				details[id] = detail
 			}
@@ -157,6 +165,20 @@ func (s *Store) ReadEntityCardDetails(ctx context.Context, filter LibraryFilter,
 			}
 		}
 	}
+	hidden, err := s.entitiesHiddenByCeilingLocked(ctx, filter, targets)
+	if err != nil || len(hidden) == 0 {
+		return details, err
+	}
+	for id, detail := range details {
+		credits := make([]EntityCardCredit, 0, len(detail.Credits))
+		for i, credit := range detail.Credits {
+			if !hidden[creditTargets[id][i]] {
+				credits = append(credits, credit)
+			}
+		}
+		detail.Credits = credits
+		details[id] = detail
+	}
 	return details, nil
 }
 
@@ -167,7 +189,7 @@ func (s *Store) ReadEntityCardDetails(ctx context.Context, filter LibraryFilter,
 func entityCardDetailsSQL(ids int, libraryPlaceholders string) string {
 	// #nosec G202 -- only generated placeholders are interpolated.
 	return `
-		SELECT source.id, source.library_id, source.kind, d.value_ms, target.kind, target.title
+		SELECT source.id, source.library_id, source.kind, d.value_ms, target.id, target.kind, target.title
 		FROM entity source
 		LEFT JOIN entity_field_date d ON d.entity_id = source.id AND d.field = ?
 		LEFT JOIN entity_relation r ON r.from_entity_id = source.id AND r.to_entity_id IS NOT NULL

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -125,6 +126,149 @@ func TestLibraryEntitiesCeilingKeepsAdmittedEntities(t *testing.T) {
 		}
 		if alpha := got.Items[0]; alpha.ChildCount != 2 || len(alpha.Parents) != 3 || alpha.MediaCount != 7 {
 			t.Fatalf("%s Alpha = %d children, %d parents, %d Media; want 2, 3, 7", name, alpha.ChildCount, len(alpha.Parents), alpha.MediaCount)
+		}
+	}
+}
+
+// deepCeilingFixture extends libraryEntitiesCeilingFixture with a hierarchy
+// below the box level (CORE-3833): the row "Row" holds the crate "Crate",
+// which holds the box Epsilon, whose only Media is Lid 4's h, above the
+// ceiling; the row "Row V" holds the crate "Crate V", which holds Alpha.
+// Neither row nor crate links Media of its own.
+func deepCeilingFixture(t *testing.T) (*Store, Library, map[string]MediaID) {
+	t.Helper()
+	st, lib, media := libraryEntitiesCeilingFixture(t)
+	upsertRelatedEntity(t, st, "entity-crate-c", lib.ID, "crate", "Crate")
+	upsertRelatedEntity(t, st, "entity-crate-v", lib.ID, "crate", "Crate V")
+	upsertRelatedEntity(t, st, "entity-row-r", lib.ID, "row", "Row")
+	upsertRelatedEntity(t, st, "entity-row-v", lib.ID, "row", "Row V")
+	relateEntities(t, st,
+		EntityRelation{FromEntityID: "entity-box-e", Name: "in", ToEntityID: "entity-crate-c"},
+		EntityRelation{FromEntityID: "entity-crate-c", Name: "on", ToEntityID: "entity-row-r"},
+		EntityRelation{FromEntityID: "entity-box-a", Name: "in", ToEntityID: "entity-crate-v"},
+		EntityRelation{FromEntityID: "entity-crate-v", Name: "on", ToEntityID: "entity-row-v"},
+	)
+	return st, lib, media
+}
+
+// TestLibraryEntitiesCeilingHidesDeepReach pins CORE-3833: an Entity with no
+// Media of its own whose reached Media, three hops down, are all above the
+// ceiling is left out of Totals, the page and parent bylines, and each listed
+// Entity counts the Media of its whole reach.
+func TestLibraryEntitiesCeilingHidesDeepReach(t *testing.T) {
+	st, lib, media := deepCeilingFixture(t)
+	ctx := context.Background()
+	reach := map[string][]string{"row": {"crate"}, "crate": {"box"}, "box": {"lid"}}
+	query := LibraryEntitiesQuery{
+		LibraryID: lib.ID, Kinds: []string{"row", "crate", "box"}, Kind: "row",
+		ChildKinds: []string{"crate"}, ReachKinds: reach,
+	}
+	for _, tc := range []struct {
+		name          string
+		filter        LibraryFilter
+		rows          []MediaID
+		totals        map[string]int
+		rowV, rowR    int
+		crateParentsV int
+	}{
+		{"unrestricted", LibraryFilter{AllLibraries: true}, []MediaID{"entity-row-r", "entity-row-v"},
+			map[string]int{"row": 2, "crate": 2, "box": 5}, 7, 1, 1},
+		{"granted", lowCeiling(false, media["d"], media["e"], media["f"], media["g"], media["h"]), []MediaID{"entity-row-r", "entity-row-v"},
+			map[string]int{"row": 2, "crate": 2, "box": 5}, 7, 1, 1},
+		{"restricted", lowCeiling(false), []MediaID{"entity-row-v"},
+			map[string]int{"row": 1, "crate": 1, "box": 3}, 4, 0, 1},
+	} {
+		got, err := st.LibraryEntities(ctx, tc.filter, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Totals, tc.totals) {
+			t.Fatalf("%s Totals = %v, want %v", tc.name, got.Totals, tc.totals)
+		}
+		if ids := libraryEntityIDs(got.Items); !reflect.DeepEqual(ids, tc.rows) || got.Total != len(tc.rows) {
+			t.Fatalf("%s rows = %v (total %d), want %v", tc.name, ids, got.Total, tc.rows)
+		}
+		for _, item := range got.Items {
+			want := tc.rowV
+			if item.Item.ID == "entity-row-r" {
+				want = tc.rowR
+			}
+			if item.MediaCount != want {
+				t.Fatalf("%s %s MediaCount = %d, want %d", tc.name, item.Item.ID, item.MediaCount, want)
+			}
+		}
+		// A box page names its crate as a parent only when the crate is visible.
+		boxes, err := st.LibraryEntities(ctx, tc.filter, LibraryEntitiesQuery{
+			LibraryID: lib.ID, Kind: "box", ChildKinds: []string{"lid"}, ParentKinds: []string{"crate"}, ReachKinds: reach,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range boxes.Items {
+			named := slices.ContainsFunc(item.Parents, func(p LibraryEntityRef) bool { return p.Title == "Crate" })
+			if item.Item.ID == "entity-box-e" && !named {
+				t.Fatalf("%s Epsilon parents = %+v, want Crate", tc.name, item.Parents)
+			}
+			if item.Item.ID == "entity-box-a" && len(item.Parents) != tc.crateParentsV {
+				t.Fatalf("%s Alpha parents = %+v, want Crate V", tc.name, item.Parents)
+			}
+		}
+	}
+}
+
+// TestEntityCardLinksOmitCeilingHiddenTargets pins CORE-3833 for card links:
+// the tag "Tag" reaches no Media and stays visible, but its links to Epsilon
+// (one hop above hidden Media) and to Row (three hops) are named neither in
+// card credits nor in target links for a restricted Profile. Its link to the
+// maker Em, reached by Alpha's visible Media, stays; an unrestricted read, a
+// Locked ceiling and AccessGrants keep every link.
+func TestEntityCardLinksOmitCeilingHiddenTargets(t *testing.T) {
+	st, lib, media := deepCeilingFixture(t)
+	ctx := context.Background()
+	upsertRelatedEntity(t, st, "entity-tag-t", lib.ID, "tag", "Tag")
+	relateEntities(t, st,
+		EntityRelation{FromEntityID: "entity-tag-t", Name: "tags", ToEntityID: "entity-box-e"},
+		EntityRelation{FromEntityID: "entity-tag-t", Name: "tags", ToEntityID: "entity-row-r"},
+		EntityRelation{FromEntityID: "entity-tag-t", Name: "tags", ToEntityID: "entity-maker-m"},
+	)
+	all := []string{"Em", "Epsilon", "Row"}
+	for _, tc := range []struct {
+		name   string
+		filter LibraryFilter
+		want   []string
+	}{
+		{"unrestricted", LibraryFilter{AllLibraries: true}, all},
+		{"locked", lowCeiling(true), all},
+		{"granted", lowCeiling(false, media["h"]), all},
+		{"restricted", lowCeiling(false), []string{"Em"}},
+	} {
+		details, err := st.ReadEntityCardDetails(ctx, tc.filter, []EntityID{"entity-tag-t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, ok := details["entity-tag-t"]
+		if !ok {
+			t.Fatalf("%s card details omit the visible Tag", tc.name)
+		}
+		var credits []string
+		for _, credit := range card.Credits {
+			credits = append(credits, credit.Title)
+		}
+		slices.Sort(credits)
+		if !slices.Equal(credits, tc.want) {
+			t.Fatalf("%s card credits = %v, want %v", tc.name, credits, tc.want)
+		}
+		targets, err := st.EntityTargetLinksBatch(ctx, tc.filter, []EntityID{"entity-tag-t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var linked []string
+		for _, link := range targets["entity-tag-t"] {
+			linked = append(linked, link.Title)
+		}
+		slices.Sort(linked)
+		if !slices.Equal(linked, tc.want) {
+			t.Fatalf("%s target links = %v, want %v", tc.name, linked, tc.want)
 		}
 	}
 }
