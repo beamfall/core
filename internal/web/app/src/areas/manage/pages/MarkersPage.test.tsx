@@ -70,10 +70,10 @@ beforeEach(() => {
   vi.mocked(restoreMarker).mockReset().mockResolvedValue(trashedMarker);
 });
 
-function renderPage() {
+function renderPage(url = "/") {
   return render(
     <I18nProvider>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <MarkersPage />
       </MemoryRouter>
     </I18nProvider>,
@@ -81,7 +81,7 @@ function renderPage() {
 }
 
 async function loadMedia(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText("Media ID"), "media-7f3a{Enter}");
+  await user.type(screen.getByLabelText("Media item"), "media-7f3a{Enter}");
   await user.click(screen.getByRole("button", { name: "Load" }));
   await screen.findByDisplayValue("Opening titles");
 }
@@ -98,6 +98,14 @@ describe("MarkersPage", () => {
     expect(screen.getByDisplayValue("Previously on")).toBeVisible();
     // Trashed marker shows in the restore table.
     expect(screen.getByText("Sponsor read")).toBeVisible();
+  });
+
+  it("opens with the item from the media query preselected", async () => {
+    renderPage("/?media=media-7f3a");
+    await screen.findByDisplayValue("Opening titles");
+
+    expect(fetchMarkers).toHaveBeenCalledWith("media-7f3a");
+    expect(fetchMarkers).toHaveBeenCalledTimes(1);
   });
 
   it("saves a marker's edited title through updateMarker", async () => {

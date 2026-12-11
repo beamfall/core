@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Segmented } from "@/areas/console/Segmented";
 import { EntityPicker } from "@/components/beamfall/EntityPicker";
 import {
@@ -93,7 +94,10 @@ function formatTimecode(seconds: number): string {
 
 export function MarkersPage() {
   const t = useT();
-  const [mediaInput, setMediaInput] = useState("");
+  const [searchParams] = useSearchParams();
+  // The item detail page links here with the item preselected.
+  const preselected = searchParams.get("media") ?? "";
+  const [mediaInput, setMediaInput] = useState(preselected);
   const [mediaID, setMediaID] = useState("");
   const [markers, setMarkers] = useState<MarkerInfo[]>([]);
   const [trashed, setTrashed] = useState<MarkerInfo[]>([]);
@@ -151,6 +155,13 @@ export function MarkersPage() {
     setLoaded(false);
     setLoading(false);
   };
+
+  const preloaded = useRef(false);
+  useEffect(() => {
+    if (preloaded.current || !preselected) return;
+    preloaded.current = true;
+    void load(preselected);
+  }, [load, preselected]);
 
   const onLoad = () => void load(mediaInput);
   const reload = useCallback(() => void load(mediaID), [load, mediaID]);
