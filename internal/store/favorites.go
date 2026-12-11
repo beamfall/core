@@ -67,19 +67,21 @@ func (s *Store) SetMediaFavorite(ctx context.Context, profileID ProfileID, media
 // Read-only over media_favorite and entity_favorite; profileItemsSQL drops the
 // targets filter hides.
 func (s *Store) favoriteItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {
-	return s.profileItemsSQL(ctx, filter, `
-		WITH caller(profile_id) AS (SELECT ?)
-		SELECT kind, id, 0 FROM (
-			SELECT 'media' AS kind, f.media_id AS id, f.favorited_at_ms AS at
-			FROM media_favorite f JOIN caller c ON f.profile_id = c.profile_id
-			UNION ALL
-			SELECT 'entity', f.entity_id, f.favorited_at_ms
-			FROM entity_favorite f JOIN caller c ON f.profile_id = c.profile_id
-		)
-		ORDER BY at DESC, kind, id
-		LIMIT ? OFFSET ?
-	`, profileID, limit, offset)
+	return s.profileItemsSQL(ctx, filter, favoriteItemsQuery, profileID, limit, offset)
 }
+
+const favoriteItemsQuery = `
+	WITH caller(profile_id) AS (SELECT ?)
+	SELECT kind, id, 0 FROM (
+		SELECT 'media' AS kind, f.media_id AS id, f.favorited_at_ms AS at
+		FROM media_favorite f JOIN caller c ON f.profile_id = c.profile_id
+		UNION ALL
+		SELECT 'entity', f.entity_id, f.favorited_at_ms
+		FROM entity_favorite f JOIN caller c ON f.profile_id = c.profile_id
+	)
+	ORDER BY at DESC, kind, id
+	LIMIT ? OFFSET ?
+`
 
 // SetMediaKeep is the ADR-0051 retention-facing name for the same viewer-
 // writable rescue bit as Favorite. Retention only consumes the aggregate

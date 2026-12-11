@@ -669,25 +669,44 @@ func (s *Store) itemStateLocked(ctx context.Context, events itemStateQueryer, pr
 // watchlistItemsSQL backs the watchlist Source: the Profile's listed Media and
 // Entities, most recently added first.
 func (s *Store) watchlistItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {
-	return s.profileItemsSQL(ctx, filter, `
-		SELECT target_kind, target_id, 0
-		FROM watchlist_item
-		WHERE profile_id = ?
-		ORDER BY added_at_ms DESC, target_kind, target_id
-		LIMIT ? OFFSET ?
-	`, profileID, limit, offset)
+	return s.profileItemsSQL(ctx, filter, watchlistItemsQuery, profileID, limit, offset)
 }
+
+const watchlistItemsQuery = `
+	SELECT target_kind, target_id, 0
+	FROM watchlist_item
+	WHERE profile_id = ?
+	ORDER BY added_at_ms DESC, target_kind, target_id
+	LIMIT ? OFFSET ?
+`
 
 // ratedItemsSQL backs the rated Source: the Profile's rated Media and
 // Entities, highest rating first.
 func (s *Store) ratedItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {
-	return s.profileItemsSQL(ctx, filter, `
-		SELECT target_kind, target_id, rating
-		FROM item_rating
-		WHERE profile_id = ?
-		ORDER BY rating DESC, rated_at_ms DESC, target_kind, target_id
-		LIMIT ? OFFSET ?
-	`, profileID, limit, offset)
+	return s.profileItemsSQL(ctx, filter, ratedItemsQuery, profileID, limit, offset)
+}
+
+const ratedItemsQuery = `
+	SELECT target_kind, target_id, rating
+	FROM item_rating
+	WHERE profile_id = ?
+	ORDER BY rating DESC, rated_at_ms DESC, target_kind, target_id
+	LIMIT ? OFFSET ?
+`
+
+// profileItemsQuery is the stored-order query behind a Profile item Source
+// kind, or "" for any other kind.
+func profileItemsQuery(kind string) string {
+	switch kind {
+	case "watchlist":
+		return watchlistItemsQuery
+	case "favorites":
+		return favoriteItemsQuery
+	case "rated":
+		return ratedItemsQuery
+	default:
+		return ""
+	}
 }
 
 // profileItemsPageSize is how many stored rows profileItemsSQL resolves per
@@ -706,14 +725,37 @@ func (s *Store) profileItemsSQL(ctx context.Context, filter LibraryFilter, query
 		return items, nil
 	}
 	skip := max(offset, 0)
+	err := s.walkProfileItemsSQL(ctx, filter, query, profileID, func(visible []SourceItem) (bool, error) {
+		for _, item := range visible {
+			if skip > 0 {
+				skip--
+				continue
+			}
+			items = append(items, item)
+			if limit > 0 && len(items) == limit {
+				return false, nil
+			}
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// walkProfileItemsSQL reads stored rows forward, one window at a time, and
+// hands visit each window's visible, unmuted items in stored order. It stops
+// when visit returns false or the rows end.
+func (s *Store) walkProfileItemsSQL(ctx context.Context, filter LibraryFilter, query string, profileID ProfileID, visit func([]SourceItem) (bool, error)) error {
 	for stored := 0; ; stored += profileItemsPageSize {
 		rows, more, err := s.profileItemRowsSQL(ctx, query, profileID, profileItemsPageSize, stored)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		visible, err := s.visibleProfileItemsSQL(ctx, rows, filter)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		// SourceItems applies the Mute predicate to the finished page, from the
 		// plain catalog only. Applying it here first keeps a muted target from
@@ -722,21 +764,11 @@ func (s *Store) profileItemsSQL(ctx context.Context, filter LibraryFilter, query
 		for _, relations := range s.relationReadersLocked() {
 			visible, err = s.applyMuteFilterLocked(ctx, relations, profileID, filter, visible)
 			if err != nil {
-				return nil, err
+				return err
 			}
 		}
-		for _, item := range visible {
-			if skip > 0 {
-				skip--
-				continue
-			}
-			items = append(items, item)
-			if limit > 0 && len(items) == limit {
-				return items, nil
-			}
-		}
-		if !more {
-			return items, nil
+		if next, err := visit(visible); err != nil || !next || !more {
+			return err
 		}
 	}
 }
