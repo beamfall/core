@@ -1047,6 +1047,52 @@ func TestBootstrapDesignatesOwnerProfile(t *testing.T) {
 	}
 }
 
+// TestBootstrapFailedEnrollSetsNoAdminPassword pins CORE-0633: the admin
+// password commits with the owner, device and session, so a setup whose
+// enrollment write fails leaves no password behind for a retry to inherit.
+func TestBootstrapFailedEnrollSetsNoAdminPassword(t *testing.T) {
+	// feature:web-setup-admin-password
+	ctx := context.Background()
+	st := storetest.Open(t)
+	service := deterministicService(st, time.Unix(0, 0).UTC())
+	// The seeded session-manager id collides, so the Session insert fails
+	// after the password, Profile and Device writes.
+	ids := []string{"device-new", "session-manager"}
+	service.generateID = func(_ string) (string, error) {
+		next := ids[0]
+		ids = ids[1:]
+		return next, nil
+	}
+	service.SetBootstrapToken("setup-token")
+	profilesBefore, err := st.Profiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.Bootstrap(ctx, SetupRequest{
+		Token:         "setup-token",
+		DeviceName:    "Browser",
+		ProfileName:   "Abandoned Owner",
+		AdminPassword: "hunter2-correct-horse",
+	}); err == nil {
+		t.Fatal("Bootstrap succeeded through a colliding session id")
+	}
+
+	if set, err := st.AdminPasswordSet(ctx); err != nil || set {
+		t.Fatalf("AdminPasswordSet after failed bootstrap = %v, %v; want false, nil", set, err)
+	}
+	if _, err := st.Device(ctx, "device-new"); err == nil {
+		t.Fatal("failed bootstrap left its device behind")
+	}
+	profilesAfter, err := st.Profiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(profilesAfter) != len(profilesBefore) {
+		t.Fatalf("profiles after failed bootstrap = %d, want %d", len(profilesAfter), len(profilesBefore))
+	}
+}
+
 func TestBootstrapInvalidTokenSetsNoAdminPassword(t *testing.T) {
 	// feature:web-setup-admin-password
 	st := storetest.Open(t)
