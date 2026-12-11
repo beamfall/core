@@ -216,6 +216,9 @@ type encoderRun struct {
 	resumedAt   atomic.Int64 // UnixNano of last Resume(); floors stall check
 	live        *encderiv.LiveRun
 	pace        encoderPace
+	// stage is the run's staged output generation, nil for direct output. It
+	// is set before launch; the reaper finishes it once the process exits.
+	stage *encoderStage
 }
 
 // encoderPace is a run's measured encode speed (CORE-0023): an EWMA of the
@@ -751,6 +754,19 @@ type Sessions struct {
 	removeDir func(string) error
 	// revocationPoll, when positive, replaces liveRevocationPoll. Tests set it.
 	revocationPoll time.Duration
+	// stagedOutput routes VOD launches through per-generation stage
+	// directories (CORE-0022 split, hls_stage.go). It is off in production.
+	stagedOutput bool
+	// stageSupported, when set, replaces ffmpeg.SupportsHLSPause as the
+	// platform check for staged output. Tests set it.
+	stageSupported func() bool
+	// stagePoll, when positive, replaces defaultStagePoll. Tests set it.
+	stagePoll time.Duration
+	// stageBeforeCommit, when set, runs before the stage watcher commits each
+	// fragment. Tests set it to hold a commit.
+	stageBeforeCommit func(n int)
+	// stageGen numbers staged encoder generations.
+	stageGen atomic.Int64
 	// charges includes all capacity owners through reap, even detached ones,
 	// mapped to their weighted transcode slot cost.
 	charges       map[*hlsSession]int
@@ -2311,13 +2327,29 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 	if _, ok := s.transcoder.(uploadedTranscoder); ok {
 		return s.startUploadedRung(ctx, start, rung, segment)
 	}
-	if timeline := session.keyframeTimeline(rung); timeline != nil && session.durationSeconds > 0 {
-		return s.transcoder.(keyframeTranscoder).StartHLSKeyframeSegments(ctx, session.src, rungDir, segment, timeline.segmentStart(segment), session.rendition(rung))
+	if session.durationSeconds <= 0 {
+		return s.transcoder.StartHLS(ctx, session.src, rungDir, session.rendition(rung))
 	}
-	if session.durationSeconds > 0 {
-		return s.transcoder.StartHLSSegments(ctx, session.src, rungDir, segment, rungSegmentSeconds(rung), session.rendition(rung))
+	outDir, rendition := rungDir, session.rendition(rung)
+	var stage *encoderStage
+	if s.stagesOutput(session) {
+		var err error
+		if stage, rendition, err = s.openEncoderStage(rungDir, rendition); err != nil {
+			return nil, err
+		}
+		outDir = stage.dir
+		s.mu.Lock()
+		start.run.stage = stage
+		s.mu.Unlock()
 	}
-	return s.transcoder.StartHLS(ctx, session.src, rungDir, session.rendition(rung))
+	var proc *ffmpeg.HLSProcess
+	var err error
+	if timeline := session.keyframeTimeline(rung); timeline != nil {
+		proc, err = s.transcoder.(keyframeTranscoder).StartHLSKeyframeSegments(ctx, session.src, outDir, segment, timeline.segmentStart(segment), rendition)
+	} else {
+		proc, err = s.transcoder.StartHLSSegments(ctx, session.src, outDir, segment, rungSegmentSeconds(rung), rendition)
+	}
+	return stage.launched(proc, err)
 }
 
 // resumeSegmentLocked is the segment an encoder started for an init.mp4
@@ -2556,6 +2588,11 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		defer s.releaseScratch(scratch)
 		defer run.cancel()
 		waitErr := run.proc.Wait()
+		// The generation is published and removed before the reap is visible,
+		// so a replacement or teardown waiting on it never sees its directories.
+		if err := run.stage.finish(); err != nil {
+			slog.Warn("could not remove a staged encoder generation", "media", key.MediaID, "err", err)
+		}
 		s.mu.Lock()
 		s.acceptEndpointFailureLocked(run)
 		s.childReapedLocked(run)
