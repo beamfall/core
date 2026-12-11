@@ -3489,18 +3489,13 @@ func hlsMuxArgs(dir string) []string {
 // seg*.m4s) beginning at startSegment (time offset startSegment*segmentSeconds).
 // Keyframes are forced on segment boundaries so the segment map a synthesized
 // VOD playlist declares stays accurate, and mux timestamps are offset to the
-// absolute position with -output_ts_offset. With fmp4 segments, ffmpeg 8.1
-// materializes that offset as a sidx earliestPresentationTime plus an
-// empty-edit elst in init.mp4 — tfdt baseMediaDecodeTime still restarts at 0
-// per process, so a restart's segments contradict an init a client fetched
-// earlier. Both hls.js and Apple's CoreMedia HLS engine (Safari/AVPlayer)
-// ignore the container timestamps and anchor fragments to playlist positions,
-// so far seeks survive anyway — verified live against both on 2026-06-11. The
-// hls muxer is used for its fMP4 segmenter only: its own playlist goes to
+// absolute position with -output_ts_offset. Every segment's tfdt
+// baseMediaDecodeTime sits on that absolute timeline (see segmentMuxBase), so
+// a restarted run continues the decode timeline a client already holds and
+// rewrites a byte-identical init.mp4, keeping the map a client fetched valid.
+// The hls muxer is used for its fMP4 segmenter only: its own playlist goes to
 // live.m3u8, which nothing serves — the synthesized VOD index.m3u8 is the one
-// clients see. A restart rewrites init.mp4 with identical encoder parameters
-// (only the elst offset differs, which players ignore per the above), so the
-// map a client already fetched stays valid.
+// clients see.
 func (r *Runner) StartHLSSegments(ctx context.Context, src, dir string, startSegment, segmentSeconds int, rendition Rendition) (*HLSProcess, error) {
 	if picture, ok := rendition.Picture(); ok {
 		if err := checkPath(src); err != nil {
@@ -3709,6 +3704,19 @@ func fileSegmentIO(src, dir string) segmentIO {
 
 // segmentMuxBase is the muxer configuration every segmenting encode shares,
 // led by the client metadata strip.
+//
+// The fMP4 segments carry absolute decode times (CORE-2698). By default the
+// mp4 muxer starts each process's tfdt baseMediaDecodeTime at 0 and moves the
+// -output_ts_offset into an edit list in init.mp4, so a run restarted at a
+// later segment emitted tfdt 0 where the playlist says startSegment's
+// position, and an init.mp4 that differed from the one a client fetched
+// earlier. hls.js and AVPlayer anchor fragments to playlist positions and
+// played through that, but players that take sample times from tfdt (Media3,
+// Shaka on Cast; never verified against those) can mis-time or stall across
+// the run boundary. frag_discont makes
+// the muxer write each track's real decode time, so tfdt carries the offset,
+// init.mp4 carries no offset edit, and every run of a rendition writes the
+// same init.mp4.
 func segmentMuxBase(startSegment int, outputOffset, hlsTime string) []string {
 	return append(clientMetadataStripArgs(),
 		"-output_ts_offset", outputOffset,
@@ -3716,6 +3724,7 @@ func segmentMuxBase(startSegment int, outputOffset, hlsTime string) []string {
 		"-hls_time", hlsTime,
 		"-hls_list_size", "0",
 		"-hls_segment_type", "fmp4",
+		"-hls_segment_options", "movflags=+frag_discont",
 		"-hls_fmp4_init_filename", "init.mp4",
 		"-start_number", strconv.Itoa(startSegment),
 	)
