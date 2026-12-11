@@ -3449,17 +3449,9 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 				return Media{}, MediaFile{}, false, nil, err
 			}
 		} else {
-			mediaID = mediaIDForFingerprint(imported.ContentFingerprint)
-			var superseded bool
-			superseded, err = fingerprintSupersededInPlaceTx(ctx, tx, imported.ContentFingerprint)
+			mediaID, err = mintImportMediaIDTx(ctx, tx, imported.ContentFingerprint, imported.Path)
 			if err != nil {
 				return Media{}, MediaFile{}, false, nil, err
-			}
-			if superseded {
-				// These bytes were replaced in place and now turn up at
-				// another path: a copy, so it gets its own Media rather than
-				// joining the one its old path kept.
-				mediaID = mediaIDForFingerprint(HashMediaFilePath(imported.ContentFingerprint + "\x00copy\x00" + imported.Path))
 			}
 		}
 	}
@@ -3647,7 +3639,8 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 // modifiedInPlaceMediaTx returns the Media, Version/Part slot and fingerprint
 // of the live file the import's path holds in its Library under other bytes,
 // or "" when the path holds none (CORE-0369). Only an untrashed Media
-// qualifies. upsertMediaFileTx then retires the old bytes as a missing row.
+// qualifies, and never a provisional placeholder: its tee is still in flight
+// and promotion, not a scan, gives it bytes. upsertMediaFileTx then retires the old bytes as a missing row.
 func modifiedInPlaceMediaTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, string, int, string, error) {
 	var (
 		mediaID        MediaID
@@ -3659,7 +3652,7 @@ func modifiedInPlaceMediaTx(ctx context.Context, tx *sql.Tx, imported ImportMedi
 		SELECT f.media_id, f.version_label, f.part_ordinal, f.content_fingerprint
 		FROM media_file f JOIN media m ON m.id = f.media_id
 		WHERE f.path = ? AND f.content_fingerprint <> ? AND f.missing_at_ms IS NULL
-		  AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND f.provisional = 0 AND m.library_id = ? AND m.trashed_at_ms IS NULL
 		LIMIT 1
 	`, imported.Path, imported.ContentFingerprint, imported.LibraryID).Scan(&mediaID, &label, &ordinal, &oldFingerprint)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -3669,6 +3662,21 @@ func modifiedInPlaceMediaTx(ctx context.Context, tx *sql.Tx, imported ImportMedi
 		return "", "", 0, "", err
 	}
 	return mediaID, label, ordinal, oldFingerprint, nil
+}
+
+// mintImportMediaIDTx is the public-plane Media ID a file with fingerprint at
+// path mints. Bytes that were replaced in place and now turn up at another
+// path are a copy, so they get their own Media rather than joining the one
+// their old path kept (CORE-0369).
+func mintImportMediaIDTx(ctx context.Context, tx *sql.Tx, fingerprint, path string) (MediaID, error) {
+	superseded, err := fingerprintSupersededInPlaceTx(ctx, tx, fingerprint)
+	if err != nil {
+		return "", err
+	}
+	if superseded {
+		return mediaIDForFingerprint(HashMediaFilePath(fingerprint + "\x00copy\x00" + path)), nil
+	}
+	return mediaIDForFingerprint(fingerprint), nil
 }
 
 // fingerprintSupersededInPlaceTx reports whether fingerprint's file row is
@@ -3918,6 +3926,28 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	if len(foreignPaths) > 0 {
 		return Media{}, nil, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
 	}
+	// A Part edited in place keeps its Media like a single file does
+	// (CORE-0369): the first Part, in order, whose path holds a live file
+	// under other bytes names the group's Media.
+	replacedPrimary := ""
+	if mediaID == "" && !plane.encrypted {
+		for i, part := range ordered {
+			if part.File.managedAdmission {
+				continue
+			}
+			var replaced string
+			mediaID, _, _, replaced, err = modifiedInPlaceMediaTx(ctx, tx, part.File)
+			if err != nil {
+				return Media{}, nil, false, nil, err
+			}
+			if mediaID != "" {
+				if i == 0 {
+					replacedPrimary = replaced
+				}
+				break
+			}
+		}
+	}
 	if mediaID == "" {
 		if plane.encrypted {
 			mediaID, err = s.allocateEncryptedMediaIDLocked(ctx)
@@ -3925,7 +3955,10 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 				return Media{}, nil, false, nil, err
 			}
 		} else {
-			mediaID = mediaIDForFingerprint(ordered[0].File.ContentFingerprint)
+			mediaID, err = mintImportMediaIDTx(ctx, tx, ordered[0].File.ContentFingerprint, ordered[0].File.Path)
+			if err != nil {
+				return Media{}, nil, false, nil, err
+			}
 		}
 	}
 
@@ -3963,7 +3996,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		if err != nil {
 			return Media{}, nil, false, nil, err
 		}
-		keepProbeFacts = first == primary.ContentFingerprint
+		keepProbeFacts = first == primary.ContentFingerprint || (first != "" && first == replacedPrimary)
 	}
 	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, false, keepProbeFacts)
 	if err != nil {

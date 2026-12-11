@@ -404,6 +404,7 @@ func (s *scanWalkState) flushPendingParts() error {
 	paths := make([]string, len(files))
 	for i, file := range files {
 		paths[i] = file.Path
+		s.noteImported(file.Path, media.ID)
 	}
 	s.unreportedParts = paths
 	first := parts[0]

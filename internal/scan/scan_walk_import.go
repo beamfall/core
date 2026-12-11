@@ -345,6 +345,9 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	s.noteFile(path, func(t *fileTally) {
 		if task.stored.OK {
 			t.changed = true
+			if task.stored.ContentFingerprint != fingerprint && fingerprintScheme(task.stored.ContentFingerprint) == fingerprintScheme(fingerprint) {
+				t.replaced = task.stored.MediaID
+			}
 		} else {
 			t.added = true
 		}
@@ -406,6 +409,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		}
 		s.movedFingerprints[fingerprint] = true
 	}
+	s.noteImported(path, media.ID)
 	s.committed = path
 	s.rememberVersionAnchor(versionKey, media.ID, fingerprint, parsed)
 	if groupedStillVersion(imported, file) {
@@ -601,4 +605,11 @@ func (s *scanWalkState) refreshPinnedPart(task *workerTask) (bool, error) {
 		return true, err
 	}
 	return true, s.ctx.Err()
+}
+
+// fingerprintScheme is a content fingerprint's scheme prefix ("sha256",
+// "sample1"). The same bytes under two schemes are not an in-place edit.
+func fingerprintScheme(fingerprint string) string {
+	scheme, _, _ := strings.Cut(fingerprint, ":")
+	return scheme
 }

@@ -1344,6 +1344,7 @@ type rehydrationScan struct {
 	path    string
 	tags    map[string]string
 	mediaID store.MediaID
+	result  scanpkg.Result
 }
 
 func newRehydrationScan(t *testing.T) *rehydrationScan {
@@ -1392,6 +1393,7 @@ func (r *rehydrationScan) scan() {
 		r.t.Fatalf("scan files = %d, want 1", len(result.Files))
 	}
 	r.mediaID = result.Files[0].MediaID
+	r.result = result
 }
 
 func (r *rehydrationScan) field(name string) string {
@@ -1681,22 +1683,28 @@ func TestScanRehydratesRetaggedFile(t *testing.T) {
 		t.Fatalf("unchanged file re-hydrated: %d hydration writes, want 0", r.counted.writes-writes)
 	}
 
-	// New bytes derive a new content-fingerprint Media ID, so the import starts
-	// a fresh Media and the seam's Fresh write records the new tags.
+	// New bytes at the same path are the file edited in place (CORE-0369): the
+	// import keeps the Media, so the seam sees the old recorded fingerprint and
+	// takes the Replace write for the new tags.
+	original := r.mediaID
 	r.write("retagged audio bytes padding padding padding", time.Hour, map[string]string{"title": "Two", "album": "Second"})
 	r.scan()
+	if r.mediaID != original {
+		t.Fatalf("re-tagged scan imported Media %q, want %q kept", r.mediaID, original)
+	}
 	if r.field("title") != "Two" || r.field("album") != "Second" {
 		t.Fatalf("re-tagged scan: title %q album %q, want the new tags", r.field("title"), r.field("album"))
 	}
 	if got := r.field(testHydrationFingerprintField); got == "" || got == recorded {
 		t.Fatalf("re-tagged fingerprint = %q, want a new fingerprint (was %q)", got, recorded)
 	}
+	if r.result.FilesModifiedInPlace != 1 || r.result.FilesChanged != 1 {
+		t.Fatalf("re-tagged scan counted %d modified in place, %d changed; want 1 and 1", r.result.FilesModifiedInPlace, r.result.FilesChanged)
+	}
 }
 
 // rehydrate drives the hydration seam directly for the scanned Media with a
-// new content fingerprint. A full re-scan cannot reach a Replace for the same
-// Media: new bytes derive a new content-fingerprint Media ID, so the import
-// starts a fresh Media.
+// new content fingerprint, without a re-scan.
 func (r *rehydrationScan) rehydrate(fingerprint string, tags map[string]string) {
 	r.t.Helper()
 	if err := r.adapter.HydrateMetadata(context.Background(), scanpkg.MetadataHydrationInput{

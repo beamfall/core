@@ -354,9 +354,11 @@ type jobCheckpoint struct {
 	// yields, so a resumed scan does not report them again (CORE-1101).
 	MissingCredentials []string `json:"missing_credentials,omitempty"`
 	// The scan summary counts likewise survive yields (CORE-2040).
-	FilesAdded     int `json:"files_added,omitempty"`
-	FilesChanged   int `json:"files_changed,omitempty"`
-	MediaUnmatched int `json:"media_unmatched,omitempty"`
+	FilesAdded   int `json:"files_added,omitempty"`
+	FilesChanged int `json:"files_changed,omitempty"`
+	// FilesModifiedInPlace carries Result.FilesModifiedInPlace (CORE-0369).
+	FilesModifiedInPlace int `json:"files_modified_in_place,omitempty"`
+	MediaUnmatched       int `json:"media_unmatched,omitempty"`
 	// UnmatchedRecords lists the folder-level Unmatched records already
 	// counted in MediaUnmatched, so a resumed scan counts each folder once.
 	UnmatchedRecords []string `json:"unmatched_records,omitempty"`
@@ -396,13 +398,15 @@ type Result struct {
 	// first time and the ones it re-read because their size or mtime moved.
 	// FilesMissing counts the files the post-walk pass marked missing, and
 	// MediaUnmatched the items and refused folders this scan left in the
-	// Unmatched queue (CORE-2040).
-	FilesAdded     int
-	FilesChanged   int
-	FilesMissing   int
-	MediaUnmatched int
-	seenMedia      map[store.MediaID]bool
-	totalFiles     int
+	// Unmatched queue (CORE-2040). FilesModifiedInPlace counts the changed
+	// files whose new bytes kept the Media their path held (CORE-0369).
+	FilesAdded           int
+	FilesChanged         int
+	FilesModifiedInPlace int
+	FilesMissing         int
+	MediaUnmatched       int
+	seenMedia            map[store.MediaID]bool
+	totalFiles           int
 	// unmatchedRecords holds the folder-level Unmatched records this scan
 	// noted, true for the pending ones counted in MediaUnmatched (see
 	// noteUnmatchedRecord).
