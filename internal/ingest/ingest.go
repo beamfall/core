@@ -32,6 +32,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +53,11 @@ const PollJobKind store.JobKind = "subscription-poll"
 // MaxPollInterval]. The poll job itself runs every MinPollInterval and polls
 // only the Subscriptions that are due (ADR-0238 §2.2).
 const DefaultPollInterval = time.Hour
+
+// PollDownloadBudget caps the enclosure bytes one Subscription poll
+// downloads (ADR-0238 §2.1): four enclosures at the per-enclosure limit.
+// Entries past it wait for the next poll.
+const PollDownloadBudget = 4 * scrape.EnclosureDownloadLimit
 
 // Poller fetches Subscription feeds and downloads new enclosures.
 type Poller struct {
@@ -87,6 +93,8 @@ type Poller struct {
 	// enclosureCipher encrypts an Encrypted Library's downloads; nil makes
 	// those downloads fail closed (CORE-3811).
 	enclosureCipher store.SubscriptionEnclosureCipher
+	// pollBudget is PollDownloadBudget; tests lower it.
+	pollBudget int64
 }
 
 // ContainerPublisher turns a polled feed into its container Entity and
@@ -137,9 +145,10 @@ func (p *Poller) SetCertificationResolver(resolve func([]store.ProfileCertificat
 func NewPoller(st *store.Store, engine *scrape.Engine) *Poller {
 	return &Poller{
 		store: st, engine: engine, logger: slog.Default(),
-		link:   os.Link,
-		now:    func() time.Time { return time.Now().UTC() },
-		jitter: rand.Float64, //nolint:gosec // G404: backoff jitter spreads retries; it is not a secret.
+		link:       os.Link,
+		now:        func() time.Time { return time.Now().UTC() },
+		pollBudget: PollDownloadBudget,
+		jitter:     rand.Float64, //nolint:gosec // G404: backoff jitter spreads retries; it is not a secret.
 	}
 }
 
@@ -403,7 +412,7 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			seen[entry.GUID] = true
 		}
 	}
-	selected, catalogued, err := p.catalogue(ctx, subscription, document, now)
+	selected, offFeed, catalogued, err := p.catalogue(ctx, subscription, document, now)
 	if err != nil {
 		return published, err
 	}
@@ -441,7 +450,11 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	}
 	downloaded := 0
 	var firstErr error
-	for position, entry := range document.Entries {
+	var spent int64
+	overBudget := false
+	// Catalogue-only entries follow the feed's own, so their receipt
+	// positions sort after every entry the feed still lists.
+	for position, entry := range slices.Concat(document.Entries, offFeed) {
 		if ctx.Err() != nil {
 			return published + downloaded, ctx.Err()
 		}
@@ -451,12 +464,21 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 		if !selected[entry.GUID] {
 			continue
 		}
+		// The poll stops at its byte budget; an entry whose declared length
+		// would cross it waits too, unless nothing has downloaded yet.
+		// Declared lengths are untrusted, so the budget counts fetched bytes.
+		if spent >= p.pollBudget || (spent > 0 && entry.EnclosureLength > p.pollBudget-spent) {
+			overBudget = true
+			break
+		}
+		var fetched int64
 		var entryErr error
 		if subscription.Encrypted {
-			entryErr = p.ingestEncryptedEntry(ctx, subscription, entry, authHeader, now, position)
+			fetched, entryErr = p.ingestEncryptedEntry(ctx, subscription, entry, authHeader, now, position)
 		} else {
-			entryErr = p.ingestEntry(ctx, subscription, entry, authHeader, catalogued, now, position)
+			fetched, entryErr = p.ingestEntry(ctx, subscription, entry, authHeader, catalogued, now, position)
 		}
+		spent += fetched
 		if entryErr == nil {
 			downloaded++
 		}
@@ -475,6 +497,11 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	if firstErr != nil {
 		return published + downloaded, errors.Join(firstErr, p.store.RecordSubscriptionPollSuccessWithState(ctx, subscription, "", "", nextState, now, now))
 	}
+	// Entries past the budget download next poll, which must refetch the
+	// feed: a 304 would skip the entry loop (CORE-3043).
+	if overBudget {
+		etag, lastModified = "", ""
+	}
 	// Only a fully clean poll sweeps: any owned staging artifact still
 	// present after recovery and this poll is no longer needed.
 	if !subscription.Encrypted {
@@ -490,18 +517,19 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 // acknowledges the staged payload by exact source GUID. The destination is
 // recorded once the payload is published. Every boundary in between either
 // resumes from the staged payload or retries the download on the next poll.
-func (p *Poller) ingestEntry(ctx context.Context, subscription store.Subscription, entry scrape.FeedEntry, authHeader string, catalogued bool, now time.Time, position int) error {
+func (p *Poller) ingestEntry(ctx context.Context, subscription store.Subscription, entry scrape.FeedEntry, authHeader string, catalogued bool, now time.Time, position int) (int64, error) {
+	var fetched int64
 	if err := os.MkdirAll(subscription.Root, 0o755); err != nil {
-		return err
+		return fetched, err
 	}
 	key := stageKey(subscription.ID, entry.GUID)
 	staged, err := findStagedPayload(subscription.Root, key)
 	if err != nil {
-		return err
+		return fetched, err
 	}
 	if catalogued {
 		if err := p.store.SetSubscriptionEntryDownload(ctx, subscription.ID, entry.GUID, store.EntryDownloadQueued, ""); err != nil {
-			return discardOrphanedStage(subscription.Root, key, err)
+			return fetched, discardOrphanedStage(subscription.Root, key, err)
 		}
 	}
 	if staged == "" {
@@ -514,24 +542,24 @@ func (p *Poller) ingestEntry(ctx context.Context, subscription store.Subscriptio
 			enclosureAuth = authHeader
 		}
 		target := availablePath(subscription.Root, entryFilename(entry))
-		staged, err = p.downloadToStage(ctx, subscription.Root, key, filepath.Base(target), entry, enclosureAuth)
+		staged, fetched, err = p.downloadToStage(ctx, subscription.Root, key, filepath.Base(target), entry, enclosureAuth)
 		if err != nil {
 			if catalogued {
 				// Best effort: the poll already reports err, and a failed
 				// entry stays a download candidate.
 				_ = p.store.SetSubscriptionEntryDownload(ctx, subscription.ID, entry.GUID, store.EntryDownloadFailed, "")
 			}
-			return discardOrphanedStage(subscription.Root, key, err)
+			return fetched, discardOrphanedStage(subscription.Root, key, err)
 		}
 	}
 	// Acknowledge the durable stage without exposing a path to scan or retention.
 	if err := p.store.MarkSubscriptionFeedEntrySeen(ctx, subscription.ID, entry.GUID, "", now, position); err != nil {
-		return discardOrphanedStage(subscription.Root, key, err)
+		return fetched, discardOrphanedStage(subscription.Root, key, err)
 	}
 	if err := p.faultAt("receipt-recorded"); err != nil {
-		return err
+		return fetched, err
 	}
-	return p.publishStagedPayload(ctx, subscription, entry.GUID, staged, now)
+	return fetched, p.publishStagedPayload(ctx, subscription, entry.GUID, staged, now)
 }
 
 // downloadToStage streams the enclosure into a GUID-keyed partial file and
@@ -539,9 +567,10 @@ func (p *Poller) ingestEntry(ctx context.Context, subscription store.Subscriptio
 // directory sync. Only the staged form is ever treated as complete; a
 // leftover partial from a crashed or failed attempt is deleted here and
 // re-downloaded.
-func (p *Poller) downloadToStage(ctx context.Context, root, key, base string, entry scrape.FeedEntry, authHeader string) (string, error) {
+func (p *Poller) downloadToStage(ctx context.Context, root, key, base string, entry scrape.FeedEntry, authHeader string) (string, int64, error) {
+	var written int64
 	if err := removeStageArtifacts(root, key, partialSuffix); err != nil {
-		return "", err
+		return "", written, err
 	}
 	partial := filepath.Join(root, stageArtifactName(key, base, partialSuffix))
 	// The partial path is confined by construction: root is the
@@ -550,7 +579,7 @@ func (p *Poller) downloadToStage(ctx context.Context, root, key, base string, en
 	// conservative charset with no path separators.
 	file, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G304 G302 -- path components are a hex-and-dot key + sanitized base joined under the Subscription root; 0644 because the payload becomes an ordinary Library media file other processes read
 	if err != nil {
-		return "", err
+		return "", written, err
 	}
 	// The abort paths below discard the close error deliberately: the
 	// partial is abandoned before the durable point, and the next attempt
@@ -558,37 +587,38 @@ func (p *Poller) downloadToStage(ctx context.Context, root, key, base string, en
 	writer, err := newStageWriter(file, partial)
 	if err != nil {
 		_ = file.Close() // #nosec G104 -- abandoning a pre-durable partial; next attempt deletes it
-		return "", err
+		return "", written, err
 	}
-	if _, err := p.engine.DownloadResourceAuth(ctx, entry.EnclosureURL, writer, scrape.EnclosureDownloadLimit, authHeader); err != nil {
+	written, err = p.engine.DownloadResourceAuth(ctx, entry.EnclosureURL, writer, scrape.EnclosureDownloadLimit, authHeader)
+	if err != nil {
 		_ = file.Close() // #nosec G104 -- abandoning a pre-durable partial; next attempt deletes it
-		return "", err
+		return "", written, err
 	}
 	if err := p.faultAt("enclosure-written"); err != nil {
 		_ = file.Close() // #nosec G104 -- abandoning a pre-durable partial; next attempt deletes it
-		return "", err
+		return "", written, err
 	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close() // #nosec G104 -- abandoning a pre-durable partial; next attempt deletes it
-		return "", err
+		return "", written, err
 	}
 	if err := file.Close(); err != nil {
-		return "", err
+		return "", written, err
 	}
 	if err := p.faultAt("enclosure-synced"); err != nil {
-		return "", err
+		return "", written, err
 	}
 	staged := filepath.Join(root, stageArtifactName(key, base, stagedSuffix))
 	if err := os.Rename(partial, staged); err != nil {
-		return "", err
+		return "", written, err
 	}
 	if err := syncDir(root); err != nil {
-		return "", err
+		return "", written, err
 	}
 	if err := p.faultAt("payload-staged"); err != nil {
-		return "", err
+		return "", written, err
 	}
-	return staged, nil
+	return staged, written, nil
 }
 
 // publishStagedPayload keeps the stage until both paths and the scan job are
