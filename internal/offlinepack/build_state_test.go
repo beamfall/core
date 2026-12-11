@@ -68,7 +68,7 @@ func failedBuildForRetry(t *testing.T, svc *Service, scope auth.Scope) store.Off
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{TargetKind: "media", TargetRef: "media-alpha", Quality: "low", PackID: id})
+	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{TargetKind: "media", TargetRef: "media-alpha", Quality: "low", PackID: id, PackGeneration: currentPackGeneration(t, svc, scope)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestBuildTranscodeStreamsProgressAndSpeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{
-		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium, PackID: id,
+		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium, PackID: id, PackGeneration: currentPackGeneration(t, svc, scope),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestBuildTranscodeProgressPrefersProbedDuration(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{
-		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium, PackID: id,
+		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium, PackID: id, PackGeneration: currentPackGeneration(t, svc, scope),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +224,7 @@ func TestBuildTranscodeSpeedClearsOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{
-		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityLow, PackID: id,
+		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityLow, PackID: id, PackGeneration: currentPackGeneration(t, svc, scope),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ func TestBuildMultiPartVideoReportsLiveProgressAndSpeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{
-		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityLow, PackID: id, ManifestParts: true,
+		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityLow, PackID: id, PackGeneration: currentPackGeneration(t, svc, scope), ManifestParts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -299,4 +299,21 @@ func TestBuildMultiPartVideoReportsLiveProgressAndSpeed(t *testing.T) {
 	if after := svc.BuildTranscodeSpeed(id); after != 0 {
 		t.Fatalf("speed after multipart build = %v, want 0", after)
 	}
+}
+
+// currentPackGeneration is the owner's pack generation a create stamps into a
+// build payload (CORE-3620).
+func currentPackGeneration(t *testing.T, svc *Service, scope auth.Scope) store.PackGeneration {
+	t.Helper()
+	generations, ok := svc.store.(interface {
+		CurrentPackGeneration(context.Context, store.ProfileID) (store.PackGeneration, error)
+	})
+	if !ok {
+		t.Fatalf("store %T has no pack generation", svc.store)
+	}
+	generation, err := generations.CurrentPackGeneration(t.Context(), scope.ProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return generation
 }

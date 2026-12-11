@@ -11,10 +11,12 @@ import (
 // OfflineOwnerInfo answers offlineOwner (CORE-3619, C8): the session
 // Profile's owner ID and its current history token. An offline client keeps
 // both with the events it records and names the token in expectedHistoryToken
-// when it reports them.
+// when it reports them. PackGeneration (CORE-3620, C9) is what a create names
+// in expectedPackGeneration; a deletion replaces it.
 type OfflineOwnerInfo struct {
-	OwnerID      string `json:"ownerID"`
-	HistoryToken string `json:"historyToken"`
+	OwnerID        string `json:"ownerID"`
+	HistoryToken   string `json:"historyToken"`
+	PackGeneration string `json:"packGeneration"`
 }
 
 // offlineOwner returns the session Profile's owner and history token,
@@ -31,5 +33,12 @@ func (h *Handler) offlineOwner(ctx context.Context, scope auth.Scope) (OfflineOw
 	if err != nil {
 		return OfflineOwnerInfo{}, err
 	}
-	return OfflineOwnerInfo{OwnerID: string(scope.OwnerID), HistoryToken: token}, nil
+	generation, err := h.store.CurrentPackGeneration(ctx, scope.ProfileID)
+	if errors.Is(err, store.ErrPackGenerationMismatch) {
+		return OfflineOwnerInfo{}, clientError("offline owner not found")
+	}
+	if err != nil {
+		return OfflineOwnerInfo{}, err
+	}
+	return OfflineOwnerInfo{OwnerID: string(scope.OwnerID), HistoryToken: token, PackGeneration: string(generation)}, nil
 }

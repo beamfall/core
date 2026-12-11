@@ -26,6 +26,11 @@ type OfflinePackInfo struct {
 	ID         string `json:"id"`
 	TargetKind string `json:"targetKind"`
 	TargetRef  string `json:"targetRef"`
+	// DeviceID names the Device the pack or build is for, and ClientKey the
+	// key its create sent (CORE-3620, C9); ClientKey is empty for a create
+	// that sent none.
+	DeviceID   string `json:"deviceID"`
+	ClientKey  string `json:"clientKey"`
 	State      string `json:"state"`
 	ItemCount  int    `json:"itemCount"`
 	BytesTotal int64  `json:"bytesTotal"`
@@ -60,6 +65,8 @@ func offlinePackInfo(pack store.OfflinePack) OfflinePackInfo {
 		ID:         string(pack.ID),
 		TargetKind: pack.TargetKind,
 		TargetRef:  pack.TargetRef,
+		DeviceID:   string(pack.DeviceID),
+		ClientKey:  pack.ClientKey,
 		State:      string(pack.State),
 		ItemCount:  pack.ItemCount,
 		BytesTotal: pack.BytesTotal,
@@ -82,6 +89,8 @@ func offlinePackBuildInfo(build store.OfflinePackBuild) OfflinePackInfo {
 		ID:         string(build.PackID),
 		TargetKind: build.TargetKind,
 		TargetRef:  build.TargetRef,
+		DeviceID:   string(build.DeviceID),
+		ClientKey:  build.ClientKey,
 		State:      string(build.State),
 		CreatedAt:  formatOptionalTime(build.CreatedAt),
 		UpdatedAt:  formatOptionalTime(build.UpdatedAt),
@@ -169,6 +178,11 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 		// field, so the Player Spec rides only when the client asks.
 		ManifestPlayerSpec: boolVar(req, "manifestPlayerSpec"),
 	}
+	build.ClientKey = trimmedVariable(req, "clientKey")
+	if len(build.ClientKey) > maxOfflinePackClientKeyBytes {
+		return OfflinePackInfo{}, clientError("clientKey is too long")
+	}
+	expected := store.PackGeneration(trimmedVariable(req, "expectedPackGeneration"))
 	var err error
 	build.DevicePublicKey, err = decodeOfflinePackBytes(req, "devicePublicKey")
 	if err != nil {
@@ -194,9 +208,18 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 		if err := h.admitOfflinePackBuild(ctx, scope, build); err != nil {
 			return OfflinePackInfo{}, err
 		}
+		if build.ClientKey != "" || expected != "" {
+			return h.startOfflinePackBuild(ctx, scope, build, expected)
+		}
+		if build.PackGeneration, err = h.currentPackGeneration(ctx, scope, ""); err != nil {
+			return OfflinePackInfo{}, err
+		}
 		return h.queueOfflinePackBuild(ctx, scope, build)
 	}
 	if err := h.admitOfflinePackBuild(ctx, scope, build); err != nil {
+		return OfflinePackInfo{}, err
+	}
+	if build.PackGeneration, err = h.currentPackGeneration(ctx, scope, expected); err != nil {
 		return OfflinePackInfo{}, err
 	}
 	payload, err := offlinepack.BuildJobPayloadFor(scope, build)
@@ -273,6 +296,9 @@ func (h *Handler) queueOfflinePackBuild(ctx context.Context, scope auth.Scope, b
 	// Record the pending row now, so offlinePacks lists the build before its
 	// job starts (CORE-1743).
 	tracked, err := h.offlinePacks.TrackBuild(ctx, job.Payload)
+	if errors.Is(err, store.ErrPackGenerationMismatch) {
+		return OfflinePackInfo{}, packGenerationMismatch()
+	}
 	if err != nil {
 		return OfflinePackInfo{}, err
 	}
@@ -286,6 +312,80 @@ func (h *Handler) queueOfflinePackBuild(ctx context.Context, scope auth.Scope, b
 	return OfflinePackInfo{
 		ID: string(queued.PackID), TargetKind: build.TargetKind, TargetRef: build.TargetRef, State: offlinePackBuilding,
 	}, nil
+}
+
+// maxOfflinePackClientKeyBytes bounds the clientKey a create may send.
+const maxOfflinePackClientKeyBytes = 128
+
+// packGenerationMismatch is the PACK_GENERATION_MISMATCH refusal: the create
+// named a pack generation that is not the owner's current one (CORE-3620).
+func packGenerationMismatch() error {
+	return reasonedClientError{message: clientError("pack generation does not match"), reason: ErrorReasonPackGenerationMismatch}
+}
+
+// offlinePackNotFound is the OFFLINE_PACK_NOT_FOUND answer to a revoke of a
+// pack or build the caller does not have (CORE-3620).
+func offlinePackNotFound() error {
+	return reasonedClientError{message: clientError("offline pack not found"), reason: ErrorReasonOfflinePackNotFound}
+}
+
+// currentPackGeneration returns the caller's current pack generation for a
+// create, refusing an expected generation that is not it.
+func (h *Handler) currentPackGeneration(ctx context.Context, scope auth.Scope, expected store.PackGeneration) (store.PackGeneration, error) {
+	current, err := h.store.CurrentPackGeneration(ctx, scope.ProfileID)
+	if errors.Is(err, store.ErrPackGenerationMismatch) || (err == nil && expected != "" && expected != current) {
+		return "", packGenerationMismatch()
+	}
+	return current, err
+}
+
+// startOfflinePackBuild runs a create that sent a clientKey or an expected
+// pack generation (CORE-3620, C9). One catalog transaction refuses another
+// generation, returns the Device's building pack with the same clientKey, or
+// records a new building row; only a new row gets a job, so the list holds
+// the build from the moment create commits and a different clientKey never
+// joins another build.
+func (h *Handler) startOfflinePackBuild(ctx context.Context, scope auth.Scope, build offlinepack.BuildPackRequest, expected store.PackGeneration) (OfflinePackInfo, error) {
+	var err error
+	build.PackID, err = offlinepack.NewPackID()
+	if err != nil {
+		return OfflinePackInfo{}, err
+	}
+	build.PackGeneration = expected
+	payload, err := offlinepack.BuildJobPayloadFor(scope, build)
+	if err != nil {
+		return OfflinePackInfo{}, err
+	}
+	tracked, err := h.offlinePacks.TrackBuild(ctx, payload)
+	if errors.Is(err, store.ErrPackGenerationMismatch) {
+		return OfflinePackInfo{}, packGenerationMismatch()
+	}
+	if err != nil {
+		return OfflinePackInfo{}, err
+	}
+	if tracked.PackID != build.PackID {
+		return offlinePackBuildInfo(tracked), nil
+	}
+	// The row is building and only this enqueue gives it a job: from here a
+	// cancelled request must not abandon it.
+	detached := context.WithoutCancel(ctx)
+	build.PackGeneration = tracked.PackGeneration
+	if payload, err = offlinepack.BuildJobPayloadFor(scope, build); err == nil {
+		_, err = h.store.EnqueueJob(detached, store.Job{
+			Kind:      offlinepack.BuildJobKind,
+			Class:     store.JobClassBackground,
+			DedupeKey: "offline-pack:" + string(build.PackID),
+			Payload:   payload,
+			CreatedAt: time.Now().UTC(),
+		})
+	}
+	if err != nil {
+		if failErr := h.offlinePacks.FailBuild(detached, build.PackID, offlinepack.FailureBuild); failErr != nil {
+			return OfflinePackInfo{}, errors.Join(err, failErr)
+		}
+		return OfflinePackInfo{}, err
+	}
+	return offlinePackBuildInfo(tracked), nil
 }
 
 // retryOfflinePack restarts the caller's failed background build under the
@@ -315,6 +415,8 @@ func (h *Handler) retryOfflinePack(ctx context.Context, scope auth.Scope, req re
 		return OfflinePackInfo{}, clientError("offline pack build not found")
 	case errors.Is(err, offlinepack.ErrBuildDevice):
 		return OfflinePackInfo{}, clientError("retry the offline pack build from the device that requested it")
+	case errors.Is(err, store.ErrPackGenerationMismatch):
+		return OfflinePackInfo{}, packGenerationMismatch()
 	case err != nil:
 		return OfflinePackInfo{}, err
 	}
@@ -519,7 +621,7 @@ func (h *Handler) revokeOfflinePack(ctx context.Context, scope auth.Scope, req r
 	}
 	pack, err := h.offlinePacks.Revoke(ctx, id, scope.ProfileID)
 	if errors.Is(err, store.ErrOfflinePackNotFound) {
-		return h.dismissOfflinePackBuild(ctx, scope, id, err)
+		return h.dismissOfflinePackBuild(ctx, scope, id, offlinePackNotFound())
 	}
 	if err != nil {
 		return OfflinePackInfo{}, err

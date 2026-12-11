@@ -317,6 +317,12 @@ type BuildPackRequest struct {
 	// manifest items (ADR-0246 §4.3). Kits that predate it reject unknown
 	// item fields, so without it the item keeps its earlier shape.
 	ManifestPlayerSpec bool
+	// ClientKey is the creating client's key (CORE-3620): a create with the
+	// same key on the same Device returns that Device's building pack.
+	ClientKey string
+	// PackGeneration is the owner's pack generation the build was admitted
+	// under. The build seals only while it is still current.
+	PackGeneration store.PackGeneration
 }
 
 // BuildJobPayload is the durable payload for BuildJobKind. It carries the
@@ -343,6 +349,12 @@ type BuildJobPayload struct {
 	PackID                store.OfflinePackID             `json:"packID,omitempty"`
 	ManifestParts         bool                            `json:"manifestParts,omitempty"`
 	ManifestPlayerSpec    bool                            `json:"manifestPlayerSpec,omitempty"`
+	// OwnerID, ClientKey and PackGeneration (CORE-3620) bind the build to the
+	// owner and generation it was admitted under. A legacy payload carries
+	// none of them.
+	OwnerID        store.ProfileOwnerID `json:"ownerID,omitempty"`
+	ClientKey      string               `json:"clientKey,omitempty"`
+	PackGeneration store.PackGeneration `json:"packGeneration,omitempty"`
 
 	// A legacy payload's zero value is valid only while the Device is still
 	// at its initial binding generation.
@@ -376,6 +388,9 @@ func BuildJobPayloadFor(scope auth.Scope, req BuildPackRequest) ([]byte, error) 
 		PackID:                req.PackID,
 		ManifestParts:         req.ManifestParts,
 		ManifestPlayerSpec:    req.ManifestPlayerSpec,
+		OwnerID:               scope.OwnerID,
+		ClientKey:             req.ClientKey,
+		PackGeneration:        req.PackGeneration,
 
 		PlayerBindingGeneration: scope.PlayerBindingGeneration,
 	})
@@ -390,11 +405,36 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 	if err := json.Unmarshal(payload, &job); err != nil {
 		return store.OfflinePack{}, err
 	}
+	if job.PackID != "" && job.PackGeneration == "" {
+		// A build queued before generations existed seals under the
+		// generation its pending row was given; without the row it ends.
+		build, err := s.store.OfflinePackBuildByID(ctx, job.PackID, job.ProfileID)
+		switch {
+		case err == nil:
+			job.PackGeneration = build.PackGeneration
+		case errors.Is(err, store.ErrOfflinePackBuildNotFound):
+			// Sealed already (a re-run returns its pack) or deleted.
+			pack, err := s.store.OfflinePackByID(ctx, job.PackID, job.ProfileID)
+			if errors.Is(err, store.ErrOfflinePackNotFound) {
+				return store.OfflinePack{}, nil
+			}
+			return pack, err
+		default:
+			return store.OfflinePack{}, err
+		}
+	}
 	if _, err := s.TrackBuild(ctx, payload); err != nil {
+		if errors.Is(err, store.ErrPackGenerationMismatch) {
+			// The owner's pack rows were deleted after this build was
+			// admitted, or the owner is gone: the build ends and writes
+			// nothing (CORE-3620).
+			return store.OfflinePack{}, nil
+		}
 		return store.OfflinePack{}, err
 	}
 	pack, err := s.BuildPack(ctx, auth.Scope{
 		SessionID:     job.SessionID,
+		OwnerID:       job.OwnerID,
 		DeviceID:      job.DeviceID,
 		DeviceRole:    job.DeviceRole,
 		ProfileID:     job.ProfileID,
@@ -418,7 +458,12 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 		PackID:                job.PackID,
 		ManifestParts:         job.ManifestParts,
 		ManifestPlayerSpec:    job.ManifestPlayerSpec,
+		ClientKey:             job.ClientKey,
+		PackGeneration:        job.PackGeneration,
 	})
+	if errors.Is(err, store.ErrPackGenerationMismatch) {
+		return store.OfflinePack{}, nil
+	}
 	if err != nil {
 		if failErr := s.recordBuildFailure(ctx, job.PackID, err); failErr != nil {
 			return store.OfflinePack{}, errors.Join(err, failErr)
@@ -755,7 +800,10 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		ManifestRevision:    revision,
 		ManifestSHA256:      manifestDigest,
 		RevGrant:            1, RevEnrollment: 1, RevProfile: 1, RevLibraryPolicy: 1, RevBackup: 1,
-		WrappedCEK: append([]byte(nil), envelope...),
+		WrappedCEK:     append([]byte(nil), envelope...),
+		OwnerID:        scope.OwnerID,
+		ClientKey:      req.ClientKey,
+		PackGeneration: req.PackGeneration,
 	}
 	var created store.OfflinePack
 	knownEncrypted := make(map[store.LibraryID]bool)

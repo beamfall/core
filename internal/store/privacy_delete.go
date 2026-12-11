@@ -488,6 +488,12 @@ func deleteMyCatalogFootprintTx(ctx context.Context, tx *sql.Tx, profileID Profi
 			return err
 		}
 	}
+	// The owner's pack rows are gone, so its pack generation is replaced in
+	// this same transaction (CORE-3620): a build admitted before the deletion
+	// seals nothing after it, and a create under the old generation is refused.
+	if err := replacePackGenerationTx(ctx, tx, profileID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key LIKE ?`, pluginProfileLinkPrefix+"%."+string(profileID)); err != nil {
 		return err
 	}
