@@ -488,7 +488,7 @@ Accepted credentials: `scopedKey`
 
 Required scope: `backup`
 
-Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, and a `file` part. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.
+Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, `pairingKey`, `partRole`, and a `file` part. A Live Photo's still (empty `partRole`) and motion clip (`partRole` `motion`) uploaded with one `pairingKey` join one Media whichever arrives first; the response names that Media for both halves, and a half whose partner never arrives stays its own Media. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.
 
 **Responses**
 
@@ -525,6 +525,9 @@ Requires the `events-subscribe` scope. A long-lived `text/event-stream` of Revea
 | 200 | The SSE stream. | — |
 | 401 | No valid credential was presented. | [Error](#error) |
 | 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+| 429 | Too many open event streams for this session. | [Error](#error) |
+| 500 | The response writer cannot stream (streaming unsupported). | [Error](#error) |
+| 503 | The event stream is unavailable (the event source is not wired) or the server is shutting down. | [Error](#error) |
 
 ## Schemas
 
@@ -1975,7 +1978,7 @@ source: docs/api/openapi.json
       "post": {
         "operationId": "uploadBackupMedia",
         "summary": "Upload one profile-owned backup Media blob.",
-        "description": "Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, and a `file` part. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.",
+        "description": "Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, `pairingKey`, `partRole`, and a `file` part. A Live Photo's still (empty `partRole`) and motion clip (`partRole` `motion`) uploaded with one `pairingKey` join one Media whichever arrives first; the response names that Media for both halves, and a half whose partner never arrives stays its own Media. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.",
         "x-required-scope": "backup",
         "x-credentials": ["scopedKey"],
         "security": [{ "scopedKey": ["backup"] }],
@@ -1991,6 +1994,8 @@ source: docs/api/openapi.json
                   "class": { "type": "string", "enum": ["video", "audio", "image"] },
                   "container": { "type": "string" },
                   "codec": { "type": "string" },
+                  "pairingKey": { "type": "string", "maxLength": 256, "description": "Opaque key, compared for equality within the Library, shared by the halves of one Live Photo." },
+                  "partRole": { "type": "string", "enum": ["", "motion"], "description": "Empty for the still or any ordinary upload; `motion` for a Live Photo's companion clip, which needs a `pairingKey`." },
                   "file": { "type": "string", "format": "binary" }
                 },
                 "required": ["libraryID", "file"]
@@ -2032,7 +2037,19 @@ source: docs/api/openapi.json
             "content": { "text/event-stream": { "schema": { "type": "string" } } }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" }
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": {
+            "description": "Too many open event streams for this session.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "500": {
+            "description": "The response writer cannot stream (streaming unsupported).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "503": {
+            "description": "The event stream is unavailable (the event source is not wired) or the server is shutting down.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
         }
       }
     }

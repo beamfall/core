@@ -480,7 +480,7 @@ Accepted credentials: `scopedKey`
 
 Required scope: `backup`
 
-Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, and a `file` part. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.
+Requires the `backup` scope and a Profile-bound key. The request is multipart/form-data with `libraryID`, optional `title`, `class`, `container`, `codec`, `pairingKey`, `partRole`, and a `file` part. A Live Photo's still (empty `partRole`) and motion clip (`partRole` `motion`) uploaded with one `pairingKey` join one Media whichever arrives first; the response names that Media for both halves, and a half whose partner never arrives stays its own Media. The server applies quota and disk-headroom checks, rejects hostile image headers for image uploads, encrypts the uploaded bytes before durable storage, and registers Media through the target Library catalog plane.
 
 **Responses**
 
@@ -517,6 +517,9 @@ Requires the `events-subscribe` scope. A long-lived `text/event-stream` of Revea
 | 200 | The SSE stream. | — |
 | 401 | No valid credential was presented. | [Error](#error) |
 | 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+| 429 | Too many open event streams for this session. | [Error](#error) |
+| 500 | The response writer cannot stream (streaming unsupported). | [Error](#error) |
+| 503 | The event stream is unavailable (the event source is not wired) or the server is shutting down. | [Error](#error) |
 
 ## Schemas
 
