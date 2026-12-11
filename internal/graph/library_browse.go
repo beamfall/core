@@ -21,8 +21,10 @@ const libraryGroupingArchetype = "category"
 const maxLibraryGroupFilters = 8
 
 // libraryFieldSortPrefix opens a sort that names a plugin-declared Sortable
-// text Media field ("field:artist"), so the sort argument stays one string
-// (CORE-3362).
+// text Media field ("field:artist"), or a plugin-declared multi-field Media
+// sort ("field:disc-order"), so the sort argument stays one string
+// (CORE-3362, CORE-3812). The plugin SDK keeps media sort names out of the
+// field namespace.
 const libraryFieldSortPrefix = "field:"
 
 // LibraryItemsGrouping is one plugin-declared way to group the browsed
@@ -208,7 +210,7 @@ func libraryItemsQuery(scope auth.Scope, req request) (store.LibraryBrowseQuery,
 			return store.LibraryBrowseQuery{}, clientError("sort is not a supported library sort")
 		}
 		sortKey = store.LibraryBrowseSortField
-	} else if sortKey == store.LibraryBrowseSortField || !store.ValidLibraryBrowseSort(sortKey) {
+	} else if sortKey == store.LibraryBrowseSortField || sortKey == store.LibraryBrowseSortFields || !store.ValidLibraryBrowseSort(sortKey) {
 		return store.LibraryBrowseQuery{}, clientError("sort is not a supported library sort")
 	}
 	direction := trimmedVariable(req, "direction")
@@ -376,8 +378,10 @@ func categoryBrowseCounts(facet store.LibraryBrowseEntityFacet, units map[store.
 // libraryBrowseMediaFields checks a field sort against the Library plugin's
 // declarations and lets the text filter also match the plugin's Searchable
 // text Media fields. A field the plugin does not declare Sortable text is a
-// client error, never a silent title sort; likewise a field filter or facet
-// on a field it does not declare Filterable text.
+// client error, never a silent title sort; a declared Media sort turns the
+// sort into a "fields" sort over its keys (CORE-3812). Likewise a field
+// filter or facet on a field it does not declare Filterable text is a client
+// error.
 func libraryBrowseMediaFields(bundle plugin.Bundle, query *store.LibraryBrowseQuery) error {
 	sortable := false
 	filterable := map[string]bool{}
@@ -396,6 +400,9 @@ func libraryBrowseMediaFields(bundle plugin.Bundle, query *store.LibraryBrowseQu
 		}
 	}
 	if query.Sort == store.LibraryBrowseSortField && !sortable {
+		sortable = libraryBrowseMediaSort(bundle, query)
+	}
+	if (query.Sort == store.LibraryBrowseSortField || query.Sort == store.LibraryBrowseSortFields) && !sortable {
 		return clientError("sort is not a supported library sort")
 	}
 	for field := range query.FieldFilters {
@@ -409,4 +416,28 @@ func libraryBrowseMediaFields(bundle plugin.Bundle, query *store.LibraryBrowseQu
 		}
 	}
 	return nil
+}
+
+// libraryBrowseMediaSort turns a field sort naming one of the plugin's
+// declared Media sorts into a "fields" sort over its keys, reporting whether
+// it did. Every key must still be a Sortable text Media field of the plugin,
+// as the SDK validates; otherwise the sort is refused.
+func libraryBrowseMediaSort(bundle plugin.Bundle, query *store.LibraryBrowseQuery) bool {
+	sortable := map[string]bool{}
+	for _, field := range bundle.MediaFields {
+		sortable[field.Name] = field.Type == "text" && field.Sortable
+	}
+	for _, mediaSort := range bundle.MediaSorts {
+		if mediaSort.Name != query.SortField || len(mediaSort.Fields) == 0 {
+			continue
+		}
+		for _, field := range mediaSort.Fields {
+			if !sortable[field] {
+				return false
+			}
+		}
+		query.Sort, query.SortField, query.SortFields = store.LibraryBrowseSortFields, "", slices.Clone(mediaSort.Fields)
+		return true
+	}
+	return false
 }

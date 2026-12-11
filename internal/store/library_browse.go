@@ -37,6 +37,10 @@ const (
 	// LibraryBrowseSortField orders by the text Media field SortField names,
 	// then by title; items without a value sort last (CORE-3362).
 	LibraryBrowseSortField = "field"
+	// LibraryBrowseSortFields orders by each text Media field SortFields
+	// names in turn, then by title; an item without a value trails the items
+	// that have one at that key (a plugin's named Media sort, CORE-3812).
+	LibraryBrowseSortFields = "fields"
 )
 
 // releaseDateField is the core-conventional Media date field a client renders
@@ -60,7 +64,11 @@ type LibraryBrowseQuery struct {
 	// SortField is the text Media field a "field" sort orders and
 	// letter-indexes by. The caller checks the Library's plugin declares it
 	// Sortable; the store reads it as stored.
-	SortField  string
+	SortField string
+	// SortFields are the text Media fields a "fields" sort orders by, in key
+	// order. The caller resolves them from the Library plugin's declared
+	// Media sort; the store reads them as stored.
+	SortFields []string
 	Descending bool
 	// Seed keys the "random" sort; the same seed always yields the same order.
 	Seed string
@@ -162,6 +170,18 @@ type libraryBrowseCandidate struct {
 	// TextFields values Text also matches.
 	field     string
 	fieldText []string
+	// fields are the SortFields values in key order, "" where the item has
+	// none; nil for any other sort.
+	fields []string
+}
+
+// firstSortKey is the first key of a "fields" sort, "" when the candidate
+// has none.
+func (c libraryBrowseCandidate) firstSortKey() string {
+	if len(c.fields) == 0 {
+		return ""
+	}
+	return c.fields[0]
 }
 
 // titleKey is the title a candidate sorts and letter-indexes by: its sort
@@ -179,7 +199,7 @@ func ValidLibraryBrowseSort(sortKey string) bool {
 	case "", LibraryBrowseSortTitle, LibraryBrowseSortYear, LibraryBrowseSortAdded,
 		LibraryBrowseSortDuration, LibraryBrowseSortLastWatched, LibraryBrowseSortRandom,
 		LibraryBrowseSortRating, LibraryBrowseSortReleaseDate, LibraryBrowseSortAudienceScore,
-		LibraryBrowseSortPlays, LibraryBrowseSortField:
+		LibraryBrowseSortPlays, LibraryBrowseSortField, LibraryBrowseSortFields:
 		return true
 	}
 	return false
@@ -279,6 +299,20 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		// Items without a value trail the order and open no bucket.
 		valued := candidates[:len(candidates)-countBlankField(candidates)]
 		result.Letters = libraryBrowseLetters(valued, func(c libraryBrowseCandidate) string { return c.field })
+	case LibraryBrowseSortFields:
+		if len(query.SortFields) == 0 {
+			break
+		}
+		// Letters index the first key; items without one trail the order
+		// and open no bucket.
+		blank := 0
+		for _, c := range candidates {
+			if c.firstSortKey() == "" {
+				blank++
+			}
+		}
+		valued := candidates[:len(candidates)-blank]
+		result.Letters = libraryBrowseLetters(valued, libraryBrowseCandidate.firstSortKey)
 	}
 
 	result.Total = len(candidates)
@@ -849,6 +883,9 @@ func sortLibraryBrowse(candidates []libraryBrowseCandidate, query LibraryBrowseQ
 	case LibraryBrowseSortField:
 		sortLibraryBrowseField(candidates, query.Descending, byTitle)
 		return
+	case LibraryBrowseSortFields:
+		sortLibraryBrowseFields(candidates, query.Descending, byTitle)
+		return
 	}
 	slices.SortFunc(candidates, func(a, b libraryBrowseCandidate) int {
 		if key == nil {
@@ -980,8 +1017,9 @@ func (s *Store) libraryVisibleSetLocked(ctx context.Context, filter LibraryFilte
 // needs neither.
 func libraryBrowseTextFields(ctx context.Context, reader *sql.DB, visible []LibraryID, query LibraryBrowseQuery, candidates []libraryBrowseCandidate) error {
 	sortByField := query.Sort == LibraryBrowseSortField && query.SortField != ""
+	sortByFields := query.Sort == LibraryBrowseSortFields && len(query.SortFields) > 0
 	matchFieldText := len(query.TextFields) > 0 && strings.TrimSpace(query.Text) != ""
-	if !sortByField && !matchFieldText {
+	if !sortByField && !sortByFields && !matchFieldText {
 		return nil
 	}
 	at := make(map[MediaID]int, len(candidates))
@@ -1002,6 +1040,27 @@ func libraryBrowseTextFields(ctx context.Context, reader *sql.DB, visible []Libr
 		})
 		if err != nil {
 			return err
+		}
+	}
+	if sortByFields {
+		for i := range candidates {
+			candidates[i].fields = make([]string, len(query.SortFields))
+		}
+		for key, field := range query.SortFields {
+			err := libraryBrowseFieldRows(ctx, reader, "media_field_text", "value", field, visible, func(rows *sql.Rows) error {
+				var id MediaID
+				var value string
+				if err := rows.Scan(&id, &value); err != nil {
+					return err
+				}
+				if i, ok := at[id]; ok {
+					candidates[i].fields[key] = strings.ToLower(strings.TrimSpace(value))
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if !matchFieldText {
@@ -1052,6 +1111,37 @@ func sortLibraryBrowseField(candidates []libraryBrowseCandidate, descending bool
 			return -cmp
 		}
 		return cmp
+	})
+}
+
+// sortLibraryBrowseFields orders candidates by each of their fields in turn,
+// ignoring case, then by title, all in the same direction. At each key an
+// item without a value sorts after the items that have one, in both
+// directions, before the next key decides; items with no value at any key
+// sort last by title, as a single field sort leaves them.
+func sortLibraryBrowseFields(candidates []libraryBrowseCandidate, descending bool, byTitle func(a, b libraryBrowseCandidate) int) {
+	slices.SortFunc(candidates, func(a, b libraryBrowseCandidate) int {
+		valued := false
+		for key := range a.fields {
+			ka, kb := a.fields[key], b.fields[key]
+			switch {
+			case ka == kb:
+				valued = valued || ka != ""
+				continue
+			case ka == "":
+				return 1
+			case kb == "":
+				return -1
+			}
+			if descending {
+				return strings.Compare(kb, ka)
+			}
+			return strings.Compare(ka, kb)
+		}
+		if descending && valued {
+			return byTitle(b, a)
+		}
+		return byTitle(a, b)
 	})
 }
 
