@@ -152,7 +152,7 @@ func (e *DatabaseCorruptedError) Error() string {
 	}
 	return fmt.Sprintf("%s database at %s is corrupt (%s); Beamfall will not write to it "+
 		"and leaves the file in place. To recover, %s. Guided restore flow: "+
-		"/manage/backups#restore. To salvage rows instead, run `sqlite3 %q .recover` "+
+		"/console/backups#restore. To salvage rows instead, run `sqlite3 %q .recover` "+
 		"on a copy.",
 		e.Name, e.Path, e.Detail, restore, e.Path)
 }
