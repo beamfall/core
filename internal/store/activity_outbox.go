@@ -49,32 +49,88 @@ func (s *Store) flushActivityOutboxLocked(ctx context.Context) error {
 }
 
 func (s *Store) flushActivityOutboxPlaneLocked(ctx context.Context, reader rowsQueryer, writer *sql.DB) error {
-	rows, err := reader.QueryContext(ctx, `SELECT outbox_key, activity FROM activity_outbox ORDER BY rowid`)
+	rows, err := readActivityOutbox(ctx, reader)
 	if err != nil {
 		return err
 	}
+	for _, row := range rows {
+		var activity ActivityEntry
+		if err := json.Unmarshal([]byte(row.activity), &activity); err != nil {
+			return err
+		}
+		if err := s.publishActivityOutboxLocked(ctx, writer, row.key, activity); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// activityOutboxRow is one pending outbox row with its activity still encoded.
+type activityOutboxRow struct {
+	key      string
+	activity string
+}
+
+func readActivityOutbox(ctx context.Context, reader rowsQueryer) ([]activityOutboxRow, error) {
+	rows, err := reader.QueryContext(ctx, `SELECT outbox_key, activity FROM activity_outbox ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
-	type pending struct {
-		key      string
-		activity ActivityEntry
-	}
-	var entries []pending
+	var pending []activityOutboxRow
 	for rows.Next() {
-		var row pending
-		var raw string
-		if err := rows.Scan(&row.key, &raw); err != nil {
-			return err
+		var row activityOutboxRow
+		if err := rows.Scan(&row.key, &row.activity); err != nil {
+			return nil, err
 		}
-		if err := json.Unmarshal([]byte(raw), &row.activity); err != nil {
-			return err
-		}
-		entries = append(entries, row)
+		pending = append(pending, row)
 	}
-	if err := rows.Err(); err != nil {
+	return pending, rows.Err()
+}
+
+// copyActivityOutboxTx copies an Encrypted Library plane's pending audit rows
+// into the shared outbox in tx (CORE-3792). The rows are the shared activity
+// log's own projection of the decision (the Media ID was cleared before they
+// were written), so the shared plane learns nothing the activity log would not
+// hold once they publish. The copy is idempotent by outbox key, and the append
+// by operation ID, so a row present on both planes is recorded once.
+func copyActivityOutboxTx(ctx context.Context, tx *sql.Tx, rows []activityOutboxRow) error {
+	for _, row := range rows {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO activity_outbox(outbox_key, activity) VALUES (?, ?)`, row.key, row.activity); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// carryEncryptedActivityOutboxLocked moves a plane's pending audit rows to
+// the shared outbox before the plane becomes unreadable. A sealed plane's
+// rows can be read only with its key, and destroying the Library erases that
+// key, so rows left behind at seal would be lost with it (CORE-3792). The
+// shared copy commits before the private rows are removed, so a failure in
+// between leaves the rows on both planes and nothing is dropped. The caller
+// holds the store lock exclusively.
+func (s *Store) carryEncryptedActivityOutboxLocked(ctx context.Context, db *encryptedLibraryDB) error {
+	if db.reader == nil || db.writer == nil {
+		return nil
+	}
+	rows, err := readActivityOutbox(ctx, db.reader)
+	if err != nil || len(rows) == 0 {
 		return err
 	}
-	for _, row := range entries {
-		if err := s.publishActivityOutboxLocked(ctx, writer, row.key, row.activity); err != nil {
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := copyActivityOutboxTx(ctx, tx, rows); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := db.writer.ExecContext(ctx, `DELETE FROM activity_outbox WHERE outbox_key = ?`, row.key); err != nil {
 			return err
 		}
 	}

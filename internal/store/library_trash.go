@@ -224,6 +224,18 @@ func (s *Store) purgeLibraryLocked(ctx context.Context, id LibraryID, trashedBef
 			return LibraryPurge{}, false, err
 		}
 	}
+	if encrypted && catalog != nil {
+		// The private database goes with this purge: its pending audit rows
+		// move to the shared outbox in the same commit (CORE-3792). A sealed
+		// plane's rows left it when it was sealed.
+		pending, err := readActivityOutbox(ctx, catalog)
+		if err != nil {
+			return LibraryPurge{}, false, err
+		}
+		if err := copyActivityOutboxTx(ctx, tx, pending); err != nil {
+			return LibraryPurge{}, false, err
+		}
+	}
 	var packCiphertexts []string
 	if encrypted {
 		if packCiphertexts, err = s.purgeEncryptedLibraryPackItemsTx(ctx, tx, id, purge.MediaIDs, catalog != nil); err != nil {
