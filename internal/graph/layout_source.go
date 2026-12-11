@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
@@ -16,6 +17,9 @@ type gridSourceSettings struct {
 	source         manifest.SourceSpec
 	progressFilter string
 	sort           manifest.SortKeySpec
+	// dedupeShelves lists the sibling shelf Sections an addressed hero
+	// Section must not repeat (CORE-0219); empty for every other read.
+	dedupeShelves []manifest.Section
 }
 
 // sectionSourceSettings binds an addressed Source to the visible Library's
@@ -51,8 +55,23 @@ func (h *Handler) sectionSourceSettings(ctx context.Context, filter store.Librar
 				continue
 			}
 			for _, section := range layout.Sections {
-				if section.ID == sectionID && section.Kind == "grid" {
+				if section.ID != sectionID {
+					continue
+				}
+				switch section.Kind {
+				case "grid":
 					return bindGridSource(req, section)
+				case "hero":
+					settings, err := bindGridSource(req, section)
+					if err != nil {
+						return nil, err
+					}
+					for _, sibling := range layout.Sections {
+						if sibling.Kind == "shelf" {
+							settings.dedupeShelves = append(settings.dedupeShelves, sibling)
+						}
+					}
+					return settings, nil
 				}
 			}
 		}
@@ -173,4 +192,68 @@ func (h *Handler) layoutSourceOptions(settings gridSourceSettings) store.LayoutS
 
 func declaresCreditRole(bundle plugin.Bundle, role string) bool {
 	return slices.ContainsFunc(bundle.CreditRoles, func(spec plugin.CreditRoleSpec) bool { return spec.ID == role })
+}
+
+// heroSourceItems serves an addressed hero Section without the items its
+// layout's shelves render (CORE-0219). Each shelf is read as a client reads
+// it (its declared Source, unaddressed, first page of its declared limit or
+// the default 50), and the hero backfills from its own Source in order, so
+// the page keeps its requested length while the Source has enough items
+// (the backfill read stays within the 200-item sourceItems bound).
+// The comparison is by item ID: a hero item and a shelf item that are
+// different IDs for the same title (a show and one of its episodes) both stay.
+func (h *Handler) heroSourceItems(ctx context.Context, scope auth.Scope, req request, filter store.LibraryFilter, queryText string, hero *gridSourceSettings) ([]SourceItem, error) {
+	libraryID := trimmedVariable(req, "libraryID")
+	shown := map[string]bool{}
+	for _, shelf := range hero.dedupeShelves {
+		items, err := h.sourceItems(ctx, scope, request{Variables: shelfSourceVars(libraryID, shelf)})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			shown[item.ID] = true
+		}
+	}
+	limit := boundedIntVar(req, "limit", 50, 200)
+	offset := nonNegativeIntVar(req, "offset")
+	items, err := h.resolveSourceItems(ctx, scope, req, filter, queryText, hero, min(offset+limit+len(shown), 200), 0)
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]SourceItem, 0, len(items))
+	for _, item := range items {
+		if !shown[item.ID] {
+			kept = append(kept, item)
+		}
+	}
+	if offset >= len(kept) {
+		return []SourceItem{}, nil
+	}
+	return kept[offset:min(offset+limit, len(kept))], nil
+}
+
+// shelfSourceVars is the unaddressed sourceItems read a client sends for a
+// shelf Section: its declared Source echoed back, scoped to the Library.
+func shelfSourceVars(libraryID string, shelf manifest.Section) map[string]any {
+	source := shelf.Source
+	vars := map[string]any{"libraryID": libraryID, "kind": source.Kind}
+	for name, value := range map[string]string{
+		"entityKind": source.EntityKind, "creditRole": source.CreditRole, "value": source.Value,
+		"seed": source.Seed, "progressFilter": shelf.ProgressFilter,
+		"sortKey": shelf.SortKey, "sortCreditRole": shelf.SortCreditRole,
+	} {
+		if value != "" {
+			vars[name] = value
+		}
+	}
+	if len(source.FieldFilters) > 0 {
+		vars["fieldFilters"] = source.FieldFilters
+	}
+	if source.EntityFilter != nil {
+		vars["entityFilter"] = map[string]any{"kind": source.EntityFilter.Kind, "name": source.EntityFilter.Name}
+	}
+	if shelf.Limit > 0 {
+		vars["limit"] = shelf.Limit
+	}
+	return vars
 }

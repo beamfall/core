@@ -2335,6 +2335,16 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	if err != nil {
 		return nil, err
 	}
+	if grid != nil && len(grid.dedupeShelves) > 0 {
+		return h.heroSourceItems(ctx, scope, req, filter, queryText, grid)
+	}
+	return h.resolveSourceItems(ctx, scope, req, filter, queryText, grid, boundedIntVar(req, "limit", 50, 200), nonNegativeIntVar(req, "offset"))
+}
+
+// resolveSourceItems evaluates one Source read once the request is validated
+// and any addressed Section is bound (grid is nil for an unaddressed read).
+func (h *Handler) resolveSourceItems(ctx context.Context, scope auth.Scope, req request, filter store.LibraryFilter, queryText string, grid *gridSourceSettings, limit, offset int) ([]SourceItem, error) {
+	var err error
 	var settings gridSourceSettings
 	if grid != nil {
 		settings = *grid
@@ -2448,7 +2458,7 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		}
 	}
 	if kind == "home-shelf" {
-		items, err := h.sourceItemsHomeShelf(ctx, scope, filter, trimmedVariable(req, "value"), boundedIntVar(req, "limit", 50, 200), nonNegativeIntVar(req, "offset"))
+		items, err := h.sourceItemsHomeShelf(ctx, scope, filter, trimmedVariable(req, "value"), limit, offset)
 		if err != nil {
 			return nil, err
 		}
@@ -2475,8 +2485,8 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	}
 	items, err := h.sourceItemsWithEntityFilters(ctx, filter, req, store.SourceQuery{
 		Kind:                  kind,
-		Limit:                 boundedIntVar(req, "limit", 50, 200),
-		Offset:                nonNegativeIntVar(req, "offset"),
+		Limit:                 limit,
+		Offset:                offset,
 		ProfileID:             scope.ProfileID,
 		Layout:                layout,
 		SectionAddressed:      grid != nil,
