@@ -96,6 +96,10 @@ type BackupIngestRequest struct {
 	// is local (staged chunks), since sealing holds the library lease for as
 	// long as the reader takes; a mismatch removes what was written.
 	SealDirect bool
+	// PairingKey and PartRole pair the two halves of a Live Photo across
+	// uploads (ADR-0045 amendment A.2.2): see pairBackupPart.
+	PairingKey string
+	PartRole   string
 }
 
 type BackupIngestResult struct {
@@ -164,6 +168,9 @@ func (s *Store) BackupIngest(ctx context.Context, req BackupIngestRequest) (Back
 	}
 	if req.SizeBytes <= 0 {
 		return BackupIngestResult{}, ValidationError("backup size is required")
+	}
+	if err := normalizeBackupPairing(&req); err != nil {
+		return BackupIngestResult{}, err
 	}
 
 	s.backupIngestMu.Lock()
@@ -239,6 +246,18 @@ func (s *Store) BackupIngest(ctx context.Context, req BackupIngestRequest) (Back
 		return BackupIngestResult{}, fmt.Errorf("sync backup ingest directories: %w", err)
 	}
 
+	// A paired part pairs only when this upload mints its Media; a replay
+	// lands on whatever already holds the bytes (see pairBackupPart).
+	fresh := false
+	if req.PairingKey != "" {
+		fresh, err = s.backupIngestFingerprintFresh(ctx, req.LibraryID, "sha256:"+fingerprint)
+		if err != nil {
+			if createdCiphertext {
+				_ = os.Remove(ciphertextPath)
+			}
+			return BackupIngestResult{}, err
+		}
+	}
 	media, file, err := s.ImportMediaFile(ctx, ImportMediaFile{
 		LibraryID:          req.LibraryID,
 		Path:               ciphertextPath,
@@ -255,6 +274,14 @@ func (s *Store) BackupIngest(ctx context.Context, req BackupIngestRequest) (Back
 			_ = os.Remove(ciphertextPath)
 		}
 		return BackupIngestResult{}, err
+	}
+	if req.PairingKey != "" {
+		// The bytes are durable and catalogued from here on, so a pairing
+		// failure keeps the ciphertext: a retry dedups onto the single Media.
+		media, file, err = s.pairBackupPart(ctx, media, file, req, fresh)
+		if err != nil {
+			return BackupIngestResult{}, fmt.Errorf("pair backup part: %w", err)
+		}
 	}
 	return BackupIngestResult{
 		Media:        media,
