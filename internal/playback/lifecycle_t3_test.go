@@ -1942,7 +1942,12 @@ func TestT3JoinHoldsOutputThroughPublication(t *testing.T) {
 				t.Fatalf("conflicting start advanced output to version %d", version)
 			}
 			release.open()
-			if err := waitScratchResult(t, joined); err != nil {
+			// The join releases its hold as soon as it publishes, so the waiting
+			// start may advance the version before the join's own caller
+			// revalidates; under load that surfaces as the retry signal
+			// ErrArtifactChanged (CORE-3155). Publication, checked below, is
+			// what this test proves, so only that signal is tolerated.
+			if err := waitScratchResult(t, joined); err != nil && !errors.Is(err, ErrArtifactChanged) {
 				t.Fatal(err)
 			}
 			if err := waitScratchResult(t, seek); err != nil {
