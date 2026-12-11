@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,9 @@ type V1Store interface {
 	VisibleMediaBatch(ctx context.Context, ids []store.MediaID, filter store.LibraryFilter) (map[store.MediaID]store.Media, error)
 	MediaIDsByExternalID(ctx context.Context, scheme string, value string) ([]store.MediaID, error)
 	MediaExternalIDsBatch(ctx context.Context, ids []store.MediaID) (map[store.MediaID][]store.MediaExternalID, error)
+	MediaIDsByFilePath(ctx context.Context, path string) ([]store.MediaID, error)
+	MediaIDsByMetadataCandidate(ctx context.Context, scrapers []store.MetadataScraper, candidate string) ([]store.MediaID, error)
+	VisibleMediaTrashState(ctx context.Context, ids []store.MediaID, filter store.LibraryFilter) (map[store.MediaID]bool, error)
 	ActiveSessions(ctx context.Context, now time.Time, filter store.LibraryFilter) ([]store.ActiveSession, error)
 	GrantedSessions(ctx context.Context, now time.Time, filter store.LibraryFilter) ([]store.ActiveSession, error)
 	Session(ctx context.Context, id store.SessionID) (store.Session, error)
@@ -79,6 +83,10 @@ func (s *Server) v1Handler(operationID string) http.HandlerFunc {
 		return s.v1Media
 	case "lookupMediaByExternalID":
 		return s.v1MediaByExternalID
+	case "lookupMediaByPath":
+		return s.v1MediaByPath
+	case "getAvailability":
+		return s.v1Availability
 	case "getPlaybackInfo":
 		return s.v1PlaybackInfo
 	case "reportProgress":
@@ -122,6 +130,14 @@ func (s *Server) v1EventStream(w http.ResponseWriter, r *http.Request) {
 // calls New directly); an unwired surface degrades honestly to 503.
 func (s *Server) SetV1Store(v1 V1Store) {
 	s.v1 = v1
+}
+
+// SetV1ProviderSchemes wires the scrapers whose stored metadata candidates
+// are each provider scheme's IDs, so /v1/availability matches a container by
+// the identifier its members' metadata match came from (CORE-4258). The map is
+// built at the composition root from the plugin registry.
+func (s *Server) SetV1ProviderSchemes(schemes map[string][]store.MetadataScraper) {
+	s.v1ProviderSchemes = schemes
 }
 
 // SetV1ScanEnqueuer wires /v1/scans separately from the store reads so the
@@ -415,6 +431,12 @@ func (s *Server) v1MediaByExternalID(w http.ResponseWriter, r *http.Request) {
 		writeErrorCause(w, r, http.StatusInternalServerError, "catalog read failed", err)
 		return
 	}
+	s.writeV1MediaLookup(w, r, scope, ids)
+}
+
+// writeV1MediaLookup answers a lookup with the Media among ids the caller can
+// see, at most v1ExternalIDLookupLimit, each with its external identifiers.
+func (s *Server) writeV1MediaLookup(w http.ResponseWriter, r *http.Request, scope auth.Scope, ids []store.MediaID) {
 	visible, err := s.v1.VisibleMediaBatch(r.Context(), ids, scope.LibraryFilter())
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "catalog read failed", err)
@@ -436,6 +458,157 @@ func (s *Server) v1MediaByExternalID(w http.ResponseWriter, r *http.Request) {
 		out = append(out, newV1MediaDetail(visible[id], externalIDs[id]))
 	}
 	writeJSON(w, http.StatusOK, v1MediaLookupResponse{Media: out})
+}
+
+// v1MediaByPath answers "which Media owns this file?" for an integration that
+// knows an item only by where it wrote it. It returns the visible Media owning
+// a present file at that absolute server path; Media outside the key's grants
+// are dropped, so an empty list never says whether hidden Media exist.
+func (s *Server) v1MediaByPath(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.v1CatalogReader(w, r)
+	if !ok {
+		return
+	}
+	path := r.URL.Query().Get("path")
+	if strings.TrimSpace(path) == "" {
+		writeError(w, r, http.StatusBadRequest, "path is required")
+		return
+	}
+	ids, err := s.v1.MediaIDsByFilePath(r.Context(), path)
+	if err != nil {
+		writeV1CatalogReadError(w, r, err)
+		return
+	}
+	s.writeV1MediaLookup(w, r, scope, ids)
+}
+
+// Availability statuses (CORE-4258): every matched Media present, some of
+// them, or none.
+const (
+	v1AvailabilityAvailable   = "available"
+	v1AvailabilityPartial     = "partial"
+	v1AvailabilityUnavailable = "unavailable"
+)
+
+// v1AvailabilityMediaLimit caps the present Media one availability answer
+// lists; the counts still cover every match.
+const v1AvailabilityMediaLimit = 50
+
+// v1AvailabilityResponse answers whether the library holds an item. Known
+// counts the matched Media in Libraries the caller can see, trashed ones
+// included; Present counts the untrashed ones, which Media lists.
+type v1AvailabilityResponse struct {
+	Status  string        `json:"status"`
+	Known   int           `json:"known"`
+	Present int           `json:"present"`
+	Media   []v1MediaItem `json:"media"`
+}
+
+// v1Availability answers "is this item, or how much of it, in the library?"
+// for an external identifier or one Media. An identifier matches the Media
+// carrying it and the Media whose metadata match a plugin scraper made under
+// that scheme, so a container identifier counts its members. Trashed Media
+// count as known but not present; purged and hidden Media count in neither, so
+// the answer is never an existence oracle.
+func (s *Server) v1Availability(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.v1CatalogReader(w, r)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	scheme, value := strings.TrimSpace(query.Get("scheme")), strings.TrimSpace(query.Get("value"))
+	mediaID := strings.TrimSpace(query.Get("mediaID"))
+	byID := scheme != "" || value != ""
+	if byID == (mediaID != "") || (byID && (scheme == "" || value == "")) {
+		writeError(w, r, http.StatusBadRequest, "send either scheme and value, or mediaID")
+		return
+	}
+	ids := []store.MediaID{store.MediaID(mediaID)}
+	if byID {
+		var err error
+		if ids, err = s.v1.MediaIDsByExternalID(r.Context(), scheme, value); err != nil {
+			writeV1CatalogReadError(w, r, err)
+			return
+		}
+		candidates, err := s.v1.MediaIDsByMetadataCandidate(r.Context(), s.v1ProviderSchemes[scheme], value)
+		if err != nil {
+			writeV1CatalogReadError(w, r, err)
+			return
+		}
+		ids = append(ids, candidates...)
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+	}
+	trashed, err := s.v1.VisibleMediaTrashState(r.Context(), ids, scope.LibraryFilter())
+	if err != nil {
+		writeV1CatalogReadError(w, r, err)
+		return
+	}
+	present := make([]store.MediaID, 0, len(trashed))
+	for _, id := range ids {
+		if isTrashed, known := trashed[id]; known && !isTrashed {
+			present = append(present, id)
+		}
+	}
+	resp := v1AvailabilityResponse{Status: v1AvailabilityUnavailable, Known: len(trashed), Present: len(present), Media: []v1MediaItem{}}
+	switch resp.Present {
+	case 0:
+	case resp.Known:
+		resp.Status = v1AvailabilityAvailable
+	default:
+		resp.Status = v1AvailabilityPartial
+	}
+	listed := present[:min(len(present), v1AvailabilityMediaLimit)]
+	visible, err := s.v1.VisibleMediaBatch(r.Context(), listed, scope.LibraryFilter())
+	if err != nil {
+		writeV1CatalogReadError(w, r, err)
+		return
+	}
+	for _, id := range listed {
+		media, ok := visible[id]
+		if !ok {
+			continue
+		}
+		resp.Media = append(resp.Media, v1MediaItem{
+			ID:              string(media.ID),
+			LibraryID:       string(media.LibraryID),
+			Title:           media.Title,
+			Summary:         media.Summary,
+			Year:            media.Year,
+			DurationSeconds: media.DurationSeconds,
+		})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// v1CatalogReader authorizes a read-catalog request the way every /v1 catalog
+// read does: the scope, walk-up browsing for a player-bound device, and a wired
+// store.
+func (s *Server) v1CatalogReader(w http.ResponseWriter, r *http.Request) (auth.Scope, bool) {
+	scope, ok := s.v1Caller(w, r, store.ScopeReadCatalog)
+	if !ok {
+		return auth.Scope{}, false
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+		return auth.Scope{}, false
+	}
+	if s.v1 == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "catalog unavailable")
+		return auth.Scope{}, false
+	}
+	return scope, true
+}
+
+// writeV1CatalogReadError reports a store validation error as the caller's
+// bad request and anything else as a failed read.
+func writeV1CatalogReadError(w http.ResponseWriter, r *http.Request, err error) {
+	var validation store.ValidationError
+	if errors.As(err, &validation) {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeErrorCause(w, r, http.StatusInternalServerError, "catalog read failed", err)
 }
 
 // v1SessionItem is the wire shape for one active playback session on the /v1/

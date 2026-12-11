@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/availability?scheme=example.db&value=container-9"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": "partial",
+      "known": 2,
+      "present": 1,
+      "media": [
+        {
+          "id": "media-lac1-conformance-fingerp",
+          "libraryID": "library-local",
+          "title": "Automation part-1.mkv"
+        }
+      ]
+    }
+  }
+}

@@ -16,7 +16,7 @@ item, belongs in the domain plugin or the tool, not in Core.
 | Need | Surface | Credential |
 |---|---|---|
 | Sign a user in | Jellyfin compat `POST /compat/jellyfin/Users/AuthenticateByName` | The user's own Beamfall sign-in |
-| Check availability, read Media | `GET /v1/media?scheme=&value=`, `GET /v1/media/{mediaID}` | Scoped key with `read-catalog`, or an enrolled device Session |
+| Check availability, read Media | `GET /v1/availability`, `GET /v1/media?scheme=&value=`, `GET /v1/lookup/path?path=`, `GET /v1/media/{mediaID}` | Scoped key with `read-catalog`, or an enrolled device Session |
 | Find Libraries and roots | `GET /v1/libraries` | Scoped key with `read-catalog` |
 | Trigger a targeted scan | `POST /v1/scans` | Scoped key with `ingest` |
 | Learn that an item arrived | `GET /v1/events` (SSE) or the Webhook Emitter | Scoped key with `events-subscribe`, or an operator-configured webhook endpoint |
@@ -49,6 +49,12 @@ sign-in proves who the user is. It grants no `/v1` scopes.
    absent ones, so an empty list never says whether hidden content exists. The
    lookup returns at most 20 Media. An identifier normally names one Media, but
    duplicate imports can share one until a dedupe pass resolves them.
+
+   For an identifier that names a container rather than one Media, or to learn
+   whether an item is only partly present or sits in the trash, ask
+   `GET /v1/availability?scheme=example.db&value=item-7` instead. It answers
+   `available`, `partial` or `unavailable` with `known` and `present` counts;
+   see [`library-automation.md`](library-automation.md).
 3. **Trigger a targeted scan.** When the download manager finishes, scan only the
    affected Library, and only the root the file landed under when the Library has
    several:
@@ -67,6 +73,8 @@ sign-in proves who the user is. It grants no `/v1` scopes.
    Emitter endpoint for `media.created` and `media.updated`. Each event names the
    Media in `aggregateID` (`aggregateType` is `media`). On each one, read
    `GET /v1/media/{mediaID}` and match its `externalIDs` against open requests.
+   A tool that knows only where it wrote the file can ask
+   `GET /v1/lookup/path?path=` for the Media that owns it.
    A scan imports a file first and hydration may attach identifiers later. Each
    newly attached identifier emits one `media.updated`, so a tool that missed the
    match on `media.created` still sees it.

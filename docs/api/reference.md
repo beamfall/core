@@ -1,6 +1,6 @@
 # Beamfall Developer API — reference
 
-Version 1.2.0 · OpenAPI 3.1.0 · generated from `docs/api/openapi.json` by `script/gen-api-docs.sh` — do not edit by hand.
+Version 1.3.0 · OpenAPI 3.1.0 · generated from `docs/api/openapi.json` by `script/gen-api-docs.sh` — do not edit by hand.
 
 The Beamfall `/v1/` stable developer contract (ADR-0040). Every endpoint under `/v1/` is part of the stability promise: no breaking changes within this major version; a breaking change requires a new prefix (`/v2/`) with a minimum two-release deprecation window. Each operation lists the credentials it accepts in `x-credentials`. Automation operations accept a scoped developer API key (`Authorization: Bearer bfk_...`) carrying the single scope the operation declares in `x-required-scope`. Client operations accept an enrolled device Session (the `X-Beamfall-Session`, `X-Beamfall-Device` and `X-Beamfall-Device-Secret` headers together), which acts as that Session's Profile with its reveal state. The catalog reads accept either. Adding an operation, a response field or an optional request field is a minor version change, and clients must ignore response fields they do not know. All catalog and session reads are Reveal-filtered and Profile-bound to the key's binding (ADR-0004): a Profile-bound key never sees content or sessions outside its Profile, and restricted content it cannot Reveal never appears. The wire entity is `Media`; this surface is domain-agnostic (no plugin/domain vocabulary).
 
@@ -95,6 +95,58 @@ Accepts a scoped key with the `read-catalog` scope or an enrolled device Session
 | --- | --- | --- |
 | 200 | The visible Media carrying the identifier; empty when none do. | object {`media`: array of [MediaDetail](#mediadetail)} |
 | 400 | scheme or value missing, or scheme malformed. | [Error](#error) |
+| 401 | No valid credential was presented. | [Error](#error) |
+| 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+
+### GET `/v1/lookup/path`
+
+Find the Media owning a file at a server path.
+
+Accepted credentials: `scopedKey`, `deviceSession`
+
+Required scope: `read-catalog`
+
+Accepts a scoped key with the `read-catalog` scope or an enrolled device Session. Library Automation Contract (see library-automation.md). Answers which Media owns a file an automation tool wrote to an absolute path on the server. Only files still present match: a file the scanner marked missing does not. Reveal-filtered: Media the caller cannot see are dropped, so an empty list never says whether hidden Media own the file. A path normally names one Media; duplicate imports can share one until a dedupe pass resolves them.
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `path` | query | string | yes | Absolute file path as the server sees it; it is cleaned before matching. |
+
+**Responses**
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 200 | The visible Media owning a present file at the path; empty when none do. | object {`media`: array of [MediaDetail](#mediadetail)} |
+| 400 | path missing or not absolute. | [Error](#error) |
+| 401 | No valid credential was presented. | [Error](#error) |
+| 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+
+### GET `/v1/availability`
+
+Report whether an item, or how much of it, is in the library.
+
+Accepted credentials: `scopedKey`, `deviceSession`
+
+Required scope: `read-catalog`
+
+Accepts a scoped key with the `read-catalog` scope or an enrolled device Session. Library Automation Contract (see library-automation.md). Send exactly one of `scheme` with `value`, or `mediaID`. An identifier matches the Media carrying it and the Media whose metadata match a plugin scraper made under that scheme, so an identifier for a container counts its member Media. `known` counts matched Media in Libraries the caller can see, trashed Media included; `present` counts the untrashed ones. `status` is `unavailable` when `present` is 0, `available` when `present` equals `known`, and `partial` otherwise. Purged Media and Media the caller cannot see count in neither, so the answer never says whether hidden Media exist. `known` counts Media the library has imported, not members it has never seen.
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `scheme` | query | string | no | Identifier scheme, as plugins attach it. Sent with value. |
+| `value` | query | string | no | Identifier value within the scheme. Sent with scheme. |
+| `mediaID` | query | string | no | One Media, instead of an identifier. |
+
+**Responses**
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 200 | The availability answer. | object {`status`: string (`available`, `partial`, `unavailable`), `known`: integer, `present`: integer, `media`: array of [MediaSummary](#mediasummary)} |
+| 400 | Neither or both query forms, scheme without value or value without scheme, or scheme malformed. | [Error](#error) |
 | 401 | No valid credential was presented. | [Error](#error) |
 | 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
 
