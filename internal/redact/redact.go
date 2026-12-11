@@ -29,8 +29,25 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(https?://[^\s"']+)`),
 }
 
+// secretValues matches secrets whose label stays readable; only the value is
+// replaced:
+//   - credentials in a URL's userinfo (smb://user:pass@host, rtsp://…@cam)
+//   - Cookie and Set-Cookie header text inside an error or dumped header
+//   - credential query parameters on any URL or path (?password=…, &sig=…)
+var secretValues = []struct {
+	re   *regexp.Regexp
+	repl string
+}{
+	{regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/?#@"']+@`), "${1}" + Marker + "@"},
+	{regexp.MustCompile(`(?i)(\b(?:set-)?cookie:\s*)[^"\r\n]+`), "${1}" + Marker},
+	{regexp.MustCompile(`(?i)([?&](?:access_token|api_?key|apikey|auth|key|pass|passwd|password|secret|sig|signature|x-amz-signature)=)[^&\s"']+`), "${1}" + Marker},
+}
+
 // Secrets returns s with every known secret class replaced by Marker.
 func Secrets(s string) string {
+	for _, value := range secretValues {
+		s = value.re.ReplaceAllString(s, value.repl)
+	}
 	for _, re := range secretPatterns {
 		s = re.ReplaceAllString(s, Marker)
 	}
@@ -40,7 +57,7 @@ func Secrets(s string) string {
 // secretAttr matches a key=value pair whose key names a secret, as the slog
 // text handler writes it: the value is either a quoted string or runs to the
 // next space.
-var secretAttr = regexp.MustCompile(`(?i)\b([\w.-]*(?:secret|password|passwd|passphrase|token|api_?key|apikey|authorization|cookie|credential|private_?key)[\w.-]*)=("(?:[^"\\]|\\.)*"|\S+)`)
+var secretAttr = regexp.MustCompile(`(?i)\b([\w.-]*(?:secret|password|passwd|passphrase|token|api_?key|apikey|authorization|cookie|credential|private_?key|recovery_?key|pairing_?code|enrollment_?code)[\w.-]*)=("(?:[^"\\]|\\.)*"|\S+)`)
 
 // homePaths matches the user-name segment of a home directory path, on Unix
 // (/Users/name, /home/name) and Windows (C:\Users\name, also with the
@@ -53,6 +70,24 @@ var homePaths = []*regexp.Regexp{
 // UserMarker replaces the user name in a home directory path.
 const UserMarker = "[USER]"
 
+// HomePaths returns s with the user segment of every home directory path
+// replaced by UserMarker. Runtime profiles from a build without -trimpath
+// carry the builder's home directory in every frame.
+func HomePaths(s string) string {
+	for _, re := range homePaths {
+		s = re.ReplaceAllString(s, "${1}"+UserMarker)
+	}
+	return s
+}
+
+// EmailMarker replaces an email address.
+const EmailMarker = "[EMAIL]"
+
+// emailAddress matches an address with a dotted domain. Module paths with an
+// @version (golang.org/x/net@v0.30.0) do not match: the version has no
+// letter-only top-level label.
+var emailAddress = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b`)
+
 // IPMarker replaces an IP address.
 const IPMarker = "[IP]"
 
@@ -62,16 +97,15 @@ const IPMarker = "[IP]"
 var ipCandidate = regexp.MustCompile(`\[?[0-9A-Fa-f.:]*[.:][0-9A-Fa-f.:]*(?:%[0-9A-Za-z]+)?(?:\](?::[0-9]+)?)?`)
 
 // LogLine returns one server log line with every secret, home-directory user
-// name and IP address removed: the known secret classes, the value of any
-// attribute whose key names a secret, the user segment of a home path, and
-// any IPv4 or IPv6 address. It fails closed: a version string shaped like an
-// IPv4 address is redacted too.
+// name, email and IP address removed: the known secret classes, the value of
+// any attribute whose key names a secret, the user segment of a home path, any
+// email address, and any IPv4 or IPv6 address. It fails closed: a version
+// string shaped like an IPv4 address is redacted too.
 func LogLine(s string) string {
 	s = Secrets(s)
 	s = secretAttr.ReplaceAllString(s, "${1}="+Marker)
-	for _, re := range homePaths {
-		s = re.ReplaceAllString(s, "${1}"+UserMarker)
-	}
+	s = HomePaths(s)
+	s = emailAddress.ReplaceAllString(s, EmailMarker)
 	return ipCandidate.ReplaceAllStringFunc(s, redactIP)
 }
 
