@@ -198,7 +198,9 @@ package store
 // media_field_date (field, value_ms, media_id) index for the date-field browse.
 // Encrypted-library 0034 (CORE-0410) mirrors catalog 0184's media_file_stream
 // sample aspect ratio and field order columns.
+// Encrypted-library 0035 (CORE-0701) mirrors catalog 0185's media_file stat
+// identity columns and partial (device, inode) index.
 const (
 	schemaFreezeEventsMigrations           = 39
-	schemaFreezeEncryptedLibraryMigrations = 34
+	schemaFreezeEncryptedLibraryMigrations = 35
 )

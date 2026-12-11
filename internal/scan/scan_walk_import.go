@@ -35,13 +35,61 @@ func (s *scanWalkState) consumeTask(task *workerTask) error {
 	if err := s.refreshMovedRow(task); err != nil {
 		return err
 	}
+	if err := s.relinkMovedFile(task); err != nil {
+		return err
+	}
 	if refreshed, err := s.refreshPinnedPart(task); err != nil || refreshed {
 		return err
 	}
+	consume := s.consumeFullTask
 	if task.fastPath {
-		return s.consumeFastTask(task)
+		consume = s.consumeFastTask
 	}
-	return s.consumeFullTask(task)
+	if err := consume(task); err != nil {
+		return err
+	}
+	return s.recordFileIdentity(task)
+}
+
+// relinkMovedFile moves the row a renamed or moved file left at its old path
+// to the file's new path, so its Media keeps its user state and metadata
+// rather than the bytes joining new Media (CORE-0701). When another file has
+// since taken the path or the row's slot, nothing moves and the verified bytes
+// import by fingerprint as any moved file did before.
+func (s *scanWalkState) relinkMovedFile(task *workerTask) error {
+	from := task.relinkFrom
+	if from == "" {
+		return nil
+	}
+	task.relinkFrom = ""
+	relinked, err := s.st.RelinkMovedMediaFile(s.ctx, s.req.LibraryID, task.fingerprint, from, task.path, task.info.identity, now())
+	if err != nil {
+		return err
+	}
+	task.relinked = relinked
+	if relinked {
+		slog.Debug("scan: relinked moved file", "library", string(s.req.LibraryID), "from", from, "to", task.path)
+	}
+	return nil
+}
+
+// recordFileIdentity stores the device, inode and ctime the walk saw for a
+// file whose bytes this scan verified or imported, so the next scan can key
+// its unchanged check and moved-file relink on them (CORE-0701). An unchanged
+// identity writes nothing.
+func (s *scanWalkState) recordFileIdentity(task *workerTask) error {
+	identity := task.info.identity
+	if !identity.Known() {
+		return nil
+	}
+	fingerprint := task.fingerprint
+	if task.fastPath {
+		if task.stored.Identity == identity {
+			return nil
+		}
+		fingerprint = task.stored.ContentFingerprint
+	}
+	return s.st.RecordMediaFileIdentity(s.ctx, s.req.LibraryID, task.path, fingerprint, identity)
 }
 
 // refreshMovedRow looks task's file row up again when this walk has imported
@@ -396,7 +444,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		if err != nil {
 			return err
 		}
-		pathChanged = !prior.OK || prior.ModTime.IsZero() || prior.ContentFingerprint != fingerprint
+		pathChanged = task.relinked || !prior.OK || prior.ModTime.IsZero() || prior.ContentFingerprint != fingerprint
 	}
 	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
 	if err != nil {
