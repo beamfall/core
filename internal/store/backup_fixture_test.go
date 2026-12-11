@@ -1101,6 +1101,8 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"media_document.kind":                 "transcript",
 		"live_source_identity_key.key_check":  []byte("fixture-live-source-id-key-check"),
 		"live_source_identity_alias.identity": []byte("fixture-live-source-id-alias-001"),
+		"item_report.category":                "video",
+		"item_report.status":                  "open",
 	}[table+"."+column]; ok {
 		return value
 	}

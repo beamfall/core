@@ -201,4 +201,7 @@ package store
 // CORE-3878 adds 0165_copy_peak_facts, measured copy-video HLS peak evidence
 // keyed by content fingerprint, read by playback decisions and written by a
 // background scan, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 161
+// CORE-4256 adds 0166_item_reports, Profile problem reports on Media and their
+// admin comments, read only by the report surfaces, off the entity-query hot
+// path.
+const schemaFreezeCatalogMigrations = 162
