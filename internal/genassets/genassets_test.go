@@ -41,6 +41,7 @@ type fakeGen struct {
 
 	grabTimes []float64
 	grabDsts  []string
+	grabHook  func() // if set, runs at the start of each FrameGrab
 
 	waveformCalls   int
 	waveformSamples []float64 // raw per-window amplitudes returned per call
@@ -72,7 +73,13 @@ func (f *fakeGen) SampleClip(_ context.Context, _ string, offsets []float64, seg
 	return os.WriteFile(dst, []byte("mp4 bytes"), 0o600)
 }
 
-func (f *fakeGen) FrameGrab(_ context.Context, _ string, atSeconds float64, _ int, dst string) error {
+func (f *fakeGen) FrameGrab(ctx context.Context, _ string, atSeconds float64, _ int, dst string) error {
+	if f.grabHook != nil {
+		f.grabHook()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	f.grabTimes = append(f.grabTimes, atSeconds)
 	f.grabDsts = append(f.grabDsts, filepath.Base(dst))
 	return os.WriteFile(dst, []byte("jpeg bytes"), 0o600)
@@ -849,6 +856,43 @@ func TestGenerateMarkerThumbsRemovesOrphanedMarkerThumbnails(t *testing.T) {
 	}
 	if _, err := svc.AssetPath(fingerprint, "marker-12500.jpg"); !errors.Is(err, ErrUnknownAsset) {
 		t.Fatalf("deleted marker thumbnail error = %v, want ErrUnknownAsset", err)
+	}
+}
+
+// TestAuditCanceledMarkerGenerationPreservesLaterThumbnails pins CORE-0754:
+// canceling a pass during its first Marker grab must not delete the existing
+// thumbnails of later, unvisited live Markers.
+func TestAuditCanceledMarkerGenerationPreservesLaterThumbnails(t *testing.T) {
+	gen := &fakeGen{}
+	svc, st, fingerprint := newTestService(t, gen)
+	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
+	now := time.Unix(100, 0).UTC()
+	for _, start := range []float64{12.5, 20} {
+		if _, err := st.CreateMarker(context.Background(), store.Marker{
+			MediaID: "media-alpha", Title: "Live", StartSeconds: start,
+		}, filter, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.GenerateMarkerThumbs(context.Background(), "media-alpha"); err != nil {
+		t.Fatal(err)
+	}
+	// A new, earlier Marker is visited first; cancel during its grab.
+	if _, err := st.CreateMarker(context.Background(), store.Marker{
+		MediaID: "media-alpha", Title: "First", StartSeconds: 1,
+	}, filter, now); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gen.grabHook = cancel
+	if err := svc.GenerateMarkerThumbs(ctx, "media-alpha"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled pass error = %v, want context.Canceled", err)
+	}
+	for _, name := range []string{"marker-12500.jpg", "marker-20000.jpg"} {
+		if _, err := svc.AssetPath(fingerprint, name); err != nil {
+			t.Fatalf("live thumbnail %s removed by canceled pass: %v", name, err)
+		}
 	}
 }
 
