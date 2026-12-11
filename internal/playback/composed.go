@@ -162,8 +162,9 @@ func PrecomputeComposedRendition(ctx context.Context, st *store.Store, mediaID s
 // loops on one whose encode failed, and never fights budget eviction; the
 // explicit Console precompute (PrecomputeComposedRendition) still re-renders
 // any of them. An edited sidecar changes the digest and so the rendition ID,
-// which the next sweep picks up; the superseded rendition ages out through
-// the budget's LRU eviction.
+// which the next sweep picks up; the hourly cleanup pass evicts the
+// superseded rendition (CORE-4029). A rendition dropped because its Media
+// was watched stays a tombstone, so the sweep does not re-render it.
 //
 // supported is the FFmpeg capability check the live composed path uses (nil:
 // the cached check of the resolved build). A picture whose recipe the build

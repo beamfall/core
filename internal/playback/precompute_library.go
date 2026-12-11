@@ -34,14 +34,14 @@ type PrecomputeLibrarySpec struct {
 // background job, and each still passes the precompute admission governor
 // when it runs.
 func PrecomputeLibraryJobs(ctx context.Context, st *store.Store, spec PrecomputeLibrarySpec, now time.Time) ([]store.Job, error) {
-	requests, err := precomputeLibraryRequests(ctx, st, spec)
+	requests, err := precomputeLibraryRequests(ctx, st, spec, now)
 	if err != nil || len(requests) == 0 {
 		return nil, err
 	}
 	return PrecomputeScheduleJobs(now, requests)
 }
 
-func precomputeLibraryRequests(ctx context.Context, st *store.Store, spec PrecomputeLibrarySpec) ([]PrecomputeRequest, error) {
+func precomputeLibraryRequests(ctx context.Context, st *store.Store, spec PrecomputeLibrarySpec, now time.Time) ([]PrecomputeRequest, error) {
 	if st == nil {
 		return nil, errors.New("store is required")
 	}
@@ -86,7 +86,7 @@ func precomputeLibraryRequests(ctx context.Context, st *store.Store, spec Precom
 				// Unknown duration: the job could never pass bounded admission.
 				break
 			}
-			pending, err := precomputeRenditionPending(ctx, st, req.RenditionID)
+			pending, err := precomputeRenditionPending(ctx, st, req.RenditionID, now)
 			if err != nil {
 				return nil, err
 			}
@@ -104,8 +104,11 @@ func precomputeLibraryRequests(ctx context.Context, st *store.Store, spec Precom
 }
 
 // precomputeRenditionPending reports whether a rendition is already ready or
-// being generated, so a run does not regenerate it.
-func precomputeRenditionPending(ctx context.Context, st *store.Store, id store.PlaybackRenditionID) (bool, error) {
+// being generated, so a run does not regenerate it. A rendition evicted less
+// than DefaultPrecomputeIdleAfter ago also counts (CORE-4029): eviction
+// stamps LastUsedAt, and without this cool-down a Library Schedule would
+// regenerate what idle expiry or the budget just removed.
+func precomputeRenditionPending(ctx context.Context, st *store.Store, id store.PlaybackRenditionID, now time.Time) (bool, error) {
 	r, err := st.PlaybackRendition(ctx, id, store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if errors.Is(err, store.ErrPlaybackRenditionNotFound) {
 		return false, nil
@@ -113,7 +116,13 @@ func precomputeRenditionPending(ctx context.Context, st *store.Store, id store.P
 	if err != nil {
 		return false, err
 	}
-	return r.Status == store.PlaybackRenditionReady || r.Status == store.PlaybackRenditionGenerating, nil
+	switch r.Status {
+	case store.PlaybackRenditionReady, store.PlaybackRenditionGenerating:
+		return true, nil
+	case store.PlaybackRenditionEvicted:
+		return r.LastUsedAt.After(now.Add(-DefaultPrecomputeIdleAfter)), nil
+	}
+	return false, nil
 }
 
 func libraryMediaIDs(ctx context.Context, st *store.Store, libraryID store.LibraryID) ([]store.MediaID, error) {

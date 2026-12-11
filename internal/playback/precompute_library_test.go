@@ -76,7 +76,7 @@ func TestPrecomputeLibraryJobsQueuesTheLibrarysUnbuiltRenditions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed ready rendition: %v", err)
 	}
-	requests, err := precomputeLibraryRequests(ctx, st, spec)
+	requests, err := precomputeLibraryRequests(ctx, st, spec, time.Now())
 	if err != nil {
 		t.Fatalf("precomputeLibraryRequests: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestPrecomputeLibraryJobsStaysInsideTheCacheBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed ready rendition: %v", err)
 	}
-	all, err := precomputeLibraryRequests(ctx, st, PrecomputeLibrarySpec{LibraryID: "library-local", CacheRoot: cacheRoot, BudgetBytes: unlimitedPrecomputeBudget})
+	all, err := precomputeLibraryRequests(ctx, st, PrecomputeLibrarySpec{LibraryID: "library-local", CacheRoot: cacheRoot, BudgetBytes: unlimitedPrecomputeBudget}, time.Now())
 	if err != nil || len(all) < 3 {
 		t.Fatalf("unbounded requests = %d, %v; want at least 3", len(all), err)
 	}
@@ -121,7 +121,7 @@ func TestPrecomputeLibraryJobsStaysInsideTheCacheBudget(t *testing.T) {
 		twoFit += estimate
 	}
 
-	bounded, err := precomputeLibraryRequests(ctx, st, PrecomputeLibrarySpec{LibraryID: "library-local", CacheRoot: cacheRoot, BudgetBytes: twoFit})
+	bounded, err := precomputeLibraryRequests(ctx, st, PrecomputeLibrarySpec{LibraryID: "library-local", CacheRoot: cacheRoot, BudgetBytes: twoFit}, time.Now())
 	if err != nil {
 		t.Fatalf("bounded requests: %v", err)
 	}

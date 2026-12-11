@@ -19,6 +19,9 @@ type libraryPrecomputeSchedules struct {
 	store     *store.Store
 	cacheRoot string
 	budget    int64
+	// effective is the budget a run plans against: the configured cap shrunk
+	// by free disk (CORE-4063). Nil plans against the configured cap.
+	effective func(context.Context) int64
 	// sealed is set once the Encrypted Library unseal state is known at boot.
 	// Until then, and if never set, Encrypted Libraries yield no work.
 	sealed atomic.Pointer[func(store.LibraryID) bool]
@@ -26,6 +29,22 @@ type libraryPrecomputeSchedules struct {
 
 func newLibraryPrecomputeSchedules(st *store.Store, cacheRoot string, budget int64) *libraryPrecomputeSchedules {
 	return &libraryPrecomputeSchedules{store: st, cacheRoot: cacheRoot, budget: budget}
+}
+
+// setEffectiveBudget makes each run plan against the budget admission
+// enforces, so a run under disk pressure does not queue jobs admission will
+// refuse.
+func (p *libraryPrecomputeSchedules) setEffectiveBudget(effective func(context.Context) int64) {
+	if p != nil {
+		p.effective = effective
+	}
+}
+
+func (p *libraryPrecomputeSchedules) runBudget(ctx context.Context) int64 {
+	if p.effective != nil {
+		return p.effective(ctx)
+	}
+	return p.budget
 }
 
 func (p *libraryPrecomputeSchedules) setSealed(sealed func(store.LibraryID) bool) {
@@ -81,7 +100,7 @@ func (p *libraryPrecomputeSchedules) spec(libraryID store.LibraryID) schedulepkg
 			return playback.PrecomputeLibraryJobs(ctx, p.store, playback.PrecomputeLibrarySpec{
 				LibraryID:   libraryID,
 				CacheRoot:   p.cacheRoot,
-				BudgetBytes: p.budget,
+				BudgetBytes: p.runBudget(ctx),
 				Sealed:      p.sealedPredicate(),
 			}, now)
 		},

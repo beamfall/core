@@ -76,6 +76,47 @@ func TestLibraryPrecomputeScheduleShipsDisabledAndRunsOnceEnabled(t *testing.T) 
 	}
 }
 
+// TestLibraryPrecomputeSchedulePlansAgainstEffectiveBudget pins CORE-4063: a
+// run plans against the effective budget, so when free disk has shrunk it to
+// nothing the run queues no jobs although the configured cap has room.
+func TestLibraryPrecomputeSchedulePlansAgainstEffectiveBudget(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	path := filepath.Join(t.TempDir(), "source.bin")
+	if err := os.WriteFile(path, []byte("beamfall bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: "library-local", Path: path, Title: "Source", Container: "mkv", Codec: "hevc",
+		Class: store.MediaClassVideo, ContentFingerprint: "fp-schedule-effective",
+		DurationSecondsHint: 120, VideoWidthHint: 1280, VideoHeightHint: 720,
+		Streams: []store.MediaFileStream{{Index: 0, Type: "video", Codec: "hevc", Profile: "Main 10"}},
+	}); err != nil {
+		t.Fatalf("ImportMediaFile: %v", err)
+	}
+	precompute := newLibraryPrecomputeSchedules(st, t.TempDir(), 1<<40)
+	precompute.setSealed(func(store.LibraryID) bool { return true })
+	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+
+	precompute.setEffectiveBudget(func(context.Context) int64 { return 0 })
+	jobs, err := precompute.spec("library-local").BuildJobs(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 0 {
+		t.Fatalf("exhausted effective budget planned %d jobs, want 0", len(jobs))
+	}
+
+	precompute.setEffectiveBudget(func(context.Context) int64 { return 1 << 40 })
+	jobs, err = precompute.spec("library-local").BuildJobs(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("roomy effective budget planned %d jobs, want 2", len(jobs))
+	}
+}
+
 func TestLibraryPrecomputeScheduleNeedsACacheBudget(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)

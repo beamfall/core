@@ -118,6 +118,11 @@ type Config struct {
 	// precomputed segment disk-served.
 	PlaybackCacheBudgetBytes int64
 	HotSegmentCacheBytes     int64
+	// PlaybackCacheBudgetExplicit is true when the flag or environment set
+	// PlaybackCacheBudgetBytes. An explicit budget is an exact cap; the
+	// default is also held to a share of the cache volume's free disk
+	// (CORE-4029). Disk-pressure shrink applies either way.
+	PlaybackCacheBudgetExplicit bool
 
 	// EventsRetentionDays is the age cutoff for time-based events.db compaction
 	//: auth-attempt bookkeeping older than this is pruned by
@@ -635,6 +640,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 			return Config{}, fmt.Errorf("invalid BEAMFALL_PLAYBACK_CACHE_BUDGET_BYTES %q: must be a non-negative integer", value)
 		}
 		cfg.PlaybackCacheBudgetBytes = budget
+		cfg.PlaybackCacheBudgetExplicit = true
 	}
 	if value, ok := lookupEnv("BEAMFALL_HOT_SEGMENT_CACHE_BYTES"); ok && value != "" {
 		bytes, err := strconv.ParseInt(value, 10, 64)
@@ -843,6 +849,8 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		switch f.Name {
 		case "transcode-cap":
 			cfg.TranscodeCapExplicit = true
+		case "playback-cache-budget-bytes":
+			cfg.PlaybackCacheBudgetExplicit = true
 		case "transcode-tmp":
 			cfg.TranscodeScratchDirExplicit = strings.TrimSpace(cfg.TranscodeScratchDir) != ""
 		case "subtitle-search-providers":

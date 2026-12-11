@@ -53542,7 +53542,15 @@
           "kind": "scalar"
         },
         {
+          "name": "budgetExplicit",
+          "kind": "scalar"
+        },
+        {
           "name": "configured",
+          "kind": "scalar"
+        },
+        {
+          "name": "configuredBudgetBytes",
           "kind": "scalar"
         },
         {
@@ -53558,11 +53566,67 @@
           "kind": "scalar"
         },
         {
+          "name": "hits",
+          "kind": "scalar"
+        },
+        {
+          "name": "lastSweepAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "lastSweepBytesFreed",
+          "kind": "scalar"
+        },
+        {
+          "name": "lastSweepEvicted",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "count",
+                "kind": "scalar"
+              },
+              {
+                "name": "reason",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "count",
+              "kind": "scalar"
+            },
+            {
+              "name": "reason",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "lastSweepStagingRemoved",
+          "kind": "scalar"
+        },
+        {
+          "name": "misses",
+          "kind": "scalar"
+        },
+        {
           "name": "ready",
           "kind": "scalar"
         },
         {
           "name": "readyBytes",
+          "kind": "scalar"
+        },
+        {
+          "name": "sweeps",
+          "kind": "scalar"
+        },
+        {
+          "name": "totalBytesFreed",
           "kind": "scalar"
         }
       ]
