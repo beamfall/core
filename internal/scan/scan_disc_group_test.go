@@ -2,7 +2,10 @@ package scan
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -195,5 +198,106 @@ func TestScanRebuildsEmbeddedChaptersWhenDiscsRegroupOnFastPath(t *testing.T) {
 				t.Fatalf("workers=%d marker %d = %+v, want chapter-import %q %.0f-%.0f", workers, i, marker, wantTitles[i], wantStarts[i], wantEnds[i])
 			}
 		}
+	}
+}
+
+// TestScanTrashesMediaEmptiedWhenDiscsRegroup (CORE-3092): a library scanned
+// before the disc-folding parser holds one Media per disc. The rescan that
+// folds the discs into one Media must not leave the other, now empty, Media
+// searchable: search finds exactly the folded Media, and every Part plays.
+func TestScanTrashesMediaEmptiedWhenDiscsRegroup(t *testing.T) {
+	// feature:scan-pipeline
+	for _, workers := range []int{1, 4} {
+		root := t.TempDir()
+		book := filepath.Join(root, "Writer", "Novel")
+		want := []string{
+			writeScanFile(t, book, "CD1/01.mp3", []byte("disc one audio")),
+			writeScanFile(t, book, "Disc 2/01.mp3", []byte("disc two audio")),
+			writeScanFile(t, book, "Disc 3/01.mp3", []byte("disc three audio")),
+		}
+		ctx := context.Background()
+		st := storetest.Open(t)
+		library, err := st.CreateLibrary(ctx, "Audiobooks", false, audiobook.PluginID, "profile-default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}}
+		// Without the grouping parser each disc is its own Media.
+		if _, err := ScanWithWorkerGovernor(ctx, st, taggedPartsProber{}, nil, nil, nil, nil, nil, nil, fixedGovernor(workers), Request{LibraryID: library.ID, Root: root}); err != nil {
+			t.Fatalf("workers=%d seed scan: %v", workers, err)
+		}
+		files, err := st.MediaFilesForLibrary(ctx, library.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seeded := map[store.MediaID]bool{}
+		for _, file := range files {
+			seeded[file.MediaID] = true
+		}
+		if len(files) != len(want) || len(seeded) != len(want) {
+			t.Fatalf("workers=%d seeded files = %#v, want one Media per disc", workers, files)
+		}
+		titles := map[string]bool{}
+		media, err := st.MediaByIDs(ctx, slices.Collect(maps.Keys(seeded)), filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range media {
+			titles[item.Title] = true
+		}
+
+		parsers := map[string]FilenameParser{audiobook.PluginID: audiobook.New()}
+		if _, err := ScanWithWorkerGovernor(ctx, st, taggedPartsProber{}, nil, parsers, nil, nil, nil, nil, fixedGovernor(workers), Request{LibraryID: library.ID, Root: root}); err != nil {
+			t.Fatalf("workers=%d regroup scan: %v", workers, err)
+		}
+		files, err = st.MediaFilesForLibrary(ctx, library.ID)
+		if err != nil || len(files) != len(want) {
+			t.Fatalf("workers=%d regrouped files = %#v, %v", workers, files, err)
+		}
+		folded := files[0].MediaID
+		grouped, err := st.MediaFilesForMedia(ctx, folded, filter)
+		if err != nil || len(grouped) != len(want) {
+			t.Fatalf("workers=%d folded parts = %#v, %v; want %d", workers, grouped, err, len(want))
+		}
+		for i, file := range grouped {
+			if file.Path != want[i] || file.PartOrdinal != i || !file.MissingAt.IsZero() {
+				t.Fatalf("workers=%d part %d = %#v, want playable %q at ordinal %d", workers, i, file, want[i], i)
+			}
+		}
+		foldedMedia, err := st.MediaByIDs(ctx, []store.MediaID{folded}, filter)
+		if err != nil || foldedMedia[folded].ID == "" {
+			t.Fatalf("workers=%d folded Media = %#v, %v", workers, foldedMedia, err)
+		}
+		titles[foldedMedia[folded].Title] = true
+
+		searchFindsOnlyFolded := func(step string) {
+			t.Helper()
+			found := map[store.MediaID]bool{}
+			for title := range titles {
+				hits, err := st.SearchMedia(ctx, filter, title, 50)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, hit := range hits {
+					found[hit.ID] = true
+				}
+			}
+			if len(found) != 1 || !found[folded] {
+				t.Fatalf("workers=%d %s: search over titles %v found %v, want only the folded Media %q", workers, step, slices.Collect(maps.Keys(titles)), found, folded)
+			}
+		}
+		searchFindsOnlyFolded("after regroup")
+
+		// CORE-4249: restoring an emptied Media from Trash is refused like a
+		// combine or pairing tombstone, so it never returns empty to search.
+		for id := range seeded {
+			if id == folded {
+				continue
+			}
+			if err := st.RestoreMedia(ctx, id, filter); !errors.Is(err, store.ErrRestoreMergedVersion) {
+				t.Fatalf("workers=%d restore emptied Media %q = %v, want ErrRestoreMergedVersion", workers, id, err)
+			}
+		}
+		searchFindsOnlyFolded("after restore")
 	}
 }
