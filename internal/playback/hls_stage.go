@@ -28,6 +28,21 @@ import (
 // defaultStagePoll is how often a stage watcher looks for committed fragments.
 const defaultStagePoll = 50 * time.Millisecond
 
+// Staging limits (CORE-2639). Neither is a kernel-hard bound on disk use: the
+// budget is checked once per poll, and the per-file limit bounds each file,
+// not their sum.
+const (
+	// maxStagedBytes is the staging budget: once a poll finds more unpublished
+	// bytes than this in a generation's stage and verify directories, the run
+	// is killed and both directories removed.
+	maxStagedBytes = 512 << 20
+	// stagedFileSizeLimit is the RLIMIT_FSIZE a staged encoder runs under.
+	stagedFileSizeLimit = 256 << 20
+)
+
+// errStagedBudget marks a generation killed for exceeding maxStagedBytes.
+var errStagedBudget = errors.New("playback: staged encoder output exceeds the staging budget")
+
 func noDemandLimit() int { return math.MaxInt }
 
 // encoderStage is one staged encoder generation: its publisher and the watcher
@@ -47,6 +62,10 @@ type encoderStage struct {
 	stop       chan struct{}
 	done       chan struct{}
 	finishOnce sync.Once
+	// ticks, when set before the watcher starts, replaces its poll ticker.
+	// stepped, when set, runs after each poll. Tests set both.
+	ticks   <-chan time.Time
+	stepped func()
 
 	// Owned by the watcher goroutine.
 	sawMedia      bool
@@ -97,6 +116,7 @@ func (s *Sessions) openEncoderStage(rungDir string, rendition ffmpeg.Rendition) 
 	if s.stagePoll > 0 {
 		st.poll = s.stagePoll
 	}
+	rendition = rendition.WithFileSizeLimit(stagedFileSizeLimit)
 	if picture, ok := rendition.Picture(); ok && picture.TimedTextPath != "" {
 		text, err := os.ReadFile(picture.TimedTextPath)
 		if err == nil {
@@ -169,10 +189,20 @@ func (st *encoderStage) finish() error {
 	return err
 }
 
+// refused reports whether the generation's output was refused or exceeded
+// the staging budget, so its exit is an output error, never an end of input.
+func (st *encoderStage) refused() bool {
+	return st != nil && st.failed.Load()
+}
+
 func (st *encoderStage) watch() {
 	defer close(st.done)
-	ticker := time.NewTicker(st.poll)
-	defer ticker.Stop()
+	ticks := st.ticks
+	if ticks == nil {
+		ticker := time.NewTicker(st.poll)
+		defer ticker.Stop()
+		ticks = ticker.C
+	}
 	for {
 		select {
 		case <-st.stop:
@@ -180,16 +210,30 @@ func (st *encoderStage) watch() {
 				st.step()
 			}
 			return
-		case <-ticker.C:
+		case <-ticks:
 			st.step()
+			if st.stepped != nil {
+				st.stepped()
+			}
 		}
 	}
 }
 
-// step drains the stage once. A refused fragment or initialization segment
-// fails the generation; any other error is retried on the next poll.
+// step drains the stage once. It first checks the staging budget, so a poll
+// that finds the budget exceeded publishes nothing. A refused fragment or
+// initialization segment fails the generation; any other error is retried on
+// the next poll.
 func (st *encoderStage) step() {
 	if st.failed.Load() {
+		return
+	}
+	if staged, err := st.pub.unpublishedBytes(); err != nil {
+		slog.Debug("could not measure staged encoder output", "dir", st.dir, "err", err)
+	} else if staged > maxStagedBytes {
+		st.fail(fmt.Errorf("%w: %d bytes unpublished", errStagedBudget, staged))
+		if err := st.pub.removeUnpublished(); err != nil {
+			slog.Warn("could not remove staged encoder output over budget", "dir", st.dir, "err", err)
+		}
 		return
 	}
 	err := st.drain()

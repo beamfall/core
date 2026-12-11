@@ -55,6 +55,24 @@ func TestBuildShimArgsNVIDIA(t *testing.T) {
 	}
 }
 
+// TestBuildShimArgsFileSizeLimit pins the per-run file-size flag
+// (CORE-2639): --fsize <bytes> before the path flags, only when a rendition
+// asked for it.
+func TestBuildShimArgsFileSizeLimit(t *testing.T) {
+	conf := confinement{ReadWrite: []string{"/out"}, DRI: true}.withFileSizeLimit(Rendition{}.WithFileSizeLimit(256 << 20))
+	got := buildShimArgs(conf, "/usr/bin/ffmpeg", nil)
+	want := []string{shimSubcommand, "--dri", "--fsize", "268435456", "--rw", "/out", "--", "/usr/bin/ffmpeg"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildShimArgs with a file-size limit:\n got %q\nwant %q", got, want)
+	}
+	conf = confinement{ReadWrite: []string{"/out"}}.withFileSizeLimit(Rendition{})
+	got = buildShimArgs(conf, "/usr/bin/ffmpeg", nil)
+	want = []string{shimSubcommand, "--rw", "/out", "--", "/usr/bin/ffmpeg"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildShimArgs without a file-size limit:\n got %q\nwant %q", got, want)
+	}
+}
+
 // TestConfinementWithGPU pins which accelerators carry which grant, the one
 // derivation the transcodes and their probes share.
 func TestConfinementWithGPU(t *testing.T) {

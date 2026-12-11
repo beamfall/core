@@ -97,6 +97,49 @@ func (p *stagePublisher) Close() error {
 	return errors.Join(errs...)
 }
 
+// unpublishedBytes sums the sizes of every regular file under the stage and
+// verify directories: the encoder's temp files and sidecars, committed
+// fragments not yet moved, and verified fragments not yet public. Each call
+// opens and closes its own directory handles, so none is held between polls.
+// A file that vanishes mid-walk (renamed by the encoder or the publisher) is
+// skipped; the next poll counts it under its new name.
+func (p *stagePublisher) unpublishedBytes() (int64, error) {
+	var total int64
+	tree := p.root.FS()
+	for _, dir := range []string{p.stage, p.verify} {
+		err := fs.WalkDir(tree, dir, func(_ string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil
+				}
+				return err
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			info, err := d.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			total += info.Size()
+			return nil
+		})
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+// removeUnpublished removes the stage and verify directories with everything
+// in them. The init directory, and anything already public, stay.
+func (p *stagePublisher) removeUnpublished() error {
+	return errors.Join(p.root.RemoveAll(p.stage), p.root.RemoveAll(p.verify))
+}
+
 func (p *stagePublisher) initTemp() string { return initTempPrefix + strconv.Itoa(p.gen) }
 
 // commit reports segment n's entry in the validated-commit set.

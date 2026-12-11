@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -125,6 +126,111 @@ func TestStagedRunUnderLandlockShim(t *testing.T) {
 	t.Logf("restart stage dirs: %v", restarted)
 	if len(first) != 1 || len(restarted) != 1 || first[0] == restarted[0] {
 		t.Fatalf("stage dirs: cold %v, after restart %v; want one running generation each, replaced", first, restarted)
+	}
+	if err := sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitNoGenerationDirs(t, rungDir)
+}
+
+// encoderPIDWriting finds the process whose argv names a path inside dir.
+func encoderPIDWriting(t *testing.T, dir string) (int, string) {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline")) // #nosec G304 -- a /proc entry.
+		if err != nil {
+			continue
+		}
+		argv := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+		for _, arg := range argv {
+			if strings.HasPrefix(arg, dir+string(filepath.Separator)) {
+				return pid, argv[0]
+			}
+		}
+	}
+	t.Fatalf("no running process writes into %s", dir)
+	return 0, ""
+}
+
+// maxFileSize reads the soft and hard RLIMIT_FSIZE of pid from /proc.
+func maxFileSize(t *testing.T, pid int) (soft, hard string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "limits")) // #nosec G304 -- a /proc entry.
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if rest, ok := strings.CutPrefix(line, "Max file size"); ok {
+			if f := strings.Fields(rest); len(f) >= 2 {
+				return f[0], f[1]
+			}
+		}
+	}
+	t.Fatalf("no Max file size in /proc/%d/limits:\n%s", pid, raw)
+	return "", ""
+}
+
+// TestStagedRunPerFileRlimitUnderShim proves a staged run's real FFmpeg,
+// launched through the production hardening shim, runs with the per-run
+// RLIMIT_FSIZE of stagedFileSizeLimit (CORE-2639), not the 32 GiB default.
+func TestStagedRunPerFileRlimitUnderShim(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	bin := filepath.Join(t.TempDir(), "beamfall")
+	// #nosec G204 -- bin is an output under this test's temporary directory.
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../../cmd/beamfall").CombinedOutput(); err != nil {
+		t.Fatalf("build beamfall: %v\n%s", err, out)
+	}
+	// A long source keeps the encoder running while the test inspects it.
+	const seconds = 1800
+	audio := filepath.Join(t.TempDir(), "song.mp3")
+	// #nosec G204 -- audio is an output under this test's temporary directory.
+	if out, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration="+strconv.Itoa(seconds), "-y", audio).CombinedOutput(); err != nil {
+		t.Fatalf("synthesize audio: %v\n%s", err, out)
+	}
+	runner := ffmpeg.New()
+	runner.SetHardeningShim(bin)
+	runner.SetEncodePolicy(ffmpeg.EncodePolicy{SoftwareOnly: true})
+	sessions := newTestSessions(t, fileOutputRunner{runner}, t.TempDir(), nil)
+	sessions.stagedOutput = true
+	sessions.SetPictureComposer(func(context.Context, store.MediaID, string) (ComposedPicture, bool, error) {
+		return ComposedPicture{TimedText: composedTestText}, true, nil
+	})
+	key := SessionKey{SessionID: "session-staged-fsize", MediaID: "media-song"}
+	fetch := func(name string) string {
+		t.Helper()
+		path, err := sessions.FilePathShaped(t.Context(), key, audio, seconds, 0, 0, false, false,
+			copyEvidenceCaps(), VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{ComposedPicture: true}, PriorityNormal, name)
+		if err != nil {
+			t.Fatalf("%s through the staged shim run: %v", name, err)
+		}
+		return path
+	}
+	rungDir := filepath.Join(filepath.Dir(fetch(masterPlaylistName)), ComposedRungID)
+	fetch(ComposedRungID + "/seg00000.m4s")
+	stages := stageDirsIn(t, rungDir)
+	if len(stages) != 1 {
+		t.Fatalf("stage dirs %v, want the one running generation", stages)
+	}
+
+	pid, exe := encoderPIDWriting(t, filepath.Join(rungDir, stages[0]))
+	soft, hard := maxFileSize(t, pid)
+	t.Logf("encoder pid %d (%s) Max file size soft %s hard %s", pid, exe, soft, hard)
+	if filepath.Base(exe) != "ffmpeg" {
+		t.Fatalf("process writing the stage is %s, want ffmpeg exec'd by the shim", exe)
+	}
+	want := strconv.Itoa(stagedFileSizeLimit)
+	if soft != want || hard != want {
+		t.Fatalf("staged encoder RLIMIT_FSIZE soft %s hard %s, want %s", soft, hard, want)
 	}
 	if err := sessions.Close(); err != nil {
 		t.Fatal(err)

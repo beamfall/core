@@ -232,6 +232,58 @@ func TestFFmpegShimAppliesRlimits(t *testing.T) {
 	}
 }
 
+// TestParseShimArgsFileSize pins --fsize (CORE-2639): a positive byte count
+// lowers the per-file ceiling, never raises it, and anything else is refused.
+func TestParseShimArgsFileSize(t *testing.T) {
+	req, err := parseShimArgs([]string{"--fsize", "268435456", "--rw", "/out", "--", "/usr/bin/ffmpeg"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if req.fsize != 256<<20 || req.rlimits().FSizeBytes != 256<<20 {
+		t.Fatalf("fsize %d, applied %d; want %d", req.fsize, req.rlimits().FSizeBytes, 256<<20)
+	}
+	def := ffmpeg.DefaultRlimits()
+	if got := (ffmpegShimRequest{fsize: def.FSizeBytes * 2}).rlimits(); got != def {
+		t.Fatalf("an --fsize above the default raised the ceilings: %+v, want %+v", got, def)
+	}
+	if got := (ffmpegShimRequest{}).rlimits(); got != def {
+		t.Fatalf("no --fsize changed the ceilings: %+v, want %+v", got, def)
+	}
+	for _, bad := range [][]string{
+		{"--fsize", "--", "/usr/bin/ffmpeg"},
+		{"--fsize", "0", "--", "/usr/bin/ffmpeg"},
+		{"--fsize", "-1", "--", "/usr/bin/ffmpeg"},
+		{"--fsize", "1k", "--", "/usr/bin/ffmpeg"},
+		{"--fsize"},
+	} {
+		if _, err := parseShimArgs(bad); err == nil {
+			t.Errorf("parseShimArgs(%q) accepted a bad --fsize", bad)
+		}
+	}
+}
+
+// TestFFmpegShimAppliesFileSizeLimit proves the child inherits the lowered
+// per-file ceiling --fsize asks for.
+func TestFFmpegShimAppliesFileSizeLimit(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	cmd := exec.Command(self, "ffmpeg-shim", "--fsize", "268435456", "--ro", t.TempDir(), "--", self) // #nosec G204 -- re-execs the test binary.
+	cmd.Env = append(os.Environ(), shimReportEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("shim run failed: %v\n%s", err, out)
+	}
+	var rep rlimitReport
+	if err := json.Unmarshal([]byte(lastJSONLine(string(out))), &rep); err != nil {
+		t.Fatalf("decode report from %q: %v", out, err)
+	}
+	if rep.FSizeCur != 256<<20 || rep.FSizeMax != 256<<20 {
+		t.Fatalf("child RLIMIT_FSIZE = %d/%d, want %d", rep.FSizeCur, rep.FSizeMax, 256<<20)
+	}
+}
+
 // TestFFmpegShimRejectsBadArgs proves the shim surfaces a parse error rather
 // than exec'ing something unexpected.
 func TestFFmpegShimRejectsBadArgs(t *testing.T) {

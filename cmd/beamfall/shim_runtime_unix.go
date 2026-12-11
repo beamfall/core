@@ -7,7 +7,6 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/integrationhost"
 )
 
@@ -27,7 +26,7 @@ func lockShimThread() { runtime.LockOSThread() }
 
 func runFFmpegShim(req ffmpegShimRequest) error {
 	lockShimThread()
-	if err := applyRlimits(ffmpeg.DefaultRlimits()); err != nil {
+	if err := applyRlimits(req.rlimits()); err != nil {
 		return fmt.Errorf("ffmpeg-shim: applying rlimits: %w", err)
 	}
 	confine := applyConfinement

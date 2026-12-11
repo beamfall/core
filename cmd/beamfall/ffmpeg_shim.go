@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/beamfall/core/internal/ffmpeg"
 )
@@ -51,6 +52,20 @@ type ffmpegShimRequest struct {
 	requireLandlock bool
 	// gpu is the device grant the job's hardware needs, if any.
 	gpu gpuGrant
+	// fsize, when non-zero, lowers the per-file size ceiling (RLIMIT_FSIZE)
+	// below ffmpeg.DefaultRlimits (CORE-2639).
+	fsize uint64
+}
+
+// rlimits is the ceiling set the shim applies: the defaults, with the per-file
+// size lowered to fsize when the job asked for a smaller one. fsize never
+// raises a ceiling.
+func (req ffmpegShimRequest) rlimits() ffmpeg.Rlimits {
+	lim := ffmpeg.DefaultRlimits()
+	if req.fsize > 0 && req.fsize < lim.FSizeBytes {
+		lim.FSizeBytes = req.fsize
+	}
+	return lim
 }
 
 // gpuGrant selects the GPU device grants added to a confined job's ruleset.
@@ -69,7 +84,7 @@ type gpuGrant struct {
 // the target command (binary + its args), and the confinement flags. The
 // grammar is:
 //
-//	[--require-landlock] [--dri] [--nvidia] --ro <dir> ... --rw <dir> ... -- <binary> <args...>
+//	[--require-landlock] [--dri] [--nvidia] [--fsize <bytes>] --ro <dir> ... --rw <dir> ... -- <binary> <args...>
 //
 // --require-landlock turns the best-effort Linux landlock confinement into a
 // precondition: a kernel without landlock, or with a landlock ABI below 3 that
@@ -79,7 +94,8 @@ type gpuGrant struct {
 // --dri adds the render-node and OpenCL registry grants a QSV or VA-API job
 // needs (CORE-2158), and --nvidia the NVIDIA device and driver grants an NVENC
 // or CUDA job needs (CORE-2182); internal/ffmpeg sets each only for such a job
-// or its probe. A bare "--" terminates the flag section; everything after it is the command,
+// or its probe. --fsize lowers the per-file size ceiling to a positive byte
+// count; a staged HLS run asks for it (CORE-2639). A bare "--" terminates the flag section; everything after it is the command,
 // taken verbatim (so a media path that looks like a flag is never reinterpreted
 // here). At least the binary must follow "--".
 func parseShimArgs(args []string) (ffmpegShimRequest, error) {
@@ -108,6 +124,16 @@ func parseShimArgs(args []string) (ffmpegShimRequest, error) {
 		case "--nvidia":
 			req.gpu.nvidia = true
 			i++
+		case "--fsize":
+			if i+1 >= len(args) {
+				return ffmpegShimRequest{}, errors.New("ffmpeg-shim: --fsize requires a byte count")
+			}
+			n, err := strconv.ParseUint(args[i+1], 10, 64) // #nosec G602 -- bounds checked just above
+			if err != nil || n == 0 {
+				return ffmpegShimRequest{}, fmt.Errorf("ffmpeg-shim: --fsize %q is not a positive byte count", args[i+1]) // #nosec G602 -- bounds checked above
+			}
+			req.fsize = n
+			i += 2
 		case "--":
 			req.argv = args[i+1:]
 			i = len(args)
