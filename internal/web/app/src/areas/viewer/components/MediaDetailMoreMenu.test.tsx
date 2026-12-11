@@ -16,6 +16,11 @@ vi.mock("./EditMediaDetailsDialog", () => ({
     <div role="dialog">editing {title}</div>
   ),
 }));
+vi.mock("./ReportItemProblemDialog", () => ({
+  ReportItemProblemDialog: ({ title }: { title: string }) => (
+    <div role="dialog">reporting {title}</div>
+  ),
+}));
 
 function renderMenu() {
   render(
@@ -46,5 +51,18 @@ describe("MediaDetailMoreMenu Edit details", () => {
     await userEvent.click(screen.getByRole("button", { name: /Sample Film/ }));
     await screen.findByRole("menuitem", { name: /Copy link/i });
     expect(screen.queryByRole("menuitem", { name: "Edit details" })).toBeNull();
+  });
+});
+
+describe("MediaDetailMoreMenu Report a problem", () => {
+  it.each([
+    ["an admin", { isManager: true, session: { profile: "adult" } }],
+    ["a child Profile", { isManager: false, session: { profile: "child" } }],
+  ])("lets %s report a problem with the item", async (_name, value) => {
+    session.value = value;
+    renderMenu();
+    await userEvent.click(screen.getByRole("button", { name: /Sample Film/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Report a problem" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("reporting Sample Film");
   });
 });

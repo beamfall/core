@@ -25,6 +25,8 @@ import type {
   HomeLayoutInfo,
   HomeShelf,
   HomeShelfPreviewInfo,
+  ItemReportCategory,
+  ItemReportInfo,
   ItemStateInfo,
   ItemTarget,
   LibraryInfo,
@@ -708,6 +710,28 @@ export async function markNotificationRead(id: string): Promise<NotificationRead
     markNotificationRead: NotificationReadResult;
   }>(MARK_NOTIFICATION_READ_MUTATION, { id });
   return data.markNotificationRead;
+}
+
+type ItemReportReceipt = Pick<
+  ItemReportInfo,
+  "id" | "mediaID" | "category" | "comment" | "status" | "createdAt"
+>;
+
+const REPORT_ITEM_PROBLEM_MUTATION =
+  "mutation ReportItemProblem($mediaID: String!, $category: String!, $comment: String) { reportItemProblem(mediaID: $mediaID, category: $category, comment: $comment) { id mediaID category comment status createdAt } }";
+
+/** ReportItemProblem — files this Profile's problem report on an item it can
+ * see (CORE-4256). Admins see it in the Console. */
+export async function reportItemProblem(
+  mediaID: string,
+  category: ItemReportCategory,
+  comment: string,
+): Promise<ItemReportReceipt> {
+  const data = await graphql<{ reportItemProblem: ItemReportReceipt }>(
+    REPORT_ITEM_PROBLEM_MUTATION,
+    { mediaID, category, comment },
+  );
+  return data.reportItemProblem;
 }
 
 const MY_ENGAGEMENT_QUERY =

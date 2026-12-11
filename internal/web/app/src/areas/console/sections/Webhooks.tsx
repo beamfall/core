@@ -74,6 +74,7 @@ const KIND_LABELS: Record<string, StringKey> = {
   "device.enrolled": "webhookKindDeviceEnrolled",
   "device.revoked": "webhookKindDeviceRevoked",
   "session.terminated": "webhookKindSessionTerminated",
+  "item.reported": "webhookKindItemReported",
   "webhook.test": "webhookKindTest",
 };
 

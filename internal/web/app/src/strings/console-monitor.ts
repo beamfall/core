@@ -2,6 +2,7 @@ import { consoleOperationsStrings } from "./console-operations";
 import { consoleOperationsCacheStrings } from "./console-operations-cache";
 import { consoleOperationsJobsStrings } from "./console-operations-jobs";
 import { consoleOperationsOpsStrings } from "./console-operations-ops";
+import { itemReportStrings } from "./item-reports";
 import { libraryHealthStrings } from "./library-health";
 import { playbackStallStrings } from "./playback-stalls";
 
@@ -11,6 +12,7 @@ export const consoleMonitorStrings = {
   en: {
     ...libraryHealthStrings.en,
     ...playbackStallStrings.en,
+    ...itemReportStrings.en,
     ...consoleOperationsStrings.en,
     ...consoleOperationsCacheStrings.en,
     ...consoleOperationsOpsStrings.en,
@@ -19,6 +21,7 @@ export const consoleMonitorStrings = {
   fr: {
     ...libraryHealthStrings.fr,
     ...playbackStallStrings.fr,
+    ...itemReportStrings.fr,
     ...consoleOperationsStrings.fr,
     ...consoleOperationsCacheStrings.fr,
     ...consoleOperationsOpsStrings.fr,
@@ -27,6 +30,7 @@ export const consoleMonitorStrings = {
   de: {
     ...libraryHealthStrings.de,
     ...playbackStallStrings.de,
+    ...itemReportStrings.de,
     ...consoleOperationsStrings.de,
     ...consoleOperationsCacheStrings.de,
     ...consoleOperationsOpsStrings.de,
@@ -35,6 +39,7 @@ export const consoleMonitorStrings = {
   es: {
     ...libraryHealthStrings.es,
     ...playbackStallStrings.es,
+    ...itemReportStrings.es,
     ...consoleOperationsStrings.es,
     ...consoleOperationsCacheStrings.es,
     ...consoleOperationsOpsStrings.es,
@@ -43,6 +48,7 @@ export const consoleMonitorStrings = {
   pt: {
     ...libraryHealthStrings.pt,
     ...playbackStallStrings.pt,
+    ...itemReportStrings.pt,
     ...consoleOperationsStrings.pt,
     ...consoleOperationsCacheStrings.pt,
     ...consoleOperationsOpsStrings.pt,

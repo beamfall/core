@@ -34,6 +34,8 @@ import type {
   EnforcedFilterPlugin,
   EnforcedFilterProfile,
   HostMetricsInfo,
+  ItemReportInfo,
+  ItemReportStatus,
   JellyfinCompatInfo,
   JellyfinCompatKeyInfo,
   JellyfinCompatProfileInfo,
@@ -508,6 +510,50 @@ export async function fetchPlaybackStalls(signal?: AbortSignal): Promise<Playbac
     retentionSeconds: info?.retentionSeconds ?? 0,
     incidents: info?.incidents ?? [],
   };
+}
+
+export const ITEM_REPORT_FIELDS =
+  "id mediaID mediaTitle libraryID category comment status reporterProfileID reporterName createdAt updatedAt resolvedAt comments { id authorName body createdAt }";
+
+const ITEM_REPORTS_QUERY = `query ItemReports($status: String, $limit: Int) { itemReports(status: $status, limit: $limit) { ${ITEM_REPORT_FIELDS} } }`;
+
+/** ItemReports — Profiles' problem reports, newest first (CORE-4256). An
+ * empty status lists open and resolved reports alike. */
+export async function fetchItemReports(
+  status: ItemReportStatus | "",
+  signal?: AbortSignal,
+): Promise<ItemReportInfo[]> {
+  const data = await graphql<{ itemReports: ItemReportInfo[] | null }>(
+    ITEM_REPORTS_QUERY,
+    status ? { status } : {},
+    signal,
+  );
+  return data.itemReports ?? [];
+}
+
+const COMMENT_ITEM_REPORT_MUTATION = `mutation CommentItemReport($id: String!, $body: String!) { commentItemReport(id: $id, body: $body) { ${ITEM_REPORT_FIELDS} } }`;
+
+/** Adds an admin comment; the server tells the reporter. */
+export async function commentItemReport(id: string, body: string): Promise<ItemReportInfo> {
+  const data = await graphql<{ commentItemReport: ItemReportInfo }>(COMMENT_ITEM_REPORT_MUTATION, {
+    id,
+    body,
+  });
+  return data.commentItemReport;
+}
+
+const SET_ITEM_REPORT_STATUS_MUTATION = `mutation SetItemReportStatus($id: String!, $status: String!) { setItemReportStatus(id: $id, status: $status) { ${ITEM_REPORT_FIELDS} } }`;
+
+/** Resolves or reopens a report; resolving tells the reporter. */
+export async function setItemReportStatus(
+  id: string,
+  status: ItemReportStatus,
+): Promise<ItemReportInfo> {
+  const data = await graphql<{ setItemReportStatus: ItemReportInfo }>(
+    SET_ITEM_REPORT_STATUS_MUTATION,
+    { id, status },
+  );
+  return data.setItemReportStatus;
 }
 
 const PLAYBACK_STALL_ANALYSIS_QUERY = `query PlaybackStallAnalysis($incidentID: String) { playbackStallAnalysis(incidentID: $incidentID) { incident { ${STALL_INCIDENT_FIELDS} } findings { cause confidence confidenceKnown evidence { key value } fixes } otherStreams uploadCapacityBps uploadCapacityEstimated } }`;
