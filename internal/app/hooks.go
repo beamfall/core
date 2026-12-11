@@ -36,6 +36,7 @@ type Hooks struct {
 	LocalExtractors                map[string][]scan.LocalExtractor
 	HydrationMappers               map[string]HydrationMapper
 	EntityPosterRules              []EntityPosterRule
+	FolderOwnerRules               []FolderOwnerRule
 	EntityBrowseRules              []EntityBrowseRule
 	EntityGroupRules               []EntityGroupRule
 	EntityEnrichments              []EntityEnrichment

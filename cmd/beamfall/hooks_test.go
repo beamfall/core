@@ -299,6 +299,20 @@ func TestMusicDeclaresEntityPosterInheritance(t *testing.T) {
 	}
 }
 
+// Music's artist folder belongs to the album's album artist, a relation the
+// bundle declares from its album container (CORE-4264).
+func TestMusicDeclaresArtistFolderOwner(t *testing.T) {
+	want := []app.FolderOwnerRule{{PluginID: music.PluginID, ContainerKind: "album", Relation: "album-artist"}}
+	if got := firstPartyHooks().FolderOwnerRules; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("folder owner rules = %+v, want %+v", got, want)
+	}
+	for _, kind := range music.Bundle().EntityKinds {
+		if kind.Name == "album" && kind.Archetype != "container" {
+			t.Fatalf("music album archetype = %q, want container", kind.Archetype)
+		}
+	}
+}
+
 func TestFirstPartyEntityBrowseRules(t *testing.T) {
 	want := []app.EntityBrowseRule{bookAuthorBrowseRule(), {
 		PluginID: music.PluginID, Kind: "artist", Sources: []app.EntityBrowseSource{

@@ -70,6 +70,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	state.localArtwork, _ = imageDeriver.(LocalArtworkImporter)
 	state.containerArtwork, _ = imageDeriver.(ContainerArtworkImporter)
 	state.containerResolver, _ = identifier.(ContainerEntityResolver)
+	state.ownerResolver, _ = identifier.(FolderOwnerResolver)
 
 	if len(parsers) > 0 || identifier != nil || len(localExtractors) > 0 || len(metadataHydrators) > 0 {
 		pluginID, err := st.LibraryPluginID(ctx, req.LibraryID)

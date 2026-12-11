@@ -114,12 +114,15 @@ func (r ImageRule) skips(path string) bool {
 // whose file stem it carries; a folder-scope name applies when the folder holds
 // exactly one non-image media file; a folder-dir scope name is a subdirectory
 // whose image files are lower-ranked candidates; a container-scope name targets
-// the ordered container Entity.
+// the ordered container Entity; an owner-scope name in the folder enclosing a
+// container's folder targets the Entity that owns that folder, such as an
+// album's artist (CORE-4264).
 const (
 	localArtworkFile      = "file"
 	localArtworkFolder    = "folder"
 	localArtworkFolderDir = "folder-dir"
 	localArtworkContainer = "container"
+	localArtworkOwner     = "owner"
 )
 
 // localArtworkName is one row of the local artwork vocabulary. Slot is empty
@@ -164,6 +167,14 @@ var localArtworkVocabulary = []localArtworkName{
 	{localArtworkFolder, "discart", ""},
 	{localArtworkFolder, "disc", ""},
 	{localArtworkFolderDir, "extrafanart", "backdrop"},
+	// Kodi, Emby and Jellyfin read the artist's own image from the artist
+	// folder. Every owner name is also a folder name above, so the walk never
+	// catalogues it.
+	{localArtworkOwner, "artist", "poster"},
+	{localArtworkOwner, "poster", "poster"},
+	{localArtworkOwner, "folder", "poster"},
+	{localArtworkOwner, "fanart", "backdrop"},
+	{localArtworkOwner, "backdrop", "backdrop"},
 	{localArtworkContainer, "season00-poster", "poster"},
 	{localArtworkContainer, "season-specials-poster", "poster"},
 	{localArtworkContainer, "season00-banner", ""},
@@ -269,7 +280,7 @@ func localArtworkMediaSlots() []string {
 	var slots []string
 	seen := map[string]bool{}
 	for _, row := range localArtworkVocabulary {
-		if row.Slot == "" || row.Scope == localArtworkContainer || seen[row.Slot] {
+		if row.Slot == "" || row.Scope == localArtworkContainer || row.Scope == localArtworkOwner || seen[row.Slot] {
 			continue
 		}
 		seen[row.Slot] = true
@@ -637,6 +648,7 @@ func (s *scanWalkState) noteContainerArtwork(mediaPath string, mediaID store.Med
 		s.noteContainerChoice(outer.ID, func() string {
 			return s.directContainerFolderPoster(mediaPath)
 		})
+		s.noteOwnerArtwork(mediaPath, outer.ID)
 		return
 	}
 	s.noteContainerChoice(outer.ID, func() string {
@@ -745,31 +757,38 @@ func (s *scanWalkState) applyDeferredArtwork() {
 	}
 	clear(s.localReleases)
 	clear(s.localMatched)
-	for entityID, choice := range s.containerArt {
+	applyEntity := func(entityID store.EntityID, slot string, choice *containerArtChoice) {
 		if ctx.Err() != nil || stopping && choice.path != "" {
 			dropped++
-			continue
+			return
 		}
 		if choice.path == "" {
-			if err := s.containerArtwork.ReleaseEntityLocalArtwork(ctx, entityID, "poster", s.startedAt); graceExpired(err) {
+			if err := s.containerArtwork.ReleaseEntityLocalArtwork(ctx, entityID, slot, s.startedAt); graceExpired(err) {
 				dropped++
 			} else if err != nil {
-				slog.Warn("releasing container artwork failed", "entity", entityID, "error", err.Error())
+				slog.Warn("releasing container artwork failed", "entity", entityID, "slot", slot, "error", err.Error())
 			}
-			continue
+			return
 		}
 		if !stableSidecar(choice.path) {
-			continue
+			return
 		}
 		root, abs, err := s.importPaths(choice.path)
 		if err == nil {
-			_, err = s.containerArtwork.ImportEntityLocalArtwork(ctx, entityID, "poster", root, abs)
+			_, err = s.containerArtwork.ImportEntityLocalArtwork(ctx, entityID, slot, root, abs)
 		}
 		if err != nil {
-			slog.Warn("importing container artwork failed", "entity", entityID, "error", err.Error())
+			slog.Warn("importing container artwork failed", "entity", entityID, "slot", slot, "error", err.Error())
 		}
 	}
+	for entityID, choice := range s.containerArt {
+		applyEntity(entityID, "poster", choice)
+	}
 	clear(s.containerArt)
+	for key, choice := range s.ownerArt {
+		applyEntity(key.entity, key.slot, choice)
+	}
+	clear(s.ownerArt)
 	if dropped > 0 {
 		// Nothing carries a dropped decision: a resumed scan skips the Media
 		// this one finished, so only the next fresh full scan makes it again.

@@ -232,6 +232,9 @@ type Service struct {
 	externalIDs       ExternalIDStore
 	candidateSchemes  map[candidateSchemeKey]string
 	optionalAuthSkips sync.Map
+	// folderOwners maps a container kind to the relation naming the Entity
+	// that owns its enclosing folder; empty until SetFolderOwnerRules.
+	folderOwners []FolderOwnerRule
 	// writes serializes ordinal changes, lookups and hydration per Media item.
 	writes mediaWriteLocks
 }
