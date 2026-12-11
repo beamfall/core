@@ -35,6 +35,23 @@ func (copyEncryptedLibraryDBCipher) SealDBFile(ctx context.Context, libraryID Li
 	return os.Remove(workingPath)
 }
 
+// sidecarPlantingCipher writes plaintext sidecars beside the working file
+// when the plane is sealed, after its SQLite handles are closed.
+type sidecarPlantingCipher struct {
+	copyEncryptedLibraryDBCipher
+	t   *testing.T
+	dir string
+}
+
+func (c sidecarPlantingCipher) SealDBFile(ctx context.Context, libraryID LibraryID, workingPath, ciphertextPath string) error {
+	for _, name := range []string{"working.db-wal", "working.db-shm", "working.db-journal", "vacuum.db-wal", "rollback-journal", "sqlite-tmp"} {
+		if err := os.WriteFile(filepath.Join(c.dir, name), []byte("plaintext"), 0o600); err != nil {
+			c.t.Fatalf("write sidecar %s: %v", name, err)
+		}
+	}
+	return c.copyEncryptedLibraryDBCipher.SealDBFile(ctx, libraryID, workingPath, ciphertextPath)
+}
+
 func TestEncryptedLibraryDBLifecycleMigratesBeforeRegistrationAndSealsSidecars(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{EnableEncryptedLibraryDBLifecycle: true})
@@ -53,15 +70,13 @@ func TestEncryptedLibraryDBLifecycleMigratesBeforeRegistrationAndSealsSidecars(t
 	db := st.encryptedDBs[libraryID]
 	assertEncryptedLibraryMigrated(t, db.writer)
 
-	for _, name := range []string{"working.db-wal", "working.db-shm", "working.db-journal", "vacuum.db-wal", "rollback-journal", "sqlite-tmp"} {
-		if err := os.WriteFile(filepath.Join(filepath.Dir(db.workingPath), name), []byte("plaintext"), 0o600); err != nil {
-			t.Fatalf("write sidecar %s: %v", name, err)
-		}
-	}
 	ciphertextPath := db.ciphertextPath
 	workingDir := filepath.Dir(db.workingPath)
 
-	if err := st.SealEncryptedLibraryDB(ctx, libraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+	// The leftovers appear once the plane's handles are closed, as a crash
+	// would leave them: junk written over the live WAL would hide committed
+	// schema from the reads seal still makes (CORE-3792).
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, sidecarPlantingCipher{t: t, dir: workingDir}); err != nil {
 		t.Fatalf("SealEncryptedLibraryDB: %v", err)
 	}
 	if st.EncryptedLibraryDBRegistered(libraryID) {
