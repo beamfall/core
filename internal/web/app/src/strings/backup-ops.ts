@@ -9,6 +9,11 @@ export const backupOpsStrings = {
     backupOpsJobFailedTitle: "Job failed",
     backupOpsJobFailedBody:
       "The scheduled backup on {time} did not finish ({reason}). Earlier Backup Sets are kept.",
+    backupOpsFailureClassDestinationFull: "destination is full",
+    backupOpsFailureClassUnwritable: "destination is not writable",
+    backupOpsFailureClassSnapshot: "database snapshot failed",
+    backupOpsFailureClassIntegrity: "integrity check failed",
+    backupOpsFailureClassUnknown: "unknown reason",
     backupOpsIntegrityFailedTitle: "Integrity failed",
     backupOpsIntegrityFailedBody:
       "The Backup Set written on {time} failed its integrity check. Do not rely on it until a new backup verifies.",
@@ -17,23 +22,6 @@ export const backupOpsStrings = {
     backupOpsAcknowledgeFailed: "The banner could not be acknowledged.",
     backupOpsNoIncidents: "No open backup incidents.",
     backupOpsEvidenceHeading: "Recovery evidence",
-    backupOpsLastDrill: "Last restore drill",
-    backupOpsDrillPass: "Pass",
-    backupOpsDrillFail: "Fail",
-    backupOpsDrillNever: "Never run",
-    backupOpsTrustedPoint: "Trusted recovery point",
-    backupOpsTrustedNone: "None yet",
-    backupOpsVerifyHeading: "Verify my backup now",
-    backupOpsVerifyLead:
-      "Restores the selected Backup Set into scratch space, opens it and checks that it reads back. Your live data is never touched.",
-    backupOpsVerifyPickSet: "Select a Backup Set in the history to verify it.",
-    backupOpsVerifyKeyLabel: "Backup key for the drill",
-    backupOpsVerifyRun: "Verify my backup now",
-    backupOpsVerifyRunning: "Verifying…",
-    backupOpsVerifyPassed:
-      "Restore verified: {databases} databases and {libraries} Libraries read back from {set}.",
-    backupOpsVerifyFailedResult: "The restore drill for {set} failed ({reason}).",
-    backupOpsVerifyFailed: "The restore drill could not run.",
     backupOpsGateHeading: "Update gate",
     backupOpsGateHardLabel: "Hard block",
     backupOpsGateHardHelp:
@@ -62,6 +50,8 @@ export const backupOpsStrings = {
     backupKeyCurrent: "Key {fingerprint}",
     backupKeyArchived: "Archived key {fingerprint}",
     backupKeyNone: "Not encrypted",
+    backupKeyUnknown: "Key unknown (receipt unreadable)",
+    backupKeyUnknownState: "Key {fingerprint} (current key unknown)",
   },
   fr: {
     backupOpsHeading: "État des sauvegardes",
@@ -72,6 +62,11 @@ export const backupOpsStrings = {
     backupOpsJobFailedTitle: "Tâche échouée",
     backupOpsJobFailedBody:
       "La sauvegarde planifiée du {time} ne s’est pas terminée ({reason}). Les jeux de sauvegarde précédents sont conservés.",
+    backupOpsFailureClassDestinationFull: "destination pleine",
+    backupOpsFailureClassUnwritable: "destination non accessible en écriture",
+    backupOpsFailureClassSnapshot: "échec de l’instantané de la base de données",
+    backupOpsFailureClassIntegrity: "échec de la vérification d’intégrité",
+    backupOpsFailureClassUnknown: "raison inconnue",
     backupOpsIntegrityFailedTitle: "Intégrité en échec",
     backupOpsIntegrityFailedBody:
       "Le jeu de sauvegarde écrit le {time} a échoué à sa vérification d’intégrité. Ne vous y fiez pas avant qu’une nouvelle sauvegarde soit vérifiée.",
@@ -80,23 +75,6 @@ export const backupOpsStrings = {
     backupOpsAcknowledgeFailed: "La bannière n’a pas pu être acquittée.",
     backupOpsNoIncidents: "Aucun incident de sauvegarde ouvert.",
     backupOpsEvidenceHeading: "Preuves de récupération",
-    backupOpsLastDrill: "Dernier exercice de restauration",
-    backupOpsDrillPass: "Réussi",
-    backupOpsDrillFail: "Échoué",
-    backupOpsDrillNever: "Jamais exécuté",
-    backupOpsTrustedPoint: "Point de récupération fiable",
-    backupOpsTrustedNone: "Aucun pour l’instant",
-    backupOpsVerifyHeading: "Vérifier ma sauvegarde maintenant",
-    backupOpsVerifyLead:
-      "Restaure le jeu de sauvegarde choisi dans un espace temporaire, l’ouvre et vérifie qu’il se relit. Vos données en service ne sont jamais modifiées.",
-    backupOpsVerifyPickSet: "Choisissez un jeu de sauvegarde dans l’historique pour le vérifier.",
-    backupOpsVerifyKeyLabel: "Clé de sauvegarde pour l’exercice",
-    backupOpsVerifyRun: "Vérifier ma sauvegarde maintenant",
-    backupOpsVerifyRunning: "Vérification…",
-    backupOpsVerifyPassed:
-      "Restauration vérifiée : {databases} bases de données et {libraries} bibliothèques relues depuis {set}.",
-    backupOpsVerifyFailedResult: "L’exercice de restauration de {set} a échoué ({reason}).",
-    backupOpsVerifyFailed: "L’exercice de restauration n’a pas pu s’exécuter.",
     backupOpsGateHeading: "Contrôle des mises à jour",
     backupOpsGateHardLabel: "Blocage strict",
     backupOpsGateHardHelp:
@@ -125,6 +103,8 @@ export const backupOpsStrings = {
     backupKeyCurrent: "Clé {fingerprint}",
     backupKeyArchived: "Clé archivée {fingerprint}",
     backupKeyNone: "Non chiffré",
+    backupKeyUnknown: "Clé inconnue (reçu illisible)",
+    backupKeyUnknownState: "Clé {fingerprint} (clé actuelle inconnue)",
   },
   de: {
     backupOpsHeading: "Backup-Zustand",
@@ -135,6 +115,11 @@ export const backupOpsStrings = {
     backupOpsJobFailedTitle: "Auftrag fehlgeschlagen",
     backupOpsJobFailedBody:
       "Das geplante Backup am {time} wurde nicht abgeschlossen ({reason}). Frühere Backup-Sätze bleiben erhalten.",
+    backupOpsFailureClassDestinationFull: "Ziel ist voll",
+    backupOpsFailureClassUnwritable: "Ziel ist nicht beschreibbar",
+    backupOpsFailureClassSnapshot: "Datenbank-Schnappschuss fehlgeschlagen",
+    backupOpsFailureClassIntegrity: "Integritätsprüfung fehlgeschlagen",
+    backupOpsFailureClassUnknown: "unbekannter Grund",
     backupOpsIntegrityFailedTitle: "Integrität fehlgeschlagen",
     backupOpsIntegrityFailedBody:
       "Der am {time} geschriebene Backup-Satz hat seine Integritätsprüfung nicht bestanden. Verlassen Sie sich nicht darauf, bis ein neues Backup geprüft ist.",
@@ -143,24 +128,6 @@ export const backupOpsStrings = {
     backupOpsAcknowledgeFailed: "Das Banner konnte nicht bestätigt werden.",
     backupOpsNoIncidents: "Keine offenen Backup-Vorfälle.",
     backupOpsEvidenceHeading: "Wiederherstellungsnachweise",
-    backupOpsLastDrill: "Letzte Wiederherstellungsprobe",
-    backupOpsDrillPass: "Bestanden",
-    backupOpsDrillFail: "Fehlgeschlagen",
-    backupOpsDrillNever: "Noch nie ausgeführt",
-    backupOpsTrustedPoint: "Vertrauenswürdiger Wiederherstellungspunkt",
-    backupOpsTrustedNone: "Noch keiner",
-    backupOpsVerifyHeading: "Mein Backup jetzt prüfen",
-    backupOpsVerifyLead:
-      "Stellt den gewählten Backup-Satz in einem temporären Bereich wieder her, öffnet ihn und prüft, ob er sich lesen lässt. Ihre laufenden Daten werden nie verändert.",
-    backupOpsVerifyPickSet: "Wählen Sie im Verlauf einen Backup-Satz zum Prüfen.",
-    backupOpsVerifyKeyLabel: "Backup-Schlüssel für die Probe",
-    backupOpsVerifyRun: "Mein Backup jetzt prüfen",
-    backupOpsVerifyRunning: "Wird geprüft…",
-    backupOpsVerifyPassed:
-      "Wiederherstellung geprüft: {databases} Datenbanken und {libraries} Bibliotheken aus {set} gelesen.",
-    backupOpsVerifyFailedResult:
-      "Die Wiederherstellungsprobe für {set} ist fehlgeschlagen ({reason}).",
-    backupOpsVerifyFailed: "Die Wiederherstellungsprobe konnte nicht ausgeführt werden.",
     backupOpsGateHeading: "Update-Sperre",
     backupOpsGateHardLabel: "Harte Sperre",
     backupOpsGateHardHelp:
@@ -189,6 +156,8 @@ export const backupOpsStrings = {
     backupKeyCurrent: "Schlüssel {fingerprint}",
     backupKeyArchived: "Archivierter Schlüssel {fingerprint}",
     backupKeyNone: "Nicht verschlüsselt",
+    backupKeyUnknown: "Schlüssel unbekannt (Beleg unlesbar)",
+    backupKeyUnknownState: "Schlüssel {fingerprint} (aktueller Schlüssel unbekannt)",
   },
   es: {
     backupOpsHeading: "Estado de las copias de seguridad",
@@ -199,6 +168,11 @@ export const backupOpsStrings = {
     backupOpsJobFailedTitle: "Tarea fallida",
     backupOpsJobFailedBody:
       "La copia programada del {time} no terminó ({reason}). Se conservan los conjuntos de copias anteriores.",
+    backupOpsFailureClassDestinationFull: "el destino está lleno",
+    backupOpsFailureClassUnwritable: "no se puede escribir en el destino",
+    backupOpsFailureClassSnapshot: "error en la instantánea de la base de datos",
+    backupOpsFailureClassIntegrity: "error en la comprobación de integridad",
+    backupOpsFailureClassUnknown: "motivo desconocido",
     backupOpsIntegrityFailedTitle: "Integridad fallida",
     backupOpsIntegrityFailedBody:
       "El conjunto de copias escrito el {time} no superó su comprobación de integridad. No confíes en él hasta que se verifique una copia nueva.",
@@ -207,23 +181,6 @@ export const backupOpsStrings = {
     backupOpsAcknowledgeFailed: "No se pudo marcar el aviso como visto.",
     backupOpsNoIncidents: "No hay incidencias de copia abiertas.",
     backupOpsEvidenceHeading: "Pruebas de recuperación",
-    backupOpsLastDrill: "Último simulacro de restauración",
-    backupOpsDrillPass: "Correcto",
-    backupOpsDrillFail: "Fallido",
-    backupOpsDrillNever: "Nunca ejecutado",
-    backupOpsTrustedPoint: "Punto de recuperación fiable",
-    backupOpsTrustedNone: "Ninguno todavía",
-    backupOpsVerifyHeading: "Verificar mi copia ahora",
-    backupOpsVerifyLead:
-      "Restaura el conjunto de copias elegido en un espacio temporal, lo abre y comprueba que se lee. Tus datos en uso nunca se modifican.",
-    backupOpsVerifyPickSet: "Elige un conjunto de copias en el historial para verificarlo.",
-    backupOpsVerifyKeyLabel: "Clave de copia para el simulacro",
-    backupOpsVerifyRun: "Verificar mi copia ahora",
-    backupOpsVerifyRunning: "Verificando…",
-    backupOpsVerifyPassed:
-      "Restauración verificada: {databases} bases de datos y {libraries} bibliotecas leídas de {set}.",
-    backupOpsVerifyFailedResult: "El simulacro de restauración de {set} falló ({reason}).",
-    backupOpsVerifyFailed: "No se pudo ejecutar el simulacro de restauración.",
     backupOpsGateHeading: "Control de actualizaciones",
     backupOpsGateHardLabel: "Bloqueo estricto",
     backupOpsGateHardHelp:
@@ -252,6 +209,8 @@ export const backupOpsStrings = {
     backupKeyCurrent: "Clave {fingerprint}",
     backupKeyArchived: "Clave archivada {fingerprint}",
     backupKeyNone: "Sin cifrar",
+    backupKeyUnknown: "Clave desconocida (recibo ilegible)",
+    backupKeyUnknownState: "Clave {fingerprint} (clave actual desconocida)",
   },
   pt: {
     backupOpsHeading: "Saúde dos backups",
@@ -262,6 +221,11 @@ export const backupOpsStrings = {
     backupOpsJobFailedTitle: "Tarefa falhou",
     backupOpsJobFailedBody:
       "O backup agendado de {time} não terminou ({reason}). Os conjuntos de backup anteriores são mantidos.",
+    backupOpsFailureClassDestinationFull: "destino cheio",
+    backupOpsFailureClassUnwritable: "destino sem permissão de gravação",
+    backupOpsFailureClassSnapshot: "falha no instantâneo do banco de dados",
+    backupOpsFailureClassIntegrity: "falha na verificação de integridade",
+    backupOpsFailureClassUnknown: "motivo desconhecido",
     backupOpsIntegrityFailedTitle: "Integridade falhou",
     backupOpsIntegrityFailedBody:
       "O conjunto de backup gravado em {time} falhou na verificação de integridade. Não confie nele até que um novo backup seja verificado.",
@@ -270,23 +234,6 @@ export const backupOpsStrings = {
     backupOpsAcknowledgeFailed: "Não foi possível marcar o aviso como visto.",
     backupOpsNoIncidents: "Nenhum incidente de backup aberto.",
     backupOpsEvidenceHeading: "Evidências de recuperação",
-    backupOpsLastDrill: "Último teste de restauração",
-    backupOpsDrillPass: "Aprovado",
-    backupOpsDrillFail: "Falhou",
-    backupOpsDrillNever: "Nunca executado",
-    backupOpsTrustedPoint: "Ponto de recuperação confiável",
-    backupOpsTrustedNone: "Nenhum ainda",
-    backupOpsVerifyHeading: "Verificar meu backup agora",
-    backupOpsVerifyLead:
-      "Restaura o conjunto de backup escolhido em um espaço temporário, abre-o e confere se ele é lido. Seus dados em uso nunca são alterados.",
-    backupOpsVerifyPickSet: "Escolha um conjunto de backup no histórico para verificá-lo.",
-    backupOpsVerifyKeyLabel: "Chave de backup para o teste",
-    backupOpsVerifyRun: "Verificar meu backup agora",
-    backupOpsVerifyRunning: "Verificando…",
-    backupOpsVerifyPassed:
-      "Restauração verificada: {databases} bancos de dados e {libraries} bibliotecas lidos de {set}.",
-    backupOpsVerifyFailedResult: "O teste de restauração de {set} falhou ({reason}).",
-    backupOpsVerifyFailed: "Não foi possível executar o teste de restauração.",
     backupOpsGateHeading: "Controle de atualizações",
     backupOpsGateHardLabel: "Bloqueio rígido",
     backupOpsGateHardHelp:
@@ -315,5 +262,7 @@ export const backupOpsStrings = {
     backupKeyCurrent: "Chave {fingerprint}",
     backupKeyArchived: "Chave arquivada {fingerprint}",
     backupKeyNone: "Não encriptado",
+    backupKeyUnknown: "Chave desconhecida (recibo ilegível)",
+    backupKeyUnknownState: "Chave {fingerprint} (chave atual desconhecida)",
   },
 };

@@ -1,5 +1,6 @@
 // Backup and Console string shards, grouped so catalog.ts stays within the registry
 // source size limit (strings.sources.test.ts). Spread once per locale in catalog.ts.
+import { backupDrillStrings } from "./backup-drill";
 import { backupKeyStrings } from "./backup-key";
 import { backupOpsStrings } from "./backup-ops";
 import { backupRetentionStrings } from "./backup-retention";
@@ -21,6 +22,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.en,
     ...backupKeyStrings.en,
     ...backupOpsStrings.en,
+    ...backupDrillStrings.en,
   },
   fr: {
     ...consoleAccessStrings.fr,
@@ -32,6 +34,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.fr,
     ...backupKeyStrings.fr,
     ...backupOpsStrings.fr,
+    ...backupDrillStrings.fr,
   },
   de: {
     ...consoleAccessStrings.de,
@@ -43,6 +46,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.de,
     ...backupKeyStrings.de,
     ...backupOpsStrings.de,
+    ...backupDrillStrings.de,
   },
   es: {
     ...consoleAccessStrings.es,
@@ -54,6 +58,7 @@ export const opsStrings = {
     ...backupRetentionExportStrings.es,
     ...backupKeyStrings.es,
     ...backupOpsStrings.es,
+    ...backupDrillStrings.es,
   },
   pt: {
     ...consoleAccessStrings.pt,
@@ -65,5 +70,6 @@ export const opsStrings = {
     ...backupRetentionExportStrings.pt,
     ...backupKeyStrings.pt,
     ...backupOpsStrings.pt,
+    ...backupDrillStrings.pt,
   },
 } as const;
