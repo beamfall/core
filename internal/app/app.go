@@ -903,6 +903,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	authService.SetCertificationScales(scales)
+	// Entity reach: card credits and target links judge a linked Entity under
+	// a ceiling by the reach kinds the libraryEntities list uses (CORE-3833).
+	reachKinds := map[string]map[string][]string{}
+	for _, id := range plugins.IDs() {
+		if bundle, ok := plugins.Bundle(id); ok {
+			if kinds := graph.EntityReachKinds(bundle); len(kinds) > 0 {
+				reachKinds[string(id)] = kinds
+			}
+		}
+	}
+	st.SetEntityReachKinds(reachKinds)
 	manifests := manifest.NewService(st, readClock, plugins)
 	tokenService := streamtoken.NewService(cfg.StreamTokenKey, readClock)
 	// Authority face: an Attached Origin Node never

@@ -1182,6 +1182,9 @@ type Store struct {
 	logger               *slog.Logger
 
 	certificationScales atomic.Pointer[map[string][]string]
+	// entityReachKinds holds, by plugin ID, the reach kinds the plugin's
+	// browse plan derives (SetEntityReachKinds).
+	entityReachKinds atomic.Pointer[map[string]map[string][]string]
 	// titleFolds is the title-fold index behind LiveFoldEqualEntities.
 	titleFolds entityTitleFoldIndex
 	// partySubtitler renders party entry subtitles from each Library

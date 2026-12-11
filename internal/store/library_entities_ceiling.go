@@ -18,24 +18,27 @@ type libraryEntityReach struct {
 
 // libraryEntitiesHiddenByCeiling returns the Library's untrashed Entities a
 // browse certification ceiling hides (CORE-3832): an Entity that reaches
-// Media, its own or a descendant's at any depth (CORE-3833), and none the
-// ceiling admits. Its title would
-// otherwise reach a Profile that must not see any of that Media. An Entity
-// that reaches no Media is not hidden. certClause is the browse ceiling for a
-// query whose Media are aliased m, so an AccessGrant or a Locked ceiling
-// keeps an Entity visible exactly as it keeps the Media visible. No clause
-// hides nothing.
-func libraryEntitiesHiddenByCeiling(ctx context.Context, reader *sql.DB, certClause string, certArgs []any, query LibraryEntitiesQuery) (map[EntityID]bool, error) {
+// Media, its own or a descendant's through kinds at any depth (CORE-3833),
+// and none the ceiling admits. Its title would otherwise reach a Profile that
+// must not see any of that Media. An Entity that reaches no Media is not
+// hidden. certClause is the browse ceiling for a query whose Media are
+// aliased m, so an AccessGrant or a Locked ceiling keeps an Entity visible
+// exactly as it keeps the Media visible. No clause hides nothing.
+//
+// It is the one visibility predicate for Entities under a ceiling: the
+// libraryEntities list and every read that names a linked Entity (card
+// credits, target links) judge by it with the same kinds, so no read names
+// an Entity the list hides.
+func libraryEntitiesHiddenByCeiling(ctx context.Context, reader *sql.DB, certClause string, certArgs []any, libraryID LibraryID, kinds map[string][]string) (map[EntityID]bool, error) {
 	if certClause == "" {
 		return nil, nil
 	}
-	reach, err := libraryEntityDirectReach(ctx, reader, certClause, certArgs, query.LibraryID)
+	reach, err := libraryEntityDirectReach(ctx, reader, certClause, certArgs, libraryID)
 	if err != nil {
 		return nil, err
 	}
-	kinds := libraryEntityReachKinds(query)
 	if len(kinds) > 0 {
-		if err := libraryEntityChildReach(ctx, reader, query.LibraryID, kinds, reach); err != nil {
+		if err := libraryEntityChildReach(ctx, reader, libraryID, kinds, reach); err != nil {
 			return nil, err
 		}
 	}
@@ -46,6 +49,33 @@ func libraryEntitiesHiddenByCeiling(ctx context.Context, reader *sql.DB, certCla
 		}
 	}
 	return hidden, nil
+}
+
+// SetEntityReachKinds wires, by plugin ID, the reach kinds each activated
+// plugin's browse plan derives: for each kind, the kinds whose linked
+// Entities count as its children. Reads that name a linked Entity judge it
+// under a ceiling with its Library plugin's kinds, the ones the
+// libraryEntities list is given, so both hide the same Entities.
+func (s *Store) SetEntityReachKinds(byPlugin map[string]map[string][]string) {
+	snapshot := make(map[string]map[string][]string, len(byPlugin))
+	for pluginID, kinds := range byPlugin {
+		clone := make(map[string][]string, len(kinds))
+		for kind, children := range kinds {
+			clone[kind] = slices.Clone(children)
+		}
+		snapshot[pluginID] = clone
+	}
+	s.entityReachKinds.Store(&snapshot)
+}
+
+// libraryReachKinds returns the wired reach kinds of library's plugin; a
+// plugin-less Library, or one whose plugin wired none, has none.
+func (s *Store) libraryReachKinds(library Library) map[string][]string {
+	snapshot := s.entityReachKinds.Load()
+	if snapshot == nil || library.PluginID == nil {
+		return nil
+	}
+	return (*snapshot)[*library.PluginID]
 }
 
 // libraryEntityReachKinds is query.ReachKinds with the listed kind filled
@@ -277,23 +307,18 @@ func (s *Store) libraryCeilingLocked(library Library, filter LibraryFilter) (rea
 }
 
 // entitiesHiddenByCeilingLocked returns which of targets the browse
-// certification ceiling in filter hides (CORE-3833): an Entity that reaches
-// Media and none the ceiling admits. With no browse plan to name child kinds,
-// an Entity reaches its own Media and those of the Entities that declare a
-// relation to it, at any depth: the rule a plan derives its reach kinds by.
-// A read that names a linked Entity uses it so the title of an Entity whose
-// Media a restricted Profile may not browse never reaches that Profile.
+// certification ceiling in filter hides (CORE-3833), by the predicate the
+// libraryEntities list uses (libraryEntitiesHiddenByCeiling) with the reach
+// kinds of each target Library's plugin. A read that names a linked Entity
+// uses it so it never names an Entity the list hides from that Profile.
 func (s *Store) entitiesHiddenByCeilingLocked(ctx context.Context, filter LibraryFilter, targets []Entity) (map[EntityID]bool, error) {
 	hidden := map[EntityID]bool{}
 	if len(targets) == 0 || len(filter.Certification) == 0 {
 		return hidden, nil
 	}
-	byLibrary := map[LibraryID]map[EntityID]bool{}
+	byLibrary := map[LibraryID][]EntityID{}
 	for _, target := range targets {
-		if byLibrary[target.LibraryID] == nil {
-			byLibrary[target.LibraryID] = map[EntityID]bool{}
-		}
-		byLibrary[target.LibraryID][target.ID] = true
+		byLibrary[target.LibraryID] = append(byLibrary[target.LibraryID], target.ID)
 	}
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
@@ -308,60 +333,15 @@ func (s *Store) entitiesHiddenByCeilingLocked(ctx context.Context, filter Librar
 		if !ok || certClause == "" {
 			continue
 		}
-		sorted := slices.Sorted(maps.Keys(ids))
-		for start := 0; start < len(sorted); start += engagementChunkSize {
-			chunk := sorted[start:min(start+engagementChunkSize, len(sorted))]
-			if err := entitiesHiddenInLibrary(ctx, reader, library.ID, certClause, certArgs, chunk, hidden); err != nil {
-				return nil, err
+		inLibrary, err := libraryEntitiesHiddenByCeiling(ctx, reader, certClause, certArgs, library.ID, s.libraryReachKinds(library))
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if inLibrary[id] {
+				hidden[id] = true
 			}
 		}
 	}
 	return hidden, nil
-}
-
-// entitiesHiddenInLibrary marks in hidden each of ids, Entities of one
-// Library, that reaches Media of that Library, its own or those of an Entity
-// relating to it at any depth, and none certClause admits. UNION drops a
-// repeated (root, id) row, which ends a link cycle.
-func entitiesHiddenInLibrary(ctx context.Context, reader *sql.DB, libraryID LibraryID, certClause string, certArgs []any, ids []EntityID, hidden map[EntityID]bool) error {
-	args := make([]any, 0, len(ids)+2+len(certArgs))
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	args = append(args, libraryID, libraryID)
-	args = append(args, certArgs...)
-	args = append(args, libraryID)
-	// #nosec G202 -- only generated placeholders and closed certification SQL are interpolated; values are bound args.
-	rows, err := reader.QueryContext(ctx, `
-		WITH RECURSIVE vreach(root, id) AS (
-			SELECT e.id, e.id FROM entity e
-			WHERE e.id IN (`+sqlPlaceholders(len(ids))+`) AND e.library_id = ?
-			UNION
-			SELECT vreach.root, vc.id FROM vreach
-			CROSS JOIN entity_relation vl ON vl.to_entity_id = vreach.id
-			CROSS JOIN entity vc ON vc.id = vl.from_entity_id
-			WHERE vc.library_id = ? AND vc.trashed_at_ms IS NULL
-		)
-		SELECT vreach.root, MAX(CASE WHEN 1`+certClause+` THEN 1 ELSE 0 END)
-		FROM vreach
-		CROSS JOIN entity_relation r ON r.from_entity_id = vreach.id
-		CROSS JOIN media m ON m.id = r.to_media_id
-		WHERE m.trashed_at_ms IS NULL AND m.library_id = ?
-		GROUP BY vreach.root
-	`, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id EntityID
-		var visible int
-		if err := rows.Scan(&id, &visible); err != nil {
-			return err
-		}
-		if visible == 0 {
-			hidden[id] = true
-		}
-	}
-	return rows.Err()
 }

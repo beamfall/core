@@ -135,7 +135,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if !found {
 		return empty, nil
 	}
-	hidden, err := libraryEntitiesHiddenByCeiling(ctx, reader, certClause, certArgs, query)
+	hidden, err := libraryEntitiesHiddenByCeiling(ctx, reader, certClause, certArgs, query.LibraryID, libraryEntityReachKinds(query))
 	if err != nil {
 		return empty, err
 	}

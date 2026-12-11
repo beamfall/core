@@ -209,6 +209,15 @@ func (plan libraryBrowsePlan) reachKinds() map[string][]string {
 	return out
 }
 
+// EntityReachKinds returns the reach kinds a plugin's browse plan derives,
+// the ones the libraryEntities field passes the store. The app wires every
+// plugin's into the store (store.SetEntityReachKinds), so card credits and
+// target links judge a linked Entity by the reach the list hides it by
+// (CORE-3833).
+func EntityReachKinds(bundle plugin.Bundle) map[string][]string {
+	return libraryBrowsePlanFor(bundle).reachKinds()
+}
+
 // libraryBundle returns the plugin bundle a Library is bound to; a
 // plugin-less Library has none.
 func (h *Handler) libraryBundle(ctx context.Context, libraryID store.LibraryID) (plugin.Bundle, bool) {

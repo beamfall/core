@@ -217,21 +217,27 @@ func TestLibraryEntitiesCeilingHidesDeepReach(t *testing.T) {
 }
 
 // TestEntityCardLinksOmitCeilingHiddenTargets pins CORE-3833 for card links:
-// the tag "Tag" reaches no Media and stays visible, but its links to Epsilon
-// (one hop above hidden Media) and to Row (three hops) are named neither in
-// card credits nor in target links for a restricted Profile. Its link to the
-// maker Em, reached by Alpha's visible Media, stays; an unrestricted read, a
+// they judge a linked Entity by the predicate and the plugin reach kinds the
+// libraryEntities list uses. The tag "Tag" reaches no Media and stays
+// visible, but its links to Epsilon (one hop above hidden Media), Row (three
+// hops) and Que are named neither in card credits nor in target links for a
+// restricted Profile. Que holds only hidden Media; Alpha, whose Media are
+// visible, names it as maker, which an incoming-link reach would have counted
+// and so leaked a title the list hides. Em stays; an unrestricted read, a
 // Locked ceiling and AccessGrants keep every link.
 func TestEntityCardLinksOmitCeilingHiddenTargets(t *testing.T) {
 	st, lib, media := deepCeilingFixture(t)
 	ctx := context.Background()
+	reach := map[string][]string{"row": {"crate"}, "crate": {"box"}, "box": {"lid"}}
+	st.SetEntityReachKinds(map[string]map[string][]string{"shelf": reach})
 	upsertRelatedEntity(t, st, "entity-tag-t", lib.ID, "tag", "Tag")
 	relateEntities(t, st,
 		EntityRelation{FromEntityID: "entity-tag-t", Name: "tags", ToEntityID: "entity-box-e"},
 		EntityRelation{FromEntityID: "entity-tag-t", Name: "tags", ToEntityID: "entity-row-r"},
 		EntityRelation{FromEntityID: "entity-tag-t", Name: "tags", ToEntityID: "entity-maker-m"},
+		EntityRelation{FromEntityID: "entity-tag-t", Name: "tags", ToEntityID: "entity-maker-q"},
 	)
-	all := []string{"Em", "Epsilon", "Row"}
+	all := []string{"Em", "Epsilon", "Que", "Row"}
 	for _, tc := range []struct {
 		name   string
 		filter LibraryFilter
@@ -239,7 +245,7 @@ func TestEntityCardLinksOmitCeilingHiddenTargets(t *testing.T) {
 	}{
 		{"unrestricted", LibraryFilter{AllLibraries: true}, all},
 		{"locked", lowCeiling(true), all},
-		{"granted", lowCeiling(false, media["h"]), all},
+		{"granted", lowCeiling(false, media["g"], media["h"]), all},
 		{"restricted", lowCeiling(false), []string{"Em"}},
 	} {
 		details, err := st.ReadEntityCardDetails(ctx, tc.filter, []EntityID{"entity-tag-t"})
@@ -269,6 +275,23 @@ func TestEntityCardLinksOmitCeilingHiddenTargets(t *testing.T) {
 		slices.Sort(linked)
 		if !slices.Equal(linked, tc.want) {
 			t.Fatalf("%s target links = %v, want %v", tc.name, linked, tc.want)
+		}
+		// The list, given the same kinds, shows exactly the linked Entities
+		// the card names.
+		listed := map[string]bool{}
+		for _, kind := range []string{"box", "row", "maker"} {
+			page, err := st.LibraryEntities(ctx, tc.filter, LibraryEntitiesQuery{LibraryID: lib.ID, Kind: kind, ReachKinds: reach})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range page.Items {
+				listed[item.Item.Title] = true
+			}
+		}
+		for _, title := range all {
+			if listed[title] != slices.Contains(tc.want, title) {
+				t.Fatalf("%s list shows %s = %v, card names it = %v", tc.name, title, listed[title], slices.Contains(tc.want, title))
+			}
 		}
 	}
 }

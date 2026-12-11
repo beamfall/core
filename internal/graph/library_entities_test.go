@@ -599,6 +599,32 @@ func TestLibraryEntitiesCeilingHidesDeepReach(t *testing.T) {
 	restricted := auth.Scope{AllLibraries: true, Certification: []store.CertificationConstraint{
 		{PluginID: "shelfkit", Allowed: []string{"low"}, AllowUnrated: true},
 	}}
+	// Card links judge Wren by the plugin's reach kinds, as the app wires
+	// them, so a card naming Wren drops it exactly when the list does.
+	st.SetEntityReachKinds(map[string]map[string][]string{"shelfkit": EntityReachKinds(shelfBundle())})
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "entity-tag-w", LibraryID: libraryID, Kind: "tag", Title: "Tag"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "entity-tag-w", Name: "tags", ToEntityID: "entity-maker-w"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		scope auth.Scope
+		want  int
+	}{{"unrestricted", auth.Scope{AllLibraries: true}, 1}, {"restricted", restricted, 0}} {
+		cards, err := st.ReadEntityCardDetails(ctx, tc.scope.LibraryFilter(), []store.EntityID{"entity-tag-w"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		links, err := st.EntityTargetLinksBatch(ctx, tc.scope.LibraryFilter(), []store.EntityID{"entity-tag-w"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(cards["entity-tag-w"].Credits); got != tc.want || len(links["entity-tag-w"]) != tc.want {
+			t.Fatalf("%s Tag names Wren in %d credits and %d links, want %d", tc.name, got, len(links["entity-tag-w"]), tc.want)
+		}
+	}
 	for _, tc := range []struct {
 		name               string
 		scope              auth.Scope
