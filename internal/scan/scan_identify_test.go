@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -316,5 +318,57 @@ func TestRetryUnmatchedJobPayloadRoundTrips(t *testing.T) {
 	}
 	if req.RetryUnmatched {
 		t.Fatalf("normal scan decoded with RetryUnmatched")
+	}
+}
+
+// trackTagParser reads the title and year from the embedded tags, as the
+// music parser does, and falls back to the bare filename. It declares no
+// embedded tag hints.
+type trackTagParser struct{}
+
+func (trackTagParser) ReadsEmbeddedTags() {}
+
+func (trackTagParser) Parse(path string, probe ParseProbe) (ParsedMedia, bool) {
+	if title := probe.Tags["title"]; title != "" {
+		year, _ := strconv.Atoi(probe.Tags["date"])
+		return ParsedMedia{Title: title, Year: year, Class: "audio"}, true
+	}
+	return ParsedMedia{Title: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), Class: "audio"}, true
+}
+
+// A track first scanned before its plugin's scorer was registered gets its
+// auto-identify retry on an unchanged rescan. The fast path skips the probe,
+// so the retry probes again and scores the tag title and year, never the
+// filename "07" that contradicts them, even for a plugin with no embedded
+// tag hints (CORE-3026).
+func TestRescanRetryScoresTagTitleNotContradictingFilename(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeScanFile(t, root, "Album/07.flac", []byte("track bytes"))
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Music", false, "music", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := poolProbeFunc(func(context.Context, string) (ffmpeg.Probe, error) {
+		return ffmpeg.Probe{AudioCodec: "flac", DurationSeconds: 241, Tags: map[string]string{"title": "Northern Lights", "date": "1998"}}, nil
+	})
+	parsers := map[string]FilenameParser{"music": trackTagParser{}}
+	if _, err := Scan(ctx, st, prober, nil, parsers, nil, nil, Request{LibraryID: library.ID, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	identifier := &recordingIdentifier{}
+	result, err := Scan(ctx, st, prober, nil, parsers, nil, identifier, Request{LibraryID: library.ID, Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FilesAdded != 0 || result.FilesChanged != 0 {
+		t.Fatalf("rescan added %d, changed %d files; want an unchanged file", result.FilesAdded, result.FilesChanged)
+	}
+	if identifier.calls != 1 {
+		t.Fatalf("auto-identify calls = %d, want 1", identifier.calls)
+	}
+	if got := identifier.parsed; got.Title != "Northern Lights" || got.Year != 1998 {
+		t.Fatalf("retry scored title %q year %d, want the tag title %q and year 1998", got.Title, got.Year, "Northern Lights")
 	}
 }

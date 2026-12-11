@@ -145,6 +145,11 @@ type LiveSourceProviderBuilder func(config []byte, fetcher LiveSourceDocumentFet
 type IdentifyScorerHook struct {
 	Scorer    identify.MatchScorer
 	Threshold float64
+	// CandidateIDSchemes maps a scraper ID to the external ID scheme its
+	// candidate IDs belong to. An ID in that scheme recorded on the Media,
+	// such as one embedded in the file's tags, then decides the auto-applied
+	// candidate (CORE-3027).
+	CandidateIDSchemes map[string]string
 }
 
 type MigrationSourceKey struct {

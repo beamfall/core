@@ -86,6 +86,13 @@ func TestClientBoundArgsStripMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	upload, err := parseUploadOutput("unix:/run/bfo-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploaded := func(rendition Rendition) []string {
+		return hlsArgsForIO(segmentIO{input: "/lib/a.mov", inputOptions: inputProtocolArgs(), outputArgs: uploadedHLSOutputArgs("unix:/run/bfo-a", upload)}, rendition)
+	}
 	for name, args := range map[string][]string{
 		"hls video":            hlsArgs("/lib/a.mov", "/cache/r", video),
 		"hls audio only":       hlsArgs("/lib/a.mov", "/cache/r", audioOnly),
@@ -94,6 +101,10 @@ func TestClientBoundArgsStripMetadata(t *testing.T) {
 		"hls segments audio":   hlsSegmentArgs("/lib/a.mov", "/cache/r", 5, 4, audioOnly),
 		"keyframe segments":    keyframeSegmentArgs("/lib/a.mov", "/cache/r", 5, 20*time.Second, copyVideo),
 		"encrypted segments":   encrypted,
+		"uploaded hls":         uploaded(video),
+		"uploaded hls audio":   uploaded(audioOnly),
+		"live tune":            liveHLSArgs("/cache/live", video),
+		"live tune copy video": liveHLSArgs("/cache/live", copyVideo),
 		"composed hls":         composedHLSArgs("/lib/song.mp3", "/cache/r", ComposedPicture{GraphicsPath: "/lib/song.cdg"}, Rendition{VideoKbps: 1500}),
 		"composed segments":    composedSegmentArgs("/lib/song.mp3", "/cache/r", ComposedPicture{GraphicsPath: "/lib/song.cdg"}, 2, 4, Rendition{VideoKbps: 1500}),
 		"pipe rendition":       pipeRenditionArgs("http://127.0.0.1:4000/s", time.Second, video, 4),

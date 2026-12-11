@@ -22,6 +22,16 @@ type folderPosterParser interface {
 	UseFolderPoster()
 }
 
+// embeddedTagParser marks a parser that reads the title or year from the
+// file's embedded tags itself. An unchanged, never-identified file is probed
+// before its auto-identify retry, so the search uses the tags rather than a
+// filename that may contradict them (CORE-3026). Other parsers are probed
+// only for a bundle's embedded tag hints, which keeps rescans of large
+// unidentified libraries from re-probing every file.
+type embeddedTagParser interface {
+	ReadsEmbeddedTags()
+}
+
 const (
 	DirectoryMediaFileCountUnknown  = sdk.DirectoryMediaFileCountUnknown
 	DirectoryMediaFileCountSingle   = sdk.DirectoryMediaFileCountSingle

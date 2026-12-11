@@ -4,15 +4,10 @@ export const powerToolStrings = {
     convert: "Convert",
     convertLead:
       "Turn a source file or folder into a managed copy using one of the server's presets.",
-    convertSourceLabel: "Source file or folder",
-    convertPresetLabel: "Preset",
     convertQueueTitle: "Conversion queue",
     convertLibrariesUnavailable: "Libraries are unavailable.",
-    convertChooseLibraryAndSource: "Choose a library and a source file or folder.",
     convertUnavailableNotice:
       "This server does not accept conversions from the web Console yet. Existing conversion jobs are still shown below.",
-    convertQueued: "Conversion queued.",
-    convertFailed: "Could not start the conversion.",
     // PowerTools: Batch rename page (POWERTOOLS-8).
     renameBatchTitle: "Batch rename",
     renameLead: "Pick a folder, preview a rename pattern, then apply it as one reversible batch.",
@@ -44,15 +39,10 @@ export const powerToolStrings = {
     convert: "Convertir",
     convertLead:
       "Transformez un fichier ou un dossier source en copie gérée à l’aide de l’un des préréglages du serveur.",
-    convertSourceLabel: "Fichier ou dossier source",
-    convertPresetLabel: "Préréglage",
     convertQueueTitle: "File de conversion",
     convertLibrariesUnavailable: "Les bibliothèques sont indisponibles.",
-    convertChooseLibraryAndSource: "Choisissez une bibliothèque et un fichier ou dossier source.",
     convertUnavailableNotice:
       "Ce serveur n’accepte pas encore les conversions depuis la console web. Les tâches de conversion existantes restent affichées ci-dessous.",
-    convertQueued: "Conversion mise en file d’attente.",
-    convertFailed: "Impossible de lancer la conversion.",
     renameBatchTitle: "Renommage par lot",
     renameLead:
       "Choisissez un dossier, prévisualisez un modèle de renommage, puis appliquez-le en un seul lot réversible.",
@@ -84,16 +74,10 @@ export const powerToolStrings = {
     convert: "Konvertieren",
     convertLead:
       "Wandle eine Quelldatei oder einen Quellordner mit einer der Vorgaben des Servers in eine verwaltete Kopie um.",
-    convertSourceLabel: "Quelldatei oder -ordner",
-    convertPresetLabel: "Vorgabe",
     convertQueueTitle: "Konvertierungswarteschlange",
     convertLibrariesUnavailable: "Bibliotheken sind nicht verfügbar.",
-    convertChooseLibraryAndSource:
-      "Wähle eine Bibliothek und eine Quelldatei oder einen Quellordner.",
     convertUnavailableNotice:
       "Dieser Server nimmt Konvertierungen aus der Web-Console noch nicht an. Bestehende Konvertierungsaufträge werden unten weiterhin angezeigt.",
-    convertQueued: "Konvertierung eingereiht.",
-    convertFailed: "Die Konvertierung konnte nicht gestartet werden.",
     renameBatchTitle: "Stapelumbenennung",
     renameLead:
       "Wähle einen Ordner, sieh dir ein Umbenennungsmuster in der Vorschau an und wende es dann als einen rückgängig machbaren Stapel an.",
@@ -125,15 +109,10 @@ export const powerToolStrings = {
     convert: "Convertir",
     convertLead:
       "Convierte un archivo o carpeta de origen en una copia administrada con uno de los ajustes preestablecidos del servidor.",
-    convertSourceLabel: "Archivo o carpeta de origen",
-    convertPresetLabel: "Ajuste preestablecido",
     convertQueueTitle: "Cola de conversión",
     convertLibrariesUnavailable: "Las bibliotecas no están disponibles.",
-    convertChooseLibraryAndSource: "Elige una biblioteca y un archivo o carpeta de origen.",
     convertUnavailableNotice:
       "Este servidor aún no acepta conversiones desde la Console web. Los trabajos de conversión existentes se siguen mostrando abajo.",
-    convertQueued: "Conversión en cola.",
-    convertFailed: "No se pudo iniciar la conversión.",
     renameBatchTitle: "Renombrado por lotes",
     renameLead:
       "Elige una carpeta, previsualiza un patrón de renombrado y aplícalo como un único lote reversible.",
@@ -165,15 +144,10 @@ export const powerToolStrings = {
     convert: "Converter",
     convertLead:
       "Transforme um arquivo ou pasta de origem em uma cópia gerenciada usando uma das predefinições do servidor.",
-    convertSourceLabel: "Arquivo ou pasta de origem",
-    convertPresetLabel: "Predefinição",
     convertQueueTitle: "Fila de conversão",
     convertLibrariesUnavailable: "As bibliotecas estão indisponíveis.",
-    convertChooseLibraryAndSource: "Escolha uma biblioteca e um arquivo ou pasta de origem.",
     convertUnavailableNotice:
       "Este servidor ainda não aceita conversões pelo Console web. Os trabalhos de conversão existentes continuam aparecendo abaixo.",
-    convertQueued: "Conversão na fila.",
-    convertFailed: "Não foi possível iniciar a conversão.",
     renameBatchTitle: "Renomeação em lote",
     renameLead:
       "Escolha uma pasta, visualize um padrão de renomeação e aplique-o como um único lote reversível.",

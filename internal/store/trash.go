@@ -200,16 +200,16 @@ var ErrRestoreMergedVersion = errors.New("this item was merged into another item
 // mergedAsVersion reports whether a version merge that has not been undone
 // trashed this Media, or a live combine (CORE-3137) left it an empty
 // tombstone whose Parts now play on another Media, or a motion pairing
-// (CORE-4203) left it one. Every path that clears a Media's trashed_at_ms, other
+// (CORE-4203) or a scan regroup (CORE-3092) left it one. Every path that clears a Media's trashed_at_ms, other
 // than that merge's own undo, refuses such a Media.
 func mergedAsVersion(ctx context.Context, q queryRower, id MediaID) (bool, error) {
 	var merged bool
 	err := q.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM op_batch_item i JOIN op_batch b ON b.id = i.batch_id
 		               WHERE i.media_id = ? AND b.undone_at_ms = 0
-		                 AND (b.kind = ? OR b.kind IN (?, ?) AND NOT EXISTS (
+		                 AND (b.kind = ? OR b.kind IN (?, ?, ?) AND NOT EXISTS (
 		                   SELECT 1 FROM media_file f WHERE f.media_id = i.media_id AND f.missing_at_ms IS NULL)))
-	`, id, opKindMergeVersion, opKindCombineMedia, opKindPairMotionPart).Scan(&merged)
+	`, id, opKindMergeVersion, opKindCombineMedia, opKindPairMotionPart, opKindRegroupParts).Scan(&merged)
 	return merged, err
 }
 

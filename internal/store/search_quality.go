@@ -340,11 +340,14 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 // silently under-return when more matching rows exist beyond the window.
 // kind=="" with no filters (SearchEntities's only current caller) is an
 // unfiltered scan across every kind, unchanged from before filters existed.
-func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []LibraryID, restricted map[LibraryID]bool, query string, limit int, kind string, filters []EntityField) ([]SourceItem, error) {
+// hidden Entities (the browse ceiling's, CORE-3832) are left out in the same
+// scan, ahead of its LIMIT.
+func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []LibraryID, restricted map[LibraryID]bool, hidden map[EntityID]bool, query string, limit int, kind string, filters []EntityField) ([]SourceItem, error) {
 	filterJoins, filterArgs, err := s.entityFilterJoins(kind, filters)
 	if err != nil {
 		return nil, err
 	}
+	hiddenClause, hiddenArgs := libraryEntityHiddenSQL(hidden)
 	matcher := newSearchMatcher(query)
 	if len(matcher.terms) == 0 {
 		return []SourceItem{}, nil
@@ -400,7 +403,7 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 				if indexed {
 					window = min(window, max(0, requestedWindow-offset))
 				}
-				return queryRankedEntities(queryCtx, reader, ids, kind, filterJoins, filterArgs, restricted, matcher, match, indexed, offset, window)
+				return queryRankedEntities(queryCtx, reader, ids, kind, hiddenClause, hiddenArgs, filterJoins, filterArgs, restricted, matcher, match, indexed, offset, window)
 			})
 		}
 		budget := fuzzySearchScanLimit
@@ -427,13 +430,15 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 	return items, nil
 }
 
-func queryRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryID, kind, filterJoins string, filterArgs []any, restricted map[LibraryID]bool, matcher searchMatcher, match string, indexed bool, offset, window int) (searchPlanePage[rankedSourceItem], error) {
+func queryRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryID, kind, hiddenClause string, hiddenArgs []any, filterJoins string, filterArgs []any, restricted map[LibraryID]bool, matcher searchMatcher, match string, indexed bool, offset, window int) (searchPlanePage[rankedSourceItem], error) {
 	placeholders, libraryArgs := libraryIDPlaceholders(visible)
 	predicate := `e.library_id IN (` + placeholders + `) AND e.trashed_at_ms IS NULL`
 	if kind != "" {
 		predicate += " AND e.kind = ?"
 		libraryArgs = append(libraryArgs, kind)
 	}
+	predicate += hiddenClause
+	libraryArgs = append(libraryArgs, hiddenArgs...)
 	if indexed {
 		// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
 		rows, err := reader.QueryContext(ctx, `SELECT e.id, e.title, e.library_id, entity_fts.fields FROM entity_fts CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+` WHERE entity_fts MATCH ? AND `+predicate+` ORDER BY entity_fts.rowid LIMIT ? OFFSET ?`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{window, offset})...)
