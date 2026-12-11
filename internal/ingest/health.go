@@ -607,6 +607,8 @@ func ClassifyFeedError(err error) store.FeedErrorClass {
 		switch {
 		case status == http.StatusUnauthorized || status == http.StatusForbidden:
 			return store.FeedErrorAuth
+		case status == http.StatusGone:
+			return store.FeedErrorGone
 		case status >= 500:
 			return store.FeedErrorHTTP5xx
 		default:
@@ -642,6 +644,9 @@ func isTLSError(err error) bool {
 	switch {
 	case errors.As(err, &unknownAuthority), errors.As(err, &hostname), errors.As(err, &invalid),
 		errors.As(err, &systemRoots), errors.As(err, &verification), errors.As(err, &record), errors.As(err, &alert):
+		return true
+	}
+	if errors.Is(err, scrape.ErrTLSNegotiation) {
 		return true
 	}
 	return strings.Contains(err.Error(), "tls: ") || strings.Contains(err.Error(), "x509: ")

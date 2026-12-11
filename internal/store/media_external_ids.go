@@ -215,12 +215,7 @@ func (s *Store) MediaIDsByExternalID(ctx context.Context, scheme string, value s
 	`
 	args := []any{scheme, opaque, value}
 	if legacyLookup {
-		// Old feed identifiers contain the original URL. Compare their public
-		// representation without exposing that stored value to the caller.
-		query = `
-			SELECT media_id, value FROM media_external_id WHERE scheme = ? ORDER BY media_id
-		`
-		args = []any{scheme}
+		query, args = legacyFeedLookupQuery(scheme, value)
 	}
 	// Every readable plane answers: an open Encrypted Library's identifiers
 	// are on its own plane, and a sealed one's are unreadable by design.
@@ -234,6 +229,29 @@ func (s *Store) MediaIDsByExternalID(ctx context.Context, scheme string, value s
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids), nil
+}
+
+// legacyFeedLookupQuery finds the rows an opaque feed identity may stand for.
+// Old identifiers are the raw GUID when it parsed as an http(s) URL, so the
+// candidates are the exact value plus stored values that start with "h" or
+// "H" (a URL scheme, after any provisional "<id>\x00" prefix). Both are index
+// ranges on (scheme, value), so a lookup no longer reads every identifier
+// under the scheme; the caller still compares each candidate's public form.
+func legacyFeedLookupQuery(scheme, value string) (string, []any) {
+	prefix := ""
+	if scheme == ProvisionalExternalIDScheme {
+		if id, _, ok := strings.Cut(value, "\x00"); ok {
+			prefix = id + "\x00"
+		}
+	}
+	return `
+		SELECT media_id, value FROM media_external_id WHERE scheme = ? AND value = ?
+		UNION ALL
+		SELECT media_id, value FROM media_external_id WHERE scheme = ? AND value >= ? AND value < ?
+		UNION ALL
+		SELECT media_id, value FROM media_external_id WHERE scheme = ? AND value >= ? AND value < ?
+		ORDER BY media_id
+	`, []any{scheme, value, scheme, prefix + "H", prefix + "I", scheme, prefix + "h", prefix + "i"}
 }
 
 func mediaIDsByExternalIDFrom(ctx context.Context, reader *sql.DB, query string, args []any, scheme, value string, legacyLookup bool) ([]MediaID, error) {
