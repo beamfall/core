@@ -34,7 +34,7 @@ func TestMasterPlaylistDeclaresCodecsOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 	rungs := []Rung{{ID: "720p", Height: 720, Width: 1280, Bandwidth: 4320000}, {ID: audioCopyRungID, CopyVideo: true, Bandwidth: 9000000}}
 	with := masterPlaylist(rungs, true)
-	if !strings.Contains(with, `#EXT-X-STREAM-INF:BANDWIDTH=4320000,RESOLUTION=1280x720,CODECS="avc1.64002a,mp4a.40.2"`+"\n720p/index.m3u8") {
+	if !strings.Contains(with, `#EXT-X-STREAM-INF:BANDWIDTH=4320000,RESOLUTION=1280x720,CODECS="avc1.64002a,mp4a.40.2",CLOSED-CAPTIONS=NONE`+"\n720p/index.m3u8") {
 		t.Fatalf("master missing CODECS for the encoded rung:\n%s", with)
 	}
 	if strings.Count(with, "CODECS=") != 1 {

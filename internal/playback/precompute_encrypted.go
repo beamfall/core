@@ -124,12 +124,13 @@ func (spec PrecomputeSpec) Rendition() ffmpeg.Rendition {
 }
 
 // PrecomputeMasterPlaylist is a rendition's master playlist: one variant, the
-// rung's media playlist.
+// rung's media playlist. A precompute always re-encodes the video, so it
+// declares no in-band captions (CORE-1959, see masterPlaylist).
 func PrecomputeMasterPlaylist(spec PrecomputeSpec) []byte {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	b.WriteString("#EXT-X-VERSION:7\n")
-	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,CODECS=\"avc1.64001f,mp4a.40.2\"\n", spec.Bandwidth)
+	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,CODECS=\"avc1.64001f,mp4a.40.2\",CLOSED-CAPTIONS=NONE\n", spec.Bandwidth)
 	fmt.Fprintf(&b, "%s/index.m3u8\n", spec.RungID)
 	return []byte(b.String())
 }
