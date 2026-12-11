@@ -510,6 +510,8 @@ var clientErrorRules = []clientErrorRule{
 	// A feed probe failure carries only its failure class (CORE-2953).
 	{code: ErrorCodeInvalid, prefix: "feed could not be read: "},
 	{code: ErrorCodeInvalid, prefix: "library setup refused: "},
+	// A build that produced no pack names its closed failure code (CORE-3598).
+	{code: ErrorCodeInternal, prefix: offlinePackBuildFailedPrefix},
 	{code: ErrorCodeInvalid, suffix: " required"},
 	{code: ErrorCodeInvalid, contains: " is required "},
 	{code: ErrorCodeInvalid, contains: " are required "},

@@ -1745,7 +1745,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	offlinePacks.SetScopeReauthorizer(authService.ReauthorizeProfileScope)
 	registerOfflinePackResolvers(offlinePacks, st, executablePlugins, hooks.OfflinePackResolvers)
 	jobRegistry.Register(offlinepack.BuildJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
-		return jobs.Result{}, offlinePacks.RunBuildJob(ctx, st, job)
+		err := offlinePacks.RunBuildJob(ctx, st, job)
+		var buildErr *offlinepack.BuildError
+		if errors.As(err, &buildErr) {
+			// The job log keeps only the closed code at Warn (CORE-3598).
+			logger.WarnContext(ctx, "offline pack build failed", "job", job.ID, "reason", buildErr.Reason)
+		}
+		return jobs.Result{}, err
 	})
 	if failed, err := offlinePacks.ReconcileBuilds(ctx, st); err != nil {
 		logger.WarnContext(ctx, "offline pack build reconciliation failed", "error", err)
