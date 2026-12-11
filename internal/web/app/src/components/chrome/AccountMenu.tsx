@@ -1,5 +1,6 @@
 import {
   Cast,
+  CircleHelp,
   Database,
   Heart,
   History,
@@ -127,6 +128,10 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
             <Link to="/settings" className="bf-account-item" aria-current={current("/settings")}>
               <Settings aria-hidden />
               {t("settingsTitle")}
+            </Link>
+            <Link to="/about" className="bf-account-item" aria-current={current("/about")}>
+              <CircleHelp aria-hidden />
+              {t("helpAboutTitle")}
             </Link>
             {(canOpenConsole || isManager) && <hr className="bf-account-rule" />}
             {showActivity && isManager && <ServerActivity menuItem />}

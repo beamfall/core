@@ -23,6 +23,7 @@ import { enrollPathFor } from "../enroll/returnTo";
 import { AmbientRemotePage } from "../slideshow/AmbientRemotePage";
 import { SlideshowPage } from "../slideshow/SlideshowPage";
 import { useScreensaver } from "../slideshow/useScreensaver";
+import { HelpAboutPage } from "./about/HelpAboutPage";
 import { HiddenUndoNotice, useEngagementEvents } from "./actions";
 import { AccessEndedScreen } from "./components/AccessEndedScreen";
 import { SectionSkeleton } from "./components/HydratedSection";
@@ -358,6 +359,7 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
           <Route path="/mydata" element={<MyDataPage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/history" element={<HistoryPage />} />
+          <Route path="/about" element={<HelpAboutPage />} />
           <Route path="/playlists" element={<PlaylistsPage />} />
           <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />
           <Route path="/playlists/:playlistId" element={<PlaylistPage />} />
