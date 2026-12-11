@@ -170,6 +170,7 @@ export function PlayerTransport({
   serverQueueNextID,
   audioStage = false,
   listening,
+  sleepTimer,
   lyricsOpen = false,
   onLyricsOpenChange,
   shuffle,
@@ -249,6 +250,14 @@ export function PlayerTransport({
    * transport's layer so a press inside them keeps the sheet open.
    */
   listening?: (
+    container: React.RefObject<HTMLElement | null>,
+    side: "left" | "top",
+  ) => React.ReactNode;
+  /**
+   * The sleep timer row for an item without the audio stage (CORE-3696), drawn
+   * after the speed row. It portals into the transport's layer like `listening`.
+   */
+  sleepTimer?: (
     container: React.RefObject<HTMLElement | null>,
     side: "left" | "top",
   ) => React.ReactNode;
@@ -1362,6 +1371,7 @@ export function PlayerTransport({
                     </NativeSelect>
                   </label>
                 )}
+                {!audioStage && sleepTimer?.(layerRef, menuSide)}
                 <TransportMenu
                   label={t("audio")}
                   ariaLabel={t("audio")}

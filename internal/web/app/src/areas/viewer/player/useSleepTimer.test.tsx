@@ -39,7 +39,7 @@ function render(video: HTMLVideoElement, durationSeconds?: number) {
   return renderHook(() => useSleepTimer(ref, "m1", true, durationSeconds));
 }
 
-function startMinutes(hook: ReturnType<typeof render>, minutes: number) {
+function startMinutes(hook: Pick<ReturnType<typeof render>, "result">, minutes: number) {
   act(() =>
     hook.result.current.setTimer({
       kind: "minutes",
@@ -93,6 +93,49 @@ describe("useSleepTimer fade", () => {
     expect(video.paused).toBe(true);
     expect(video.volume).toBe(0.8);
     expect(hook.result.current.timer).toBeNull();
+  });
+
+  it("keeps a minutes timer across the next video, which it fades and pauses (CORE-3696)", () => {
+    const video = element();
+    const ref = { current: video };
+    const hook = renderHook(({ mediaID }) => useSleepTimer(ref, mediaID, true, 1800), {
+      initialProps: { mediaID: "episode-1" },
+    });
+    startMinutes(hook, 15);
+    advance(5 * 60_000);
+    hook.rerender({ mediaID: "episode-2" });
+    expect(hook.result.current.timer).toMatchObject({ kind: "minutes", minutes: 15 });
+    expect(hook.result.current.remaining).toBeCloseTo(10 * 60, 0);
+    advance(10 * 60_000);
+    expect(video.paused).toBe(true);
+    expect(video.volume).toBe(0.8);
+    expect(hook.result.current.timer).toBeNull();
+  });
+
+  it("ends an end-of-item timer when the next video starts, so that one plays on (CORE-3696)", () => {
+    const video = element();
+    const ref = { current: video };
+    const hook = renderHook(({ mediaID }) => useSleepTimer(ref, mediaID, true, 1800), {
+      initialProps: { mediaID: "episode-1" },
+    });
+    act(() => hook.result.current.setTimer({ kind: "item" }));
+    expect(hook.result.current.timer).toEqual({ kind: "item" });
+    hook.rerender({ mediaID: "episode-2" });
+    expect(hook.result.current.timer).toBeNull();
+    advance(30 * 60_000);
+    expect(video.paused).toBe(false);
+  });
+
+  it("stops counting when the timer is cancelled (CORE-3696)", () => {
+    const video = element();
+    const hook = render(video);
+    startMinutes(hook, 15);
+    expect(hook.result.current.remaining).toBeCloseTo(15 * 60, 0);
+    act(() => hook.result.current.setTimer(null));
+    expect(hook.result.current.remaining).toBeNull();
+    advance(20 * 60_000);
+    expect(video.paused).toBe(false);
+    expect(video.volume).toBe(0.8);
   });
 
   it("steps the volume finely enough to sound smooth", () => {
