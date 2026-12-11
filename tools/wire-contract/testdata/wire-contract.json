@@ -25095,6 +25095,11 @@
           "kind": "scalar"
         },
         {
+          "name": "partRole",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "path",
           "kind": "scalar"
         },
@@ -31275,6 +31280,10 @@
             "kind": "object",
             "children": [
               {
+                "name": "audioKbps",
+                "kind": "scalar"
+              },
+              {
                 "name": "bytes",
                 "kind": "scalar"
               },
@@ -31287,12 +31296,20 @@
                 "kind": "scalar"
               },
               {
+                "name": "videoKbps",
+                "kind": "scalar"
+              },
+              {
                 "name": "willTranscode",
                 "kind": "scalar"
               }
             ]
           },
           "children": [
+            {
+              "name": "audioKbps",
+              "kind": "scalar"
+            },
             {
               "name": "bytes",
               "kind": "scalar"
@@ -31303,6 +31320,10 @@
             },
             {
               "name": "quality",
+              "kind": "scalar"
+            },
+            {
+              "name": "videoKbps",
               "kind": "scalar"
             },
             {
@@ -89335,6 +89356,138 @@
         "method": "GET",
         "pattern": "/api/events",
         "note": "SSE event fanout: real-time server events for Console/Manage UIs"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/compat/handshake",
+        "note": "Client compatibility handshake (ADR-0063): a client posts its build contract and gets the server's decision. Without a credential the server answers decision=bootstrap and reads no body. decision is the closed vocabulary bootstrap|compatible|degraded|client-too-old|server-too-old|server-installation-inconsistent; decisionID is set only when the decision was recorded, and the client sends it back on later requests. A type T[] is a JSON array of T and integer[2] a [min, max] revision pair.",
+        "authorization": "optional-session",
+        "request": {
+          "contentType": "application/json",
+          "maxBodyBytes": 1048576,
+          "bodyFields": [
+            {
+              "name": "surface",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "appVersion",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "buildID",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "artifactHash",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "coreContractRevRange",
+              "type": "integer[2]",
+              "required": true
+            },
+            {
+              "name": "renderingContractRevRange",
+              "type": "integer[2]",
+              "required": true
+            },
+            {
+              "name": "renderingStamps",
+              "type": "string[]",
+              "required": false
+            },
+            {
+              "name": "fixedVocabularies",
+              "type": "string[]",
+              "required": false
+            },
+            {
+              "name": "requestedCapabilities",
+              "type": "string[]",
+              "required": false
+            },
+            {
+              "name": "developerAPIMajor",
+              "type": "integer",
+              "required": false
+            }
+          ]
+        },
+        "success": {
+          "status": 200,
+          "contentType": "application/json",
+          "fields": [
+            {
+              "name": "decision",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "decisionID",
+              "type": "string",
+              "required": false
+            },
+            {
+              "name": "reasonCode",
+              "type": "string",
+              "required": false
+            },
+            {
+              "name": "disabledCapabilities",
+              "type": "string[]",
+              "required": false
+            },
+            {
+              "name": "messageClass",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        "errors": [
+          {
+            "status": 400,
+            "messages": [
+              "invalid JSON body"
+            ]
+          },
+          {
+            "status": 401,
+            "messages": [
+              "invalid session"
+            ]
+          },
+          {
+            "status": 409,
+            "messages": [
+              "profile mismatch"
+            ]
+          },
+          {
+            "status": 413,
+            "messages": [
+              "request body too large"
+            ]
+          },
+          {
+            "status": 415,
+            "messages": [
+              "Content-Type must be application/json"
+            ]
+          },
+          {
+            "status": 503,
+            "messages": [
+              "device surface unavailable",
+              "compatibility policy changed; retry"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -90713,6 +90866,13 @@
                     "type": "number",
                     "optional": true
                   }
+                },
+                {
+                  "name": "partRole",
+                  "shape": {
+                    "type": "string",
+                    "optional": true
+                  }
                 }
               ]
             },
@@ -91458,6 +91618,13 @@
                         "name": "startSeconds",
                         "shape": {
                           "type": "number",
+                          "optional": true
+                        }
+                      },
+                      {
+                        "name": "partRole",
+                        "shape": {
+                          "type": "string",
                           "optional": true
                         }
                       }

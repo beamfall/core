@@ -21809,6 +21809,11 @@
         "kind": "scalar"
       },
       {
+        "name": "partRole",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "path",
         "kind": "scalar"
       },
@@ -27989,6 +27994,10 @@
           "kind": "object",
           "children": [
             {
+              "name": "audioKbps",
+              "kind": "scalar"
+            },
+            {
               "name": "bytes",
               "kind": "scalar"
             },
@@ -28001,12 +28010,20 @@
               "kind": "scalar"
             },
             {
+              "name": "videoKbps",
+              "kind": "scalar"
+            },
+            {
               "name": "willTranscode",
               "kind": "scalar"
             }
           ]
         },
         "children": [
+          {
+            "name": "audioKbps",
+            "kind": "scalar"
+          },
           {
             "name": "bytes",
             "kind": "scalar"
@@ -28017,6 +28034,10 @@
           },
           {
             "name": "quality",
+            "kind": "scalar"
+          },
+          {
+            "name": "videoKbps",
             "kind": "scalar"
           },
           {
