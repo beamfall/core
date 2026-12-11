@@ -78,8 +78,8 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 		{name: "unknown parent", parent: "missing", sequence: "2", index: 1, message: "parentKey was not returned by the previous level"},
 		{name: "invalid parent", parent: "a/b", sequence: "2", index: 1, message: "invalid parentKey"},
 		{name: "empty parent", parent: "", sequence: "2", index: 1, message: "invalid parentKey"},
-		{name: "ordinal not under parent", parent: "0", sequence: "2", index: 9, message: "ordinal is not a row under parentKey"},
-		{name: "parent without ordinal", parent: "0", message: "parentKey needs a sequence or index"},
+		{name: "ordinal not under parent", parent: "0", sequence: "2", index: 9, message: "parent row has no valid ordinal for this level"},
+		{name: "parent without ordinal", parent: "0", message: "parent row has no valid ordinal for this level"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, query := range []string{fixMatchParentPreviewQuery, fixMatchParentMutation} {
