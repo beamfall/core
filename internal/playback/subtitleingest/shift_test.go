@@ -120,3 +120,26 @@ func BenchmarkWebVTTSanitizeAndShift(b *testing.B) {
 		ShiftWebVTT(SanitizeWebVTT(vtt), 750)
 	}
 }
+
+func TestParseVTTTimestampFractionIsOneToThreeDigits(t *testing.T) {
+	cases := []struct {
+		in     string
+		want   int64
+		wantOK bool
+	}{
+		{"00:00:01.5", 1500, true},
+		{"00:00:01.50", 1500, true},
+		{"00:00:01.500", 1500, true},
+		{"00:00:01.5009", 0, false},
+		{"00:00:01.500xyz", 0, false},
+		{"00:00:01.-5", 0, false},
+		{"00:00:01.+5", 0, false},
+		{"00:00:01.", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := parseVTTTimestamp(tc.in)
+		if ok != tc.wantOK || got != tc.want {
+			t.Errorf("parseVTTTimestamp(%q) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}

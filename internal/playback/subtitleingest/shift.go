@@ -127,6 +127,9 @@ func parseVTTTimestamp(ts string) (int64, bool) {
 	}
 	millis := total * 1000
 	if hasFrac {
+		if !validVTTFraction(frac) {
+			return 0, false
+		}
 		value, err := strconv.ParseInt(padMillis(frac), 10, 64)
 		if err != nil {
 			return 0, false
@@ -139,12 +142,23 @@ func parseVTTTimestamp(ts string) (int64, bool) {
 	return millis, true
 }
 
-// padMillis normalises a fractional second to exactly three digits, truncating
-// or zero-padding as needed.
-func padMillis(frac string) string {
-	if len(frac) >= 3 {
-		return frac[:3]
+// validVTTFraction reports whether a fractional second is 1-3 ASCII digits.
+// A WebVTT timestamp carries exactly three; longer, signed or non-digit
+// fractions are rejected rather than truncated.
+func validVTTFraction(frac string) bool {
+	if len(frac) == 0 || len(frac) > 3 {
+		return false
 	}
+	for i := 0; i < len(frac); i++ {
+		if frac[i] < '0' || frac[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// padMillis zero-pads a validated 1-3 digit fractional second to three digits.
+func padMillis(frac string) string {
 	return frac + strings.Repeat("0", 3-len(frac))
 }
 
