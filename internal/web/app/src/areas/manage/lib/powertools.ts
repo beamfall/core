@@ -6,11 +6,9 @@
 // manage area (Allowed Paths) rather than the shared lib/graphql so the powertools
 // wiring stays self-contained.
 //
-// Degrades gracefully: the convert *enqueue* field is not part of the current wire
-// surface, so enqueueConvertJob reports `available: false` instead of throwing when
-// the server rejects an unknown mutation field. Queue + progress monitoring works
-// off the existing job substrate regardless.
-import { ApiError, graphql } from "@/lib/api";
+// Core serves no convert-enqueue mutation (CORE-3810), so only queue + progress
+// monitoring is wired, off the existing job substrate.
+import { graphql } from "@/lib/api";
 import { fetchJobs } from "@/lib/graphql";
 import type { BatchResultInfo, JobInfo } from "@/lib/graphql/types";
 import type { StringKey } from "@/strings";
@@ -36,54 +34,6 @@ export const CONVERT_PRESETS: readonly ConvertPreset[] = [
 export async function fetchConvertJobs(): Promise<JobInfo[]> {
   const jobs = await fetchJobs();
   return jobs.filter((job) => job.kind === CONVERT_JOB_KIND);
-}
-
-export interface EnqueueConvertResult {
-  /** false when this server has no convert-enqueue field — the UI degrades. */
-  available: boolean;
-  job?: JobInfo;
-}
-
-const ENQUEUE_CONVERT_MUTATION =
-  "mutation EnqueueConvertJob($libraryID: String!, $srcPath: String!, $profile: String!) { enqueueConvertJob(libraryID: $libraryID, srcPath: $srcPath, profile: $profile) { id kind status progress { current total } } }";
-
-/**
- * Ask the server to enqueue a convert-to-managed-file job. The enqueue field is
- * not part of every server's wire surface; when it is missing the GraphQL layer
- * reports an unknown-field error (HTTP 200 with `errors`, surfaced as ApiError).
- * We treat that one case as `available: false` so the Console surface degrades to
- * monitoring-only rather than showing a hard error. Any other failure rethrows.
- */
-export async function enqueueConvertJob(
-  libraryID: string,
-  srcPath: string,
-  profile: string,
-): Promise<EnqueueConvertResult> {
-  try {
-    const data = await graphql<{ enqueueConvertJob: JobInfo }>(ENQUEUE_CONVERT_MUTATION, {
-      libraryID,
-      srcPath,
-      profile,
-    });
-    return { available: true, job: data.enqueueConvertJob };
-  } catch (err) {
-    if (err instanceof ApiError && isUnknownFieldError(err)) {
-      return { available: false };
-    }
-    throw err;
-  }
-}
-
-/** A GraphQL "unknown field / cannot query" error means the seam is unwired. */
-function isUnknownFieldError(err: ApiError): boolean {
-  const message = err.message.toLowerCase();
-  return (
-    message.includes("enqueueconvertjob") &&
-    (message.includes("unknown") ||
-      message.includes("cannot query") ||
-      message.includes("unsupported") ||
-      message.includes("no field"))
-  );
 }
 
 /** One file targeted by a batch rename: its managed path and proposed new basename. */

@@ -27,9 +27,7 @@ var (
 // webUnservedFields are top-level fields the web source names that core does
 // not serve, each with its owner ticket. The dispatcher already refuses them
 // as unknown; they stay listed so a new one fails here.
-var webUnservedFields = map[string]string{
-	"enqueueconvertjob": "CORE-3810",
-}
+var webUnservedFields = map[string]string{}
 
 // TestWebClientDocumentsUseOnlyDeclaredShape is the CORE-2878 client proof
 // for the web app: every GraphQL document the shipped web source spells out
