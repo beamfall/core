@@ -52,7 +52,8 @@
     ],
     "timeline": {
       "durationSeconds": 90
-    }
+    },
+    "title": "Archive Media"
   },
   "playerSpec": {
     "audioStage": {

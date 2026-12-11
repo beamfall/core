@@ -793,6 +793,11 @@
       "tier": "session"
     },
     {
+      "field": "librarytypes",
+      "effect": "read",
+      "tier": "admin"
+    },
+    {
       "field": "linkmediarelation",
       "effect": "write",
       "tier": "session"
@@ -9497,6 +9502,43 @@
           "elem": {
             "kind": "scalar"
           }
+        },
+        {
+          "name": "setupRefused",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "code",
+                "kind": "scalar"
+              },
+              {
+                "name": "field",
+                "kind": "scalar"
+              },
+              {
+                "name": "index",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "code",
+              "kind": "scalar"
+            },
+            {
+              "name": "field",
+              "kind": "scalar"
+            },
+            {
+              "name": "index",
+              "kind": "scalar"
+            }
+          ]
         },
         {
           "name": "showOnHome",
@@ -19973,6 +20015,665 @@
         {
           "name": "total",
           "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "librarytypes",
+      "kind": "list",
+      "elem": {
+        "kind": "object",
+        "children": [
+          {
+            "name": "description",
+            "kind": "map",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "displayName",
+            "kind": "map",
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "familyScope",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "group",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "icon",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "pluginID",
+            "kind": "scalar"
+          },
+          {
+            "name": "setup",
+            "kind": "object",
+            "children": [
+              {
+                "name": "fields",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "advanced",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "default",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "description",
+                      "kind": "map",
+                      "optional": true,
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "label",
+                      "kind": "map",
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "maxItems",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "maxLength",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "options",
+                      "kind": "list",
+                      "optional": true,
+                      "nullable": true,
+                      "elem": {
+                        "kind": "object",
+                        "children": [
+                          {
+                            "name": "label",
+                            "kind": "map",
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "value",
+                            "kind": "scalar"
+                          }
+                        ]
+                      },
+                      "children": [
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "value",
+                          "kind": "scalar"
+                        }
+                      ]
+                    },
+                    {
+                      "name": "pattern",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "required",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "search",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "secret",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "type",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "visibleWhen",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "equals",
+                          "kind": "scalar"
+                        },
+                        {
+                          "name": "field",
+                          "kind": "scalar"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "advanced",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "default",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "description",
+                    "kind": "map",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "label",
+                    "kind": "map",
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "maxItems",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "maxLength",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "options",
+                    "kind": "list",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "object",
+                      "children": [
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "value",
+                          "kind": "scalar"
+                        }
+                      ]
+                    },
+                    "children": [
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "value",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "pattern",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "required",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "search",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "secret",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "type",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "visibleWhen",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "equals",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "field",
+                        "kind": "scalar"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "folderHelp",
+                "kind": "map",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "folderLabel",
+                "kind": "map",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "folders",
+                "kind": "object",
+                "children": [
+                  {
+                    "name": "max",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "min",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "kind",
+                "kind": "scalar"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "name": "description",
+          "kind": "map",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "displayName",
+          "kind": "map",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "familyScope",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "group",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "icon",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "pluginID",
+          "kind": "scalar"
+        },
+        {
+          "name": "setup",
+          "kind": "object",
+          "children": [
+            {
+              "name": "fields",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "object",
+                "children": [
+                  {
+                    "name": "advanced",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "default",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "description",
+                    "kind": "map",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "label",
+                    "kind": "map",
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "maxItems",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "maxLength",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "options",
+                    "kind": "list",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "object",
+                      "children": [
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "value",
+                          "kind": "scalar"
+                        }
+                      ]
+                    },
+                    "children": [
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "value",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "pattern",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "required",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "search",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "secret",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "type",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "visibleWhen",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "equals",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "field",
+                        "kind": "scalar"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "name": "advanced",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "default",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "description",
+                  "kind": "map",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
+                  "name": "label",
+                  "kind": "map",
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
+                  "name": "maxItems",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "maxLength",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "options",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "value",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "label",
+                      "kind": "map",
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "value",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
+                  "name": "pattern",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "required",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "search",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "secret",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "type",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "visibleWhen",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "equals",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "field",
+                      "kind": "scalar"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "folderHelp",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "folderLabel",
+              "kind": "map",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "folders",
+              "kind": "object",
+              "children": [
+                {
+                  "name": "max",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "min",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            }
+          ]
         }
       ]
     },
@@ -86994,6 +87695,10 @@
         "effect": "read"
       },
       {
+        "field": "librarytypes",
+        "effect": "read"
+      },
+      {
         "field": "livesessions",
         "effect": "read"
       },
@@ -88831,6 +89536,44 @@
             },
             "optional": true
           }
+        },
+        {
+          "name": "retryOf",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "streamID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "failure",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "positionSeconds",
+                "shape": {
+                  "type": "number",
+                  "optional": true
+                }
+              },
+              {
+                "name": "excludeKinds",
+                "shape": {
+                  "type": "array",
+                  "element": {
+                    "type": "string"
+                  },
+                  "optional": true
+                }
+              }
+            ],
+            "optional": true
+          }
         }
       ]
     },
@@ -88867,6 +89610,46 @@
           "name": "reason",
           "shape": {
             "type": "string",
+            "optional": true
+          }
+        },
+        {
+          "name": "recovery",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "outcome",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "retryable",
+                "shape": {
+                  "type": "boolean"
+                }
+              },
+              {
+                "name": "retryAfterSeconds",
+                "shape": {
+                  "type": "integer",
+                  "optional": true
+                }
+              },
+              {
+                "name": "action",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "messageKey",
+                "shape": {
+                  "type": "string"
+                }
+              }
+            ],
             "optional": true
           }
         },
@@ -90837,6 +91620,215 @@
             "type": "timestamp"
           }
         }
+      ]
+    },
+    "recovery": {
+      "outcomeHeader": "Beamfall-Playback-Outcome",
+      "actions": [
+        "retry",
+        "refresh-token",
+        "renegotiate",
+        "reacquire",
+        "reauthenticate",
+        "stop"
+      ],
+      "outcomes": [
+        {
+          "outcome": "unknown",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackFailedUnknown"
+        },
+        {
+          "outcome": "media-unavailable",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackMediaUnavailable",
+          "byteRouteStatus": 404
+        },
+        {
+          "outcome": "media-file-unavailable",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackMediaFileUnavailable"
+        },
+        {
+          "outcome": "media-source-incomplete",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackMediaSourceIncomplete"
+        },
+        {
+          "outcome": "transcode-disallowed",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackTranscodeDisallowed"
+        },
+        {
+          "outcome": "stream-limit-reached",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackStreamLimitReached"
+        },
+        {
+          "outcome": "transcode-capacity-reached",
+          "retryable": true,
+          "retryAfterSeconds": 10,
+          "action": "retry",
+          "messageKey": "playbackTranscodeCapacityReached",
+          "byteRouteStatus": 503
+        },
+        {
+          "outcome": "dolby-vision-p5-transcode-unavailable",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackDolbyVisionUnavailable"
+        },
+        {
+          "outcome": "hdr-tone-map-disabled",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackHdrToneMapDisabled"
+        },
+        {
+          "outcome": "hdr-tone-map-unverified",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackHdrToneMapUnavailable"
+        },
+        {
+          "outcome": "live-stream-unavailable",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackLiveStreamUnavailable"
+        },
+        {
+          "outcome": "live-source-unavailable",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackLiveSourceUnavailable"
+        },
+        {
+          "outcome": "live-tune-limit",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackLiveTuneLimit"
+        },
+        {
+          "outcome": "feed-stream-unavailable",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackFeedStreamUnavailable"
+        },
+        {
+          "outcome": "access-schedule-ended",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackAccessScheduleEnded",
+          "byteRouteStatus": 403
+        },
+        {
+          "outcome": "session-invalid",
+          "retryable": false,
+          "action": "reauthenticate",
+          "messageKey": "playbackSessionInvalid"
+        },
+        {
+          "outcome": "token-expired",
+          "retryable": true,
+          "action": "refresh-token",
+          "messageKey": "playbackTokenExpired",
+          "byteRouteStatus": 401
+        },
+        {
+          "outcome": "token-invalid",
+          "retryable": true,
+          "action": "refresh-token",
+          "messageKey": "playbackTokenInvalid",
+          "byteRouteStatus": 401
+        },
+        {
+          "outcome": "source-ended",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackSourceEndsEarly",
+          "byteRouteStatus": 404
+        },
+        {
+          "outcome": "stream-file-unknown",
+          "retryable": true,
+          "action": "renegotiate",
+          "messageKey": "playbackStreamFileUnknown",
+          "byteRouteStatus": 404
+        },
+        {
+          "outcome": "stale-generation",
+          "retryable": true,
+          "action": "reacquire",
+          "messageKey": "playbackStaleGeneration",
+          "byteRouteStatus": 409
+        },
+        {
+          "outcome": "stream-revoked",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackStreamRevoked",
+          "byteRouteStatus": 410
+        },
+        {
+          "outcome": "session-reaped",
+          "retryable": true,
+          "action": "reacquire",
+          "messageKey": "playbackSessionReaped",
+          "byteRouteStatus": 410
+        },
+        {
+          "outcome": "session-preempted",
+          "retryable": false,
+          "action": "stop",
+          "messageKey": "playbackSessionPreempted",
+          "byteRouteStatus": 410
+        },
+        {
+          "outcome": "stream-not-ready",
+          "retryable": true,
+          "retryAfterSeconds": 2,
+          "action": "retry",
+          "messageKey": "playbackStreamNotReady",
+          "byteRouteStatus": 503
+        },
+        {
+          "outcome": "encoder-failed",
+          "retryable": true,
+          "action": "renegotiate",
+          "messageKey": "playbackEncoderFailed",
+          "byteRouteStatus": 503
+        },
+        {
+          "outcome": "stall-timeout",
+          "retryable": true,
+          "action": "renegotiate",
+          "messageKey": "playbackStallTimeout",
+          "clientObserved": true
+        },
+        {
+          "outcome": "decode-failed",
+          "retryable": true,
+          "action": "renegotiate",
+          "messageKey": "playbackDecodeFailed",
+          "clientObserved": true
+        }
+      ],
+      "fixtures": [
+        "internal/conformance/playback-recovery-v1.json",
+        "internal/conformance/playback-reason-keys.json"
+      ],
+      "notes": [
+        "outcomes is the closed playback failure vocabulary. A client treats an outcome it does not know as unknown. playbackInfo reason stays free text for decision explanations; clients branch on recovery.outcome and recovery.action, never on reason or on an HTTP status alone.",
+        "recovery is attached to a playbackInfo response whose decision is unavailable. Every non-2xx /api/media/* response carries the outcome in the Beamfall-Playback-Outcome header, answers with the outcome's byteRouteStatus, and adds Retry-After (seconds) when retryAfterSeconds is set. 410 is split into stream-revoked (final), session-reaped (reacquire) and session-preempted (final); 401 into token-expired and token-invalid (one token refresh, then stop).",
+        "Outcomes marked clientObserved never come from the server: a client reports them in retryOf.failure. A Library or Reveal relock answers media-unavailable, exactly as content that does not exist (ARCHITECTURE §6); there is no relocked outcome.",
+        "Action renegotiate: try the next entry of streams first; when none is left, POST /api/playback-info again with retryOf {streamID, failure, positionSeconds, excludeKinds}. The server walks a downward-only ladder (ADR-0010) and mints a fresh Stream Token; at most one renegotiation per item. Action reacquire follows the ADR-0223 limits: one per successor generation and at most two within 30 seconds before a visible failure.",
+        "Rollout: this version publishes the contract only. The server attaches recovery, sends the outcome header and honours retryOf after the consumers repin; until then it negotiates as if retryOf were absent. playback-recovery-v1.json holds the shared timing and limits and the state-machine cases; playback-reason-keys.json maps every outcome to its messageKey and English source copy."
       ]
     }
   },
