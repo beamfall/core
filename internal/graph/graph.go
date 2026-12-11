@@ -6244,6 +6244,10 @@ type MediaInfo struct {
 	// media(id) and mediaRelations reads, omitted when the item carries no
 	// artwork.
 	ArtworkSlots map[string]string `json:"artworkSlots,omitempty"`
+	// MotionPart is an image's paired motion clip (a Live Photo's motion
+	// half, CORE-2987), nil when it has none or the viewer cannot see it.
+	// Filled only by the media(id) read.
+	MotionPart *MotionPartInfo `json:"motionPart,omitempty"`
 	// Credits lists the Entities linked to this Media item through the owning
 	// plugin's Media-targeted relations, in declaration order; filled only by
 	// the media(id) read.
@@ -6350,6 +6354,7 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.DurationSeconds = media.DurationSeconds
 	info.MediaClass = string(media.Class)
 	info.LibraryID = string(media.LibraryID)
+	info.MotionPart = h.mediaMotionPart(ctx, scope, media)
 	if live, err := h.store.MediaIsLive(ctx, media.ID); err == nil {
 		info.Live = live
 	}
