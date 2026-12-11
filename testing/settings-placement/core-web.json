@@ -1,0 +1,359 @@
+{
+  "version": 1,
+  "surface": "core-web",
+  "note": "GCR-031-B1 core-web projection for GCR-031-B5; vocabularies per ADR-0172 section 2",
+  "records": [
+    {
+      "id": "viewer.scheme",
+      "surface": "core-web",
+      "category": "appearance",
+      "scope": "device",
+      "storageClass": "localStorage",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.themePreset",
+      "surface": "core-web",
+      "category": "appearance",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.experienceLaunch",
+      "surface": "core-web",
+      "category": "discovery-home",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.autoSkipIntro",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.autoSkipRecap",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.autoSkipCredits",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.autoSkipAd",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.playbackSpeedDefault",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.stillWatchingAfter",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.prePlayEnabled",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.prePlayExtras",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.trimSilence",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.smartRewind",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.skipBack",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.skipForward",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.downstreamAudio",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.hideWatched",
+      "surface": "core-web",
+      "category": "library-browsing",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.showUnplayedDetails",
+      "surface": "core-web",
+      "category": "library-browsing",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.offlinePackReclaimWatched",
+      "surface": "core-web",
+      "category": "downloads-offline",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.reduceMotion",
+      "surface": "core-web",
+      "category": "accessibility",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.recommendOptIn",
+      "surface": "core-web",
+      "category": "discovery-home",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.overview",
+      "surface": "core-web",
+      "category": "scheduler-maintenance",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.operations",
+      "surface": "core-web",
+      "category": "scheduler-maintenance",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.sessions",
+      "surface": "core-web",
+      "category": "transcoding-playback",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.history",
+      "surface": "core-web",
+      "category": "logging",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.stalls",
+      "surface": "core-web",
+      "category": "transcoding-playback",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.health",
+      "surface": "core-web",
+      "category": "library-scanning",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.activity",
+      "surface": "core-web",
+      "category": "logging",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.logs",
+      "surface": "core-web",
+      "category": "logging",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.libraries",
+      "surface": "core-web",
+      "category": "library-scanning",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.plugins",
+      "surface": "core-web",
+      "category": "plugins",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.plugin-store",
+      "surface": "core-web",
+      "category": "plugins",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.access",
+      "surface": "core-web",
+      "category": "auth-users-profiles",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.schedules",
+      "surface": "core-web",
+      "category": "scheduler-maintenance",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.remote",
+      "surface": "core-web",
+      "category": "network-remote-access",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.api",
+      "surface": "core-web",
+      "category": "security",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.webhooks",
+      "surface": "core-web",
+      "category": "notifications",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.jellyfin-compat",
+      "surface": "core-web",
+      "category": "network-remote-access",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.backups",
+      "surface": "core-web",
+      "category": "backup",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.retention",
+      "surface": "core-web",
+      "category": "storage-paths",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.identification",
+      "surface": "core-web",
+      "category": "library-scanning",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.migrate",
+      "surface": "core-web",
+      "category": "backup",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.updates",
+      "surface": "core-web",
+      "category": "scheduler-maintenance",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
+      "id": "console.config",
+      "surface": "core-web",
+      "category": "storage-paths",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    }
+  ]
+}
