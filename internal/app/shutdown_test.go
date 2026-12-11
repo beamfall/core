@@ -147,6 +147,189 @@ func TestRunShutdownRepeatedlyJoinsWorkers(t *testing.T) {
 	}
 }
 
+func TestRunShutdownWithIdleEventStreamExitsPromptly(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Addr = "127.0.0.1:0"
+	cfg.Discovery.Enabled = false
+	cfg.SeedDevelopmentData = true
+	beamfall, err := New(context.Background(), cfg, discardLogger(), nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- beamfall.Run(ctx) }()
+	addrCtx, stopWaiting := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stopWaiting()
+	addr := beamfall.Addr(addrCtx)
+	if addr == "" {
+		cancel()
+		t.Fatal("server did not bind a listener")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/api/events", nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Beamfall-Session", "session-default")
+	req.Header.Set("X-Beamfall-Device", "device-tv")
+	req.Header.Set("X-Beamfall-Device-Secret", "dev-tv-secret")
+	client := &http.Client{}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatalf("GET /api/events: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		cancel()
+		t.Fatalf("GET /api/events status = %d, want 200", resp.StatusCode)
+	}
+
+	started := time.Now()
+	cancel()
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatalf("Run did not exit promptly with an idle SSE stream (still blocked after %v)", time.Since(started))
+	}
+	if elapsed := time.Since(started); elapsed >= 3*time.Second {
+		t.Fatalf("Run shutdown took %v with an idle SSE stream, want < 3s", elapsed)
+	}
+	assertShutdownStoreClosed(t, beamfall)
+}
+
+func TestDrainHTTPServerClosesIdleEventStreamWhileDrainingInFlightRequest(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Addr = "127.0.0.1:0"
+	cfg.Discovery.Enabled = false
+	cfg.SeedDevelopmentData = true
+	beamfall, err := New(context.Background(), cfg, discardLogger(), nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = beamfall.Close() })
+
+	inFlightStarted := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	inFlightCompleted := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseInFlight:
+		default:
+			close(releaseInFlight)
+		}
+	})
+
+	appHandler := beamfall.Handler()
+	server := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/slow-inflight" {
+				close(inFlightStarted)
+				<-releaseInFlight
+				w.WriteHeader(http.StatusNoContent)
+				close(inFlightCompleted)
+				return
+			}
+			appHandler.ServeHTTP(w, r)
+		}),
+	}
+	server.RegisterOnShutdown(beamfall.server.CloseEventStreams)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	serveErr := make(chan error, 1)
+	go func() {
+		err := server.Serve(listener)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serveErr <- err
+	}()
+
+	client := &http.Client{}
+	defer client.CloseIdleConnections()
+
+	sseReq, err := http.NewRequest(http.MethodGet, "http://"+listener.Addr().String()+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseReq.Header.Set("X-Beamfall-Session", "session-default")
+	sseReq.Header.Set("X-Beamfall-Device", "device-tv")
+	sseReq.Header.Set("X-Beamfall-Device-Secret", "dev-tv-secret")
+	sseResp, err := client.Do(sseReq)
+	if err != nil {
+		t.Fatalf("GET /api/events: %v", err)
+	}
+	defer func() { _ = sseResp.Body.Close() }()
+	if sseResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/events status = %d, want 200", sseResp.StatusCode)
+	}
+
+	slowErr := make(chan error, 1)
+	slowStatus := make(chan int, 1)
+	go func() {
+		resp, err := client.Get("http://" + listener.Addr().String() + "/slow-inflight") //nolint:noctx // test controls handler completion via releaseInFlight
+		if err != nil {
+			slowErr <- err
+			return
+		}
+		_ = resp.Body.Close()
+		slowStatus <- resp.StatusCode
+		slowErr <- nil
+	}()
+	waitForShutdownSignal(t, inFlightStarted, "in-flight request did not reach the handler")
+
+	type drainResult struct {
+		forced bool
+		err    error
+	}
+	drained := make(chan drainResult, 1)
+	go func() {
+		forced, err := drainHTTPServer(server, serveErr, 5*time.Second)
+		drained <- drainResult{forced: forced, err: err}
+	}()
+
+	// Shutdown must not wait out the 5s bound for the idle SSE stream, yet it
+	// must still wait for the real in-flight request rather than cutting it off.
+	assertShutdownBodyEnded(t, sseResp.Body)
+	select {
+	case res := <-drained:
+		t.Fatalf("drainHTTPServer returned (%+v) before the real in-flight request finished", res)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseInFlight)
+	waitForShutdownSignal(t, inFlightCompleted, "in-flight request did not finish during graceful drain")
+	if err := <-slowErr; err != nil {
+		t.Fatalf("in-flight request failed during graceful drain: %v", err)
+	}
+	if code := <-slowStatus; code != http.StatusNoContent {
+		t.Fatalf("in-flight status = %d, want 204", code)
+	}
+
+	select {
+	case res := <-drained:
+		if res.err != nil {
+			t.Fatalf("drainHTTPServer: %v", res.err)
+		}
+		if res.forced {
+			t.Fatal("drainHTTPServer forced a close even though the SSE stream exited and the in-flight request finished")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("drainHTTPServer did not return promptly after in-flight request completed")
+	}
+	assertShutdownPortReleased(t, listener.Addr().String())
+}
+
 // A worker that never returns must cost a bounded delay, not the whole
 // shutdown: the durable checkpoint and the store close are what an operator
 // loses when the join stalls, so both still run past the bound.

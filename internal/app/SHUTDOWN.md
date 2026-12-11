@@ -19,6 +19,7 @@ outlives cancellation.
 | Jobs, playback, webhook, scrobble, integration workers | `App.Run` via `jobsCtx` | `cancelJobs`, then a bounded join of the worker group |
 | Watcher, playback sessions, archive root | `App` | `checkpointRuntimeState`, while the store is still open |
 | Store | `App` | `store.Close`, last |
+| LAN mDNS advertisement | `App.Run` | `discovery.Advertiser.Stop`, deferred, bounded by `discovery.stopBound` |
 
 `App.Run` is fenced to one owner: it binds the listener, closes the address
 latch, and closes the store, so a second `Run` is refused rather than allowed to
@@ -28,8 +29,8 @@ the in-process harness pattern — replays harmlessly.
 ## Order
 
 `drainHTTPServer` runs first, on the `ctx.Done` path in `App.Run`: no request may
-enter while jobs are being joined. `shutdownSequence.run` then executes, in this
-order and no other:
+enter while jobs are being joined. The deferred discovery stop withdraws the LAN
+advert next. `shutdownSequence.run` then executes, in this order and no other:
 
 1. `stopClaims` — background claim acceptance ends.
 2. graceful drain window — an in-flight job handler finishes its own durable
@@ -45,13 +46,21 @@ order and no other:
 Every wait is bounded, because an unbounded one converts a stalled subsystem
 into a process that never exits and never releases its port:
 
-- `httpDrainBound` caps the graceful HTTP drain. A media byte route streams
-  without a write deadline, so waiting for one to finish is unbounded by
-  construction; a connection still live at the bound is closed outright. The
-  forced close is an ordinary outcome, logged, not an error.
+- `httpDrainBound` caps the graceful HTTP drain. Long-lived SSE event streams
+  (`/api/events`, `/v1/events`) are closed immediately via
+  `http.Server.RegisterOnShutdown(Server.CloseEventStreams)` so idle browser or
+  client streams do not stall shutdown for the full bound, while real in-flight
+  requests still drain within it. A media byte route streams without a write
+  deadline, so waiting for one to finish is unbounded by construction; a
+  connection still live at the bound is closed outright. The forced close is an
+  ordinary outcome, logged, not an error.
 - `workerJoinBound` caps the worker join. Past it, `errWorkerJoinTimedOut` is
   reported and phases 5 and 6 still run — the durable checkpoint and the store
   close are what an operator loses when shutdown stalls.
+- `discovery.stopBound` caps mDNS deregistration. `brutella/dnssd` holds its
+  responder lock across a multicast probe write that ignores cancellation, so
+  an unbounded wait cost ~30s per stop on a wildcard bind (CORE-2160). Past the
+  bound the responder goroutine is abandoned and a warning is logged.
 - `nodehostd.handshakeTimeout` caps a single node connection exchange, and
   `nodehostd.Server.Shutdown` does not wait it out: it closes every live
   connection first, then joins.
