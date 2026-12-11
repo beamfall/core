@@ -32,6 +32,7 @@ const (
 	errPartEditPartsText     = "the Parts must belong to the Media"
 	errPartEditMovedText     = "a Part in this edit has since moved or gone missing; edit it back first"
 	errPartEditSlotTakenText = "another file now holds one of this edit's Part positions"
+	errPartEditMotionText    = "a Media with a motion Part cannot have its Parts edited"
 )
 
 // partSlot is where one file sat: its Media, Version, Part position and pin.
@@ -633,7 +634,7 @@ func partEditMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, request, live 
 // livePartsTx lists a Media's available Parts in timeline order.
 func livePartsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]partSlot, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT content_fingerprint, version_label, part_ordinal, part_pinned FROM media_file
+		SELECT content_fingerprint, version_label, part_ordinal, part_pinned, part_role FROM media_file
 		WHERE media_id = ? AND missing_at_ms IS NULL
 		ORDER BY version_label, part_ordinal, rowid
 	`, id)
@@ -641,17 +642,25 @@ func livePartsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]partSlot, error
 		return nil, err
 	}
 	var parts []partSlot
+	motion := false
 	for rows.Next() {
 		part := partSlot{MediaID: id}
 		var pinned int
-		if err := rows.Scan(&part.Fingerprint, &part.Version, &part.Ordinal, &pinned); err != nil {
+		var role string
+		if err := rows.Scan(&part.Fingerprint, &part.Version, &part.Ordinal, &pinned, &role); err != nil {
 			return nil, errors.Join(err, rows.Close())
 		}
 		part.Pinned = pinned != 0
+		motion = motion || role != ""
 		parts = append(parts, part)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
+	}
+	if motion {
+		// A motion Part is no sequential Part (ADR-0045 amendment A.1), so
+		// combine, split and reorder leave its Media alone.
+		return nil, ValidationError(errPartEditMotionText)
 	}
 	if len(parts) == 0 {
 		return nil, ValidationError("the Media has no available Parts")
@@ -694,7 +703,7 @@ func placePartsTx(ctx context.Context, tx *sql.Tx, slots []partSlot) error {
 	}
 	for _, slot := range slots {
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE media_file SET media_id = ?, version_label = ?, part_ordinal = ?, part_pinned = ?
+			UPDATE media_file SET media_id = ?, version_label = ?, part_ordinal = ?, part_pinned = ?, part_role = ''
 			WHERE content_fingerprint = ?
 		`, slot.MediaID, slot.Version, slot.Ordinal, boolInt(slot.Pinned), slot.Fingerprint); err != nil {
 			if isUniqueConstraint(err) {

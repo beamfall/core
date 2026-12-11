@@ -155,6 +155,9 @@ type ManifestFile struct {
 	ContentFingerprint string `json:"contentFingerprint"`
 	VersionLabel       string `json:"versionLabel,omitempty"`
 	PartOrdinal        int    `json:"partOrdinal"`
+	// PartRole is omitted for an ordinary Part and "motion" for a still's
+	// companion clip (ADR-0045 amendment A.1), so a re-import can pair them.
+	PartRole string `json:"partRole,omitempty"`
 }
 
 // ManifestField is one plugin-declared Media field carried verbatim (EXIF,
@@ -290,6 +293,7 @@ func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (Man
 			ContentFingerprint: fmt.Sprintf("sha256:%x", sha256.Sum256(plain)),
 			VersionLabel:       f.VersionLabel,
 			PartOrdinal:        f.PartOrdinal,
+			PartRole:           f.PartRole,
 		})
 	}
 

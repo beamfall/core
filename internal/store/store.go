@@ -668,6 +668,11 @@ type MediaFile struct {
 	// PartOrdinal orders the Parts of one Version into a single timeline
 	// (0, 1, 2, …). 0 is the sole Part of a single-file Version.
 	PartOrdinal int
+	// PartRole is the Part's role in its Version (ADR-0045 amendment A.1):
+	// "" for a primary or sequential-timeline Part, PartRoleMotion for the short
+	// companion clip of a still at PartOrdinal 1, which no sequential timeline
+	// includes.
+	PartRole string
 	// OSHash is the OpenSubtitles-style 64-bit content hash as a lowercase
 	// 16-hex string; "" until a scan computes it.
 	OSHash string
@@ -3497,7 +3502,7 @@ func (s *Store) SetMultiPartMediaDuration(ctx context.Context, id MediaID, secon
 	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE media SET duration_seconds = ?
 		WHERE id = ? AND duration_seconds <> ? AND trashed_at_ms IS NULL
-		  AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.media_id = media.id AND mf.missing_at_ms IS NULL AND mf.part_ordinal > 0)
+		  AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.media_id = media.id AND mf.missing_at_ms IS NULL AND mf.part_ordinal > 0 AND mf.part_role = '')
 	`, seconds, id, seconds)
 	if err != nil {
 		return false, err
@@ -3571,7 +3576,7 @@ func (s *Store) SetProbedMediaDuration(ctx context.Context, libraryID LibraryID,
 			WHERE f.content_fingerprint = ? AND f.path = ? AND f.missing_at_ms IS NULL
 			  AND NOT EXISTS (
 				SELECT 1 FROM media_file p
-				WHERE p.media_id = media.id AND p.version_label = f.version_label AND p.part_ordinal > 0
+				WHERE p.media_id = media.id AND p.version_label = f.version_label AND p.part_ordinal > 0 AND p.part_role = ''
 			  )
 		  )
 	`, id, seconds, id, libraryID, fingerprint, path)

@@ -329,7 +329,7 @@ func (s *Store) MediaVersionHasAdditionalParts(ctx context.Context, id MediaID, 
 	}
 	var multipart bool
 	err = plane.reader.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM media_file WHERE media_id = ? AND version_label = ? AND part_ordinal > 0
+		SELECT 1 FROM media_file WHERE media_id = ? AND version_label = ? AND part_ordinal > 0 AND part_role = ''
 	)`, id, label).Scan(&multipart)
 	return multipart, err
 }
@@ -600,7 +600,7 @@ func (s *Store) MediaVersionPartCount(ctx context.Context, id MediaID, versionLa
 	}
 	var parts int
 	err = plane.reader.QueryRowContext(ctx,
-		"SELECT COUNT(DISTINCT part_ordinal) FROM media_file WHERE media_id = ? AND version_label = ?", id, versionLabel,
+		"SELECT COUNT(DISTINCT part_ordinal) FROM media_file WHERE media_id = ? AND version_label = ? AND part_role = ''", id, versionLabel,
 	).Scan(&parts)
 	return parts, err
 }

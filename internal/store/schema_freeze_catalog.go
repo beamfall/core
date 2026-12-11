@@ -221,6 +221,9 @@ package store
 // rewritten by the governor on change, off the entity-query hot path.
 // CORE-4044 adds 0175_api_token_expiry, an expiry column on admin API tokens
 // that VerifyAPIToken enforces.
+// CORE-4203 adds 0176_media_file_part_role, the media_file.part_role column
+// (empty or 'motion') and a partial unique index allowing one live motion Part per
+// Version, read with the file rows already fetched, off the entity-query hot path.
 // CORE-4190 adds 0177_home_layout_document: Home layout documents, their
 // revisions and lock records, keyed by (scope, scope ID) and read only by the
 // Home layout resolver and editor, off the entity-query hot path.
@@ -228,4 +231,4 @@ package store
 // media_field_date (field, value_ms) index with (field, value_ms, media_id) so
 // a date-field browse pages in date order from the index alone; benchmarked by
 // BenchmarkLibraryBrowseDateHistogram100k.
-const schemaFreezeCatalogMigrations = 171
+const schemaFreezeCatalogMigrations = 172

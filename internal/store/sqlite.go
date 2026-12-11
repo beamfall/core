@@ -2154,12 +2154,12 @@ func primaryMediaFileSQL(ctx context.Context, db *sql.DB, id MediaID) (MediaFile
 	// Version's first Part — so the choice is deterministic, not whichever row
 	// SQLite returns first.
 	err := db.QueryRowContext(ctx, `
-		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, oshash, phash, last_seen_at_ms
+		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, last_seen_at_ms
 		FROM media_file
 		WHERE media_id = ? AND missing_at_ms IS NULL
 		ORDER BY version_label, part_ordinal
 		LIMIT 1
-	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.OSHash, &file.PHash, &lastSeen)
+	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MediaFile{}, errors.New("media file not found")
 	}
@@ -2178,7 +2178,7 @@ func (s *Store) mediaFilesForMediaSQL(ctx context.Context, id MediaID) ([]MediaF
 		return nil, err
 	}
 	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, oshash, phash, size_bytes, last_seen_at_ms
+		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, size_bytes, last_seen_at_ms
 		FROM media_file
 		WHERE media_id = ? AND missing_at_ms IS NULL
 		ORDER BY version_label, part_ordinal
@@ -2191,7 +2191,7 @@ func (s *Store) mediaFilesForMediaSQL(ctx context.Context, id MediaID) ([]MediaF
 	for rows.Next() {
 		var file MediaFile
 		var lastSeen int64
-		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.OSHash, &file.PHash, &file.SizeBytes, &lastSeen); err != nil {
+		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &file.SizeBytes, &lastSeen); err != nil {
 			return nil, err
 		}
 		file.LastSeenAt = millisToTime(lastSeen)
@@ -2217,7 +2217,7 @@ func (s *Store) mediaFilesForLibrarySQL(ctx context.Context, db *sql.DB, library
 
 func (s *Store) forEachMediaFileForLibrarySQL(ctx context.Context, db *sql.DB, libraryID LibraryID, yield func(MediaFile) error) error {
 	rows, err := db.QueryContext(ctx, `
-		SELECT f.media_id, f.path, f.content_fingerprint, f.version_label, f.part_ordinal, f.oshash, f.phash, f.last_seen_at_ms, f.size_bytes, f.mtime_ms
+		SELECT f.media_id, f.path, f.content_fingerprint, f.version_label, f.part_ordinal, f.part_role, f.oshash, f.phash, f.last_seen_at_ms, f.size_bytes, f.mtime_ms
 		FROM media_file f
 		JOIN media m ON m.id = f.media_id
 		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND f.missing_at_ms IS NULL
@@ -2230,7 +2230,7 @@ func (s *Store) forEachMediaFileForLibrarySQL(ctx context.Context, db *sql.DB, l
 	for rows.Next() {
 		var file MediaFile
 		var lastSeen, mtimeMS int64
-		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS); err != nil {
+		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS); err != nil {
 			return err
 		}
 		file.LastSeenAt = millisToTime(lastSeen)
@@ -2254,7 +2254,7 @@ func (s *Store) mediaFingerprintsSQL(ctx context.Context, id MediaID) (MediaFing
 	err = plane.reader.QueryRowContext(ctx, `
 		SELECT m.duration_seconds, COALESCE(f.oshash, ''), COALESCE(f.phash, '')
 		FROM media m
-		LEFT JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
+		LEFT JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL AND f.part_role = ''
 		WHERE m.id = ?
 	`, id).Scan(&fp.DurationSeconds, &fp.OSHash, &fp.PHash)
 	if errors.Is(err, sql.ErrNoRows) {

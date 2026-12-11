@@ -411,7 +411,7 @@ func (s *Store) inFinalSinglePartChapterLocked(ctx context.Context, progress Pla
 			WHERE media_id = m.id AND provenance = 'detected' AND method = 'chapter-import'
 		)
 		FROM media m
-		JOIN media_file f ON f.media_id = m.id
+		JOIN media_file f ON f.media_id = m.id AND f.part_role = ''
 		WHERE m.id = ? AND m.trashed_at_ms IS NULL AND m.duration_seconds = ?
 		GROUP BY m.id
 		HAVING COUNT(*) = 1 AND MIN(f.part_ordinal) = 0 AND COUNT(f.missing_at_ms) = 0

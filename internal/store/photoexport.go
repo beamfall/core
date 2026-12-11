@@ -20,6 +20,8 @@ type ExportFile struct {
 	// emits every file and records this identity so the pairing round-trips.
 	VersionLabel string
 	PartOrdinal  int
+	// PartRole is "" or PartRoleMotion for a still's companion clip.
+	PartRole string
 }
 
 // ExportItem is one Media item assembled for the bulk photo-export manifest
@@ -101,7 +103,7 @@ func (s *Store) ExportItem(ctx context.Context, mediaID MediaID) (ExportItem, er
 
 func exportFilesFromPlane(ctx context.Context, db *sql.DB, mediaID MediaID) ([]ExportFile, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT path, content_fingerprint, version_label, part_ordinal
+		SELECT path, content_fingerprint, version_label, part_ordinal, part_role
 		FROM media_file
 		WHERE media_id = ? AND missing_at_ms IS NULL
 		ORDER BY version_label, part_ordinal
@@ -113,7 +115,7 @@ func exportFilesFromPlane(ctx context.Context, db *sql.DB, mediaID MediaID) ([]E
 	var files []ExportFile
 	for rows.Next() {
 		var f ExportFile
-		if err := rows.Scan(&f.Path, &f.ContentFingerprint, &f.VersionLabel, &f.PartOrdinal); err != nil {
+		if err := rows.Scan(&f.Path, &f.ContentFingerprint, &f.VersionLabel, &f.PartOrdinal, &f.PartRole); err != nil {
 			return nil, err
 		}
 		files = append(files, f)
