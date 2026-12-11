@@ -23,9 +23,12 @@ import { useAsync } from "../useAsync";
 // declaring the funnel finished. The state carries only whether each step
 // finished and whether any content is browsable.
 //
-// Migrating and adding a device are optional and have no completion flag, so
-// they read "Optional", never "Next step": the list must not ask for more work
-// underneath a footer that says the server is all set.
+// Migrating, adding a device and the settings first-run setup leaves at their
+// defaults (sign-in security, plugins, provider keys, update awareness;
+// CORE-1605) are optional and have no completion flag, so they read
+// "Optional", never "Next step": the list must not ask for more work
+// underneath a footer that says the server is all set. Each settings item
+// states the default the server runs with until the owner changes it.
 
 // Each spine item: a setup-step boolean derived from SetupState, a deep-link to
 // the Console/app station that completes it, and its label. The destinations
@@ -56,6 +59,8 @@ interface SpineItem {
   done: (s: SetupState, progress: FirstValueProgress) => boolean;
   /** Never required for a first browse; shown as "Optional" until done. */
   optional?: boolean;
+  /** The default in effect until the owner opens the item (CORE-1605). */
+  detail?: StringKey;
 }
 
 const SPINE: SpineItem[] = [
@@ -71,9 +76,10 @@ const SPINE: SpineItem[] = [
   },
   {
     label: "setupChecklistMigrate",
+    detail: "setupChecklistMigrateDefault",
     to: "/console/migrate",
     // Migration is optional and has no SetupState flag; it is always offered as
-    // a forward step (the operator skipped it at Seam A, or never had a source).
+    // a forward step (first-run setup no longer asks, CORE-1605).
     done: () => false,
     optional: true,
   },
@@ -89,6 +95,36 @@ const SPINE: SpineItem[] = [
     label: "setupChecklistProfiles",
     to: "/console/access",
     done: (s) => s.hasOwnerProfile,
+  },
+  // Settings first-run setup leaves at their defaults (CORE-1605). None has a
+  // SetupState flag, so each stays an optional forward step.
+  {
+    label: "setupChecklistSecurity",
+    detail: "setupChecklistSecurityDefault",
+    to: "/console/access",
+    done: () => false,
+    optional: true,
+  },
+  {
+    label: "setupChecklistPlugins",
+    detail: "setupChecklistPluginsDefault",
+    to: "/console/plugins",
+    done: () => false,
+    optional: true,
+  },
+  {
+    label: "setupChecklistProviderKeys",
+    detail: "setupChecklistProviderKeysDefault",
+    to: "/console/plugins",
+    done: () => false,
+    optional: true,
+  },
+  {
+    label: "setupChecklistUpdates",
+    detail: "setupChecklistUpdatesDefault",
+    to: "/console/updates",
+    done: () => false,
+    optional: true,
   },
 ];
 
@@ -225,7 +261,14 @@ export function SetupChecklist() {
                   <span className="console-step-index" aria-hidden>
                     {done && <Check className="h-3.5 w-3.5" />}
                   </span>
-                  <span className="console-step-label">{t(item.label)}</span>
+                  <span className="console-step-label">
+                    {t(item.label)}
+                    {item.detail && (
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        {t(item.detail)}
+                      </span>
+                    )}
+                  </span>
                   {done ? (
                     <StatusChip tone="green">{t("setupChecklistDone")}</StatusChip>
                   ) : item.label === "setupChecklistScan" && progress.scanning ? (

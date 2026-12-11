@@ -1,14 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import {
-  activatePlugins,
   bootstrapResume,
   bootstrapSetup,
   classifySetupError,
-  configureUpdateCheck,
   createFirstLibrary,
   FirstLibraryError,
-  loadSavedPluginChoices,
   SetupTokenError,
 } from "./orchestrate";
 
@@ -17,7 +14,7 @@ import {
 // api.ts call funnels through) and record every request the orchestration
 // sends, then assert the exact on-wire shape: the /api/setup POST body, the
 // 401 → invalid-token path, createLibrary's familyScope per tile +
-// setLibraryRoots + scanLibrary, and setPluginActive. Stubbing fetch (not the
+// setLibraryRoots + scanLibrary. Stubbing fetch (not the
 // graphql wrapper) means the recorded bodies are the actual operations +
 // variables.
 
@@ -322,118 +319,6 @@ describe("createFirstLibrary", () => {
     expect(recorded[0].body.variables).toMatchObject({
       libraryID: "lib1",
       roots: ["/media/films"],
-    });
-  });
-});
-
-describe("activatePlugins", () => {
-  it("calls setPluginActive(active: true) for each chosen plugin", async () => {
-    respond = () => ({
-      status: 200,
-      json: { data: { setPluginActive: { backgroundWorkers: 0, plugins: [] } } },
-    });
-
-    await activatePlugins(["filmtv", "music"]);
-
-    expect(recorded).toHaveLength(2);
-    expect(String(recorded[0].body.query)).toContain("setPluginActive");
-    expect(recorded[0].body.variables).toMatchObject({ pluginID: "filmtv", active: true });
-    expect(recorded[1].body.variables).toMatchObject({ pluginID: "music", active: true });
-  });
-
-  it("saves plugins the owner switched off as inactive (CORE-1604)", async () => {
-    respond = () => ({
-      status: 200,
-      json: { data: { setPluginActive: { backgroundWorkers: 0, plugins: [] } } },
-    });
-
-    await activatePlugins(["music"], ["filmtv"]);
-
-    expect(recorded.map((rec) => rec.body.variables)).toEqual([
-      { pluginID: "music", active: true },
-      { pluginID: "filmtv", active: false },
-    ]);
-  });
-});
-
-describe("loadSavedPluginChoices", () => {
-  it("reads which plugins are on and the update settings from Console config (CORE-1604)", async () => {
-    respond = () => ({
-      status: 200,
-      json: {
-        data: {
-          consoleConfig: {
-            backgroundWorkers: 4,
-            updateCheckEnabled: true,
-            updateCheckChannel: "beta",
-            plugins: [
-              { id: "filmtv", displayName: "Film & TV", active: false, scrapers: [] },
-              { id: "music", displayName: "Music", active: true, scrapers: [] },
-            ],
-          },
-        },
-      },
-    });
-
-    const saved = await loadSavedPluginChoices();
-
-    expect(saved.plugins).toEqual([
-      { id: "filmtv", displayName: "Film & TV" },
-      { id: "music", displayName: "Music" },
-    ]);
-    expect([...saved.active]).toEqual(["music"]);
-    expect(saved.updateCheckEnabled).toBe(true);
-    expect(saved.updateCheckChannel).toBe("beta");
-    expect(saved.providerKeys).toEqual([]);
-  });
-});
-
-describe("configureUpdateCheck", () => {
-  it("opens an Admin Session, rebinds compatibility, then persists the update opt-in without telemetry data", async () => {
-    respond = (rec) => {
-      const q = String(rec.body.query ?? "");
-      if (q.includes("VerifyAdminSession")) {
-        return {
-          status: 200,
-          json: { data: { verifyAdminSession: { active: true } } },
-        };
-      }
-      if (rec.url === "/api/compat/handshake") {
-        return {
-          status: 200,
-          json: { decision: "compatible", messageClass: "compat-compatible" },
-        };
-      }
-      return {
-        status: 200,
-        json: {
-          data: {
-            setConsoleConfig: {
-              backgroundWorkers: 4,
-              updateCheckEnabled: true,
-              updateCheckChannel: "beta",
-              plugins: [],
-            },
-          },
-        },
-      };
-    };
-
-    await configureUpdateCheck({
-      adminPassword: "hunter2",
-      enabled: true,
-      channel: "beta",
-    });
-
-    expect(recorded).toHaveLength(3);
-    expect(String(recorded[0].body.query)).toContain("verifyAdminSession");
-    expect(recorded[0].body.variables).toEqual({ password: "hunter2" });
-    expect(recorded[1].url).toBe("/api/compat/handshake");
-    expect(recorded[1].body).toMatchObject({ surface: "core-web-ui" });
-    expect(String(recorded[2].body.query)).toContain("setConsoleConfig");
-    expect(recorded[2].body.variables).toEqual({
-      updateCheckEnabled: true,
-      updateCheckChannel: "beta",
     });
   });
 });
