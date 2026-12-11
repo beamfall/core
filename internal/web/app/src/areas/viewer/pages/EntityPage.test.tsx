@@ -1461,6 +1461,17 @@ describe("EntityPage hero (CORE-2441)", () => {
     expect(screen.getByText("1 unwatched")).toBeInTheDocument();
   });
 
+  it("pluralises the child count heading for a single child (CORE-3082)", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({ ...show, relatedEntities: [] });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { id: "m1", kind: "media", title: "One", subtitle: "Ordinal 1" },
+    ]);
+    renderEntity();
+    await act(async () => {});
+
+    expect(screen.getByRole("heading", { level: 2, name: "1 item" })).toBeInTheDocument();
+  });
+
   // Codex round 2 repros: related groups carry both directions, so neither a
   // lone parent nor equal parent and child groups may produce a count.
   const container = (id: string, remaining: number, total: number) => ({

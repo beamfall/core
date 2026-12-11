@@ -96,6 +96,26 @@ export function trackLabelText(t: ReturnType<typeof useT>, locale: string): Trac
   };
 }
 
+/**
+ * A Version picker option: the parts joined, each part left out when an
+ * earlier one already names it as a whole word ("1080p" label, then a
+ * "1080p" resolution), so no fact reads twice (CORE-3082).
+ */
+export function versionOptionLabel(parts: readonly string[]): string {
+  const kept: string[] = [];
+  for (const part of parts.map((value) => value.trim()).filter(Boolean)) {
+    const lower = part.toLocaleLowerCase();
+    const named = kept.some((earlier) =>
+      earlier
+        .toLocaleLowerCase()
+        .split(/[^\p{L}\p{N}+]+/u)
+        .some((word) => word === lower),
+    );
+    if (!named) kept.push(part);
+  }
+  return kept.join(" · ");
+}
+
 /** One row of the Details section's file facts. */
 export interface FileFact {
   key: string;
@@ -193,14 +213,12 @@ export function MediaTrackPickers({
   const numbered = (number: number) => t("trackDuplicateNumber", { number });
   const versionLabels = distinctLabels(
     versions.map((candidate) =>
-      [
+      versionOptionLabel([
         candidate.label || t("versionDefault"),
         candidate.videoCodec ? codecName(candidate.videoCodec) : "",
         candidate.resolution ?? "",
         hdrName(candidate.hdr),
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      ]),
     ),
     numbered,
   );

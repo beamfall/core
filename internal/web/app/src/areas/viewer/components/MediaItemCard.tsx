@@ -547,8 +547,16 @@ function cardLabelTitle(
 // The name Play speaks: the card's title plus the item's own title when the
 // heading and lead leave it out ("Orbit, S1 · E3, Reunion"), so a quick Play
 // names what it plays (CORE-2826).
+// An item titled by its episode code ("S01E01 · Part 1") adds nothing when the
+// lead already gives that code as an ordinal ("S1 · E1 · Part 1", CORE-3082).
+const EPISODE_CODE_TITLE = /^S\d+E\d+\b/i;
+const EPISODE_ORDINAL_LEAD = /^S\d+ · E\d+\b/i;
+
 function quickPlayTitle(labelTitle: string, heading: string, lead: string, title: string): string {
-  return title && heading !== title && lead !== title ? `${labelTitle}, ${title}` : labelTitle;
+  const repeatsLead = EPISODE_CODE_TITLE.test(title) && EPISODE_ORDINAL_LEAD.test(lead);
+  return title && heading !== title && lead !== title && !repeatsLead
+    ? `${labelTitle}, ${title}`
+    : labelTitle;
 }
 
 // The state drawn on the artwork. Decorative for assistive technology: the
