@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -204,11 +205,13 @@ func (r *Replicator) Replicate(ctx context.Context, objects []ReplicationObject)
 	return manifest, nil
 }
 
-// Restore verifies each manifest object's ciphertext against the sealed
-// manifest, then streams its decrypted plaintext to handle. The plaintext is
-// threaded end-to-end as a stream: peak memory stays O(chunk),
-// never a whole-object buffer, so a multi-GB object restores on a constrained
-// server.
+// Restore stages each manifest object's ciphertext to a private temporary
+// file in one bucket read, verifies that staged copy against the sealed
+// manifest, and only then streams its decrypted plaintext to handle. The
+// handler never sees bytes from an object that failed verification, including
+// one replaced in the bucket mid-restore (CORE-3964). Peak memory stays
+// O(chunk), never a whole-object buffer, so a multi-GB object restores on a
+// constrained server; the staged ciphertext needs that much temp disk.
 //
 // Retry contract: the bucket is a re-openable source, so a failed attempt
 // restarts the WHOLE object — handle may be invoked again with a fresh stream
@@ -223,14 +226,10 @@ func (r *Replicator) Restore(ctx context.Context, handle func(ReplicationManifes
 	if err != nil {
 		return err
 	}
-	svc := NewService(r.opts.Bucket)
 	for _, object := range manifest.Objects {
-		if err := r.verifyCiphertext(ctx, object); err != nil {
-			return err
-		}
 		object := object
 		if err := r.retry(ctx, func() error {
-			return r.restoreObjectStream(ctx, svc, object, handle)
+			return r.restoreObjectStream(ctx, object, handle)
 		}); err != nil {
 			return err
 		}
@@ -238,13 +237,19 @@ func (r *Replicator) Restore(ctx context.Context, handle func(ReplicationManifes
 	return nil
 }
 
-// restoreObjectStream decrypts one object through a pipe into handle — the
-// streaming replacement for the historical whole-plaintext bytes.Buffer.
-func (r *Replicator) restoreObjectStream(ctx context.Context, svc *Service, object ReplicationManifestObject, handle func(ReplicationManifestObject, io.Reader) error) error {
+// restoreObjectStream verifies one staged object, then decrypts it through a
+// pipe into handle — the streaming replacement for the historical
+// whole-plaintext bytes.Buffer.
+func (r *Replicator) restoreObjectStream(ctx context.Context, object ReplicationManifestObject, handle func(ReplicationManifestObject, io.Reader) error) error {
+	spool, cleanup, err := r.stageVerifiedObject(ctx, object)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	pr, pw := io.Pipe()
 	restoreDone := make(chan error, 1)
 	go func() {
-		err := svc.Restore(ctx, r.opts.Key, object.BackupID, pw)
+		_, err := inspectEnvelope(r.opts.Key, object.BackupID, spool, pw)
 		pw.CloseWithError(err)
 		restoreDone <- err
 	}()
@@ -262,6 +267,37 @@ func (r *Replicator) restoreObjectStream(ctx context.Context, svc *Service, obje
 		return handleErr
 	}
 	return restoreErr
+}
+
+// stageVerifiedObject copies object's ciphertext from a single bucket read
+// into a private temporary file and checks that copy against the manifest row.
+// It returns the file rewound, so what is decrypted is exactly what was
+// verified (CORE-3964). The caller must call cleanup.
+func (r *Replicator) stageVerifiedObject(ctx context.Context, object ReplicationManifestObject) (*os.File, func(), error) {
+	rc, err := r.opts.Bucket.Get(ctx, object.ObjectKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("backup: get ciphertext: %w", err)
+	}
+	defer rc.Close()
+	spool, cleanup, err := newSpool()
+	if err != nil {
+		return nil, nil, err
+	}
+	hash := sha256.New()
+	n, err := copyContext(ctx, io.MultiWriter(spool, hash), rc)
+	if err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("backup: stage ciphertext: %w", err)
+	}
+	if n != object.SizeBytes || hex.EncodeToString(hash.Sum(nil)) != object.SHA256 {
+		cleanup()
+		return nil, nil, ErrManifestIntegrity
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("backup: rewind staged ciphertext: %w", err)
+	}
+	return spool, cleanup, nil
 }
 
 // Copy moves a completed replication set between buckets using only the sealed
@@ -553,14 +589,17 @@ func (r *Replicator) manifestService() (*Service, error) {
 }
 
 func (r *Replicator) loadManifest(ctx context.Context) (ReplicationManifest, error) {
+	var receipt *Receipt
 	if r.opts.Receipts != nil {
 		svc, err := r.manifestService()
 		if err != nil {
 			return ReplicationManifest{}, err
 		}
-		if err := svc.checkFreshness(ctx, r.manifestBackupID()); err != nil {
+		got, err := svc.requireReceipt(ctx, r.manifestBackupID())
+		if err != nil {
 			return ReplicationManifest{}, err
 		}
+		receipt = &got
 	}
 	var data []byte
 	if err := r.retry(ctx, func() error {
@@ -573,6 +612,17 @@ func (r *Replicator) loadManifest(ctx context.Context) (ReplicationManifest, err
 		return err
 	}); err != nil {
 		return ReplicationManifest{}, err
+	}
+	if receipt != nil {
+		// Check the bytes just fetched, not a second read: the manifest that is
+		// decrypted below is exactly the one the receipt vouched for (CORE-3964).
+		digest, version, err := digestEnvelope(ctx, bytes.NewReader(data), io.Discard)
+		if err != nil {
+			return ReplicationManifest{}, err
+		}
+		if err := receipt.vouchesFor(digest, version); err != nil {
+			return ReplicationManifest{}, err
+		}
 	}
 	var plaintext bytes.Buffer
 	if _, err := InspectEnvelopeWithID(r.opts.Key, r.manifestBackupID(), bytes.NewReader(data), &plaintext); err != nil {

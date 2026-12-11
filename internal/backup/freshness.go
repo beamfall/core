@@ -190,44 +190,103 @@ func (s *Service) recordReceipt(ctx context.Context, backupID, digest string, ve
 	return s.fresh.Store.Save(ctx, backupID, data)
 }
 
-// objectDigest hashes the stored envelope and returns its version byte.
-func (s *Service) objectDigest(ctx context.Context, backupID string) (digest string, version int, err error) {
-	rc, err := s.bucket.Get(ctx, bucketKey(backupID))
-	if err != nil {
-		return "", 0, fmt.Errorf("backup: get ciphertext: %w", err)
-	}
-	defer rc.Close()
-	h := sha256.New()
+// digestEnvelope copies one BBK1 envelope from src to sink and returns the
+// SHA-256 of exactly the bytes copied and the envelope version byte.
+func digestEnvelope(ctx context.Context, src io.Reader, sink io.Writer) (digest string, version int, err error) {
 	head := make([]byte, bbk1HeaderFixed)
-	n, err := io.ReadFull(rc, head)
-	h.Write(head[:n])
-	if err != nil || string(head[:4]) != bbk1Magic {
+	if _, err := io.ReadFull(src, head); err != nil || string(head[:4]) != bbk1Magic {
 		return "", 0, ErrCorrupt
 	}
-	if _, err := io.Copy(h, rc); err != nil {
+	h := sha256.New()
+	w := io.MultiWriter(h, sink)
+	if _, err := w.Write(head); err != nil {
+		return "", 0, fmt.Errorf("backup: spool ciphertext: %w", err)
+	}
+	if _, err := copyContext(ctx, w, src); err != nil {
 		return "", 0, fmt.Errorf("backup: read ciphertext: %w", err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), int(head[4]), nil
 }
 
-// checkFreshness verifies the stored object against the receipt before any
-// plaintext is released.
-func (s *Service) checkFreshness(ctx context.Context, backupID string) error {
+// requireReceipt returns the verified receipt for backupID, or
+// ErrReceiptMissing when none exists.
+func (s *Service) requireReceipt(ctx context.Context, backupID string) (Receipt, error) {
 	r, ok, err := s.loadReceipt(ctx, backupID)
 	if err != nil {
-		return err
+		return Receipt{}, err
 	}
 	if !ok {
-		return ErrReceiptMissing
+		return Receipt{}, ErrReceiptMissing
 	}
-	digest, version, err := s.objectDigest(ctx, backupID)
-	if err != nil {
-		return err
-	}
+	return r, nil
+}
+
+// vouchesFor reports whether an envelope with this digest and version byte is
+// the generation the receipt records.
+func (r Receipt) vouchesFor(digest string, version int) error {
 	if version < r.MinVersion || digest != r.EnvelopeSHA256 {
 		return fmt.Errorf("%w (receipt generation %d)", ErrFreshnessMismatch, r.Generation)
 	}
 	return nil
+}
+
+// newSpool creates a private (0600, O_EXCL) temporary file for staging
+// ciphertext before it is verified and decrypted. cleanup closes and removes it.
+func newSpool() (*os.File, func(), error) {
+	spool, err := os.CreateTemp("", "beamfall-restore-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("backup: create restore spool: %w", err)
+	}
+	cleanup := func() {
+		spool.Close()           //nolint:errcheck,gosec // read-only use; nothing to flush
+		os.Remove(spool.Name()) //nolint:errcheck,gosec // best-effort removal of a private temp file
+	}
+	return spool, cleanup, nil
+}
+
+// spoolEnvelope reads the stored envelope for backupID exactly once into a
+// private temporary file and returns it rewound, with the digest and version
+// of those bytes. Verification and decryption both use the spooled bytes, so a
+// bucket object replaced between the two cannot be decrypted unverified
+// (CORE-3964). The caller must call the returned cleanup.
+func (s *Service) spoolEnvelope(ctx context.Context, backupID string) (spool *os.File, digest string, version int, cleanup func(), err error) {
+	rc, err := s.bucket.Get(ctx, bucketKey(backupID))
+	if err != nil {
+		return nil, "", 0, nil, fmt.Errorf("backup: get ciphertext: %w", err)
+	}
+	defer rc.Close()
+	spool, cleanup, err = newSpool()
+	if err != nil {
+		return nil, "", 0, nil, err
+	}
+	digest, version, err = digestEnvelope(ctx, rc, spool)
+	if err == nil {
+		_, err = spool.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		cleanup()
+		return nil, "", 0, nil, err
+	}
+	return spool, digest, version, cleanup, nil
+}
+
+// restoreChecked verifies the stored object against the receipt and decrypts
+// the same bytes it verified; no plaintext is written unless they match.
+func (s *Service) restoreChecked(ctx context.Context, key BackupKey, backupID string, dst io.Writer) error {
+	r, err := s.requireReceipt(ctx, backupID)
+	if err != nil {
+		return err
+	}
+	spool, digest, version, cleanup, err := s.spoolEnvelope(ctx, backupID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := r.vouchesFor(digest, version); err != nil {
+		return err
+	}
+	_, err = inspectEnvelope(key, backupID, spool, dst)
+	return err
 }
 
 // RestoreHistorical restores any valid envelope without consulting the
@@ -245,11 +304,12 @@ func (s *Service) AdoptCurrent(ctx context.Context, key BackupKey, backupID stri
 	if s.fresh == nil {
 		return errors.New("backup: freshness receipts are not configured")
 	}
-	if err := s.restoreUnchecked(ctx, key, backupID, io.Discard); err != nil {
+	spool, digest, version, cleanup, err := s.spoolEnvelope(ctx, backupID)
+	if err != nil {
 		return err
 	}
-	digest, version, err := s.objectDigest(ctx, backupID)
-	if err != nil {
+	defer cleanup()
+	if _, err := inspectEnvelope(key, backupID, spool, io.Discard); err != nil {
 		return err
 	}
 	return s.recordReceipt(ctx, backupID, digest, version, true)

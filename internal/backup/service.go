@@ -256,15 +256,15 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 //
 // When the Service has freshness receipts (WithFreshness), Restore is checked:
 // it refuses a stored object that is not the generation the local receipt
-// vouches for, before any plaintext is written. RestoreHistorical bypasses it.
+// vouches for, before any plaintext is written, and decrypts exactly the bytes
+// it verified (the object is read once, into a private temporary spool).
+// RestoreHistorical bypasses it.
 func (s *Service) Restore(ctx context.Context, key BackupKey, backupID string, dst io.Writer) error {
 	if backupID == "" {
 		return errors.New("backup: backupID is required")
 	}
 	if s.fresh != nil {
-		if err := s.checkFreshness(ctx, backupID); err != nil {
-			return err
-		}
+		return s.restoreChecked(ctx, key, backupID, dst)
 	}
 	return s.restoreUnchecked(ctx, key, backupID, dst)
 }
