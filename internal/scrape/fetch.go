@@ -812,6 +812,13 @@ func (entry *FeedEntry) deriveGUID(link, published string) {
 	if link == "" {
 		title := strings.ToLower(strings.Join(strings.Fields(entry.Title), " "))
 		if title == "" && published == "" {
+			// An enclosure is the entry's only content: key it by the
+			// enclosure URL and length so the entry is kept and each
+			// distinct enclosure stays its own entry. Entries with a link,
+			// title or date keep their existing identity.
+			entry.GUID = fmt.Sprintf("urn:beamfall:feed-entry:%x",
+				sha256.Sum256([]byte("enclosure\x00"+strings.TrimSpace(entry.EnclosureURL)+"\x00"+strconv.FormatInt(entry.EnclosureLength, 10))))
+			entry.DerivedGUID = true
 			return
 		}
 		for _, layout := range feedPublicationLayouts {
