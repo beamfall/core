@@ -125,7 +125,7 @@ describe("CollectionPage", () => {
       expect.stringContaining("Closing"),
     ]);
     expect(fetchCollection).toHaveBeenCalledWith("lib-a", "c1");
-    expect(fetchCollectionItems).toHaveBeenCalledWith("c1");
+    expect(fetchCollectionItems).toHaveBeenCalledWith("c1", undefined, expect.any(Number));
   });
 
   it("plays the whole collection in order as the player's queue", async () => {
@@ -245,7 +245,7 @@ describe("CollectionPage", () => {
     expect(confirm).toHaveTextContent("You can restore it from Manage.");
     await user.click(within(confirm).getByRole("button", { name: "Move to trash" }));
 
-    expect(deleteCollection).toHaveBeenCalledWith("c1");
+    expect(deleteCollection).toHaveBeenCalledWith("c1", undefined, expect.any(Number));
     expect(await screen.findByTestId("path")).toHaveTextContent("/collections");
   });
 

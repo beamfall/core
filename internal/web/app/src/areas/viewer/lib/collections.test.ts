@@ -74,23 +74,36 @@ describe("collection ordering", () => {
 });
 
 describe("fetchCollectionItems", () => {
-  it("reads the collection feed page by page until a short page", async () => {
-    const full = Array.from({ length: COLLECTION_PAGE }, (_, i) => ({
-      id: `m${i}`,
-      kind: "media",
-      title: `Item ${i}`,
-    }));
+  const items = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, kind: "media", title: prefix }));
+
+  it("reads past a page shortened by muting up to the member count (CORE-1859)", async () => {
     vi.mocked(graphql)
-      .mockResolvedValueOnce({ sourceItems: full })
+      .mockResolvedValueOnce({ sourceItems: items(3, "a") })
       .mockResolvedValueOnce({ sourceItems: [{ id: "last", kind: "media", title: "Last" }] });
 
-    const items = await fetchCollectionItems("c1");
+    const got = await fetchCollectionItems("c1", undefined, COLLECTION_PAGE + 5);
 
-    expect(items).toHaveLength(COLLECTION_PAGE + 1);
+    expect(got).toHaveLength(4);
     expect(graphql).toHaveBeenCalledTimes(2);
     const [query, vars] = vi.mocked(graphql).mock.calls[1];
     expect(query).toContain('kind: "collection"');
     expect(vars).toEqual({ value: "c1", limit: COLLECTION_PAGE, offset: COLLECTION_PAGE });
+  });
+
+  it("stops at the member count", async () => {
+    vi.mocked(graphql).mockResolvedValueOnce({ sourceItems: items(2, "a") });
+    await fetchCollectionItems("c1", undefined, COLLECTION_PAGE);
+    expect(graphql).toHaveBeenCalledTimes(1);
+  });
+
+  it("without a count, reads until an empty page", async () => {
+    vi.mocked(graphql)
+      .mockResolvedValueOnce({ sourceItems: items(3, "a") })
+      .mockResolvedValueOnce({ sourceItems: items(1, "b") })
+      .mockResolvedValueOnce({ sourceItems: [] });
+    expect(await fetchCollectionItems("c1")).toHaveLength(4);
+    expect(graphql).toHaveBeenCalledTimes(3);
   });
 });
 
