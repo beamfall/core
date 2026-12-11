@@ -272,21 +272,11 @@ func fixMatchRequestID(req request) (string, error) {
 }
 
 func fixMatchOrdinal(req request) (*store.MediaOrdinal, error) {
+	sequence, hasSequence, index, hasIndex, err := ordinalVars(req)
+	if err != nil {
+		return nil, err
+	}
 	v := newVars(req)
-	sequence, hasSequence := v.String("sequence")
-	if v.Err() != nil || utf8.RuneCountInString(sequence) > 32 {
-		return nil, &l10n.Error{
-			Key: l10n.FixMatchInvalidSequence,
-			Err: clientError("sequence must be a string of at most 32 characters"),
-		}
-	}
-	index, hasIndex := v.Number("index")
-	if v.Err() != nil || index != math.Trunc(index) || index < 0 || index > math.MaxInt32 {
-		return nil, &l10n.Error{
-			Key: l10n.FixMatchInvalidIndex,
-			Err: clientError("index must be an integer from 0 to 2147483647"),
-		}
-	}
 	parent, hasParent := v.String("parentKey")
 	// verifyParentOrdinal checks the key itself against the listings.
 	if v.Err() != nil || (hasParent && parent == "") {
@@ -302,7 +292,27 @@ func fixMatchOrdinal(req request) (*store.MediaOrdinal, error) {
 		}
 		return nil, nil
 	}
-	return &store.MediaOrdinal{Sequence: sequence, Index: int(index), Parent: parent}, nil
+	return &store.MediaOrdinal{Sequence: sequence, Index: index, Parent: parent}, nil
+}
+
+// ordinalVars reads and bounds the sequence and index variables.
+func ordinalVars(req request) (sequence string, hasSequence bool, index int, hasIndex bool, err error) {
+	v := newVars(req)
+	sequence, hasSequence = v.String("sequence")
+	if v.Err() != nil || utf8.RuneCountInString(sequence) > 32 {
+		return "", false, 0, false, &l10n.Error{
+			Key: l10n.FixMatchInvalidSequence,
+			Err: clientError("sequence must be a string of at most 32 characters"),
+		}
+	}
+	number, hasIndex := v.Number("index")
+	if v.Err() != nil || number != math.Trunc(number) || number < 0 || number > math.MaxInt32 {
+		return "", false, 0, false, &l10n.Error{
+			Key: l10n.FixMatchInvalidIndex,
+			Err: clientError("index must be an integer from 0 to 2147483647"),
+		}
+	}
+	return sequence, hasSequence, int(number), hasIndex, nil
 }
 
 // verifyParentOrdinal refuses a parentKey the candidate's listings did not
@@ -331,13 +341,15 @@ func fixMatchLookupError(err error) error {
 // setMediaOrdinal stores the manual disc/track ordinal for a Media item
 // without a lookup (CORE-3133). The caller must manage the item's Library.
 func (h *Handler) setMediaOrdinal(ctx context.Context, scope auth.Scope, req request) (bool, error) {
-	ordinal, err := fixMatchOrdinal(req)
+	// No candidate here, so there is no parent row to key the ordinal to.
+	sequence, hasSequence, index, hasIndex, err := ordinalVars(req)
 	if err != nil {
 		return false, err
 	}
-	if ordinal == nil {
+	if !hasSequence && !hasIndex {
 		return false, clientError("sequence or index is required")
 	}
+	ordinal := &store.MediaOrdinal{Sequence: sequence, Index: index}
 	id := store.MediaID(trimmedVariable(req, "mediaID"))
 	if id == "" {
 		return false, clientError("mediaID is required")
