@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -446,6 +448,58 @@ func TestUnixOutputConfirmsSegments(t *testing.T) {
 	}
 	f.send(t, livePlaylistName, testPlaylist(1))
 	f.waitPublished(t, "seg00001.m4s")
+	f.run.Finish()
+	if err := f.run.Err(); err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+}
+
+// TestUnixOutputSlowStorageAppliesBackpressure is the CORE-3963 regression:
+// FFmpeg finishes each socket write into the kernel buffer and moves on, so
+// with slow storage more completed uploads wait than there are upload slots.
+// They must wait for a slot, not revoke the run.
+func TestUnixOutputSlowStorageAppliesBackpressure(t *testing.T) {
+	t.Parallel()
+	const segments = liveUploadConcurrency + 2
+	storage := make(chan struct{})
+	var release sync.Once
+	restore := func() { release.Do(func() { close(storage) }) }
+	var blocked atomic.Int32
+	f := startUnixRun(t, func(c *LiveRunConfig) {
+		c.AdmitUpload = func(int64) error {
+			select {
+			case <-storage:
+			default:
+				blocked.Add(1)
+				<-storage
+				blocked.Add(-1)
+			}
+			return nil
+		}
+	})
+	// Registered after the run's Revoke, so it runs first: a handler held in
+	// storage would keep Revoke waiting.
+	t.Cleanup(restore)
+	f.send(t, liveInitName, testInitSegment())
+	for i := range segments {
+		f.send(t, fmt.Sprintf("seg%05d.m4s", i), testMediaSegment(i))
+	}
+	waitUntil(t, "every upload slot held by slow storage", func() bool {
+		return blocked.Load() == liveUploadConcurrency
+	})
+	select {
+	case <-f.run.Failed():
+		t.Fatalf("slow storage failed the run: %v", f.run.Err())
+	case <-time.After(200 * time.Millisecond):
+	}
+	if n := blocked.Load(); n > liveUploadConcurrency {
+		t.Fatalf("%d uploads stored at once, want at most %d", n, liveUploadConcurrency)
+	}
+	restore()
+	f.send(t, livePlaylistName, testPlaylist(segments-1))
+	for i := range segments {
+		f.waitPublished(t, fmt.Sprintf("seg%05d.m4s", i))
+	}
 	f.run.Finish()
 	if err := f.run.Err(); err != nil {
 		t.Fatalf("run error = %v", err)
