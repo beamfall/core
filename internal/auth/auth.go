@@ -671,7 +671,9 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		noteLookupRefusal(ctx, RefusalSessionInvalid, err)
 		return Scope{}, err
 	}
-	if !session.ExpiresAt.IsZero() && !s.now().Before(session.ExpiresAt) {
+	// A zero ExpiresAt (NULL expires_at_ms) is expired, never "no expiry": every
+	// real enrolment records one, so only a malformed or legacy row lacks it.
+	if session.ExpiresAt.IsZero() || !s.now().Before(session.ExpiresAt) {
 		noteCredentialRefusal(ctx, RefusalSessionExpired)
 		return Scope{}, store.ErrSessionExpired
 	}

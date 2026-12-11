@@ -49,7 +49,7 @@ func TestPathPickerGraphUsesSessionDistributionClass(t *testing.T) {
 	st := storetest.Open(t)
 	if err := st.EnrollDevice(t.Context(),
 		store.Device{ID: "device-app-manager", Name: "App Manager", Role: store.DeviceRoleManager, DistributionClass: store.DeviceDistributionAppStore, SecretHash: store.HashDeviceSecret("app-secret")},
-		store.Session{ID: "session-app-manager", DeviceID: "device-app-manager", ProfileID: "profile-default"},
+		store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-app-manager", DeviceID: "device-app-manager", ProfileID: "profile-default"},
 	); err != nil {
 		t.Fatal(err)
 	}

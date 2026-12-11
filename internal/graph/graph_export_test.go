@@ -140,7 +140,7 @@ func TestMetadataExportAdminGatedAndRevealFiltered(t *testing.T) {
 	// same pattern the jobs reveal-redaction test uses.
 	if err := st.EnrollDevice(ctx,
 		store.Device{ID: "device-mgr2", Name: "Manager 2", Role: store.DeviceRoleManager, SecretHash: store.HashDeviceSecret("mgr2-secret")},
-		store.Session{ID: "session-mgr-revealed", DeviceID: "device-mgr2", ProfileID: "profile-default", Revealed: true},
+		store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-mgr-revealed", DeviceID: "device-mgr2", ProfileID: "profile-default", Revealed: true},
 	); err != nil {
 		t.Fatal(err)
 	}

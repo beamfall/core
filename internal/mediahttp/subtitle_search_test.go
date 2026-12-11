@@ -116,7 +116,7 @@ func TestSubtitleSearchRefusesManagedProfile(t *testing.T) {
 	if err := f.store.EnrollDevice(ctx, store.Device{
 		ID: "device-kid", Name: "Kid", Role: store.DeviceRoleViewer,
 		SecretHash: store.HashDeviceSecret("kid-secret"),
-	}, store.Session{ID: "session-kid", DeviceID: "device-kid", ProfileID: kid.ID}); err != nil {
+	}, store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-kid", DeviceID: "device-kid", ProfileID: kid.ID}); err != nil {
 		t.Fatal(err)
 	}
 	req := f.post(t, "/api/media/subtitle-search", map[string]any{"mediaId": f.episodes[0]})

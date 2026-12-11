@@ -13,7 +13,7 @@ import (
 // returns a request authorizer for the new session.
 func renewTVSession(t *testing.T, st *store.Store, newID store.SessionID) func(*http.Request) {
 	t.Helper()
-	session, err := st.RenewDeviceSession(t.Context(), "device-tv", newID, time.Now().Add(time.Hour))
+	session, err := st.RenewDeviceSession(t.Context(), "device-tv", newID, store.SeedSessionExpiry.Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

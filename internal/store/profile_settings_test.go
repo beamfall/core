@@ -172,7 +172,7 @@ func TestEnrollDeviceRefusesDisabledProfile(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-new", Name: "Living Room", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-new", DeviceID: "device-new", ProfileID: "profile-default"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-new", DeviceID: "device-new", ProfileID: "profile-default"},
 	)
 	if !errors.Is(err, ErrProfileDisabled) {
 		t.Fatalf("EnrollDevice error = %v, want ErrProfileDisabled", err)
@@ -209,7 +209,7 @@ func TestRedeemPairingCodeRefusesProfileDisabledAfterMint(t *testing.T) {
 
 	_, err := store.RedeemPairingCode(context.Background(), "ABCDEF", now,
 		Device{ID: "device-new", Name: "Living Room", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-new", DeviceID: "device-new"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-new", DeviceID: "device-new"},
 	)
 	if !errors.Is(err, ErrProfileDisabled) {
 		t.Fatalf("RedeemPairingCode error = %v, want ErrProfileDisabled", err)

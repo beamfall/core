@@ -870,7 +870,7 @@ func TestEnrollDeviceCreatesSession(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-new", Name: "Living Room", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-new", DeviceID: "device-new", ProfileID: "profile-default"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-new", DeviceID: "device-new", ProfileID: "profile-default"},
 	)
 	if err != nil {
 		t.Fatalf("EnrollDevice returned error: %v", err)
@@ -903,7 +903,7 @@ func TestEnrollDeviceStoresDistributionClass(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-app", Name: "iPad", Role: DeviceRoleViewer, DistributionClass: DeviceDistributionAppStore, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-app", DeviceID: "device-app", ProfileID: "profile-default"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-app", DeviceID: "device-app", ProfileID: "profile-default"},
 	)
 	if err != nil {
 		t.Fatalf("EnrollDevice returned error: %v", err)
@@ -977,7 +977,7 @@ func TestEnrollDeviceRejectsDuplicateDevice(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-tv", Name: "Living Room", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-new", DeviceID: "device-tv", ProfileID: "profile-default"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-new", DeviceID: "device-tv", ProfileID: "profile-default"},
 	)
 
 	if err == nil {
@@ -991,7 +991,7 @@ func TestEnrollDeviceRejectsDuplicateSession(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-new", Name: "Living Room", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-default", DeviceID: "device-new", ProfileID: "profile-default"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-default", DeviceID: "device-new", ProfileID: "profile-default"},
 	)
 
 	if err == nil {
@@ -1005,7 +1005,7 @@ func TestEnrollDeviceRejectsMissingSecretHash(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-new", Name: "Living Room", Role: DeviceRoleViewer},
-		Session{ID: "session-new", DeviceID: "device-new", ProfileID: "profile-default"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-new", DeviceID: "device-new", ProfileID: "profile-default"},
 	)
 
 	if err == nil {
@@ -1019,7 +1019,7 @@ func TestEnrollDeviceRejectsSessionDeviceMismatch(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-new", Name: "Living Room", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-new", DeviceID: "device-other", ProfileID: "profile-default"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-new", DeviceID: "device-other", ProfileID: "profile-default"},
 	)
 
 	if err == nil {
@@ -1033,7 +1033,7 @@ func TestEnrollDeviceRejectsUnknownProfile(t *testing.T) {
 	err := store.EnrollDevice(
 		context.Background(),
 		Device{ID: "device-new", Name: "Living Room", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("test-device-secret")},
-		Session{ID: "session-new", DeviceID: "device-new", ProfileID: "profile-missing"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-new", DeviceID: "device-new", ProfileID: "profile-missing"},
 	)
 
 	if err == nil {
@@ -1097,7 +1097,7 @@ func TestTwoStoreInstancesShareStateWithoutReopen(t *testing.T) {
 	}
 	pending, err := second.RedeemPairingCode(ctx, "CROSS123", now,
 		Device{ID: "device-cross", Name: "Cross", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("cross-secret")},
-		Session{ID: "session-cross", DeviceID: "device-cross"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-cross", DeviceID: "device-cross"},
 	)
 	if err != nil {
 		t.Fatalf("second instance could not redeem pairing code: %v", err)
@@ -1108,7 +1108,7 @@ func TestTwoStoreInstancesShareStateWithoutReopen(t *testing.T) {
 	// The first instance must observe the consumption immediately.
 	if _, err := first.RedeemPairingCode(ctx, "CROSS123", now,
 		Device{ID: "device-again", Name: "Again", Role: DeviceRoleViewer, SecretHash: HashDeviceSecret("again-secret")},
-		Session{ID: "session-again", DeviceID: "device-again"},
+		Session{ExpiresAt: SeedSessionExpiry, ID: "session-again", DeviceID: "device-again"},
 	); !errors.Is(err, ErrPairingCodeInvalid) {
 		t.Fatalf("first instance redeemed consumed code, err = %v", err)
 	}

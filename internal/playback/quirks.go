@@ -399,7 +399,10 @@ func normalizeVideoCodec(codec string) (string, bool) {
 
 // canonicalAudioCodec is the ONE audio canonicalizer the parser, the source
 // veto, and the transcode-target exclusion all share. normalizedAudioCodec
-// folds only DTS aliases (so "EAC-3" and "eac3" stay distinct) while
+// lowercases, turns "_" and spaces into "-" (so "pcm_s16le" becomes
+// "pcm-s16le"; the linear-PCM family fold to "pcm" lives in audioCodecFamily,
+// not here) and folds only the DTS-HD MA aliases (so "EAC-3" and "eac3" stay
+// distinct) while
 // hlsAudioSupportsEAC3 strips hyphens — two normalizations would let a deny
 // validate, miss the source stream, AND fail to exclude the E-AC-3 target,
 // re-emitting exactly the codec it denied. normalizedAudioCodec itself is left

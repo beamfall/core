@@ -705,7 +705,7 @@ func TestMyEngagementExportRejectsPINlessAdult(t *testing.T) {
 	}
 	if err := st.EnrollDevice(t.Context(),
 		store.Device{ID: "device-pinless-adult", Name: "PIN-less Adult", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("pinless-adult-secret")},
-		store.Session{ID: "session-pinless-adult", DeviceID: "device-pinless-adult", ProfileID: adult.ID},
+		store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-pinless-adult", DeviceID: "device-pinless-adult", ProfileID: adult.ID},
 	); err != nil {
 		t.Fatalf("enroll PIN-less adult session: %v", err)
 	}

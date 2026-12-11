@@ -56,7 +56,8 @@ func newSubtitleWriteFixture(t *testing.T) *subtitleWriteFixture {
 	if err := st.EnrollDevice(ctx, store.Device{
 		ID: subtitleWriteDevice, Name: "Subs", Role: store.DeviceRoleViewer,
 		SecretHash: store.HashDeviceSecret(subtitleWriteSecret),
-	}, store.Session{
+	}, store.Session{ExpiresAt: store.SeedSessionExpiry,
+
 		ID: subtitleWriteSession, DeviceID: subtitleWriteDevice, ProfileID: "profile-default",
 	}); err != nil {
 		t.Fatalf("EnrollDevice: %v", err)
@@ -561,7 +562,8 @@ func TestSubtitleOffsetWriteIsScopedToTheWritingProfile(t *testing.T) {
 	if err := f.store.EnrollDevice(ctx, store.Device{
 		ID: "device-other", Name: "Other", Role: store.DeviceRoleViewer,
 		SecretHash: store.HashDeviceSecret("other-secret"),
-	}, store.Session{
+	}, store.Session{ExpiresAt: store.SeedSessionExpiry,
+
 		ID: "session-other", DeviceID: "device-other", ProfileID: "profile-managed",
 	}); err != nil {
 		t.Fatalf("EnrollDevice: %v", err)

@@ -76,7 +76,9 @@ func TestAdminReauthLimitSurvivesSessionRenewal(t *testing.T) {
 			t.Fatalf("attempt %d err = %v, want ErrAdminPassword", i, err)
 		}
 	}
-	if _, err := st.RenewDeviceSession(ctx, scope.DeviceID, "session-renewed", now.Add(30*24*time.Hour)); err != nil {
+	// The seeded session carries a far-future expiry, so the renewal must expire
+	// later than it or renewal hands the seeded session back instead of minting.
+	if _, err := st.RenewDeviceSession(ctx, scope.DeviceID, "session-renewed", time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
 	renewed, err := service.ScopeFromRequest(ctx, authenticatedRequest("session-renewed", "device-mac", "dev-manager-secret"))

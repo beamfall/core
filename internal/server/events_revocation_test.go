@@ -36,7 +36,8 @@ func TestEventStreamTerminatesOnDeviceRevocation(t *testing.T) {
 	if err := st.EnrollDevice(ctx, store.Device{
 		ID: "device-tv2", Name: "TV2", Role: store.DeviceRoleViewer,
 		SecretHash: store.HashDeviceSecret("dev-tv2-secret"),
-	}, store.Session{
+	}, store.Session{ExpiresAt: store.SeedSessionExpiry,
+
 		ID: "session-tv2", DeviceID: "device-tv2", ProfileID: "profile-default",
 	}); err != nil {
 		t.Fatalf("enroll control device: %v", err)

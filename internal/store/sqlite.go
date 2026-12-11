@@ -713,6 +713,11 @@ const (
 // while staying byte-stable (deterministic) across re-seeds.
 var acceptanceAdminWindowEnd = time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// SeedSessionExpiry is the far-future expiry for seeded and test-built Sessions:
+// a zero ExpiresAt reads as expired (CORE-0556), so a Session that must stay
+// valid names one.
+var SeedSessionExpiry = acceptanceAdminWindowEnd
+
 func acceptanceSeed(dataDir string) seedData {
 	seedTime := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
 
@@ -1295,6 +1300,11 @@ func insertSeedCatalog(ctx context.Context, tx *sql.Tx, seed seedData) error {
 		}
 	}
 	for _, session := range seed.sessions {
+		// A zero expiry reads as expired (CORE-0556); seeded sessions that name
+		// no expiry get the same far-future bound as the Console admin window.
+		if session.ExpiresAt.IsZero() {
+			session.ExpiresAt = SeedSessionExpiry
+		}
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			session.ID, session.DeviceID, session.ProfileID, boolInt(session.Revealed), nullableMillis(session.ExpiresAt), nullableMillis(session.AdminUntil), SessionKindEnrolled,
@@ -2150,18 +2160,18 @@ func (s *Store) primaryMediaFileSQL(ctx context.Context, id MediaID) (MediaFile,
 
 func primaryMediaFileSQL(ctx context.Context, db *sql.DB, id MediaID) (MediaFile, error) {
 	var file MediaFile
-	var lastSeen int64
+	var lastSeen, mtimeMS int64
 	// A Media may now have many files (Versions x Parts, ADR-0009 §2); the
 	// primary is the first in (version_label, part_ordinal) order — the default
 	// Version's first Part — so the choice is deterministic, not whichever row
 	// SQLite returns first.
 	err := db.QueryRowContext(ctx, `
-		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, last_seen_at_ms
+		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, last_seen_at_ms, size_bytes, mtime_ms
 		FROM media_file
 		WHERE media_id = ? AND missing_at_ms IS NULL
 		ORDER BY version_label, part_ordinal
 		LIMIT 1
-	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen)
+	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MediaFile{}, errors.New("media file not found")
 	}
@@ -2169,6 +2179,7 @@ func primaryMediaFileSQL(ctx context.Context, db *sql.DB, id MediaID) (MediaFile
 		return MediaFile{}, err
 	}
 	file.LastSeenAt = millisToTime(lastSeen)
+	file.ModTime = mediaFileMillisToTime(mtimeMS)
 	return file, nil
 }
 
@@ -2180,7 +2191,7 @@ func (s *Store) mediaFilesForMediaSQL(ctx context.Context, id MediaID) ([]MediaF
 		return nil, err
 	}
 	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, size_bytes, last_seen_at_ms
+		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, size_bytes, mtime_ms, last_seen_at_ms
 		FROM media_file
 		WHERE media_id = ? AND missing_at_ms IS NULL
 		ORDER BY version_label, part_ordinal
@@ -2192,11 +2203,12 @@ func (s *Store) mediaFilesForMediaSQL(ctx context.Context, id MediaID) ([]MediaF
 	var files []MediaFile
 	for rows.Next() {
 		var file MediaFile
-		var lastSeen int64
-		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &file.SizeBytes, &lastSeen); err != nil {
+		var lastSeen, mtimeMS int64
+		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &file.SizeBytes, &mtimeMS, &lastSeen); err != nil {
 			return nil, err
 		}
 		file.LastSeenAt = millisToTime(lastSeen)
+		file.ModTime = mediaFileMillisToTime(mtimeMS)
 		files = append(files, file)
 	}
 	if err := rows.Err(); err != nil {

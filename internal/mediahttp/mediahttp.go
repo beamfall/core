@@ -175,15 +175,24 @@ func (h *Handler) SetEncryptedBytes(decryptor EncryptedByteDecryptor) {
 // unresolvable) Media short-circuits the byte route to a fail-closed refusal.
 // Returns false when no sealed predicate is wired (nothing is sealed).
 func (h *Handler) sealedMedia(r *http.Request, mediaID store.MediaID, scope auth.Scope) bool {
+	_, sealed := h.sealedMediaRecord(r, mediaID, scope)
+	return sealed
+}
+
+// sealedMediaRecord is sealedMedia that also returns the Media it resolved, so
+// a caller that needs the row does not repeat the visibility query. The Media is
+// the zero value when no sealed predicate is wired (nothing was resolved) or
+// the lookup failed; callers that need it fall back to their own read.
+func (h *Handler) sealedMediaRecord(r *http.Request, mediaID store.MediaID, scope auth.Scope) (store.Media, bool) {
 	if h.sealed == nil {
-		return false
+		return store.Media{}, false
 	}
 	media, err := h.store.Media(r.Context(), mediaID, scope.PlaybackFilter())
 	if err != nil {
 		// Unresolvable under the live filter: treat as denied (fail closed).
-		return true
+		return store.Media{}, true
 	}
-	return h.sealed(media.LibraryID)
+	return media, h.sealed(media.LibraryID)
 }
 
 func (h *Handler) verifyMediaGrant(ctx context.Context, token string, target streamtoken.Target) (streamtoken.Grant, auth.Scope, error) {
@@ -1672,14 +1681,19 @@ func (h *Handler) ArtworkCandidate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid stream token", http.StatusUnauthorized)
 		return
 	}
-	if h.sealedMedia(r, grant.MediaID, scope) {
+	media, sealed := h.sealedMediaRecord(r, grant.MediaID, scope)
+	if sealed {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	media, err := h.store.Media(r.Context(), grant.MediaID, scope.PlaybackFilter())
-	if err != nil {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
+	if media.ID == "" {
+		// No sealed predicate wired, so the sealed check resolved nothing.
+		var err error
+		media, err = h.store.Media(r.Context(), grant.MediaID, scope.PlaybackFilter())
+		if err != nil {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
 	}
 	library, err := h.mediaLibrary(r.Context(), media.LibraryID, scope.PlaybackFilter())
 	if err != nil || library.Encrypted {

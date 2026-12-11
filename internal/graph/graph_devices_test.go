@@ -118,11 +118,11 @@ func TestRevokeAllDevicesRevokesOthersNotSelf(t *testing.T) {
 	}{
 		{
 			device:  store.Device{ID: "device-lounge", Name: "Lounge", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("lounge-secret")},
-			session: store.Session{ID: "session-lounge", DeviceID: "device-lounge", ProfileID: "profile-default"},
+			session: store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-lounge", DeviceID: "device-lounge", ProfileID: "profile-default"},
 		},
 		{
 			device:  store.Device{ID: "device-empty", Name: "Empty", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("empty-secret")},
-			session: store.Session{ID: "session-empty", DeviceID: "device-empty", ProfileID: "profile-default"},
+			session: store.Session{ExpiresAt: store.SeedSessionExpiry, ID: "session-empty", DeviceID: "device-empty", ProfileID: "profile-default"},
 		},
 	} {
 		if err := st.EnrollDevice(t.Context(), fixture.device, fixture.session); err != nil {
@@ -247,7 +247,7 @@ func TestRevokeAllDevicesResolvesSessionsAfterEachRevoke(t *testing.T) {
 		t.Fatalf("first device was not durably revoked at its audit: %+v, %v", first.Revoked, err)
 	}
 	const renewedID store.SessionID = "session-renewed"
-	renewed, err := st.RenewDeviceSession(ctx, "device-tv", renewedID, time.Now().Add(time.Hour))
+	renewed, err := st.RenewDeviceSession(ctx, "device-tv", renewedID, store.SeedSessionExpiry.Add(24*time.Hour))
 	if err != nil || renewed.ID != renewedID {
 		t.Fatalf("renewal while first audit was blocked = %q, %v", renewed.ID, err)
 	}
@@ -333,7 +333,7 @@ func TestRevokeAllDevicesContinuesAfterRepeatedLookupFailure(t *testing.T) {
 func enrollRevokeAllDevice(t *testing.T, st *store.Store, id store.DeviceID, name string, sessionID store.SessionID) {
 	t.Helper()
 	d := store.Device{ID: id, Name: name, Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret(string(id))}
-	s := store.Session{ID: sessionID, DeviceID: id, ProfileID: "profile-default"}
+	s := store.Session{ExpiresAt: store.SeedSessionExpiry, ID: sessionID, DeviceID: id, ProfileID: "profile-default"}
 	if err := st.EnrollDevice(t.Context(), d, s); err != nil {
 		t.Fatal(err)
 	}
