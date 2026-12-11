@@ -1925,7 +1925,7 @@ export async function identifySearch(vars: {
 }
 
 const FIX_MATCH_MUTATION =
-  "mutation FixMatch($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $clearLocks: [String!], $sequence: String, $index: Int) { fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index) { id title summary year favorited } }";
+  "mutation FixMatch($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $clearLocks: [String!], $sequence: String, $index: Int, $parentKey: String) { fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index, parentKey: $parentKey) { id title summary year favorited } }";
 
 /** FixMatch — apply a selected candidate and clear the unmatched row. */
 export async function fixMatch(
@@ -1937,6 +1937,8 @@ export async function fixMatch(
     clearLocks?: string[];
     sequence?: string;
     index?: number;
+    /** The parent row the ordinal was chosen under; Apply keeps it and locks its links. */
+    parentKey?: string;
   },
   signal?: AbortSignal,
 ): Promise<GenericMediaInfo> {
@@ -1973,6 +1975,8 @@ export interface FixMatchChildInfo {
   index?: number | null;
   year?: number | null;
   artworkURL?: string | null;
+  /** Up to four short strings that tell alike rows apart (country, format, track count). */
+  detail?: string[] | null;
 }
 
 export interface FixMatchCurrentInfo {
@@ -2046,7 +2050,7 @@ export async function fixMatchCandidates(vars: {
 }
 
 const FIX_MATCH_CHILDREN_QUERY =
-  "query FixMatchChildren($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $level: Int!, $parentKey: String) { fixMatchChildren(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, level: $level, parentKey: $parentKey) { key label sequence index year artworkURL } }";
+  "query FixMatchChildren($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $level: Int!, $parentKey: String) { fixMatchChildren(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, level: $level, parentKey: $parentKey) { key label sequence index year artworkURL detail } }";
 
 export async function fixMatchChildren(vars: {
   mediaID: string;
@@ -2078,7 +2082,7 @@ export async function identifyLookup(vars: {
 }
 
 const FIX_MATCH_PREVIEW_QUERY =
-  "query FixMatchPreview($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $sequence: String, $index: Int, $clearLocks: [String!]) { fixMatchPreview(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, sequence: $sequence, index: $index, clearLocks: $clearLocks) { field current proposed changed } }";
+  "query FixMatchPreview($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $sequence: String, $index: Int, $parentKey: String, $clearLocks: [String!]) { fixMatchPreview(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, sequence: $sequence, index: $index, parentKey: $parentKey, clearLocks: $clearLocks) { field current proposed changed } }";
 
 /** FixMatchPreview — what applying a candidate would change, before any write. */
 export async function fixMatchPreview(vars: {
@@ -2088,6 +2092,8 @@ export async function fixMatchPreview(vars: {
   candidateID: string;
   sequence?: string;
   index?: number;
+  /** The parent row the ordinal was chosen under, e.g. the release a track is on. */
+  parentKey?: string;
   /** Locks Apply would clear, so the preview resolves the ordinal as Apply will. */
   clearLocks?: string[];
 }): Promise<FixMatchFieldDiff[]> {
