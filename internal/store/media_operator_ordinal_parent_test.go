@@ -11,9 +11,10 @@ func TestMediaOperatorOrdinalParentRoundTripsAndExports(t *testing.T) {
 	st := openSeeded(t)
 	ctx := t.Context()
 	const id = MediaID("media-alpha")
+	title := "Track Seven"
 	provenance := MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "rec-1"}
 	want := MediaOrdinal{Sequence: "2", Index: 3, Parent: "rel-2"}
-	if err := st.ApplyMediaIdentification(ctx, id, MediaMetadata{OperatorOrdinal: &want, OrdinalActor: "profile-default"}, provenance, nil); err != nil {
+	if err := st.ApplyMediaIdentification(ctx, id, MediaMetadata{Title: &title, OperatorOrdinal: &want, OrdinalActor: "profile-default"}, provenance, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.MediaOperatorOrdinal(ctx, id)
@@ -36,7 +37,7 @@ func TestMediaOperatorOrdinalParentRoundTripsAndExports(t *testing.T) {
 
 	// A later ordinal without a parent clears the stored one.
 	plain := MediaOrdinal{Sequence: "1", Index: 4}
-	if err := st.ApplyMediaIdentification(ctx, id, MediaMetadata{OperatorOrdinal: &plain, OrdinalActor: "profile-default"}, provenance, nil); err != nil {
+	if err := st.ApplyMediaIdentification(ctx, id, MediaMetadata{Title: &title, OperatorOrdinal: &plain, OrdinalActor: "profile-default"}, provenance, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := st.MediaOperatorOrdinal(ctx, id); err != nil || got == nil || *got != plain {
@@ -45,7 +46,7 @@ func TestMediaOperatorOrdinalParentRoundTripsAndExports(t *testing.T) {
 
 	// The column refuses a key longer than a child key may be.
 	long := MediaOrdinal{Sequence: "1", Index: 4, Parent: strings.Repeat("k", 129)}
-	if err := st.ApplyMediaIdentification(ctx, id, MediaMetadata{OperatorOrdinal: &long, OrdinalActor: "profile-default"}, provenance, nil); err == nil {
+	if err := st.ApplyMediaIdentification(ctx, id, MediaMetadata{Title: &title, OperatorOrdinal: &long, OrdinalActor: "profile-default"}, provenance, nil); err == nil {
 		t.Fatal("a 129-character parent key was stored")
 	}
 }
