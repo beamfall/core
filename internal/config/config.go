@@ -92,7 +92,8 @@ type Config struct {
 	// Empty normalizes to "auto" (CORE-4030).
 	TranscodeSegmentStore string
 	// TranscodeMemoryMaxBytes caps the in-process segment store. Zero derives
-	// min(2 GiB, a quarter of available memory) at startup.
+	// min(2 GiB, an eighth of available memory) at startup, leaving the
+	// garbage collector headroom (CORE-4036).
 	TranscodeMemoryMaxBytes uint64
 	// LogLevel controls the server's operator-facing slog threshold.
 	LogLevel slog.Level
@@ -801,7 +802,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.Uint64Var(&cfg.TranscodeScratchMaxBytes, "transcode-scratch-max-bytes", cfg.TranscodeScratchMaxBytes, "maximum concurrent live-HLS scratch reservations in bytes (0 = free-space headroom only)")
 	fs.Uint64Var(&cfg.TranscodeScratchHeadroomBytes, "transcode-scratch-headroom-bytes", cfg.TranscodeScratchHeadroomBytes, "free scratch bytes live HLS must preserve (0 = max(5 GiB, 10%))")
 	fs.StringVar(&cfg.TranscodeSegmentStore, "transcode-segment-store", cfg.TranscodeSegmentStore, "where live HLS segments are held: auto, memory or disk (auto = memory when enough is available)")
-	fs.Uint64Var(&cfg.TranscodeMemoryMaxBytes, "transcode-memory-max-bytes", cfg.TranscodeMemoryMaxBytes, "maximum bytes of live HLS segments held in memory (0 = min(2 GiB, 1/4 of available memory))")
+	fs.Uint64Var(&cfg.TranscodeMemoryMaxBytes, "transcode-memory-max-bytes", cfg.TranscodeMemoryMaxBytes, "maximum bytes of live HLS segments held in memory (0 = min(2 GiB, 1/8 of available memory))")
 	fs.TextVar(&cfg.LogLevel, "log-level", &cfg.LogLevel, "operator log level: debug, info, warn, or error")
 	fs.IntVar(&cfg.GenerationWorkers, "generation-workers", cfg.GenerationWorkers, "background generation worker-pool size (low-power default 1)")
 	fs.IntVar(&cfg.BackgroundCPUBudget, "background-cpu-budget", cfg.BackgroundCPUBudget, "concurrent background generation slot budget (low-power default 1)")
