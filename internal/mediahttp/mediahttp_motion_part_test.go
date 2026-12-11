@@ -1,6 +1,9 @@
 package mediahttp
 
 import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +18,12 @@ import (
 // Library and pairs them, returning the paired Media and both files' paths.
 func importMotionPair(t *testing.T, f *partBookFixture) (store.Media, string, string) {
 	t.Helper()
+	return importMotionPairWithClip(t, f, []byte("motion clip bytes"))
+}
+
+// importMotionPairWithClip is importMotionPair with caller-chosen clip bytes.
+func importMotionPairWithClip(t *testing.T, f *partBookFixture, clip []byte) (store.Media, string, string) {
+	t.Helper()
 	ctx := t.Context()
 	dir := filepath.Join(f.dir, "roll")
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -23,14 +32,15 @@ func importMotionPair(t *testing.T, f *partBookFixture) (store.Media, string, st
 	stillPath, clipPath := filepath.Join(dir, "IMG_0042.HEIC"), filepath.Join(dir, "IMG_0042.MOV")
 	var still store.Media
 	for _, in := range []struct {
-		path, body, container, codec string
-		class                        store.MediaClass
-		seconds                      int
+		path, container, codec string
+		body                   []byte
+		class                  store.MediaClass
+		seconds                int
 	}{
-		{stillPath, "still image bytes", "heic", "hevc", store.MediaClassImage, 0},
-		{clipPath, "motion clip bytes", "mov", "hevc", store.MediaClassVideo, 3},
+		{stillPath, "heic", "hevc", []byte("still image bytes"), store.MediaClassImage, 0},
+		{clipPath, "mov", "hevc", clip, store.MediaClassVideo, 3},
 	} {
-		if err := os.WriteFile(in.path, []byte(in.body), 0o600); err != nil {
+		if err := os.WriteFile(in.path, in.body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		fingerprint, err := store.SampleMediaFileContentChecked(ctx, in.path, nil)
@@ -133,4 +143,116 @@ func TestMissingStillNeverServesItsMotionClip(t *testing.T) {
 	if resp.Decision != "unavailable" || len(resp.Streams) != 0 {
 		t.Fatalf("missing still decision = %q streams %+v, want unavailable", resp.Decision, resp.Streams)
 	}
+}
+
+func motionMovieWithLocationMetadata() (movie, ftyp, mvhd []byte) {
+	box := func(typ string, payload ...[]byte) []byte {
+		var body []byte
+		for _, p := range payload {
+			body = append(body, p...)
+		}
+		b := binary.BigEndian.AppendUint32(nil, uint32(8+len(body))) //nolint:gosec // G115: test boxes are small.
+		return append(append(b, typ...), body...)
+	}
+	ftyp = box("ftyp", []byte("qt  \x00\x00\x00\x00qt  "))
+	mvhd = box("mvhd", make([]byte, 100))
+	moovUdta := box("udta",
+		box("\xa9xyz", []byte("\x00\x12\x15\xc7+37.7749-122.4194/")),
+		box("\xa9mak", []byte("\x00\x05\x15\xc7Apple")),
+		box("\xa9mod", []byte("\x00\x0d\x15\xc7iPhone 15 Pro")),
+	)
+	moovMeta := box("meta",
+		[]byte{0, 0, 0, 0},
+		box("hdlr", []byte("\x00\x00\x00\x00\x00\x00\x00\x00mdta\x00\x00\x00\x00")),
+		box("keys", []byte("\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x2cmdtacom.apple.quicktime.location.ISO6709")),
+		box("ilst", []byte("\x00\x00\x00\x01+37.7749-122.4194+010.000/")),
+	)
+	trak := box("trak",
+		box("tkhd", make([]byte, 84)),
+		box("udta",
+			box("\xa9xyz", []byte("\x00\x12\x15\xc7+37.7749-122.4194/")),
+		),
+	)
+	moov := box("moov", mvhd, moovUdta, moovMeta, trak)
+	mdat := box("mdat", []byte("motion frames"))
+	movie = append(append(append([]byte{}, ftyp...), moov...), mdat...)
+	return movie, ftyp, mvhd
+}
+
+// TestMotionPartServedWithoutLocationMetadata verifies CORE-4303: serving a
+// Live Photo's paired motion Part neutralises QuickTime/MP4 location and
+// device metadata boxes under the same StripPhotoMetadata policy as stills.
+func TestMotionPartServedWithoutLocationMetadata(t *testing.T) {
+	movie, ftyp, mvhd := motionMovieWithLocationMetadata()
+	mvhdOff := len(ftyp) + 8
+	frames := []byte("motion frames")
+	framesOff := bytes.Index(movie, frames)
+	if framesOff < 0 {
+		t.Fatal("movie missing mdat frames")
+	}
+
+	f := newPartBookFixture(t)
+	still, _, _ := importMotionPairWithClip(t, f, movie)
+	info := f.playbackInfo(t, still, f.allCodecs)
+	motionURL := info.Streams[0].URL + "/parts/" + info.Parts[1].Selector
+
+	rec := f.get(motionURL, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.Bytes()
+	if len(body) != len(movie) {
+		t.Fatalf("body length = %d, want %d", len(body), len(movie))
+	}
+	if got, want := rec.Header().Get("Content-Length"), fmt.Sprint(len(movie)); got != want {
+		t.Fatalf("Content-Length = %q, want %q", got, want)
+	}
+	for _, marker := range []string{"+37.7749", "com.apple.quicktime.location", "iPhone", "\xa9xyz"} {
+		if bytes.Contains(body, []byte(marker)) {
+			t.Errorf("motion Part body still contains %q", marker)
+		}
+	}
+	if !bytes.Equal(body[framesOff:framesOff+len(frames)], frames) {
+		t.Fatalf("mdat frames moved or altered at offset %d", framesOff)
+	}
+	if !bytes.Equal(body[:len(ftyp)], ftyp) {
+		t.Fatal("ftyp box changed")
+	}
+	if !bytes.Equal(body[mvhdOff:mvhdOff+len(mvhd)], mvhd) {
+		t.Fatal("mvhd box changed")
+	}
+
+	rangeRec := f.get(motionURL, "bytes=0-7")
+	if rangeRec.Code != http.StatusPartialContent {
+		t.Fatalf("range status = %d: %s", rangeRec.Code, rangeRec.Body.String())
+	}
+	if !bytes.Equal(rangeRec.Body.Bytes(), movie[:8]) {
+		t.Fatalf("range body = %x, want %x", rangeRec.Body.Bytes(), movie[:8])
+	}
+
+	t.Run("stripping off", func(t *testing.T) {
+		if _, err := f.store.SetConsoleConfig(t.Context(), store.ConsoleConfigPatch{StripPhotoMetadata: new(false)}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		rec := f.get(motionURL, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if !bytes.Equal(rec.Body.Bytes(), movie) {
+			t.Fatalf("stripping off altered motion clip bytes")
+		}
+	})
+
+	t.Run("malformed movie refused while stripping", func(t *testing.T) {
+		mf := newPartBookFixture(t)
+		bad := append([]byte{}, ftyp...)
+		bad = binary.BigEndian.AppendUint32(bad, 9999)
+		bad = append(bad, "moov+37.7749-122.4194/"...)
+		still, _, _ := importMotionPairWithClip(t, mf, bad)
+		info := mf.playbackInfo(t, still, mf.allCodecs)
+		rec := mf.get(info.Streams[0].URL+"/parts/"+info.Parts[1].Selector, "")
+		if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte("+37.7749")) {
+			t.Fatalf("malformed motion Part = %d %q, want 404 without GPS marker", rec.Code, rec.Body.String())
+		}
+	})
 }

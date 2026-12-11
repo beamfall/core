@@ -1,0 +1,179 @@
+package photometa
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"testing"
+)
+
+func isoLargeBox(typ string, payload ...[]byte) []byte {
+	var body []byte
+	for _, p := range payload {
+		body = append(body, p...)
+	}
+	b := binary.BigEndian.AppendUint32(nil, 1)
+	b = append(b, typ...)
+	b = binary.BigEndian.AppendUint64(b, uint64(16+len(body))) //nolint:gosec // G115: test boxes are small.
+	return append(b, body...)
+}
+
+func readMovieView(t *testing.T, in []byte) []byte {
+	t.Helper()
+	v, err := StripMovie(bytes.NewReader(in), int64(len(in)))
+	if err != nil {
+		t.Fatalf("StripMovie: %v", err)
+	}
+	if v == nil {
+		t.Fatal("StripMovie returned nil view")
+	}
+	out, err := io.ReadAll(v)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if int64(len(out)) != v.Size() {
+		t.Fatalf("read %d bytes, Size %d", len(out), v.Size())
+	}
+	return out
+}
+
+func TestStripMovie(t *testing.T) {
+	ftyp := isoBox("ftyp", []byte("qt  \x00\x00\x00\x00qt  "))
+	mvhd := isoBox("mvhd", []byte("MVHD-KEEP-BYTES"))
+	tkhd := isoBox("tkhd", []byte("TKHD-KEEP-BYTES"))
+
+	moovUdta := isoBox("udta", isoBox("\xa9xyz", []byte("MARKER-MOOV-UDTA")))
+	moovMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-MOOV-META"))
+	trakUdta := isoBox("udta", isoBox("\xa9xyz", []byte("MARKER-TRAK-UDTA")))
+	trakMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-TRAK-META"))
+	trak := isoBox("trak", tkhd, trakUdta, trakMeta)
+	moov := isoBox("moov", mvhd, moovUdta, moovMeta, trak)
+
+	topUdta := isoBox("udta", []byte("MARKER-TOP-UDTA"))
+	topMeta := isoBox("meta", []byte("\x00\x00\x00\x00MARKER-TOP-META"))
+	xmpBox := isoBox("uuid", xmpUUID, []byte("<x:xmpmeta>MARKER-XMP</x:xmpmeta>"))
+	otherUUID := isoBox("uuid", bytes.Repeat([]byte{0x42}, 16), []byte("OTHER-UUID-KEEP"))
+	mdat := isoBox("mdat", []byte("MDAT-KEEP-FRAMES"))
+
+	var in []byte
+	for _, b := range [][]byte{ftyp, moov, topUdta, topMeta, xmpBox, otherUUID, mdat} {
+		in = append(in, b...)
+	}
+
+	out := readMovieView(t, in)
+	if len(out) != len(in) {
+		t.Fatalf("length changed: %d -> %d", len(in), len(out))
+	}
+
+	// Verify untouched boxes remain identical at their original offsets.
+	for name, want := range map[string][]byte{
+		"ftyp":      ftyp,
+		"mvhd":      mvhd,
+		"tkhd":      tkhd,
+		"otherUUID": otherUUID,
+		"mdat":      mdat,
+	} {
+		off := bytes.Index(in, want)
+		if off < 0 {
+			t.Fatalf("%s not found in input", name)
+		}
+		if !bytes.Equal(out[off:off+len(want)], want) {
+			t.Errorf("%s altered at offset %d", name, off)
+		}
+	}
+
+	// Verify every metadata box is renamed to "free" with its payload zeroed.
+	for name, orig := range map[string][]byte{
+		"moov/udta": moovUdta,
+		"moov/meta": moovMeta,
+		"trak/udta": trakUdta,
+		"trak/meta": trakMeta,
+		"top/udta":  topUdta,
+		"top/meta":  topMeta,
+		"top/xmp":   xmpBox,
+	} {
+		off := bytes.Index(in, orig)
+		if off < 0 {
+			t.Fatalf("%s not found in input", name)
+		}
+		got := out[off : off+len(orig)]
+		if !bytes.Equal(got[:4], orig[:4]) {
+			t.Errorf("%s size header changed: got %x want %x", name, got[:4], orig[:4])
+		}
+		if string(got[4:8]) != "free" {
+			t.Errorf("%s type = %q, want \"free\"", name, got[4:8])
+		}
+		if !bytes.Equal(got[8:], make([]byte, len(orig)-8)) {
+			t.Errorf("%s payload not zeroed: %x", name, got[8:])
+		}
+	}
+
+	if bytes.Contains(out, []byte("MARKER")) {
+		t.Fatal("stripped movie still contains metadata marker")
+	}
+
+	// Strip (for stills) must continue to leave QuickTime movies unchanged.
+	if v, err := Strip(bytes.NewReader(in), int64(len(in))); v != nil || err != nil {
+		t.Fatalf("Strip(movie) = view:%v err:%v, want (nil, nil)", v != nil, err)
+	}
+}
+
+func TestStripMovieLargesizeBox(t *testing.T) {
+	ftyp := isoBox("ftyp", []byte("mp42\x00\x00\x00\x00mp42"))
+	mvhd := isoBox("mvhd", []byte("MVHD"))
+	largeUdta := isoLargeBox("udta", []byte("LARGESIZE-GPS-MARKER"))
+	moov := isoBox("moov", mvhd, largeUdta)
+	mdat := isoBox("mdat", []byte("FRAMES"))
+
+	in := append(append(append([]byte{}, ftyp...), moov...), mdat...)
+	out := readMovieView(t, in)
+	if len(out) != len(in) {
+		t.Fatalf("length changed: %d -> %d", len(in), len(out))
+	}
+
+	off := bytes.Index(in, largeUdta)
+	got := out[off : off+len(largeUdta)]
+	if binary.BigEndian.Uint32(got[0:4]) != 1 {
+		t.Fatalf("size32 = %d, want 1", binary.BigEndian.Uint32(got[0:4]))
+	}
+	if string(got[4:8]) != "free" {
+		t.Fatalf("type = %q, want \"free\"", got[4:8])
+	}
+	if !bytes.Equal(got[8:16], largeUdta[8:16]) {
+		t.Fatalf("largesize changed: got %x want %x", got[8:16], largeUdta[8:16])
+	}
+	if !bytes.Equal(got[16:], make([]byte, len(largeUdta)-16)) {
+		t.Fatalf("largesize payload not zeroed: %x", got[16:])
+	}
+	if bytes.Contains(out, []byte("LARGESIZE-GPS-MARKER")) {
+		t.Fatal("largesize marker survived")
+	}
+	mdatOff := bytes.Index(in, mdat)
+	if !bytes.Equal(out[mdatOff:mdatOff+len(mdat)], mdat) {
+		t.Fatal("mdat altered")
+	}
+}
+
+func TestStripMovieUnchangedAndMalformed(t *testing.T) {
+	for _, in := range [][]byte{nil, []byte("short"), []byte("motion clip bytes")} {
+		v, err := StripMovie(bytes.NewReader(in), int64(len(in)))
+		if v != nil || err != nil {
+			t.Fatalf("%q: got view=%v err=%v, want (nil, nil)", in, v != nil, err)
+		}
+	}
+
+	ftyp := isoBox("ftyp", []byte("qt  \x00\x00\x00\x00qt  "))
+	cases := map[string][]byte{
+		"truncated header": append(append([]byte{}, ftyp...), 0, 0, 0),
+		"oversized box":    append(append(append([]byte{}, ftyp...), 0, 0, 0x10, 0), "moov"...),
+		"bad moov child":   append(append([]byte{}, ftyp...), isoBox("moov", []byte{0, 0, 0, 99, 'u', 'd', 't', 'a'})...),
+		"bad trak child":   append(append([]byte{}, ftyp...), isoBox("moov", isoBox("trak", []byte{0, 0, 0, 99, 'u', 'd', 't', 'a'}))...),
+		"short uuid":       append(append([]byte{}, ftyp...), isoBox("uuid", []byte("short"))...),
+	}
+	for name, in := range cases {
+		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: err = %v, want ErrMalformed", name, err)
+		}
+	}
+}

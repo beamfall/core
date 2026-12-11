@@ -2124,8 +2124,9 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		defer release()
 	}
 
-	// A still is served without its location and device metadata while the
-	// server setting is on (CORE-3805). A failed read of the setting strips.
+	// A still and its paired motion Part are served without their location and
+	// device metadata while the server setting is on (CORE-3805, CORE-4303). A
+	// failed read of the setting strips.
 	stripMeta := false
 	if media.Class == store.MediaClassImage {
 		stripMeta, _ = h.store.StripPhotoMetadata(r.Context())
@@ -2142,7 +2143,11 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// reading, so that path keeps the per-read context check as well.
 	var body io.ReadSeeker = f
 	if stripMeta {
-		stripped, ok := strippedPhoto(w, f, info.Size(), f)
+		strip := photometa.Strip
+		if file.PartRole == store.PartRoleMotion {
+			strip = photometa.StripMovie
+		}
+		stripped, ok := strippedPhoto(w, f, info.Size(), f, strip)
 		if !ok {
 			return
 		}
@@ -2154,12 +2159,12 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, info.Name(), info.ModTime(), body)
 }
 
-// strippedPhoto returns the image in src with its location and device metadata
-// removed (CORE-3805), or fallback for a format photometa serves unchanged. A
-// recognised image that does not parse is refused rather than served with its
-// metadata; ok is false once that reply is written.
-func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker) (io.ReadSeeker, bool) {
-	view, err := photometa.Strip(src, size)
+// strippedPhoto returns the media in src with its location and device metadata
+// removed (CORE-3805, CORE-4303), or fallback for a format photometa serves
+// unchanged. A recognised container that does not parse is refused rather than
+// served with its metadata; ok is false once that reply is written.
+func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker, strip func(io.ReaderAt, int64) (*photometa.View, error)) (io.ReadSeeker, bool) {
+	view, err := strip(src, size)
 	if err != nil {
 		slog.Debug("photo metadata strip refused", "error", err)
 		http.Error(w, "media unavailable", http.StatusNotFound)
@@ -2195,7 +2200,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 				return
 			}
 			var ok bool
-			if body, ok = strippedPhoto(w, src, size, plain); !ok {
+			if body, ok = strippedPhoto(w, src, size, plain, photometa.Strip); !ok {
 				return
 			}
 		}
@@ -2219,7 +2224,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 	var body io.ReadSeeker = bytes.NewReader(plain)
 	if stripMeta {
 		var ok bool
-		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body); !ok {
+		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body, photometa.Strip); !ok {
 			return
 		}
 	}
