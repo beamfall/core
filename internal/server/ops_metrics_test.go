@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -336,6 +337,20 @@ func TestHealthDistinguishesReadyFromLive(t *testing.T) {
 	}
 	if _, ok := ready["reason"]; ok {
 		t.Fatalf("ready body carries reason %v", ready["reason"])
+	}
+
+	// Corrupt database (CORE-0483): its own stable reason, and neither the
+	// file path nor the restore command leaks onto the public probe.
+	corrupt := &store.DatabaseCorruptedError{Name: "catalog", Path: "/secret/db/catalog.db", Detail: "malformed",
+		DataDir: "/secret", NewestBackup: "/secret/backups/x/set.bbk", RestoreCommand: "beamfall restore --data-dir /secret"}
+	srv.SetMetricsSources(readinessProbe{err: fmt.Errorf("wrapped: %w", corrupt)}, nil, nil, nil)
+	corruptRec := httptest.NewRecorder()
+	srv.ServeHTTP(corruptRec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if corruptRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("corrupt status = %d, want %d", corruptRec.Code, http.StatusServiceUnavailable)
+	}
+	if body := decodeHealth(t, corruptRec.Body.String()); body["reason"] != "database_corrupt" || strings.Contains(corruptRec.Body.String(), "/secret") {
+		t.Fatalf("corrupt body = %s, want reason database_corrupt without paths", corruptRec.Body.String())
 	}
 }
 

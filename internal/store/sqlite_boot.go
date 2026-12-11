@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -17,10 +19,20 @@ func openSQLiteWriter(path string) (*sql.DB, error) {
 }
 
 func openSQLiteWriterWithPragmas(path string, pragmas []string) (*sql.DB, error) {
+	return openSQLiteWriterHandle(path, pragmas, "", nil)
+}
+
+// openMonitoredSQLiteWriter opens a store writer whose errors feed health and
+// whose statements are refused once corruption is latched (CORE-0483).
+func openMonitoredSQLiteWriter(path, name string, health *sqliteHealth) (*sql.DB, error) {
+	return openSQLiteWriterHandle(path, nil, name, health)
+}
+
+func openSQLiteWriterHandle(path string, pragmas []string, name string, health *sqliteHealth) (*sql.DB, error) {
 	pragmas = append([]string{}, pragmas...)
 	pragmas = append(pragmas, "foreign_keys(1)", "journal_mode(WAL)", "busy_timeout(10000)")
 	dsn := sqliteDSN(path, pragmas, "immediate")
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openSQLiteDSN(dsn, name, path, true, health)
 	if err != nil {
 		return nil, err
 	}
@@ -59,10 +71,19 @@ func openSQLiteReader(path string) (*sql.DB, error) {
 }
 
 func openSQLiteReaderWithPragmas(path string, pragmas []string) (*sql.DB, error) {
+	return openSQLiteReaderHandle(path, pragmas, "", nil)
+}
+
+// openMonitoredSQLiteReader opens a store read pool whose errors feed health.
+func openMonitoredSQLiteReader(path, name string, health *sqliteHealth) (*sql.DB, error) {
+	return openSQLiteReaderHandle(path, nil, name, health)
+}
+
+func openSQLiteReaderHandle(path string, pragmas []string, name string, health *sqliteHealth) (*sql.DB, error) {
 	pragmas = append([]string{}, pragmas...)
 	pragmas = append(pragmas, "query_only(1)", "busy_timeout(10000)", "cache_size(-65536)", "mmap_size(268435456)")
 	dsn := sqliteDSN(path, pragmas, "")
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openSQLiteDSN(dsn, name, path, false, health)
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +94,15 @@ func openSQLiteReaderWithPragmas(path string, pragmas []string) (*sql.DB, error)
 		return nil, err
 	}
 	return db, nil
+}
+
+// openSQLiteDSN opens dsn directly, or through the corruption-monitoring
+// connector when health is set.
+func openSQLiteDSN(dsn, name, path string, writer bool, health *sqliteHealth) (*sql.DB, error) {
+	if health == nil {
+		return sql.Open("sqlite", dsn)
+	}
+	return openMonitoredSQLite(dsn, name, path, writer, health), nil
 }
 
 // openSQLite opens a standalone read/write handle for tooling and tests.
@@ -95,53 +125,64 @@ func sqliteDSN(path string, pragmas []string, txlock string) string {
 	return dsn + "?" + strings.Join(query, "&")
 }
 
-// DatabaseCorruptedError is returned by Open when a database file fails its
-// startup integrity check (PANEL-10 / ADR-0011 reliability). The server refuses
-// to start on a corrupt database rather than run on — and potentially overwrite
-// or further damage — it. It is recoverable by construction (invariant #6): the
-// corrupt file is left in place untouched (never auto-deleted, never replaced
-// with a fresh empty database — that would silently lose the catalog), and the
-// operator restores a pre-migration backup over it or recovers it out-of-band.
+// DatabaseCorruptedError reports a damaged catalog or events database
+// (PANEL-10 / CORE-0483, ADR-0011 reliability). Open returns it when the
+// startup quick_check fails, and the store latches it when a statement fails
+// with SQLITE_CORRUPT or SQLITE_NOTADB at runtime; from then on writes are
+// refused and Ready reports it. It is recoverable by construction (invariant
+// #6): the corrupt file is left in place untouched (never auto-deleted, never
+// replaced with a fresh empty database — that would silently lose the
+// catalog), and the operator restores the newest backup, whose restore keeps
+// the replaced files beside it.
 type DatabaseCorruptedError struct {
-	Name   string // "catalog" | "events"
-	Path   string
-	Detail string // first integrity-check failure line
+	Name           string // "catalog" | "events"
+	Path           string
+	Detail         string // first integrity-check failure line or SQLite error
+	DataDir        string
+	NewestBackup   string // newest local Backup Set or pre-migration manifest; empty when none
+	RestoreCommand string // offline restore command for NewestBackup; empty when none
 }
 
 func (e *DatabaseCorruptedError) Error() string {
-	return fmt.Sprintf("%s database at %s failed its startup integrity check (%s); "+
-		"the server will not start on a corrupt database. Restore the most recent "+
-		"pre-migration backup over it (see <data-dir>/backups/pre-migration) or "+
-		"recover it out-of-band with `sqlite3 %q .recover`, then restart. Guided "+
-		"restore flow: /manage/backups#restore.",
-		e.Name, e.Path, e.Detail, e.Path)
+	restore := "no local backup was found under " + filepath.Join(e.DataDir, "backups") +
+		"; restore a Backup Set from its destination"
+	if e.RestoreCommand != "" {
+		restore = "the newest local backup is " + e.NewestBackup + "; stop the server and run `" +
+			e.RestoreCommand + "` (the replaced files are kept beside the restored copy)"
+	}
+	return fmt.Sprintf("%s database at %s is corrupt (%s); Beamfall will not write to it "+
+		"and leaves the file in place. To recover, %s. Guided restore flow: "+
+		"/manage/backups#restore. To salvage rows instead, run `sqlite3 %q .recover` "+
+		"on a copy.",
+		e.Name, e.Path, e.Detail, restore, e.Path)
 }
 
-// checkSQLiteIntegrity runs PRAGMA quick_check — a fast structural b-tree
+// checkIntegrity runs PRAGMA quick_check — a fast structural b-tree
 // validation, the ADR-0011-audit-recommended boot check (cheaper than the full
 // integrity_check and without its false-positive sensitivity to in-flight WAL
 // states). A healthy database returns exactly one row, "ok"; anything else is
 // treated as corruption and surfaced as a *DatabaseCorruptedError so the caller
 // refuses startup with restore guidance rather than failing later mid-query.
-func checkSQLiteIntegrity(ctx context.Context, db *sql.DB, name, path string) error {
-	corrupt := func(detail string) error {
-		return &DatabaseCorruptedError{Name: name, Path: path, Detail: detail}
-	}
-	rows, err := db.QueryContext(ctx, "PRAGMA quick_check")
+// The check is bounded by sqliteQuickCheckTimeout: running out of time is not
+// corruption, so boot continues with a warning (runtime detection stays armed).
+func (h *sqliteHealth) checkIntegrity(ctx context.Context, db *sql.DB, name, path string) error {
+	checkCtx, cancel := context.WithTimeout(ctx, sqliteQuickCheckTimeout)
+	defer cancel()
+	results, err := quickCheck(checkCtx, db)
 	if err != nil {
-		return corrupt(err.Error())
-	}
-	defer rows.Close()
-	var results []string
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
-			return corrupt(err.Error())
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		results = append(results, line)
-	}
-	if err := rows.Err(); err != nil {
-		return corrupt(err.Error())
+		if checkCtx.Err() != nil {
+			logger := slog.Default()
+			if h != nil {
+				logger = h.logger
+			}
+			logger.WarnContext(ctx, "startup quick_check exceeded its time budget; continuing without it",
+				"database", name, "path", path, "budget", sqliteQuickCheckTimeout.String())
+			return nil
+		}
+		return h.corruptedError(name, path, err.Error())
 	}
 	if len(results) == 1 && strings.EqualFold(results[0], "ok") {
 		return nil
@@ -150,5 +191,22 @@ func checkSQLiteIntegrity(ctx context.Context, db *sql.DB, name, path string) er
 	if len(results) > 0 {
 		detail = results[0]
 	}
-	return corrupt(detail)
+	return h.corruptedError(name, path, detail)
+}
+
+func quickCheck(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA quick_check")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var results []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return nil, err
+		}
+		results = append(results, line)
+	}
+	return results, rows.Err()
 }

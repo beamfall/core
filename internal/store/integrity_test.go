@@ -27,7 +27,7 @@ func TestCheckSQLiteIntegrityHealthy(t *testing.T) {
 			t.Fatalf("insert: %v", err)
 		}
 	}
-	if err := checkSQLiteIntegrity(context.Background(), db, "catalog", path); err != nil {
+	if err := (*sqliteHealth)(nil).checkIntegrity(context.Background(), db, "catalog", path); err != nil {
 		t.Fatalf("healthy DB flagged as corrupt: %v", err)
 	}
 	_ = db.Close()
@@ -88,8 +88,8 @@ func TestCheckSQLiteIntegrityDetectsCorruption(t *testing.T) {
 	// Direct helper check.
 	cdb, err := openSQLite(path)
 	if err == nil {
-		if err := checkSQLiteIntegrity(context.Background(), cdb, "catalog", path); err == nil {
-			t.Fatal("checkSQLiteIntegrity did not detect a smashed b-tree page")
+		if err := (*sqliteHealth)(nil).checkIntegrity(context.Background(), cdb, "catalog", path); err == nil {
+			t.Fatal("checkIntegrity did not detect a smashed b-tree page")
 		}
 		_ = cdb.Close()
 	}
