@@ -226,6 +226,7 @@ func TestEncryptedLibraryPlaintextLibraryControlPlaneColumnsFrozen(t *testing.T)
 		"custodial":             "storage custody policy bit",
 		"encrypted":             "encrypted backing policy bit",
 		"show_on_home":          "home surfacing policy bit",
+		"min_file_size":         "scan size threshold policy (CORE-0619)",
 	}
 	rows, err := st.catalogR.QueryContext(ctx, `PRAGMA table_info(library)`)
 	if err != nil {

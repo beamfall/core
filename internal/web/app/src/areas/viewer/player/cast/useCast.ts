@@ -40,6 +40,12 @@ export interface CastController {
 
 const IDLE_REMOTE: RemoteState = { loaded: false, paused: true, currentTime: 0, duration: 0 };
 
+/**
+ * Custom Cast receiver app ID seam. Remains null until the owner registers a
+ * custom receiver in the Cast Developer Console (RV-AND-014).
+ */
+export const CUSTOM_RECEIVER_APP_ID: string | null = null;
+
 // CastContext.setOptions is meant to run once per page.
 let configuredContext: CastContextLike | null = null;
 
@@ -47,7 +53,8 @@ function configure(sdk: CastSdk): CastContextLike {
   const context = sdk.framework.CastContext.getInstance();
   if (configuredContext !== context) {
     context.setOptions({
-      receiverApplicationId: sdk.chromeCast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+      receiverApplicationId:
+        CUSTOM_RECEIVER_APP_ID ?? sdk.chromeCast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
       autoJoinPolicy: sdk.chromeCast.AutoJoinPolicy.ORIGIN_SCOPED,
     });
     configuredContext = context;
@@ -155,7 +162,7 @@ export function useCast({
         const video = videoRef.current;
         const localSeconds = video?.currentTime ?? 0;
         video?.pause();
-        const info = await fetchCastPlaybackInfo(mediaID);
+        const info = await fetchCastPlaybackInfo(mediaID, live.getCastDevice()?.modelName);
         const load = buildCastLoad(info, { origin: window.location.origin, title, localSeconds });
         if (load === "no-route") {
           setStatus("no-route");

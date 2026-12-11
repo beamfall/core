@@ -319,17 +319,17 @@ func (s *Service) Bootstrap(ctx context.Context, req SetupRequest) (SetupRespons
 		s.mu.Unlock()
 	}()
 
-	// Set the server admin password in-browser, gated by the now-validated
-	// setup token. This is the same argon2id store write the CLI
-	// reset-admin-password uses. An invalid/used token never reaches this point.
-	// Empty AdminPassword leaves the existing flow unchanged (backward compat);
-	// the plaintext stays inside store.SetAdminPassword and is never logged.
-	adminPasswordSet := strings.TrimSpace(req.AdminPassword) != ""
-	if adminPasswordSet {
-		if err := s.store.SetAdminPassword(ctx, req.AdminPassword, now); err != nil {
-			return SetupResponse{}, err
-		}
+	// The server admin password is set in-browser, gated by the now-validated
+	// setup token, inside the BootstrapOwner transaction below (CORE-0633), so a
+	// setup that fails leaves no password without an owner. An invalid/used
+	// token never reaches this point. Empty AdminPassword leaves the existing
+	// flow unchanged (backward compat); the plaintext goes only to the store
+	// and is never logged.
+	adminPassword := ""
+	if strings.TrimSpace(req.AdminPassword) != "" {
+		adminPassword = req.AdminPassword
 	}
+	adminPasswordSet := adminPassword != ""
 	deviceID, err := s.generateID("device")
 	if err != nil {
 		return SetupResponse{}, err
@@ -370,7 +370,7 @@ func (s *Service) Bootstrap(ctx context.Context, req SetupRequest) (SetupRespons
 	// and its session commit together, so a failure or crash leaves no partial
 	// owner that would suppress the setup token on restart. A Profile left by
 	// such a partial write before this was atomic is reused, not duplicated.
-	profile, err := s.store.BootstrapOwner(ctx, profileName, device, session, securityMode)
+	profile, err := s.store.BootstrapOwner(ctx, profileName, device, session, securityMode, adminPassword)
 	if err != nil {
 		return SetupResponse{}, err
 	}

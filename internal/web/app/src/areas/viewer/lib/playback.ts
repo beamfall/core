@@ -204,6 +204,8 @@ export interface PlaybackTrackChoice {
 export interface PlaybackPart {
   ordinal: number;
   selector: string;
+  /** "motion" for a still's motion clip (ADR-0045 A.2); absent for an ordinary Part. */
+  partRole?: string;
   /** Timing is present only for Versions whose Parts can all be streamed. */
   startSeconds?: number;
   durationSeconds?: number;

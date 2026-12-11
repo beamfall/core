@@ -18,7 +18,7 @@ The catalog is a `beamfall.first-party-builds/v1` manifest, parsed strictly by
     {
       "buildID": "ios-viewer-1.4.0-412",
       "surface": "ios-viewer",
-      "artifactHash": "<lowercase hex SHA-256 of the shipped artifact>",
+      "artifactHash": "<lowercase hex SHA-256 build identity digest>",
       "sequence": 412,
       "distributions": ["appStore"],
       "roles": ["viewer"]
@@ -48,7 +48,9 @@ owns one, the rollback floor of its own surface. It should:
    its client contract, `sequence` increases with every release of that surface, and
    `artifactHash` is the client's **build identity digest**, a SHA-256 over recorded source state
    (identity version, surface, build ID, commit, version, build number, channel) that each client's
-   `script/client_build_identity.py` documents. It is not a hash of the shipped bytes: the App
+   `script/client_build_identity.py` documents (beamfall-android hashes the
+   `beamfall-android-build-identity/v1` record: surface, app, buildID, commit, versionName, versionCode,
+   distribution). It is not a hash of the shipped bytes: the App
    Store and Google Play re-sign and split what they distribute, and an installed app cannot hash
    its own package. A pipeline therefore refuses a dirty tree, whose identity names no commit.
 2. Check the record with Core's own parser:

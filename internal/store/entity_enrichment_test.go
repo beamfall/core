@@ -89,3 +89,60 @@ func TestEntitiesDueForEnrichment(t *testing.T) {
 		t.Fatal("RecordEntityEnrichment accepted an empty entity ID")
 	}
 }
+
+// TestEntitiesDueForKeyedEnrichment (CORE-4265): only entities carrying the
+// key field are due; a matched check waits for the refresh cutoff and an
+// unmatched one for the retry cutoff, so a rescan before either is due makes
+// no provider request.
+func TestEntitiesDueForKeyedEnrichment(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	lib, err := st.CreateLibrary(ctx, "Shelf", false, "shelf", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(value string) []EntityField {
+		return []EntityField{{Name: "maker-id", Type: EntityFieldText, Text: value}}
+	}
+	for _, e := range []Entity{
+		{ID: "entity-a", LibraryID: lib.ID, Kind: "maker", Title: "A", Fields: key("a")},
+		{ID: "entity-b", LibraryID: lib.ID, Kind: "maker", Title: "B", Fields: key("b")},
+		{ID: "entity-c", LibraryID: lib.ID, Kind: "maker", Title: "C", Fields: key("c")},
+		{ID: "entity-d", LibraryID: lib.ID, Kind: "maker", Title: "D", Fields: []EntityField{{Name: "maker-id", Type: EntityFieldNumber, Number: 42}}},
+		{ID: "entity-e", LibraryID: lib.ID, Kind: "maker", Title: "No key"},
+		{ID: "entity-f", LibraryID: lib.ID, Kind: "maker", Title: "Blank key", Fields: key("  ")},
+	} {
+		if err := st.UpsertEntity(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	for _, rec := range []struct {
+		id      EntityID
+		matched bool
+		at      time.Time
+	}{
+		{"entity-a", true, now.Add(-time.Hour)},
+		{"entity-b", true, now.Add(-40 * 24 * time.Hour)},
+		{"entity-c", false, now.Add(-time.Hour)},
+	} {
+		if err := st.RecordEntityEnrichment(ctx, rec.id, "shelf/images", rec.matched, rec.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cutoff := now.Add(-30 * 24 * time.Hour)
+	refs, err := st.EntitiesDueForKeyedEnrichment(ctx, "shelf", "maker", "maker-id", "shelf/images", "", cutoff, cutoff, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []EntityID
+	for _, ref := range refs {
+		got = append(got, ref.ID)
+	}
+	if want := []EntityID{"entity-b", "entity-d"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("due = %v, want %v (refresh-due b, never-checked numeric-key d)", got, want)
+	}
+	if _, err := st.EntitiesDueForKeyedEnrichment(ctx, "shelf", "maker", "", "shelf/images", "", cutoff, cutoff, 10); err == nil {
+		t.Fatal("a blank key field was accepted")
+	}
+}

@@ -14,6 +14,7 @@ import { opsStrings } from "./catalog-ops";
 import { collectionMarkerStrings } from "./collections-markers";
 import { collectionMarkerEditorStrings } from "./collections-markers-editor";
 import { customizationStrings } from "./customization";
+import { helpAboutStrings } from "./help-about";
 import { itemActionStrings } from "./item-actions";
 import { itemMetadataStrings } from "./item-metadata";
 import { libraryLockStrings } from "./library-lock";
@@ -163,6 +164,7 @@ export const en = {
   ...itemMetadataStrings.en,
   ...providerKeyStrings.en,
   ...serverLogStrings.en,
+  ...helpAboutStrings.en,
   ...stagedRestoreStrings.en,
   ...miniPlayerStrings.en,
   ...activityPageStrings.en,
@@ -253,6 +255,7 @@ export const fr = {
   ...itemMetadataStrings.fr,
   ...providerKeyStrings.fr,
   ...serverLogStrings.fr,
+  ...helpAboutStrings.fr,
   ...stagedRestoreStrings.fr,
   ...miniPlayerStrings.fr,
   ...activityPageStrings.fr,
@@ -343,6 +346,7 @@ export const de = {
   ...itemMetadataStrings.de,
   ...providerKeyStrings.de,
   ...serverLogStrings.de,
+  ...helpAboutStrings.de,
   ...stagedRestoreStrings.de,
   ...miniPlayerStrings.de,
   ...activityPageStrings.de,
@@ -433,6 +437,7 @@ export const es = {
   ...itemMetadataStrings.es,
   ...providerKeyStrings.es,
   ...serverLogStrings.es,
+  ...helpAboutStrings.es,
   ...stagedRestoreStrings.es,
   ...miniPlayerStrings.es,
   ...activityPageStrings.es,
@@ -523,6 +528,7 @@ export const pt = {
   ...itemMetadataStrings.pt,
   ...providerKeyStrings.pt,
   ...serverLogStrings.pt,
+  ...helpAboutStrings.pt,
   ...stagedRestoreStrings.pt,
   ...miniPlayerStrings.pt,
   ...activityPageStrings.pt,

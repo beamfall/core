@@ -124,8 +124,8 @@ func (s *feedDirectorySearcher) noteIndexResult(key, secret string, err error) {
 	s.index.record(key, secret, err, s.now())
 }
 
-// configuredIndexCredentials reads the operator's pair, else the pair an
-// official build bundled; a source build has neither.
+// configuredIndexCredentials reads the operator's pair; no build bundles an
+// index key (CORE-4266).
 func (s *feedDirectorySearcher) configuredIndexCredentials() (key, secret string, ok bool) {
 	if s.secrets == nil {
 		return "", "", false

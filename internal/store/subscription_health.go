@@ -26,6 +26,8 @@ const (
 	FeedErrorParse       FeedErrorClass = "parse"
 	FeedErrorSSRFBlocked FeedErrorClass = "ssrf-blocked"
 	FeedErrorAuth        FeedErrorClass = "auth"
+	// FeedErrorGone is a direct 410 answer.
+	FeedErrorGone FeedErrorClass = "gone"
 	// FeedErrorNetwork covers transport failures that are none of the above:
 	// a refused or reset connection, or a timeout.
 	FeedErrorNetwork FeedErrorClass = "network"
@@ -236,7 +238,7 @@ func (s *Store) recordSubscriptionPollSuccess(ctx context.Context, subscription 
 func (s *Store) RecordSubscriptionPollFailure(ctx context.Context, subscription Subscription, class FeedErrorClass, now, nextPollAt time.Time) error {
 	switch class {
 	case FeedErrorDNS, FeedErrorTLS, FeedErrorHTTP4xx, FeedErrorHTTP5xx, FeedErrorParse,
-		FeedErrorSSRFBlocked, FeedErrorAuth, FeedErrorNetwork:
+		FeedErrorSSRFBlocked, FeedErrorAuth, FeedErrorGone, FeedErrorNetwork:
 	default:
 		return ValidationError("feed error class is invalid")
 	}

@@ -19,7 +19,7 @@ function deferred() {
 }
 
 function tones() {
-  const group = screen.getByRole("group", { name: "Colour" });
+  const group = screen.getByRole("group", { name: "Color" });
   return Array.from(group.querySelectorAll<HTMLInputElement>("input[type=radio]"));
 }
 

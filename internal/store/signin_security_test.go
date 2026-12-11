@@ -32,7 +32,7 @@ func TestBootstrapOwnerStoresSignInSecurityMode(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = st.Close() })
 			device, session := bootstrapEnrollment("mode")
-			if _, err := st.BootstrapOwner(ctx, "Owner", device, session, tc.in); err != nil {
+			if _, err := st.BootstrapOwner(ctx, "Owner", device, session, tc.in, ""); err != nil {
 				t.Fatalf("BootstrapOwner: %v", err)
 			}
 			if mode, err := st.SignInSecurityMode(ctx); err != nil || mode != tc.want {
@@ -50,7 +50,7 @@ func TestBootstrapOwnerRejectsUnknownSignInSecurityMode(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	device, session := bootstrapEnrollment("bad")
-	_, err = st.BootstrapOwner(ctx, "Owner", device, session, "paranoid")
+	_, err = st.BootstrapOwner(ctx, "Owner", device, session, "paranoid", "")
 	var verr ValidationError
 	if !errors.As(err, &verr) {
 		t.Fatalf("BootstrapOwner(paranoid) = %v, want ValidationError", err)
@@ -74,7 +74,7 @@ func TestBootstrapOwnerFailureStoresNoSignInSecurityMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	device, session := bootstrapEnrollment("fail")
-	if _, err := st.BootstrapOwner(ctx, "Owner", device, session, SignInSecurityStrict); err == nil {
+	if _, err := st.BootstrapOwner(ctx, "Owner", device, session, SignInSecurityStrict, ""); err == nil {
 		t.Fatal("BootstrapOwner succeeded through an injected session failure")
 	}
 	var n int

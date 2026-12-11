@@ -23,6 +23,12 @@ const (
 	// v2 is a pre-release format cutover: metadata is encrypted and every
 	// locator is keyed. Plaintext v1 manifests are deliberately never read.
 	replicationManifestVersion = 2
+	// maxReplicationManifestBytes caps sealed manifest reads: a manifest holds
+	// one ~0.5 KiB JSON entry per object plus envelope overhead.
+	maxReplicationManifestBytes = 64 << 20
+	// maxReplicationReceiptBytes caps sealed receipt reads: a receipt holds
+	// one object entry.
+	maxReplicationReceiptBytes = 1 << 20
 )
 
 var (
@@ -329,7 +335,7 @@ func (m *ReplicationMigrator) loadManifest(ctx context.Context) (ReplicationMani
 			return err
 		}
 		defer rc.Close()
-		data, err = io.ReadAll(rc)
+		data, err = readBounded(rc, maxReplicationManifestBytes)
 		return err
 	}); err != nil {
 		return ReplicationManifest{}, nil, err
@@ -397,7 +403,7 @@ func (m *ReplicationMigrator) copyReceipt(ctx context.Context, object Replicatio
 			return err
 		}
 		defer rc.Close()
-		data, err := io.ReadAll(rc)
+		data, err := readBounded(rc, maxReplicationReceiptBytes)
 		if err != nil {
 			return err
 		}
@@ -511,7 +517,7 @@ func (r *Replicator) resumeReceipt(ctx context.Context, entry ReplicationManifes
 		return ReplicationManifestObject{}, false
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(rc)
+	data, err := readBounded(rc, maxReplicationReceiptBytes)
 	if err != nil {
 		return ReplicationManifestObject{}, false
 	}
@@ -608,7 +614,7 @@ func (r *Replicator) loadManifest(ctx context.Context) (ReplicationManifest, err
 			return err
 		}
 		defer rc.Close()
-		data, err = io.ReadAll(rc)
+		data, err = readBounded(rc, maxReplicationManifestBytes)
 		return err
 	}); err != nil {
 		return ReplicationManifest{}, err
@@ -762,6 +768,17 @@ func writeReplicationLocatorField(dst io.Writer, value string) {
 	binary.BigEndian.PutUint64(size[:], uint64(len(value)))
 	_, _ = dst.Write(size[:])
 	_, _ = io.WriteString(dst, value)
+}
+
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%w: exceeds %d bytes", ErrManifestIntegrity, limit)
+	}
+	return data, nil
 }
 
 type hashingBucket struct {

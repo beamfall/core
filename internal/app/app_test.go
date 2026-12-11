@@ -474,11 +474,12 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// route (CORE-2966), the five OIDC web sign-in and link routes (#273)
 	// the Player Spec re-resolution route (CORE-3870), the live tune
 	// stream route (CORE-3775), the five resumable backup upload routes
-	// (CORE-0087), the RFC 9116 security.txt route (CORE-0684) and the two
-	// Library Automation Contract reads (CORE-4258).
+	// (CORE-0087), the RFC 9116 security.txt route (CORE-0684), the three
+	// device upload grant routes (CORE-3807) and the two Library Automation
+	// Contract reads (CORE-4258).
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 105; got != want {
+	if got, want := len(beamfall.Routes()), 108; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {

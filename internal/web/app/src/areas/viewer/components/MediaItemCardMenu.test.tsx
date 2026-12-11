@@ -18,6 +18,8 @@ import {
 import type { MediaCredit } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import type { Locale } from "@/strings";
+import { setMediaFavorite } from "../lib/imageViewer";
+import { fetchMedia as fetchMediaDetail } from "../lib/mediaDetail";
 import { resetQueueCoordinatorForTest } from "../lib/musicQueue";
 import {
   resetPlayNextForTest,
@@ -40,13 +42,38 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   setContinueWatchingHidden: vi.fn(),
 }));
 
+vi.mock("../lib/mediaDetail", () => ({ fetchMedia: vi.fn() }));
+vi.mock("../lib/imageViewer", () => ({ setMediaFavorite: vi.fn() }));
+
 vi.mock("@/lib/session", () => ({
   useViewerIdentity: () => "viewer-1",
   useSession: () => ({ manifest: { libraries: [{ id: "lib-1" }] }, isManager: true }),
 }));
 
+vi.mock("@/lib/sessionContext", () => ({
+  useManifest: () => ({
+    libraries: [
+      { id: "lib-1", pluginID: "plugin-stations" },
+      { id: "lib-no-stations", pluginID: "plugin-plain-audio" },
+    ],
+  }),
+}));
+
+vi.mock("@/components/chrome/experienceLens", () => ({
+  useExperienceLens: () => ({
+    plugins: [
+      { id: "plugin-stations", capabilities: ["audio-station"] },
+      { id: "plugin-plain-audio", capabilities: [] },
+    ],
+  }),
+}));
+
 beforeEach(() => {
   vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
+  vi.mocked(fetchMediaDetail)
+    .mockReset()
+    .mockResolvedValue({ id: "t1", title: "Track One", favorited: false });
+  vi.mocked(setMediaFavorite).mockReset().mockResolvedValue(true);
   vi.mocked(fetchItemState).mockReset().mockResolvedValue({
     id: "t1",
     kind: "media",
@@ -105,6 +132,7 @@ function renderMenu(
   credits?: readonly MediaCredit[],
   continueWatching = false,
   onReveal?: () => void,
+  libraryID: string | undefined = "lib-1",
 ) {
   render(
     <I18nProvider initialLocale={locale}>
@@ -115,6 +143,7 @@ function renderMenu(
           isMedia
           isAudio={isAudio}
           credits={credits}
+          libraryID={libraryID}
           href="https://example.test/watch/t1"
           target={{ mediaID: "t1" }}
           onPrimary={() => {}}
@@ -200,11 +229,19 @@ describe("MediaItemCardMenu wording", () => {
     expect(fetchMedia).not.toHaveBeenCalled();
   });
 
-  it("offers Start radio from audio Media only (CORE-2772)", async () => {
-    renderMenu(true, undefined, "en", [artist, album]);
+  it("offers Start radio from audio Media only when its plugin declares audio-station (CORE-2772, CORE-3115)", async () => {
+    renderMenu(true, undefined, "en", [artist, album], false, undefined, "lib-1");
     expect(await screen.findByRole("menuitem", { name: "Start radio" })).toBeInTheDocument();
     cleanup();
-    renderMenu(false);
+    renderMenu(true, undefined, "en", [artist, album], false, undefined, "lib-no-stations");
+    await screen.findByRole("menuitem", { name: "Mark played" });
+    expect(screen.queryByRole("menuitem", { name: "Start radio" })).toBeNull();
+    cleanup();
+    renderMenu(true, undefined, "en", [artist, album], false, undefined, "");
+    await screen.findByRole("menuitem", { name: "Mark played" });
+    expect(screen.queryByRole("menuitem", { name: "Start radio" })).toBeNull();
+    cleanup();
+    renderMenu(false, undefined, "en", undefined, false, undefined, "lib-1");
     await screen.findByRole("menuitem", { name: "Mark watched" });
     expect(screen.queryByRole("menuitem", { name: "Start radio" })).toBeNull();
   });
@@ -455,5 +492,22 @@ describe("MediaItemCardMenu queue actions (CORE-2845)", () => {
       expect(screen.queryByRole("menuitem", { name: "Add to queue" })).toBeNull();
       view.unmount();
     }
+  });
+});
+
+describe("MediaItemCardMenu favourite (CORE-3727)", () => {
+  it("adds the Media to favourites from the menu", async () => {
+    renderMenu(false);
+    const item = await screen.findByRole("menuitem", { name: "Add to favorites" });
+    await vi.waitFor(() => expect(item).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(item);
+    await vi.waitFor(() => expect(setMediaFavorite).toHaveBeenCalledWith("t1", true));
+  });
+
+  it("offers to remove a favourite", async () => {
+    vi.mocked(fetchMediaDetail).mockResolvedValue({ id: "t1", title: "T", favorited: true });
+    renderMenu(false);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
+    await vi.waitFor(() => expect(setMediaFavorite).toHaveBeenCalledWith("t1", false));
   });
 });

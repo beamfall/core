@@ -1,19 +1,26 @@
 // What the web sender asks the server for, and what it hands the Cast receiver
-// (CORE-1679).
+// (CORE-1679, CORE-2567).
 //
-// The receiver is Google's Default Media Receiver, so the sender declares that
-// receiver's capability profile to /api/playback-info and lets the server
-// choose a route the receiver can play: H.264 and stereo AAC in MP4, or the
-// server's HLS transcode. A `chromecast-` client marks the Stream Token as
-// receiver-bound (ADR-0194 §6): the server serves the bytes only when a
-// quirks-DB selector resolves the receiver. The shipped baseline resolves
-// `chromecast-default-receiver` (CORE-2563); any other id is refused.
+// The receiver is Google's Default Media Receiver (or a custom receiver once
+// registered), so the sender declares the receiver's capability profile to
+// /api/playback-info and lets the server choose a route the receiver can play.
+// A `chromecast-` client marks the Stream Token as receiver-bound
+// (ADR-0194 §6): the server serves the bytes only when a quirks-DB selector
+// resolves the receiver. The shipped baseline resolves
+// `chromecast-default-receiver` (CORE-2563) and per-model 4K selectors
+// (`chromecast-ultra`, `chromecast-google-tv`, `chromecast-google-tv-streamer`,
+// CORE-2567); any other id is refused.
 import { postJSON } from "@/lib/api";
 import type { CapabilityProfile } from "../../lib/capabilityProfile";
 import type { PlaybackCaptionTrack, PlaybackInfo, PlaybackStream } from "../../lib/playback";
 import type { CastLoadRequestLike, ChromeCastLike } from "./castSdk";
 
-/** The Default Media Receiver floor every Cast device plays (CORE-2563 quirks baseline): 720p H.264 up to High 4.1, stereo AAC, WebVTT. */
+/**
+ * The Default Media Receiver floor every Cast device plays (CORE-2563 quirks
+ * baseline): 720p H.264 up to High 4.1, stereo AAC, WebVTT.
+ * Source: Google Cast "Supported Media for Google Cast" / Cast device specs
+ * (developers.google.com/cast/docs/media).
+ */
 export const CAST_RECEIVER_PROFILE: CapabilityProfile = {
   client: "chromecast-default-receiver",
   containers: ["mp4"],
@@ -31,6 +38,110 @@ export const CAST_RECEIVER_PROFILE: CapabilityProfile = {
   downstreamAudio: "stereo",
 };
 
+const CAST_4K_BASE_VIDEO_CODECS: CapabilityProfile["videoCodecs"] = [
+  { codec: "hevc", profiles: ["Main", "Main 10"], maxHeight: 2160 },
+  {
+    codec: "h264",
+    profiles: ["Constrained Baseline", "Baseline", "Main", "High"],
+    maxHeight: 2160,
+    maxLevel: 51,
+  },
+  { codec: "vp9", profiles: ["Profile 0", "Profile 2"], maxHeight: 2160 },
+];
+
+const CAST_6CH_AUDIO_CODECS: CapabilityProfile["audioCodecs"] = [
+  { codec: "aac", maxChannels: 6 },
+  { codec: "ac3", maxChannels: 6 },
+  { codec: "eac3", maxChannels: 6 },
+];
+
+/**
+ * Chromecast Ultra receiver capability profile: up to 2160p HEVC (Main/Main 10),
+ * H.264 High 5.1, VP9; HDR10 and Dolby Vision p5/p8; AAC/AC-3/E-AC-3 up to 6 ch.
+ * Source: Google Cast "Supported Media for Google Cast" / Cast device specs
+ * (developers.google.com/cast/docs/media).
+ */
+export const CAST_ULTRA_PROFILE: CapabilityProfile = {
+  client: "chromecast-ultra",
+  containers: ["mp4"],
+  directCodecs: ["hevc", "h264", "vp9"],
+  videoCodecs: CAST_4K_BASE_VIDEO_CODECS,
+  audioCodecs: CAST_6CH_AUDIO_CODECS,
+  hdrFormats: ["hdr10", "dolby-vision-p5", "dolby-vision-p8"],
+  subtitleFormats: ["webvtt"],
+};
+
+/**
+ * Chromecast with Google TV (4K) receiver capability profile: up to 2160p HEVC
+ * (Main/Main 10), H.264 High 5.1, VP9 (no AV1); HDR10, HDR10+, HLG and Dolby
+ * Vision p5/p8; AAC/AC-3/E-AC-3 up to 6 ch.
+ * Source: Google Cast "Supported Media for Google Cast" / Cast device specs
+ * (developers.google.com/cast/docs/media).
+ */
+export const CAST_GOOGLE_TV_PROFILE: CapabilityProfile = {
+  client: "chromecast-google-tv",
+  containers: ["mp4"],
+  directCodecs: ["hevc", "h264", "vp9"],
+  videoCodecs: CAST_4K_BASE_VIDEO_CODECS,
+  audioCodecs: CAST_6CH_AUDIO_CODECS,
+  hdrFormats: ["hdr10", "hdr10plus", "hlg", "dolby-vision-p5", "dolby-vision-p8"],
+  subtitleFormats: ["webvtt"],
+};
+
+/**
+ * Google TV Streamer receiver capability profile: up to 2160p HEVC (Main/Main 10),
+ * H.264 High 5.1, VP9 and AV1; HDR10, HDR10+, HLG and Dolby Vision p5/p8;
+ * AAC/AC-3/E-AC-3 up to 6 ch.
+ * Source: Google Cast "Supported Media for Google Cast" / Cast device specs
+ * (developers.google.com/cast/docs/media).
+ */
+export const CAST_GOOGLE_TV_STREAMER_PROFILE: CapabilityProfile = {
+  client: "chromecast-google-tv-streamer",
+  containers: ["mp4"],
+  directCodecs: ["hevc", "h264", "vp9", "av1"],
+  videoCodecs: [
+    ...CAST_4K_BASE_VIDEO_CODECS,
+    { codec: "av1", profiles: ["Main"], maxHeight: 2160 },
+  ],
+  audioCodecs: CAST_6CH_AUDIO_CODECS,
+  hdrFormats: ["hdr10", "hdr10plus", "hlg", "dolby-vision-p5", "dolby-vision-p8"],
+  subtitleFormats: ["webvtt"],
+};
+
+/**
+ * Map a reported Cast receiver model name (or canonical client id) to its
+ * per-model CapabilityProfile. Unrecognised, ambiguous (such as bare
+ * "Chromecast", shared by Gen 1-3 H.264-only hardware) or missing model names
+ * return the safe CAST_RECEIVER_PROFILE floor.
+ */
+export function castProfileForModel(modelName?: string): CapabilityProfile {
+  const normalized = modelName
+    ?.trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, " ");
+  if (!normalized) return CAST_RECEIVER_PROFILE;
+  if (
+    normalized === "google tv streamer" ||
+    normalized === "google tv streamer (4k)" ||
+    normalized === "google tv streamer 4k" ||
+    normalized === "chromecast google tv streamer"
+  ) {
+    return CAST_GOOGLE_TV_STREAMER_PROFILE;
+  }
+  if (normalized === "chromecast ultra") {
+    return CAST_ULTRA_PROFILE;
+  }
+  if (
+    normalized === "chromecast with google tv" ||
+    normalized === "chromecast with google tv (4k)" ||
+    normalized === "chromecast with google tv 4k" ||
+    normalized === "chromecast google tv"
+  ) {
+    return CAST_GOOGLE_TV_PROFILE;
+  }
+  return CAST_RECEIVER_PROFILE;
+}
+
 /** One caption track of a playback-info response; every URL serves WebVTT unless it ends otherwise. */
 export type CastCaptionTrack = PlaybackCaptionTrack;
 
@@ -45,10 +156,13 @@ export type CastPlaybackInfo = Omit<PlaybackInfo, "selectedSubtitleTrack"> & {
 };
 
 /** Ask the server for the receiver's route. A new playback session, separate from the local one. */
-export function fetchCastPlaybackInfo(mediaID: string): Promise<CastPlaybackInfo> {
+export function fetchCastPlaybackInfo(
+  mediaID: string,
+  modelName?: string,
+): Promise<CastPlaybackInfo> {
   return postJSON<CastPlaybackInfo>("/api/playback-info", {
     mediaID,
-    capabilityProfile: CAST_RECEIVER_PROFILE,
+    capabilityProfile: castProfileForModel(modelName),
   });
 }
 

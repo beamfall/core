@@ -897,9 +897,14 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	st, ok := s.lookup(grant.MediaID)
 	if !ok {
-		// No active provisional stream for this Media (already archived, or the
-		// registry entry was lost across a restart). The entry stays replayable
-		// — a higher layer re-registers it; the proxy itself just reports gone.
+		// Promotion removes the registration once one viewer's full GET
+		// archives the copy; a token minted before then keeps playing from it.
+		if s.serveArchived(w, r, grant.MediaID, scope.PlaybackFilter()) {
+			return
+		}
+		// No active provisional stream and no archive copy (the registry entry
+		// was lost across a restart). The entry stays replayable — a higher
+		// layer re-registers it; the proxy itself just reports gone.
 		http.Error(w, "stream unavailable", http.StatusNotFound)
 		return
 	}
@@ -1048,6 +1053,34 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	promoted = didPromote
+}
+
+// serveArchived serves mediaID's promoted copy, with Range support, when its
+// primary file is a live, non-provisional regular file beneath this service's
+// archive root. Library files elsewhere belong to the direct stream endpoint,
+// so anything else reports false and the caller answers "stream unavailable".
+func (s *Service) serveArchived(w http.ResponseWriter, r *http.Request, mediaID store.MediaID, filter store.LibraryFilter) bool {
+	file, err := s.store.PrimaryMediaFile(r.Context(), mediaID, filter)
+	if err != nil || store.IsProvisionalMediaFile(file) || !file.MissingAt.IsZero() {
+		return false
+	}
+	relative, err := s.relativeArchivePath(file.Path)
+	if err != nil || s.checkArchiveRoot() != nil {
+		return false
+	}
+	archived, err := s.archiveRoot.Open(relative)
+	if err != nil {
+		return false
+	}
+	defer archived.Close()
+	info, err := archived.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	contentType, _ := proxyContentType(mime.TypeByExtension(filepath.Ext(relative)))
+	w.Header().Set("Content-Type", contentType)
+	http.ServeContent(w, r, "", info.ModTime(), archived)
+	return true
 }
 
 // proxyClientWriter distinguishes a downstream write failure from a bad copy

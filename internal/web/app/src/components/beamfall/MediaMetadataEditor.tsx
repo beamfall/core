@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { editableFields } from "@/areas/viewer/lib/viewerFields";
 import { EmptyLine, ErrorLine, ErrorState, StatusBadge } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -122,7 +123,7 @@ export function MediaMetadataEditor({
 
   const loadFields = useCallback(async (id: string, seq?: number) => {
     try {
-      const next = await fetchMediaFields(id);
+      const next = editableFields(await fetchMediaFields(id));
       if (seq !== undefined && seq !== loadSeq.current) return;
       setFields(next);
       setFieldDraft(Object.fromEntries(next.map((f) => [f.name, f.value])));

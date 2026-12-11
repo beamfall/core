@@ -21,8 +21,17 @@ var excludedScanDirectoryNames = map[string]struct{}{
 	".HomeTheater": {},
 }
 
+// IncomingFolderName is the per-Library Incoming Folder (ADR-0020), a dot
+// directory the scan must still enter. It mirrors qbittorrent.IncomingFolderName;
+// a test in that package pins the two together. It lives here rather than
+// being imported to avoid a scan -> qbittorrent dependency edge.
+const IncomingFolderName = ".incoming"
+
 func skipExcludedScanDirectory(name string, isDir bool) error {
 	if !isDir {
+		return nil
+	}
+	if name == IncomingFolderName {
 		return nil
 	}
 	if strings.HasPrefix(name, ".") {
@@ -62,6 +71,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		localMatched:        map[localArtSlot]bool{},
 		startedAt:           time.Now(),
 	}
+	minFileBytes, err := st.LibraryMinFileSize(ctx, req.LibraryID)
+	if err != nil {
+		return Result{}, err
+	}
+	state.minFileBytes = minFileBytes
 	for _, dir := range checkpoint.SplitVersionDirs {
 		state.splitVersionDirs[dir] = true
 	}
@@ -70,6 +84,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	state.localArtwork, _ = imageDeriver.(LocalArtworkImporter)
 	state.containerArtwork, _ = imageDeriver.(ContainerArtworkImporter)
 	state.containerResolver, _ = identifier.(ContainerEntityResolver)
+	state.ownerResolver, _ = identifier.(FolderOwnerResolver)
 
 	if len(parsers) > 0 || identifier != nil || len(localExtractors) > 0 || len(metadataHydrators) > 0 {
 		pluginID, err := st.LibraryPluginID(ctx, req.LibraryID)
@@ -100,6 +115,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			}
 		}
 		if pluginID != "" {
+			familyScope, err := st.LibraryFamilyScope(ctx, req.LibraryID)
+			if err != nil {
+				return Result{}, err
+			}
+			state.familyScope = familyScope
 			state.parser = parsers[pluginID]
 			_, state.folderPosters = state.parser.(folderPosterParser)
 			_, state.parserReadsTags = state.parser.(embeddedTagParser)

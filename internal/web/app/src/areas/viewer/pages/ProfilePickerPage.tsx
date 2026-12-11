@@ -23,9 +23,11 @@ import type { StringKey } from "@/strings";
 // large avatar tiles, shown on entry when the server has more than one Profile
 // and one click away from the header afterwards.
 //
-// The server never says whether a Profile has an entry PIN: every switch to an
-// adult Profile needs one, and a wrong PIN and "no PIN set" are the same
-// refusal. So an adult tile opens the PIN prompt in place; a managed Profile
+// Every switch to an adult Profile needs an entry PIN, and the server's
+// `profiles` query reports `entryPinSet` for each Profile. An adult tile with
+// `entryPinSet === false` tells the visitor an owner must set a PIN first
+// instead of opening a doomed PIN prompt; when `entryPinSet` is true or
+// absent, the adult tile opens the PIN prompt in place. A managed Profile
 // switches straight away; the current Profile just continues.
 //
 // A switch clears the session spine before the request runs (see
@@ -68,6 +70,7 @@ export function ProfilePickerPage() {
   const [pinProfileID, setPinProfileID] = useState<string | null>(
     parkedFailure && parkedFailure.kind !== "failed" ? parkedFailure.profileID : null,
   );
+  const [needsPinID, setNeedsPinID] = useState<string | null>(null);
   const [busyID, setBusyID] = useState<string | null>(null);
 
   // The parked refusal has been read into state; drop it when this instance
@@ -100,8 +103,14 @@ export function ProfilePickerPage() {
   }
 
   function onPick(profile: ProfileSummary) {
+    setNeedsPinID(null);
     if (profile.id === currentProfileID) return done();
     if (profile.kind === "managed") return void onSwitch(profile.id);
+    if (profile.entryPinSet === false) {
+      setFailure(null);
+      setNeedsPinID(profile.id);
+      return;
+    }
     setFailure(null);
     setPinProfileID(profile.id);
   }
@@ -146,6 +155,11 @@ export function ProfilePickerPage() {
             {failure && (
               <p role="alert" className="text-sm text-destructive">
                 {t(FAILURE_MESSAGE[failure.kind])}
+              </p>
+            )}
+            {needsPinID && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t("whosWatchingPinMissing")}
               </p>
             )}
             {profiles.length === 0 ? (

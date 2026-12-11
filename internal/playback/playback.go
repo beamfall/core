@@ -126,6 +126,9 @@ type CapabilityProfile struct {
 	// every client, so it plays base-layer-only via the honesty path — see
 	// dolbyVisionP7BaseLayerReason) and the generic "dolby-vision" sentinel for DV
 	// shapes without an HDR10-compatible base (they take the transcode path).
+	// HDRFormatSDR ("sdr") declares an SDR-only display: a list holding only
+	// "sdr" turns the gate on, so every HDR stream transcodes (tone-maps) and SDR
+	// content direct-plays. An empty or unset list stays ungated.
 	HDRFormats []string `json:"hdrFormats,omitempty"`
 	// SubtitleFormats lists the subtitle formats the engine renders without a
 	// burn-in transcode ("srt", "webvtt", "ass", "pgs"). When non-empty it
@@ -1718,7 +1721,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// neither stream carries the source's arithmetic.
 	defer func() {
 		if err == nil && dec.reason != "composed-picture" && dec.adjustment.IsZero() {
-			stampGapless(dec.streams, audio.chosenStreams(streams), hlsAudio, dec.timeline.PositionSeconds)
+			stampGapless(dec.streams, audio.chosenStreams(streams), hlsAudio)
 		}
 	}()
 	// Audio quality (CORE-1627), one deferred stamp for every path below:
@@ -2027,7 +2030,8 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 // range support without any image-specific code. files is the Media's file set
 // (ordered primary-first); an image Media with no servable file is unavailable.
 func (s *Service) imageDecision(ctx context.Context, scope auth.Scope, media store.Media, files []store.MediaFile, suffix string) (decision, error) {
-	if len(files) == 0 {
+	primary, motion, ok := stillParts(files)
+	if !ok {
 		return decision{media: media, verdict: "unavailable", reason: "media-file-unavailable", streams: []StreamChoice{}}, nil
 	}
 	restricted, err := s.decisionRestricted(ctx, media.LibraryID)
@@ -2046,6 +2050,22 @@ func (s *Service) imageDecision(ctx context.Context, scope auth.Scope, media sto
 		ExpiresAt:  expiresAt,
 		Target:     streamtoken.TargetMediaDirect,
 	}
+	parts := []PartInfo{{Ordinal: 0, versionLabel: primary.VersionLabel, partOrdinal: primary.PartOrdinal}}
+	// A paired still offers its motion clip as a Part the viewer fetches on
+	// demand (ADR-0045 A.1, CORE-2987). The grant binds the still's file, which
+	// the Part route requires, and Parts stream only from unencrypted
+	// Libraries, so an encrypted still offers the still alone.
+	if motion != nil {
+		encrypted, err := s.store.LibraryEncrypted(ctx, media.LibraryID)
+		if err != nil {
+			return decision{}, err
+		}
+		if !encrypted {
+			grant.Parts = true
+			grant.FileFingerprint = primary.ContentFingerprint
+			parts = append(parts, PartInfo{Ordinal: 1, PartRole: store.PartRoleMotion, versionLabel: motion.VersionLabel, partOrdinal: motion.PartOrdinal})
+		}
+	}
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return decision{}, err
@@ -2063,10 +2083,26 @@ func (s *Service) imageDecision(ctx context.Context, scope auth.Scope, media sto
 			},
 		},
 		timeline: Timeline{},
-		parts: s.mintSelectors([]PartInfo{
-			{Ordinal: 0, versionLabel: files[0].VersionLabel, partOrdinal: files[0].PartOrdinal},
-		}, media.ID, scope.ProfileID, expiresAt),
+		parts:    s.mintSelectors(parts, media.ID, scope.ProfileID, expiresAt),
 	}, nil
+}
+
+// stillParts picks a still's primary file, the first available Part 0 in
+// Version order, and the default Version's available motion Part, nil when
+// it has none. ok is false when no still is available: a motion clip alone
+// is never served as the still (ADR-0045 A.2 §3).
+func stillParts(files []store.MediaFile) (primary store.MediaFile, motion *store.MediaFile, ok bool) {
+	for i, file := range files {
+		switch {
+		case file.PartRole == store.PartRoleMotion:
+			if file.VersionLabel == "" && motion == nil {
+				motion = &files[i]
+			}
+		case file.PartOrdinal == 0 && !ok:
+			primary, ok = file, true
+		}
+	}
+	return primary, motion, ok
 }
 
 // negotiateVersion picks the best Version for the client among a Media's
@@ -3117,12 +3153,12 @@ var aacSampleRates = map[int]bool{
 // an audio-only source re-encodes to AAC from the source's first sample
 // (ffmpeg.Rendition.KeepPriming): its decoded output is the encoder's own
 // priming, the source's decoded content, and padding out to a whole frame,
-// all at the source's rate. That holds only for a measured content length,
-// an AAC target, a rate the encoder takes without resampling, and an encode
-// from the start: a resume position starts the encoder mid-item, where its
-// output is a different length. Any other transcode carries no trim rather
-// than a wrong one.
-func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAudio ffmpeg.AudioProfile, resumeSeconds int) {
+// all at the source's rate. Restarts seek to a whole AAC frame (CORE-1856),
+// so resumed and seek-restarted encodes carry the same priming and end
+// padding. That holds only for a measured content length, an AAC target, and
+// a rate the encoder takes without resampling. Any other transcode carries no
+// trim rather than a wrong one.
+func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAudio ffmpeg.AudioProfile) {
 	source, ok := firstAudioStream(streams)
 	if !ok || source.SampleRate <= 0 {
 		return
@@ -3137,7 +3173,7 @@ func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAu
 			}
 		case choice.Kind == "hls" && strings.HasPrefix(choice.ID, "hls-"):
 			codec := normalizedAudioCodec(hlsAudio.Codec)
-			if hasVideo || resumeSeconds > 0 || source.DecodedSamples <= 0 || (codec != "aac" && codec != "") || !aacSampleRates[source.SampleRate] {
+			if hasVideo || source.DecodedSamples <= 0 || (codec != "aac" && codec != "") || !aacSampleRates[source.SampleRate] {
 				continue
 			}
 			choice.Gapless = &GaplessInfo{SampleRate: source.SampleRate, EncoderDelaySamples: aacEncoderDelaySamples, EncoderPaddingSamples: aacPaddingSamples(source.DecodedSamples)}
@@ -3494,8 +3530,13 @@ const (
 	hdrDolbyVisionP7      = "dolby-vision-p7"
 	hdrDolbyVisionP8      = "dolby-vision-p8"
 	hdrDolbyVisionGeneric = "dolby-vision"
-	doViBLCompatHDR10     = 1 // HDR10 base layer (profile 8.1)
-	doViBLCompatBluRay    = 6 // Ultra HD Blu-ray HDR10 base layer
+	// HDRFormatSDR is a declaration-only token for CapabilityProfile.HDRFormats:
+	// the client's display is SDR-only. It is never emitted by hdrFormat (SDR
+	// streams yield "") and a quirk cannot deny it (it is not in
+	// canonicalHDRFormats, because denying "no HDR" selects nothing).
+	HDRFormatSDR       = "sdr"
+	doViBLCompatHDR10  = 1 // HDR10 base layer (profile 8.1)
+	doViBLCompatBluRay = 6 // Ultra HD Blu-ray HDR10 base layer
 )
 
 // doViHDR10BaseLayer reports whether a Dolby Vision base-layer compatibility ID

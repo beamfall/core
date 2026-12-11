@@ -19,6 +19,9 @@
 //     are properties and stay.
 //   - TIFF and TIFF-based RAW: the GPS IFD is emptied and the XMP and IPTC tag
 //     values are zeroed in place. Make and Model stay: RAW decoders need them.
+//   - QuickTime/MP4 movies (via StripMovie): moov/udta, moov/meta, trak/udta,
+//     trak/meta, top-level udta/meta and the XMP uuid box are renamed "free"
+//     and zeroed in place so no byte offset moves (CORE-4303).
 //
 // Anything else (GIF, BMP, CR3, RAF, unknown bytes) is returned unchanged.
 package photometa

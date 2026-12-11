@@ -5,6 +5,7 @@ package conformance
 // detector considers every Store call, so a new primitive fails closed until it
 // is classified here or in destructiveGraphStoreMethods.
 var knownNonSeamGraphStoreMethods = map[string]struct{}{
+	"AllLibraryRoots":                       {}, // read-only: graph_serverlogs scrubs Library paths (CORE-2015)
 	"SearchEntitiesByName":                  {},
 	"EntitiesSharingNeighbors":              {},
 	"FollowedSubscriptions":                 {},

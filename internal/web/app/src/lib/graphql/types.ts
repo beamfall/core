@@ -366,6 +366,11 @@ export interface GenericMediaInfo {
   libraryID?: string;
   /** Present artwork slots → URL; only the media(id) read fills it. */
   artworkSlots?: Record<string, string>;
+  /**
+   * A still's motion clip (ADR-0045 A.2, CORE-2987), played from playback-info's
+   * Part of role "motion"; only the media(id) read fills it.
+   */
+  motionPart?: { versionLabel: string; partOrdinal: number };
   /** Linked Entities in plugin declaration order; only the media(id) read fills it. */
   credits?: MediaCredit[];
   /** The identifying scraper's declared credit; only the media(id) read fills it. */
@@ -2614,6 +2619,8 @@ export interface ProfileAdminInfo {
   avatar?: string;
   /** The uploaded picture's URL (see ProfileSummary.pictureURL). */
   pictureURL?: string;
+  /** Whether switching into this Profile requires an entry PIN (see ProfileSummary.entryPinSet). */
+  entryPinSet?: boolean;
   /** Player Profiles only: whether walk-up browsing is on (ADR-0240 D7). */
   walkUpEnabled?: boolean;
 }

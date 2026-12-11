@@ -101,14 +101,12 @@ func seedAdminCredentialTx(ctx context.Context, tx *sql.Tx, password string, sal
 // a fresh random salt and clears every open Admin Session window: password
 // rotation/reset must force owner re-auth before any stale Console authority
 // can continue. Reset is the same write from a
-// filesystem-local caller; setting at first run is this call
-// against an empty table. The plaintext password never leaves this function.
+// filesystem-local caller; first-run setup makes the same write inside its
+// own transaction (BootstrapOwner). The plaintext password never leaves this
+// function.
 func (s *Store) SetAdminPassword(ctx context.Context, password string, now time.Time) error {
-	if err := validateNewAdminPassword(password); err != nil {
-		return err
-	}
-	salt := make([]byte, revealSaltLen)
-	if _, err := rand.Read(salt); err != nil {
+	credential, err := newAdminCredential(ctx, password)
+	if err != nil {
 		return err
 	}
 	s.mu.RLock()
@@ -121,6 +119,36 @@ func (s *Store) SetAdminPassword(ctx context.Context, password string, now time.
 		return err
 	}
 	defer tx.Rollback()
+	if err := credential.writeTx(ctx, tx, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// adminCredential is a new admin password's random-salt argon2id verifier,
+// derived before any write transaction opens so the KDF never holds the
+// writer. It carries no plaintext.
+type adminCredential struct {
+	verifier string
+	salt     []byte
+}
+
+// newAdminCredential validates password as a new admin password and derives
+// its verifier under a fresh random salt.
+func newAdminCredential(ctx context.Context, password string) (adminCredential, error) {
+	if err := validateNewAdminPassword(password); err != nil {
+		return adminCredential{}, err
+	}
+	salt := make([]byte, revealSaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return adminCredential{}, err
+	}
+	return adminCredential{verifier: hashAdminPassword(ctx, password, salt), salt: salt}, nil
+}
+
+// writeTx stores the verifier inside tx and clears every open Admin Session
+// window, as every password set or reset must.
+func (c adminCredential) writeTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO admin_credential(id, password_hash, password_salt, updated_at_ms)
 		VALUES (?, ?, ?, ?)
@@ -128,13 +156,11 @@ func (s *Store) SetAdminPassword(ctx context.Context, password string, now time.
 			password_hash = excluded.password_hash,
 			password_salt = excluded.password_salt,
 			updated_at_ms = excluded.updated_at_ms`,
-		adminCredentialID, hashAdminPassword(ctx, password, salt), salt, timeToMillis(now)); err != nil {
+		adminCredentialID, c.verifier, c.salt, timeToMillis(now)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE auth_session SET admin_until_ms = NULL`); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := tx.ExecContext(ctx, `UPDATE auth_session SET admin_until_ms = NULL`)
+	return err
 }
 
 // CreateFirstAdminPassword stores the first server admin password and opens the

@@ -241,6 +241,76 @@ describe("BackupExportPage", () => {
     expect(screen.getByText("Archived key zZ9y8X7w6V5u4T3s")).toBeVisible();
   });
 
+  // CORE-3522: KeyLabel distinguishes current, archived, unknown keyState,
+  // plaintext (valid without fingerprint), and unreadable receipt (invalid without fingerprint).
+  it("renders accurate Key column labels for all key states and only shows current label for keyState current (CORE-3522)", async () => {
+    const user = userEvent.setup();
+    mockHistory.mockResolvedValue([
+      {
+        directory: "/backups/beamfall-current",
+        createdAt: "2026-07-05T02:00:00Z",
+        sizeBytes: 1_000_000,
+        valid: true,
+        keyFingerprint: "kA1b2C3d4E5f6G7h",
+        keyState: "current",
+      },
+      {
+        directory: "/backups/beamfall-archived",
+        createdAt: "2026-07-04T02:00:00Z",
+        sizeBytes: 1_000_000,
+        valid: true,
+        keyFingerprint: "zZ9y8X7w6V5u4T3s",
+        keyState: "archived",
+      },
+      {
+        directory: "/backups/beamfall-unknown-state",
+        createdAt: "2026-07-03T02:00:00Z",
+        sizeBytes: 1_000_000,
+        valid: true,
+        keyFingerprint: "mN3o4P5q6R7s8T9u",
+        keyState: "",
+      },
+      {
+        directory: "/backups/beamfall-plaintext",
+        createdAt: "2026-07-02T02:00:00Z",
+        sizeBytes: 1_000_000,
+        valid: true,
+        keyFingerprint: "",
+        keyState: "",
+      },
+      {
+        directory: "/backups/beamfall-unreadable",
+        createdAt: "2026-07-01T02:00:00Z",
+        sizeBytes: 1_000_000,
+        valid: false,
+        error: "manifest unreadable",
+        keyFingerprint: "",
+        keyState: "",
+      },
+    ]);
+
+    renderPage();
+
+    await user.type(screen.getByLabelText("Destination"), "/backups");
+    await user.click(screen.getByRole("button", { name: "Load history" }));
+    await screen.findByText("beamfall-current");
+
+    const keyCell = (setName: string) => {
+      const row = screen.getByText(setName).closest("tr") as HTMLElement;
+      return within(row).getAllByRole("cell")[4];
+    };
+
+    expect(keyCell("beamfall-current")).toHaveTextContent(/^Key kA1b2C3d4E5f6G7h$/);
+    expect(keyCell("beamfall-archived")).toHaveTextContent(/^Archived key zZ9y8X7w6V5u4T3s$/);
+    expect(keyCell("beamfall-unknown-state")).toHaveTextContent(
+      /^Key mN3o4P5q6R7s8T9u \(current key unknown\)$/,
+    );
+    expect(keyCell("beamfall-plaintext")).toHaveTextContent(/^Not encrypted$/);
+    expect(keyCell("beamfall-unreadable")).toHaveTextContent(
+      /^Key unknown \(receipt unreadable\)$/,
+    );
+  });
+
   it("selecting a set shows the manifest path and the Recovery Keys exclusion callout", async () => {
     const user = userEvent.setup();
     mockHistory.mockResolvedValue([
@@ -598,7 +668,8 @@ describe("BackupExportPage", () => {
       expect(screen.getByText("Integrity failed")).toBeVisible();
       const job = container.querySelector('[data-banner="backup-failed"]') as HTMLElement;
       const integrity = container.querySelector('[data-banner="integrity-failed"]') as HTMLElement;
-      expect(job).toHaveTextContent("(destination-full)");
+      expect(job).toHaveTextContent("(destination is full)");
+      expect(job).not.toHaveTextContent("destination-full");
       expect(integrity).toHaveTextContent("failed its integrity check");
       expect(screen.getByText("beamfall-0e11")).toBeVisible();
 
@@ -684,7 +755,9 @@ describe("BackupExportPage", () => {
       expect(await screen.findByText("Fail")).toBeVisible();
       expect(screen.queryByText("Pass")).toBeNull();
       expect(
-        screen.getByText("The restore drill for beamfall-1f9a failed (restore-assertions-failed)."),
+        screen.getByText(
+          "The restore drill for beamfall-1f9a failed (restored data failed verification).",
+        ),
       ).toBeVisible();
 
       // Now simulate a timeout error after server persisted Fail while status reloads cleanly.

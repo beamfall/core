@@ -506,6 +506,11 @@ func TestAudioCopyTenSecondGOPSeeksStayWithinOneSegment(t *testing.T) {
 	src := makeTenSecondGOPSource(t, 660)
 	sessions := newTestSessions(t, ffmpeg.New(), t.TempDir(), nil)
 	defer sessions.Close()
+	// Each seek restarts a real ffmpeg audio-copy run and waits for its segment.
+	// The production latency budgets (6-8s) expired under host load (CORE-0641:
+	// 49.5s observed on a loaded gate), so wait up to 2 minutes, well over 4x the
+	// unloaded runtime (~2s per seek). The segment assertions below are unchanged.
+	sessions.waitWindow = 2 * time.Minute
 	key := SessionKey{SessionID: "session-default", MediaID: "media-alpha"}
 
 	indexPath, err := sessions.FilePath(context.Background(), key, src, 660, 64, 64, true, audioCopyRungID+"/index.m3u8")

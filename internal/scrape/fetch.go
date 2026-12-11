@@ -484,10 +484,20 @@ func sanitizedTransportError(parsed *url.URL, err error) error {
 type fetchError struct {
 	operation string
 	cause     error
+	// tls is classified from the private cause before the display text is
+	// redacted: Go reports some negotiation failures (an unsupported protocol
+	// version, for one) as plain errors that only their text identifies.
+	tls bool
 }
 
-func (e *fetchError) Error() string        { return "scrape: " + e.operation + " failed" }
-func (e *fetchError) Is(target error) bool { return errors.Is(e.cause, target) }
+// ErrTLSNegotiation matches a fetch failure whose private cause was a TLS or
+// certificate error, whatever the redacted message says.
+var ErrTLSNegotiation = errors.New("scrape: TLS negotiation failed")
+
+func (e *fetchError) Error() string { return "scrape: " + e.operation + " failed" }
+func (e *fetchError) Is(target error) bool {
+	return (e.tls && target == ErrTLSNegotiation) || errors.Is(e.cause, target)
+}
 func (e *fetchError) As(target any) bool {
 	if _, isURL := target.(**url.Error); isURL {
 		return false
@@ -496,7 +506,8 @@ func (e *fetchError) As(target any) bool {
 }
 
 func safeFetchError(operation string, cause error) error {
-	return &fetchError{operation: operation, cause: cause}
+	text := cause.Error()
+	return &fetchError{operation: operation, cause: cause, tls: strings.Contains(text, "tls: ") || strings.Contains(text, "x509: ")}
 }
 
 // FeedEntry is one feed item relevant to ingest: its identity GUID, display

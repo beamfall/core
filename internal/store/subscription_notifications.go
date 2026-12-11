@@ -127,8 +127,10 @@ func (s *Store) SetFollowNotifications(ctx context.Context, profileID ProfileID,
 
 // recordSubscriptionNotifications runs in the catalogue transaction. Only
 // newly minted Media qualify, so poll replay, metadata refresh and binding a
-// pre-catalogue download cannot create a second event.
-func (s *Store) recordSubscriptionNotifications(ctx context.Context, tx *sql.Tx, subscription Subscription, created []SubscriptionEntry, minted []MediaID, now time.Time, resolveCertification func([]ProfileCertificationCeiling) []CertificationConstraint) ([]Notification, error) {
+// pre-catalogue download cannot create a second event. It returns the push-
+// eligible notifications and the distinct recipient Profiles that received an
+// inbox row (including quiet-hours recipients).
+func (s *Store) recordSubscriptionNotifications(ctx context.Context, tx *sql.Tx, subscription Subscription, created []SubscriptionEntry, minted []MediaID, now time.Time, resolveCertification func([]ProfileCertificationCeiling) []CertificationConstraint) ([]Notification, []ProfileID, error) {
 	newMedia := make(map[MediaID]bool, len(minted))
 	for _, id := range minted {
 		res, err := tx.ExecContext(ctx, `
@@ -136,58 +138,60 @@ func (s *Store) recordSubscriptionNotifications(ctx context.Context, tx *sql.Tx,
 			VALUES (?, ?) ON CONFLICT DO NOTHING
 		`, subscription.ID, id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		count, err := res.RowsAffected()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if count > 0 {
 			newMedia[id] = true
 		}
 	}
 	if len(newMedia) == 0 || subscription.LastPolledAt.IsZero() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var restricted, encrypted bool
 	if err := tx.QueryRowContext(ctx, `SELECT is_restricted, encrypted FROM library WHERE id = ?`, subscription.LibraryID).
 		Scan(&restricted, &encrypted); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if restricted || encrypted {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rows, err := s.eventsR.QueryContext(ctx, `
 		SELECT profile_id, followed_at_ms FROM follow WHERE subscription_id = ? AND new_entry_notifications = 1
 	`, subscription.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var pushes []Notification
+	var notified []ProfileID
+	seen := map[ProfileID]bool{}
 	for rows.Next() {
 		var profileID ProfileID
 		var followedMS int64
 		if err := rows.Scan(&profileID, &followedMS); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		prefs, err := readSubscriptionNotificationSettings(ctx, tx, profileID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !prefs.Enabled {
 			continue
 		}
 		inbox, push, err := readNotificationDelivery(ctx, tx, profileID, NotificationSubscriptionNew)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !inbox {
 			continue
 		}
 		profile, err := readProfile(ctx, tx, profileID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if profile.Disabled || profile.Kind == ProfileManaged || !slices.Contains(profile.Library, subscription.LibraryID) {
 			continue
@@ -220,7 +224,7 @@ func (s *Store) recordSubscriptionNotifications(ctx context.Context, tx *sql.Tx,
 					continue
 				}
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			count++
@@ -239,11 +243,15 @@ func (s *Store) recordSubscriptionNotifications(ctx context.Context, tx *sql.Tx,
 			INSERT INTO notification (id, recipient_profile_id, kind, title, library_id, ref, media_count, created_at_ms)
 			VALUES (?, ?, ?, '', ?, ?, ?, ?)
 		`, n.ID, n.RecipientProfileID, n.Kind, n.LibraryID, n.Ref, n.MediaCount, now.UnixMilli()); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if !seen[profileID] {
+			seen[profileID] = true
+			notified = append(notified, profileID)
 		}
 		if push && !prefs.quietAt(now) {
 			pushes = append(pushes, n)
 		}
 	}
-	return pushes, rows.Err()
+	return pushes, notified, rows.Err()
 }

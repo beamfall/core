@@ -198,8 +198,10 @@ func (s *Store) DeferArtworkAction(ctx context.Context, action ArtworkAction, ou
 	return true, tx.Commit()
 }
 
-// PendingArtworkActionsForMedia lists the Media's pending artwork actions on
-// its own plane, slot order.
+// PendingArtworkActionsForMedia lists the Media's pending artwork actions that
+// are due on its own plane, slot order. Like PendingArtworkActions it leaves out
+// an action still waiting out its retry backoff, so a Fix Match retry or an
+// inline apply cannot fetch it early and spend its attempts (CORE-3511).
 func (s *Store) PendingArtworkActionsForMedia(ctx context.Context, id MediaID) ([]ArtworkAction, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -212,7 +214,8 @@ func (s *Store) PendingArtworkActionsForMedia(ctx context.Context, id MediaID) (
 	}
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT media_id, owner_library_id, revision, slot, source_url, plugin_id, scraper_id
-		FROM media_artwork_action WHERE media_id = ? AND state = 'pending' ORDER BY slot`, id)
+		FROM media_artwork_action WHERE media_id = ? AND state = 'pending' AND next_attempt_at_ms <= ?
+		ORDER BY slot`, id, s.serverNow().UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}

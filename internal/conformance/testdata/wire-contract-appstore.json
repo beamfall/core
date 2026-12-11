@@ -3605,6 +3605,22 @@
           ]
         },
         {
+          "name": "motionPart",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "partOrdinal",
+              "kind": "scalar"
+            },
+            {
+              "name": "versionLabel",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "placeholderIcon",
           "kind": "scalar",
           "optional": true
@@ -9625,6 +9641,22 @@
           ]
         },
         {
+          "name": "motionPart",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "partOrdinal",
+              "kind": "scalar"
+            },
+            {
+              "name": "versionLabel",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "placeholderIcon",
           "kind": "scalar",
           "optional": true
@@ -12755,6 +12787,22 @@
               ]
             },
             {
+              "name": "motionPart",
+              "kind": "object",
+              "optional": true,
+              "nullable": true,
+              "children": [
+                {
+                  "name": "partOrdinal",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "versionLabel",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
               "name": "placeholderIcon",
               "kind": "scalar",
               "optional": true
@@ -13307,6 +13355,22 @@
             },
             {
               "name": "url",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "motionPart",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "partOrdinal",
+              "kind": "scalar"
+            },
+            {
+              "name": "versionLabel",
               "kind": "scalar"
             }
           ]
@@ -15681,6 +15745,22 @@
             },
             {
               "name": "url",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "motionPart",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "partOrdinal",
+              "kind": "scalar"
+            },
+            {
+              "name": "versionLabel",
               "kind": "scalar"
             }
           ]
@@ -24419,6 +24499,22 @@
           ]
         },
         {
+          "name": "motionPart",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "partOrdinal",
+              "kind": "scalar"
+            },
+            {
+              "name": "versionLabel",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "placeholderIcon",
           "kind": "scalar",
           "optional": true
@@ -25224,6 +25320,22 @@
                 },
                 {
                   "name": "url",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
+              "name": "motionPart",
+              "kind": "object",
+              "optional": true,
+              "nullable": true,
+              "children": [
+                {
+                  "name": "partOrdinal",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "versionLabel",
                   "kind": "scalar"
                 }
               ]
@@ -61886,6 +61998,22 @@
           ]
         },
         {
+          "name": "motionPart",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "partOrdinal",
+              "kind": "scalar"
+            },
+            {
+              "name": "versionLabel",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "placeholderIcon",
           "kind": "scalar",
           "optional": true
@@ -69368,6 +69496,22 @@
             },
             {
               "name": "url",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "motionPart",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "partOrdinal",
+              "kind": "scalar"
+            },
+            {
+              "name": "versionLabel",
               "kind": "scalar"
             }
           ]

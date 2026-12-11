@@ -1170,7 +1170,8 @@ export async function setProfileSubtitleLanguages(
   return data.updateProfile.subtitleLanguages;
 }
 
-const PROFILES_ADMIN_QUERY = "query Profiles { profiles { id name kind avatar pictureURL } }";
+const PROFILES_ADMIN_QUERY =
+  "query Profiles { profiles { id name kind avatar pictureURL entryPinSet } }";
 
 /**
  * fetchProfilesAdmin — the household Profiles for the Console Profiles lane.

@@ -15,7 +15,7 @@ export function serverLogBundle(info: ServerLogsInfo, generatedAt: Date): string
     "# Beamfall server log bundle",
     `# Generated: ${generatedAt.toISOString()}`,
     `# Lines: ${info.lines.length} (server keeps up to ${info.capacity})`,
-    "# Redacted on the server: tokens, secrets, IP addresses, home folder user names",
+    "# Redacted on the server: tokens, secrets, emails, IP addresses, home folder user names, Library paths",
     "",
   ];
   return `${[...header, ...info.lines].join("\n")}\n`;

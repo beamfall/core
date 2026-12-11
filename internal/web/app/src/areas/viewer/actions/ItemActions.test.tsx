@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchItemState } from "@/lib/graphql";
 import type { ItemStateInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { setMediaFavorite } from "../lib/imageViewer";
+import { fetchMedia } from "../lib/mediaDetail";
 import { isEngagementInvalidation, notifyEngagementChanged } from "./engagementSync";
 import { ItemActions } from "./ItemActions";
 import { itemTargetFor } from "./useItemActions";
@@ -28,6 +30,9 @@ vi.mock("@/lib/graphql", () => {
     fetchMutes: vi.fn(async () => []),
   };
 });
+
+vi.mock("../lib/mediaDetail", () => ({ fetchMedia: vi.fn() }));
+vi.mock("../lib/imageViewer", () => ({ setMediaFavorite: vi.fn() }));
 
 afterEach(() => {
   cleanup();
@@ -163,5 +168,46 @@ describe("item action helpers", () => {
     expect(isEngagementInvalidation(frame("engagement-changed"))).toBe(true);
     expect(isEngagementInvalidation(frame("access-changed"))).toBe(false);
     expect(isEngagementInvalidation("not json")).toBe(false);
+  });
+});
+
+describe("ItemActions favourite (CORE-3727)", () => {
+  it("toggles the Media's favourite when offered", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({ id: "m1", title: "M", favorited: false });
+    vi.mocked(setMediaFavorite).mockResolvedValue(true);
+    render(
+      <I18nProvider>
+        <ItemActions target={{ mediaID: "m1" }} favorite />
+      </I18nProvider>,
+    );
+    const add = await screen.findByRole("button", { name: "Add to favorites" });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    expect(await screen.findByRole("button", { name: "Remove from favorites" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(setMediaFavorite).toHaveBeenCalledWith("m1", true);
+  });
+
+  it("takes a favourite the page already read without a second read", async () => {
+    vi.mocked(fetchMedia).mockClear();
+    render(
+      <I18nProvider>
+        <ItemActions target={{ mediaID: "m1" }} favorite favorited />
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Remove from favorites" })).toBeEnabled();
+    expect(fetchMedia).not.toHaveBeenCalled();
+  });
+
+  it("offers no favourite unless asked or for an Entity", () => {
+    render(
+      <I18nProvider>
+        <ItemActions target={{ mediaID: "m1" }} />
+        <ItemActions target={{ entityID: "e1" }} favorite />
+      </I18nProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /favourites/ })).toBeNull();
   });
 });

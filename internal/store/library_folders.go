@@ -267,11 +267,19 @@ func libraryFolderFiles(ctx context.Context, reader *sql.DB, libraryID LibraryID
 	for _, c := range candidates {
 		visible[c.item.ID] = true
 	}
+	// Every recorded copy of a file's bytes lists the Media in its own folder
+	// (CORE-2775).
 	rows, err := reader.QueryContext(ctx, `
 		SELECT f.media_id, f.path
 		FROM media_file f
 		JOIN media m ON m.id = f.media_id
-		WHERE m.library_id = ? AND f.missing_at_ms IS NULL`, libraryID)
+		WHERE m.library_id = ? AND f.missing_at_ms IS NULL
+		UNION ALL
+		SELECT f.media_id, c.path
+		FROM media_file_copy c
+		JOIN media_file f ON f.content_fingerprint = c.content_fingerprint
+		JOIN media m ON m.id = f.media_id
+		WHERE m.library_id = ? AND f.missing_at_ms IS NULL`, libraryID, libraryID)
 	if err != nil {
 		return nil, err
 	}

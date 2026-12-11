@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, graphql, setIdentityEpochSignal } from "@/lib/api";
 import { playOrder } from "../player/nowPlaying";
-import { activeRadio, radioNeedsTopUp, startRadio, stopRadio, topUpRadio } from "./radio";
+import {
+  activeRadio,
+  libraryOffersStations,
+  radioNeedsTopUp,
+  startRadio,
+  stopRadio,
+  topUpRadio,
+} from "./radio";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -421,5 +428,30 @@ describe("radioNeedsTopUp", () => {
     expect(radioNeedsTopUp(rows, picked.id, inOrder, always)).toBe(true);
     expect(radioNeedsTopUp(rows, picked.id, picked.modes, always)).toBe(false);
     expect(radioNeedsTopUp(rows, order[order.length - 2]!, picked.modes, always)).toBe(true);
+  });
+});
+
+describe("libraryOffersStations (CORE-3115)", () => {
+  const manifest = {
+    libraries: [
+      { id: "lib-stations", pluginID: "plugin-stations" },
+      { id: "lib-plain", pluginID: "plugin-plain" },
+      { id: "lib-bare", pluginID: null },
+    ],
+  };
+  const plugins = [
+    { id: "plugin-stations", capabilities: ["audio-station", "metadata"] },
+    { id: "plugin-plain", capabilities: ["metadata"] },
+  ];
+
+  it("reads the audio-station capability of the Library's plugin and fails closed otherwise", () => {
+    expect(libraryOffersStations(manifest, plugins, "lib-stations")).toBe(true);
+    expect(libraryOffersStations(manifest, plugins, "lib-plain")).toBe(false);
+    expect(libraryOffersStations(manifest, plugins, "lib-bare")).toBe(false);
+    expect(libraryOffersStations(manifest, plugins, "missing")).toBe(false);
+    expect(libraryOffersStations(manifest, plugins, "")).toBe(false);
+    expect(libraryOffersStations(manifest, plugins, undefined)).toBe(false);
+    expect(libraryOffersStations(manifest, [], "lib-stations")).toBe(false);
+    expect(libraryOffersStations(null, plugins, "lib-stations")).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ package graph
 // access to the host. Neither adds a route: both live on /api/graphql.
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"runtime/debug"
@@ -233,25 +234,31 @@ func slogToken(s string, isKey bool) (string, string) {
 }
 
 // filteredServerLogs returns up to limit of the most recent kept lines that
-// match the filter, oldest first. A filtered read scans the whole tail.
-func (h *Handler) filteredServerLogs(limit int, filter serverLogFilter) []string {
+// match the filter, oldest first, with Library paths removed before the filter
+// sees them. A filtered read scans the whole tail.
+func (h *Handler) filteredServerLogs(ctx context.Context, limit int, filter serverLogFilter) ([]string, error) {
+	scrub, err := h.libraryPathScrubber(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if !filter.active() {
 		lines := h.serverLogSource.Lines(limit)
-		if lines == nil {
-			return []string{}
+		out := make([]string, 0, len(lines))
+		for _, line := range lines {
+			out = append(out, scrub(line))
 		}
-		return lines
+		return out, nil
 	}
 	matched := []string{}
 	for _, line := range h.serverLogSource.Lines(h.serverLogSource.Capacity()) {
-		if filter.match(line) {
+		if line = scrub(line); filter.match(line) {
 			matched = append(matched, line)
 		}
 	}
 	if len(matched) > limit {
 		matched = matched[len(matched)-limit:]
 	}
-	return matched
+	return matched, nil
 }
 
 // diagnosticsProfiles is the closed set of runtime profiles a bundle may carry.
@@ -300,7 +307,7 @@ type DiagnosticsProfile struct {
 	Truncated bool   `json:"truncated"`
 }
 
-func (h *Handler) diagnosticsBundle(req request) (DiagnosticsBundleInfo, error) {
+func (h *Handler) diagnosticsBundle(ctx context.Context, req request) (DiagnosticsBundleInfo, error) {
 	requested, err := diagnosticsProfileNames(req)
 	if err != nil {
 		return DiagnosticsBundleInfo{}, err
@@ -332,11 +339,11 @@ func (h *Handler) diagnosticsBundle(req request) (DiagnosticsBundleInfo, error) 
 	}
 	if h.serverLogSource != nil {
 		limit := boundedIntVar(req, "limit", diagnosticsLogDefault, serverLogsMaxLimit)
-		bundle.Logs = ServerLogsInfo{
-			Available: true,
-			Capacity:  h.serverLogSource.Capacity(),
-			Lines:     h.filteredServerLogs(limit, serverLogFilterFrom(req)),
+		lines, err := h.filteredServerLogs(ctx, limit, serverLogFilterFrom(req))
+		if err != nil {
+			return DiagnosticsBundleInfo{}, err
 		}
+		bundle.Logs = ServerLogsInfo{Available: true, Capacity: h.serverLogSource.Capacity(), Lines: lines}
 	}
 	if len(requested) > 0 && !h.agentAllowProfiles {
 		// Profiles expose heap contents and goroutine stacks; the operator

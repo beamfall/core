@@ -29,17 +29,35 @@ export interface NextUpChild {
 }
 
 /**
+ * The children numbered in group 0 beside siblings numbered 1 and up: an
+ * index but no positive sequence. The server omits a stored sequence of 0, so
+ * such an item arrives with an index alone (CORE-3081). A list with no
+ * positive sequence has no other group to prefer, and an item with no
+ * ordinals at all is never set aside.
+ */
+function groupZeroOf(items: readonly SourceItem[]): ReadonlySet<SourceItem> {
+  if (!items.some((item) => (item.sequence ?? 0) > 0)) return new Set();
+  return new Set(items.filter((item) => !((item.sequence ?? 0) > 0) && (item.index ?? 0) > 0));
+}
+
+/**
  * The child the container's primary action plays: the first one in progress,
- * else the first not yet finished, else (all finished) the first. Locked and
- * non-playable children are skipped. Null when nothing can play.
+ * else the first not yet finished outside group 0, else the first unfinished
+ * in group 0, else (all finished) the first outside group 0. Group 0 sorts
+ * first but plays last, so play starts in group 1 while group 0 stays listed
+ * and playable (CORE-3081). Locked and non-playable children are
+ * skipped. Null when nothing can play.
  */
 export function nextUpChild(items: readonly SourceItem[]): NextUpChild | null {
   const playable = items.filter((item) => item.kind === "media" && !item.locked);
   const inProgress = playable.find((item) => resumeProgress(item));
   if (inProgress) return { item: inProgress, resume: true };
-  const unfinished = playable.find((item) => item.engagement?.completed !== true);
-  if (unfinished) return { item: unfinished, resume: false };
-  return playable.length > 0 ? { item: playable[0], resume: false } : null;
+  const groupZero = groupZeroOf(playable);
+  const unfinished = playable.filter((item) => item.engagement?.completed !== true);
+  const next = unfinished.find((item) => !groupZero.has(item)) ?? unfinished[0];
+  if (next) return { item: next, resume: false };
+  const replay = playable.find((item) => !groupZero.has(item)) ?? playable[0];
+  return replay ? { item: replay, resume: false } : null;
 }
 
 /** The child's still: a thumb slot first, then its backdrop, then its poster. */

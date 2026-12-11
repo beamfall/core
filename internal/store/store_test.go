@@ -1738,6 +1738,52 @@ func countRows(t *testing.T, st *Store, table string) int {
 	return n
 }
 
+// TestBootstrapOwnerRollsBackAdminPasswordWithEnrollFailure pins CORE-0633:
+// the admin password written inside setup rolls back with an injected Session
+// failure, and a completed setup keeps the new Session's Admin window.
+func TestBootstrapOwnerRollsBackAdminPasswordWithEnrollFailure(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := st.catalogW.ExecContext(ctx, `
+		CREATE TRIGGER inject_enroll_failure BEFORE INSERT ON auth_session
+		BEGIN SELECT RAISE(ABORT, 'injected enroll failure'); END
+	`); err != nil {
+		t.Fatal(err)
+	}
+	device, session := bootstrapEnrollment("first")
+	if _, err := st.BootstrapOwner(ctx, "Owner", device, session, "", "correct horse battery"); err == nil {
+		t.Fatal("BootstrapOwner succeeded through an injected session failure")
+	}
+	if set, err := st.AdminPasswordSet(ctx); err != nil || set {
+		t.Fatalf("AdminPasswordSet after failed setup = (%v, %v), want (false, nil)", set, err)
+	}
+	for _, table := range []string{"profile", "device", "auth_session"} {
+		if n := countRows(t, st, table); n != 0 {
+			t.Fatalf("%s rows after failed setup = %d, want 0", table, n)
+		}
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `DROP TRIGGER inject_enroll_failure`); err != nil {
+		t.Fatal(err)
+	}
+
+	device, session = bootstrapEnrollment("retry")
+	session.AdminUntil = time.Unix(4_000_000_000, 0).UTC()
+	if _, err := st.BootstrapOwner(ctx, "Owner", device, session, "", "correct horse battery"); err != nil {
+		t.Fatalf("BootstrapOwner retry: %v", err)
+	}
+	if err := st.VerifyAdminPassword(ctx, "correct horse battery"); err != nil {
+		t.Fatalf("VerifyAdminPassword after setup = %v, want nil", err)
+	}
+	got, err := st.Session(ctx, session.ID)
+	if err != nil || !got.AdminUntil.Equal(session.AdminUntil) {
+		t.Fatalf("setup session = %+v, %v; want AdminUntil %v", got, err, session.AdminUntil)
+	}
+}
+
 // TestBootstrapOwnerRollsBackInjectedEnrollFailure injects a Session write
 // failure into first-run setup: no Profile, owner, Device or Session may
 // survive it, and a restarted store must still need, and then complete, setup.
@@ -1755,7 +1801,7 @@ func TestBootstrapOwnerRollsBackInjectedEnrollFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	device, session := bootstrapEnrollment("first")
-	if _, err := st.BootstrapOwner(ctx, "Owner", device, session, ""); err == nil {
+	if _, err := st.BootstrapOwner(ctx, "Owner", device, session, "", ""); err == nil {
 		t.Fatal("BootstrapOwner succeeded through an injected session failure")
 	}
 	for _, table := range []string{"profile", "device", "auth_session"} {
@@ -1782,7 +1828,7 @@ func TestBootstrapOwnerRollsBackInjectedEnrollFailure(t *testing.T) {
 		t.Fatalf("FirstRunSetupComplete after restart = (%v, %v), want (false, nil)", complete, err)
 	}
 	device, session = bootstrapEnrollment("retry")
-	profile, err := st.BootstrapOwner(ctx, "Owner", device, session, "")
+	profile, err := st.BootstrapOwner(ctx, "Owner", device, session, "", "")
 	if err != nil {
 		t.Fatalf("BootstrapOwner after restart: %v", err)
 	}
@@ -1833,7 +1879,7 @@ func TestBootstrapOwnerReusesPartialOwner(t *testing.T) {
 			t.Fatalf("FirstRunSetupComplete with partial owner = (%v, %v), want (false, nil)", complete, err)
 		}
 		device, session := bootstrapEnrollment("one")
-		profile, err := st.BootstrapOwner(ctx, "Alice", device, session, "")
+		profile, err := st.BootstrapOwner(ctx, "Alice", device, session, "", "")
 		if err != nil {
 			t.Fatalf("BootstrapOwner: %v", err)
 		}
@@ -1856,7 +1902,7 @@ func TestBootstrapOwnerReusesPartialOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		device, session := bootstrapEnrollment("one")
-		profile, err := st.BootstrapOwner(ctx, "Owner", device, session, "")
+		profile, err := st.BootstrapOwner(ctx, "Owner", device, session, "", "")
 		if err != nil {
 			t.Fatalf("BootstrapOwner: %v", err)
 		}
@@ -1876,7 +1922,7 @@ func TestBootstrapOwnerReusesPartialOwner(t *testing.T) {
 		t.Cleanup(func() { _ = st.Close() })
 		before := countRows(t, st, "profile")
 		device, session := bootstrapEnrollment("one")
-		profile, err := st.BootstrapOwner(ctx, "Fresh Owner", device, session, "")
+		profile, err := st.BootstrapOwner(ctx, "Fresh Owner", device, session, "", "")
 		if err != nil {
 			t.Fatalf("BootstrapOwner: %v", err)
 		}

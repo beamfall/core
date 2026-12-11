@@ -34,3 +34,48 @@ export const DECLARED_LOCALE_TAGS: readonly string[] = LOCALE_DECLARATION.locale
 export const OFFERED_LOCALE_TAGS: readonly string[] = LOCALE_DECLARATION.locales
   .filter((entry) => entry.status === "shipped")
   .map((entry) => entry.tag);
+
+/** Writing direction of a BCP-47 tag (CORE-2106). */
+export type TextDirection = "ltr" | "rtl";
+
+/** The right-to-left pseudo-locale (Android's `en-XB` convention): English copy, mirrored layout. */
+export const PSEUDO_RTL_LOCALE = "en-XB";
+
+// Primary subtags and scripts written right to left, for engines without Intl.Locale text info.
+const RTL_LANGUAGES = new Set([
+  "ar",
+  "arc",
+  "ckb",
+  "dv",
+  "fa",
+  "he",
+  "ks",
+  "ps",
+  "sd",
+  "ug",
+  "ur",
+  "yi",
+]);
+const RTL_SCRIPTS = new Set(["arab", "adlm", "hebr", "nkoo", "rohg", "syrc", "thaa"]);
+
+/** The declared direction wins; an undeclared tag asks Intl, then the script and language. */
+export function localeDirection(tag: string): TextDirection {
+  if (tag.toLowerCase() === PSEUDO_RTL_LOCALE.toLowerCase()) return "rtl";
+  const declared = LOCALE_DECLARATION.locales.find(
+    (entry) => entry.tag.toLowerCase() === tag.toLowerCase(),
+  );
+  if (declared) return declared.direction;
+  try {
+    const locale = new Intl.Locale(tag) as Intl.Locale & {
+      getTextInfo?: () => { direction?: string };
+      textInfo?: { direction?: string };
+    };
+    const info = locale.getTextInfo?.() ?? locale.textInfo;
+    if (info?.direction === "rtl" || info?.direction === "ltr") return info.direction;
+    const script = locale.maximize().script?.toLowerCase();
+    if (script) return RTL_SCRIPTS.has(script) ? "rtl" : "ltr";
+    return RTL_LANGUAGES.has(locale.language) ? "rtl" : "ltr";
+  } catch {
+    return "ltr";
+  }
+}

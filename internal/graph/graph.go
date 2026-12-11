@@ -646,6 +646,10 @@ type Handler struct {
 	// libraryMediaDir holds the server folders of feed Libraries created
 	// without folders (CORE-4017); empty leaves them without folders.
 	libraryMediaDir string
+	// librarySetupHooks are compiled plugin values keyed by plugin ID that
+	// may implement sdk.LibrarySetupValidator or sdk.LibrarySetupApplier
+	// (ADR-0248 D3); nil means no plugin adds setup checks or steps.
+	librarySetupHooks map[string]any
 	// jellyfinCompat stores and applies the compatibility settings
 	// (CORE-2683); nil means the build cannot edit them.
 	jellyfinCompat JellyfinCompatController
@@ -3569,7 +3573,7 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	}
 	var setup *librarySetupPlan
 	if libraryType != "" || req.Variables["setup"] != nil {
-		plan, err := h.planLibrarySetup(scope, pluginID, bundle, hasBundle, libraryType, familyScope, roots, req)
+		plan, err := h.planLibrarySetup(ctx, scope, pluginID, bundle, hasBundle, libraryType, familyScope, roots, req)
 		if err != nil {
 			return CreatedLibraryInfo{}, err
 		}
@@ -3636,6 +3640,7 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	var refused []LibrarySetupRefusalInfo
 	if setup != nil {
 		refused = h.followLibrarySetupFeeds(ctx, scope, library.ID, setup)
+		refused = append(refused, h.applyLibrarySetupHook(ctx, pluginID, library.ID, setup, normalizedRoots)...)
 	}
 	// Echo the server-truth binding (not the request value) so clients
 	// never have to guess what was stored.
@@ -4581,7 +4586,7 @@ func (h *Handler) setSubscriptionRetention(ctx context.Context, scope auth.Scope
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}
-	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionRetention, "subscription", string(id), updated.LibraryID); err != nil {
+	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionRetention, "subscription", subscriptionActivityTarget(subscription), updated.LibraryID); err != nil {
 		return SubscriptionInfo{}, err
 	}
 	return h.subscriptionInfo(ctx, scope, updated)
@@ -4619,7 +4624,7 @@ func (h *Handler) associateSubscriptionEntry(ctx context.Context, scope auth.Sco
 	if err != nil {
 		return SubscriptionEntryAssociationInfo{}, err
 	}
-	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionEntryAssociation, "subscription", string(id), subscription.LibraryID); err != nil {
+	if err := h.logActivity(ctx, scope, store.ActivitySubscriptionEntryAssociation, "subscription", subscriptionActivityTarget(subscription), subscription.LibraryID); err != nil {
 		return SubscriptionEntryAssociationInfo{}, err
 	}
 	return SubscriptionEntryAssociationInfo{
@@ -6481,6 +6486,18 @@ type MediaInfo struct {
 	// Profile, and only from that Profile's own rows; absent when it never
 	// asked (CORE-3790, ADR-0113 §2.2).
 	AccessRequest *AccessRequestInfo `json:"accessRequest,omitempty"`
+	// MotionPart names a still's paired motion clip (ADR-0045 A.1,
+	// CORE-2987); filled only by the media(id) read and omitted when the item
+	// has none available. A viewer fetches it on demand through the Part of
+	// the still's playbackInfo whose partRole is "motion".
+	MotionPart *MotionPartInfo `json:"motionPart,omitempty"`
+}
+
+// MotionPartInfo is a still's motion Part by its playback selector key within
+// the Media: the default Version's companion clip at PartOrdinal 1.
+type MotionPartInfo struct {
+	VersionLabel string `json:"versionLabel"`
+	PartOrdinal  int    `json:"partOrdinal"`
 }
 
 // MediaCreditInfo is one Entity a Media item is linked to, with the declared
@@ -6552,10 +6569,30 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.PlaysAlone, info.SelectPlays = flags.playsAlone, flags.selectPlays
 	info.PlaceholderIcon = h.libraryPlaceholderIcon(ctx, media.LibraryID)
 	h.describeOrderedMedia(ctx, media, &info)
+	info.MotionPart = h.mediaMotionPart(ctx, scope, media)
 	if err := h.annotateMediaAccess(ctx, scope, &info); err != nil {
 		return MediaInfo{}, err
 	}
 	return info, nil
+}
+
+// mediaMotionPart returns a still's available motion Part, or nil when it
+// has none. A failed read omits it: the motion decorates the read, it never
+// gates it.
+func (h *Handler) mediaMotionPart(ctx context.Context, scope auth.Scope, media store.Media) *MotionPartInfo {
+	if media.Class != store.MediaClassImage {
+		return nil
+	}
+	files, err := h.store.MediaFilesForMedia(ctx, media.ID, scope.LibraryFilter())
+	if err != nil {
+		return nil
+	}
+	for _, file := range files {
+		if file.PartRole == store.PartRoleMotion && file.VersionLabel == "" {
+			return &MotionPartInfo{VersionLabel: file.VersionLabel, PartOrdinal: file.PartOrdinal}
+		}
+	}
+	return nil
 }
 
 // mediaArtworkSlots maps a Media item's stored artwork slots to versioned

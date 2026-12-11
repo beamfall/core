@@ -133,6 +133,12 @@ func addMusicHooks(hooks *app.Hooks) {
 			{Relation: "appears-on"},
 		}},
 	)
+	// In an Artist/Album/tracks layout the artist folder's artist.jpg (or
+	// folder.jpg, poster.jpg, fanart.jpg) is the album artist's own artwork,
+	// ahead of the album-cover fallback above (CORE-4264).
+	hooks.FolderOwnerRules = append(hooks.FolderOwnerRules,
+		app.FolderOwnerRule{PluginID: music.PluginID, ContainerKind: "album", Relation: "album-artist"},
+	)
 	hooks.EntityGroupRules = append(hooks.EntityGroupRules, musicReleaseTypeGroupRule())
 	hooks.EntityBrowseRules = append(hooks.EntityBrowseRules, app.EntityBrowseRule{
 		PluginID: music.PluginID, Kind: "artist", Sources: []app.EntityBrowseSource{

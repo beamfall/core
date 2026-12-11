@@ -28,6 +28,11 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   setWatched: vi.fn(),
 }));
 
+vi.mock("../lib/mediaDetail", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/mediaDetail")>()),
+  fetchMedia: vi.fn(async () => ({ favorited: false })),
+}));
+
 vi.mock("../lib/playback", () => ({
   fetchPreviewInfo: vi.fn(),
 }));

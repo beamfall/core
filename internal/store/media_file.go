@@ -8,10 +8,12 @@ import (
 	"strings"
 )
 
-// MediaFileMatchesSampleFingerprint checks the sampled catalog fingerprint
-// against the file generation captured by playback.
-func MediaFileMatchesSampleFingerprint(ctx context.Context, path, generation, fingerprint string) (bool, error) {
-	if !strings.HasPrefix(fingerprint, "sample1:") {
+// MediaFileMatchesFingerprint checks a catalog fingerprint against the file
+// generation captured by playback. A sample1: fingerprint reads a few samples;
+// a legacy sha256: one hashes the whole file, so call it off the request path.
+func MediaFileMatchesFingerprint(ctx context.Context, path, generation, fingerprint string) (bool, error) {
+	sampled := strings.HasPrefix(fingerprint, "sample1:")
+	if !sampled && !strings.HasPrefix(fingerprint, "sha256:") {
 		return false, nil
 	}
 	file, err := openRegularMediaFileFollowing(path)
@@ -23,7 +25,12 @@ func MediaFileMatchesSampleFingerprint(ctx context.Context, path, generation, fi
 	if err != nil || SourceFileGeneration(info) != generation {
 		return false, err
 	}
-	actual, err := SampleMediaFileContentAt(ctx, file, info.Size())
+	var actual string
+	if sampled {
+		actual, err = SampleMediaFileContentAt(ctx, file, info.Size())
+	} else {
+		actual, err = HashMediaFileContentReader(ctx, file)
+	}
 	return actual == fingerprint, err
 }
 

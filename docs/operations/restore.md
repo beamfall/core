@@ -8,8 +8,9 @@ Restore is an offline host operation. The complete backup, verification, and ret
 - Use a verified Backup Set when recovering the server or moving back to a known-good full backup.
 - Use a Rollback Snapshot only to return the databases to the state immediately before one upgrade
   session. It is a plaintext, database-only artifact under
-  `<data-dir>/backups/pre-migration/<session-id>/manifest.json`; it is not a backup and does not
-  contain secrets, TLS identity, or configuration.
+  `<data-dir>/.pre-migration/<session-id>/manifest.json` (releases before CORE-0595 wrote it under
+  `<data-dir>/backups/pre-migration/<session-id>/`); it is not a backup and does not contain
+  secrets, TLS identity, or configuration.
 - Never downgrade in place. Do not install or start an older Beamfall binary against a data
   directory that a newer binary may have migrated. Restore the pre-migration database tree while
   Beamfall is stopped, then start the selected prior binary.
@@ -26,14 +27,15 @@ Restore is an offline host operation. The complete backup, verification, and ret
    operating system drops the lock when the server exits or crashes, so a leftover file does not
    block a restore and need not be removed.
 3. Select a trusted pre-migration manifest from
-   `<data-dir>/backups/pre-migration/<session-id>/manifest.json`. It must identify
+   `<data-dir>/.pre-migration/<session-id>/manifest.json`, or for a session written before
+   CORE-0595, `<data-dir>/backups/pre-migration/<session-id>/manifest.json`. It must identify
    `type: "pre-migration"` and `restoreInstructionsVersion: 2`. Keep the whole session directory
    intact so its recorded database snapshots can be verified.
 4. Run the guarded rollback command with the server still stopped:
 
    ```sh
    beamfall restore \
-     --rollback-manifest /var/lib/beamfall/backups/pre-migration/<session-id>/manifest.json \
+     --rollback-manifest /var/lib/beamfall/.pre-migration/<session-id>/manifest.json \
      --data-dir /var/lib/beamfall
    ```
 

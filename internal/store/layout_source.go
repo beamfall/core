@@ -159,6 +159,23 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 		if err != nil {
 			return nil, err
 		}
+	case profileItemsQuery(query.Kind) != "":
+		if query.ProfileID == "" {
+			return []SourceItem{}, nil
+		}
+		// Walk the stored rows once. Paging by visible offset would restart
+		// each chunk at stored row zero.
+		err = s.walkProfileItemsSQL(ctx, filter, profileItemsQuery(query.Kind), query.ProfileID, func(visible []SourceItem) (bool, error) {
+			visible, err := filterBatch(visible)
+			if err != nil {
+				return false, err
+			}
+			kept = append(kept, visible...)
+			return sortKey != "" || limit < 0 || len(kept)-offset < limit, nil
+		})
+		if err != nil {
+			return nil, err
+		}
 	default:
 		const chunk = engagementChunkSize
 		for read := 0; ; read += chunk {

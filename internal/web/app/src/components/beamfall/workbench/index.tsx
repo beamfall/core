@@ -107,7 +107,7 @@ export function DataTable({
         <TableHeader>
           <TableRow>
             {columns.map((col) => (
-              <TableHead key={col.key} className={col.numeric ? "text-right" : undefined}>
+              <TableHead key={col.key} className={col.numeric ? "text-end" : undefined}>
                 {col.label}
               </TableHead>
             ))}

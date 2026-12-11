@@ -5,6 +5,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Choose your profile to pick up where you left off.",
     whosWatchingCurrent: "Current profile",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "This Profile isn't ready yet. Ask the owner to finish setting it up in Profiles & access.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, watching now",
     whosWatchingTileAriaPin: "{name}, needs a PIN",
@@ -16,9 +18,9 @@ export const whosWatchingStrings = {
     whosWatchingBack: "Choose another profile",
     avatarHeading: "Avatar",
     avatarLead:
-      "Upload a picture, or pick an icon and a colour. Everyone sees it on the Who's watching screen.",
+      "Upload a picture, or pick an icon and a color. Everyone sees it on the Who's watching screen.",
     avatarPictureGroup: "Icon",
-    avatarToneGroup: "Colour",
+    avatarToneGroup: "Color",
     avatarSaveFailed: "Could not save the avatar. Try again.",
     avatarPictureInitial: "My initial",
     avatarPictureRocket: "Rocket",
@@ -59,6 +61,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Choisissez votre profil pour reprendre là où vous en étiez.",
     whosWatchingCurrent: "Profil actuel",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Ce profil n'est pas encore prêt. Demandez au propriétaire de terminer sa configuration dans Profils et accès.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, profil en cours",
     whosWatchingTileAriaPin: "{name}, code PIN requis",
@@ -114,6 +118,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Wähle dein Profil und mach dort weiter, wo du aufgehört hast.",
     whosWatchingCurrent: "Aktuelles Profil",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Dieses Profil ist noch nicht bereit. Bitten Sie den Inhaber, die Einrichtung unter Profile und Zugriff abzuschließen.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, aktives Profil",
     whosWatchingTileAriaPin: "{name}, PIN erforderlich",
@@ -169,6 +175,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Elige tu perfil para seguir donde lo dejaste.",
     whosWatchingCurrent: "Perfil actual",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Este perfil aún no está listo. Pide al propietario que termine de configurarlo en Perfiles y acceso.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, perfil en uso",
     whosWatchingTileAriaPin: "{name}, requiere PIN",
@@ -224,6 +232,8 @@ export const whosWatchingStrings = {
     whosWatchingLead: "Escolha seu perfil para continuar de onde parou.",
     whosWatchingCurrent: "Perfil atual",
     whosWatchingPinNeeded: "PIN",
+    whosWatchingPinMissing:
+      "Este perfil ainda não está pronto. Peça ao proprietário que conclua a configuração em Perfis e acesso.",
     whosWatchingTileAria: "{name}",
     whosWatchingTileAriaCurrent: "{name}, perfil em uso",
     whosWatchingTileAriaPin: "{name}, exige PIN",

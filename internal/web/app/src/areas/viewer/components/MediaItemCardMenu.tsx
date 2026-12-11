@@ -5,6 +5,7 @@ import {
   Disc3,
   Eye,
   EyeOff,
+  Heart,
   Link2,
   ListPlus,
   MoreVertical,
@@ -27,8 +28,10 @@ import type { ItemTarget, MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { removeFromContinueWatching, useItemActions, useItemHide } from "../actions";
+import { useMediaFavorite } from "../actions/useMediaFavorite";
 import { entityPath } from "../lib/entityAddress";
 import { editServerQueue } from "../lib/musicQueue";
+import { useLibraryOffersStations } from "../lib/radio";
 import { moreWithLead } from "../lib/related";
 import {
   dispatchAddToQueueToActivePlayer,
@@ -67,6 +70,7 @@ export function MediaItemCardMenu({
   expectedProfileID,
   credits,
   containerID,
+  libraryID,
   href,
   target,
   onPrimary,
@@ -88,6 +92,8 @@ export function MediaItemCardMenu({
   /** Credit rows already read by the listing, when available. */
   credits?: readonly MediaCredit[];
   containerID?: string;
+  /** The Library owning the item; gates Start radio on plugin capability (CORE-3115). */
+  libraryID?: string;
   /** Absolute link to the item, for Copy link. */
   href: string;
   /** The item the watched entry acts on. */
@@ -124,19 +130,25 @@ export function MediaItemCardMenu({
   });
   const watched = state?.watched ?? false;
   const hide = useItemHide(target, title, { enabled: opened });
+  const favoriteMediaID = isMedia && "mediaID" in target ? target.mediaID : undefined;
+  const favorite = useMediaFavorite(favoriteMediaID, { enabled: opened });
   const radio = useStartRadio();
+  const offersStations = useLibraryOffersStations(libraryID);
   const resetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioID = isAudio && isMedia && "mediaID" in target ? target.mediaID : undefined;
   const effectiveLockState: CardLockState = locked ? "locked" : lockState;
   const canQueue =
     isMedia && "mediaID" in target && mediaClass !== "image" && effectiveLockState === "unlocked";
   const isCurrentPlaying = isMedia && "mediaID" in target && activePlayingID === target.mediaID;
-  // Radio starts from an audio Media item, or from an Entity whose card lists audio (CORE-2772).
-  const radioSeed = audioID
-    ? ({ seedKind: "media", seedID: audioID } as const)
-    : isAudio && "entityID" in target
-      ? ({ seedKind: "entity", seedID: target.entityID } as const)
-      : null;
+  // Radio starts from an audio Media item, or from an Entity whose card lists audio,
+  // only when its Library's plugin declares audio-station (CORE-2772, CORE-3115).
+  const radioSeed = !offersStations
+    ? null
+    : audioID
+      ? ({ seedKind: "media", seedID: audioID } as const)
+      : isAudio && "entityID" in target
+        ? ({ seedKind: "entity", seedID: target.entityID } as const)
+        : null;
   const loadedCredits =
     creditRead && creditRead.identity === identity && creditRead.mediaID === audioID
       ? creditRead.credits
@@ -264,7 +276,7 @@ export function MediaItemCardMenu({
           {queueNotice.text}
         </span>
       ) : (
-        (failed || hide.failed) && (
+        (failed || hide.failed || favorite.failed) && (
           <span role="status" className="bf-card-action-error">
             {t("itemActionFailed")}
           </span>
@@ -379,6 +391,20 @@ export function MediaItemCardMenu({
                 >
                   <X aria-hidden="true" size={15} />
                   {t("itemContinueRemove")}
+                </Menu.Item>
+              )}
+              {favoriteMediaID && (
+                <Menu.Item
+                  className="bf-card-menu-item"
+                  disabled={favorite.pending || favorite.favorited === null}
+                  onClick={() => void favorite.toggle()}
+                >
+                  <Heart
+                    aria-hidden="true"
+                    size={15}
+                    fill={favorite.favorited ? "currentColor" : "none"}
+                  />
+                  {t(favorite.favorited ? "imageViewerUnfavorite" : "imageViewerFavorite")}
                 </Menu.Item>
               )}
               <Menu.Item

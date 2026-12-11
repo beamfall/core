@@ -78,10 +78,23 @@ func (s *Store) TrashEntity(ctx context.Context, id EntityID, filter LibraryFilt
 	if _, err := s.visibleEntitySQL(ctx, id, filter); err != nil {
 		return err
 	}
-	_, err := s.catalogW.ExecContext(ctx,
+	// Entity trash writes the shared catalog only, as Media trash does: an
+	// Entity on an encrypted Library's plane updates no row here, and that is
+	// refused as not found rather than reported as success (CORE-0748).
+	result, err := s.catalogW.ExecContext(ctx,
 		`UPDATE entity SET trashed_at_ms = ? WHERE id = ? AND trashed_at_ms IS NULL`,
 		timeToMillis(now.UTC()), id)
-	return err
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return errVisibleEntityNotFound
+	}
+	return nil
 }
 
 // RestoreEntity reverses TrashEntity, returning a trashed Entity to live state.

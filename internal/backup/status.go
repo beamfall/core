@@ -16,8 +16,9 @@ import (
 const statusFileName = "backup-status.json"
 
 // UpgradeGateSoft and UpgradeGateHard are the ADR-0192 §6 update policies:
-// soft proceeds past a failed backup behind an interstitial (the default);
-// hard blocks the update until a fresh verified backup exists.
+// soft warns about a missing verified backup (the default); hard marks the
+// install step blocked in the Console until one exists. Both are advisory:
+// Core is not in the install path, so neither stops an upgrade (ADR-0253).
 const (
 	UpgradeGateSoft = "soft"
 	UpgradeGateHard = "hard"

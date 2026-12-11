@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -293,5 +295,203 @@ func TestEntityCardLinksOmitCeilingHiddenTargets(t *testing.T) {
 				t.Fatalf("%s list shows %s = %v, card names it = %v", tc.name, title, listed[title], slices.Contains(tc.want, title))
 			}
 		}
+	}
+}
+
+// TestLibraryEntitiesCeilingHidesTrashedExtraAndMissingReach pins CORE-4065:
+// under a restricted browse certification ceiling, an Entity whose reached
+// Media are all trashed, extras or wholly missing on disk is hidden from
+// LibraryEntities (Totals, Items, Letters, and ancestor reach) and from
+// entityHiddenByCeilingLocked, on both the catalog and encrypted planes.
+// Unrestricted reads remain unchanged.
+func TestLibraryEntitiesCeilingHidesTrashedExtraAndMissingReach(t *testing.T) {
+	for _, plane := range []string{"catalog", "encrypted"} {
+		t.Run(plane, func(t *testing.T) {
+			ctx := context.Background()
+			var (
+				st      *Store
+				library Library
+				writer  *sql.DB
+			)
+			if plane == "encrypted" {
+				var seed Media
+				st, seed = seededEncryptedMedia(t, "ceiling-visibility-seed")
+				t.Cleanup(func() {
+					if err := st.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				if _, err := st.catalogW.ExecContext(ctx, `UPDATE library SET plugin_id = 'shelf' WHERE id = ?`, seed.LibraryID); err != nil {
+					t.Fatal(err)
+				}
+				st.mu.Lock()
+				var err error
+				library, err = st.libraryByIDLocked(ctx, seed.LibraryID)
+				st.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				writer = st.encryptedDBs[library.ID].writer
+			} else {
+				st, library, _ = relatedFixture(t)
+				writer = st.catalogW
+			}
+
+			reach := map[string][]string{"crate": {"box"}}
+			st.SetEntityReachKinds(map[string]map[string][]string{"shelf": reach})
+
+			for id, title := range map[EntityID]string{
+				"box-empty":   "Alpha Empty",
+				"box-extra":   "Bravo Extra",
+				"box-missing": "Charlie Missing",
+				"box-ok":      "Delta Ok",
+				"box-trashed": "Echo Trashed",
+			} {
+				upsertRelatedEntity(t, st, id, library.ID, "box", title)
+			}
+			upsertRelatedEntity(t, st, "crate-deep", library.ID, "crate", "Crate Deep")
+
+			media := map[string]MediaID{}
+			for _, name := range []string{"trashed", "extra", "missing", "ok"} {
+				item, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+					LibraryID: library.ID, Path: "/shelf/" + name + ".flac", Title: name,
+					Container: "flac", Codec: "flac", Class: MediaClassAudio, ContentFingerprint: "fp-" + name,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				media[name] = item.ID
+			}
+			relateEntities(t, st,
+				EntityRelation{FromEntityID: "box-trashed", Name: "holds", ToMediaID: media["trashed"]},
+				EntityRelation{FromEntityID: "box-extra", Name: "holds", ToMediaID: media["extra"]},
+				EntityRelation{FromEntityID: "box-missing", Name: "holds", ToMediaID: media["missing"]},
+				EntityRelation{FromEntityID: "box-ok", Name: "holds", ToMediaID: media["ok"]},
+				EntityRelation{FromEntityID: "box-trashed", Name: "in", ToEntityID: "crate-deep"},
+			)
+
+			execMustUpdate := func(query string, arg any) {
+				t.Helper()
+				res, err := writer.ExecContext(ctx, query, arg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := res.RowsAffected(); err != nil || n == 0 {
+					t.Fatalf("exec %q updated %d rows (err=%v), want >= 1", query, n, err)
+				}
+			}
+			execMustUpdate(`UPDATE media SET trashed_at_ms = 1 WHERE id = ?`, media["trashed"])
+			execMustUpdate(`UPDATE media SET extra = 1 WHERE id = ?`, media["extra"])
+			execMustUpdate(`UPDATE media_file SET missing_at_ms = 1 WHERE media_id = ?`, media["missing"])
+
+			restricted := lowCeiling(false)
+			query := LibraryEntitiesQuery{
+				LibraryID:  library.ID,
+				Kinds:      []string{"box", "crate"},
+				Kind:       "box",
+				ReachKinds: reach,
+			}
+			got, err := st.LibraryEntities(ctx, restricted, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]int{"box": 2}; !reflect.DeepEqual(got.Totals, want) {
+				t.Fatalf("restricted Totals = %v, want %v", got.Totals, want)
+			}
+			if ids := libraryEntityIDs(got.Items); got.Total != 2 || !reflect.DeepEqual(ids, []MediaID{"box-empty", "box-ok"}) {
+				t.Fatalf("restricted boxes = %v (total %d), want [box-empty box-ok]", ids, got.Total)
+			}
+			var letters []string
+			for _, letter := range got.Letters {
+				letters = append(letters, letter.Letter)
+			}
+			if want := []string{"A", "D"}; !reflect.DeepEqual(letters, want) {
+				t.Fatalf("restricted Letters = %v, want %v", letters, want)
+			}
+
+			for id, wantHidden := range map[EntityID]bool{
+				"box-trashed": true,
+				"box-extra":   true,
+				"box-missing": true,
+				"crate-deep":  true,
+				"box-ok":      false,
+				"box-empty":   false,
+			} {
+				st.mu.Lock()
+				hidden, err := st.entityHiddenByCeilingLocked(ctx, restricted, library, id)
+				st.mu.Unlock()
+				if err != nil {
+					t.Fatalf("entityHiddenByCeilingLocked(%s): %v", id, err)
+				}
+				if hidden != wantHidden {
+					t.Fatalf("entityHiddenByCeilingLocked(%s) = %v, want %v", id, hidden, wantHidden)
+				}
+			}
+
+			unrestricted := LibraryFilter{AllLibraries: true}
+			allBoxes, err := st.LibraryEntities(ctx, unrestricted, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]int{"box": 5, "crate": 1}; !reflect.DeepEqual(allBoxes.Totals, want) {
+				t.Fatalf("unrestricted Totals = %v, want %v", allBoxes.Totals, want)
+			}
+			wantAll := []MediaID{"box-empty", "box-extra", "box-missing", "box-ok", "box-trashed"}
+			if ids := libraryEntityIDs(allBoxes.Items); allBoxes.Total != 5 || !reflect.DeepEqual(ids, wantAll) {
+				t.Fatalf("unrestricted boxes = %v (total %d), want %v", ids, allBoxes.Total, wantAll)
+			}
+			crates, err := st.LibraryEntities(ctx, unrestricted, LibraryEntitiesQuery{
+				LibraryID:  library.ID,
+				Kind:       "crate",
+				ReachKinds: reach,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ids := libraryEntityIDs(crates.Items); crates.Total != 1 || !reflect.DeepEqual(ids, []MediaID{"crate-deep"}) {
+				t.Fatalf("unrestricted crates = %v (total %d), want [crate-deep]", ids, crates.Total)
+			}
+		})
+	}
+}
+
+// TestLibraryEntityDirectReachSeeksRelations pins the query plan behind
+// libraryEntityDirectReach (CORE-4065): under a restricted certification
+// ceiling, the direct-reach query seeks entity_relation through an index
+// rather than scanning it, and looks up media by primary key.
+func TestLibraryEntityDirectReachSeeksRelations(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	certClause, certArgs := certificationFilterSQL(lowCeiling(false).Certification, false, nil)
+	args := slices.Concat(certArgs, []any{LibraryID("lib"), LibraryID("lib")})
+	rows, err := st.catalogR.QueryContext(ctx, "EXPLAIN QUERY PLAN "+libraryEntityDirectReachSQL(certClause), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(out, "; ")
+	if strings.Contains(plan, "SCAN r") || !strings.Contains(plan, "SEARCH r USING ") || !strings.Contains(plan, "entity_relation_") || !strings.Contains(plan, "(from_entity_id=?") {
+		t.Fatalf("direct-reach plan = %q, want entity_relation sought via index on from_entity_id", plan)
+	}
+	if !strings.Contains(plan, "SEARCH m USING INDEX sqlite_autoindex_media_1 (id=?)") {
+		t.Fatalf("direct-reach plan = %q, want media sought by primary key", plan)
 	}
 }

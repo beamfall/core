@@ -154,7 +154,7 @@ func TestMigrationSessionSnapshotCapturesAllDatabasesBeforeMigrations(t *testing
 		t.Fatal(err)
 	}
 	defer st.Close()
-	sessions := migrationSessionDirectories(t, filepath.Join(dataDir, "backups", "pre-migration"))
+	sessions := migrationSessionDirectories(t, preMigrationSnapshotDir(dataDir))
 	if len(sessions) != 1 {
 		t.Fatalf("migration sessions = %v, want exactly one", sessions)
 	}
@@ -191,7 +191,7 @@ func TestMigrationSessionSnapshotCapturesAllDatabasesBeforeMigrations(t *testing
 
 func TestMigrationSnapshotSoakPrunesOldestOnlyAfterSuccessfulBoots(t *testing.T) {
 	dataDir := migratedDataDir(t)
-	backupDir := filepath.Join(dataDir, "backups", "pre-migration")
+	backupDir := preMigrationSnapshotDir(dataDir)
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerOpen(t *testing.T)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	statePath := filepath.Join(dataDir, "backups", "pre-migration", migrationSoakStateFile)
+	statePath := filepath.Join(preMigrationSnapshotDir(dataDir), migrationSoakStateFile)
 	st, err = Open(ctx, dataDir, Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +307,7 @@ func TestMigrationSessionSnapshotResumesAfterCrashBetweenDatabases(t *testing.T)
 		}
 		t.Fatal(err)
 	}
-	backupDir := filepath.Join(dataDir, "backups", "pre-migration")
+	backupDir := preMigrationSnapshotDir(dataDir)
 	if err := migrate(ctx, slog.Default(), catalog, catalogPath, "catalog", catalogMigrations, "migrate/catalog", backupDir); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestRollbackMigrationSnapshotRestoresAllDBsWithoutKey(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	sessions := migrationSessionDirectories(t, filepath.Join(dataDir, "backups", "pre-migration"))
+	sessions := migrationSessionDirectories(t, preMigrationSnapshotDir(dataDir))
 	if len(sessions) != 1 {
 		t.Fatalf("migration sessions = %v", sessions)
 	}

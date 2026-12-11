@@ -349,8 +349,29 @@ vec3 palVisual(float t, VisualUniforms u) {
     return mix(palByIndex(t + nudge, a), palByIndex(t + nudge, b), blend);
 }
 
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); } // Rec.709
+
+// The colour c at Rec.709 linear luminance y, its hue kept (CORE-3280): negative channels
+// (a palette can swing one below zero, which the display would clip and brighten) are dropped,
+// then c is scaled to y or, where c at full strength is darker than y, mixed with white up to y.
+// Past white (y > 1, an HDR target) the white is scaled to y: no hue is left to keep there, and
+// the mix never runs past white, which would push the other channels over the dominant one.
+// Beat and motion accents on a large area recolour at a fixed luminance this way, so they read
+// as a hue change and not a flash the limiter has to hold (docs/shader-toolchain.md).
+vec3 atLuma(vec3 c, float y) {
+    c = max(c, vec3(0.0));
+    vec3 c1 = c / max(max(c.r, c.g), max(c.b, 1e-4));
+    float l1 = luma(c1);
+    if (l1 >= y) return c1 * (y / max(l1, 1e-4));
+    return mix(c1, vec3(1.0), saturate((y - l1) / max(1.0 - l1, 1e-4))) * max(y, 1.0);
+}
+
+// Onset whitening toward warm white at col's own luminance (CORE-3280): until v0.2.25 it mixed
+// toward HDR warm white vec3(2.6, 2.35, 2.10), so every onset was a luminance flash.
 vec3 peakWhite(vec3 col, float peak) {
-    return mix(col, vec3(2.6, 2.35, 2.10), saturate(peak));
+    // vec3(2.6, 2.35, 2.10) scaled to unit Rec.709 luminance
+    const vec3 WARM_WHITE = vec3(1.0901, 0.98528, 0.88047);
+    return mix(col, WARM_WHITE * luma(col), saturate(peak));
 }
 
 vec3 palRoleTrace(float t, VisualUniforms u) {
@@ -371,8 +392,6 @@ vec3 palRoleTreble(float t, VisualUniforms u) {
 vec3 palRolePeak(float t, VisualUniforms u) {
     return peakWhite(palVisual(t + 0.08 * u.spectralCentroid, u), saturate(u.onset * 0.18 + u.bassImpact * 0.10));
 }
-
-float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); } // Rec.709
 
 vec3 palRoleFog(float t, VisualUniforms u) {
     vec3 c = palVisual(t + 0.04 * u.spectralCentroid, u);
@@ -1115,19 +1134,6 @@ float dfBody(vec2 p, DfPose P, out float dressMask) {
 
 struct DfPalette { vec3 warm; vec3 hot; vec3 cool; };
 
-// The colour c at relative luminance y: its hue kept, scaled to y, or at full
-// strength with white mixed in where full strength is darker than y. A layer
-// that covers much of the frame moves its colour at a fixed luminance, so it
-// stays vivid without flashing.
-vec3 dfAtLuma(vec3 c, float y) {
-    // a palette can swing a channel below zero; the display would clip it and brighten the colour
-    c = max(c, vec3(0.0));
-    vec3 c1 = c / max(max(c.r, c.g), max(c.b, 1e-4));
-    float l1 = luma(c1);
-    if (l1 >= y) return c1 * (y / max(l1, 1e-4));
-    return mix(c1, vec3(1.0), (y - l1) / (1.0 - l1));
-}
-
 // Lit and unlit tiles differ in colour only: a beat that changed the floor's luminance changed
 // most of the screen at once, which the flash limiter has to hold (the ghosting)
 const float DF_LED_ON = 0.13;   // a lit tile's luminance
@@ -1172,7 +1178,7 @@ vec3 dfLed(vec2 tile, float t, float kick, DfPalette P) {
     // lit and unlit differ in colour; the kick blushes every tile toward the rig's hot colour
     vec3 hue = mix(c2, c, on);
     hue = mix(hue, P.hot, 0.55 * kick);
-    return dfAtLuma(hue, mix(DF_LED_OFF, DF_LED_ON, on));
+    return atLuma(hue, mix(DF_LED_OFF, DF_LED_ON, on));
 }
 
 // Spots thrown by the mirror ball: cells in angle and log distance around it, turning as it does.
@@ -1218,7 +1224,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // the far wall: dark, with coloured haze rising off the floor
         float hgt = sp.y - DF_H;
         col = mix(Pal.hot * 0.05, Pal.cool * 0.015, saturate(hgt * 0.9));
-        col += dfAtLuma(mix(Pal.warm, Pal.hot, kick), 0.03) * exp(-hgt * 6.0);
+        col += atLuma(mix(Pal.warm, Pal.hot, kick), 0.03) * exp(-hgt * 6.0);
     } else {
         // the LED floor in perspective
         float z = floorZ;
@@ -1233,7 +1239,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float centre = 1.0 - 0.45 * smoothstep(0.0, 0.5, edge);
         // far tiles fall below a pixel: show their mean instead of aliasing
         float farMix = saturate(seamW * 2.0 - 0.3);
-        vec3 mean = dfAtLuma(Pal.hot * 0.4 + Pal.warm * 0.35 + Pal.cool * 0.25, 0.07);
+        vec3 mean = atLuma(Pal.hot * 0.4 + Pal.warm * 0.35 + Pal.cool * 0.25, 0.07);
         vec3 floorCol = mix(led * glass * centre, mean, farMix);
         // Glow lifts the floor only a little: its light stays near the dancers'
         col = floorCol * (0.85 + 0.3 * u.param0);
@@ -1258,7 +1264,7 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         float aw = across / width;
         float beam = exp(-aw * aw) * step(0.0, along) * exp(-along * 0.55);
         vec3 bc = (mod(fi + bar, 3.0) < 1.0) ? Pal.cool : ((mod(fi + bar, 3.0) < 2.0) ? Pal.hot : Pal.warm);
-        bc = dfAtLuma(mix(bc, Pal.hot, 0.65 * kick), 0.3);
+        bc = atLuma(mix(bc, Pal.hot, 0.65 * kick), 0.3);
         col += bc * beam * haze * 0.42 * glow;
     }
 
@@ -1283,12 +1289,12 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         }
         float a = aaFill(dc) * step(DF_H - 0.02, sp.y);
         col = mix(col, Pal.hot * 0.01, a);
-        col += dfAtLuma(mix(Pal.warm, Pal.hot, kick), 0.12) * aaLine(dc, 0.0015) * step(DF_H, sp.y);
+        col += atLuma(mix(Pal.warm, Pal.hot, kick), 0.12) * aaLine(dc, 0.0015) * step(DF_H, sp.y);
     }
 
     // the ball's spots on the wall and the floor: coloured, and less than a flash brighter than
     // what they cross, since a spot sweeping a pixel lights and darkens it in under a second
-    col += dfAtLuma(mix(vec3(1.0), Pal.cool, 0.5), DF_GLINT_L) * dfSpots(sp, u) * min(sparkle, 1.0);
+    col += atLuma(mix(vec3(1.0), Pal.cool, 0.5), DF_GLINT_L) * dfSpots(sp, u) * min(sparkle, 1.0);
 
     // the dancers, back to front, each with its reflection in the floor
     for (int i = 0; i < 8; i++) {
@@ -1331,23 +1337,23 @@ vec3 osBody(vec2 uv, VisualUniforms u) {
         // its hue is the complement of the floor's, so it stands apart by colour, not light
         vec3 fm = Pal.hot * 0.4 + Pal.warm * 0.35 + Pal.cool * 0.25;
         vec3 comp = max(vec3(max(max(fm.r, fm.g), fm.b)) - fm, vec3(0.02));
-        vec3 skin = dfAtLuma(comp, DF_BODY_L * (1.0 + 0.4 * (lightL + lightR - 0.5)));
+        vec3 skin = atLuma(comp, DF_BODY_L * (1.0 + 0.4 * (lightL + lightR - 0.5)));
         // the rim is a neon edge in the rig's colours at about the figure's luminance: a bright
         // edge sweeping with the dance would flash over all the area it crosses
         float rimA = rim * saturate((lightL + lightR + 0.35 * bounce) * 1.6) * (0.6 + 0.4 * glow);
         vec3 rimHue = mix(Pal.hot * lightL + Pal.cool * lightR + Pal.warm * bounce * 0.35, Pal.hot, 0.6 * kick);
-        vec3 body = mix(skin, dfAtLuma(rimHue, 0.14), rimA);
+        vec3 body = mix(skin, atLuma(rimHue, 0.14), rimA);
         // sequins on the dresses catch the light
         if (dressMask > 0.0) {
             vec2 dp = dfDressFrame(p, P) * 140.0;
             vec2 sq = floor(dp);
             float dot_ = 1.0 - smoothstep(0.25, 0.45, length(fract(dp) - 0.5));
             float tw = pow(0.5 + 0.5 * sin(u.time * (1.5 + 2.0 * hash21(sq + 5.0)) + 6.2831853 * hash21(sq)), 6.0) * dot_;
-            body += dfAtLuma(mix(vec3(1.0), Pal.warm, 0.5), DF_GLINT_L) * tw * dressMask * min(sparkle, 1.0);
+            body += atLuma(mix(vec3(1.0), Pal.warm, 0.5), DF_GLINT_L) * tw * dressMask * min(sparkle, 1.0);
             body += Pal.hot * 0.03 * dressMask;
         }
         // the spots fade out over the dress, so a spot and a sequin together stay within one glint
-        body += dfAtLuma(mix(vec3(1.0), Pal.cool, 0.5), 0.7 * DF_GLINT_L) * dfSpots(sp, u) * min(sparkle, 1.0) * (1.0 - dressMask);
+        body += atLuma(mix(vec3(1.0), Pal.cool, 0.5), 0.7 * DF_GLINT_L) * dfSpots(sp, u) * min(sparkle, 1.0) * (1.0 - dressMask);
         col = mix(col, body, fill);
     }
     // the mirror ball, hanging from the rig

@@ -294,7 +294,7 @@ describe("update backup gate (CORE-0778)", () => {
     renderUpdates();
     const gate = await screen.findByRole("region", { name: "Backup before update" });
     expect(gate).toHaveAttribute("data-backup-gate", "hard");
-    expect(gate).toHaveTextContent("Updates are blocked until a valid Backup Set exists");
+    expect(gate).toHaveTextContent("Don't install this update until a valid Backup Set exists");
     expect(gate.querySelector('[data-gate-step="backup"]')).toHaveAttribute(
       "data-gate-step-state",
       "done",

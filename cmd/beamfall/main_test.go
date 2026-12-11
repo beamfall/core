@@ -354,14 +354,14 @@ func TestRestoreCommandRollsBackMigrationSnapshotWithoutKey(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(filepath.Join(dataDir, "backups", "pre-migration"))
+	entries, err := os.ReadDir(filepath.Join(dataDir, ".pre-migration"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	manifest := ""
 	for _, entry := range entries {
 		if entry.IsDir() && strings.HasPrefix(entry.Name(), "session-") {
-			manifest = filepath.Join(dataDir, "backups", "pre-migration", entry.Name(), "manifest.json")
+			manifest = filepath.Join(dataDir, ".pre-migration", entry.Name(), "manifest.json")
 			break
 		}
 	}

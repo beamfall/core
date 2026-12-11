@@ -1,5 +1,5 @@
 import { Bell } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -26,12 +26,11 @@ import {
 const NOTIFICATION_INBOX_LIMIT = 100;
 const NOTIFICATIONS_CHANGED_EVENT = "beamfall:notifications-changed";
 /**
- * How often an open, visible inbox reads the server again. The server sends no
- * event when a notification arrives (the inbox is the polled fallback,
- * internal/push), so without this a new one shows only after a tab revisit
- * (CORE-2322).
+ * Fallback poll interval for an open, visible inbox. Live `client.invalidate`
+ * (`notifications-changed`) events drive immediate refreshes; this timer is
+ * only the slow fallback (CORE-2344).
  */
-export const NOTIFICATION_INBOX_POLL_MS = 30_000;
+export const NOTIFICATION_INBOX_POLL_MS = 5 * 60_000;
 
 // ADR-0039 fallback inbox: durable, reveal-filtered, per-Profile notifications
 // for clients that do not grant push or return to the app later.
@@ -69,6 +68,7 @@ export function NotificationsPage() {
   const [joiningID, setJoiningID] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const selfDispatchRef = useRef(false);
 
   const refreshNotifications = useCallback(
     async (showLoading = false) => {
@@ -94,12 +94,18 @@ export function NotificationsPage() {
       if (document.visibilityState === "hidden") return;
       void refreshNotifications();
     }
+    function refreshOnEvent() {
+      if (selfDispatchRef.current) return;
+      void refreshNotifications();
+    }
     const poll = window.setInterval(refreshIfForeground, NOTIFICATION_INBOX_POLL_MS);
     window.addEventListener("focus", refreshIfForeground);
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, refreshOnEvent);
     document.addEventListener("visibilitychange", refreshIfForeground);
     return () => {
       window.clearInterval(poll);
       window.removeEventListener("focus", refreshIfForeground);
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, refreshOnEvent);
       document.removeEventListener("visibilitychange", refreshIfForeground);
     };
   }, [refreshNotifications]);
@@ -112,7 +118,12 @@ export function NotificationsPage() {
         setNotifications((rows) =>
           rows.map((row) => (row.id === id ? { ...row, read: true } : row)),
         );
-        window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
+        selfDispatchRef.current = true;
+        try {
+          window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
+        } finally {
+          selfDispatchRef.current = false;
+        }
         return;
       }
       await refreshNotifications();

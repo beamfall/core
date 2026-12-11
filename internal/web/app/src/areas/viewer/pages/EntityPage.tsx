@@ -43,7 +43,7 @@ import { StartRadioButton } from "../components/StartRadio";
 import { useListingRows } from "../components/useListingRows";
 import { useRelationProbe } from "../components/useRelationProbe";
 import { ViewerActions } from "../components/ViewerActions";
-import { artworkBucketURL, artworkSrcSet } from "../lib/artwork";
+import { artworkBucketURL, artworkSrcSet, withFallbackPoster } from "../lib/artwork";
 import { hasSquareArt } from "../lib/cardArt";
 import {
   childContainerCandidates,
@@ -911,7 +911,9 @@ export function EntityPage() {
                 key={section.key}
                 title={section.title}
                 count={section.count}
-                items={section.items.map((item) => withItemCount(item, itemCount, displayLocale))}
+                items={section.items.map((item) =>
+                  withFallbackPoster(withItemCount(item, itemCount, displayLocale), photo),
+                )}
               />
             ));
           })}

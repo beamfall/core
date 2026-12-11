@@ -1,37 +1,40 @@
 ## ADDED Requirements
 
-### Requirement: Official builds carry a Beamfall Podcast Index key pair
+### Requirement: No build carries a Podcast Index key
 
-An official release build SHALL carry the Beamfall Podcast Index key and secret, injected at
-build time from the release secure store and never committed. A build without them SHALL carry no
-key and SHALL make no Podcast Index request. Neither value SHALL appear in the graph, the logs or
+Podcast Index keys SHALL be per-operator only (owner decision 2026-12-11; Podcast Index terms of
+service v1.1 section 4.2.1 forbid a developer key in open-source software). No release, build
+script or repository SHALL inject or embed a Beamfall key or secret, and bundled credentials that
+name the `podcast-index-key` or `podcast-index-secret` refs SHALL be ignored. Only the operator's
+0600 secrets directory resolves the pair, and neither value SHALL appear in the graph, the logs or
 git.
 
 #### Scenario: Release build
 
-- **WHEN** the release build runs with `PI_KEY` and `PI_SECRET` from the release secure store
-- **THEN** the server signs Podcast Index requests with that pair
+- **WHEN** the release build runs
+- **THEN** it injects no Podcast Index key, and the server makes no Podcast Index request until the
+  operator saves their own pair
 
-#### Scenario: Source build
+#### Scenario: Bundled refs
 
-- **WHEN** the server was built without the pair and the operator saved none
-- **THEN** podcast search, trending and categories make no Podcast Index request
+- **WHEN** a build's bundled credentials name the podcast-index refs
+- **THEN** the server ignores them and resolves only the operator's pair
 
-### Requirement: An operator key pair overrides the bundled pair
+### Requirement: The operator registers their own key pair
 
-The server SHALL use the operator's Podcast Index key and secret from the 0600 secrets directory
-when the operator saved either half, and the bundled pair only when the operator saved neither. It
-SHALL never sign with one operator half and one bundled half.
+The operator SHALL save their own Podcast Index key and secret in Manage > Subscriptions, and the
+setup copy SHALL link to the api.podcastindex.org signup. The server SHALL use the pair only when
+both halves are saved, and SHALL make no Podcast Index request, using iTunes only, otherwise.
 
-#### Scenario: Operator saves a key
+#### Scenario: Operator saves a pair
 
 - **WHEN** the operator saves a key and secret
-- **THEN** Podcast Index requests use the operator pair, and clearing both restores the bundled pair
+- **THEN** Podcast Index requests use that pair
 
 #### Scenario: Operator saves only a key
 
 - **WHEN** the operator saves a key without a secret
-- **THEN** the server makes no Podcast Index request rather than pairing it with the bundled secret
+- **THEN** the server makes no Podcast Index request
 
 ### Requirement: A refused or rate-limited key falls back to iTunes with a Manager notice
 

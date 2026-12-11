@@ -352,6 +352,7 @@ export function MediaItemCard({
       mediaClass={item.mediaClass}
       lockState={item.locked ? "locked" : "unlocked"}
       containerID={item.container?.id}
+      libraryID={item.libraryID}
       href={new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin).href}
       target={itemTargetFor(item)}
       continueWatching={continueWatching}
@@ -457,8 +458,14 @@ export function MediaItemCard({
           </div>
         )}
         <div className="bf-card-copy">
-          <span className="bf-card-title">{heading}</span>
-          {subline && <span className="bf-card-sub">{subline}</span>}
+          <span className="bf-card-title" dir="auto">
+            {heading}
+          </span>
+          {subline && (
+            <span className="bf-card-sub" dir="auto">
+              {subline}
+            </span>
+          )}
           {!isRow && isMedia && !isClip && (item.durationSeconds ?? 0) > 0 && (
             <span aria-hidden="true" className="bf-card-sub bf-card-runtime">
               {formatDuration(item.durationSeconds ?? 0)}
@@ -547,8 +554,16 @@ function cardLabelTitle(
 // The name Play speaks: the card's title plus the item's own title when the
 // heading and lead leave it out ("Orbit, S1 · E3, Reunion"), so a quick Play
 // names what it plays (CORE-2826).
+// An item titled by its episode code ("S01E01 · Part 1") adds nothing when the
+// lead already gives that code as an ordinal ("S1 · E1 · Part 1", CORE-3082).
+const EPISODE_CODE_TITLE = /^S\d+E\d+\b/i;
+const EPISODE_ORDINAL_LEAD = /^S\d+ · E\d+\b/i;
+
 function quickPlayTitle(labelTitle: string, heading: string, lead: string, title: string): string {
-  return title && heading !== title && lead !== title ? `${labelTitle}, ${title}` : labelTitle;
+  const repeatsLead = EPISODE_CODE_TITLE.test(title) && EPISODE_ORDINAL_LEAD.test(lead);
+  return title && heading !== title && lead !== title && !repeatsLead
+    ? `${labelTitle}, ${title}`
+    : labelTitle;
 }
 
 // The state drawn on the artwork. Decorative for assistive technology: the

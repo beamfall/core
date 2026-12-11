@@ -408,9 +408,12 @@ function VerifyState({ entry }: { entry: BackupHistoryEntry }) {
 function KeyLabel({ entry }: { entry: BackupHistoryEntry }) {
   const t = useT();
   const fingerprint = entry.keyFingerprint ?? "";
-  if (!fingerprint) return <>{t("backupKeyNone")}</>;
+  if (!fingerprint) {
+    return <>{t(entry.valid ? "backupKeyNone" : "backupKeyUnknown")}</>;
+  }
   if (entry.keyState === "archived") return <>{t("backupKeyArchived", { fingerprint })}</>;
-  return <>{t("backupKeyCurrent", { fingerprint })}</>;
+  if (entry.keyState === "current") return <>{t("backupKeyCurrent", { fingerprint })}</>;
+  return <>{t("backupKeyUnknownState", { fingerprint })}</>;
 }
 
 // ManifestSection: the selected set's manifest path plus the binding ADR-0077

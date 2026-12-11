@@ -252,3 +252,59 @@ func TestPartyAnchorHoldsWhilePaused(t *testing.T) {
 		t.Fatalf("playing anchor = %+v, want 100s and playing", anchor)
 	}
 }
+
+// partyClientPosition is where a client holding tr shows at server time at,
+// per the web client contract (watchPartySync.ts expectedPositionMS): it holds
+// tr.Position until tr.PresentAt, then plays; a paused tr holds.
+func partyClientPosition(tr Transition, at time.Time) time.Duration {
+	if tr.Paused || at.Before(tr.PresentAt) {
+		return tr.Position
+	}
+	return tr.Position + at.Sub(tr.PresentAt)
+}
+
+// TestPartyAnchorLateJoinerMatchesMembers pins CORE-2249: a late joiner's
+// anchor, once presented, shows the same position as the members already
+// playing. Every party transition presents PreBufferWindow after its anchor,
+// so the members started that late too, and position-now presented at
+// now+PreBufferWindow lands on their timeline. The ticket's suggested fix
+// (position now plus PreBufferWindow) would put a joiner 2 s ahead.
+func TestPartyAnchorLateJoinerMatchesMembers(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		paused  bool
+	}{
+		{"playing 10s", 10 * time.Second, false},
+		{"inside pre-buffer", time.Second, false},
+		{"paused", 10 * time.Second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1_700_000_000, 0).UTC()
+			r := NewRegistryWithClock(func() time.Time { return now })
+			g := r.FormParty("profile-host", "host-session", "media-alpha", false)
+			start := 30 * time.Second
+			first, _, err := r.HostTransition(g.ID, "host-session", "media-alpha", start, tc.paused)
+			if err != nil {
+				t.Fatalf("HostTransition: %v", err)
+			}
+			now = now.Add(tc.elapsed)
+			joiner, err := r.PartyAnchor(g.ID)
+			if err != nil {
+				t.Fatalf("PartyAnchor: %v", err)
+			}
+			if tc.paused {
+				if joiner.Position != start || !joiner.Paused {
+					t.Fatalf("paused anchor = %+v, want %v and paused", joiner, start)
+				}
+				return
+			}
+			for _, d := range []time.Duration{0, time.Second, 5 * time.Second} {
+				at := joiner.PresentAt.Add(d)
+				if member, late := partyClientPosition(first, at), partyClientPosition(joiner, at); member != late {
+					t.Fatalf("at PresentAt+%v: member at %v, joiner at %v", d, member, late)
+				}
+			}
+		})
+	}
+}

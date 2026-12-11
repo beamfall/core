@@ -92,7 +92,7 @@ func TestLatestDownloadsEveryArrivalAfterFirstPoll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, catalogued, err := poller.catalogue(ctx, sub, document, poller.now())
+	selected, _, catalogued, err := poller.catalogue(ctx, sub, document, poller.now())
 	if err != nil || !catalogued || len(selected) != 1 || !selected["g1"] {
 		t.Fatalf("initial selection = %v, catalogued = %v, err = %v", selected, catalogued, err)
 	}
@@ -195,6 +195,21 @@ func TestEncryptedFeedPollIsRefusedBeforeFetch(t *testing.T) {
 	}
 }
 
+// scrapeFetchTLSPlain returns a fetch failure whose TLS cause is a plain
+// error, as crypto/tls reports an unsupported protocol version.
+func scrapeFetchTLSPlain(t *testing.T) error {
+	t.Helper()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11} // #nosec G402 -- deliberately unsupported versions, test server only.
+	server.StartTLS()
+	defer server.Close()
+	_, err := scrape.New(scrape.WithInsecureLoopback()).FetchConditional(context.Background(), server.URL, "", "")
+	if err == nil {
+		t.Fatal("expected a TLS failure")
+	}
+	return err
+}
+
 func TestClassifyFeedError(t *testing.T) {
 	engine := scrape.New()
 	refused := engine.CheckURL("http://feeds.example.com/x")
@@ -215,7 +230,8 @@ func TestClassifyFeedError(t *testing.T) {
 		{status(http.StatusNotFound), store.FeedErrorHTTP4xx},
 		{status(http.StatusUnauthorized), store.FeedErrorAuth},
 		{status(http.StatusForbidden), store.FeedErrorAuth},
-		{status(http.StatusGone), store.FeedErrorHTTP4xx},
+		{status(http.StatusGone), store.FeedErrorGone},
+		{scrapeFetchTLSPlain(t), store.FeedErrorTLS},
 		{status(http.StatusBadGateway), store.FeedErrorHTTP5xx},
 		{&feedParseError{err: errors.New("bad xml")}, store.FeedErrorParse},
 		{refused, store.FeedErrorSSRFBlocked},
@@ -316,7 +332,7 @@ func TestPollBacksOffTemporaryDestinationGoneOrMissing(t *testing.T) {
 				if health.RetiredAt.IsZero() {
 					t.Fatal("canonical 410 did not retire the feed")
 				}
-			} else if !health.RetiredAt.IsZero() || health.LastErrorClass != store.FeedErrorHTTP4xx ||
+			} else if !health.RetiredAt.IsZero() || health.LastErrorClass != ClassifyFeedError(err) ||
 				health.ConsecutiveFailures != 1 || !health.NextPollAt.Equal(now.Add(failureBackoffBase)) {
 				t.Fatalf("temporary destination did not back off: %+v", health)
 			}

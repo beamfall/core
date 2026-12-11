@@ -66,6 +66,7 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   calibrateWatchPartyClock: vi.fn(),
   fetchItemState: vi.fn(async () => mocks.itemState),
   fetchPlaybackMarkers: vi.fn(async () => []),
+  fetchClientPrefs: vi.fn(async () => []),
   ...Object.fromEntries(
     (["setWatched", "setWatchlisted", "setRating"] as const).map((name) => [
       name,

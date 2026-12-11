@@ -82,3 +82,62 @@ func TestSecretsKeepsPlainText(t *testing.T) {
 		t.Fatalf("Secrets(%q) = %q", in, got)
 	}
 }
+
+// Paths inside a Library root are removed whole, in every form a kept log
+// line can carry them, and a sibling folder that only shares a prefix is kept
+// (CORE-2015).
+func TestLibraryPathsRemovesPathsInsideLibraryRoots(t *testing.T) {
+	roots := []string{"/srv/media/Movies/", "/Users/someone/Family Videos", `D:\Shows`, "/", ""}
+	cases := []struct {
+		name, in   string
+		want       []string
+		wantAbsent []string
+	}{
+		{
+			name:       "bare path value",
+			in:         `level=INFO msg=probed path=/srv/media/Movies/Secret.Title.2020/file.mkv dur=3s`,
+			want:       []string{"path=" + LibraryMarker + " dur=3s"},
+			wantAbsent: []string{"Secret", "file.mkv", "/srv/media"},
+		},
+		{
+			name:       "quoted path with spaces",
+			in:         `level=WARN msg="probe failed" err="open /srv/media/Movies/A Private Name (2019)/a.mkv: no such file" n=1`,
+			want:       []string{`err="open ` + LibraryMarker + `" n=1`},
+			wantAbsent: []string{"Private Name", "a.mkv"},
+		},
+		{
+			name:       "home folder root after LogLine",
+			in:         LogLine(`level=INFO msg=scan root="/Users/someone/Family Videos/Kid Birthday.mov"`),
+			want:       []string{`root="` + LibraryMarker + `"`},
+			wantAbsent: []string{"Family Videos", "Birthday", UserMarker},
+		},
+		{
+			name:       "windows root with doubled backslashes",
+			in:         `level=INFO msg=scan path="D:\\Shows\\Neighbours\\s01e01.mkv"`,
+			want:       []string{`path="` + LibraryMarker + `"`},
+			wantAbsent: []string{"Neighbours", "s01e01"},
+		},
+		{
+			name:       "prefix sibling and url paths kept",
+			in:         `level=INFO msg=served route=/api/graphql other=/srv/media/Movies2/x.mkv`,
+			want:       []string{"route=/api/graphql", "other=/srv/media/Movies2/x.mkv"},
+			wantAbsent: []string{LibraryMarker},
+		},
+	}
+	for _, tc := range cases {
+		got := LibraryPaths(tc.in, roots)
+		for _, w := range tc.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: LibraryPaths = %q, want it to contain %q", tc.name, got, w)
+			}
+		}
+		for _, a := range tc.wantAbsent {
+			if strings.Contains(got, a) {
+				t.Errorf("%s: LibraryPaths = %q, still contains %q", tc.name, got, a)
+			}
+		}
+	}
+	if got := LibraryPaths("path=/srv/media/Movies/x", nil); got != "path=/srv/media/Movies/x" {
+		t.Errorf("LibraryPaths with no roots = %q, want the line unchanged", got)
+	}
+}

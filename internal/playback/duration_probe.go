@@ -28,6 +28,9 @@ const (
 	// durationProbeCacheLimit caps the remembered results; the cache resets
 	// when it fills.
 	durationProbeCacheLimit = 4096
+	// legacyDurationVerifyLimit bounds the background full-file hashes that
+	// verify legacy sha256 fingerprints before a probed runtime is persisted.
+	legacyDurationVerifyLimit = 2
 )
 
 var errDurationChanged = errors.New("source duration changed during setup")
@@ -77,14 +80,24 @@ func (s *Sessions) probedSourceDuration(ctx context.Context, binding *LiveBindin
 	if source.generation == "" || !source.info.Mode().IsRegular() {
 		return 0
 	}
-	// Legacy fingerprints require reading the whole file. Use the probed
-	// runtime for playback and leave the catalog write to the next scan.
-	if s.recordDuration != nil && mediaID != "" && strings.HasPrefix(fingerprint, "sample1:") {
-		defer func() {
-			if result > 0 {
-				s.persistProbedDuration(ctx, op, source, durationWriteTarget{op.library, mediaID, fingerprint}, result)
-			}
-		}()
+	// A sampled fingerprint verifies cheaply here. A legacy one needs the
+	// whole file hashed, so that verification runs off the playback path.
+	if s.recordDuration != nil && mediaID != "" {
+		target := durationWriteTarget{op.library, mediaID, fingerprint}
+		switch {
+		case strings.HasPrefix(fingerprint, "sample1:"):
+			defer func() {
+				if result > 0 {
+					s.persistProbedDuration(ctx, op, source, target, result)
+				}
+			}()
+		case strings.HasPrefix(fingerprint, "sha256:"):
+			defer func() {
+				if result > 0 {
+					s.persistLegacyDurationAsync(op, source, target, result)
+				}
+			}()
+		}
 	}
 	now := s.now()
 	s.mu.Lock()
@@ -193,6 +206,38 @@ func (s *Sessions) cacheDurationLocked(source sourceCapture, seconds int, now ti
 	s.durationProbes[source.path] = durationProbeEntry{generation: source.generation, seconds: seconds, at: now}
 }
 
+// persistLegacyDurationAsync verifies a legacy sha256 fingerprint and records
+// the probed runtime in the background, so playback never waits on the hash.
+// At most legacyDurationVerifyLimit run at once; a request that finds every
+// slot busy leaves the file eligible for the next one.
+func (s *Sessions) persistLegacyDurationAsync(op *libraryOperation, source sourceCapture, target durationWriteTarget, seconds int) {
+	s.mu.Lock()
+	if s.legacyVerifying >= legacyDurationVerifyLimit {
+		s.mu.Unlock()
+		return
+	}
+	// The background claim ends with the work, and Close or a Library drain
+	// cancels it.
+	background, err := s.claimLibraryLocked(context.Background(), op.library, op.stamp)
+	if err != nil {
+		s.mu.Unlock()
+		return
+	}
+	s.legacyVerifying++
+	source.owner.users++ // outlives the request's own claim
+	s.mu.Unlock()
+	go func() {
+		defer func() {
+			s.releaseSource(source)
+			s.mu.Lock()
+			s.legacyVerifying--
+			s.mu.Unlock()
+			s.releaseLibrary(background)
+		}()
+		s.persistProbedDuration(background.ctx, background, source, target, seconds)
+	}()
+}
+
 func (s *Sessions) persistProbedDuration(ctx context.Context, op *libraryOperation, source sourceCapture, target durationWriteTarget, seconds int) {
 	s.mu.Lock()
 	entry := s.durationProbes[source.path]
@@ -215,7 +260,7 @@ func (s *Sessions) persistProbedDuration(ctx context.Context, op *libraryOperati
 	if !verified {
 		match := s.matchDurationFile
 		if match == nil {
-			match = store.MediaFileMatchesSampleFingerprint
+			match = store.MediaFileMatchesFingerprint
 		}
 		verified, err = match(ctx, source.path, source.generation, target.fingerprint)
 	}
@@ -290,7 +335,7 @@ func (s *Service) probedDuration(ctx context.Context, op *libraryOperation, medi
 		return int(math.Ceil(timings[0].seconds))
 	}
 	var mediaID store.MediaID
-	if primary && file.PartOrdinal == 0 && strings.HasPrefix(file.ContentFingerprint, "sample1:") {
+	if primary && file.PartOrdinal == 0 && (strings.HasPrefix(file.ContentFingerprint, "sample1:") || strings.HasPrefix(file.ContentFingerprint, "sha256:")) {
 		mediaID = media.ID
 	}
 	return s.sessions.probedSourceDuration(ctx, nil, op, mediaID, file.ContentFingerprint, file.Path)

@@ -159,8 +159,18 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 	if multiPart {
 		return st.ReplaceMultiPartTimeline(ctx, mediaID, files, totalMillis, chapters, boundaries, observedAt)
 	}
+	hasChapters := hasEmbeddedChapters
+	if !hasEmbeddedChapters {
+		cueMarkers, err := cueChaptersForPart(prepared[0].imported.Path, prepared[0].durationMillis)
+		if err != nil {
+			slog.Warn("scan: cue sheet refused", "path", cuePathForPart(prepared[0].imported.Path), "error", err.Error())
+		} else if len(cueMarkers) > 0 {
+			chapters = cueMarkers
+			hasChapters = true
+		}
+	}
 	method, otherMethod, markers := partBoundaryMarkerMethod, store.ChapterImportMarkerMethod, boundaries
-	if hasEmbeddedChapters {
+	if hasChapters {
 		method, otherMethod, markers = otherMethod, method, chapters
 	}
 	if err := st.ReplaceDetectedMarkers(ctx, mediaID, otherMethod, nil, filter, observedAt); err != nil {

@@ -783,8 +783,11 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing stream token", http.StatusUnauthorized)
 		return
 	}
-	index, ext, ok := parseSidecarName(name)
-	if !ok {
+	// "<index>.ass/fonts[/<n>]" is the selected media file's font manifest and
+	// attachments for a raw-ASS sidecar (CORE-2907).
+	trackName, resource, hasResource := strings.Cut(name, "/")
+	index, ext, ok := parseSidecarName(trackName)
+	if !ok || hasResource && (ext != "ass" || resource == "") {
 		http.Error(w, "unknown subtitle", http.StatusNotFound)
 		return
 	}
@@ -819,6 +822,14 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caption := captions[index]
+	if hasResource {
+		if caption.Format != "ass" && caption.Format != "ssa" {
+			http.Error(w, "unknown subtitle", http.StatusNotFound)
+			return
+		}
+		h.serveSidecarFont(w, r, grant, scope, token, file, resource)
+		return
+	}
 	path, ok := sidecarFilePath(file.Path, caption.RelPath)
 	if !ok {
 		// A rel_path that does not re-confine to the media file's directory is
@@ -1839,22 +1850,59 @@ func (h *Handler) serveLibraryFile(w http.ResponseWriter, r *http.Request, libra
 		modTime = time.Unix(0, 0)
 	}
 	if library.Encrypted {
-		if h.encryptedBytes == nil {
-			http.Error(w, notFoundMessage, http.StatusNotFound)
-			return
-		}
-		plain, err := h.encryptedBytes.DecryptBytes(library.ID, member.String(), objectClass, immutableObjectID)
-		if err != nil {
-			http.Error(w, notFoundMessage, http.StatusNotFound)
-			return
-		}
-		http.ServeContent(w, r, name, modTime, bytes.NewReader(plain))
+		h.serveEncryptedLibraryFile(w, r, library.ID, member, info.Size(), name, modTime, notFoundMessage, objectClass, immutableObjectID)
 		return
 	}
 	if err := serveRooted(w, r, name, member, modTime); err != nil {
 		http.Error(w, notFoundMessage, http.StatusNotFound)
 		return
 	}
+}
+
+// maxBufferedEncryptedRangeBytes caps the ciphertext a Range request may have
+// decrypted whole when the decryptor cannot stream (CORE-0598). Authenticated
+// ciphertext is never shorter than its plaintext, so the cap also bounds the
+// plaintext buffer.
+const maxBufferedEncryptedRangeBytes = 8 << 20
+
+// serveEncryptedLibraryFile serves one Encrypted Library member. A streaming
+// decryptor reads the root-opened ciphertext descriptor and decrypts only the
+// chunks a request covers, so a Range request costs its own chunks rather than
+// the whole object, and the bytes come from the entry that was checked. A
+// decryptor without that extension decrypts the object whole into memory; a
+// Range request against ciphertext above maxBufferedEncryptedRangeBytes is then
+// refused before anything is decrypted.
+func (h *Handler) serveEncryptedLibraryFile(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, member rootedPath, ciphertextSize int64, name string, modTime time.Time, notFoundMessage, objectClass, immutableObjectID string) {
+	if h.encryptedBytes == nil {
+		http.Error(w, notFoundMessage, http.StatusNotFound)
+		return
+	}
+	if streaming, ok := h.encryptedBytes.(EncryptedFileReadSeeker); ok {
+		ciphertext, _, err := openRooted(member)
+		if err != nil {
+			http.Error(w, notFoundMessage, http.StatusNotFound)
+			return
+		}
+		defer ciphertext.Close()
+		plain, err := streaming.OpenDecryptFile(libraryID, ciphertext, objectClass, immutableObjectID)
+		if err != nil {
+			http.Error(w, notFoundMessage, http.StatusNotFound)
+			return
+		}
+		defer plain.Close()
+		http.ServeContent(w, r, name, modTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: plain})
+		return
+	}
+	if r.Header.Get("Range") != "" && ciphertextSize > maxBufferedEncryptedRangeBytes {
+		http.Error(w, "encrypted range requests unavailable", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	plain, err := h.encryptedBytes.DecryptBytes(libraryID, member.String(), objectClass, immutableObjectID)
+	if err != nil {
+		http.Error(w, notFoundMessage, http.StatusNotFound)
+		return
+	}
+	http.ServeContent(w, r, name, modTime, bytes.NewReader(plain))
 }
 
 // grantFile resolves the Media File a playback grant addresses: the live file
@@ -2076,15 +2124,16 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		defer release()
 	}
 
-	// A still is served without its location and device metadata while the
-	// server setting is on (CORE-3805). A failed read of the setting strips.
+	// A still and its paired motion Part are served without their location and
+	// device metadata while the server setting is on (CORE-3805, CORE-4303). A
+	// failed read of the setting strips.
 	stripMeta := false
 	if media.Class == store.MediaClassImage {
 		stripMeta, _ = h.store.StripPhotoMetadata(r.Context())
 	}
 
 	if library.Encrypted {
-		h.serveEncryptedDirect(w, r, library.ID, file, f, stripMeta)
+		h.serveEncryptedDirect(w, r, library.ID, file, f, info.ModTime(), stripMeta)
 		return
 	}
 
@@ -2094,7 +2143,11 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// reading, so that path keeps the per-read context check as well.
 	var body io.ReadSeeker = f
 	if stripMeta {
-		stripped, ok := strippedPhoto(w, f, info.Size(), f)
+		strip := photometa.Strip
+		if file.PartRole == store.PartRoleMotion {
+			strip = photometa.StripMovie
+		}
+		stripped, ok := strippedPhoto(w, f, info.Size(), f, strip)
 		if !ok {
 			return
 		}
@@ -2106,12 +2159,12 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, info.Name(), info.ModTime(), body)
 }
 
-// strippedPhoto returns the image in src with its location and device metadata
-// removed (CORE-3805), or fallback for a format photometa serves unchanged. A
-// recognised image that does not parse is refused rather than served with its
-// metadata; ok is false once that reply is written.
-func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker) (io.ReadSeeker, bool) {
-	view, err := photometa.Strip(src, size)
+// strippedPhoto returns the media in src with its location and device metadata
+// removed (CORE-3805, CORE-4303), or fallback for a format photometa serves
+// unchanged. A recognised container that does not parse is refused rather than
+// served with its metadata; ok is false once that reply is written.
+func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker, strip func(io.ReaderAt, int64) (*photometa.View, error)) (io.ReadSeeker, bool) {
+	view, err := strip(src, size)
 	if err != nil {
 		slog.Debug("photo metadata strip refused", "error", err)
 		http.Error(w, "media unavailable", http.StatusNotFound)
@@ -2123,7 +2176,10 @@ func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback 
 	return view, true
 }
 
-func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File, stripMeta bool) {
+// serveEncryptedDirect serves direct play on an Encrypted Library. modTime is
+// the opened file's, the same date a plaintext response carries, so
+// If-Modified-Since revalidates encrypted media too (CORE-0598).
+func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File, modTime time.Time, stripMeta bool) {
 	// The persisted content fingerprint is the immutable object identity.
 	if h.encryptedBytes == nil || file.ContentFingerprint == "" {
 		http.Error(w, "media unavailable", http.StatusNotFound)
@@ -2144,11 +2200,11 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 				return
 			}
 			var ok bool
-			if body, ok = strippedPhoto(w, src, size, plain); !ok {
+			if body, ok = strippedPhoto(w, src, size, plain, photometa.Strip); !ok {
 				return
 			}
 		}
-		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
+		http.ServeContent(w, r, filepath.Base(file.Path), modTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
 		return
 	}
 	if r.Header.Get("Range") != "" {
@@ -2168,11 +2224,11 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 	var body io.ReadSeeker = bytes.NewReader(plain)
 	if stripMeta {
 		var ok bool
-		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body); !ok {
+		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body, photometa.Strip); !ok {
 			return
 		}
 	}
-	http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
+	http.ServeContent(w, r, filepath.Base(file.Path), modTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
 }
 
 // directMediaContentType resolves a known media MIME type from the cataloged

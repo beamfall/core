@@ -40,7 +40,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Slider } from "@/components/ui/astryx-primitives";
+import { DirectionProvider, Slider } from "@/components/ui/astryx-primitives";
 import { NativeSelect } from "@/components/ui/select";
 import type { MetadataAttribution } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
@@ -67,6 +67,7 @@ import {
 } from "../lib/transport";
 import { versionLabel } from "../lib/versionChoice";
 import { useRemotePlayerTarget } from "../remote/remoteControl";
+import { AirPlayControl } from "./AirPlayControl";
 import { AudioSyncPanel } from "./AudioSyncPanel";
 import { ChapterList } from "./ChapterList";
 import { ChaptersDrawer } from "./ChaptersDrawer";
@@ -953,118 +954,122 @@ export function PlayerTransport({
       )}
       <div className="bf-transport-bottom">
         <div className="bf-player-meta">
-          <h2>{mediaTitle || t("playbackDetails")}</h2>
+          <h2 dir="auto">{mediaTitle || t("playbackDetails")}</h2>
           {visualControls && <VisualControls />}
         </div>
 
-        <div className="bf-scrub-row">
-          <span className="bf-time is-start">{formatClockTime(position)}</span>
-          <div className={`bf-scrub-wrap${showWaveform ? " has-waveform" : ""}`}>
-            <Slider.Root
-              min={0}
-              max={Math.max(duration, 0.1)}
-              step={0.1}
-              value={position}
-              onValueChange={onScrubberValueChange}
-              onValueCommitted={commitScrub}
-              className="bf-slider-root bf-scrubber"
-            >
-              <input
-                aria-hidden="true"
-                tabIndex={-1}
-                type="range"
+        {/* Media timelines run left to right in every locale (Material bidi guidance), so the
+            scrubber and its clock stay ltr under an rtl document (CORE-2106). */}
+        <DirectionProvider direction="ltr">
+          <div className="bf-scrub-row" dir="ltr">
+            <span className="bf-time is-start">{formatClockTime(position)}</span>
+            <div className={`bf-scrub-wrap${showWaveform ? " has-waveform" : ""}`}>
+              <Slider.Root
                 min={0}
-                max={duration || 0}
+                max={Math.max(duration, 0.1)}
                 step={0.1}
                 value={position}
-                onChange={() => undefined}
-                className="bf-scrubber-visual"
-              />
-              <Slider.Control
-                className="bf-slider-control"
-                onPointerMove={onScrubberPointerMove}
-                onPointerLeave={() => {
-                  setTrickplay(null);
-                  setHover(null);
-                }}
+                onValueChange={onScrubberValueChange}
+                onValueCommitted={commitScrub}
+                className="bf-slider-root bf-scrubber"
               >
-                <Slider.Track className="bf-slider-track">
-                  {showWaveform && (
-                    <WaveformBars points={waveform.points} progressPercent={progressPercent} />
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className="bf-slider-buffered"
-                    style={{ width: `${bufferedPercent}%` }}
-                  />
-                  {hover && (
+                <input
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  type="range"
+                  min={0}
+                  max={duration || 0}
+                  step={0.1}
+                  value={position}
+                  onChange={() => undefined}
+                  className="bf-scrubber-visual"
+                />
+                <Slider.Control
+                  className="bf-slider-control"
+                  onPointerMove={onScrubberPointerMove}
+                  onPointerLeave={() => {
+                    setTrickplay(null);
+                    setHover(null);
+                  }}
+                >
+                  <Slider.Track className="bf-slider-track">
+                    {showWaveform && (
+                      <WaveformBars points={waveform.points} progressPercent={progressPercent} />
+                    )}
                     <span
                       aria-hidden="true"
-                      className="bf-slider-hover"
-                      style={{
-                        left: `${Math.min(progressPercent, hover.left)}%`,
-                        width: `${Math.abs(hover.left - progressPercent)}%`,
-                      }}
+                      className="bf-slider-buffered"
+                      style={{ width: `${bufferedPercent}%` }}
                     />
-                  )}
-                  <Slider.Indicator className="bf-slider-indicator" />
-                  {/* Marker strip overlaid on the scrubber track (aria-hidden). */}
-                  <span aria-hidden="true" className="bf-marker-strip">
-                    {markerModel.ranges.map((range, i) => (
+                    {hover && (
                       <span
-                        key={`range-${i}`}
-                        title={range.title}
-                        className="bf-marker-range"
+                        aria-hidden="true"
+                        className="bf-slider-hover"
                         style={{
-                          left: `${range.leftPercent}%`,
-                          width: `${range.widthPercent}%`,
+                          left: `${Math.min(progressPercent, hover.left)}%`,
+                          width: `${Math.abs(hover.left - progressPercent)}%`,
                         }}
                       />
-                    ))}
-                    {markerModel.ticks.map((tick, i) => (
-                      <span
-                        key={`tick-${i}`}
-                        title={tick.title}
-                        className="bf-marker-tick"
-                        style={{ left: `${tick.leftPercent}%` }}
-                      />
-                    ))}
+                    )}
+                    <Slider.Indicator className="bf-slider-indicator" />
+                    {/* Marker strip overlaid on the scrubber track (aria-hidden). */}
+                    <span aria-hidden="true" className="bf-marker-strip">
+                      {markerModel.ranges.map((range, i) => (
+                        <span
+                          key={`range-${i}`}
+                          title={range.title}
+                          className="bf-marker-range"
+                          style={{
+                            left: `${range.leftPercent}%`,
+                            width: `${range.widthPercent}%`,
+                          }}
+                        />
+                      ))}
+                      {markerModel.ticks.map((tick, i) => (
+                        <span
+                          key={`tick-${i}`}
+                          title={tick.title}
+                          className="bf-marker-tick"
+                          style={{ left: `${tick.leftPercent}%` }}
+                        />
+                      ))}
+                    </span>
+                  </Slider.Track>
+                  <Slider.Thumb
+                    className="bf-slider-thumb"
+                    onKeyDown={onScrubberKeyDown}
+                    getAriaLabel={() => t("playbackPosition")}
+                    aria-valuetext={formatAriaTime(position, duration, t)}
+                  />
+                </Slider.Control>
+              </Slider.Root>
+              {trickplay ? (
+                <div className="bf-trickplay" style={{ left: `${trickplay.left}%` }}>
+                  <div
+                    className="bf-trickplay-frame"
+                    style={{
+                      backgroundImage: `url("${trickplay.sheetURL}")`,
+                      backgroundSize: `${trickplay.spriteW}px ${trickplay.spriteH}px`,
+                      backgroundPosition: `-${trickplay.x}px -${trickplay.y}px`,
+                    }}
+                  />
+                  <span className="bf-trickplay-time">{formatClockTime(trickplay.time)}</span>
+                </div>
+              ) : (
+                hover && (
+                  <span
+                    aria-hidden="true"
+                    className="bf-scrub-tooltip"
+                    style={{ left: `${hover.left}%` }}
+                  >
+                    {formatClockTime(hover.time)}
                   </span>
-                </Slider.Track>
-                <Slider.Thumb
-                  className="bf-slider-thumb"
-                  onKeyDown={onScrubberKeyDown}
-                  getAriaLabel={() => t("playbackPosition")}
-                  aria-valuetext={formatAriaTime(position, duration, t)}
-                />
-              </Slider.Control>
-            </Slider.Root>
-            {trickplay ? (
-              <div className="bf-trickplay" style={{ left: `${trickplay.left}%` }}>
-                <div
-                  className="bf-trickplay-frame"
-                  style={{
-                    backgroundImage: `url("${trickplay.sheetURL}")`,
-                    backgroundSize: `${trickplay.spriteW}px ${trickplay.spriteH}px`,
-                    backgroundPosition: `-${trickplay.x}px -${trickplay.y}px`,
-                  }}
-                />
-                <span className="bf-trickplay-time">{formatClockTime(trickplay.time)}</span>
-              </div>
-            ) : (
-              hover && (
-                <span
-                  aria-hidden="true"
-                  className="bf-scrub-tooltip"
-                  style={{ left: `${hover.left}%` }}
-                >
-                  {formatClockTime(hover.time)}
-                </span>
-              )
-            )}
+                )
+              )}
+            </div>
+            <span className="bf-time is-end">{formatRemainingTime(position, duration)}</span>
           </div>
-          <span className="bf-time is-end">{formatRemainingTime(position, duration)}</span>
-        </div>
+        </DirectionProvider>
 
         <div className="bf-controls bf-transport-row">
           <div className="bf-primary-controls">
@@ -1493,7 +1498,10 @@ export function PlayerTransport({
           </div>
 
           {mediaID && state.info?.mediaClass === "video" && (
-            <CastControl videoRef={videoRef} mediaID={mediaID} mediaTitle={mediaTitle} />
+            <>
+              <CastControl videoRef={videoRef} mediaID={mediaID} mediaTitle={mediaTitle} />
+              <AirPlayControl videoRef={videoRef} />
+            </>
           )}
           {/* A track has no picture to float or fill the screen with (CORE-1637). */}
           {!audioStage && (

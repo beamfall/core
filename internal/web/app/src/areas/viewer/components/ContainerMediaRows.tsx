@@ -219,6 +219,7 @@ export function ContainerMediaRows({
                     mediaClass={item.mediaClass}
                     lockState={item.locked ? "locked" : "unlocked"}
                     containerID={item.container?.id}
+                    libraryID={item.libraryID}
                     href={
                       new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin)
                         .href

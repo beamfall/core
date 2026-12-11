@@ -648,9 +648,23 @@ func TestProxyTeeStreamsToClientAndArchivesInPlace(t *testing.T) {
 	if _, err := scan.Scan(ctx, h.store, nil, nil, nil, nil, nil, scan.Request{LibraryID: libraryID, Root: root}); err != nil {
 		t.Fatal(err)
 	}
+	// The archive is still on disk, so the copy is recorded as a copy of the
+	// same Media and the row keeps the archive path (CORE-2775).
 	files, err := h.store.MediaFilesForLibrary(ctx, libraryID)
+	if err != nil || len(files) != 1 || files[0].Path != h.archivePath || files[0].MediaID != h.mediaID || files[0].ContentFingerprint != wantFP {
+		t.Fatalf("files after scanning the copy = %+v, err = %v, want one row for %q on %q", files, err, h.mediaID, h.archivePath)
+	}
+	// Once the archive goes, the copy is all that is left and the row moves
+	// onto it, still backing the same Media.
+	if err := os.Remove(h.archivePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scan.Scan(ctx, h.store, nil, nil, nil, nil, nil, scan.Request{LibraryID: libraryID, Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	files, err = h.store.MediaFilesForLibrary(ctx, libraryID)
 	if err != nil || len(files) != 1 || files[0].Path != copyPath || files[0].MediaID != h.mediaID || files[0].ContentFingerprint != wantFP {
-		t.Fatalf("files after scanning the copy = %+v, err = %v, want one row for %q on %q", files, err, h.mediaID, copyPath)
+		t.Fatalf("files after the archive went = %+v, err = %v, want one row for %q on %q", files, err, h.mediaID, copyPath)
 	}
 }
 
@@ -818,6 +832,37 @@ func TestRangedRequestsNeverWritePartial(t *testing.T) {
 
 	if _, err := os.Stat(h.archivePath + ".partial"); !os.IsNotExist(err) {
 		t.Fatalf("range request created archive partial: %v", err)
+	}
+}
+
+// CORE-3046: one viewer's full GET promotes the copy and drops the
+// registration; another viewer's unexpired token must keep seeking, now from
+// the archive rather than a 404.
+func TestPromotedArchiveServesOutstandingTokens(t *testing.T) {
+	h := newHarness(t)
+	first, second := h.proxyToken(t), h.proxyToken(t)
+
+	full := httptest.NewRecorder()
+	h.svc.ServeProxy(full, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+first, nil))
+	if full.Code != http.StatusOK || h.svc.Registered(h.mediaID) {
+		t.Fatalf("full GET status = %d, registered = %v; want 200 and a promoted copy", full.Code, h.svc.Registered(h.mediaID))
+	}
+	if _, err := os.Stat(h.archivePath); err != nil {
+		t.Fatalf("archive copy missing after promotion: %v", err)
+	}
+
+	seek := httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+second, nil)
+	seek.Header.Set("Range", "bytes=10-19")
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, seek)
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("seek after promotion status = %d, want 206: %s", rec.Code, rec.Body.String())
+	}
+	if got, want := rec.Body.String(), string(enclosureBody[10:20]); got != want {
+		t.Fatalf("seek body = %q, want %q", got, want)
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "sandbox") {
+		t.Fatalf("archive response CSP = %q, want the proxy sandbox", got)
 	}
 }
 

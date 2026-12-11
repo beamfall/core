@@ -168,10 +168,14 @@ func missingCredentialsMessage(refs []string, identifier Identifier) string {
 type identifyTally struct {
 	mu     sync.Mutex
 	groups map[IdentifyGroup]*IdentifyGroup
+	byPath map[string]IdentifyGroup
 }
 
 func newIdentifyTally(seed []IdentifyGroup) *identifyTally {
-	t := &identifyTally{groups: map[IdentifyGroup]*IdentifyGroup{}}
+	t := &identifyTally{
+		groups: map[IdentifyGroup]*IdentifyGroup{},
+		byPath: map[string]IdentifyGroup{},
+	}
 	for _, group := range seed {
 		t.add(group, group.Count)
 	}
@@ -184,29 +188,64 @@ func (t *identifyTally) note(group IdentifyGroup) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.add(group, 1)
+	key := t.add(group, 1)
+	if group.Example != "" {
+		if t.byPath == nil {
+			t.byPath = map[string]IdentifyGroup{}
+		}
+		t.byPath[group.Example] = key
+	}
 }
 
-func (t *identifyTally) add(group IdentifyGroup, count int) {
+func (t *identifyTally) add(group IdentifyGroup, count int) IdentifyGroup {
 	key := IdentifyGroup{Plugin: group.Plugin, Scraper: group.Scraper, Class: group.Class, Reason: group.Reason}
 	if existing, ok := t.groups[key]; ok {
 		existing.Count += count
-		return
+		return key
 	}
 	group.Count = count
 	t.groups[key] = &group
+	return key
 }
 
 // snapshot lists the groups sorted by plugin, scraper, class and reason.
 func (t *identifyTally) snapshot() []IdentifyGroup {
+	return t.snapshotExcluding(nil)
+}
+
+// snapshotExcluding returns snapshot with one count removed for each path in
+// paths that recorded an outcome in this run, dropping groups that reach zero.
+// Seeded outcomes from an earlier checkpoint have no recorded path and stay.
+func (t *identifyTally) snapshotExcluding(paths []string) []IdentifyGroup {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	var subtract map[IdentifyGroup]int
+	if len(paths) > 0 && len(t.byPath) > 0 {
+		subtract = make(map[IdentifyGroup]int, len(paths))
+		seen := make(map[string]bool, len(paths))
+		for _, path := range paths {
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			if key, ok := t.byPath[path]; ok {
+				subtract[key]++
+			}
+		}
+	}
 	groups := make([]IdentifyGroup, 0, len(t.groups))
-	for _, group := range t.groups {
-		groups = append(groups, *group)
+	for key, group := range t.groups {
+		copyGroup := *group
+		if n := subtract[key]; n > 0 {
+			copyGroup.Count -= n
+			if copyGroup.Count <= 0 {
+				continue
+			}
+		}
+		groups = append(groups, copyGroup)
 	}
 	slices.SortFunc(groups, func(a, b IdentifyGroup) int {
 		return cmp.Or(cmp.Compare(a.Plugin, b.Plugin), cmp.Compare(a.Scraper, b.Scraper),

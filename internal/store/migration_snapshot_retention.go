@@ -15,6 +15,20 @@ const (
 	migrationSoakStateFile     = ".soak.json"
 )
 
+// preMigrationSnapshotDir holds pre-migration session snapshots: plaintext
+// catalog and events copies taken before a schema migration. It sits outside
+// <dataDir>/backups because operators copy that tree off-host (CORE-0595).
+func preMigrationSnapshotDir(dataDir string) string {
+	return filepath.Join(dataDir, ".pre-migration")
+}
+
+// legacyPreMigrationSnapshotDir is where snapshots were written before
+// CORE-0595. Snapshots there stay in place as rollback material: restore
+// hints, resume and retention still read them, but nothing new lands there.
+func legacyPreMigrationSnapshotDir(dataDir string) string {
+	return filepath.Join(dataDir, "backups", "pre-migration")
+}
+
 type migrationSoakState struct {
 	SessionID       string `json:"sessionId"`
 	SuccessfulBoots int    `json:"successfulBoots"`
@@ -33,12 +47,12 @@ func (s *Store) RecordSuccessfulServerBoot() error {
 }
 
 func recordSuccessfulMigrationBoot(dataDir string) error {
-	backupDir := filepath.Join(dataDir, "backups", "pre-migration")
-	snapshots, err := migrationSnapshots(backupDir)
-	if os.IsNotExist(err) || len(snapshots) == 0 {
-		return nil
+	backupDir := preMigrationSnapshotDir(dataDir)
+	snapshots, err := allMigrationSnapshots(dataDir)
+	if err != nil || len(snapshots) == 0 {
+		return err
 	}
-	if err != nil {
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return err
 	}
 	latest := snapshots[len(snapshots)-1]
@@ -64,6 +78,7 @@ func recordSuccessfulMigrationBoot(dataDir string) error {
 	if state.SuccessfulBoots < migrationSnapshotSoakBoots {
 		return nil
 	}
+	pruned := map[string]bool{}
 	for len(snapshots) > migrationSnapshotKeep {
 		oldest := snapshots[0]
 		if oldest.manifest.SessionID == latest.manifest.SessionID {
@@ -72,9 +87,35 @@ func recordSuccessfulMigrationBoot(dataDir string) error {
 		if err := os.RemoveAll(oldest.path); err != nil {
 			return err
 		}
+		pruned[filepath.Dir(oldest.path)] = true
 		snapshots = snapshots[1:]
 	}
+	if pruned[legacyPreMigrationSnapshotDir(dataDir)] {
+		if err := syncDir(legacyPreMigrationSnapshotDir(dataDir)); err != nil {
+			return err
+		}
+	}
 	return syncDir(backupDir)
+}
+
+// allMigrationSnapshots lists the session snapshots in the legacy and the
+// current location together, oldest first. A missing directory adds nothing.
+func allMigrationSnapshots(dataDir string) ([]migrationSnapshotEntry, error) {
+	var all []migrationSnapshotEntry
+	for _, dir := range []string{legacyPreMigrationSnapshotDir(dataDir), preMigrationSnapshotDir(dataDir)} {
+		snapshots, err := migrationSnapshots(dir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, snapshots...)
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		return all[i].createdAt.Before(all[j].createdAt)
+	})
+	return all, nil
 }
 
 func migrationSnapshots(backupDir string) ([]migrationSnapshotEntry, error) {

@@ -121,6 +121,11 @@ func TestDeferArtworkActionRetriesWithBackoffThenGivesUp(t *testing.T) {
 		} else {
 			st, media = seededSharedMedia(t)
 		}
+		plane := st.catalogR
+		if encrypted {
+			plane = st.encryptedDBs[media.LibraryID].reader
+		}
+		const pendingActionsSQL = `SELECT COUNT(*) FROM media_artwork_action WHERE media_id = ? AND state = 'pending'`
 		clock := time.Now().UTC()
 		st.now = func() time.Time { return clock }
 		title := "Artwork Retry Title"
@@ -142,8 +147,8 @@ func TestDeferArtworkActionRetriesWithBackoffThenGivesUp(t *testing.T) {
 			if due, err := st.PendingArtworkActions(ctx, 10); err != nil || len(due) != 0 {
 				t.Fatalf("encrypted=%v attempt %d: deferred action due at once = %+v, %v", encrypted, attempt, due, err)
 			}
-			if held, err := st.PendingArtworkActionsForMedia(ctx, media.ID); err != nil || len(held) != 1 {
-				t.Fatalf("encrypted=%v attempt %d: deferred action left pending = %+v, %v", encrypted, attempt, held, err)
+			if n := identificationRowCount(t, plane, pendingActionsSQL, media.ID); n != 1 {
+				t.Fatalf("encrypted=%v attempt %d: deferred action left pending = %d, want 1", encrypted, attempt, n)
 			}
 			clock = clock.Add(artworkRetryBackoff(attempt))
 			if due, err := st.PendingArtworkActions(ctx, 10); err != nil || len(due) != 1 {
@@ -153,8 +158,8 @@ func TestDeferArtworkActionRetriesWithBackoffThenGivesUp(t *testing.T) {
 		if changed, err := st.DeferArtworkAction(ctx, action, "fetch-failed"); err != nil || !changed {
 			t.Fatalf("encrypted=%v last defer = %v, %v", encrypted, changed, err)
 		}
-		if held, err := st.PendingArtworkActionsForMedia(ctx, media.ID); err != nil || len(held) != 0 {
-			t.Fatalf("encrypted=%v exhausted action still pending = %+v, %v", encrypted, held, err)
+		if n := identificationRowCount(t, plane, pendingActionsSQL, media.ID); n != 0 {
+			t.Fatalf("encrypted=%v exhausted action still pending = %d", encrypted, n)
 		}
 		if changed, err := st.DeferArtworkAction(ctx, action, "fetch-failed"); err != nil || changed {
 			t.Fatalf("encrypted=%v defer of a done action = %v, %v; want no change", encrypted, changed, err)
@@ -177,5 +182,54 @@ func TestArtworkRetryBackoffIsCapped(t *testing.T) {
 	}
 	if got := artworkRetryBackoff(100); got != artworkRetryMaxBackoff {
 		t.Fatalf("capped backoff = %v", got)
+	}
+}
+
+// TestPendingArtworkActionsForMediaWaitsOutBackoff: the per-Media getter that
+// a Fix Match retry and an inline apply drain must not hand back an action
+// still inside its retry backoff, or a client retrying the same requestID
+// fetches again and spends the action's attempts at once. The action stays
+// pending on the Media's plane and is returned again once it is due.
+func TestPendingArtworkActionsForMediaWaitsOutBackoff(t *testing.T) {
+	ctx := t.Context()
+	for _, encrypted := range []bool{false, true} {
+		var st *Store
+		var media Media
+		if encrypted {
+			st, media = seededEncryptedMedia(t, "artwork-backoff")
+		} else {
+			st, media = seededSharedMedia(t)
+		}
+		plane := st.catalogR
+		if encrypted {
+			plane = st.encryptedDBs[media.LibraryID].reader
+		}
+		clock := time.Now().UTC()
+		st.now = func() time.Time { return clock }
+		title := "Artwork Backoff Title"
+		if _, err := st.CommitMediaIdentification(ctx, media.ID, IdentificationCommit{
+			Metadata:   MediaMetadata{Title: &title, Artwork: map[string]string{"backdrop": "https://img.example.test/backoff.jpg"}},
+			Provenance: MediaMetadataProvenance{PluginID: "fixture", ScraperID: "scraper"},
+		}); err != nil {
+			t.Fatalf("encrypted=%v commit: %v", encrypted, err)
+		}
+		pending, err := st.PendingArtworkActionsForMedia(ctx, media.ID)
+		if err != nil || len(pending) != 1 {
+			t.Fatalf("encrypted=%v new action not due = %+v, %v", encrypted, pending, err)
+		}
+		if changed, err := st.DeferArtworkAction(ctx, pending[0], "fetch-failed"); err != nil || !changed {
+			t.Fatalf("encrypted=%v defer = %v, %v", encrypted, changed, err)
+		}
+		if held, err := st.PendingArtworkActionsForMedia(ctx, media.ID); err != nil || len(held) != 0 {
+			t.Fatalf("encrypted=%v per-Media getter returned %d action(s) inside the backoff, %v", encrypted, len(held), err)
+		}
+		if n := identificationRowCount(t, plane, `SELECT COUNT(*) FROM media_artwork_action WHERE media_id = ? AND state = 'pending'`, media.ID); n != 1 {
+			t.Fatalf("encrypted=%v deferred action left pending on its plane = %d, want 1", encrypted, n)
+		}
+		clock = clock.Add(artworkRetryBackoff(1))
+		if due, err := st.PendingArtworkActionsForMedia(ctx, media.ID); err != nil || len(due) != 1 {
+			t.Fatalf("encrypted=%v action not due after its backoff = %+v, %v", encrypted, due, err)
+		}
+		_ = st.Close()
 	}
 }

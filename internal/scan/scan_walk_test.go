@@ -48,3 +48,50 @@ func TestScanAndEstimateSkipHiddenSidecarDirectories(t *testing.T) {
 		})
 	}
 }
+
+// TestScanAndEstimateIndexIncomingFolder: the Library's .incoming folder is
+// scanned both as the walk root (an ingest-armed scan) and from a full-library
+// walk, at the root or nested, while other dot directories stay skipped.
+func TestScanAndEstimateIndexIncomingFolder(t *testing.T) {
+	lib := t.TempDir()
+	writeScanFile(t, lib, ".incoming/Pack/ep1.mp4", []byte("incoming video"))
+	writeScanFile(t, lib, "Shows/.incoming/ep2.mp4", []byte("nested incoming video"))
+	writeScanFile(t, lib, ".git/hooks.mp4", []byte("git video"))
+	writeScanFile(t, lib, ".Trash-1000/gone.mp4", []byte("trash video"))
+	writeScanFile(t, lib, "@eaDir/thumb.mp4", []byte("nas"))
+
+	for _, tc := range []struct {
+		name string
+		root string
+		want int
+	}{
+		{name: "incoming as walk root", root: filepath.Join(lib, ".incoming"), want: 1},
+		{name: "full library", root: lib, want: 2},
+	} {
+		for _, workers := range []struct {
+			name string
+			gov  WorkerGovernor
+		}{{name: "sequential"}, {name: "worker pool", gov: fixedGovernor(4)}} {
+			t.Run(tc.name+"/"+workers.name, func(t *testing.T) {
+				estimate, err := EstimateRoots(context.Background(), []string{tc.root}, ImagesBesideMedia)
+				if err != nil {
+					t.Fatalf("EstimateRoots: %v", err)
+				}
+				st := storetest.Open(t)
+				result, err := ScanWithWorkerGovernor(context.Background(), st, nil, nil, nil, nil, nil, nil, nil, workers.gov, Request{
+					LibraryID: "library-local",
+					Root:      tc.root,
+				})
+				if err != nil {
+					t.Fatalf("ScanWithWorkerGovernor: %v", err)
+				}
+				if result.FilesSeen != tc.want || result.MediaImported != tc.want {
+					t.Fatalf("scan = %d Media / %d files, want %d", result.MediaImported, result.FilesSeen, tc.want)
+				}
+				if estimate.EstimatedFiles != tc.want {
+					t.Fatalf("estimate = %d files, want %d", estimate.EstimatedFiles, tc.want)
+				}
+			})
+		}
+	}
+}

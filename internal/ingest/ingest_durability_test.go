@@ -405,7 +405,12 @@ func TestUnacknowledgedStagedPayloadLifecycle(t *testing.T) {
 	}
 
 	// The feed drops the entry before the restart: the staged payload is
-	// unacknowledged residue, and the clean poll sweeps it.
+	// unacknowledged residue, and the clean poll sweeps it. Everything would
+	// resume the dropped, still-catalogued entry (CORE-3042); latest leaves
+	// it alone.
+	if err := st.SetSubscriptionDownloadPolicy(ctx, sub.ID, store.SubscriptionPolicy{Policy: store.DownloadPolicyLatest}); err != nil {
+		t.Fatal(err)
+	}
 	poller.fault = nil
 	fs.setFeed("")
 	runPoll(t, st, Handler(poller))

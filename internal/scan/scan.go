@@ -383,6 +383,9 @@ type jobCheckpoint struct {
 	// Unidentified carries the identification outcomes that applied no
 	// match across job yields, so the finished scan reports them once.
 	Unidentified []IdentifyGroup `json:"unidentified,omitempty"`
+	// rewalked lists the held paths a resume from this checkpoint walks again,
+	// so the job excludes their identification outcomes before saving (CORE-3094).
+	rewalked []string `json:"-"`
 }
 
 // Result summarizes a completed scan.

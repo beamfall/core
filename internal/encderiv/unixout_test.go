@@ -107,6 +107,21 @@ func (f *unixRunFixture) send(t *testing.T, name string, body []byte) {
 	}
 }
 
+// waitListening waits until the output listens on segment k's socket. The
+// socket file appears at bind, a moment before listen, so a dial that only
+// waited for the file can be refused; bindThroughLocked advances next once
+// the listener is up.
+func (f *unixRunFixture) waitListening(t *testing.T, k int) {
+	t.Helper()
+	o := f.run.ep.out
+	waitUntil(t, segmentName(k)+" listening", func() bool {
+		o.mu.Lock()
+		up := k < o.next
+		o.mu.Unlock()
+		return up || f.run.Err() != nil
+	})
+}
+
 // sendRefused uploads to a socket whose peer check refuses the connection.
 // The run may close the socket before the body is written, so a write or close
 // error is the refusal racing the client, not a test failure (CORE-1577:
@@ -558,10 +573,7 @@ func TestUnixOutputSlotWaitOutlastsIdleWhileStorageProgresses(t *testing.T) {
 	for i := range segments {
 		name := fmt.Sprintf("seg%05d.m4s", i)
 		// Sockets are bound a window ahead of the newest admitted segment.
-		waitUntil(t, name+" bound", func() bool {
-			_, err := os.Stat(filepath.Join(f.dir, name))
-			return err == nil
-		})
+		f.waitListening(t, i)
 		f.send(t, name, testMediaSegment(i))
 	}
 	f.send(t, livePlaylistName, testPlaylist(segments-1))
@@ -768,10 +780,7 @@ func TestUnixOutputSlotsUnderChurn(t *testing.T) {
 	for i := range segments {
 		name := fmt.Sprintf("seg%05d.m4s", i)
 		// Sockets are bound a window ahead of the newest admitted segment.
-		waitUntil(t, name+" bound", func() bool {
-			_, err := os.Stat(filepath.Join(f.dir, name))
-			return err == nil || f.run.Err() != nil
-		})
+		f.waitListening(t, i)
 		if err := f.run.Err(); err != nil {
 			t.Fatalf("run error = %v", err)
 		}

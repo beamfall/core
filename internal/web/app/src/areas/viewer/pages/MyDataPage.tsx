@@ -83,6 +83,8 @@ export function MyDataPage() {
   const [deleteMsg, setDeleteMsg] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  // Which action the Reveal PIN dialog confirms. The PIN itself is never held in state.
+  const [pinDialogFor, setPinDialogFor] = useState<"delete" | "export">("delete");
   const [pinDialogBusy, setPinDialogBusy] = useState(false);
   const [pinDialogError, setPinDialogError] = useState<string | null>(null);
 
@@ -179,8 +181,36 @@ export function MyDataPage() {
       const payload = await fetchMyEngagement();
       downloadJSON(payload, "beamfall-my-data.json");
       setExportMsg(t("myDataExportDone"));
-    } catch {
+    } catch (err) {
+      // ADR-0117: the server refuses an export without the Reveal PIN.
+      if (err instanceof Error && err.message.toLowerCase().includes("reveal pin required")) {
+        setPinDialogError(null);
+        setPinDialogFor("export");
+        setPinDialogOpen(true);
+        return;
+      }
       setExportError(t("myDataExportError"));
+    }
+  }
+
+  async function onConfirmExportWithPin(pin: string) {
+    setPinDialogError(null);
+    setPinDialogBusy(true);
+    try {
+      const payload = await fetchMyEngagement(pin);
+      setPinDialogOpen(false);
+      downloadJSON(payload, "beamfall-my-data.json");
+      setExportMsg(t("myDataExportDone"));
+    } catch (err) {
+      const message = err instanceof Error ? err.message.toLowerCase() : "";
+      if (message.includes("pin") || message.includes("throttled")) {
+        setPinDialogError(t(revealErrorKey(err)));
+      } else {
+        setPinDialogOpen(false);
+        setExportError(t("myDataExportError"));
+      }
+    } finally {
+      setPinDialogBusy(false);
     }
   }
 
@@ -206,6 +236,7 @@ export function MyDataPage() {
         err instanceof Error && err.message.toLowerCase().includes("reveal pin required");
       if (needsPin) {
         setPinDialogError(null);
+        setPinDialogFor("delete");
         setPinDialogOpen(true);
         return;
       }
@@ -331,12 +362,14 @@ export function MyDataPage() {
             setPinDialogOpen(next);
             setPinDialogError(null);
           }}
-          title={t("myDataDeleteHeading")}
-          description={t("myDataDeletePinPrompt")}
-          submitLabel={t("myDataDeleteAll")}
+          title={pinDialogFor === "export" ? t("myDataExportHeading") : t("myDataDeleteHeading")}
+          description={
+            pinDialogFor === "export" ? t("myDataExportPinPrompt") : t("myDataDeletePinPrompt")
+          }
+          submitLabel={pinDialogFor === "export" ? t("myDataExport") : t("myDataDeleteAll")}
           busy={pinDialogBusy}
           error={pinDialogError}
-          onSubmitPin={onConfirmDeleteWithPin}
+          onSubmitPin={pinDialogFor === "export" ? onConfirmExportWithPin : onConfirmDeleteWithPin}
         />
       </div>
     </AppShell>

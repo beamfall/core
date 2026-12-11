@@ -218,3 +218,29 @@ func TestMatchMotionCandidatesKeyCollisionSkipsFallback(t *testing.T) {
 		t.Fatalf("pairs = %+v, want the stem fallback when only one side has a key", pairs)
 	}
 }
+
+// TestPrimaryMediaFileIsNeverTheMotionPart: while a paired still is missing
+// and only its motion clip is on disk, the Media has no primary file, so no
+// primary-file reader (byte route, derivation, lease) serves the clip as the
+// still (ADR-0045 A.2 §3).
+func TestPrimaryMediaFileIsNeverTheMotionPart(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	stillPath := filepath.Join(root, "IMG_0300.HEIC")
+	still, _ := motionImport(t, st, stillPath, MediaClassImage, 0, "")
+	motionImport(t, st, filepath.Join(root, "IMG_0300.MOV"), MediaClassVideo, 2, "")
+	if paired := pairOnce(t, st); len(paired) != 1 {
+		t.Fatalf("paired = %+v", paired)
+	}
+	all := LibraryFilter{Revealed: true, AllLibraries: true}
+	if primary, err := st.PrimaryMediaFile(ctx, still, all); err != nil || primary.Path != stillPath {
+		t.Fatalf("primary = %+v, err %v; want the still", primary, err)
+	}
+	if err := st.MarkMediaFileMissing(ctx, "library-local", stillPath); err != nil {
+		t.Fatal(err)
+	}
+	if primary, err := st.PrimaryMediaFile(ctx, still, all); err == nil {
+		t.Fatalf("primary of a still gone missing = %+v, want none", primary)
+	}
+}

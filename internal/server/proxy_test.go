@@ -238,7 +238,7 @@ func TestParseKnownProxiesRejectsBadEntries(t *testing.T) {
 		wantEntry string
 		wantText  string
 	}{
-		{name: "public bare address without escape hatch", value: "8.8.8.8", wantText: "public or over-broad"},
+		{name: "public bare address without escape hatch", value: "8.8.8.8", wantText: "known proxy 8.8.8.8/32 is public or over-broad"},
 		{name: "public mapped address without escape hatch", value: "::ffff:8.8.8.8", wantText: "public or over-broad"},
 		{name: "garbage", value: "10.0.0.2, not-an-ip", wantEntry: `"not-an-ip"`, wantText: "must be an address or CIDR"},
 		{name: "bad CIDR", value: "10.0.0.0/99", wantEntry: `"10.0.0.0/99"`, wantText: "must be an address or CIDR"},
@@ -285,5 +285,17 @@ func TestBareKnownProxyResolvesForwardedHeaders(t *testing.T) {
 	}))
 	if neighbour.RemoteAddr != "172.28.0.3:4000" {
 		t.Fatalf("undeclared neighbour: RemoteAddr = %q, want the peer kept", neighbour.RemoteAddr)
+	}
+}
+
+func TestValidateStartupEnvKnownProxiesReturnsError(t *testing.T) {
+	t.Setenv("BEAMFALL_KNOWN_PROXIES", "not-an-address")
+	err := ValidateStartupEnv()
+	if err == nil || !strings.Contains(err.Error(), "not-an-address") {
+		t.Fatalf("ValidateStartupEnv() = %v, want error naming the entry", err)
+	}
+	t.Setenv("BEAMFALL_KNOWN_PROXIES", "10.0.0.1")
+	if err := ValidateStartupEnv(); err != nil {
+		t.Fatalf("valid entry rejected: %v", err)
 	}
 }

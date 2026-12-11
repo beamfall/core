@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -114,6 +115,10 @@ type Library struct {
 	// per-file behavior. Identification reads it to fix classification
 	// deterministically for the Library.
 	FamilyScope string
+	// MinFileSize is the per-Library minimum file size in bytes; a scan leaves
+	// out any file smaller than this, as a partial or junk download. Zero, the
+	// default, means no minimum: every size is indexed.
+	MinFileSize int64
 	// Custodial is the backing-model axis: false is a Scanned
 	// Library (it indexes the operator's own files on disk; a vanished
 	// fingerprint goes missing, never deleted), true is a Custodial Library —
@@ -783,6 +788,13 @@ type ImportMediaFilePart struct {
 // a query's positional argument list.
 const mediaExcludeExtrasClause = ` AND m.extra = 0`
 
+// mediaPresentClause excludes Media whose media_file rows are all marked
+// missing on disk, while keeping Media with no media_file rows (for example
+// metadata-only or live items). Like mediaExcludeExtrasClause, it carries no
+// bound parameters and assumes the media table is aliased m.
+const mediaPresentClause = ` AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`
+
 // MediaFileStream is one stream of a media file's per-stream inventory.
 // The fields mirror ffmpeg.ProbeStream; scan maps the probe
 // onto these so the store stays free of an ffmpeg import. Generic container
@@ -1201,6 +1213,10 @@ type Store struct {
 	catalogPath          string
 	eventsPath           string
 	logger               *slog.Logger
+
+	// jobEnqueueObserver runs after every committed job enqueue
+	// (SetJobEnqueueObserver).
+	jobEnqueueObserver atomic.Pointer[func()]
 
 	certificationScales atomic.Pointer[map[string][]string]
 	// entityReachKinds holds, by plugin ID, the reach kinds the plugin's
@@ -2698,6 +2714,54 @@ func (s *Store) SetLibraryShowOnHome(ctx context.Context, id LibraryID, enabled 
 	return nil
 }
 
+// LibraryMinFileSize returns the Library's minimum file size in bytes, or 0
+// when it is unset or the Library is unknown. The scan reads it once per run.
+func (s *Store) LibraryMinFileSize(ctx context.Context, id LibraryID) (int64, error) {
+	if id == "" {
+		return 0, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return 0, err
+	}
+	var size int64
+	err := s.catalogR.QueryRowContext(ctx, "SELECT min_file_size FROM library WHERE id = ?", id).Scan(&size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return size, err
+}
+
+// SetLibraryMinFileSize sets the Library's minimum file size in bytes; zero
+// removes the minimum. Operator-only; the graph layer gates the call.
+func (s *Store) SetLibraryMinFileSize(ctx context.Context, id LibraryID, bytes int64) error {
+	if id == "" {
+		return errors.New("library ID is required")
+	}
+	if bytes < 0 {
+		return ValidationError("minimum file size cannot be negative")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	result, err := s.catalogW.ExecContext(ctx,
+		"UPDATE library SET min_file_size = ? WHERE id = ?", bytes, id)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ValidationError("library not found")
+	}
+	return nil
+}
+
 // SetLibraryAIIndexing flips the Library's AI-indexing opt-out. When
 // disabled, the Enrichment Plugin must skip this Library and semantic search is
 // never available for it. Operator-only; the graph layer gates the call.
@@ -3574,6 +3638,9 @@ type StoredFingerprint struct {
 	// Identity is the file-system identity the last scan recorded for the
 	// file; zero when none was recorded (CORE-0701).
 	Identity FileIdentity
+	// FromCopy reports whether the lookup fell back to media_file_copy
+	// (CORE-4297).
+	FromCopy bool
 	OK       bool
 }
 
@@ -3882,7 +3949,26 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 	err := reader.QueryRowContext(ctx, query, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS,
 		&fp.Identity.Device, &fp.Identity.Inode, &fp.Identity.CtimeNS)
 	if errors.Is(err, sql.ErrNoRows) {
-		return StoredFingerprint{}, nil
+		copyQuery := `
+			SELECT f.media_id, c.content_fingerprint, c.size_bytes, c.mtime_ms
+			FROM media_file_copy c
+			JOIN media_file f ON f.content_fingerprint = c.content_fingerprint AND f.missing_at_ms IS NULL
+			WHERE c.path = ?
+		`
+		if libraryID != "" {
+			copyQuery += " AND (SELECT library_id FROM media WHERE id = f.media_id) = ?"
+		}
+		err = reader.QueryRowContext(ctx, copyQuery, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS)
+		if errors.Is(err, sql.ErrNoRows) {
+			return StoredFingerprint{}, nil
+		}
+		if err != nil {
+			return StoredFingerprint{}, err
+		}
+		fp.ModTime = mediaFileMillisToTime(mtimeMS)
+		fp.FromCopy = true
+		fp.OK = true
+		return fp, nil
 	}
 	if err != nil {
 		return StoredFingerprint{}, err
@@ -4208,15 +4294,123 @@ func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID
 	}
 	prefix := dirPrefix(root)
 	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
-	_, err = plane.writer.ExecContext(ctx, `
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Copies the scan did not see are gone; a file that is gone moves onto a
+	// copy that remains before the rest is marked missing (CORE-2775).
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy_sidecar
+		WHERE path IN (
+		  SELECT c.path FROM media_file_copy c
+		  WHERE c.last_seen_at_ms < ?
+		    AND (c.path = ? OR c.path LIKE ? ESCAPE '\')
+		    AND c.content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		      JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+		)
+	`, timeToMillis(since), root, likePrefix, libraryID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy
+		WHERE last_seen_at_ms < ?
+		  AND (path = ? OR path LIKE ? ESCAPE '\')
+		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+	`, timeToMillis(since), root, likePrefix, libraryID); err != nil {
+		return err
+	}
+	if err := promoteMediaFileCopiesTx(ctx, tx, libraryID, timeToMillis(since),
+		`f.path = ? OR f.path LIKE ? ESCAPE '\'`, root, likePrefix); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
 		SET missing_at_ms = ?
 		WHERE missing_at_ms IS NULL
 		  AND last_seen_at_ms < ?
 		  AND (path = ? OR path LIKE ? ESCAPE '\')
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-	`, timeToMillis(time.Now().UTC()), timeToMillis(since), root, likePrefix, libraryID)
-	return err
+	`, timeToMillis(time.Now().UTC()), timeToMillis(since), root, likePrefix, libraryID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// promoteMediaFileCopiesTx moves each live file of the Library not seen since
+// sinceMS whose path matches pathClause (over media_file f) onto its most
+// recently seen copy, so its Media stays playable from a copy that remains
+// (CORE-2775). A copy whose path a live file already holds is left alone.
+func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, sinceMS int64, pathClause string, pathArgs ...any) error {
+	args := append([]any{sinceMS}, pathArgs...)
+	args = append(args, libraryID)
+	//nolint:gosec // G202: pathClause is one of two fixed clauses in this file; values stay bound.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT f.content_fingerprint, c.path, c.size_bytes, c.mtime_ms, c.last_seen_at_ms
+		FROM media_file f
+		JOIN media_file_copy c ON c.path = (
+		  SELECT cc.path FROM media_file_copy cc
+		  WHERE cc.content_fingerprint = f.content_fingerprint
+		    AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.path = cc.path AND o.missing_at_ms IS NULL)
+		  ORDER BY cc.last_seen_at_ms DESC, cc.path LIMIT 1)
+		WHERE f.missing_at_ms IS NULL AND f.last_seen_at_ms < ? AND (`+pathClause+`)
+		  AND f.media_id IN (SELECT id FROM media WHERE library_id = ?)
+	`, args...)
+	if err != nil {
+		return err
+	}
+	type promotion struct {
+		fingerprint, path       string
+		size, mtime, lastSeenMS int64
+	}
+	var promotions []promotion
+	for rows.Next() {
+		var p promotion
+		if err := rows.Scan(&p.fingerprint, &p.path, &p.size, &p.mtime, &p.lastSeenMS); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		promotions = append(promotions, p)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, p := range promotions {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ?`, p.fingerprint); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO media_file_sidecar_caption(
+			  content_fingerprint, rel_path, kind, format, language, is_forced, is_sdh)
+			SELECT ?, rel_path, kind, format, language, is_forced, is_sdh
+			FROM media_file_copy_sidecar
+			WHERE path = ?
+		`, p.fingerprint, p.path); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy_sidecar WHERE path = ?`, p.path); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, p.path); err != nil {
+			return err
+		}
+		// The copy has its own inode, so the recorded identity is cleared and
+		// the next scan matches on size and mtime.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE media_file
+			SET path = ?, size_bytes = ?, mtime_ms = ?, last_seen_at_ms = ?,
+			  stat_device = 0, stat_inode = 0, stat_ctime_ns = 0
+			WHERE content_fingerprint = ?
+		`, p.path, p.size, p.mtime, p.lastSeenMS, p.fingerprint); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MarkMediaFileMissing marks one live file of a Library missing. A scan calls
@@ -4239,14 +4433,45 @@ func (s *Store) MarkMediaFileMissing(ctx context.Context, libraryID LibraryID, p
 	if err != nil {
 		return err
 	}
-	_, err = plane.writer.ExecContext(ctx, `
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// A copy at path just stops being one; a file at path moves onto a copy
+	// that remains (CORE-2775).
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy_sidecar
+		WHERE path IN (
+		  SELECT c.path FROM media_file_copy c
+		  WHERE c.path = ?
+		    AND c.content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		      JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+		)
+	`, path, libraryID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM media_file_copy
+		WHERE path = ?
+		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
+	`, path, libraryID); err != nil {
+		return err
+	}
+	if err := promoteMediaFileCopiesTx(ctx, tx, libraryID, math.MaxInt64, `f.path = ?`, path); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
 		SET missing_at_ms = ?
 		WHERE missing_at_ms IS NULL
 		  AND path = ?
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
-	`, timeToMillis(time.Now().UTC()), path, libraryID)
-	return err
+	`, timeToMillis(time.Now().UTC()), path, libraryID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // KeepMediaFilesPresentUnder refreshes last_seen for the live files of a
@@ -4275,12 +4500,21 @@ func (s *Store) KeepMediaFilesPresentUnder(ctx context.Context, libraryID Librar
 		return err
 	}
 	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(dirPrefix(path)) + "%"
-	_, err = plane.writer.ExecContext(ctx, `
+	if _, err := plane.writer.ExecContext(ctx, `
 		UPDATE media_file
 		SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
 		WHERE missing_at_ms IS NULL
 		  AND (path = ? OR path LIKE ? ESCAPE '\')
 		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
+	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID); err != nil {
+		return err
+	}
+	_, err = plane.writer.ExecContext(ctx, `
+		UPDATE media_file_copy
+		SET last_seen_at_ms = MAX(last_seen_at_ms, ?)
+		WHERE (path = ? OR path LIKE ? ESCAPE '\')
+		  AND content_fingerprint IN (SELECT f.content_fingerprint FROM media_file f
+		    JOIN media m ON m.id = f.media_id WHERE m.library_id = ?)
 	`, timeToMillis(seenAt.UTC()), path, likePrefix, libraryID)
 	return err
 }
@@ -4335,6 +4569,23 @@ func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string
 		return nil, err
 	}
 	return s.mediaFileSidecarCaptionsSQL(ctx, fingerprint)
+}
+
+// MediaFileCopySidecars returns the sidecar tracks recorded for one copy path
+// in media_file_copy_sidecar, ordered by relative path so the track list is
+// stable across reads. Like MediaFileSidecarCaptions, this is a server-internal
+// read — visibility gating belongs to the caller. An empty path, or one with
+// no recorded sidecars, returns an empty slice.
+func (s *Store) MediaFileCopySidecars(ctx context.Context, path string) ([]MediaFileSidecarCaption, error) {
+	if path == "" {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	return s.mediaFileCopySidecarsSQL(ctx, path)
 }
 
 // FingerprintOwnedByOtherLibraryError reports the incoming paths refused
@@ -5606,7 +5857,13 @@ func (s *Store) FirstRunSetupComplete(ctx context.Context) (bool, error) {
 // reused as the owner (the designated owner first, else the oldest adult
 // Profile) and renamed to profileName, so a retry never adds a second owner.
 // mode is the owner's sign-in security choice (CORE-1110); empty means Home.
-func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device Device, session Session, mode SignInSecurityMode) (Profile, error) {
+//
+// A non-empty adminPassword is set as the server admin password in the same
+// transaction (CORE-0633), with the same random-salt verifier and Admin Session
+// reset as SetAdminPassword, so a failed setup never leaves a password behind
+// with no owner. Empty leaves the admin credential untouched. The plaintext
+// never leaves this function.
+func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device Device, session Session, mode SignInSecurityMode, adminPassword string) (Profile, error) {
 	profileName = strings.TrimSpace(profileName)
 	if profileName == "" {
 		return Profile{}, ValidationError("profile name is required")
@@ -5614,6 +5871,14 @@ func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device D
 	mode, err := ParseSignInSecurityMode(string(mode))
 	if err != nil {
 		return Profile{}, err
+	}
+	var credential *adminCredential
+	if adminPassword != "" {
+		derived, err := newAdminCredential(ctx, adminPassword)
+		if err != nil {
+			return Profile{}, err
+		}
+		credential = &derived
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -5633,6 +5898,13 @@ func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device D
 		return Profile{}, err
 	}
 	defer tx.Rollback()
+	// Written before the Session insert: the write clears every Admin Session
+	// window, and the new Session's own window must survive it.
+	if credential != nil {
+		if err := credential.writeTx(ctx, tx, s.serverNow()); err != nil {
+			return Profile{}, err
+		}
+	}
 	profileID, err := partialOwnerTx(ctx, tx)
 	if err != nil {
 		return Profile{}, err

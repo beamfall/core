@@ -20,6 +20,7 @@ import {
 } from "@/lib/graphql";
 import type { BackupBanner, BackupDrillInfo, BackupStatusInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
 import { formatDateTime } from "../lib/schedule";
 
 // Backup health (CORE-0778 BKUP-14/15, ADR-0192 §5 L3 and §6), to the approved
@@ -31,8 +32,49 @@ import { formatDateTime } from "../lib/schedule";
 //     key lives only in this input and the one request, and is cleared after;
 //   - the update gate: soft by default, the hard block an explicit opt-in.
 
-function refusalMessage(err: unknown, fallback: string): string {
-  return err instanceof ApiError && err.message ? err.message : fallback;
+export const DRILL_OVERDUE_DAYS = 90;
+const DRILL_OVERDUE_MS = DRILL_OVERDUE_DAYS * 24 * 60 * 60 * 1000;
+
+function failureClassKey(token: string | undefined): StringKey {
+  switch (token) {
+    case "destination-full":
+      return "backupOpsFailureClassDestinationFull";
+    case "unwritable":
+      return "backupOpsFailureClassUnwritable";
+    case "snapshot-error":
+      return "backupOpsFailureClassSnapshot";
+    case "integrity-failure":
+      return "backupOpsFailureClassIntegrity";
+    default:
+      return "backupOpsFailureClassUnknown";
+  }
+}
+
+function drillReasonKey(token: string | undefined): StringKey {
+  switch (token) {
+    case "timeout":
+      return "backupOpsDrillReasonTimeout";
+    case "restore-assertions-failed":
+      return "backupOpsDrillReasonAssertions";
+    default:
+      return "backupOpsDrillReasonUnknown";
+  }
+}
+
+function isDrillOverdue(status: BackupStatusInfo | null): boolean {
+  if (!status) return false;
+  const lastDrill = status.lastDrill;
+  if (!lastDrill || !lastDrill.verified) return true;
+  const parsed = Date.parse(lastDrill.at);
+  if (Number.isNaN(parsed)) return true;
+  return Date.now() - parsed >= DRILL_OVERDUE_MS;
+}
+
+function refusalMessage(err: unknown, fallback: string, t: ReturnType<typeof useT>): string {
+  if (err instanceof ApiError && err.status === 401) {
+    return t("adminUnlockRejected");
+  }
+  return fallback;
 }
 
 export function BackupOpsSection({
@@ -84,7 +126,7 @@ export function BackupOpsSection({
     try {
       setStatus(await acknowledgeBackupBanner(banner));
     } catch (err) {
-      setError(refusalMessage(err, t("backupOpsAcknowledgeFailed")));
+      setError(refusalMessage(err, t("backupOpsAcknowledgeFailed"), t));
     } finally {
       setBusy("");
     }
@@ -96,7 +138,7 @@ export function BackupOpsSection({
     try {
       setStatus(await setBackupUpgradeGate(hard ? "hard" : "soft"));
     } catch (err) {
-      setError(refusalMessage(err, t("backupOpsGateFailed")));
+      setError(refusalMessage(err, t("backupOpsGateFailed"), t));
     } finally {
       setBusy("");
     }
@@ -123,7 +165,7 @@ export function BackupOpsSection({
           : prev,
       );
     } catch (err) {
-      setError(refusalMessage(err, t("backupOpsVerifyFailed")));
+      setError(refusalMessage(err, t("backupOpsVerifyFailed"), t));
       // Reload status best-effort in case the server recorded a failure (e.g.
       // timeout) so lastDrill does not keep an older passing badge.
       const parentSignal = unmountRef.current?.signal;
@@ -145,6 +187,7 @@ export function BackupOpsSection({
   // turns the toggle on.
   const hard = status?.upgradeGate === "hard";
   const lastDrill = status?.lastDrill ?? null;
+  const drillOverdue = isDrillOverdue(status);
   const incidents = status ? status.backupFailedBanner || status.integrityFailedBanner : false;
 
   return (
@@ -161,7 +204,7 @@ export function BackupOpsSection({
               title={t("backupOpsJobFailedTitle")}
               body={t("backupOpsJobFailedBody", {
                 time: formatDateTime(status.lastFailure?.at ?? ""),
-                reason: status.lastFailure?.failureClass || "unknown",
+                reason: t(failureClassKey(status.lastFailure?.failureClass)),
               })}
               busy={busy}
               onAcknowledge={onAcknowledge}
@@ -213,6 +256,15 @@ export function BackupOpsSection({
               </dd>
             </div>
           </dl>
+          {drillOverdue && (
+            <p
+              role="status"
+              data-drill-overdue
+              className="rounded-md border border-[var(--state-warning)]/45 bg-[var(--state-warning)]/5 px-3 py-2 text-sm"
+            >
+              {t("backupOpsDrillOverdue")}
+            </p>
+          )}
         </div>
 
         <div className="space-y-2">
@@ -249,7 +301,7 @@ export function BackupOpsSection({
                   })
                 : t("backupOpsVerifyFailedResult", {
                     set: drill.set || setName,
-                    reason: drill.reason,
+                    reason: t(drillReasonKey(drill.reason)),
                   })}
             </p>
           )}

@@ -59,8 +59,11 @@ func TestScanImportsFilesByContentFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasSourceItemWithTitle(items, "moved") {
-		t.Fatalf("sourceItems missing moved import after duplicate path update: %#v", items)
+	// first.mp4 is walked before nested/moved.mp4 and both stay on disk, so
+	// the Media keeps first.mp4's path and title and moved.mp4 is recorded as
+	// a copy rather than a move (CORE-2775).
+	if !hasSourceItemWithTitle(items, "first") || hasSourceItemWithTitle(items, "moved") {
+		t.Fatalf("sourceItems = %#v, want the Media titled from first.mp4, not its copy", items)
 	}
 	if !hasSourceItemWithTitle(items, "second") {
 		t.Fatalf("sourceItems missing second import: %#v", items)
@@ -81,8 +84,10 @@ func TestScanImportsFilesByContentFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrimaryMediaFile returned error: %v", err)
 	}
-	if file.Path != moved {
-		t.Fatalf("duplicate path = %q, want %q", file.Path, moved)
+	// first.mp4 is still on disk, so re-importing its copy does not move the
+	// recorded path (CORE-2775).
+	if file.Path != first {
+		t.Fatalf("duplicate path = %q, want %q", file.Path, first)
 	}
 	if first == second {
 		t.Fatal("test setup created identical paths")

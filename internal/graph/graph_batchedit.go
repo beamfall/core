@@ -42,7 +42,9 @@ func (h *Handler) batchEditPreview(ctx context.Context, scope auth.Scope, req re
 	if err != nil {
 		return nil, err
 	}
-	diffs, err := h.store.BatchEditPreview(ctx, items, scope.LibraryFilter(), h.batchFieldTypes)
+	// The preview resolves the apply's write scope, so it offers exactly
+	// the rows the apply would write.
+	diffs, err := h.store.BatchEditPreview(ctx, items, scope.LibraryWriteFilter(store.LibraryWriteManager), h.batchFieldTypes)
 	if err != nil {
 		return nil, err
 	}

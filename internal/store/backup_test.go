@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1527,5 +1528,153 @@ func assertNoPlaintextEncryptedBackupFiles(t *testing.T, root string) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Operators copy <dataDir>/backups off-host, so a migration must never stage a
+// plaintext SQLite copy there (CORE-0595).
+func TestPreMigrationSnapshotsStayOutOfBackupStaging(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	st, err := Open(ctx, dataDir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(filepath.Join(dataDir, "backups"), func(path string, entry fs.DirEntry, walkErr error) error {
+		if errors.Is(walkErr, fs.ErrNotExist) {
+			return nil
+		}
+		if walkErr != nil || !entry.Type().IsRegular() {
+			return walkErr
+		}
+		raw, err := os.ReadFile(path) //nolint:gosec // G304: path is under the test's t.TempDir data dir.
+		if err != nil {
+			return err
+		}
+		if bytes.HasPrefix(raw, []byte("SQLite format 3\x00")) {
+			t.Errorf("plaintext SQLite copy staged under backups/: %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotDir := filepath.Join(dataDir, ".pre-migration")
+	info, err := os.Stat(snapshotDir)
+	if err != nil {
+		t.Fatalf("pre-migration snapshot dir: %v", err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("pre-migration snapshot dir mode = %v, want 0700", info.Mode().Perm())
+	}
+	sessions := migrationSessionDirectories(t, snapshotDir)
+	if len(sessions) != 1 {
+		t.Fatalf("migration sessions = %v, want exactly one", sessions)
+	}
+	if err := VerifyMigrationSnapshot(ctx, filepath.Join(sessions[0], backupManifestBasename)); err != nil {
+		t.Fatalf("snapshot in the new location does not verify: %v", err)
+	}
+}
+
+// Snapshots written before CORE-0595 stay in backups/pre-migration as
+// rollback material: the restore hint still finds them and retention still
+// ages them out alongside snapshots in the new location.
+func TestPreMigrationLegacySnapshotsStayReadableAndRetained(t *testing.T) {
+	dataDir := migratedDataDir(t)
+	writeSession := func(dir, id string, day int) string {
+		t.Helper()
+		path := filepath.Join(dir, "session-"+id)
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(migrationSessionManifest{
+			Type:                       migrationSnapshotType,
+			RestoreInstructionsVersion: migrationSnapshotVersion,
+			SessionID:                  id,
+			CreatedAt:                  time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, backupManifestBasename), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	legacyDir := filepath.Join(dataDir, "backups", "pre-migration")
+	currentDir := filepath.Join(dataDir, ".pre-migration")
+	legacy := writeSession(legacyDir, "legacy", 1)
+	if got, cmd := newestLocalBackup(dataDir); got != filepath.Join(legacy, backupManifestBasename) || !strings.Contains(cmd, "--rollback-manifest") {
+		t.Fatalf("newest backup with only a legacy snapshot = %q (%q)", got, cmd)
+	}
+	prior := writeSession(currentDir, "prior", 2)
+	newest := writeSession(currentDir, "newest", 3)
+	if got, _ := newestLocalBackup(dataDir); got != filepath.Join(newest, backupManifestBasename) {
+		t.Fatalf("newest backup = %q, want the newest snapshot in the new location", got)
+	}
+	for boot := 1; boot <= migrationSnapshotSoakBoots; boot++ {
+		if err := recordSuccessfulMigrationBoot(dataDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("oldest (legacy) snapshot survived completed soak: %v", err)
+	}
+	for _, kept := range []string{prior, newest, filepath.Join(currentDir, migrationSoakStateFile)} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("retention lost %s: %v", kept, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(legacyDir, migrationSoakStateFile)); !os.IsNotExist(err) {
+		t.Fatalf("retention wrote soak state under backups/: %v", err)
+	}
+}
+
+// A migration interrupted before the upgrade resumes from the session
+// snapshot already in backups/pre-migration instead of writing a second
+// plaintext copy.
+func TestPreMigrationResumeReusesLegacySessionSnapshot(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	dbDir := filepath.Join(dataDir, "db")
+	if err := os.MkdirAll(dbDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	catalogPath := filepath.Join(dbDir, "catalog.db")
+	catalog, err := openSQLiteWriter(catalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := openSQLiteWriter(filepath.Join(dbDir, "events.db"))
+	if err != nil {
+		_ = catalog.Close()
+		t.Fatal(err)
+	}
+	currentDir := filepath.Join(dataDir, ".pre-migration")
+	migrateErr := migrate(ctx, slog.Default(), catalog, catalogPath, "catalog", catalogMigrations, "migrate/catalog", currentDir)
+	if err := errors.Join(migrateErr, catalog.Close(), events.Close()); err != nil {
+		t.Fatal(err)
+	}
+	// Model the pre-upgrade layout: the session snapshot sits in backups/.
+	legacyDir := filepath.Join(dataDir, "backups", "pre-migration")
+	if err := os.MkdirAll(filepath.Dir(legacyDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(currentDir, legacyDir); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := Open(ctx, dataDir, Options{})
+	if err != nil {
+		t.Fatalf("resume with a legacy session snapshot: %v", err)
+	}
+	defer resumed.Close()
+	if sessions := migrationSessionDirectories(t, legacyDir); len(sessions) != 1 {
+		t.Fatalf("legacy sessions = %v, want the original one left in place", sessions)
+	}
+	if entries, err := os.ReadDir(currentDir); err != nil || len(entries) != 0 {
+		t.Fatalf("resume wrote a second plaintext copy: entries=%v err=%v", entries, err)
 	}
 }

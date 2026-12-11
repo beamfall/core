@@ -1177,7 +1177,7 @@ func (s *Store) EncryptedLibraryBackupRotationArtifacts(ctx context.Context, lib
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	if sessions, err := migrationSnapshots(filepath.Join(root, "pre-migration")); err == nil {
+	if sessions, err := allMigrationSnapshots(s.dataDir); err == nil {
 		for _, session := range sessions {
 			for _, snapshot := range session.manifest.Databases {
 				if snapshot.Database != encryptedLibraryDBLabel || snapshot.LibraryID != string(libraryID) {

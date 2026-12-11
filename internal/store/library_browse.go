@@ -462,9 +462,7 @@ func libraryVisibleMediaClause(libraryColumn string, visible []LibraryID, certif
 	certClause, certArgs := certify()
 	args = append(args, certArgs...)
 	return libraryColumn + ` IN (` + sqlPlaceholders(len(visible)) + `)
-		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + `
-		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
-		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))` + certClause, args
+		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + mediaPresentClause + certClause, args
 }
 
 // libraryBrowseUnmutedLocked applies the per-Profile Mute predicate to the

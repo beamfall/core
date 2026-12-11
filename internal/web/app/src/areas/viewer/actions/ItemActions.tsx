@@ -1,9 +1,19 @@
-import { Bookmark, BookmarkCheck, Circle, CircleCheck, Eye, EyeOff, Star } from "lucide-react";
+import {
+  Bookmark,
+  BookmarkCheck,
+  Circle,
+  CircleCheck,
+  Eye,
+  EyeOff,
+  Heart,
+  Star,
+} from "lucide-react";
 import { useEffect } from "react";
 import type { ItemTarget } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useItemHide } from "./hiddenItems";
 import { useItemActions } from "./useItemActions";
+import { useMediaFavorite } from "./useMediaFavorite";
 
 const STARS = [1, 2, 3, 4, 5];
 
@@ -24,6 +34,10 @@ interface ItemActionsProps {
    * than watches, such as a person or a category (CORE-3058).
    */
   watchActions?: boolean;
+  /** Offers a favourite toggle; applies to a Media target only (CORE-3727). */
+  favorite?: boolean;
+  /** The favourite when the page has already read it, so no second read is made. */
+  favorited?: boolean;
   className?: string;
   /** Told the watched state once it loads and whenever it changes. */
   onWatched?: (watched: boolean) => void;
@@ -52,6 +66,8 @@ function WatchActions({
   isAudio = false,
   bulk = false,
   hideTitle,
+  favorite = false,
+  favorited,
   className = "",
   onWatched,
 }: Omit<ItemActionsProps, "watchActions">) {
@@ -114,6 +130,9 @@ function WatchActions({
           </button>
         ))}
       </fieldset>
+      {favorite && "mediaID" in target && (
+        <FavoriteButton mediaID={target.mediaID} known={favorited} />
+      )}
       {hideTitle !== undefined && <HideButton target={target} title={hideTitle} />}
       {failed && (
         <span role="status" className="bf-item-actions-error">
@@ -126,6 +145,30 @@ function WatchActions({
         </button>
       )}
     </div>
+  );
+}
+
+function FavoriteButton({ mediaID, known }: { mediaID: string; known?: boolean }) {
+  const t = useT();
+  const { favorited, pending, failed, toggle } = useMediaFavorite(mediaID, { known });
+  return (
+    <>
+      <button
+        type="button"
+        className="bf-item-action"
+        aria-pressed={favorited ?? false}
+        disabled={pending || favorited === null}
+        onClick={() => void toggle()}
+      >
+        <Heart aria-hidden="true" fill={favorited ? "currentColor" : "none"} />
+        {t(favorited ? "imageViewerUnfavorite" : "imageViewerFavorite")}
+      </button>
+      {failed && (
+        <span role="status" className="bf-item-actions-error">
+          {t("itemActionFailed")}
+        </span>
+      )}
+    </>
   );
 }
 

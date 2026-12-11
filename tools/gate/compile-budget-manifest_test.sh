@@ -67,6 +67,7 @@ expected = {
     ("^FuzzDocumentNesting$", "./internal/graphquery/", "1", ""),
     ("^FuzzLocaleStringJSON$", "./internal/plugin/", "1", ""),
     ("^FuzzValidateBundleJSON$", "./internal/plugin/", "1", ""),
+    ("^FuzzParseRules$", "./internal/scan/scanignore/", "1", ""),
     ("^FuzzUnverifiedGrant$", "./internal/streamtoken/", "1", ""),
     ("^FuzzResolveJSONPath$", "./internal/scrape/", "1", ""),
     ("^FuzzResolveXMLPath$", "./internal/scrape/", "1", ""),

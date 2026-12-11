@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -1065,6 +1066,57 @@ func TestReplaceMediaRelationsRewritesNamedKindsOnly(t *testing.T) {
 	}
 	if got := ids("tagged"); len(got) != 1 || got[0] != "entity-c" {
 		t.Fatalf("rejected replace disturbed rows: %v", got)
+	}
+}
+
+// CORE-3021: the additive replace rewrites only the rows no writer owns. A
+// scraper's row survives even when the new rows leave it out, a new row never
+// takes a scraper's row over, and an operator lock still blocks.
+func TestReplaceUnwrittenMediaRelationsKeepsWrittenRows(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	for _, id := range []EntityID{"entity-a", "entity-b", "entity-c", "entity-d"} {
+		if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const scraper = "scraper:demo/item"
+	for _, relation := range []EntityRelation{
+		{FromEntityID: "entity-a", Name: "tagged", ToMediaID: "media-alpha"},
+		{FromEntityID: "entity-b", Name: "tagged", ToMediaID: "media-alpha", Writer: scraper},
+		{FromEntityID: "entity-c", Name: "tagged", ToMediaID: "media-alpha", Writer: scraper},
+	} {
+		if err := st.UpsertHydratedEntityRelation(ctx, relation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.ReplaceUnwrittenMediaRelations(ctx, "media-alpha", []EntityRelation{
+		{FromEntityID: "entity-c", Name: "tagged", ToMediaID: "media-alpha"},
+		{FromEntityID: "entity-d", Name: "tagged", ToMediaID: "media-alpha"},
+	}); err != nil {
+		t.Fatalf("ReplaceUnwrittenMediaRelations: %v", err)
+	}
+	rows, err := st.catalogR.QueryContext(ctx,
+		`SELECT from_entity_id, COALESCE(writer, '') FROM entity_relation WHERE relation = 'tagged' AND to_media_id = 'media-alpha'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[EntityID]string{}
+	for rows.Next() {
+		var id EntityID
+		var writer string
+		if err := rows.Scan(&id, &writer); err != nil {
+			t.Fatal(err)
+		}
+		got[id] = writer
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[EntityID]string{"entity-b": scraper, "entity-c": scraper, "entity-d": ""}
+	if !maps.Equal(got, want) {
+		t.Fatalf("tagged rows by writer = %v, want %v", got, want)
 	}
 }
 

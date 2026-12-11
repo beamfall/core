@@ -234,7 +234,7 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 
 	catalogPath := filepath.Join(dbDir, "catalog.db")
 	eventsPath := filepath.Join(dbDir, "events.db")
-	backupDir := filepath.Join(dataDir, "backups", "pre-migration")
+	backupDir := preMigrationSnapshotDir(dataDir)
 
 	st := &Store{
 		dataDir:                    dataDir,
@@ -1634,7 +1634,7 @@ func seedMediaClass(class MediaClass) MediaClass {
 
 // libraryColumns is the Library projection scanLibrary reads; it takes
 // libraryIconConfigPrefix as its one bind parameter.
-const libraryColumns = `id, title, plugin_id, is_restricted, preview_clips_enabled, ai_indexing_enabled, family_scope, custodial, encrypted, show_on_home,
+const libraryColumns = `id, title, plugin_id, is_restricted, preview_clips_enabled, ai_indexing_enabled, family_scope, custodial, encrypted, show_on_home, min_file_size,
 			COALESCE((SELECT value FROM server_config WHERE key = ? || library.id), '')`
 
 // scanLibrary reads one libraryColumns row, followed by any extra columns the
@@ -1643,7 +1643,7 @@ func scanLibrary(rows *sql.Rows, extra ...any) (Library, error) {
 	var library Library
 	var plugin sql.NullString
 	var restricted, previewClips, aiIndexing, custodial, encrypted, showOnHome int
-	dest := append([]any{&library.ID, &library.Title, &plugin, &restricted, &previewClips, &aiIndexing, &library.FamilyScope, &custodial, &encrypted, &showOnHome, &library.Icon}, extra...)
+	dest := append([]any{&library.ID, &library.Title, &plugin, &restricted, &previewClips, &aiIndexing, &library.FamilyScope, &custodial, &encrypted, &showOnHome, &library.MinFileSize, &library.Icon}, extra...)
 	if err := rows.Scan(dest...); err != nil {
 		return Library{}, err
 	}
@@ -2240,11 +2240,13 @@ func primaryMediaFileSQL(ctx context.Context, db *sql.DB, id MediaID) (MediaFile
 	// A Media may now have many files (Versions x Parts, ADR-0009 §2); the
 	// primary is the first in (version_label, part_ordinal) order — the default
 	// Version's first Part — so the choice is deterministic, not whichever row
-	// SQLite returns first.
+	// SQLite returns first. A still's motion Part is never the primary: while
+	// the still is missing the Media has none, so no reader serves the clip as
+	// the still (ADR-0045 A.2 §3).
 	err := db.QueryRowContext(ctx, `
 		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, last_seen_at_ms, size_bytes, mtime_ms
 		FROM media_file
-		WHERE media_id = ? AND missing_at_ms IS NULL
+		WHERE media_id = ? AND missing_at_ms IS NULL AND part_role = ''
 		ORDER BY version_label, part_ordinal
 		LIMIT 1
 	`, id).Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &lastSeen, &file.SizeBytes, &mtimeMS)
@@ -3179,19 +3181,83 @@ func (s *Store) upsertMediaFile(ctx context.Context, file MediaFile, now time.Ti
 		return err
 	}
 	defer tx.Rollback()
-	if err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
+	if _, err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) error {
+// mediaFileCopyRecordedTx reports whether path holds a further copy of the
+// bytes of a live file recorded at another path that is still on disk, and
+// returns that recorded path when it does (CORE-2775).
+func mediaFileCopyRecordedTx(ctx context.Context, tx *sql.Tx, fingerprint, path string) (string, bool, error) {
+	var recorded string
+	err := tx.QueryRowContext(ctx, `
+		SELECT path FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL
+	`, fingerprint).Scan(&recorded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil || recorded == path {
+		return "", false, err
+	}
+	info, err := os.Stat(recorded)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false, nil
+	}
+	return recorded, true, nil
+}
+
+// mediaFileCopyTx reports whether path holds a further copy of the bytes of
+// a live file recorded at another path that is still on disk. Such a path is
+// recorded in media_file_copy; a path whose recorded copy is gone is a move
+// and takes the row over (CORE-2775).
+func mediaFileCopyTx(ctx context.Context, tx *sql.Tx, fingerprint, path string) (bool, error) {
+	_, copied, err := mediaFileCopyRecordedTx(ctx, tx, fingerprint, path)
+	return copied, err
+}
+
+func recordMediaFileCopyTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO media_file_copy(path, content_fingerprint, size_bytes, mtime_ms, last_seen_at_ms)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET
+		  content_fingerprint = excluded.content_fingerprint,
+		  size_bytes = excluded.size_bytes,
+		  mtime_ms = excluded.mtime_ms,
+		  last_seen_at_ms = excluded.last_seen_at_ms
+	`, file.Path, file.ContentFingerprint, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(now))
+	return err
+}
+
+func deleteMediaFileCopyPathTx(ctx context.Context, tx *sql.Tx, path string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy_sidecar WHERE path = ?`, path); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM media_file_copy WHERE path = ?`, path)
+	return err
+}
+
+// upsertMediaFileTx records file at its path. Bytes already live at another
+// path that still exists are recorded as a copy, leaving the row's path
+// alone; the result reports that (CORE-2775).
+func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
 		SET missing_at_ms = ?
 		WHERE path = ? AND content_fingerprint <> ? AND missing_at_ms IS NULL
 	`, timeToMillis(now), file.Path, file.ContentFingerprint); err != nil {
-		return err
+		return false, err
+	}
+	copied, err := mediaFileCopyTx(ctx, tx, file.ContentFingerprint, file.Path)
+	if err != nil {
+		return false, err
+	}
+	if copied {
+		return true, recordMediaFileCopyTx(ctx, tx, file, now)
+	}
+	if err := deleteMediaFileCopyPathTx(ctx, tx, file.Path); err != nil {
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO media_file(id, content_fingerprint, media_id, path, oshash, phash, size_bytes, mtime_ms, missing_at_ms, last_seen_at_ms)
@@ -3210,9 +3276,9 @@ func upsertMediaFileTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time
 		  missing_at_ms = NULL,
 		  last_seen_at_ms = excluded.last_seen_at_ms
 	`, file.ContentFingerprint, file.ContentFingerprint, file.MediaID, file.Path, file.OSHash, file.PHash, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(now)); err != nil {
-		return err
+		return false, err
 	}
-	return nil
+	return false, nil
 }
 
 // replaceMediaFileInventoryTx full-replaces the per-stream inventory and font
@@ -3286,6 +3352,35 @@ func mediaFileSidecarCaptionsFromPlane(ctx context.Context, db *sql.DB, fingerpr
 		WHERE content_fingerprint = ?
 		ORDER BY rel_path
 	`, fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var captions []MediaFileSidecarCaption
+	for rows.Next() {
+		var c MediaFileSidecarCaption
+		var isForced, isSDH int
+		if err := rows.Scan(&c.RelPath, &c.Kind, &c.Format, &c.Language, &isForced, &isSDH); err != nil {
+			return nil, err
+		}
+		c.Forced = isForced != 0
+		c.SDH = isSDH != 0
+		captions = append(captions, c)
+	}
+	return captions, rows.Err()
+}
+
+func (s *Store) mediaFileCopySidecarsSQL(ctx context.Context, path string) ([]MediaFileSidecarCaption, error) {
+	return mediaFileCopySidecarsFromPlane(ctx, s.catalogR, path)
+}
+
+func mediaFileCopySidecarsFromPlane(ctx context.Context, db *sql.DB, path string) ([]MediaFileSidecarCaption, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT rel_path, kind, format, language, is_forced, is_sdh
+		FROM media_file_copy_sidecar
+		WHERE path = ?
+		ORDER BY rel_path
+	`, path)
 	if err != nil {
 		return nil, err
 	}
@@ -3384,6 +3479,32 @@ func replaceMediaFileSidecarsTx(ctx context.Context, tx *sql.Tx, fingerprint str
 			  kind = excluded.kind, format = excluded.format, language = excluded.language,
 			  is_forced = excluded.is_forced, is_sdh = excluded.is_sdh
 		`, fingerprint, sc.RelPath, kind, sc.Format, sc.Language, boolInt(sc.Forced), boolInt(sc.SDH)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replaceMediaFileCopySidecarsTx full-replaces the sidecar rows for one copy
+// path in media_file_copy_sidecar: delete-then-insert, matching
+// replaceMediaFileSidecarsTx (CORE-4299).
+func replaceMediaFileCopySidecarsTx(ctx context.Context, tx *sql.Tx, path string, sidecars []MediaFileSidecarCaption) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM media_file_copy_sidecar WHERE path = ?", path); err != nil {
+		return err
+	}
+	for _, sc := range sidecars {
+		kind := sc.Kind
+		if kind == "" {
+			kind = SidecarKindCaption
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO media_file_copy_sidecar(
+			  path, rel_path, kind, format, language, is_forced, is_sdh)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(path, rel_path) DO UPDATE SET
+			  kind = excluded.kind, format = excluded.format, language = excluded.language,
+			  is_forced = excluded.is_forced, is_sdh = excluded.is_sdh
+		`, path, sc.RelPath, kind, sc.Format, sc.Language, boolInt(sc.Forced), boolInt(sc.SDH)); err != nil {
 			return err
 		}
 	}
@@ -3559,8 +3680,17 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		keepTitle = first != "" && first != imported.ContentFingerprint
 		keepProbeFacts = keepTitle || (first != "" && imported.KeepProbeFacts)
 	}
-	if boundEntry {
+	// A further copy of bytes already live elsewhere leaves the Media as the
+	// recorded copy describes it (CORE-2775).
+	copied, err := mediaFileCopyTx(ctx, tx, imported.ContentFingerprint, imported.Path)
+	if err != nil {
+		return Media{}, MediaFile{}, false, nil, err
+	}
+	if boundEntry || copied {
 		keepTitle = true
+	}
+	if copied {
+		keepProbeFacts = true
 	}
 	if boundEntry {
 		// The downloaded file replaces the range cache a stream of the entry
@@ -3588,7 +3718,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		ModTime:            imported.ModTime,
 		LastSeenAt:         now,
 	}
-	if err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
+	if _, err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
 		return Media{}, MediaFile{}, false, nil, err
 	}
 	if !strings.HasPrefix(imported.ContentFingerprint, "sha256:") {
@@ -3630,9 +3760,18 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	// refresh — a removed sidecar drops, a new one appears). A nil slice (the
 	// cheap-triple fast-path, which does not re-walk the directory) leaves the
 	// stored sidecars intact, like the empty-never-clobbers inventory above.
+	// Sidecar paths are relative to the file's folder, so a further copy stores
+	// its own sidecars against its path in media_file_copy_sidecar, while the
+	// recorded copy keeps its sidecars in media_file_sidecar_caption (CORE-4299).
 	if imported.Sidecars != nil {
-		if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
-			return Media{}, MediaFile{}, false, nil, err
+		if copied {
+			if err := replaceMediaFileCopySidecarsTx(ctx, tx, imported.Path, imported.Sidecars); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
+		} else {
+			if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
+				return Media{}, MediaFile{}, false, nil, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -4121,7 +4260,8 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 			ModTime:            imported.ModTime,
 			LastSeenAt:         now,
 		}
-		if err := upsertMediaFilePartTx(ctx, tx, file, now); err != nil {
+		recordedPath, copied, err := upsertMediaFilePartTx(ctx, tx, file, now)
+		if err != nil {
 			return Media{}, nil, false, nil, err
 		}
 		if imported.Streams != nil || imported.FontAttachments != nil {
@@ -4130,9 +4270,18 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 			}
 		}
 		if imported.Sidecars != nil {
-			if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
-				return Media{}, nil, false, nil, err
+			if copied {
+				if err := replaceMediaFileCopySidecarsTx(ctx, tx, imported.Path, imported.Sidecars); err != nil {
+					return Media{}, nil, false, nil, err
+				}
+			} else {
+				if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
+					return Media{}, nil, false, nil, err
+				}
 			}
+		}
+		if copied {
+			file.Path = recordedPath
 		}
 		files = append(files, file)
 	}
@@ -4286,13 +4435,23 @@ func mediaPartFingerprintsTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, o
 	return fingerprints, rows.Err()
 }
 
-func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) error {
+func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) (string, bool, error) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
 		SET missing_at_ms = ?
 		WHERE path = ? AND content_fingerprint <> ? AND missing_at_ms IS NULL
 	`, timeToMillis(now), file.Path, file.ContentFingerprint); err != nil {
-		return err
+		return "", false, err
+	}
+	recorded, copied, err := mediaFileCopyRecordedTx(ctx, tx, file.ContentFingerprint, file.Path)
+	if err != nil {
+		return "", false, err
+	}
+	if copied {
+		return recorded, true, recordMediaFileCopyTx(ctx, tx, file, now)
+	}
+	if err := deleteMediaFileCopyPathTx(ctx, tx, file.Path); err != nil {
+		return "", false, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE media_file
@@ -4300,7 +4459,7 @@ func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now 
 		WHERE media_id = ? AND version_label = ? AND part_ordinal = ?
 		  AND content_fingerprint <> ? AND missing_at_ms IS NULL
 	`, timeToMillis(now), file.MediaID, file.VersionLabel, file.PartOrdinal, file.ContentFingerprint); err != nil {
-		return err
+		return "", false, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO media_file(id, content_fingerprint, media_id, path, version_label, part_ordinal, oshash, phash, size_bytes, mtime_ms, missing_at_ms, last_seen_at_ms)
@@ -4317,9 +4476,9 @@ func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now 
 		  missing_at_ms = NULL,
 		  last_seen_at_ms = excluded.last_seen_at_ms
 	`, file.ContentFingerprint, file.ContentFingerprint, file.MediaID, file.Path, file.VersionLabel, file.PartOrdinal, file.OSHash, file.PHash, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(file.LastSeenAt)); err != nil {
-		return err
+		return "", false, err
 	}
-	return nil
+	return file.Path, false, nil
 }
 
 // addMediaFileVersionSQL inserts an additional file for an existing Media at a
@@ -4327,7 +4486,9 @@ func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now 
 // which only ever writes the default slot), this honours file.VersionLabel and
 // file.PartOrdinal, so a Media can hold many files. ON CONFLICT(content_
 // fingerprint) refreshes a re-scan of the same bytes in place — the same
-// content-identity keying as the import upsert. Optional per-stream inventory
+// content-identity keying as the import upsert. Bytes already live at another
+// path that still exists on disk are recorded in media_file_copy without
+// changing the stored media_file row (CORE-4298). Optional per-stream inventory
 // is full-replaced for the fingerprint like the import path.
 func (s *Store) addMediaFileVersionSQL(ctx context.Context, file MediaFile, streams []MediaFileStream) error {
 	plane, err := s.catalogPlaneForMediaLocked(ctx, file.MediaID)
@@ -4348,23 +4509,36 @@ func (s *Store) addMediaFileVersionSQL(ctx context.Context, file MediaFile, stre
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO media_file(id, content_fingerprint, media_id, path, version_label, part_ordinal, oshash, phash, size_bytes, mtime_ms, missing_at_ms, last_seen_at_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
-		ON CONFLICT(content_fingerprint) DO UPDATE SET
-		  media_id = excluded.media_id,
-		  path = excluded.path,
-		  version_label = excluded.version_label,
-		  part_ordinal = excluded.part_ordinal,
-		  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
-		  phash = CASE WHEN excluded.phash = '' THEN media_file.phash ELSE excluded.phash END,
-		  size_bytes = CASE WHEN excluded.size_bytes = 0 THEN media_file.size_bytes ELSE excluded.size_bytes END,
-		  mtime_ms = CASE WHEN excluded.mtime_ms = 0 THEN media_file.mtime_ms ELSE excluded.mtime_ms END,
-		  missing_at_ms = NULL,
-		  last_seen_at_ms = excluded.last_seen_at_ms
-	`, file.ContentFingerprint, file.ContentFingerprint, file.MediaID, file.Path, file.VersionLabel, file.PartOrdinal,
-		file.OSHash, file.PHash, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(file.LastSeenAt)); err != nil {
+	copied, err := mediaFileCopyTx(ctx, tx, file.ContentFingerprint, file.Path)
+	if err != nil {
 		return err
+	}
+	if copied {
+		if err := recordMediaFileCopyTx(ctx, tx, file, file.LastSeenAt); err != nil {
+			return err
+		}
+	} else {
+		if err := deleteMediaFileCopyPathTx(ctx, tx, file.Path); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO media_file(id, content_fingerprint, media_id, path, version_label, part_ordinal, oshash, phash, size_bytes, mtime_ms, missing_at_ms, last_seen_at_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+			ON CONFLICT(content_fingerprint) DO UPDATE SET
+			  media_id = excluded.media_id,
+			  path = excluded.path,
+			  version_label = excluded.version_label,
+			  part_ordinal = excluded.part_ordinal,
+			  oshash = CASE WHEN excluded.oshash = '' THEN media_file.oshash ELSE excluded.oshash END,
+			  phash = CASE WHEN excluded.phash = '' THEN media_file.phash ELSE excluded.phash END,
+			  size_bytes = CASE WHEN excluded.size_bytes = 0 THEN media_file.size_bytes ELSE excluded.size_bytes END,
+			  mtime_ms = CASE WHEN excluded.mtime_ms = 0 THEN media_file.mtime_ms ELSE excluded.mtime_ms END,
+			  missing_at_ms = NULL,
+			  last_seen_at_ms = excluded.last_seen_at_ms
+		`, file.ContentFingerprint, file.ContentFingerprint, file.MediaID, file.Path, file.VersionLabel, file.PartOrdinal,
+			file.OSHash, file.PHash, file.SizeBytes, mediaFileTimeToMillis(file.ModTime), timeToMillis(file.LastSeenAt)); err != nil {
+			return err
+		}
 	}
 	if streams != nil {
 		if err := replaceMediaFileInventoryTx(ctx, tx, plane.encrypted, file.ContentFingerprint, streams, nil); err != nil {
@@ -4613,9 +4787,16 @@ func allItemsFrom(ctx context.Context, reader *sql.DB, visible []LibraryID, sour
 }
 
 func allItemsSelection(visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
-	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible))
-	for i, id := range visible {
+	return allItemsLibrarySelection(visible, visible, source, certClause, certArgs)
+}
+
+// allItemsLibrarySelection is allItemsSelection over the Media of libraries,
+// a subset of visible. Entity filters and roll-ups still read every visible
+// Library, so a split selection is only valid where no roll-up applies.
+func allItemsLibrarySelection(libraries, visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
+	placeholders := make([]string, len(libraries))
+	args := make([]any, 0, len(libraries))
+	for i, id := range libraries {
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
@@ -4632,12 +4813,17 @@ func allItemsSelection(visible []LibraryID, source SourceQuery, certClause strin
 		FROM media m
 		WHERE m.library_id IN (` + strings.Join(placeholders, ", ") + `)
 		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause
-	rollUp := source.RollUp
-	if rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0) {
+	if rollUp := source.RollUp; rollUpApplies(rollUp) {
 		statement, rollUpArgs := containerRollUpSQL(matched, rollUp, placeholders, visible)
 		return statement, append(args, rollUpArgs...), nil
 	}
 	return `SELECT matched.*, '' AS members FROM (` + matched + `) matched`, args, nil
+}
+
+// rollUpApplies reports whether an all-items selection lists rolled-up
+// container members as their parent Entity.
+func rollUpApplies(rollUp *ContainerRollUp) bool {
+	return rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0)
 }
 
 // randomItemsSQL backs the "random" Source kind: a seeded shuffle

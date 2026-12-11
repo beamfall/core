@@ -255,6 +255,25 @@ func TestSegmentArgsKeepPrimingOmitsZeroSeek(t *testing.T) {
 	}
 }
 
+func TestSegmentArgsPrimedRestartSeeksToWholeFrame(t *testing.T) {
+	audio := Rendition{AudioOnly: true, AudioCodec: "aac", AudioChannels: 2, KeepPriming: true, PrimedSampleRate: 44100}
+	if args := hlsSegmentArgs("/lib/a.m4a", "/d", 1, 4, audio); !containsPair(args, "-ss", "3.993832") || !containsPair(args, "-output_ts_offset", "4") {
+		t.Fatalf("primed restart must seek to 3.993832 (176128/44100 s) with output offset 4: %q", args)
+	}
+	if args := hlsSegmentArgs("/lib/a.m4a", "/d", 0, 4, audio); slices.Contains(args, "-ss") {
+		t.Fatalf("segment 0 with KeepPriming and PrimedSampleRate must still omit -ss: %q", args)
+	}
+	noRate := audio
+	noRate.PrimedSampleRate = 0
+	if args := hlsSegmentArgs("/lib/a.m4a", "/d", 1, 4, noRate); !containsPair(args, "-ss", "4") || !containsPair(args, "-output_ts_offset", "4") {
+		t.Fatalf("without PrimedSampleRate restart keeps -ss 4: %q", args)
+	}
+	adjusted := audio.WithAudioAdjust(AudioAdjust{Tempo: 1.5})
+	if args := hlsSegmentArgs("/lib/a.m4a", "/d", 1, 4, adjusted); !containsPair(args, "-ss", "6") || !containsPair(args, "-output_ts_offset", "4") {
+		t.Fatalf("with AudioAdjust restart uses adjusted seek: %q", args)
+	}
+}
+
 // TestProbeGaplessRealEncodes encodes one tone with each gapless-declaring
 // encoder FFmpeg ships and checks the probe reports the delay, the padding
 // and the exact content length.

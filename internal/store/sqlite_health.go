@@ -114,9 +114,9 @@ func isSQLiteCorruption(err error) bool {
 	return false
 }
 
-// newestLocalBackup returns the newest restorable backup under
-// <dataDir>/backups — a published Backup Set or a pre-migration session
-// snapshot — and the offline `beamfall restore` command for it. Both restore
+// newestLocalBackup returns the newest restorable local backup — a published
+// Backup Set under <dataDir>/backups or a pre-migration session snapshot in
+// either snapshot location — and the offline `beamfall restore` command for it. Both restore
 // paths keep the replaced (damaged) data beside the restored copy. Empty
 // strings mean no local backup was found.
 func newestLocalBackup(dataDir string) (string, string) {
@@ -148,7 +148,7 @@ func newestLocalBackup(dataDir string) (string, string) {
 			newestAt, newestPath, newestCmd = at, manifest, cmd
 		}
 	}
-	if sessions, err := migrationSnapshots(filepath.Join(root, "pre-migration")); err == nil && len(sessions) > 0 {
+	if sessions, err := allMigrationSnapshots(dataDir); err == nil && len(sessions) > 0 {
 		latest := sessions[len(sessions)-1]
 		if latest.createdAt.After(newestAt) {
 			manifest := filepath.Join(latest.path, backupManifestBasename)

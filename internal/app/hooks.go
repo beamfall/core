@@ -23,6 +23,7 @@ import (
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/subtitlesearch"
 	"github.com/beamfall/core/internal/webhook"
+	sdk "github.com/beamfall/plugin-sdk"
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
 )
 
@@ -36,6 +37,7 @@ type Hooks struct {
 	LocalExtractors                map[string][]scan.LocalExtractor
 	HydrationMappers               map[string]HydrationMapper
 	EntityPosterRules              []EntityPosterRule
+	FolderOwnerRules               []FolderOwnerRule
 	EntityBrowseRules              []EntityBrowseRule
 	EntityGroupRules               []EntityGroupRule
 	EntityEnrichments              []EntityEnrichment
@@ -64,6 +66,11 @@ type Hooks struct {
 	// and its existing SSRF-gated document fetcher; only the builder interprets
 	// plugin-domain fields. App Store builds compile no such builder.
 	LiveSourceProviderBuilders map[string]LiveSourceProviderBuilder
+	// LibrarySetupHooks are compiled plugin values keyed by plugin ID. Core
+	// finds an optional sdk.LibrarySetupValidator and sdk.LibrarySetupApplier
+	// on each by type assertion (ADR-0248 D3). One is used only while its
+	// plugin is active.
+	LibrarySetupHooks map[string]any
 }
 
 // SubtitleProviderHook contributes an online subtitle search provider.
@@ -431,6 +438,19 @@ func activeSubtitleProviders(registry *plugin.Registry, hooks []SubtitleProvider
 			continue
 		}
 		out = append(out, hook.Registration)
+	}
+	return out
+}
+
+func activeLibrarySetupHooks(registry *plugin.Registry, hooks map[string]any) map[string]any {
+	out := map[string]any{}
+	for pluginID, hook := range hooks {
+		_, validates := hook.(sdk.LibrarySetupValidator)
+		_, applies := hook.(sdk.LibrarySetupApplier)
+		if (!validates && !applies) || !hookPluginActive(registry, pluginID) {
+			continue
+		}
+		out[pluginID] = hook
 	}
 	return out
 }

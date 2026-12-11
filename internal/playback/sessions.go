@@ -738,6 +738,10 @@ func IsAudioCopyArtifact(name string) bool {
 }
 
 func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
+	primedSampleRate := 0
+	if h.primed.segments > 0 {
+		primedSampleRate = h.primed.sampleRate
+	}
 	rendition := ffmpeg.Rendition{
 		Height:           rung.Height,
 		VideoCodec:       rung.Codec,
@@ -749,6 +753,7 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		AudioStreamIndex: h.audioStreamIndex,
 		AudioOnly:        rung.AudioOnly,
 		KeepPriming:      h.audioSource,
+		PrimedSampleRate: primedSampleRate,
 		ColorTransfer:    h.sourceVideo.ColorTransfer,
 		ColorPrimaries:   h.sourceVideo.ColorPrimaries,
 		DoViProfile:      h.sourceVideo.DoViProfile,
@@ -829,6 +834,9 @@ type Sessions struct {
 	durationFlights   map[string]*durationFlight
 	matchDurationFile func(context.Context, string, string, string) (bool, error)
 	recordDuration    func(context.Context, store.LibraryID, store.MediaID, string, string, int) (bool, error)
+	// legacyVerifying counts running full-hash verifications of legacy
+	// sha256 fingerprints, bounded by legacyDurationVerifyLimit.
+	legacyVerifying   int
 	incompleteSources incompleteSourceCache
 	sourceOwners      map[sourceOwnerKey]*sourceGenerationOwner
 	sourceClaimOrder  uint64
@@ -3063,14 +3071,15 @@ type primedGrid struct {
 	tailSeconds    float64
 	decodedSamples int64
 	gridSamples    int64
+	sampleRate     int
 }
 
 // restartSegment returns the segment a primed encode asked to start at
 // segment must start from so it still writes the advertised tail. An encode
-// started past segment zero seeks, primes afresh and counts its frames from
-// its own start, so it can end a segment short of a grid laid out from zero;
-// starting it earlier writes the tail, and segments past the playlist are
-// never requested.
+// started past segment zero seeks back to a whole AAC frame (CORE-1856),
+// primes afresh and counts its frames from its own output offset; a start at
+// or past the last decoded sample writes no frames at all, so starting it
+// earlier writes the tail, and segments past the playlist are never requested.
 func (g primedGrid) restartSegment(segment int) int {
 	if g.segments <= 0 || g.gridSamples <= 0 || segment <= 0 || segment >= g.segments {
 		return segment
@@ -3082,7 +3091,8 @@ func (g primedGrid) restartSegment(segment int) int {
 		if start >= g.decodedSamples {
 			continue
 		}
-		frames := (aacEncoderDelaySamples + g.decodedSamples - start + aacFrameSamples - 1) / aacFrameSamples
+		seek := start / aacFrameSamples * aacFrameSamples
+		frames := (aacEncoderDelaySamples + g.decodedSamples - seek + aacFrameSamples - 1) / aacFrameSamples
 		if int((start+(frames-1)*aacFrameSamples)/g.gridSamples)+1 >= g.segments {
 			return j
 		}
@@ -3112,6 +3122,7 @@ func primedAACGrid(source store.MediaFileStream, audioProfile ffmpeg.AudioProfil
 		tailSeconds:    float64((frames-tailFirstFrame)*aacFrameSamples) / float64(rate),
 		decodedSamples: source.DecodedSamples,
 		gridSamples:    gridSamples,
+		sampleRate:     source.SampleRate,
 	}
 }
 

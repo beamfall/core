@@ -758,7 +758,29 @@ func (s *Store) enqueueJobSQL(ctx context.Context, job Job) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	return job, s.commitOutboxTx(tx)
+	if err := s.commitOutboxTx(tx); err != nil {
+		return Job{}, err
+	}
+	s.notifyJobEnqueued()
+	return job, nil
+}
+
+// SetJobEnqueueObserver registers the one hook that runs after any job row
+// commits, whichever caller enqueued it (CORE-0607). The app wires it to the
+// claimer wake so a new job never waits for the safety poll. Rejected or failed
+// enqueues do not call it. Pass nil to clear.
+func (s *Store) SetJobEnqueueObserver(observe func()) {
+	if observe == nil {
+		s.jobEnqueueObserver.Store(nil)
+		return
+	}
+	s.jobEnqueueObserver.Store(&observe)
+}
+
+func (s *Store) notifyJobEnqueued() {
+	if observe := s.jobEnqueueObserver.Load(); observe != nil {
+		(*observe)()
+	}
 }
 
 // enqueueJobTx inserts a normalized new job inside the caller's transaction,

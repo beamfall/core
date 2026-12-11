@@ -213,6 +213,12 @@ func (f *fakeHydrationStore) ReplaceMediaRelations(_ context.Context, mediaID st
 	return nil
 }
 
+// ReplaceUnwrittenMediaRelations: the fake records no writers, so it
+// replaces like ReplaceMediaRelations.
+func (f *fakeHydrationStore) ReplaceUnwrittenMediaRelations(ctx context.Context, mediaID store.MediaID, relations []store.EntityRelation) error {
+	return f.ReplaceMediaRelations(ctx, mediaID, relations)
+}
+
 func (f *fakeHydrationStore) AddMediaExternalID(_ context.Context, mediaID store.MediaID, scheme, value string) error {
 	f.externals = append(f.externals, struct {
 		media  store.MediaID
@@ -1094,6 +1100,12 @@ func (r *rendezvousHydrationStore) ReplaceMediaRelations(ctx context.Context, me
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.inner.ReplaceMediaRelations(ctx, mediaID, relations)
+}
+
+func (r *rendezvousHydrationStore) ReplaceUnwrittenMediaRelations(ctx context.Context, mediaID store.MediaID, relations []store.EntityRelation) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inner.ReplaceUnwrittenMediaRelations(ctx, mediaID, relations)
 }
 
 func (r *rendezvousHydrationStore) AddMediaExternalID(ctx context.Context, mediaID store.MediaID, scheme, value string) error {

@@ -236,15 +236,16 @@ func TestLayoutCursorMergeStopsAtFilteredPage(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	var heads layoutCursorHeap
-	// The streams interleave on the relation key. Reading a third batch
-	// encounters an invalid row, since the requested page fills in the second.
+	// The streams interleave on the relation key. Batches start at the
+	// requested window and double after rejections. Reading past the batch
+	// that fills the page encounters an invalid row.
 	for start, library := range []string{"public", "protected"} {
 		rows, err := db.QueryContext(t.Context(), `
 			WITH RECURSIVE sequence(i) AS (
-				SELECT ? UNION ALL SELECT i + 2 FROM sequence WHERE i < 1002
+				SELECT ? UNION ALL SELECT i + 2 FROM sequence WHERE i < 1012
 			)
 			SELECT printf('%04d', i), 'media', 'Title', ?,
-			       CASE WHEN i >= 1002 THEN 'unread' ELSE 1 END, '', 'title', 0, 0, '', i
+			       CASE WHEN i >= 1012 THEN 'unread' ELSE 1 END, '', 'title', 0, 0, '', i
 			FROM sequence
 		`, start, library)
 		if err != nil {
@@ -269,7 +270,7 @@ func TestLayoutCursorMergeStopsAtFilteredPage(t *testing.T) {
 			return item.ID != "0501" && item.ID < "0997"
 		}), nil
 	}, 1, 1)
-	if err != nil || !slices.Equal(sizes, []int{500, 500}) || len(page) != 1 || page[0].ID != "0997" {
+	if err != nil || !slices.Equal(sizes, []int{2, 4, 8, 16, 32, 64, 128, 256, 500}) || len(page) != 1 || page[0].ID != "0997" {
 		t.Fatalf("batch sizes %v, page %v, err %v", sizes, page, err)
 	}
 }

@@ -268,7 +268,19 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if archived != "" {
+		rebound := false
+		if archived == "" && plane.encrypted {
+			if archived, path, err = unfollowedSubscriptionMediaTx(ctx, tx, subscription, guid); err != nil {
+				return nil, nil, nil, err
+			}
+			rebound = archived != ""
+		}
+		if rebound && path == "" {
+			row.MediaID = archived
+			if queued[guid] {
+				row.DownloadState = EntryDownloadQueued
+			}
+		} else if archived != "" {
 			row.MediaID, row.DownloadState, row.DownloadPath, row.Downloaded = archived, EntryDownloadDownloaded, path, true
 		} else {
 			if queued[guid] {
@@ -297,6 +309,11 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 			row.DownloadState, row.DownloadPath); err != nil {
 			return nil, nil, nil, err
 		}
+		if rebound {
+			if err := rebindUnfollowedSubscriptionMediaTx(ctx, tx, subscription.ID, row, entry); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 		created = append(created, row)
 	}
 	// Callers see the feed's own order regardless of insertion order.
@@ -312,14 +329,20 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogP
 		}
 	}
 	var pushes []Notification
+	var notified []ProfileID
 	if notify {
-		pushes, err = s.recordSubscriptionNotifications(ctx, tx, subscription, created, minted, now, resolveCertification)
+		pushes, notified, err = s.recordSubscriptionNotifications(ctx, tx, subscription, created, minted, now, resolveCertification)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, nil, err
+	}
+	for _, recipient := range notified {
+		if eventErr := s.appendNotificationEventLocked(ctx, recipient, now); eventErr != nil {
+			slog.Warn("notification invalidation outbox event append failed", "profile", recipient, "error", eventErr)
+		}
 	}
 	return created, minted, pushes, nil
 }
@@ -479,6 +502,49 @@ func archivedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, subscription S
 		return "", "", nil
 	}
 	return mediaID, path, err
+}
+
+// unfollowedSubscriptionMediaTx finds the Media an earlier follow of this
+// Library left for guid on an Encrypted Library's plane (CORE-3045): the plane
+// has no trash, so an unfollow keeps the entry Media, file-less or not, with
+// its play state, and a re-follow rebinds it instead of minting a duplicate.
+// The match is the entry's feed-guid External ID on a Media of this Library
+// that no catalogue entry names; it is read inside the plane transaction and
+// never leaves the plane. path is the Media's live file, or "" for none.
+func unfollowedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, subscription Subscription, guid string) (MediaID, string, error) {
+	var mediaID MediaID
+	var path string
+	err := tx.QueryRowContext(ctx, `
+		SELECT m.id, COALESCE((SELECT mf.path FROM media_file mf
+		    WHERE mf.media_id = m.id AND mf.missing_at_ms IS NULL AND mf.provisional = 0
+		    ORDER BY mf.path LIMIT 1), '') AS live_path
+		FROM media_external_id x JOIN media m ON m.id = x.media_id
+		WHERE x.scheme = ? AND x.value = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM subscription_entry se WHERE se.media_id = m.id)
+		ORDER BY live_path = '', m.id
+		LIMIT 1
+	`, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid), subscription.LibraryID).Scan(&mediaID, &path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return mediaID, path, err
+}
+
+// rebindUnfollowedSubscriptionMediaTx refreshes a rebound Media from the feed
+// and, when it holds a downloaded file, records the receipt so the new
+// Subscription treats the entry as already downloaded.
+func rebindUnfollowedSubscriptionMediaTx(ctx context.Context, tx *sql.Tx, id SubscriptionID, row SubscriptionEntry, entry FeedCatalogEntry) error {
+	if err := refreshSubscriptionEntryTx(ctx, tx, id, row.GUID, row.MediaID, row.Title, entry); err != nil {
+		return err
+	}
+	if row.DownloadPath == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO subscription_seen_entry(subscription_id, guid, seen_at_ms, path, feed_position)
+		VALUES (?, ?, ?, ?, ?)
+	`, id, row.GUID, row.FirstSeenAt.UnixMilli(), row.DownloadPath, row.FeedPosition)
+	return err
 }
 
 // insertSubscriptionEntryMediaTx creates the entry's file-less Media and its

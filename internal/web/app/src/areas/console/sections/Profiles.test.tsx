@@ -435,4 +435,70 @@ describe("Console Profiles lane", () => {
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
+
+  it("offers the Entry PIN dialog after creating an adult Profile and refetches on save", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchProfilesAdmin)
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce([...rows, { ...salon, entryPinSet: false }])
+      .mockResolvedValueOnce([...rows, { ...salon, entryPinSet: true }]);
+    renderSection();
+    await screen.findByDisplayValue("Owner");
+
+    await user.type(screen.getAllByLabelText("Profile name")[0], "Salon");
+    await user.click(screen.getByRole("button", { name: "Create profile" }));
+    expect(createProfile).toHaveBeenCalledWith("Salon", "adult");
+
+    const dialog = await screen.findByRole("dialog", { name: "Entry PIN for Salon" });
+    const setup = within(dialog);
+    await user.type(setup.getByLabelText("New PIN"), "2468");
+    await user.type(setup.getByLabelText("Confirm PIN"), "2468");
+    await user.click(setup.getByRole("button", { name: "Set PIN" }));
+
+    expect(setProfileEntryPin).toHaveBeenCalledWith("p3", "2468", undefined);
+    await waitFor(() => expect(fetchProfilesAdmin).toHaveBeenCalledTimes(3));
+    expect(
+      screen.queryByText("Set an Entry PIN before anyone can switch to this Profile."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves a newly created adult Profile in place when the Entry PIN dialog is cancelled", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchProfilesAdmin)
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce([...rows, { ...salon, entryPinSet: false }]);
+    renderSection();
+    await screen.findByDisplayValue("Owner");
+
+    await user.type(screen.getAllByLabelText("Profile name")[0], "Salon");
+    await user.click(screen.getByRole("button", { name: "Create profile" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Entry PIN for Salon" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    expect(disableProfile).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Salon")).toBeInTheDocument();
+    expect(
+      screen.getByText("Set an Entry PIN before anyone can switch to this Profile."),
+    ).toBeInTheDocument();
+  });
+
+  it("notes adult Profiles without an Entry PIN, and not adults with a PIN or managed Profiles", async () => {
+    vi.mocked(fetchProfilesAdmin).mockResolvedValueOnce([
+      { ...rows[0], entryPinSet: true },
+      rows[1],
+      { ...salon, entryPinSet: false },
+    ]);
+    renderSection();
+    const salonRow = (await screen.findByDisplayValue("Salon")).closest("li");
+    const ownerRow = screen.getByDisplayValue("Owner").closest("li");
+    const kidRow = screen.getByDisplayValue("Kid").closest("li");
+    if (!salonRow || !ownerRow || !kidRow) throw new Error("expected profile rows");
+
+    const note = "Set an Entry PIN before anyone can switch to this Profile.";
+    expect(within(salonRow).getByText(note)).toBeInTheDocument();
+    expect(within(ownerRow).queryByText(note)).not.toBeInTheDocument();
+    expect(within(kidRow).queryByText(note)).not.toBeInTheDocument();
+  });
 });

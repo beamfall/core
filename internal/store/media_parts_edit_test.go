@@ -215,3 +215,31 @@ func TestReorderPartsChangesPlaybackOrderAndUndoes(t *testing.T) {
 		t.Fatalf("Parts after reorder undo = %v", got)
 	}
 }
+
+// TestCombineMediaMapsLastSourceResumeWithUnknownRuntime: a source's resume
+// point needs only the runtimes before it, so the last source maps onto the
+// combined timeline even when its own runtime is not yet measured.
+func TestCombineMediaMapsLastSourceResumeWithUnknownRuntime(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	disc1, disc2, _, _ := partEditFixture(t, st)
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET duration_seconds = 0 WHERE id = ?`, disc2); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+		ProfileID: "profile-default", MediaID: disc2, PositionSeconds: 600, DurationSeconds: 2400,
+	}, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CombineMedia(ctx, disc1, []MediaID{disc2}, filter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	progress, ok, err := st.PlaybackProgressFor(ctx, "profile-default", disc1)
+	if err != nil || !ok {
+		t.Fatalf("combined progress ok=%v err=%v; the resume point was dropped", ok, err)
+	}
+	if progress.PositionSeconds != 3600 || progress.Watched || progress.DurationSeconds != 0 && progress.DurationSeconds < progress.PositionSeconds {
+		t.Fatalf("mapped resume = %+v, want position 3600 (3000 + 600), not watched, no runtime shorter than the position", progress)
+	}
+}

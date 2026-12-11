@@ -314,6 +314,9 @@ func renderNodeReports(nodes []ffmpeg.RenderNode) []config.RenderNodeReport {
 // executable composition root; callers that need only declarative bundles may
 // omit it. More than one Hooks value is invalid.
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []plugin.Bundle, hookValues ...Hooks) (_ *App, resultErr error) {
+	if err := server.ValidateStartupEnv(); err != nil {
+		return nil, err
+	}
 	executableBundles := append([]plugin.Bundle(nil), bundles...)
 	hooks, err := resolveHooks(hookValues)
 	if err != nil {
@@ -370,6 +373,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, fmt.Errorf("load plugin trust roots: %w", err)
 	}
 	jobWake := newJobWake()
+	st.SetJobEnqueueObserver(jobWake.notify)
 	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles)
 	if err != nil {
 		_ = st.Close()
@@ -674,12 +678,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		posterRules = withCategoryPosterRules(plugins, posterRules)
 	}
 	artworkService.SetEntityPosterRules(posterRules)
-	// Plugin wirings declare per-Entity provider lookups; the enrichment job
-	// runs them after scans and at boot (CORE-2884). The conformance corpus
-	// never reaches a provider.
-	var entityEnrichments []EntityEnrichment
+	// Plugin wirings declare per-Entity provider lookups and bundle scrapers
+	// declare entity-keyed enrichers; the enrichment job runs them after scans
+	// and at boot (CORE-2884, CORE-4265). The conformance corpus never reaches
+	// a provider.
+	var entityEnrichments entityEnrichmentWiring
 	if !conformanceMode {
-		entityEnrichments = activeEntityEnrichments(executablePlugins, hooks.EntityEnrichments, logger)
+		entityEnrichments = entityEnrichmentWiring{
+			enrichments: activeEntityEnrichments(executablePlugins, hooks.EntityEnrichments, logger),
+			keyed:       activeKeyedEnrichers(executablePlugins),
+		}
 	}
 	jobRegistry := jobs.NewRegistry(st, "beamfall-server")
 	jobRegistry.SetLogger(logger)
@@ -1143,6 +1151,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// then hand the configured service to the scan adapter created above.
 	identifyService.SetAutoStores(st, st)
 	identifyService.SetExternalIDStore(st)
+	identifyService.SetFolderOwnerRules(activeFolderOwnerRules(executablePlugins, hooks.FolderOwnerRules, logger))
 	autoIdentifier.service = identifyService
 	if err := installLibraryHealthProfile(ctx, st, identifyService, hooks.HydrationMappers, artworkService); err != nil {
 		return nil, err
@@ -1166,7 +1175,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}))
 	// Network-bound and paced by the scraper, so it takes no generation slot.
-	jobRegistry.Register(identify.EnrichmentJobKind, identify.EnrichmentHandler(st, scrapeEngine, entityEnrichments, logger))
+	jobRegistry.Register(identify.EnrichmentJobKind, entityEnrichments.handler(st, scrapeEngine, artworkService, logger))
 	// Construct the confined proxy archive before native root observation starts.
 	// A malformed/replaced archive root therefore cannot leak watcher resources.
 	proxyTee, err := proxytee.New(
@@ -1686,6 +1695,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		graphHandler.SetLibraryMediaDir(filepath.Join(cfg.DataDir, "library-media"))
 	}
 	graphHandler.SetAgentAccess(agentAccess, cfg.AgentAllowProfiles)
+	if lh := activeLibrarySetupHooks(executablePlugins, hooks.LibrarySetupHooks); len(lh) > 0 {
+		graphHandler.SetLibrarySetupHooks(lh)
+	}
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}

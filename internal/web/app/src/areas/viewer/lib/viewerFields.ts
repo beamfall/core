@@ -13,7 +13,7 @@ import type {
 // plugin declaration, the SDK's `class` discriminant that keys a plugin's
 // class labels, and `flag` markers a hydration stage sets. The plugin SDK has
 // no viewer-facing declaration yet, so the Viewer applies this generic rule and
-// names no plugin field. Manage (Curation) still lists every field.
+// names no plugin field. Manage offers the declared subset (editableFields).
 
 /** The SDK-conventional discriminant a plugin's class labels key on. */
 const CLASS_FIELD = "class";
@@ -115,6 +115,20 @@ export function viewerFacingFields(
       field.value.trim() !== "" &&
       !isInternalIdentifier(field.value) &&
       !repeatsShownFact(field, shown),
+  );
+}
+
+/**
+ * The fields Manage offers for editing: declared by the plugin (they carry its
+ * label), not the class discriminant and not a flag marker. Unlike the Viewer's
+ * list, an empty value stays so a manager can fill it (CORE-3088).
+ */
+export function editableFields(fields: readonly EntityFieldInfo[]): EntityFieldInfo[] {
+  return fields.filter(
+    (field) =>
+      displayString(field.label).trim() !== "" &&
+      field.name !== CLASS_FIELD &&
+      field.type !== "flag",
   );
 }
 

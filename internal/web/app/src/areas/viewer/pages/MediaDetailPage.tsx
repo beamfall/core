@@ -28,6 +28,7 @@ import { useEngagementEpoch } from "../actions/engagementSync";
 import { AccessRequestControl } from "../components/AccessRequestControl";
 import { CastRow } from "../components/CastRow";
 import { findCachedSectionItem } from "../components/HydratedSection";
+import { MediaBookmarks } from "../components/MediaBookmarks";
 import { MediaChapters } from "../components/MediaChapters";
 import { MediaDetailMoreMenu } from "../components/MediaDetailMoreMenu";
 import { MediaMoreRows } from "../components/MediaMoreRows";
@@ -605,13 +606,15 @@ export function MediaDetailPage() {
                 )}
                 {series && (
                   <p className="bf-detail-position">
-                    <Link to={`/entity/${encodeURIComponent(series.id)}`}>{series.title}</Link>
+                    <Link to={`/entity/${encodeURIComponent(series.id)}`} dir="auto">
+                      {series.title}
+                    </Link>
                     <span>{` · ${t("mediaDetailSequenceNumber", {
                       number: sequenceLabel(series.sequence, locale),
                     })}`}</span>
                   </p>
                 )}
-                <h1 id={TITLE_ID} className="bf-page-title">
+                <h1 id={TITLE_ID} className="bf-page-title" dir="auto">
                   {heading}
                 </h1>
                 {people.length > 0 && (
@@ -619,7 +622,9 @@ export function MediaDetailPage() {
                     {people.map((person, index) => (
                       <span key={person.id}>
                         {index > 0 && ", "}
-                        <Link to={`/entity/${encodeURIComponent(person.id)}`}>{person.title}</Link>
+                        <Link to={`/entity/${encodeURIComponent(person.id)}`} dir="auto">
+                          {person.title}
+                        </Link>
                       </span>
                     ))}
                   </p>
@@ -842,6 +847,8 @@ export function MediaDetailPage() {
                     target={{ mediaID: mediaId }}
                     isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
                     className="bf-detail-item-actions"
+                    favorite={!!media}
+                    favorited={media?.favorited}
                     onWatched={onWatched}
                   />
                 )}
@@ -908,6 +915,8 @@ export function MediaDetailPage() {
             playable={!askOnly}
           />
         )}
+
+        {media && isAudio && <MediaBookmarks mediaID={mediaId} playable={!askOnly} />}
 
         {media && <MediaRelationRows mediaID={mediaId} />}
 

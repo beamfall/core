@@ -20,6 +20,7 @@ export interface CastEventPayload {
 
 export interface CastDeviceLike {
   friendlyName?: string;
+  modelName?: string;
 }
 
 export interface CastSessionLike {

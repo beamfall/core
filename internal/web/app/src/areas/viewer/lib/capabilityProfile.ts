@@ -56,7 +56,7 @@ export interface CapabilityProfile {
   audioCodecs: AudioCodecCap[];
   hdrFormats?: string[];
   subtitleFormats: string[];
-  downstreamAudio: string;
+  downstreamAudio?: string;
   /** The viewer's quality step in bit/s (CORE-1971); absent means Auto. */
   maxStreamingBitrate?: number;
 }

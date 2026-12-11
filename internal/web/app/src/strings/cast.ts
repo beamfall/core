@@ -13,6 +13,9 @@ export const castStrings = {
     castPause: "Pause on the cast device",
     castPosition: "Cast position",
     castStop: "Stop casting",
+    // CORE-3709 — Safari AirPlay target picker for video in the web player.
+    airPlayStart: "AirPlay",
+    airPlayRouted: "Playing over AirPlay. Choose another device",
   },
   fr: {
     castStart: "Caster sur un appareil",
@@ -27,6 +30,8 @@ export const castStrings = {
     castPause: "Mettre en pause sur l’appareil de diffusion",
     castPosition: "Position de diffusion",
     castStop: "Arrêter la diffusion",
+    airPlayStart: "AirPlay",
+    airPlayRouted: "Lecture via AirPlay. Choisir un autre appareil",
   },
   de: {
     castStart: "Auf Gerät streamen",
@@ -41,6 +46,8 @@ export const castStrings = {
     castPause: "Auf dem Streaming-Gerät pausieren",
     castPosition: "Streaming-Position",
     castStop: "Streaming beenden",
+    airPlayStart: "AirPlay",
+    airPlayRouted: "Wiedergabe über AirPlay. Anderes Gerät wählen",
   },
   es: {
     castStart: "Transmitir a un dispositivo",
@@ -55,6 +62,8 @@ export const castStrings = {
     castPause: "Pausar en el dispositivo de transmisión",
     castPosition: "Posición de la transmisión",
     castStop: "Detener la transmisión",
+    airPlayStart: "AirPlay",
+    airPlayRouted: "Reproduciendo por AirPlay. Elegir otro dispositivo",
   },
   pt: {
     castStart: "Transmitir para um dispositivo",
@@ -69,5 +78,7 @@ export const castStrings = {
     castPause: "Pausar no dispositivo de transmissão",
     castPosition: "Posição da transmissão",
     castStop: "Parar a transmissão",
+    airPlayStart: "AirPlay",
+    airPlayRouted: "Reproduzindo via AirPlay. Escolher outro dispositivo",
   },
 } as const;

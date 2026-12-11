@@ -78,6 +78,9 @@ func (s *scanWalkState) relinkMovedFile(task *workerTask) error {
 // its unchanged check and moved-file relink on them (CORE-0701). An unchanged
 // identity writes nothing.
 func (s *scanWalkState) recordFileIdentity(task *workerTask) error {
+	if task.stored.FromCopy {
+		return nil
+	}
 	identity := task.info.identity
 	if !identity.Known() {
 		return nil
@@ -100,7 +103,7 @@ func (s *scanWalkState) recordFileIdentity(task *workerTask) error {
 // counts it as added. Which of the two a parallel scan reported depended on
 // worker timing (CORE-2210).
 func (s *scanWalkState) refreshMovedRow(task *workerTask) error {
-	if !task.stored.OK || !s.movedFingerprints[task.stored.ContentFingerprint] {
+	if !task.stored.OK || s.movedFingerprints[task.stored.ContentFingerprint] == "" {
 		return nil
 	}
 	fastPath := task.fastPath
@@ -124,7 +127,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 	imported := store.ImportMediaFile{
 		LibraryID:          s.req.LibraryID,
 		Path:               path,
-		Title:              titleFromPath(path),
+		Title:              extraDisplayTitle(s.extrasRoot, path, titleFromPath(path)),
 		Container:          containerFromPath(path),
 		Codec:              "h264",
 		ContentFingerprint: stored.ContentFingerprint,
@@ -181,7 +184,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
 		if parsedOK {
-			imported.Title = parsedMediaTitle(s.parser, path, parseProbe, parsed.Title)
+			imported.Title = extraDisplayTitle(s.extrasRoot, path, parsedMediaTitle(s.parser, path, parseProbe, parsed.Title))
 			imported.Year = parsed.Year
 		}
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
@@ -214,6 +217,11 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 			return err
 		}
 		return s.ctx.Err()
+	}
+	if s.checkpoint.LastPath != "" && !s.result.seenMedia[stored.MediaID] {
+		if err := s.keepCountedMediaBeforeMove(path, stored.ContentFingerprint); err != nil {
+			return err
+		}
 	}
 	media, file, err := s.st.ImportMediaFile(s.ctx, imported)
 	if err != nil {
@@ -328,7 +336,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	imported := store.ImportMediaFile{
 		LibraryID:          s.req.LibraryID,
 		Path:               path,
-		Title:              titleFromPath(path),
+		Title:              extraDisplayTitle(s.extrasRoot, path, titleFromPath(path)),
 		Container:          containerFromPath(path),
 		Codec:              "h264",
 		ContentFingerprint: fingerprint,
@@ -384,7 +392,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		}
 		parsedFields = parserMediaFields(s.parser, path, parseProbe)
 		if parsedOK {
-			imported.Title = parsedMediaTitle(s.parser, path, parseProbe, parsed.Title)
+			imported.Title = extraDisplayTitle(s.extrasRoot, path, parsedMediaTitle(s.parser, path, parseProbe, parsed.Title))
 			imported.Year = parsed.Year
 		}
 		refresh = s.parserFieldRefresh(path, parseProbe, parsed, parsedOK, parsedFields, authoritative)
@@ -392,6 +400,7 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 	// The fast path took every file whose size and mtime are unchanged, so a
 	// file here is new to the catalog or changed on disk (CORE-2040).
 	s.noteFile(path, func(t *fileTally) {
+		t.fingerprint = fingerprint
 		if task.stored.OK {
 			t.changed = true
 			if task.stored.ContentFingerprint != fingerprint && fingerprintScheme(task.stored.ContentFingerprint) == fingerprintScheme(fingerprint) {
@@ -452,14 +461,31 @@ func (s *scanWalkState) consumeFullTask(task *workerTask) error {
 		s.dropTallies(path)
 		return skipManagedAdmissionInFlight(err, path)
 	}
-	if !task.stored.OK || task.stored.ContentFingerprint != fingerprint {
-		if s.movedFingerprints == nil {
-			s.movedFingerprints = map[string]bool{}
-		}
-		s.movedFingerprints[fingerprint] = true
-	}
 	s.noteImported(path, media.ID)
 	s.committed = path
+	if !task.stored.OK || task.stored.ContentFingerprint != fingerprint {
+		after, err := s.st.MediaFileFingerprintByPath(s.ctx, path)
+		if err != nil {
+			return err
+		}
+		if !after.OK {
+			after, err = s.st.MediaFileFingerprintInLibrary(s.ctx, s.req.LibraryID, path)
+			if err != nil {
+				return err
+			}
+		}
+		if after.OK && !after.FromCopy {
+			if s.movedFingerprints == nil {
+				s.movedFingerprints = map[string]string{}
+			}
+			s.movedFingerprints[fingerprint] = path
+		} else if after.FromCopy {
+			if s.copiedPaths == nil {
+				s.copiedPaths = map[string]bool{}
+			}
+			s.copiedPaths[path] = true
+		}
+	}
 	s.rememberVersionAnchor(versionKey, media.ID, fingerprint, parsed)
 	if groupedStillVersion(imported, file) {
 		return s.completeGroupedStill(media.ID, path, fingerprint)

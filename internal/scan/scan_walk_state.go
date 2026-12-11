@@ -19,8 +19,10 @@ import (
 var errUnstableSample = errors.New("file sample could not be verified")
 
 type scanWalkState struct {
-	ctx                context.Context
-	st                 *store.Store
+	ctx context.Context
+	st  *store.Store
+	// minFileBytes is the Library's minimum file size; zero keeps every size.
+	minFileBytes       int64
 	prober             Prober
 	grabber            FrameGrabber
 	parser             FilenameParser
@@ -30,6 +32,11 @@ type scanWalkState struct {
 	metadataCapability MetadataHydrationCapability
 	imageDeriver       ImageDeriver
 	libraryPluginID    string
+	// familyScope is the Library's plugin-declared family scope (the
+	// library type's scope, e.g. a TV-shows type), forwarded verbatim in
+	// every ParseContext so the parser, not a folder name, decides by type
+	// (CORE-2433). Opaque to core.
+	familyScope string
 	// imageRule is what the walk does with still images, from the classes
 	// the Library's Plugin declares (CORE-0043, CORE-2361).
 	imageRule ImageRule
@@ -56,10 +63,16 @@ type scanWalkState struct {
 	// completedFingerprints maps the bytes of each file this pass completed
 	// to its Media (keepCountedMediaBeforeMove, CORE-2197).
 	completedFingerprints map[string]store.MediaID
-	// movedFingerprints holds the bytes this walk imported at a path whose
-	// own row did not hold them, which takes the row of any other file with
-	// the same bytes (refreshMovedRow, CORE-2210).
-	movedFingerprints   map[string]bool
+	// movedFingerprints maps the bytes this walk imported at a path whose
+	// own row did not hold them to the last such path that now holds the
+	// media_file row, which took the row of any other file with the same
+	// bytes (refreshMovedRow, CORE-2210; recountedOnResume, CORE-2200).
+	movedFingerprints map[string]string
+	// copiedPaths records paths whose import wrote a media_file_copy row
+	// rather than taking the media_file row: a resume finds that copy row via
+	// the fast path instead of re-importing (recountedOnResume, CORE-2775,
+	// CORE-4297).
+	copiedPaths         map[string]bool
 	progress            func(jobCheckpoint, store.JobProgress) error
 	workers             int
 	workBudget          chan struct{}
@@ -96,6 +109,12 @@ type scanWalkState struct {
 	containerArt      map[store.EntityID]*containerArtChoice
 	localReleases     map[localArtSlot]bool
 	localMatched      map[localArtSlot]bool
+	// ownerResolver, ownerCache and ownerArt carry the folder owner sidecars
+	// (CORE-4264): the resolver seam, each container's single owner ("" for
+	// none) and the per-scan choice for each owner slot.
+	ownerResolver FolderOwnerResolver
+	ownerCache    map[store.EntityID]store.EntityID
+	ownerArt      map[ownerArtSlot]*containerArtChoice
 	// extrasRoot is the configured Library root holding req.Root; it bounds
 	// the Extras folder conventions even when req.Root is a subfolder.
 	extrasRoot string
@@ -139,7 +158,7 @@ func (s *scanWalkState) directoryContext(path string) ParseContext {
 	if cached, ok := s.directoryContexts[dir]; ok {
 		return cached
 	}
-	parseContext := ParseContext{}
+	parseContext := ParseContext{FamilyScope: s.familyScope}
 	entries, err := os.ReadDir(dir)
 	if err == nil {
 		count := 0

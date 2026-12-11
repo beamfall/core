@@ -49,6 +49,7 @@ export const VIEWER_ROUTES = Object.freeze([
   "/mydata",
   "/favorites",
   "/history",
+  "/about",
   "/playlists",
   "/playlists/smart/:smartId",
   "/playlists/:playlistId",

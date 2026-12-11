@@ -99,6 +99,10 @@ type Server struct {
 	library       LibrarySizeProvider
 	relayMetrics  RelayMetricsProvider
 	publicMetrics bool
+	// deviceGrants holds the upload-only grants an Admin Session mints for its
+	// own Device and one Library, so a photo import outlives the admin window
+	// (CORE-3807).
+	deviceGrants *deviceUploadGrants
 	// metricsScrapeDigest is the SHA-256 of this run's /metrics scrape
 	// credential; nil means none was established, which refuses every bearer.
 	metricsScrapeDigest []byte
@@ -275,18 +279,35 @@ func WithSubscriptionLibrarySealed(sealed func(store.LibraryID) bool) Option {
 	return func(s *Server) { s.subscriptionSealed = sealed }
 }
 
-// New creates an HTTP server with every route mounted through the recording helper.
-func New(manifests *manifest.Service, playbackInfo *playback.Service, beamService *beam.Service, pairingService *pairing.Service, graphHandler http.Handler, mediaHandler *mediahttp.Handler, authService *auth.Service, jobStats JobStatsProvider, opts ...Option) *Server {
+// startupEnv reads and validates the environment-derived server settings.
+func startupEnv() (*url.URL, *KnownProxies, error) {
 	baseURL, err := parseBaseURL(os.Getenv("BEAMFALL_BASE_URL"))
 	if err != nil {
-		panic(fmt.Errorf("invalid BEAMFALL_BASE_URL: %w", err))
+		return nil, nil, fmt.Errorf("invalid BEAMFALL_BASE_URL: %w", err)
 	}
 	knownProxies, err := ParseKnownProxies(
 		os.Getenv("BEAMFALL_KNOWN_PROXIES"),
 		strings.EqualFold(strings.TrimSpace(os.Getenv("BEAMFALL_ALLOW_BROAD_KNOWN_PROXIES")), "true"),
 	)
 	if err != nil {
-		panic(fmt.Errorf("invalid BEAMFALL_KNOWN_PROXIES: %w", err))
+		return nil, nil, fmt.Errorf("invalid BEAMFALL_KNOWN_PROXIES: %w", err)
+	}
+	return baseURL, knownProxies, nil
+}
+
+// ValidateStartupEnv reports an invalid BEAMFALL_BASE_URL or
+// BEAMFALL_KNOWN_PROXIES as an error so the caller can fail startup cleanly
+// before New, which would otherwise panic on the same input.
+func ValidateStartupEnv() error {
+	_, _, err := startupEnv()
+	return err
+}
+
+// New creates an HTTP server with every route mounted through the recording helper.
+func New(manifests *manifest.Service, playbackInfo *playback.Service, beamService *beam.Service, pairingService *pairing.Service, graphHandler http.Handler, mediaHandler *mediahttp.Handler, authService *auth.Service, jobStats JobStatsProvider, opts ...Option) *Server {
+	baseURL, knownProxies, err := startupEnv()
+	if err != nil {
+		panic(err)
 	}
 	firstPartyBuilds, err := capabilities.FirstPartyBuildCatalog()
 	if err != nil {
@@ -301,6 +322,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 		mux:             http.NewServeMux(),
 		accessClasses:   make(map[string]AccessClass),
 		uploadGrants:    newBackupUploadGrants(time.Now),
+		deviceGrants:    newDeviceUploadGrants(time.Now),
 		ffmpegSourceDir: ffmpegSourceDir,
 		manifest:        manifests,
 		playback:        playbackInfo,
@@ -317,7 +339,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 			BuildDate: report.BuildDate,
 			BuildTags: report.BuildTags,
 		},
-		capabilities: append([]string(nil), defaultCapabilities...),
+		capabilities: append([]string{}, defaultCapabilities...),
 		baseURL:      baseURL,
 		knownProxies: knownProxies,
 	}
@@ -421,6 +443,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	// from the JSON-Content-Type check below, mirroring "/v1/backups/media".
 	s.handle(http.MethodPost, artworkUploadPattern, reveal.ContentJSON, s.uploadArtwork)
 	s.registerMediaUploadRoutes()
+	s.registerDeviceUploadGrantRoutes()
 	s.handle(http.MethodPost, profilePictureUploadPattern, reveal.ContentJSON, s.uploadProfilePicture)
 	s.handle(http.MethodDelete, profilePicturePattern, reveal.ContentJSON, s.deleteProfilePicture)
 	s.handle(http.MethodGet, profilePicturePattern, reveal.ContentBytes, s.profilePicture)
@@ -1166,7 +1189,7 @@ func (s *Server) SetBuildMetadata(buildSHA, seedProfile, seedVersion string) {
 }
 
 func (s *Server) SetCapabilities(capabilities []string) {
-	s.capabilities = append([]string(nil), capabilities...)
+	s.capabilities = append([]string{}, capabilities...)
 	s.refreshCompatPolicy()
 }
 
