@@ -472,6 +472,11 @@ func (s *Store) PurgeTrashedMediaBefore(ctx context.Context, cutoff time.Time) (
 	if err != nil {
 		return nil, err
 	}
+	// Fence the Media against offline reports observed before this purge
+	// (CORE-3628), before the catalog commits.
+	if err := s.fenceMediaPurge(ctx, purged); err != nil {
+		return nil, err
+	}
 	affected, err := purgeMediaRowsTx(ctx, tx, purgeableTrashedMediaSelect, timeToMillis(cutoff))
 	if err != nil {
 		return nil, err

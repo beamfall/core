@@ -1193,7 +1193,13 @@ func collectFixtureDatabaseExpectations(ctx context.Context, databases map[strin
 			for _, column := range tableColumns {
 				names = append(names, column.name)
 			}
-			expectation, err := fixtureTableChecksum(ctx, db, table, "*", names)
+			selected := "*"
+			if label == "events" && table == "history_token" {
+				// A restore gives every live owner a new token (CORE-3628), so
+				// only a live row's token and updated_at_ms may differ.
+				selected, names = fixtureHistoryTokenProjection, []string{"owner_id"}
+			}
+			expectation, err := fixtureTableChecksum(ctx, db, table, selected, names)
 			if err != nil {
 				return fixtureExpectations{}, err
 			}
@@ -1202,6 +1208,13 @@ func collectFixtureDatabaseExpectations(ctx context.Context, databases map[strin
 	}
 	return expectations, nil
 }
+
+// fixtureHistoryTokenProjection is every history_token value a restore keeps.
+//
+//nolint:gosec // G101: SQL naming the token column, not a credential.
+const fixtureHistoryTokenProjection = `"owner_id", "tombstoned",
+	CASE WHEN "tombstoned" = 0 THEN NULL ELSE "token" END,
+	CASE WHEN "tombstoned" = 0 THEN NULL ELSE "updated_at_ms" END`
 
 func quoteFixtureIdentifiers(names []string) string {
 	quoted := make([]string, 0, len(names))

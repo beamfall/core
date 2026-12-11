@@ -122,6 +122,10 @@ func compareWithSnapshot(ctx context.Context, restored *sql.DB, snapshotPath str
 		switch {
 		case !ok:
 			return 0, fmt.Errorf("table %s missing after restore", name)
+		case restoreClearedTables[name]:
+			if restoredTable.rows != 0 {
+				return 0, fmt.Errorf("table %s kept %d rows; a restore clears it", name, restoredTable.rows)
+			}
 		case restoredTable.rows != want[name].rows:
 			return 0, fmt.Errorf("table %s row count %d, backup recorded %d", name, restoredTable.rows, want[name].rows)
 		case restoredTable.checksum != want[name].checksum:
@@ -134,6 +138,23 @@ func compareWithSnapshot(ctx context.Context, restored *sql.DB, snapshotPath str
 		}
 	}
 	return len(names), nil
+}
+
+// restoreClearedTables are emptied by a restore before it publishes: a
+// snapshot can predate a grant's redemption or revocation.
+var restoreClearedTables = map[string]bool{
+	"offline_pack_download_grant": true,
+}
+
+// restoreRewrittenProjections checksum a table a restore rewrites in place by
+// every value the restore keeps. A restore gives each live owner a new history
+// token (CORE-3628), so only a live row's token and updated_at_ms may differ.
+var restoreRewrittenProjections = map[string]string{ //nolint:gosec // G101: SQL naming the token column, not a credential.
+	"history_token": `
+		SELECT owner_id, tombstoned,
+		       CASE WHEN tombstoned = 0 THEN NULL ELSE token END,
+		       CASE WHEN tombstoned = 0 THEN NULL ELSE updated_at_ms END
+		FROM history_token ORDER BY owner_id`,
 }
 
 type tableChecksum struct {
@@ -180,23 +201,31 @@ func userTables(ctx context.Context, db *sql.DB) ([]string, error) {
 }
 
 func checksumTable(ctx context.Context, db *sql.DB, table string) (tableChecksum, error) {
-	columns, err := tableColumnNames(ctx, db, table)
-	if err != nil {
-		return tableChecksum{}, err
+	query, projected := restoreRewrittenProjections[table]
+	if !projected {
+		columns, err := tableColumnNames(ctx, db, table)
+		if err != nil {
+			return tableChecksum{}, err
+		}
+		if len(columns) == 0 {
+			return tableChecksum{}, nil
+		}
+		quoted := make([]string, len(columns))
+		for i, column := range columns {
+			quoted[i] = quoteSQLiteIdentifier(column)
+		}
+		list := strings.Join(quoted, ",")
+		query = "SELECT " + list + " FROM " + quoteSQLiteIdentifier(table) + " ORDER BY " + list
 	}
-	if len(columns) == 0 {
-		return tableChecksum{}, nil
-	}
-	quoted := make([]string, len(columns))
-	for i, column := range columns {
-		quoted[i] = quoteSQLiteIdentifier(column)
-	}
-	list := strings.Join(quoted, ",")
-	rows, err := db.QueryContext(ctx, "SELECT "+list+" FROM "+quoteSQLiteIdentifier(table)+" ORDER BY "+list) //nolint:gosec // G202: identifiers are quoted names read from the database's own schema.
+	rows, err := db.QueryContext(ctx, query) //nolint:gosec // G202: identifiers are quoted names read from the database's own schema, or a fixed projection.
 	if err != nil {
 		return tableChecksum{}, err
 	}
 	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return tableChecksum{}, err
+	}
 	hash := sha256.New()
 	count := 0
 	values := make([]any, len(columns))

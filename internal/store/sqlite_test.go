@@ -1359,7 +1359,38 @@ func TestTrashPurgeSweepTrashDisabledRequiresConfirmation(t *testing.T) {
 	}
 }
 
+// A purge whose catalog rows committed still reports the purged Media when the
+// activity append after it fails, so their artwork can go too (CORE-1281).
 func TestPurgeTrashedBeforeFailsAfterActivityAppendFailure(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	if err := st.TrashMedia(ctx, "media-alpha", filter); err != nil {
+		t.Fatalf("TrashMedia: %v", err)
+	}
+
+	// The purge fence shares events.db with the activity log, so refuse only
+	// the activity insert.
+	if _, err := st.eventsW.ExecContext(ctx, `
+		CREATE TEMP TRIGGER refuse_activity BEFORE INSERT ON main.activity_entry
+		BEGIN SELECT RAISE(ABORT, 'activity append refused'); END`); err != nil {
+		t.Fatalf("install activity trigger: %v", err)
+	}
+
+	purged, err := st.PurgeTrashedMediaBefore(ctx, time.Now().UTC().Add(time.Hour))
+	if err == nil || len(purged) != 1 || purged[0] != "media-alpha" {
+		t.Fatalf("PurgeTrashedMediaBefore purged=%v err=%v, want media-alpha and an audit error", purged, err)
+	}
+	if _, err := st.Media(ctx, "media-alpha", filter); err == nil {
+		t.Fatal("purged Media is still readable")
+	}
+}
+
+func TestPurgeTrashedBeforeKeepsMediaWhenTheFenceCannotBeWritten(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -1376,11 +1407,13 @@ func TestPurgeTrashedBeforeFailsAfterActivityAppendFailure(t *testing.T) {
 	}
 
 	purged, err := st.PurgeTrashedBefore(ctx, time.Now().UTC().Add(time.Hour))
-	if err == nil || purged != 1 {
-		t.Fatalf("PurgeTrashedBefore purged=%d err=%v, want 1 and audit error", purged, err)
+	// The purge fence lives in events.db, so a purge that cannot record it
+	// keeps the Media in Trash for the next sweep (CORE-3628).
+	if err == nil || purged != 0 {
+		t.Fatalf("PurgeTrashedBefore purged=%d err=%v, want 0 and a fence error", purged, err)
 	}
-	if _, err := st.Media(ctx, "media-alpha", filter); err == nil {
-		t.Fatal("purged Media is still readable")
+	if entries, err := st.TrashedMediaList(ctx, filter); err != nil || len(entries) != 1 || entries[0].ID != "media-alpha" {
+		t.Fatalf("trash after a refused purge = %#v err=%v, want media-alpha kept", entries, err)
 	}
 }
 

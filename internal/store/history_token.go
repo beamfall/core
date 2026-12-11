@@ -158,11 +158,15 @@ func (s *Store) replaceHistoryTokenTx(ctx context.Context, tx *sql.Tx, owner Pro
 	if err != nil {
 		return err
 	}
+	issued, err := historyTokenIssueMSTx(ctx, tx, timeToMillis(s.serverNow().UTC()))
+	if err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO history_token(owner_id, token, tombstoned, updated_at_ms) VALUES (?, ?, 0, ?)
 		ON CONFLICT(owner_id) DO UPDATE SET token = excluded.token, updated_at_ms = excluded.updated_at_ms
 		WHERE history_token.tombstoned = 0`,
-		string(owner), token, timeToMillis(s.serverNow().UTC()))
+		string(owner), token, issued)
 	return err
 }
 
@@ -209,14 +213,23 @@ func (s *Store) beginHistoryDeletionTx(ctx context.Context, tx *sql.Tx, operatio
 // report: the token must be current, and the event ID is recorded in the
 // owner's ledger for the Device. A token mismatch answers ErrHistoryMismatch
 // before the ledger is consulted (core checks the token first); a recorded
-// event ID answers ErrHistoryEventDuplicate. Either way the caller rolls back.
-func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard HistoryGuard, deviceID string, eventTimeMS int64) error {
+// event ID answers ErrHistoryEventDuplicate. A current token that predates a
+// purge of mediaID answers errHistoryMediaFenced, which is ErrHistoryMismatch
+// to callers. Either way the caller rolls back.
+func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard HistoryGuard, mediaID MediaID, deviceID string, eventTimeMS int64) error {
 	ok, err := historyTokenMatches(ctx, tx, guard.OwnerID, guard.ExpectedToken)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return ErrHistoryMismatch
+	}
+	// A token issued before the Media was purged cannot prove the report was
+	// observed after the purge (CORE-3628).
+	if _, fenced, err := mediaPurgeFenceStampTx(ctx, tx, guard.OwnerID, mediaID); err != nil {
+		return err
+	} else if fenced {
+		return errHistoryMediaFenced
 	}
 	if err := ValidateHistoryEventID(guard.EventID); err != nil {
 		return err
@@ -259,7 +272,7 @@ func (s *Store) historyWriteAllowedTx(ctx context.Context, tx *sql.Tx, owner Pro
 		if owner == "" || progress.History.OwnerID != owner {
 			return ErrHistoryMismatch
 		}
-		return s.guardHistoryReportTx(ctx, tx, progress.History, string(progress.DeviceID), progress.EventTimeMS)
+		return s.guardHistoryReportTx(ctx, tx, progress.History, progress.MediaID, string(progress.DeviceID), progress.EventTimeMS)
 	}
 	return historyOwnerLiveTx(ctx, tx, owner)
 }
@@ -354,11 +367,15 @@ func (s *Store) OfflineOwner(ctx context.Context, profileID ProfileID, owner Pro
 		return "", err
 	}
 	defer tx.Rollback()
+	issued, err := historyTokenIssueMSTx(ctx, tx, timeToMillis(s.serverNow().UTC()))
+	if err != nil {
+		return "", err
+	}
 	// Insert-if-absent: an existing live token is kept, and a tombstone wins
 	// over a racing first read, so a deleted Profile's history stays dead.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO history_token(owner_id, token, tombstoned, updated_at_ms) VALUES (?, ?, 0, ?)
-		ON CONFLICT(owner_id) DO NOTHING`, string(owner), token, timeToMillis(s.serverNow().UTC())); err != nil {
+		ON CONFLICT(owner_id) DO NOTHING`, string(owner), token, issued); err != nil {
 		return "", err
 	}
 	current, err := currentHistoryToken(ctx, tx, owner)
