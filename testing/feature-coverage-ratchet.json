@@ -2,25 +2,25 @@
   "schemaVersion": 1,
   "targets": {
     "server": { "minProven": 50 },
-    "web": { "minProven": 59, "maxUndecided": 62, "maxUnticketed": 72 },
-    "tvos": { "minProven": 0, "maxUndecided": 135, "maxUnticketed": 60 },
-    "androidtv": { "minProven": 15, "maxUndecided": 132, "maxUnticketed": 50 },
-    "iphone": { "minProven": 0, "maxUndecided": 118, "maxUnticketed": 79 },
-    "ipad": { "minProven": 0, "maxUndecided": 83, "maxUnticketed": 109 },
-    "androidmobile": { "minProven": 16, "maxUndecided": 115, "maxUnticketed": 62 },
-    "macos": { "minProven": 0, "maxUndecided": 122, "maxUnticketed": 73 },
-    "windows": { "minProven": 0, "maxUndecided": 152, "maxUnticketed": 45 }
+    "web": { "minProven": 59, "maxUndecided": 62, "maxUnticketed": 0 },
+    "tvos": { "minProven": 0, "maxUndecided": 135, "maxUnticketed": 0 },
+    "androidtv": { "minProven": 15, "maxUndecided": 132, "maxUnticketed": 0 },
+    "iphone": { "minProven": 0, "maxUndecided": 118, "maxUnticketed": 0 },
+    "ipad": { "minProven": 0, "maxUndecided": 83, "maxUnticketed": 0 },
+    "androidmobile": { "minProven": 16, "maxUndecided": 115, "maxUnticketed": 0 },
+    "macos": { "minProven": 0, "maxUndecided": 122, "maxUnticketed": 0 },
+    "windows": { "minProven": 0, "maxUndecided": 152, "maxUnticketed": 0 }
   },
   "release": {
     "version": "1.0",
     "surfaces": {
-      "web": { "minProven": 62, "maxUnticketedMissing": 26 },
-      "tvos": { "minProven": 0, "maxUnticketedMissing": 57 },
+      "web": { "minProven": 62, "maxUnticketedMissing": 0 },
+      "tvos": { "minProven": 0, "maxUnticketedMissing": 0 },
       "androidtv": { "minProven": 0, "maxUnticketedMissing": 0 },
       "iphone": { "minProven": 0, "maxUnticketedMissing": 0 },
-      "ipad": { "minProven": 0, "maxUnticketedMissing": 103 },
-      "androidmobile": { "minProven": 27, "maxUnticketedMissing": 38 },
-      "macos": { "minProven": 0, "maxUnticketedMissing": 66 },
+      "ipad": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "androidmobile": { "minProven": 27, "maxUnticketedMissing": 0 },
+      "macos": { "minProven": 0, "maxUnticketedMissing": 0 },
       "windows": { "minProven": 0, "maxUnticketedMissing": 0 }
     }
   }
