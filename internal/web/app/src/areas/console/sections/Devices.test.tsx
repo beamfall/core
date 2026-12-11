@@ -191,6 +191,16 @@ describe("Devices (ADR-0081 administration)", () => {
     expect(screen.getByText(/^Manager pairing code\./)).toBeInTheDocument();
   });
 
+  it("shows the localized error when a pairing code cannot be minted (CORE-3825)", async () => {
+    vi.mocked(mintPairingCode).mockRejectedValue(new Error("HTTP 500"));
+    renderDevices();
+    await screen.findByText("My Browser");
+    const button = screen.getByRole("button", { name: /viewer code/i });
+    await userEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not mint a pairing code.");
+    expect(button).toBeEnabled();
+  });
+
   it("shows the code's role, time left and the enroll address, and copies a link carrying the code in the fragment", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
