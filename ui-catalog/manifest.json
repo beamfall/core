@@ -10,24 +10,22 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0012"
     ],
-    "fixture": "conformance:unenrolled",
-    "intent": "An unenrolled browser sees only the enrollment view: a pairing-code field and device-name field with a submit affordance, and a secondary owner form to sign in with the admin password (CORE-1106). No catalog, Profile, Manage, or Reveal affordance is present — nothing hints at restricted content. The device secret is never placed in JS-readable space (it rides HttpOnly cookies set by the server).",
-    "screenshot": "images/web.enroll.signed-out.desktop.png",
-    "hierarchy": "images/web.enroll.signed-out.desktop.txt",
-    "baseline": "baselines/web.enroll.signed-out.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "An unenrolled browser sees only the enrollment view: a pairing-code field and device-name field with a submit affordance, and a secondary owner form to sign in with the admin password (CORE-1106). No catalog, Profile, Manage, or Reveal affordance is present \u2014 nothing hints at restricted content. The device secret is never placed in JS-readable space (it rides HttpOnly cookies set by the server).",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.signed-out",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/enroll-signed-out-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.enroll.signed-out.mobile",
@@ -46,18 +44,16 @@
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0012"
     ],
-    "fixture": "conformance:unenrolled",
-    "intent": "The enrollment view reflows to a narrow viewport without truncation or horizontal scroll: pairing-code and device-name fields stack, the submit affordance and the secondary admin-password form stay reachable. Still no catalog/Manage/Reveal affordance.",
-    "screenshot": "images/web.enroll.signed-out.mobile.png",
-    "hierarchy": "images/web.enroll.signed-out.mobile.txt",
-    "baseline": "baselines/web.enroll.signed-out.mobile.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "An unenrolled browser sees only the enrollment view: a pairing-code field and device-name field with a submit affordance, and a secondary owner form to sign in with the admin password (CORE-1106). No catalog, Profile, Manage, or Reveal affordance is present \u2014 nothing hints at restricted content. The device secret is never placed in JS-readable space (it rides HttpOnly cookies set by the server).",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.signed-out",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/enroll-signed-out-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.enroll.invalid-code.desktop",
@@ -69,24 +65,49 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0012"
     ],
-    "fixture": "conformance:bad-pairing-code",
     "intent": "Submitting an invalid pairing code surfaces an inline error message in the enroll view and keeps the form available for retry. The error text reveals no server internals and the failure does not enroll the device.",
-    "screenshot": "images/web.enroll.invalid-code.desktop.png",
-    "hierarchy": "images/web.enroll.invalid-code.desktop.txt",
-    "baseline": "baselines/web.enroll.invalid-code.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.invalid-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/enroll-invalid-code-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.enroll.invalid-code.mobile",
+    "surface": "web",
+    "screen": "enroll",
+    "state": "error",
+    "features": [
+      "pairing-enroll"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "Submitting an invalid pairing code surfaces an inline error message in the enroll view and keeps the form available for retry. The error text reveals no server internals and the failure does not enroll the device.",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#enroll.invalid-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/enroll-invalid-code-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.browse.populated.desktop",
@@ -101,28 +122,22 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [
-      "large-text",
-      "reduce-motion",
-      "high-contrast"
-    ],
     "adr": [
       "0007",
       "0014"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "An enrolled adult session (locked) renders the Navigation Manifest as a nav plus the selected Library's Layout Sections, each hydrated from its Source. Sections render in declared order; empty/unknown-kind Sections are silently omitted (never a broken placeholder). Because the session is locked, no restricted Library content, titles, artwork, or counts appear anywhere in the DOM, and a single Reveal affordance is present in the header.",
-    "screenshot": "images/web.browse.populated.desktop.png",
-    "hierarchy": "images/web.browse.populated.desktop.txt",
-    "baseline": "baselines/web.browse.populated.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.browse.populated.mobile",
@@ -132,7 +147,8 @@
     "features": [
       "navigation-manifest",
       "layout-render",
-      "section-sources"
+      "section-sources",
+      "artwork-slots"
     ],
     "viewport": {
       "name": "mobile",
@@ -142,22 +158,16 @@
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [
-      "large-text",
-      "reduce-motion",
-      "high-contrast"
-    ],
     "adr": [
       "0007",
       "0014"
     ],
-    "fixture": "conformance:adult-locked",
-    "intent": "The browse Layout reflows to a narrow viewport: the nav and Sections remain usable without horizontal scroll or overlap. The same Reveal/leak invariants as the desktop populated state hold.",
-    "screenshot": "images/web.browse.populated.mobile.png",
-    "hierarchy": "images/web.browse.populated.mobile.txt",
-    "baseline": "baselines/web.browse.populated.mobile.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "An enrolled adult session (locked) renders the Navigation Manifest as a nav plus the selected Library's Layout Sections, each hydrated from its Source. Sections render in declared order; empty/unknown-kind Sections are silently omitted (never a broken placeholder). Because the session is locked, no restricted Library content, titles, artwork, or counts appear anywhere in the DOM, and a single Reveal affordance is present in the header.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.browse.reveal-locked.desktop",
@@ -171,26 +181,53 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0004",
       "0007",
       "0014"
     ],
-    "fixture": "conformance:adult-locked",
-    "intent": "LEAK-PROOF CONTRACT: with an adult Profile session locked, the restricted Library ('Archive', IsRestricted) and every restricted Media must be entirely absent from the DOM — no restricted title, summary, artwork URL, item count, or even a hidden-state placeholder that names them. Scope is re-derived server-side, so restricted content is simply not in the manifest/Sources. A single Reveal affordance (and only that) signals a locked adult session exists.",
-    "screenshot": "images/web.browse.reveal-locked.desktop.png",
-    "hierarchy": "images/web.browse.reveal-locked.desktop.txt",
-    "baseline": "baselines/web.browse.reveal-locked.desktop.png",
-    "status": "listed",
-    "leakProof": true,
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "LEAK-PROOF CONTRACT: with an adult Profile session locked, the restricted Library ('Archive', IsRestricted) and every restricted Media must be entirely absent from the DOM \u2014 no restricted title, summary, artwork URL, item count, or even a hidden-state placeholder that names them. Scope is re-derived server-side, so restricted content is simply not in the manifest/Sources. A single Reveal affordance (and only that) signals a locked adult session exists.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.reveal-locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-reveal-locked-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.reveal-locked.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "reveal-locked",
+    "features": [
+      "reveal-unlock",
+      "defensive-render",
+      "navigation-manifest"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007",
+      "0014"
+    ],
+    "intent": "LEAK-PROOF CONTRACT: with an adult Profile session locked, the restricted Library ('Archive', IsRestricted) and every restricted Media must be entirely absent from the DOM \u2014 no restricted title, summary, artwork URL, item count, or even a hidden-state placeholder that names them. Scope is re-derived server-side, so restricted content is simply not in the manifest/Sources. A single Reveal affordance (and only that) signals a locked adult session exists.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.reveal-locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-reveal-locked-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.browse.revealed.desktop",
@@ -204,24 +241,51 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0004",
       "0007"
     ],
-    "fixture": "conformance:adult-revealed",
     "intent": "After a successful PIN Reveal the session is visually explicit: the iris/Revealed chip and a Relock control appear in the header, the body carries the revealed keyline, and the Reveal affordance is gone. Restricted Libraries and Media now appear in the nav and Sections. Relock is always one click away.",
-    "screenshot": "images/web.browse.revealed.desktop.png",
-    "hierarchy": "images/web.browse.revealed.desktop.txt",
-    "baseline": "baselines/web.browse.revealed.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.revealed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-revealed-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.revealed.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "revealed",
+    "features": [
+      "reveal-unlock",
+      "navigation-manifest",
+      "layout-render"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007"
+    ],
+    "intent": "After a successful PIN Reveal the session is visually explicit: the iris/Revealed chip and a Relock control appear in the header, the body carries the revealed keyline, and the Reveal affordance is gone. Restricted Libraries and Media now appear in the nav and Sections. Relock is always one click away.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.revealed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-revealed-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.browse.managed.desktop",
@@ -234,25 +298,50 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0004",
       "0007"
     ],
-    "fixture": "conformance:managed",
     "intent": "A managed Profile session has NO reveal path: no Reveal affordance, chip, or any hint that restricted content exists is present in the DOM (ADR-0004). Only the managed Profile's permitted Libraries render. The header offers profile switching but never a Restrictions control.",
-    "screenshot": "images/web.browse.managed.desktop.png",
-    "hierarchy": "images/web.browse.managed.desktop.txt",
-    "baseline": "baselines/web.browse.managed.desktop.png",
-    "status": "listed",
-    "leakProof": true,
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.managed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-managed-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.managed.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "profile-managed",
+    "features": [
+      "profile-switch",
+      "defensive-render"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007"
+    ],
+    "intent": "A managed Profile session has NO reveal path: no Reveal affordance, chip, or any hint that restricted content exists is present in the DOM (ADR-0004). Only the managed Profile's permitted Libraries render. The header offers profile switching but never a Restrictions control.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.managed",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-managed-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.browse.connection-lost.desktop",
@@ -265,24 +354,50 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0014"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "When the manifest/Source fetch fails after a prior good render, a non-destructive connection-lost banner appears while the last good content remains; the app degrades honestly (no fabricated content) and recovers on reconnect. No restricted content leaks via the error path.",
-    "screenshot": "images/web.browse.connection-lost.desktop.png",
-    "hierarchy": "images/web.browse.connection-lost.desktop.txt",
-    "baseline": "baselines/web.browse.connection-lost.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.connection-lost",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/browse-connection-lost-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.browse.connection-lost.mobile",
+    "surface": "web",
+    "screen": "browse",
+    "state": "error",
+    "features": [
+      "defensive-render",
+      "navigation-manifest"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "When the manifest/Source fetch fails after a prior good render, a non-destructive connection-lost banner appears while the last good content remains; the app degrades honestly (no fabricated content) and recovers on reconnect. No restricted content leaks via the error path.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#browse.connection-lost",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/browse-connection-lost-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.profile.switcher-open.desktop",
@@ -294,23 +409,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0004"
     ],
-    "fixture": "conformance:adult-locked",
-    "intent": "The Profile switcher lists the session's selectable Profiles as cards. It names Profiles only — no restricted Library content or counts — and a cancel affordance returns to browse. Switching re-derives all scope server-side.",
-    "screenshot": "images/web.profile.switcher-open.desktop.png",
-    "hierarchy": "images/web.profile.switcher-open.desktop.txt",
-    "baseline": "baselines/web.profile.switcher-open.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "The Profile switcher lists the session's selectable Profiles as cards. It names Profiles only \u2014 no restricted Library content or counts \u2014 and a cancel affordance returns to browse. Switching re-derives all scope server-side.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#profile.switcher-open",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/profile-switcher-open-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.profile.switcher-open.mobile",
+    "surface": "web",
+    "screen": "profile",
+    "state": "profile-switcher-open",
+    "features": [
+      "profile-switch"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "The Profile switcher lists the session's selectable Profiles as cards. It names Profiles only \u2014 no restricted Library content or counts \u2014 and a cancel affordance returns to browse. Switching re-derives all scope server-side.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#profile.switcher-open",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/profile-switcher-open-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.reveal.pin-entry.desktop",
@@ -322,24 +461,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0004"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "The Reveal PIN-entry view shows a masked numeric PIN field and submit/cancel affordances only. It names no restricted content and leaks nothing about what Reveal would expose; the PIN is server-verified (the client never holds the verifier).",
-    "screenshot": "images/web.reveal.pin-entry.desktop.png",
-    "hierarchy": "images/web.reveal.pin-entry.desktop.txt",
-    "baseline": "baselines/web.reveal.pin-entry.desktop.png",
-    "status": "listed",
-    "leakProof": true,
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/reveal-pin-entry-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.reveal.pin-entry.mobile",
+    "surface": "web",
+    "screen": "restrictions",
+    "state": "reveal-pin-entry",
+    "features": [
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "The Reveal PIN-entry view shows a masked numeric PIN field and submit/cancel affordances only. It names no restricted content and leaks nothing about what Reveal would expose; the PIN is server-verified (the client never holds the verifier).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/reveal-pin-entry-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.reveal.pin-denied.desktop",
@@ -351,24 +513,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0004"
     ],
-    "fixture": "conformance:bad-pin",
     "intent": "A wrong PIN surfaces an inline error in the PIN-entry view and keeps the session locked; no restricted content is revealed and the error text discloses nothing about the correct PIN or restricted catalog.",
-    "screenshot": "images/web.reveal.pin-denied.desktop.png",
-    "hierarchy": "images/web.reveal.pin-denied.desktop.txt",
-    "baseline": "baselines/web.reveal.pin-denied.desktop.png",
-    "status": "listed",
-    "leakProof": true,
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-denied",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/reveal-pin-denied-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.reveal.pin-denied.mobile",
+    "surface": "web",
+    "screen": "restrictions",
+    "state": "reveal-throttled",
+    "features": [
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004"
+    ],
+    "intent": "A wrong PIN surfaces an inline error in the PIN-entry view and keeps the session locked; no restricted content is revealed and the error text discloses nothing about the correct PIN or restricted catalog.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#reveal.pin-denied",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/reveal-pin-denied-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.entity-detail.populated.desktop",
@@ -382,24 +567,51 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0014"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "An entity-detail view renders the Entity's display fields, its artwork, and its child Sections (e.g. the Media belonging to it) per the defensive Layout rules. Restricted children obey the same reveal filtering as browse.",
-    "screenshot": "images/web.entity-detail.populated.desktop.png",
-    "hierarchy": "images/web.entity-detail.populated.desktop.txt",
-    "baseline": "baselines/web.entity-detail.populated.desktop.png",
-    "status": "listed",
-    "note": "The conformance/development seed plants flat Media with no Entity rows (Kinds), so no entity-detail nav target renders. Capturable once the seed includes a plugin Entity. React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#entity-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/entity-detail-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.entity-detail.populated.mobile",
+    "surface": "web",
+    "screen": "entity-detail",
+    "state": "populated",
+    "features": [
+      "entity-detail",
+      "section-sources",
+      "artwork-slots"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "An entity-detail view renders the Entity's display fields, its artwork, and its child Sections (e.g. the Media belonging to it) per the defensive Layout rules. Restricted children obey the same reveal filtering as browse.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#entity-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/entity-detail-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.media-detail.populated.desktop",
@@ -412,22 +624,21 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "One Media item's detail page: a single stage surface with the item's backdrop behind a scrim, the poster and copy laid on it directly (no nested card), the title, facts row and the only filled accent button (Play/Resume) above the fold, every other action a ghost button. Bookkeeping fields stay in Manage.",
-    "screenshot": "images/web.media-detail.populated.desktop.png",
-    "hierarchy": "images/web.media-detail.populated.desktop.txt",
-    "baseline": "baselines/web.media-detail.populated.desktop.png",
-    "status": "captured"
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#media-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/media-detail-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.media-detail.populated.mobile",
@@ -446,16 +657,15 @@
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:adult-locked",
-    "intent": "The media detail page on a phone: one column with a small poster above the copy and a full-width Play, so the title, facts, Play and the start of the overview fit the first screen.",
-    "screenshot": "images/web.media-detail.populated.mobile.png",
-    "hierarchy": "images/web.media-detail.populated.mobile.txt",
-    "baseline": "baselines/web.media-detail.populated.mobile.png",
-    "status": "captured"
+    "intent": "One Media item's detail page: a single stage surface with the item's backdrop behind a scrim, the poster and copy laid on it directly (no nested card), the title, facts row and the only filled accent button (Play/Resume) above the fold, every other action a ghost button. Bookkeeping fields stay in Manage.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#media-detail.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/media-detail-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.see-all.populated.desktop",
@@ -468,24 +678,50 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0014"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "The See-All view renders the full paged item grid for one Section with a load-more affordance; it carries the same reveal filtering as the originating Section and never exposes restricted items the session may not see.",
-    "screenshot": "images/web.see-all.populated.desktop.png",
-    "hierarchy": "images/web.see-all.populated.desktop.txt",
-    "baseline": "baselines/web.see-all.populated.desktop.png",
-    "status": "listed",
-    "note": "See-All requires a Section with more items than its inline cap plus a 'see all' affordance; the conformance seed's single non-restricted Media does not overflow any Section. Capturable with a larger seeded Library. React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#see-all.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/see-all-populated-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.see-all.populated.mobile",
+    "surface": "web",
+    "screen": "see-all",
+    "state": "populated",
+    "features": [
+      "see-all-paging",
+      "section-sources"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "The See-All view renders the full paged item grid for one Section with a load-more affordance; it carries the same reveal filtering as the originating Section and never exposes restricted items the session may not see.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#see-all.populated",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/see-all-populated-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.search.results.desktop",
@@ -497,23 +733,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "Keyword search returns reveal-filtered Media matching the query; restricted results never appear for a locked or managed session. An empty query state and a no-results state are distinct and both non-leaking.",
-    "screenshot": "images/web.search.results.desktop.png",
-    "hierarchy": "images/web.search.results.desktop.txt",
-    "baseline": "baselines/web.search.results.desktop.png",
-    "status": "listed",
-    "note": "Search lives in the React Viewer app, but the catalog does not yet drive that route against a searchable conformance fixture."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.results",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/search-results-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.search.results.mobile",
+    "surface": "web",
+    "screen": "search",
+    "state": "populated",
+    "features": [
+      "search-keyword"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Keyword search returns reveal-filtered Media matching the query; restricted results never appear for a locked or managed session. An empty query state and a no-results state are distinct and both non-leaking.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.results",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/search-results-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.search.empty.desktop",
@@ -526,23 +786,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "A search yielding no results shows an explicit empty-results state (not a broken/blank page) and reveals nothing about restricted content that might have matched.",
-    "screenshot": "images/web.search.empty.desktop.png",
-    "hierarchy": "images/web.search.empty.desktop.txt",
-    "baseline": "baselines/web.search.empty.desktop.png",
-    "status": "listed",
-    "note": "Search is not yet captured by this catalog driver (see web.search.results.desktop)."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/search-empty-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.search.empty.mobile",
+    "surface": "web",
+    "screen": "search",
+    "state": "search-empty",
+    "features": [
+      "search-keyword",
+      "defensive-render"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A search yielding no results shows an explicit empty-results state (not a broken/blank page) and reveals nothing about restricted content that might have matched.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#search.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/search-empty-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.manage.libraries.desktop",
@@ -557,27 +842,21 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [
-      "large-text",
-      "reduce-motion",
-      "high-contrast"
-    ],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:manager",
-    "intent": "A MANAGER-role browser opens the Manage register (the Viewer nav gives way to a Manage crumb plus the visible Device-Role chip — role is visible state, never a hidden mode). It exposes the Manage sections that exist in the embedded app: Libraries (create + per-Library controls), Jobs, Schedules, Trash, Subscriptions, Pairing codes, and API tokens. This is the Manager surface, distinct from the operator Console. Per the manage-folder-tree mockup (beamfall-design-system/mockups/web-app/manage-folder-tree.html), the per-Library folder picker renders the bounded `folderTree` as flat `.node.depth-N` treeitem rows — a leading glyph (▸ folder / · file), the name, and a right-aligned `.meta` (child count for folders, byte size for files); files read muted. The selected target is a labeled `.selected` readout row carrying the path plus a Folder/File kind chip, not bare text.",
-    "screenshot": "images/web.manage.libraries.desktop.png",
-    "hierarchy": "images/web.manage.libraries.desktop.txt",
-    "baseline": "baselines/web.manage.libraries.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "A MANAGER-role browser opens the Manage register (the Viewer nav gives way to a Manage crumb plus the visible Device-Role chip \u2014 role is visible state, never a hidden mode). It exposes the Manage sections that exist in the embedded app: Libraries (create + per-Library controls), Jobs, Schedules, Trash, Subscriptions, Pairing codes, and API tokens. This is the Manager surface, distinct from the operator Console. Per the manage-folder-tree mockup (beamfall-design-system/mockups/web-app/manage-folder-tree.html), the per-Library folder picker renders the bounded `folderTree` as flat `.node.depth-N` treeitem rows \u2014 a leading glyph (\u25b8 folder / \u00b7 file), the name, and a right-aligned `.meta` (child count for folders, byte size for files); files read muted. The selected target is a labeled `.selected` readout row carrying the path plus a Folder/File kind chip, not bare text.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/manage-libraries-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.manage.libraries.mobile",
@@ -586,7 +865,9 @@
     "state": "populated",
     "features": [
       "entity-manager",
-      "job-management"
+      "job-management",
+      "trash-review",
+      "api-keys"
     ],
     "viewport": {
       "name": "mobile",
@@ -596,17 +877,15 @@
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:manager",
-    "intent": "The Manage register reflows to a narrow viewport: the Manage crumb + Device-Role chip stay visible and the Manage sections stack without horizontal scroll or control overlap.",
-    "screenshot": "images/web.manage.libraries.mobile.png",
-    "hierarchy": "images/web.manage.libraries.mobile.txt",
-    "baseline": "baselines/web.manage.libraries.mobile.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "A MANAGER-role browser opens the Manage register (the Viewer nav gives way to a Manage crumb plus the visible Device-Role chip \u2014 role is visible state, never a hidden mode). It exposes the Manage sections that exist in the embedded app: Libraries (create + per-Library controls), Jobs, Schedules, Trash, Subscriptions, Pairing codes, and API tokens. This is the Manager surface, distinct from the operator Console. Per the manage-folder-tree mockup (beamfall-design-system/mockups/web-app/manage-folder-tree.html), the per-Library folder picker renders the bounded `folderTree` as flat `.node.depth-N` treeitem rows \u2014 a leading glyph (\u25b8 folder / \u00b7 file), the name, and a right-aligned `.meta` (child count for folders, byte size for files); files read muted. The selected target is a labeled `.selected` readout row carrying the path plus a Folder/File kind chip, not bare text.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/manage-libraries-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.manage.tags.desktop",
@@ -620,24 +899,51 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0061",
       "0005"
     ],
-    "fixture": "conformance:manager",
-    "intent": "The Tag manager (mockup mockups/web-app/manage-tags.html) renders four panels for first-class, domain-agnostic Core Tags. The hierarchy panel shows tags as a depth-indented tree, each node trailing an inline assignment-count badge, with a Rename / Move / Delete row-action cluster and a panel-head total-count chip; the panel body carries the create-tag control row (name + parent). The single-assign panel attaches/detaches Tags on one Media/Entity/Marker target, assigned tags shown as removable ×-pills. The bulk panel applies Add/Remove/Replace (a segmented mode selector in the panel head) across many targets, the selected Tags shown as ×-pills with an add-picker. The restore panel lists soft-deleted Tags with per-row Restore (HARD invariant #6 — delete is recoverable via trash). Every label is domain-agnostic (HARD invariant #1) and every mutation routes through the manager-gated GraphQL; the server is the authority.",
-    "screenshot": "images/web.manage.tags.desktop.png",
-    "hierarchy": "images/web.manage.tags.desktop.txt",
-    "baseline": "baselines/web.manage.tags.desktop.png",
-    "status": "listed",
-    "note": "The Tag manager lives in the React Manage app (internal/web/app/src/areas/manage/pages/TagsPage.tsx), but the catalog does not yet drive that route; this entry binds the screen's intent to its governing mockup until the React surface is captured. Mockup: beamfall-design-system/mockups/web-app/manage-tags.html."
+    "intent": "The Tag manager (mockup mockups/web-app/manage-tags.html) renders four panels for first-class, domain-agnostic Core Tags. The hierarchy panel shows tags as a depth-indented tree, each node trailing an inline assignment-count badge, with a Rename / Move / Delete row-action cluster and a panel-head total-count chip; the panel body carries the create-tag control row (name + parent). The single-assign panel attaches/detaches Tags on one Media/Entity/Marker target, assigned tags shown as removable \u00d7-pills. The bulk panel applies Add/Remove/Replace (a segmented mode selector in the panel head) across many targets, the selected Tags shown as \u00d7-pills with an add-picker. The restore panel lists soft-deleted Tags with per-row Restore (HARD invariant #6 \u2014 delete is recoverable via trash). Every label is domain-agnostic (HARD invariant #1) and every mutation routes through the manager-gated GraphQL; the server is the authority.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.tags",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/manage-tags-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.manage.tags.mobile",
+    "surface": "web",
+    "screen": "manage.tags",
+    "state": "populated",
+    "features": [
+      "tag-manager",
+      "tag-assignment",
+      "trash-review"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0061",
+      "0005"
+    ],
+    "intent": "The Tag manager (mockup mockups/web-app/manage-tags.html) renders four panels for first-class, domain-agnostic Core Tags. The hierarchy panel shows tags as a depth-indented tree, each node trailing an inline assignment-count badge, with a Rename / Move / Delete row-action cluster and a panel-head total-count chip; the panel body carries the create-tag control row (name + parent). The single-assign panel attaches/detaches Tags on one Media/Entity/Marker target, assigned tags shown as removable \u00d7-pills. The bulk panel applies Add/Remove/Replace (a segmented mode selector in the panel head) across many targets, the selected Tags shown as \u00d7-pills with an add-picker. The restore panel lists soft-deleted Tags with per-row Restore (HARD invariant #6 \u2014 delete is recoverable via trash). Every label is domain-agnostic (HARD invariant #1) and every mutation routes through the manager-gated GraphQL; the server is the authority.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#manage.tags",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/manage-tags-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.promote.code-entry.desktop",
@@ -650,23 +956,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:adult-locked",
-    "intent": "The browser→MANAGER promotion view shows a manager pairing-code field plus submit/cancel. Promotion is deliberate and per-device; redeeming a manager code changes the role server-side (cookies untouched) so a re-init picks up the new role everywhere.",
-    "screenshot": "images/web.promote.code-entry.desktop.png",
-    "hierarchy": "images/web.promote.code-entry.desktop.txt",
-    "baseline": "baselines/web.promote.code-entry.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "The browser\u2192MANAGER promotion view shows a manager pairing-code field plus submit/cancel. Promotion is deliberate and per-device; redeeming a manager code changes the role server-side (cookies untouched) so a re-init picks up the new role everywhere.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#promote.code-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/promote-code-entry-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.promote.code-entry.mobile",
+    "surface": "web",
+    "screen": "promote",
+    "state": "admin-session-prompt",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The browser\u2192MANAGER promotion view shows a manager pairing-code field plus submit/cancel. Promotion is deliberate and per-device; redeeming a manager code changes the role server-side (cookies untouched) so a re-init picks up the new role everywhere.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#promote.code-entry",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/promote-code-entry-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.locked.desktop",
@@ -678,23 +1009,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:manager",
-    "intent": "A MANAGER browser sees the Console section inside Manage, but every Console operation stays gated behind the Admin Session: only the admin-password unlock form is present. The API-keys and Activity screens are absent from the DOM until the admin password is verified — admin is a re-auth tier orthogonal to the manager Device Role (ADR-0007 §4). A managed or non-manager session has no Console section at all.",
-    "screenshot": "images/web.console.locked.desktop.png",
-    "hierarchy": "images/web.console.locked.desktop.txt",
-    "baseline": "baselines/web.console.locked.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "A MANAGER browser sees the Console section inside Manage, but every Console operation stays gated behind the Admin Session: only the admin-password unlock form is present. The API-keys and Activity screens are absent from the DOM until the admin password is verified \u2014 admin is a re-auth tier orthogonal to the manager Device Role (ADR-0007 \u00a74). A managed or non-manager session has no Console section at all.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-locked-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.locked.mobile",
+    "surface": "web",
+    "screen": "console.locked",
+    "state": "admin-locked",
+    "features": [
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A MANAGER browser sees the Console section inside Manage, but every Console operation stays gated behind the Admin Session: only the admin-password unlock form is present. The API-keys and Activity screens are absent from the DOM until the admin password is verified \u2014 admin is a re-auth tier orthogonal to the manager Device Role (ADR-0007 \u00a74). A managed or non-manager session has no Console section at all.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.locked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-locked-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.unlocked.desktop",
@@ -708,25 +1063,53 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0040",
       "0012"
     ],
-    "fixture": "conformance:manager",
-    "intent": "After the admin password verifies, the Admin Session is active (visible state, never a hidden mode): the unlock form yields to a Lock-Console affordance and the admin-gated Console screens appear — scoped API keys (create with the five-scope vocabulary, list metadata only with no secret material, revoke) and the append-only, reveal-filtered Activity log. The full key secret is shown exactly once at creation and never folds back into the list.",
-    "screenshot": "images/web.console.unlocked.desktop.png",
-    "hierarchy": "images/web.console.unlocked.desktop.txt",
-    "baseline": "baselines/web.console.unlocked.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "After the admin password verifies, the Admin Session is active (visible state, never a hidden mode): the unlock form yields to a Lock-Console affordance and the admin-gated Console screens appear \u2014 scoped API keys (create with the five-scope vocabulary, list metadata only with no secret material, revoke) and the append-only, reveal-filtered Activity log. The full key secret is shown exactly once at creation and never folds back into the list.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.unlocked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-unlocked-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.unlocked.mobile",
+    "surface": "web",
+    "screen": "console.unlocked",
+    "state": "admin-active",
+    "features": [
+      "admin-session",
+      "api-keys",
+      "activity-log"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0040",
+      "0012"
+    ],
+    "intent": "After the admin password verifies, the Admin Session is active (visible state, never a hidden mode): the unlock form yields to a Lock-Console affordance and the admin-gated Console screens appear \u2014 scoped API keys (create with the five-scope vocabulary, list metadata only with no secret material, revoke) and the append-only, reveal-filtered Activity log. The full key secret is shown exactly once at creation and never folds back into the list.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.unlocked",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-unlocked-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.player.transport-overlay.desktop",
@@ -740,28 +1123,53 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [
-      "reduce-motion",
-      "high-contrast"
-    ],
     "adr": [
       "0007",
       "0010",
       "0014"
     ],
-    "fixture": "conformance:revealed-adult",
     "intent": "The player view presents the unified custom transport overlay: a scrubber with elapsed/remaining times, play/pause + seek controls, and the audio/subtitle/quality/info menu buttons. The transport is keyboard-operable and chrome is capturable even without a decoded frame.",
-    "screenshot": "images/web.player.transport-overlay.desktop.png",
-    "hierarchy": "images/web.player.transport-overlay.desktop.txt",
-    "baseline": "baselines/web.player.transport-overlay.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.transport-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-transport-overlay-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.transport-overlay.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "transport-overlay",
+    "features": [
+      "transport-ui",
+      "playback-info",
+      "canonical-timeline"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010",
+      "0014"
+    ],
+    "intent": "The player view presents the unified custom transport overlay: a scrubber with elapsed/remaining times, play/pause + seek controls, and the audio/subtitle/quality/info menu buttons. The transport is keyboard-operable and chrome is capturable even without a decoded frame.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.transport-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-transport-overlay-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.player.audio-menu.desktop",
@@ -774,23 +1182,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:revealed-adult",
     "intent": "Opening the audio-track menu shows a listbox of available audio tracks with the active one indicated; the menu has correct ARIA (role=listbox, aria-expanded on its button) and is keyboard-navigable.",
-    "screenshot": "images/web.player.audio-menu.desktop.png",
-    "hierarchy": "images/web.player.audio-menu.desktop.txt",
-    "baseline": "baselines/web.player.audio-menu.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.audio-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-audio-menu-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.audio-menu.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "audio-menu",
+    "features": [
+      "audio-track-select",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Opening the audio-track menu shows a listbox of available audio tracks with the active one indicated; the menu has correct ARIA (role=listbox, aria-expanded on its button) and is keyboard-navigable.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.audio-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-audio-menu-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.player.subtitle-menu.desktop",
@@ -803,23 +1236,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:revealed-adult",
     "intent": "The subtitle menu lists available subtitle tracks plus an off option, active track indicated, correct listbox ARIA; a subtitle-style affordance is present where supported.",
-    "screenshot": "images/web.player.subtitle-menu.desktop.png",
-    "hierarchy": "images/web.player.subtitle-menu.desktop.txt",
-    "baseline": "baselines/web.player.subtitle-menu.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.subtitle-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-subtitle-menu-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.subtitle-menu.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "subtitle-menu",
+    "features": [
+      "subtitle-tracks",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The subtitle menu lists available subtitle tracks plus an off option, active track indicated, correct listbox ARIA; a subtitle-style affordance is present where supported.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.subtitle-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-subtitle-menu-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.player.quality-menu.desktop",
@@ -832,24 +1290,50 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0010"
     ],
-    "fixture": "conformance:revealed-adult",
     "intent": "The quality menu lists the honest set of available renditions (Auto plus the ladder the server offers), active one indicated; selecting a manual rendition is reflected without misrepresenting an unavailable quality.",
-    "screenshot": "images/web.player.quality-menu.desktop.png",
-    "hierarchy": "images/web.player.quality-menu.desktop.txt",
-    "baseline": "baselines/web.player.quality-menu.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.quality-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-quality-menu-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.quality-menu.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "quality-menu",
+    "features": [
+      "transport-ui",
+      "hls-transcode"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010"
+    ],
+    "intent": "The quality menu lists the honest set of available renditions (Auto plus the ladder the server offers), active one indicated; selecting a manual rendition is reflected without misrepresenting an unavailable quality.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.quality-menu",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-quality-menu-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.player.info-overlay.desktop",
@@ -862,24 +1346,50 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0010"
     ],
-    "fixture": "conformance:revealed-adult",
-    "intent": "The info overlay (role=dialog) shows the playback route summary — direct-play vs transcode decision, container/codec, rendition — honestly reflecting the server's playbackInfo decision, not an aspirational claim.",
-    "screenshot": "images/web.player.info-overlay.desktop.png",
-    "hierarchy": "images/web.player.info-overlay.desktop.txt",
-    "baseline": "baselines/web.player.info-overlay.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "The info overlay (role=dialog) shows the playback route summary \u2014 direct-play vs transcode decision, container/codec, rendition \u2014 honestly reflecting the server's playbackInfo decision, not an aspirational claim.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.info-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-info-overlay-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.info-overlay.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "info-overlay",
+    "features": [
+      "transport-ui",
+      "playback-info"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0010"
+    ],
+    "intent": "The info overlay (role=dialog) shows the playback route summary \u2014 direct-play vs transcode decision, container/codec, rendition \u2014 honestly reflecting the server's playbackInfo decision, not an aspirational claim.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.info-overlay",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-info-overlay-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.player.terminal-hidden.desktop",
@@ -893,26 +1403,53 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0004",
       "0007",
       "0010"
     ],
-    "fixture": "conformance:adult-locked-restricted-media",
-    "intent": "Requesting playback of restricted Media from a locked session yields a reveal-safe terminal state: a generic message with a Back affordance, and NO restricted title, artwork, or detail anywhere — the terminal state cannot be used to confirm restricted content exists. Stream Tokens join the Reveal contract (bytes are gated identically).",
-    "screenshot": "images/web.player.terminal-hidden.desktop.png",
-    "hierarchy": "images/web.player.terminal-hidden.desktop.txt",
-    "baseline": "baselines/web.player.terminal-hidden.desktop.png",
-    "status": "listed",
-    "leakProof": true,
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "Requesting playback of restricted Media from a locked session yields a reveal-safe terminal state: a generic message with a Back affordance, and NO restricted title, artwork, or detail anywhere \u2014 the terminal state cannot be used to confirm restricted content exists. Stream Tokens join the Reveal contract (bytes are gated identically).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.terminal-hidden",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-terminal-hidden-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.terminal-hidden.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "terminal-error",
+    "features": [
+      "playback-info",
+      "reveal-unlock",
+      "stream-token"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0004",
+      "0007",
+      "0010"
+    ],
+    "intent": "Requesting playback of restricted Media from a locked session yields a reveal-safe terminal state: a generic message with a Back affordance, and NO restricted title, artwork, or detail anywhere \u2014 the terminal state cannot be used to confirm restricted content exists. Stream Tokens join the Reveal contract (bytes are gated identically).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.terminal-hidden",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-terminal-hidden-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.player.decoded-frame.desktop",
@@ -925,23 +1462,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0010"
     ],
-    "fixture": "conformance:revealed-adult",
     "intent": "A playing decoded video frame fills the player shell behind the auto-hiding transport chrome; direct-play is used when the client's Capability Profile matches the source.",
-    "screenshot": "images/web.player.decoded-frame.desktop.png",
-    "hierarchy": "images/web.player.decoded-frame.desktop.txt",
-    "baseline": "baselines/web.player.decoded-frame.desktop.png",
-    "status": "device-only",
-    "note": "The conformance corpus serves single-byte placeholder media files (0x00/0x01), not decodable video; a live decoded frame requires a real GPU/decoder. The transport chrome over the (empty) video element is captured separately by web.player.transport-overlay.desktop."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.decoded-frame",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/player-decoded-frame-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.player.decoded-frame.mobile",
+    "surface": "web",
+    "screen": "player",
+    "state": "playing",
+    "features": [
+      "direct-play",
+      "transport-ui"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0010"
+    ],
+    "intent": "A playing decoded video frame fills the player shell behind the auto-hiding transport chrome; direct-play is used when the client's Capability Profile matches the source.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#player.decoded-frame",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/player-decoded-frame-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.onboarding-wizard.desktop",
@@ -954,23 +1516,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "n-a",
-    "intent": "The first-run onboarding wizard (ADR-0007 §4) walks the operator: set admin password → create first Library → owner Profile → plugin activation. Gated by the Admin Session (server admin password), never accepted from an unenrolled client.",
-    "screenshot": "images/web.console.onboarding-wizard.desktop.png",
-    "hierarchy": "images/web.console.onboarding-wizard.desktop.txt",
-    "baseline": "baselines/web.console.onboarding-wizard.desktop.png",
-    "status": "listed",
-    "note": "The React Console onboarding route is not yet captured by this catalog driver."
+    "intent": "The first-run onboarding wizard (ADR-0007 \u00a74) walks the operator: set admin password \u2192 create first Library \u2192 owner Profile \u2192 plugin activation. Gated by the Admin Session (server admin password), never accepted from an unenrolled client.",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.onboarding-wizard",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-onboarding-wizard-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.onboarding-wizard.mobile",
+    "surface": "web",
+    "screen": "console.onboarding",
+    "state": "listed",
+    "features": [
+      "first-run-wizard",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "The first-run onboarding wizard (ADR-0007 \u00a74) walks the operator: set admin password \u2192 create first Library \u2192 owner Profile \u2192 plugin activation. Gated by the Admin Session (server admin password), never accepted from an unenrolled client.",
+    "fixture": "e2e:catalog:none",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.onboarding-wizard",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-onboarding-wizard-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.admin-login.desktop",
@@ -982,23 +1569,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "n-a",
     "intent": "Console operations require a short-lived Admin Session: the operator re-authenticates with the single server admin password (owner-flagged adult Profile). PINs never grant admin; the Admin tier is orthogonal to Device Role.",
-    "screenshot": "images/web.console.admin-login.desktop.png",
-    "hierarchy": "images/web.console.admin-login.desktop.txt",
-    "baseline": "baselines/web.console.admin-login.desktop.png",
-    "status": "listed",
-    "note": "The React Console Admin Session prompt is not yet captured by this catalog driver."
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.admin-login",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-admin-login-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.admin-login.mobile",
+    "surface": "web",
+    "screen": "console.admin-login",
+    "state": "admin-login",
+    "features": [
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console operations require a short-lived Admin Session: the operator re-authenticates with the single server admin password (owner-flagged adult Profile). PINs never grant admin; the Admin tier is orthogonal to Device Role.",
+    "fixture": "e2e:catalog:manager",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.admin-login",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-admin-login-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.libraries.desktop",
@@ -1011,23 +1622,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "n-a",
-    "intent": "Console Libraries (ADR-0007 §4): manage roots, plugin binding, the Restrictions flag, and scan triggers/schedules per Library.",
-    "screenshot": "images/web.console.libraries.desktop.png",
-    "hierarchy": "images/web.console.libraries.desktop.txt",
-    "baseline": "baselines/web.console.libraries.desktop.png",
-    "status": "listed",
-    "note": "The React Console Libraries screen is not yet captured by this catalog driver."
+    "intent": "Console Libraries (ADR-0007 \u00a74): manage roots, plugin binding, the Restrictions flag, and scan triggers/schedules per Library.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-libraries-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.libraries.mobile",
+    "surface": "web",
+    "screen": "console.libraries",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "scan-pipeline"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Libraries (ADR-0007 \u00a74): manage roots, plugin binding, the Restrictions flag, and scan triggers/schedules per Library.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.libraries",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-libraries-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.plugins.desktop",
@@ -1039,25 +1675,51 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0003",
       "0013"
     ],
-    "fixture": "conformance:manager",
-    "intent": "Console Plugins (ADR-0007 §4 / ADR-0003 / ADR-0013, mockup web-app/console-plugins.html): activate/configure plugins and review each plugin's Core-owned permissions, runtime/declaration status, and server-declared Action Descriptors. Per the mockup, the activation list is a flat `.panel` of `.row` entries (plugin name + Active/Inactive state chip + activation switch), not a data table; each active plugin's detail panel carries its typed non-secret config (`setPluginConfig`), permission rows (high-risk tinted), status rows, and risk-tinted action controls the client never executes itself (high-risk confirm before calling Core back). Secrets stay behind the scraper-credential seam, never in the typed-config surface.",
-    "screenshot": "images/web.console.plugins.desktop.png",
-    "hierarchy": "images/web.console.plugins.desktop.txt",
-    "baseline": "baselines/web.console.plugins.desktop.png",
-    "status": "listed",
-    "note": "Built in the React Console Plugins section (internal/web/app/src/areas/console/sections/Plugins.tsx), but this catalog does not yet drive that route; this entry binds the screen's intent to its mockup until the React surface is captured. Mockup: beamfall-design-system/mockups/web-app/console-plugins.html."
+    "intent": "Console Plugins (ADR-0007 \u00a74 / ADR-0003 / ADR-0013, mockup web-app/console-plugins.html): activate/configure plugins and review each plugin's Core-owned permissions, runtime/declaration status, and server-declared Action Descriptors. Per the mockup, the activation list is a flat `.panel` of `.row` entries (plugin name + Active/Inactive state chip + activation switch), not a data table; each active plugin's detail panel carries its typed non-secret config (`setPluginConfig`), permission rows (high-risk tinted), status rows, and risk-tinted action controls the client never executes itself (high-risk confirm before calling Core back). Secrets stay behind the scraper-credential seam, never in the typed-config surface.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.plugins",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-plugins-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.plugins.mobile",
+    "surface": "web",
+    "screen": "console.plugins",
+    "state": "populated",
+    "features": [
+      "console-config"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0003",
+      "0013"
+    ],
+    "intent": "Console Plugins (ADR-0007 \u00a74 / ADR-0003 / ADR-0013, mockup web-app/console-plugins.html): activate/configure plugins and review each plugin's Core-owned permissions, runtime/declaration status, and server-declared Action Descriptors. Per the mockup, the activation list is a flat `.panel` of `.row` entries (plugin name + Active/Inactive state chip + activation switch), not a data table; each active plugin's detail panel carries its typed non-secret config (`setPluginConfig`), permission rows (high-risk tinted), status rows, and risk-tinted action controls the client never executes itself (high-risk confirm before calling Core back). Secrets stay behind the scraper-credential seam, never in the typed-config surface.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.plugins",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-plugins-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.identification.desktop",
@@ -1070,23 +1732,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "n-a",
-    "intent": "Console Identification (ADR-0007 §4): scraper config/credentials, match thresholds, and identification-run monitoring.",
-    "screenshot": "images/web.console.identification.desktop.png",
-    "hierarchy": "images/web.console.identification.desktop.txt",
-    "baseline": "baselines/web.console.identification.desktop.png",
-    "status": "listed",
-    "note": "The React Console Identification screen is not yet captured by this catalog driver."
+    "intent": "Console Identification (ADR-0007 \u00a74): scraper config/credentials, match thresholds, and identification-run monitoring.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.identification",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-identification-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.identification.mobile",
+    "surface": "web",
+    "screen": "console.identification",
+    "state": "listed",
+    "features": [
+      "identify-scrape",
+      "console-config"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Identification (ADR-0007 \u00a74): scraper config/credentials, match thresholds, and identification-run monitoring.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.identification",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-identification-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.profiles-access.desktop",
@@ -1102,24 +1789,53 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0004"
     ],
-    "fixture": "n-a",
-    "intent": "Console Profiles & access (ADR-0007 §4): Profile CRUD, per-Profile Library access and policies (enforced filters, access schedules), device enroll/revoke/promote, pairing codes, and API keys.",
-    "screenshot": "images/web.console.profiles-access.desktop.png",
-    "hierarchy": "images/web.console.profiles-access.desktop.txt",
-    "baseline": "baselines/web.console.profiles-access.desktop.png",
-    "status": "listed",
-    "note": "The React Console Profiles & access screen is not yet captured by this catalog driver."
+    "intent": "Console Profiles & access (ADR-0007 \u00a74): Profile CRUD, per-Profile Library access and policies (enforced filters, access schedules), device enroll/revoke/promote, pairing codes, and API keys.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.profiles-access",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-profiles-access-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.profiles-access.mobile",
+    "surface": "web",
+    "screen": "console.profiles-access",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "field-locks",
+      "access-schedules",
+      "enforced-filters",
+      "api-keys"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0004"
+    ],
+    "intent": "Console Profiles & access (ADR-0007 \u00a74): Profile CRUD, per-Profile Library access and policies (enforced filters, access schedules), device enroll/revoke/promote, pairing codes, and API keys.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.profiles-access",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-profiles-access-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.layout-editor.desktop",
@@ -1132,24 +1848,50 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0014"
     ],
-    "fixture": "n-a",
-    "intent": "Console Layout editor (ADR-0007 §4): per-node Section composition, per-Profile overrides, and theme-token editing.",
-    "screenshot": "images/web.console.layout-editor.desktop.png",
-    "hierarchy": "images/web.console.layout-editor.desktop.txt",
-    "baseline": "baselines/web.console.layout-editor.desktop.png",
-    "status": "listed",
-    "note": "The React Console Layout editor is not yet captured by this catalog driver."
+    "intent": "Console Layout editor (ADR-0007 \u00a74): per-node Section composition, per-Profile overrides, and theme-token editing.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.layout-editor",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-layout-editor-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.layout-editor.mobile",
+    "surface": "web",
+    "screen": "console.layout-editor",
+    "state": "listed",
+    "features": [
+      "layout-render",
+      "console-config"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0014"
+    ],
+    "intent": "Console Layout editor (ADR-0007 \u00a74): per-node Section composition, per-Profile overrides, and theme-token editing.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.layout-editor",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-layout-editor-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.restrictions.desktop",
@@ -1162,24 +1904,50 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0004"
     ],
-    "fixture": "n-a",
-    "intent": "Console Restrictions (ADR-0007 §4): Library Restrictions designation and the re-lock policy that governs the Reveal contract.",
-    "screenshot": "images/web.console.restrictions.desktop.png",
-    "hierarchy": "images/web.console.restrictions.desktop.txt",
-    "baseline": "baselines/web.console.restrictions.desktop.png",
-    "status": "listed",
-    "note": "The React Console Restrictions screen is not yet captured by this catalog driver."
+    "intent": "Console Restrictions (ADR-0007 \u00a74): Library Restrictions designation and the re-lock policy that governs the Reveal contract.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.restrictions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-restrictions-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.restrictions.mobile",
+    "surface": "web",
+    "screen": "console.restrictions",
+    "state": "listed",
+    "features": [
+      "console-config",
+      "reveal-unlock"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0004"
+    ],
+    "intent": "Console Restrictions (ADR-0007 \u00a74): Library Restrictions designation and the re-lock policy that governs the Reveal contract.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.restrictions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-restrictions-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.operations-jobs.desktop",
@@ -1193,25 +1961,53 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0013",
       "0040"
     ],
-    "fixture": "conformance:manager",
-    "intent": "Console Operations — Jobs (ADR-0007 §4 / ADR-0013 / ADR-0040, mockup web-app/console-jobs-live.html): the live job panel renders a connection indicator driven by the /api/events SSE lifecycle — a pulsing green dot when live, an amber blink while reconnecting (last-good rows retained, fail-soft), and a manual-refresh fallback only once retries are exhausted (the live path shows no refresh button, honest and never-silent). Jobs render as flat rows (name + progress bar + numeric + status badge), the yielded bar warn-tinted. Update awareness owns the default-off opt-in switch, a Stable/Beta segmented channel toggle, current/latest version rows, the plain-GET disclosure, and the pre-migration backup warning; enabling sends only a public-channel manifest GET (no library/account/identity).",
-    "screenshot": "images/web.console.operations-jobs.desktop.png",
-    "hierarchy": "images/web.console.operations-jobs.desktop.txt",
-    "baseline": "baselines/web.console.operations-jobs.desktop.png",
-    "status": "listed",
-    "note": "Built in the React Console Operations section (internal/web/app/src/areas/console/sections/Operations.tsx — JobsQueue + UpdateAwareness), but this catalog does not yet drive that route; this entry binds the screen's intent to its mockup until the React surface is captured. Mockup: beamfall-design-system/mockups/web-app/console-jobs-live.html."
+    "intent": "Console Operations \u2014 Jobs (ADR-0007 \u00a74 / ADR-0013 / ADR-0040, mockup web-app/console-jobs-live.html): the live job panel renders a connection indicator driven by the /api/events SSE lifecycle \u2014 a pulsing green dot when live, an amber blink while reconnecting (last-good rows retained, fail-soft), and a manual-refresh fallback only once retries are exhausted (the live path shows no refresh button, honest and never-silent). Jobs render as flat rows (name + progress bar + numeric + status badge), the yielded bar warn-tinted. Update awareness owns the default-off opt-in switch, a Stable/Beta segmented channel toggle, current/latest version rows, the plain-GET disclosure, and the pre-migration backup warning; enabling sends only a public-channel manifest GET (no library/account/identity).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-jobs",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-jobs-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-jobs.mobile",
+    "surface": "web",
+    "screen": "console.operations.jobs",
+    "state": "populated",
+    "features": [
+      "job-management",
+      "console-config",
+      "live-sessions"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0013",
+      "0040"
+    ],
+    "intent": "Console Operations \u2014 Jobs (ADR-0007 \u00a74 / ADR-0013 / ADR-0040, mockup web-app/console-jobs-live.html): the live job panel renders a connection indicator driven by the /api/events SSE lifecycle \u2014 a pulsing green dot when live, an amber blink while reconnecting (last-good rows retained, fail-soft), and a manual-refresh fallback only once retries are exhausted (the live path shows no refresh button, honest and never-silent). Jobs render as flat rows (name + progress bar + numeric + status badge), the yielded bar warn-tinted. Update awareness owns the default-off opt-in switch, a Stable/Beta segmented channel toggle, current/latest version rows, the plain-GET disclosure, and the pre-migration backup warning; enabling sends only a public-channel manifest GET (no library/account/identity).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-jobs",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-jobs-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.operations-live-sessions.desktop",
@@ -1223,23 +2019,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "n-a",
-    "intent": "Console Operations — live sessions dashboard (ADR-0007 §4/§5): what is now playing per device/Profile, direct-play vs transcode, with kill/message-session controls and live log streaming.",
-    "screenshot": "images/web.console.operations-live-sessions.desktop.png",
-    "hierarchy": "images/web.console.operations-live-sessions.desktop.txt",
-    "baseline": "baselines/web.console.operations-live-sessions.desktop.png",
-    "status": "listed",
-    "note": "The React Console live-sessions dashboard is not yet captured by this catalog driver."
+    "intent": "Console Operations \u2014 live sessions dashboard (ADR-0007 \u00a74/\u00a75): what is now playing per device/Profile, direct-play vs transcode, with kill/message-session controls and live log streaming.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-live-sessions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-live-sessions-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-live-sessions.mobile",
+    "surface": "web",
+    "screen": "console.operations.live-sessions",
+    "state": "listed",
+    "features": [
+      "live-sessions"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Operations \u2014 live sessions dashboard (ADR-0007 \u00a74/\u00a75): what is now playing per device/Profile, direct-play vs transcode, with kill/message-session controls and live log streaming.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-live-sessions",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-live-sessions-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.operations-transcode.desktop",
@@ -1252,23 +2072,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "n-a",
-    "intent": "Console Operations — hardware transcoding config (ADR-0007 §4/§5): select and tune the hardware acceleration the on-the-fly HLS transcode uses.",
-    "screenshot": "images/web.console.operations-transcode.desktop.png",
-    "hierarchy": "images/web.console.operations-transcode.desktop.txt",
-    "baseline": "baselines/web.console.operations-transcode.desktop.png",
-    "status": "listed",
-    "note": "The React Console hardware-transcode config is not yet captured by this catalog driver."
+    "intent": "Console Operations \u2014 hardware transcoding config (ADR-0007 \u00a74/\u00a75): select and tune the hardware acceleration the on-the-fly HLS transcode uses.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-transcode",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-transcode-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-transcode.mobile",
+    "surface": "web",
+    "screen": "console.operations.transcode",
+    "state": "listed",
+    "features": [
+      "transcode-config",
+      "hls-transcode"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Console Operations \u2014 hardware transcoding config (ADR-0007 \u00a74/\u00a75): select and tune the hardware acceleration the on-the-fly HLS transcode uses.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-transcode",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-transcode-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.operations-trash.desktop",
@@ -1280,24 +2125,49 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0005"
     ],
-    "fixture": "n-a",
-    "intent": "Console Operations — Trash policy + restore browser (ADR-0007 §4): retention-window policy and a browser to restore trashed items (destruction is recoverable by default).",
-    "screenshot": "images/web.console.operations-trash.desktop.png",
-    "hierarchy": "images/web.console.operations-trash.desktop.txt",
-    "baseline": "baselines/web.console.operations-trash.desktop.png",
-    "status": "listed",
-    "note": "The React Console Trash policy + restore browser is not yet captured by this catalog driver (the Manager Manage register has a simpler Trash list)."
+    "intent": "Console Operations \u2014 Trash policy + restore browser (ADR-0007 \u00a74): retention-window policy and a browser to restore trashed items (destruction is recoverable by default).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-trash",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-operations-trash-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.operations-trash.mobile",
+    "surface": "web",
+    "screen": "console.operations.trash",
+    "state": "listed",
+    "features": [
+      "trash-review"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0005"
+    ],
+    "intent": "Console Operations \u2014 Trash policy + restore browser (ADR-0007 \u00a74): retention-window policy and a browser to restore trashed items (destruction is recoverable by default).",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.operations-trash",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-operations-trash-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.console.activity.desktop",
@@ -1309,24 +2179,49 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007",
       "0012"
     ],
-    "fixture": "n-a",
-    "intent": "Console Activity (ADR-0007 §4): the server-backed, reveal-filtered append-only activity log with undo for reversible operations.",
-    "screenshot": "images/web.console.activity.desktop.png",
-    "hierarchy": "images/web.console.activity.desktop.txt",
-    "baseline": "baselines/web.console.activity.desktop.png",
-    "status": "listed",
-    "note": "The React Console Activity log is not yet captured by this catalog driver."
+    "intent": "Console Activity (ADR-0007 \u00a74): the server-backed, reveal-filtered append-only activity log with undo for reversible operations.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.activity",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/console-activity-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.console.activity.mobile",
+    "surface": "web",
+    "screen": "console.activity",
+    "state": "listed",
+    "features": [
+      "activity-log"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007",
+      "0012"
+    ],
+    "intent": "Console Activity (ADR-0007 \u00a74): the server-backed, reveal-filtered append-only activity log with undo for reversible operations.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#console.activity",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/console-activity-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.mydata.export.desktop",
@@ -1338,23 +2233,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0036"
     ],
-    "fixture": "conformance:adult-locked",
     "intent": "My Data export (ADR-0036): the user-facing export trigger that kicks off a server-side export job and reveals a download link when complete. No server, library, or watch-history data is included (HARD invariant #7).",
-    "screenshot": "images/web.mydata.export.desktop.png",
-    "hierarchy": "images/web.mydata.export.desktop.txt",
-    "baseline": "baselines/web.mydata.export.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.export",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/mydata-export-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.mydata.export.mobile",
+    "surface": "web",
+    "screen": "mydata",
+    "state": "export",
+    "features": [
+      "my-data-export"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0036"
+    ],
+    "intent": "My Data export (ADR-0036): the user-facing export trigger that kicks off a server-side export job and reveals a download link when complete. No server, library, or watch-history data is included (HARD invariant #7).",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.export",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/mydata-export-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.mydata.delete-confirm.desktop",
@@ -1366,23 +2285,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0036"
     ],
-    "fixture": "conformance:adult-locked",
-    "intent": "The My Data hard-DELETE confirm view presents a disclosure that the operation permanently deletes the user's engagement history (watch progress, bookmarks) and is NOT routed through trash — it is not recoverable. A deliberate separate confirmation action is required before the server executes the hard DELETE mutation.",
-    "screenshot": "images/web.mydata.delete-confirm.desktop.png",
-    "hierarchy": "images/web.mydata.delete-confirm.desktop.txt",
-    "baseline": "baselines/web.mydata.delete-confirm.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "The My Data hard-DELETE confirm view presents a disclosure that the operation permanently deletes the user's engagement history (watch progress, bookmarks) and is NOT routed through trash \u2014 it is not recoverable. A deliberate separate confirmation action is required before the server executes the hard DELETE mutation.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.delete-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/mydata-delete-confirm-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.mydata.delete-confirm.mobile",
+    "surface": "web",
+    "screen": "mydata",
+    "state": "delete-confirm",
+    "features": [
+      "my-data-delete"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0036"
+    ],
+    "intent": "The My Data hard-DELETE confirm view presents a disclosure that the operation permanently deletes the user's engagement history (watch progress, bookmarks) and is NOT routed through trash \u2014 it is not recoverable. A deliberate separate confirmation action is required before the server executes the hard DELETE mutation.",
+    "fixture": "e2e:catalog:viewer",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#mydata.delete-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/mydata-delete-confirm-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.migration-wizard.empty.desktop",
@@ -1394,23 +2337,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0013"
     ],
-    "fixture": "conformance:manager",
     "intent": "Migration Wizard importer list (ADR-0013): the operator selects from available importers (plugins with ImporterSpec). With no importers, an empty state is shown rather than a broken list.",
-    "screenshot": "images/web.migration-wizard.empty.desktop.png",
-    "hierarchy": "images/web.migration-wizard.empty.desktop.txt",
-    "baseline": "baselines/web.migration-wizard.empty.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/migration-wizard-empty-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.migration-wizard.empty.mobile",
+    "surface": "web",
+    "screen": "migration-wizard",
+    "state": "importer-list",
+    "features": [
+      "migration-wizard"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0013"
+    ],
+    "intent": "Migration Wizard importer list (ADR-0013): the operator selects from available importers (plugins with ImporterSpec). With no importers, an empty state is shown rather than a broken list.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.empty",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/migration-wizard-empty-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.migration-wizard.run-confirm.desktop",
@@ -1422,23 +2389,47 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0013"
     ],
-    "fixture": "n-a",
     "intent": "Migration Wizard run-confirm (ADR-0013): before launching a migration run the operator sees a summary of the importer scope, the estimated operation, and a confirmation action.",
-    "screenshot": "images/web.migration-wizard.run-confirm.desktop.png",
-    "hierarchy": "images/web.migration-wizard.run-confirm.desktop.txt",
-    "baseline": "baselines/web.migration-wizard.run-confirm.desktop.png",
-    "status": "listed",
-    "note": "Migration Wizard run-confirm has no separate UI state: runMigrationImport() fires the mutation directly on button click with no intermediate confirm view. Capturable only if a confirm dialog is added to the implementation."
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.run-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/migration-wizard-run-confirm-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.migration-wizard.run-confirm.mobile",
+    "surface": "web",
+    "screen": "migration-wizard",
+    "state": "run-confirm",
+    "features": [
+      "migration-wizard"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0013"
+    ],
+    "intent": "Migration Wizard run-confirm (ADR-0013): before launching a migration run the operator sees a summary of the importer scope, the estimated operation, and a confirmation action.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#migration-wizard.run-confirm",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/migration-wizard-run-confirm-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.pairing-mint.viewer-code.desktop",
@@ -1451,23 +2442,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:manager",
-    "intent": "Minting a viewer pairing code (ADR-0007 §3) shows a short-lived, single-use viewer enrollment code under the manager gate. The code is displayed once; no permanent storage or re-display of the secret is possible.",
-    "screenshot": "images/web.pairing-mint.viewer-code.desktop.png",
-    "hierarchy": "images/web.pairing-mint.viewer-code.desktop.txt",
-    "baseline": "baselines/web.pairing-mint.viewer-code.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "Minting a viewer pairing code (ADR-0007 \u00a73) shows a short-lived, single-use viewer enrollment code under the manager gate. The code is displayed once; no permanent storage or re-display of the secret is possible.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.viewer-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-viewer-code-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.viewer-code.mobile",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "viewer-code",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Minting a viewer pairing code (ADR-0007 \u00a73) shows a short-lived, single-use viewer enrollment code under the manager gate. The code is displayed once; no permanent storage or re-display of the secret is possible.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.viewer-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-viewer-code-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.pairing-mint.manager-code.desktop",
@@ -1480,23 +2496,48 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "conformance:manager",
-    "intent": "Minting a manager pairing code (ADR-0007 §3) shows a short-lived, single-use manager promotion code under the manager gate. Same single-display-no-relist invariant as the viewer code.",
-    "screenshot": "images/web.pairing-mint.manager-code.desktop.png",
-    "hierarchy": "images/web.pairing-mint.manager-code.desktop.txt",
-    "baseline": "baselines/web.pairing-mint.manager-code.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "intent": "Minting a manager pairing code (ADR-0007 \u00a73) shows a short-lived, single-use manager promotion code under the manager gate. Same single-display-no-relist invariant as the viewer code.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.manager-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-manager-code-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.manager-code.mobile",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "manager-code",
+    "features": [
+      "device-promotion",
+      "admin-session"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "Minting a manager pairing code (ADR-0007 \u00a73) shows a short-lived, single-use manager promotion code under the manager gate. Same single-display-no-relist invariant as the viewer code.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.manager-code",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-manager-code-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   },
   {
     "id": "web.pairing-mint.error.desktop",
@@ -1508,22 +2549,46 @@
     ],
     "viewport": {
       "name": "desktop",
-      "w": 1280,
+      "w": 1440,
       "h": 900
     },
     "theme": "dark",
     "locale": "en",
     "a11y": "default",
-    "a11y_variants": [],
     "adr": [
       "0007"
     ],
-    "fixture": "n-a",
     "intent": "A pairing-code mint failure shows an inline error state (server rejected the request) and keeps the mint form available for retry; no partial or stale code is displayed.",
-    "screenshot": "images/web.pairing-mint.error.desktop.png",
-    "hierarchy": "images/web.pairing-mint.error.desktop.txt",
-    "baseline": "baselines/web.pairing-mint.error.desktop.png",
-    "status": "listed",
-    "note": "React catalog driver pending: this entry's legacy static-app selector driver is disabled so stale screenshots do not claim React coverage."
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.error",
+    "baseline": "internal/web/app/e2e/goldens/catalog-desktop/catalog.spec.ts/pairing-mint-error-desktop.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
+  },
+  {
+    "id": "web.pairing-mint.error.mobile",
+    "surface": "web",
+    "screen": "pairing-mint",
+    "state": "mint-error",
+    "features": [
+      "device-promotion"
+    ],
+    "viewport": {
+      "name": "mobile",
+      "w": 390,
+      "h": 844
+    },
+    "theme": "dark",
+    "locale": "en",
+    "a11y": "default",
+    "adr": [
+      "0007"
+    ],
+    "intent": "A pairing-code mint failure shows an inline error state (server rejected the request) and keeps the mint form available for retry; no partial or stale code is displayed.",
+    "fixture": "e2e:catalog:console",
+    "driver": "internal/web/app/e2e/lib/catalog-states.ts#pairing-mint.error",
+    "baseline": "internal/web/app/e2e/goldens/catalog-mobile/catalog.spec.ts/pairing-mint-error-mobile.png",
+    "status": "captured",
+    "driverSha256": "8da701533160c03c00b1e3a70ba9b8ec95bb50d34987fd5c4a43fb87e78e669d"
   }
 ]

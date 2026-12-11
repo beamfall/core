@@ -14,151 +14,24 @@ import {
   harnessAuthDir,
 } from "./lib/spec";
 import { type Browser, expect, markProfilePicked, type Page, test } from "./lib/test";
+import {
+  FIXTURE_COLLECTION,
+  FIXTURE_ENTITY,
+  FIXTURE_FEED_ENTRY,
+  FIXTURE_IMAGE,
+  FIXTURE_PLUGIN_SURFACE,
+  FIXTURE_SMART_PLAYLIST,
+  FIXTURE_SUBSCRIPTION,
+  FIXTURE_TAGS,
+  libraryNodeHref,
+  routeFreshSetup,
+  routeOperation,
+} from "./lib/ui-fixtures";
 import { coverUiStates } from "./lib/ui-state-coverage";
 import { CONSOLE_ROUTES, MANAGE_ROUTES, SCREENS, UI_STATE_GAPS } from "./lib/ui-states.mjs";
 import { onVisualParityHost } from "./lib/visual-parity";
 
 const isMobile = (projectName: string) => projectName === "ui-states-mobile";
-
-// Answer one GraphQL operation and pass every other request through.
-async function routeOperation(
-  page: Page,
-  operation: string,
-  reply: { data?: unknown; errors?: unknown },
-): Promise<void> {
-  await page.route("**/api/graphql", async (route) => {
-    const query = (route.request().postDataJSON() as { query?: string } | null)?.query ?? "";
-    if (new RegExp(`\\b(query|mutation) ${operation}\\b`).test(query)) {
-      await route.fulfill({ contentType: "application/json", body: JSON.stringify(reply) });
-      return;
-    }
-    await route.fallback();
-  });
-}
-
-// A fresh server: the wizard opens on its first step.
-async function routeFreshSetup(page: Page): Promise<void> {
-  await page.route("**/api/setup", (route) =>
-    route.fulfill({ contentType: "application/json", body: JSON.stringify({ required: true }) }),
-  );
-}
-
-// The seeded library's node. Home and Ambient are nodes too, but /all needs a library behind it.
-async function libraryNodeHref(page: Page): Promise<string> {
-  await page.goto("/web/");
-  // On a phone the navigation is a dialog that mounts its links only while open.
-  if ((page.viewportSize()?.width ?? Infinity) <= 760) {
-    await page.getByRole("button", { name: "Navigation" }).click();
-  }
-  const link = page.locator('a[href*="/n/library-"]').first();
-  await link.waitFor({ state: "attached" });
-  const href = await link.getAttribute("href");
-  expect(href, "a seeded library node link on the home page").toBeTruthy();
-  return href as string;
-}
-
-// The development seed has no Collections; collection and playlist detail read this one.
-const FIXTURE_COLLECTION = {
-  id: "collection-fixture",
-  libraryID: "library-fixture",
-  name: "Fixture Collection",
-  sortOrder: 0,
-  memberCount: 0,
-  members: [],
-};
-
-// A smart playlist (CORE-2771) with no rules; its item read is answered empty.
-const FIXTURE_SMART_PLAYLIST = {
-  id: "smart-fixture",
-  libraryID: "library-fixture",
-  name: "Fixture Smart Playlist",
-  sourceExpr: JSON.stringify({ kind: "rules", match: "all", rules: [], limit: 25 }),
-  sortExpr: JSON.stringify({ by: "title", dir: "asc" }),
-};
-
-// The development seed has no Tags; the tag manager reads this small tree, a long name included.
-const FIXTURE_TAGS = [
-  { id: "tag-fav", name: "Favorites", assignmentCount: 42 },
-  { id: "tag-week", name: "This week", parentTagID: "tag-fav", assignmentCount: 5 },
-  {
-    id: "tag-long",
-    name: "A deliberately long tag name that has to truncate instead of pushing the row actions off",
-    assignmentCount: 1280,
-  },
-  { id: "tag-arc", name: "Archive", assignmentCount: 96 },
-  { id: "tag-old", name: "Holiday 2025", trashedAt: "2026-11-01T09:30:00Z", assignmentCount: 0 },
-].map((tag) => ({
-  parentTagID: null,
-  trashedAt: null,
-  createdAt: "2026-10-01T00:00:00Z",
-  updatedAt: "2026-10-01T00:00:00Z",
-  ...tag,
-}));
-
-// The development seed follows no feeds; the Following pivot and one feed's catalogue read these.
-const FIXTURE_SUBSCRIPTION = {
-  id: "subscription-fixture",
-  libraryID: "library-fixture",
-  title: "Fixture Feed",
-  downloadPolicy: "latest",
-  downloadLatestN: 3,
-  healthStatus: "healthy",
-  lastErrorClass: null,
-  failingSince: null,
-  nextPollAt: "2026-11-21T12:00:00Z",
-  lastPolledAt: "2026-11-21T08:00:00Z",
-  entryCount: 1,
-  downloadedCount: 0,
-  catalogBytes: 0,
-};
-
-const FIXTURE_FEED_ENTRY = {
-  mediaID: "media-alpha",
-  title: "Fixture Episode",
-  publishedAt: "2026-11-20T08:00:00Z",
-  feedPosition: 1,
-  enclosureLength: 1048576,
-  downloadState: "notDownloaded",
-  availability: "available",
-};
-
-// The development seed loads no Integration Worker, so the plugin surface route reads this one.
-const FIXTURE_PLUGIN_SURFACE = {
-  pluginID: "fixture-worker",
-  surfaceID: "queue",
-  placement: "workflow",
-  slot: "",
-  title: "Fixture Queue",
-  navLabel: "Queue",
-  description: "",
-  searchPlaceholder: "",
-  searchable: true,
-  adminOnly: false,
-  healthy: true,
-  officialSigned: true,
-  pluginProvenance: "First-Party",
-  pluginTrustState: "Trusted",
-  storeSensitivity: "",
-};
-
-// The development seed has no image Media (media-alpha is a video, which /view hands to the
-// player); the image viewer reads this one.
-const FIXTURE_IMAGE = {
-  id: "image-fixture",
-  title: "Fixture Photo",
-  mediaClass: "image",
-  libraryID: "library-fixture",
-  favorited: false,
-  artworkSlots: {},
-  credits: [],
-};
-
-const FIXTURE_ENTITY = {
-  id: "entity-fixture",
-  kind: "category",
-  title: "Fixture Category",
-  fields: [],
-};
 
 // Navigate to a screen, filling route parameters from the seeded harness.
 async function gotoScreen(page: Page, screen: string): Promise<void> {

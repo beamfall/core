@@ -9,13 +9,21 @@ BROWSER_STAMP="${CACHE_DIR}/chromium.sha256"
 
 usage() {
   cat <<'USAGE'
-usage: script/ui-catalog.sh capture|record
+usage: script/ui-catalog.sh capture|record|verify|catalog|catalog-record
 
 Bootstraps the web UI catalog toolchain and runs the requested catalog command.
 
 Commands:
   capture   Capture current UI catalog artifacts and compare against baselines.
   record    Re-bless committed baselines from current renders.
+  verify    Statically check the Core Web render catalog (ui-catalog/manifest.json)
+            against its goldens and driver sources. Fails on a missing baseline,
+            blank or placeholder image, stale driver source, duplicate state, or any
+            status other than "captured".
+  catalog   Run the production-router Playwright catalog (desktop + mobile) against
+            the committed goldens (macOS hosts compare pixels).
+  catalog-record
+            Re-record the catalog goldens and refresh the manifest's driver hash.
 USAGE
 }
 
@@ -147,6 +155,107 @@ bootstrap_browser() {
   write_stamp "$BROWSER_STAMP" "$fingerprint"
 }
 
+
+verify_catalog() {
+  python3 -I - "${CATALOG_ROOT:-$ROOT}" "${1:-verify}" <<'PY'
+import hashlib, json, os, re, struct, sys, zlib
+
+root, mode = sys.argv[1], sys.argv[2]
+app = "internal/web/app"
+sources = [f"{app}/e2e/catalog.spec.ts", f"{app}/e2e/lib/catalog-states.ts",
+           f"{app}/e2e/lib/ui-fixtures.ts", f"{app}/e2e/lib/player-fixture.ts"]
+VIEWPORTS = {"desktop": (1440, 900), "mobile": (390, 844)}
+PLACEHOLDER = re.compile(r"lorem ipsum|\btodo\b|placeholder image|not implemented|coming soon|\bpending capture", re.I)
+
+def source_hash():
+    h = hashlib.sha256()
+    for rel in sources:
+        with open(os.path.join(root, rel), "rb") as f:
+            h.update(rel.encode() + b"\0" + f.read() + b"\0")
+    return h.hexdigest()
+
+manifest_path = os.path.join(root, "ui-catalog", "manifest.json")
+with open(manifest_path) as f:
+    manifest = json.load(f)
+
+if mode == "refresh":
+    digest = source_hash()
+    for e in manifest:
+        e["driverSha256"] = digest
+    with open(manifest_path, "w") as f:
+        json.dump(manifest, f, indent=2)
+        f.write("\n")
+    print(f"refreshed driverSha256 {digest[:12]} on {len(manifest)} entries")
+    sys.exit(0)
+
+errors = []
+digest = source_hash()
+seen_ids, seen_states, seen_images = set(), set(), {}
+for e in manifest:
+    eid = e.get("id", "?")
+    if eid in seen_ids:
+        errors.append(f"{eid}: duplicate id")
+    seen_ids.add(eid)
+    state = (e.get("screen"), e.get("state"), e.get("viewport", {}).get("name"))
+    if state in seen_states:
+        errors.append(f"{eid}: duplicate state {state}")
+    seen_states.add(state)
+    if e.get("status") != "captured":
+        errors.append(f"{eid}: status {e.get('status')!r}; only captured is allowed")
+    if e.get("note") or PLACEHOLDER.search(e.get("intent", "")) or PLACEHOLDER.search(e.get("id", "")):
+        errors.append(f"{eid}: placeholder note or intent")
+    if e.get("driverSha256") != digest:
+        errors.append(f"{eid}: stale driver source (run script/ui-catalog.sh catalog-record)")
+    vp = VIEWPORTS.get(e.get("viewport", {}).get("name"))
+    if vp != (e.get("viewport", {}).get("w"), e.get("viewport", {}).get("h")):
+        errors.append(f"{eid}: viewport is not a governed size")
+    path = os.path.join(root, e.get("baseline", ""))
+    if not os.path.isfile(path):
+        errors.append(f"{eid}: missing baseline {e.get('baseline')}")
+        continue
+    data = open(path, "rb").read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        errors.append(f"{eid}: baseline is not a PNG")
+        continue
+    w, h = struct.unpack(">II", data[16:24])
+    if vp and (w, h) != vp:
+        errors.append(f"{eid}: baseline is {w}x{h}, want {vp[0]}x{vp[1]}")
+    raw, pos = b"", 8
+    while pos < len(data):
+        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        if kind == b"IDAT":
+            raw += data[pos + 8:pos + 8 + n]
+        pos += 12 + n
+    pixels = zlib.decompress(raw)
+    if len(set(pixels)) < 16 or len(data) < 4096:
+        errors.append(f"{eid}: blank baseline")
+    digest_png = hashlib.sha256(data).hexdigest()
+    if digest_png in seen_images:
+        errors.append(f"{eid}: baseline identical to {seen_images[digest_png]} (placeholder)")
+    seen_images[digest_png] = eid
+for msg in errors:
+    print(f"ui-catalog verify: {msg}", file=sys.stderr)
+if errors:
+    sys.exit(1)
+print(f"ui-catalog verify: {len(manifest)} entries ok")
+PY
+}
+
+run_catalog() {
+  local app="${ROOT}/internal/web/app" update="${1:-0}"
+  cd "$app"
+  if [[ "$update" == "1" ]]; then
+    # "changed" rewrites only goldens that fail the comparison (and new ones): headless Chrome leaves
+    # sub-pixel rasterisation noise under the tolerance, so rewriting everything is not byte-stable.
+    BEAMFALL_UPDATE_WEB_GOLDENS=1 npx --no-install playwright test --update-snapshots=changed \
+      --project catalog-desktop --project catalog-mobile --reporter=line
+    CATALOG_ROOT="$ROOT" verify_catalog refresh
+  else
+    npx --no-install playwright test --project catalog-desktop --project catalog-mobile --reporter=line
+    verify_catalog verify
+  fi
+}
+
 if [[ $# -ne 1 ]]; then
   usage >&2
   exit 2
@@ -159,6 +268,15 @@ case "$1" in
     bootstrap_dependencies
     bootstrap_browser
     npm run "$1"
+    ;;
+  verify)
+    verify_catalog verify
+    ;;
+  catalog)
+    run_catalog 0
+    ;;
+  catalog-record)
+    run_catalog 1
     ;;
   -h|--help)
     usage
