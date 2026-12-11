@@ -488,3 +488,196 @@ func TestMediaFileCopySidecarsAndPromotion(t *testing.T) {
 		t.Fatalf("promoted sidecars from sidecar-less copy D = %+v, want empty", gotPromotedEmpty)
 	}
 }
+
+// TestImportMediaFilePartsCopyKeepsStoredPath verifies that importing a
+// byte-identical copy of an existing Part group at another folder records the
+// new paths in media_file_copy without flipping media_file.path (CORE-4298).
+func TestImportMediaFilePartsCopyKeepsStoredPath(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
+	root := t.TempDir()
+
+	names := []string{"cd1.mkv", "cd2.mkv"}
+	contents := [][]byte{[]byte("part one bytes"), []byte("part two bytes")}
+	origPaths := make([]string, len(names))
+	copyPaths := make([]string, len(names))
+	fingerprints := make([]string, len(names))
+	origModTime := time.Unix(1700000100, 0).UTC()
+	copyModTime := time.Unix(1700000200, 0).UTC()
+
+	for i, name := range names {
+		origPaths[i] = filepath.Join(root, "A", name)
+		copyPaths[i] = filepath.Join(root, "B", name)
+		for _, p := range []string{origPaths[i], copyPaths[i]} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, contents[i], 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fingerprints[i] = HashMediaFilePath(origPaths[i])
+	}
+
+	buildParts := func(paths []string, modTime time.Time) []ImportMediaFilePart {
+		group := make([]ImportMediaFilePart, 0, len(paths))
+		for i, p := range paths {
+			file := versionImport("library-local", p, "Night Harbor")
+			file.ContentFingerprint = fingerprints[i]
+			file.SizeBytes = int64(len(contents[i]))
+			file.ModTime = modTime
+			group = append(group, ImportMediaFilePart{File: file, SourceOrdinal: i + 1})
+		}
+		return group
+	}
+
+	media, _, err := st.ImportMediaFileParts(ctx, buildParts(origPaths, origModTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, returnedFiles, err := st.ImportMediaFileParts(ctx, buildParts(copyPaths, copyModTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != media.ID {
+		t.Fatalf("copied Parts imported as Media %q, want %q", got.ID, media.ID)
+	}
+	if len(returnedFiles) != len(origPaths) {
+		t.Fatalf("returned files = %d, want %d", len(returnedFiles), len(origPaths))
+	}
+	for i, f := range returnedFiles {
+		if f.Path != origPaths[i] {
+			t.Fatalf("returned file[%d].Path = %q, want stored path %q", i, f.Path, origPaths[i])
+		}
+	}
+
+	stored, err := st.MediaFilesForMedia(ctx, media.ID, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != len(origPaths) {
+		t.Fatalf("MediaFilesForMedia = %+v, want %d parts", stored, len(origPaths))
+	}
+	for i, f := range stored {
+		if !f.MissingAt.IsZero() {
+			t.Fatalf("stored part[%d] unexpectedly missing: %+v", i, f)
+		}
+		if f.Path != origPaths[i] || f.ContentFingerprint != fingerprints[i] || f.PartOrdinal != i {
+			t.Fatalf("stored part[%d] = %+v, want path %q fp %q ordinal %d", i, f, origPaths[i], fingerprints[i], i)
+		}
+	}
+
+	for i := range names {
+		origLookup, err := st.MediaFileFingerprintByPath(ctx, origPaths[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !origLookup.OK || origLookup.FromCopy || origLookup.ContentFingerprint != fingerprints[i] {
+			t.Fatalf("MediaFileFingerprintByPath(orig[%d]) = %+v, want OK=true FromCopy=false", i, origLookup)
+		}
+		copyLookup, err := st.MediaFileFingerprintByPath(ctx, copyPaths[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !copyLookup.OK || !copyLookup.FromCopy || copyLookup.MediaID != media.ID ||
+			copyLookup.ContentFingerprint != fingerprints[i] ||
+			copyLookup.SizeBytes != int64(len(contents[i])) || !copyLookup.ModTime.Equal(copyModTime) {
+			t.Fatalf("MediaFileFingerprintByPath(copy[%d]) = %+v, want OK=true FromCopy=true fp=%q", i, copyLookup, fingerprints[i])
+		}
+	}
+}
+
+// TestAddMediaFileVersionCopyKeepsStoredPath verifies that AddMediaFileVersion
+// with a fingerprint already live on disk at another path records the new path
+// in media_file_copy without flipping media_file.path or its slot (CORE-4298).
+func TestAddMediaFileVersionCopyKeepsStoredPath(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
+	root := t.TempDir()
+
+	primaryPath := filepath.Join(root, "A", "harbor-1080p.mkv")
+	versionA := filepath.Join(root, "A", "harbor-4k.mkv")
+	versionB := filepath.Join(root, "B", "harbor-4k.mkv")
+	for _, entry := range []struct {
+		path string
+		data []byte
+	}{
+		{primaryPath, []byte("primary 1080p bytes")},
+		{versionA, []byte("4k version bytes")},
+		{versionB, []byte("4k version bytes")},
+	} {
+		if err := os.MkdirAll(filepath.Dir(entry.path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(entry.path, entry.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	media, _, err := st.ImportMediaFile(ctx, versionImport("library-local", primaryPath, "Night Harbor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fp4K := HashMediaFilePath(versionA)
+	size4K := int64(len("4k version bytes"))
+	modTimeA := time.Unix(1700000300, 0).UTC()
+	modTimeB := time.Unix(1700000400, 0).UTC()
+
+	if err := st.AddMediaFileVersion(ctx, media.ID, MediaFile{
+		Path:               versionA,
+		ContentFingerprint: fp4K,
+		VersionLabel:       "4K",
+		SizeBytes:          size4K,
+		ModTime:            modTimeA,
+	}, nil); err != nil {
+		t.Fatalf("AddMediaFileVersion(A): %v", err)
+	}
+
+	if err := st.AddMediaFileVersion(ctx, media.ID, MediaFile{
+		Path:               versionB,
+		ContentFingerprint: fp4K,
+		VersionLabel:       "4K-copy",
+		PartOrdinal:        1,
+		SizeBytes:          size4K,
+		ModTime:            modTimeB,
+	}, nil); err != nil {
+		t.Fatalf("AddMediaFileVersion(B): %v", err)
+	}
+
+	stored, err := st.MediaFilesForMedia(ctx, media.ID, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found4K *MediaFile
+	for i := range stored {
+		if stored[i].ContentFingerprint == fp4K {
+			found4K = &stored[i]
+			break
+		}
+	}
+	if found4K == nil {
+		t.Fatalf("4K version %q missing from MediaFilesForMedia: %+v", fp4K, stored)
+	}
+	if !found4K.MissingAt.IsZero() || found4K.Path != versionA || found4K.VersionLabel != "4K" || found4K.PartOrdinal != 0 {
+		t.Fatalf("stored 4K version = %+v, want live path %q label %q ordinal 0", *found4K, versionA, "4K")
+	}
+
+	origLookup, err := st.MediaFileFingerprintByPath(ctx, versionA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !origLookup.OK || origLookup.FromCopy || origLookup.ContentFingerprint != fp4K {
+		t.Fatalf("MediaFileFingerprintByPath(A) = %+v, want OK=true FromCopy=false", origLookup)
+	}
+	copyLookup, err := st.MediaFileFingerprintByPath(ctx, versionB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !copyLookup.OK || !copyLookup.FromCopy || copyLookup.MediaID != media.ID ||
+		copyLookup.ContentFingerprint != fp4K || copyLookup.SizeBytes != size4K || !copyLookup.ModTime.Equal(modTimeB) {
+		t.Fatalf("MediaFileFingerprintByPath(B) = %+v, want OK=true FromCopy=true fp=%q", copyLookup, fp4K)
+	}
+}
