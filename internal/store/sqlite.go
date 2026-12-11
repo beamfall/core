@@ -824,12 +824,13 @@ func acceptanceSeed(dataDir string) seedData {
 	}
 }
 
-func demoSeed(dataDir string) seedData {
+func demoSeed(dataDir string, now time.Time) seedData {
 	seedTime := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
-	// Playback progress is anchored to seeding time, not seedTime: next-up only
-	// counts engagement inside nextUpEngagementWindowMS, so a fixed date empties
-	// the demo's next-up shelf once it ages out of that window.
-	progressTime := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	// Playback progress is anchored to the store clock at seeding time, not
+	// seedTime: next-up only counts engagement inside nextUpEngagementWindowMS,
+	// so a fixed date empties the demo's next-up shelf once it ages out of that
+	// window. seedTime stays fixed for rows no windowed reader consults (markers).
+	progressTime := now.UTC().Truncate(time.Minute).Add(-time.Hour)
 	mediaRows := []Media{
 		{ID: "media-demo-bunny", LibraryID: "library-demo-open", Title: "Big Buck Bunny", Summary: "A bright short with broad appeal.", Year: 2008, DurationSeconds: 596, Container: "mp4", Codec: "h264", Class: MediaClassVideo, VideoWidth: 1920, VideoHeight: 1080},
 		{ID: "media-demo-sintel", LibraryID: "library-demo-open", Title: "Sintel", Summary: "A compact fantasy journey.", Year: 2010, DurationSeconds: 888, Container: "mp4", Codec: "h264", Class: MediaClassVideo, VideoWidth: 1920, VideoHeight: 1080},
@@ -1215,7 +1216,7 @@ func (s *Store) seedData(ctx context.Context, profile SeedProfile) error {
 	case SeedProfileAcceptance:
 		seed = acceptanceSeed(s.dataDir)
 	case SeedProfileDemo:
-		seed = demoSeed(s.dataDir)
+		seed = demoSeed(s.dataDir, s.serverNow())
 	default:
 		return fmt.Errorf("unknown seed profile %q", profile)
 	}

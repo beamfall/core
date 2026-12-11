@@ -1525,7 +1525,7 @@ const nextUpScanPages = 8
 // Up Next, until nextUpRowLimit rows of the class are found, the window runs
 // out, or nextUpScanPages pages were read.
 func (s *Store) nextUpEngagementSQL(ctx context.Context, profileID ProfileID, class MediaClass) (map[MediaID]int64, error) {
-	windowStart := timeToMillis(time.Now().UTC()) - nextUpEngagementWindowMS
+	windowStart := timeToMillis(s.serverNow().UTC()) - nextUpEngagementWindowMS
 	// One read transaction keeps every page on the same snapshot, so a report
 	// landing mid-scan cannot shift a row past the OFFSET window.
 	tx, err := s.eventsR.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

@@ -1457,3 +1457,21 @@ func TestMediaFieldFilterSQLMalformedValues(t *testing.T) {
 		}
 	}
 }
+
+// TestDemoSeedProgressStaysInsideNextUpWindow pins CORE-0567: demo playback
+// progress is dated from the clock the seed runs on, so a server seeded long
+// after the old fixed 2026-06-12 date still lands every row inside the 90-day
+// next-up window.
+func TestDemoSeedProgressStaysInsideNextUpWindow(t *testing.T) {
+	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC).AddDate(0, 0, 400)
+	seed := demoSeed(t.TempDir(), now)
+	if len(seed.progress) == 0 {
+		t.Fatal("demo seed has no progress rows")
+	}
+	windowStart := timeToMillis(now) - nextUpEngagementWindowMS
+	for _, p := range seed.progress {
+		if ms := timeToMillis(p.UpdatedAt); ms < windowStart || ms > timeToMillis(now) {
+			t.Fatalf("progress %s/%s at %s is outside the next-up window ending %s", p.ProfileID, p.MediaID, p.UpdatedAt, now)
+		}
+	}
+}
