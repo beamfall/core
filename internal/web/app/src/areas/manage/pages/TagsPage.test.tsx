@@ -176,7 +176,8 @@ describe("TagsPage", () => {
     await ready();
 
     await user.type(screen.getByLabelText("Target ID"), "media-7f3a{Enter}");
-    await user.click(screen.getByRole("button", { name: "Load" }));
+    // Picking loads at once; there is no separate Load button (CORE-4062).
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
 
     expect(fetchTagAssignments).toHaveBeenCalledWith("media", "media-7f3a");
     const unassign = await screen.findByRole("button", {

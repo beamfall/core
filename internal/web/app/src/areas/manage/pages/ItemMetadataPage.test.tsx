@@ -193,7 +193,6 @@ describe("ItemMetadataPage", () => {
   it("opens the item named in the route", async () => {
     renderAt("/manage/items");
     await userEvent.type(screen.getByLabelText("Media ID"), "media-1{Enter}");
-    await userEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByLabelText("Title")).toHaveValue("Sample Item");
     expect(fetchMediaMetadata).toHaveBeenCalledWith("media-1");
   });
@@ -368,7 +367,6 @@ describe("ItemMetadataPage", () => {
     const mediaInput = screen.getByLabelText("Media ID");
     await userEvent.clear(mediaInput);
     await userEvent.type(mediaInput, "media-2{Enter}");
-    await userEvent.click(screen.getByRole("button", { name: "Load" }));
 
     expect(await screen.findByLabelText("Title")).toHaveValue("Second Item");
     expect(screen.getByLabelText("Genres")).toHaveValue("Sci-Fi");
@@ -414,7 +412,6 @@ describe("ItemMetadataPage", () => {
     const mediaInput = screen.getByLabelText("Media ID");
     await userEvent.clear(mediaInput);
     await userEvent.type(mediaInput, "media-2{Enter}");
-    await userEvent.click(screen.getByRole("button", { name: "Load" }));
 
     expect(await screen.findByLabelText("Title")).toHaveValue("Second Item");
     rejectFirst(new Error("late failure"));

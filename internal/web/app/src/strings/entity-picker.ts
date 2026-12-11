@@ -1,6 +1,12 @@
 export const entityPickerStrings = {
   en: {
-    entityPickerPlaceholder: "Search by title or paste an ID",
+    entityPickerPlaceholder: "Search by title",
+    entityPickerHelpMedia: "Pick a match, or paste a media ID and press Enter.",
+    entityPickerHelpEntity: "Pick a match, or paste an entity ID and press Enter.",
+    entityPickerHelpAny: "Pick a match, or paste a media or entity ID and press Enter.",
+    entityPickerHelpMediaMulti: "Pick each match to add it, or paste a list of media IDs.",
+    entityPickerHelpEntityMulti: "Pick each match to add it, or paste a list of entity IDs.",
+    entityPickerHelpAnyMulti: "Pick each match to add it, or paste a list of media or entity IDs.",
     entityPickerResults: "Matching items",
     entityPickerSearching: "Searching…",
     entityPickerNoMatches: "No items match.",
@@ -14,7 +20,19 @@ export const entityPickerStrings = {
     entityPickerRemove: "Remove {title}",
   },
   fr: {
-    entityPickerPlaceholder: "Rechercher par titre ou coller un ID",
+    entityPickerPlaceholder: "Rechercher par titre",
+    entityPickerHelpMedia:
+      "Choisissez un résultat, ou collez l’ID d’un média et appuyez sur Entrée.",
+    entityPickerHelpEntity:
+      "Choisissez un résultat, ou collez l’ID d’une entité et appuyez sur Entrée.",
+    entityPickerHelpAny:
+      "Choisissez un résultat, ou collez l’ID d’un média ou d’une entité et appuyez sur Entrée.",
+    entityPickerHelpMediaMulti:
+      "Choisissez chaque résultat pour l’ajouter, ou collez une liste d’ID de média.",
+    entityPickerHelpEntityMulti:
+      "Choisissez chaque résultat pour l’ajouter, ou collez une liste d’ID d’entité.",
+    entityPickerHelpAnyMulti:
+      "Choisissez chaque résultat pour l’ajouter, ou collez une liste d’ID de média ou d’entité.",
     entityPickerResults: "Éléments correspondants",
     entityPickerSearching: "Recherche…",
     entityPickerNoMatches: "Aucun élément ne correspond.",
@@ -29,7 +47,19 @@ export const entityPickerStrings = {
     entityPickerRemove: "Retirer {title}",
   },
   de: {
-    entityPickerPlaceholder: "Nach Titel suchen oder eine ID einfügen",
+    entityPickerPlaceholder: "Nach Titel suchen",
+    entityPickerHelpMedia:
+      "Wählen Sie einen Treffer oder fügen Sie eine Medien-ID ein und drücken Sie die Eingabetaste.",
+    entityPickerHelpEntity:
+      "Wählen Sie einen Treffer oder fügen Sie eine Entitäts-ID ein und drücken Sie die Eingabetaste.",
+    entityPickerHelpAny:
+      "Wählen Sie einen Treffer oder fügen Sie eine Medien- oder Entitäts-ID ein und drücken Sie die Eingabetaste.",
+    entityPickerHelpMediaMulti:
+      "Wählen Sie jeden Treffer zum Hinzufügen aus oder fügen Sie eine Liste von Medien-IDs ein.",
+    entityPickerHelpEntityMulti:
+      "Wählen Sie jeden Treffer zum Hinzufügen aus oder fügen Sie eine Liste von Entitäts-IDs ein.",
+    entityPickerHelpAnyMulti:
+      "Wählen Sie jeden Treffer zum Hinzufügen aus oder fügen Sie eine Liste von Medien- oder Entitäts-IDs ein.",
     entityPickerResults: "Passende Elemente",
     entityPickerSearching: "Suche läuft…",
     entityPickerNoMatches: "Keine passenden Elemente.",
@@ -44,7 +74,17 @@ export const entityPickerStrings = {
     entityPickerRemove: "{title} entfernen",
   },
   es: {
-    entityPickerPlaceholder: "Busca por título o pega un ID",
+    entityPickerPlaceholder: "Busca por título",
+    entityPickerHelpMedia: "Elige un resultado o pega el ID de un medio y pulsa Intro.",
+    entityPickerHelpEntity: "Elige un resultado o pega el ID de una entidad y pulsa Intro.",
+    entityPickerHelpAny:
+      "Elige un resultado o pega el ID de un medio o de una entidad y pulsa Intro.",
+    entityPickerHelpMediaMulti:
+      "Elige cada resultado para añadirlo o pega una lista de ID de medios.",
+    entityPickerHelpEntityMulti:
+      "Elige cada resultado para añadirlo o pega una lista de ID de entidades.",
+    entityPickerHelpAnyMulti:
+      "Elige cada resultado para añadirlo o pega una lista de ID de medios o entidades.",
     entityPickerResults: "Elementos coincidentes",
     entityPickerSearching: "Buscando…",
     entityPickerNoMatches: "Ningún elemento coincide.",
@@ -59,7 +99,17 @@ export const entityPickerStrings = {
     entityPickerRemove: "Quitar {title}",
   },
   pt: {
-    entityPickerPlaceholder: "Pesquise por título ou cole um ID",
+    entityPickerPlaceholder: "Pesquise por título",
+    entityPickerHelpMedia: "Escolha um resultado ou cole o ID de uma mídia e prima Enter.",
+    entityPickerHelpEntity: "Escolha um resultado ou cole o ID de uma entidade e prima Enter.",
+    entityPickerHelpAny:
+      "Escolha um resultado ou cole o ID de uma mídia ou entidade e prima Enter.",
+    entityPickerHelpMediaMulti:
+      "Escolha cada resultado para o adicionar ou cole uma lista de IDs de mídia.",
+    entityPickerHelpEntityMulti:
+      "Escolha cada resultado para o adicionar ou cole uma lista de IDs de entidades.",
+    entityPickerHelpAnyMulti:
+      "Escolha cada resultado para o adicionar ou cole uma lista de IDs de mídia ou entidades.",
     entityPickerResults: "Itens correspondentes",
     entityPickerSearching: "A pesquisar…",
     entityPickerNoMatches: "Nenhum item corresponde.",

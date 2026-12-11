@@ -604,7 +604,8 @@ function AssignSection({
       }
     >
       <form onSubmit={submit(onLoad)}>
-        <ManageInlineForm>
+        {/* The picker's helper text sits under its input, so fields align at the top. */}
+        <ManageInlineForm className={targetType === "marker" ? undefined : "items-start"}>
           <TargetTypeField
             id="assign-target-type"
             value={targetType}
@@ -634,9 +635,12 @@ function AssignSection({
               />
             )}
           </ManageField>
-          <Button type="submit" variant="outline" disabled={busy || !id}>
-            {t("tagLoad")}
-          </Button>
+          {/* A picker loads on pick; only the typed marker ID needs a Load action. */}
+          {targetType === "marker" && (
+            <Button type="submit" variant="outline" disabled={busy || !id}>
+              {t("tagLoad")}
+            </Button>
+          )}
         </ManageInlineForm>
       </form>
 
@@ -746,7 +750,7 @@ function BulkSection({
           if (mode !== "replace") void onApply();
         })}
       >
-        <ManageInlineForm>
+        <ManageInlineForm className="items-start">
           <TargetTypeField
             id="bulk-target-type"
             value={targetType}

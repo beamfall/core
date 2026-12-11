@@ -45,8 +45,8 @@ export function ItemMetadataPage() {
 
   const canAssign = isManager && session?.profile === "adult" && info?.mediaID === mediaID;
 
-  const onOpen = (picked?: string) => {
-    const id = (picked ?? idInput).trim();
+  const onOpen = (picked: string) => {
+    const id = picked.trim();
     if (id) navigate(`/manage/items/${encodeURIComponent(id)}`);
   };
 
@@ -86,26 +86,16 @@ export function ItemMetadataPage() {
   return (
     <div className="space-y-4">
       <ManageSection>
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="space-y-1">
-            <Label htmlFor="item-metadata-media">{t("fieldLocksMediaLabel")}</Label>
-            <EntityPicker
-              id="item-metadata-media"
-              value={idInput}
-              onChange={(id) => {
-                setIdInput(id);
-                if (id) onOpen(id);
-              }}
-            />
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!idInput.trim()}
-            onClick={() => onOpen()}
-          >
-            {t("fieldLocksLoad")}
-          </Button>
+        <div className="space-y-1">
+          <Label htmlFor="item-metadata-media">{t("fieldLocksMediaLabel")}</Label>
+          <EntityPicker
+            id="item-metadata-media"
+            value={idInput}
+            onChange={(id) => {
+              setIdInput(id);
+              if (id) onOpen(id);
+            }}
+          />
         </div>
 
         <div className="mt-4">
