@@ -432,6 +432,9 @@ type integrationManager struct {
 	lifecycle       *integrationhost.Lifecycle
 	logger          *slog.Logger
 	shimPath        string
+	// build finishes a worker deferred at startup because it was disabled or
+	// its plugin deactivated; nil once the worker is built.
+	build func(context.Context) (*integrationManager, error)
 
 	mu         sync.Mutex
 	supervisor *integrationhost.Supervisor
@@ -536,11 +539,8 @@ func buildIntegrationManager(ctx context.Context, st *store.Store, plugins *plug
 	if len(workers) == 0 {
 		return nil, nil
 	}
-	if len(workers) == 1 {
-		for _, worker := range workers {
-			return worker, nil
-		}
-	}
+	// Always supervise through runAll so each worker, including one deferred
+	// at startup, relaunches after a re-enable or an applied update.
 	return &integrationManager{st: st, logger: logger, workers: workers}, nil
 }
 
@@ -717,8 +717,8 @@ func buildIntegrationManagerForWithCausation(ctx context.Context, st *store.Stor
 	if err != nil {
 		return nil, err
 	}
-	if !ok || worker.State == "disabled" || worker.State == "failed" {
-		return nil, nil // dormant: nothing installed/enabled to supervise
+	if !ok || worker.State == "failed" {
+		return nil, nil // dormant: nothing installed, or quarantined
 	}
 	src, hasSrc, err := st.PluginUpdateSource(ctx, pluginID)
 	if err != nil {
@@ -726,6 +726,26 @@ func buildIntegrationManagerForWithCausation(ctx context.Context, st *store.Stor
 	}
 	if !hasSrc {
 		return nil, nil // no pinned source → unverifiable → not launchable
+	}
+	active, err := st.PluginActivation(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if worker.State == "disabled" || !active {
+		// Installed but not runnable: supervise it without verifying the
+		// artifact, registering its outbound declaration or launching it.
+		// The full build runs once the worker becomes runnable.
+		return &integrationManager{
+			st:        st,
+			deps:      integrationHostDeps(st, secrets, lifecycle, cap),
+			pluginID:  pluginID,
+			lifecycle: lifecycle,
+			logger:    logger,
+			shimPath:  shimPath,
+			build: func(ctx context.Context) (*integrationManager, error) {
+				return buildIntegrationManagerForWithCausation(ctx, st, pluginID, secrets, lifecycle, logger, shimPath, cap)
+			},
+		}, nil
 	}
 	if lifecycle == nil {
 		return nil, errors.New("integrationhost: lifecycle unavailable")
