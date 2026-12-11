@@ -29,6 +29,8 @@ class ResizeObserverStub {
 }
 globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
 
+// The cache panel has its own tests; here it only has to be on the page.
+vi.mock("./PlaybackCache", () => ({ PlaybackCache: () => <div>playback-cache-panel</div> }));
 vi.mock("@/lib/graphql", () => ({
   fetchOperationsGovernor: vi.fn(),
   fetchConsoleConfig: vi.fn(),
@@ -142,6 +144,12 @@ afterEach(() => {
 });
 
 describe("OperationsControls", () => {
+  it("shows the Playback Rendition Cache in the Normal view, where /console/playback-cache lands (CORE-0059)", async () => {
+    setAdvancedSettings(false);
+    renderPanel();
+    expect(await screen.findByText("playback-cache-panel")).toBeVisible();
+  });
+
   it("renders the live governor posture from operationsGovernor", async () => {
     renderPanel();
     await openGovernor();

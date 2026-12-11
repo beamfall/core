@@ -19,7 +19,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
 import { MENU_PAGES } from "@/lib/settingsIndex";
-import { CONSOLE_IA_PLACEMENTS, CONSOLE_NAV_GROUPS, ConsoleArea } from ".";
+import { CONSOLE_IA_PLACEMENTS, CONSOLE_NAV_GROUPS, ConsoleArea, ROUTE_ALIASES } from ".";
 import { fetchConsoleJobs } from "./lib/jobQueue";
 
 vi.mock("@/components/chrome/AppShell", () => ({
@@ -85,6 +85,12 @@ vi.mock("./sections/Health", () => ({ Health: () => <div>health-panel</div> }));
 vi.mock("./sections/PlaybackCache", () => ({
   PlaybackCache: () => <div>playback-cache-panel</div>,
 }));
+vi.mock("./sections/PlaybackStalls", () => ({
+  PlaybackStalls: () => <div>playback-stalls-panel</div>,
+}));
+vi.mock("./sections/ServerLogs", () => ({ ServerLogs: () => <div>server-logs-panel</div> }));
+vi.mock("./sections/PluginStore", () => ({ PluginStore: () => <div>plugin-store-panel</div> }));
+vi.mock("./sections/Webhooks", () => ({ Webhooks: () => <div>webhooks-panel</div> }));
 vi.mock("./sections/RemoteAccess", () => ({
   RemoteAccess: ({ suppressDispatchSurfaces = false }: { suppressDispatchSurfaces?: boolean }) => (
     <div>
@@ -596,5 +602,53 @@ describe("Console enroll hand-off", () => {
   it("sends any other Console path to the plain hand-off", () => {
     renderUnenrolled("/console/api-keys?code=ABCD2345");
     expect(screen.getByTestId("landed")).toHaveTextContent(/^\/$/);
+  });
+});
+
+// The route manifest (CORE-0059): every Console destination is its own page, with
+// its own heading, and an old URL only ever lands on the page that owns its purpose.
+describe("Console route manifest", () => {
+  const items = CONSOLE_NAV_GROUPS.flatMap((group) => group.items);
+
+  it("gives every destination its own path, label and page component", () => {
+    const unique = (values: unknown[]) => new Set(values).size === values.length;
+    expect(unique(items.map((item) => item.path))).toBe(true);
+    expect(unique(items.map((item) => item.label))).toBe(true);
+    expect(unique(items.map((item) => item.element.type))).toBe(true);
+  });
+
+  it("points each old URL at a declared destination and never shadows one", () => {
+    const paths = new Set(items.map((item) => item.path));
+    for (const alias of ROUTE_ALIASES) {
+      expect(paths.has(alias.path), alias.path).toBe(false);
+      expect(paths.has(alias.to.replace(/^\/console\/?/, "")), alias.to).toBe(true);
+    }
+  });
+
+  it("renders each destination under its own heading, also on a direct link", async () => {
+    setAdvancedSettings(true);
+    const headings = new Map<string, string>();
+    for (const item of items) {
+      const view = renderConsole(`/console/${item.path}`);
+      const h1 = await screen.findByRole("heading", { level: 1 });
+      expect(h1.textContent, item.path).not.toBe("Console");
+      headings.set(item.path, h1.textContent ?? "");
+      view.unmount();
+    }
+    expect(new Set(headings.values()).size).toBe(items.length);
+  });
+
+  it("lands an old URL on its owner's page and heading", async () => {
+    for (const alias of ROUTE_ALIASES) {
+      const target = items.find((item) => `/console/${item.path}` === alias.to);
+      const direct = renderConsole(alias.to);
+      const want = (await screen.findByRole("heading", { level: 1 })).textContent;
+      direct.unmount();
+
+      const view = renderConsole(`/console/${alias.path}`);
+      expect((await screen.findByRole("heading", { level: 1 })).textContent, alias.path).toBe(want);
+      expect(target, alias.path).toBeDefined();
+      view.unmount();
+    }
   });
 });

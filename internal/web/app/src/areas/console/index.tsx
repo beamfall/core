@@ -480,7 +480,9 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-const ROUTE_ALIASES = [
+// Old URLs of a page that moved. Each one lands on the page that now owns the
+// same purpose, never on another feature's page (CORE-0059).
+export const ROUTE_ALIASES = [
   { path: "capabilities", to: "/console/identification" },
   // Layout & Navigation was a second rail entry for the same page (CORE-2445).
   { path: "layout", to: "/console/identification" },
