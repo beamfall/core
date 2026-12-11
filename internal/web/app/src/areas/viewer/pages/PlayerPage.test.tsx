@@ -5244,7 +5244,10 @@ describe("PlayerPage autoskip.ad and container skip interval", () => {
     type Controls = { speed: number; onSpeed: (speed: number) => void };
     const controls = () =>
       (
-        vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.listening?.({ current: null }, "left") as
+        vi
+          .mocked(PlayerTransport)
+          .mock.calls.at(-1)?.[0]
+          ?.listening?.({ current: null }, "left", { position: 0, seek: () => {} }) as
           | { props: Controls }
           | undefined
       )?.props;
