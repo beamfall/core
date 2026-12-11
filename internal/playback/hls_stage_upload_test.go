@@ -120,7 +120,17 @@ func TestUploadedRunSelectsUnixSocketStage(t *testing.T) {
 	}
 	rungDir := filepath.Dir(path)
 	assertFileBytes(t, path, validTestFragment())
-	assertFileBytes(t, filepath.Join(rungDir, initSegmentName), testInitSegment())
+	// init.mp4 publishes with or after the first segment: the seg00001
+	// arrival that confirms both can be handled before init.mp4's upload is
+	// read, so fetch it as a player does, which waits for it.
+	initPath, err := filePath720(sessions, key, "720p/"+initSegmentName)
+	if err != nil {
+		t.Fatalf("init.mp4: %v", err)
+	}
+	if initPath != filepath.Join(rungDir, initSegmentName) {
+		t.Fatalf("init.mp4 resolved to %s, want it in %s", initPath, rungDir)
+	}
+	assertFileBytes(t, initPath, testInitSegment())
 	// The encoder has written and the playlist confirmed seg00001..3 by now;
 	// give the output time to act on them, then check none was published.
 	waitUntil(t, "the encoder to finish writing", func() bool {

@@ -27,6 +27,9 @@ type stagedTranscoder struct {
 	// fragment, when set, replaces validTestFragment.
 	fragment      func(n int) []byte
 	segmentsToLay int
+	// lastFirst lays the segments highest first, so a stage poll that sees
+	// a segment also sees every later one.
+	lastFirst bool
 	// exitChild starts a child that exits 0: at once, or when exitGate
 	// exists. holdChild takes precedence.
 	exitChild bool
@@ -72,7 +75,11 @@ func (f *stagedTranscoder) StartHLSSegments(ctx context.Context, _, dir string, 
 		return nil, errors.New("stagedTranscoder: launch failed")
 	}
 	count := max(f.segmentsToLay, 1)
-	for n := startSegment; n < startSegment+count; n++ {
+	for i := range count {
+		n := startSegment + i
+		if f.lastFirst {
+			n = startSegment + count - 1 - i
+		}
 		data := validTestFragment()
 		if f.fragment != nil {
 			data = f.fragment(n)
