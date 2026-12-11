@@ -342,6 +342,40 @@ func TestUndoVersionMergesOutOfOrderRestoresTheFirstVersionFacts(t *testing.T) {
 	}
 }
 
+// TestUndoVersionMergeKeepsTheRuntimeAPlaybackProbeFilled: a playback probe
+// filling the survivor's runtime after a Version merge must survive undo when
+// the survivor's primary file stayed the same.
+func TestUndoVersionMergeKeepsTheRuntimeAPlaybackProbeFilled(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	keep, drop, _, _ := splitTitle(t, st)
+	now := time.Now().UTC()
+
+	result, err := st.MergeSplitVersions(ctx, "library-local", []MediaID{drop, keep}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.BatchID == "" || result.Survivor != keep || len(result.Merged) != 1 || result.Merged[0] != drop {
+		t.Fatalf("merge = %+v, want %s folded into %s", result, drop, keep)
+	}
+
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET duration_seconds = ? WHERE id = ?`, 7260, keep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UndoBatch(ctx, result.BatchID, filter, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UndoBatch: %v", err)
+	}
+
+	var duration int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT duration_seconds FROM media WHERE id = ?`, keep).Scan(&duration); err != nil {
+		t.Fatal(err)
+	}
+	if duration != 7260 {
+		t.Fatalf("duration_seconds after undo = %d, want 7260: runtime must survive undo because the survivor's primary file is unchanged", duration)
+	}
+}
+
 // A Version merge repoints each occurrence and undo follows the surviving entry
 // IDs, even when several entries were added at the same time.
 func TestUndoVersionMergeLeavesARequeuedSurvivorEntry(t *testing.T) {
