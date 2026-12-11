@@ -1749,6 +1749,22 @@ type Rendition struct {
 	// adjust is the pitch shift and tempo change applied to the audio (see
 	// WithAudioAdjust). The zero value changes nothing.
 	adjust AudioAdjust
+	// fileSizeLimit, when non-zero, lowers the encoder's per-file size limit
+	// below rlimitFSizeBytes (see WithFileSizeLimit).
+	fileSizeLimit uint64
+}
+
+// WithFileSizeLimit returns a copy whose segmenting encode may write no single
+// file larger than bytes: the hardening shim lowers RLIMIT_FSIZE to it, never
+// above the default ceiling. Zero keeps the default.
+func (r Rendition) WithFileSizeLimit(bytes uint64) Rendition {
+	r.fileSizeLimit = bytes
+	return r
+}
+
+// FileSizeLimit is the per-file size limit WithFileSizeLimit set, or 0.
+func (r Rendition) FileSizeLimit() uint64 {
+	return r.fileSizeLimit
 }
 
 // WithAudioAdjust returns a copy whose audio is pitch shifted and tempo
@@ -3482,7 +3498,7 @@ func (r *Runner) startHLSSegmentProcess(ctx context.Context, src, dir string, re
 		return nil, fmt.Errorf("ffmpeg is not available: %w", err)
 	}
 	args := buildArgs(rendition)
-	conf := dirConfinement(src, dir).withGPU(rendition.hwAccel, rendition.toneMapAccel).withBurnText(rendition)
+	conf := dirConfinement(src, dir).withGPU(rendition.hwAccel, rendition.toneMapAccel).withBurnText(rendition).withFileSizeLimit(rendition)
 	cmd := r.confinedCommand(ctx, ffmpegPath, conf, args)
 	process, err := startHLSProcessContext(ctx, cmd, false)
 	if err != nil {

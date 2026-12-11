@@ -2608,6 +2608,10 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 			outcome = run.outcome
 		case run.proc.StopRequested():
 			outcome = exitStopped
+		case run.stage.refused():
+			// The stage refused the output or killed the run over budget: an
+			// output error, whatever the exit status, so no source end is
+			// recorded.
 		case waitErr == nil:
 			outcome = exitEndOfInput
 		}

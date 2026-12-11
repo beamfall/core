@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 )
 
@@ -78,11 +79,12 @@ func (r *Runner) confinedCommand(ctx context.Context, binPath string, conf confi
 
 // buildShimArgs assembles the argv for the ffmpeg-shim subcommand:
 //
-//	ffmpeg-shim [--dri] [--nvidia] --ro <dir> [--ro <dir>...] --rw <dir> [--rw <dir>...] -- <ffmpeg> <args...>
+//	ffmpeg-shim [--dri] [--nvidia] [--fsize <bytes>] --ro <dir> [--ro <dir>...] --rw <dir> [--rw <dir>...] -- <ffmpeg> <args...>
 //
-// The rlimit values are not passed on the command line — they are compile-time
-// consts the shim reads directly — keeping the argv tied to the per-job paths
-// only. The "--" terminator separates shim flags from the ffmpeg command so a
+// The rlimit ceilings are not passed on the command line — they are
+// compile-time consts the shim reads directly — keeping the argv tied to the
+// per-job paths. The one exception is --fsize, which can only lower the
+// per-file ceiling for a job that asks for it. The "--" terminator separates shim flags from the ffmpeg command so a
 // path that looks like a flag cannot be misparsed by the shim's own flag set.
 func buildShimArgs(conf confinement, binPath string, args []string) []string {
 	out := []string{shimSubcommand}
@@ -91,6 +93,9 @@ func buildShimArgs(conf confinement, binPath string, args []string) []string {
 	}
 	if conf.NVIDIA {
 		out = append(out, "--nvidia")
+	}
+	if conf.FSizeBytes > 0 {
+		out = append(out, "--fsize", strconv.FormatUint(conf.FSizeBytes, 10))
 	}
 	for _, p := range conf.ReadOnly {
 		out = append(out, "--ro", p)
@@ -200,6 +205,10 @@ func DefaultShimPath() string {
 // they read decrypted bytes; ordinary transcodes and probes leave it false so
 // Linux kernels compiled without Landlock (such as Unraid) still run on
 // rlimits.
+//
+// FSizeBytes, when non-zero, lowers the child's RLIMIT_FSIZE below
+// rlimitFSizeBytes (--fsize). A staged HLS run sets it (CORE-2639), so no
+// single file it writes can outgrow the server's staging budget.
 type confinement struct {
 	ReadOnly        []string
 	ReadWrite       []string
@@ -208,6 +217,13 @@ type confinement struct {
 	LoopbackPort    int
 	UnixSocketDir   string
 	RequireLandlock bool
+	FSizeBytes      uint64
+}
+
+// withFileSizeLimit returns a copy carrying rendition's per-file size limit.
+func (c confinement) withFileSizeLimit(rendition Rendition) confinement {
+	c.FSizeBytes = rendition.fileSizeLimit
+	return c
 }
 
 // withGPU returns a copy carrying the GPU grants a job whose encode or
