@@ -441,7 +441,10 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 			// after the loop.
 			continue
 		}
-		dst := filepath.Join(incoming, mediaFile.relPath)
+		dst, err := incomingDestination(incoming, item.ID, mediaFile.relPath, mediaFile.absolutePath)
+		if err != nil {
+			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "destination unavailable")
+		}
 		// Final sink guard (defense in depth): relPath is already validated in
 		// mediaFilesFor/walkDirMedia, but re-assert containment before any write
 		// so no future producer can reintroduce a path-traversal escape into the

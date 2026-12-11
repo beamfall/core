@@ -153,3 +153,41 @@ func sameRegularContent(src string, srcInfo os.FileInfo, dst string, dstInfo os.
 		}
 	}
 }
+
+// incomingDestination picks the Incoming Folder path for one member file.
+// The plain <incoming>/<relPath> path is used unless another torrent's
+// different bytes already hold it; then the file goes under a per-torrent
+// <incoming>/<id>/<relPath>, so distinct torrents never collide and never
+// overwrite. The choice is stable across retries: an existing per-torrent
+// destination wins, and a plain path holding this payload is reused.
+func incomingDestination(incoming, id, relPath, src string) (string, error) {
+	plain := filepath.Join(incoming, relPath)
+	owned := filepath.Join(incoming, filepath.Base(filepath.Clean("/"+id)), relPath)
+	if _, err := os.Lstat(owned); err == nil {
+		return owned, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	dstInfo, err := os.Lstat(plain)
+	if errors.Is(err, os.ErrNotExist) {
+		return plain, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return "", err
+	}
+	if os.SameFile(srcInfo, dstInfo) {
+		return plain, nil
+	}
+	same, err := sameRegularContent(src, srcInfo, plain, dstInfo)
+	if err != nil {
+		return "", err
+	}
+	if same {
+		return plain, nil
+	}
+	return owned, nil
+}
