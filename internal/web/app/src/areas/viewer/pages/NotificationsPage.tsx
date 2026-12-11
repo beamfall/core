@@ -8,6 +8,10 @@ import { fetchNotifications, markNotificationRead, respondExtension } from "@/li
 import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
 import type { ExtensionGrantOption, NotificationInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import {
+  NotificationPreferences,
+  notificationKindLabel,
+} from "../components/NotificationPreferences";
 import { SubscriptionNotificationSettings } from "../components/SubscriptionNotificationSettings";
 import { ViewerActions } from "../components/ViewerActions";
 import { mediaPath } from "../lib/mediaAddress";
@@ -29,8 +33,6 @@ const NOTIFICATIONS_CHANGED_EVENT = "beamfall:notifications-changed";
  */
 export const NOTIFICATION_INBOX_POLL_MS = 30_000;
 
-type TFunction = ReturnType<typeof useT>;
-
 // ADR-0039 fallback inbox: durable, reveal-filtered, per-Profile notifications
 // for clients that do not grant push or return to the app later.
 export function NotificationsPage() {
@@ -45,7 +47,11 @@ export function NotificationsPage() {
     void fetchNotification(eventID).then(
       (notification) => {
         if (!live) return;
-        if (notification?.kind === "subscription-new" && notification.ref) {
+        if (
+          (notification?.kind === "subscription-new" ||
+            notification?.kind === "watchlist-arrival") &&
+          notification.ref
+        ) {
           navigate(mediaPath("media", notification.ref), { replace: true });
         } else {
           setMissingEvent(eventID);
@@ -182,6 +188,7 @@ export function NotificationsPage() {
         <IconHeading icon={Bell} title={t("notificationsTitle")} lead={t("notificationsLead")} />
 
         <SubscriptionNotificationSettings />
+        <NotificationPreferences />
         {eventID && missingEvent === eventID && <p role="status">{t("notificationUnavailable")}</p>}
 
         <section aria-labelledby="notifications-inbox" className="flex flex-col gap-3">
@@ -273,6 +280,7 @@ function NotificationRow({
   // Requests filed before they had their own kind arrived as invites to the
   // host's own party; those are not invites.
   const newEntries = notification.kind === "subscription-new";
+  const arrival = notification.kind === "watchlist-arrival";
   const joinable =
     notification.kind === "watch-party-invite" &&
     notification.ref !== "" &&
@@ -311,6 +319,11 @@ function NotificationRow({
               {t("notificationBatchCount", { count: notification.mediaCount ?? 0 })}
             </span>
           )}
+          {arrival && (notification.mediaCount ?? 0) > 1 && (
+            <span className="text-sm text-[var(--text-secondary)]">
+              {t("notificationArrivalCount", { count: notification.mediaCount ?? 0 })}
+            </span>
+          )}
           {notification.body && (
             <span className="text-sm text-[var(--text-secondary)]">{notification.body}</span>
           )}
@@ -320,6 +333,11 @@ function NotificationRow({
         {newEntries && notification.ref && (
           <Link className="text-sm underline" to={mediaPath("media", notification.ref)}>
             {t("notificationOpenMedia")}
+          </Link>
+        )}
+        {arrival && notification.ref && (
+          <Link className="text-sm underline" to={mediaPath("media", notification.ref)}>
+            {t("notificationOpenNewest")}
           </Link>
         )}
         {notification.kind === "access-request" && notification.ref && (
@@ -384,23 +402,6 @@ function NotificationRow({
       </div>
     </li>
   );
-}
-
-function notificationKindLabel(kind: string, t: TFunction): string {
-  switch (kind) {
-    case "extension-request":
-      return t("notificationKindExtensionRequest");
-    case "access-request":
-      return t("notificationKindAccessRequest");
-    case "watch-party-invite":
-      return t("notificationKindWatchPartyInvite");
-    case "watch-party-request":
-      return t("notificationKindWatchPartyRequest");
-    case "system":
-      return t("notificationKindSystem");
-    default:
-      return kind || t("notificationKindSystem");
-  }
 }
 
 /** Splits a watch-party-request ref, "<party id>:<request id>". */

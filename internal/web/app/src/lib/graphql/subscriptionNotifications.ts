@@ -37,6 +37,30 @@ export async function saveSubscriptionNotificationSettings({
   return data.setSubscriptionNotificationSettings;
 }
 
+/** One cell of the current Profile's notification preference matrix. */
+export interface NotificationPreference {
+  kind: string;
+  inbox: boolean;
+  push: boolean;
+}
+
+export async function fetchNotificationPreferences() {
+  const data = await graphql<{ notificationPreferences: NotificationPreference[] }>(
+    "query NotificationPreferences { notificationPreferences { kind inbox push } }",
+  );
+  return data.notificationPreferences;
+}
+
+export async function saveNotificationPreference({ kind, inbox, push }: NotificationPreference) {
+  const data = await graphql<{ setNotificationPreference: NotificationPreference[] }>(
+    `mutation SetNotificationPreference($kind: String!, $inbox: Boolean!, $push: Boolean!, $expectedProfileID: String) {
+      setNotificationPreference(kind: $kind, inbox: $inbox, push: $push, expectedProfileID: $expectedProfileID) { kind inbox push }
+    }`,
+    { kind, inbox, push, expectedProfileID: getExpectedProfile() },
+  );
+  return data.setNotificationPreference;
+}
+
 export async function setFollowNotifications(subscriptionID: string, on: boolean) {
   const data = await graphql<{ setFollowNotifications: FollowInfo }>(
     `mutation SetFollowNotifications($subscriptionID: String!, $on: Boolean!, $expectedProfileID: String) {

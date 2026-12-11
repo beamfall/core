@@ -62,6 +62,16 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Review request",
     notificationKindExtensionRequest: "Extension request",
     notificationKindWatchPartyInvite: "Watch Party invite",
+    notificationKindWatchlistArrival: "Watchlist arrival",
+    notificationArrivalCount: "{count} new items",
+    notificationOpenNewest: "Open newest",
+    notificationPreferencesHeading: "Delivery by type",
+    notificationPreferencesLead:
+      "Choose which notifications reach your inbox, and which of those also push to your devices.",
+    notificationPreferenceKind: "Type",
+    notificationPreferenceInbox: "Inbox",
+    notificationPreferencePush: "Push",
+    notificationPreferencesError: "Could not save or load notification preferences.",
     myData: "My Data",
     myDataTitle: "My Data & Privacy",
     myDataLead:
@@ -134,6 +144,17 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Examiner la demande",
     notificationKindExtensionRequest: "Demande d’extension",
     notificationKindWatchPartyInvite: "Invitation Watch Party",
+    notificationKindWatchlistArrival: "Nouveauté de votre liste",
+    notificationArrivalCount: "{count} nouveaux éléments",
+    notificationOpenNewest: "Ouvrir le plus récent",
+    notificationPreferencesHeading: "Réception par type",
+    notificationPreferencesLead:
+      "Choisissez les notifications qui arrivent dans votre boîte de réception, et celles qui sont aussi envoyées à vos appareils.",
+    notificationPreferenceKind: "Type",
+    notificationPreferenceInbox: "Boîte de réception",
+    notificationPreferencePush: "Notification poussée",
+    notificationPreferencesError:
+      "Impossible d’enregistrer ou de charger les préférences de notification.",
     myData: "Mes données",
     myDataTitle: "Mes données et ma confidentialité",
     myDataLead:
@@ -206,6 +227,17 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Anfrage prüfen",
     notificationKindExtensionRequest: "Verlängerungsanfrage",
     notificationKindWatchPartyInvite: "Watch-Party-Einladung",
+    notificationKindWatchlistArrival: "Neu auf der Merkliste",
+    notificationArrivalCount: "{count} neue Einträge",
+    notificationOpenNewest: "Neuesten öffnen",
+    notificationPreferencesHeading: "Zustellung nach Art",
+    notificationPreferencesLead:
+      "Wähle, welche Benachrichtigungen im Posteingang landen und welche davon auch an deine Geräte gesendet werden.",
+    notificationPreferenceKind: "Art",
+    notificationPreferenceInbox: "Posteingang",
+    notificationPreferencePush: "Push",
+    notificationPreferencesError:
+      "Benachrichtigungseinstellungen konnten nicht gespeichert oder geladen werden.",
     myData: "Meine Daten",
     myDataTitle: "Meine Daten & Privatsphäre",
     myDataLead:
@@ -277,6 +309,16 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Revisar solicitud",
     notificationKindExtensionRequest: "Solicitud de extensión",
     notificationKindWatchPartyInvite: "Invitación Watch Party",
+    notificationKindWatchlistArrival: "Novedad de tu lista",
+    notificationArrivalCount: "{count} elementos nuevos",
+    notificationOpenNewest: "Abrir el más reciente",
+    notificationPreferencesHeading: "Entrega por tipo",
+    notificationPreferencesLead:
+      "Elige qué avisos llegan a tu bandeja de entrada y cuáles de ellos también se envían a tus dispositivos.",
+    notificationPreferenceKind: "Tipo",
+    notificationPreferenceInbox: "Bandeja de entrada",
+    notificationPreferencePush: "Push",
+    notificationPreferencesError: "No se pudieron guardar ni cargar las preferencias de avisos.",
     myData: "Mis datos",
     myDataTitle: "Mis datos y privacidad",
     myDataLead:
@@ -348,6 +390,17 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Rever pedido",
     notificationKindExtensionRequest: "Solicitação de extensão",
     notificationKindWatchPartyInvite: "Convite Watch Party",
+    notificationKindWatchlistArrival: "Novidade da sua lista",
+    notificationArrivalCount: "{count} novos itens",
+    notificationOpenNewest: "Abrir o mais recente",
+    notificationPreferencesHeading: "Entrega por tipo",
+    notificationPreferencesLead:
+      "Escolha quais notificações chegam à sua caixa de entrada e quais delas também são enviadas aos seus dispositivos.",
+    notificationPreferenceKind: "Tipo",
+    notificationPreferenceInbox: "Caixa de entrada",
+    notificationPreferencePush: "Push",
+    notificationPreferencesError:
+      "Não foi possível salvar ou carregar as preferências de notificações.",
     myData: "Meus dados",
     myDataTitle: "Meus dados e privacidade",
     myDataLead:
