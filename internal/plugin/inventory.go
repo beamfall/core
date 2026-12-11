@@ -464,6 +464,33 @@ func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
 	return modules, nil
 }
 
+// ActiveDeclarativeDigests maps each SDK-compatible active inventory plugin
+// that is not a WASI module (skins and other declarative bundles) to its
+// artifact digest, so a hot reload can report which of them went live.
+func (i *Inventory) ActiveDeclarativeDigests() (map[ID]string, error) {
+	out := make(map[ID]string)
+	for _, entry := range i.active.Entries {
+		bundle, err := decodeInventoryBundle(entry.Artifact)
+		if err != nil {
+			return nil, err
+		}
+		if IsBFP(entry.Artifact) {
+			pkg, err := ParseBFP(entry.Artifact)
+			if err != nil {
+				return nil, err
+			}
+			if pkg.Manifest.Runtime == BFPRuntimeWasmWASIV1 {
+				continue
+			}
+		}
+		if !sdk.CompatibleWithSDK(bundle, sdk.Version) {
+			continue
+		}
+		out[bundle.ID] = entry.ArtifactSHA256
+	}
+	return out, nil
+}
+
 // requireEmbeddedSDK rejects a bundle whose SDK range excludes the embedded
 // plugin SDK. Staging applies it to every new artifact.
 func requireEmbeddedSDK(bundle Bundle) error {
