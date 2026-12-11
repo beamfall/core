@@ -3413,6 +3413,18 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		}
 		boundEntry = mediaID != ""
 	}
+	// New bytes at a path whose live file they replace (a re-tag, remux or
+	// subtitle mux) keep that file's Media and Version/Part slot, so watch
+	// state, field locks, artwork and playlist membership stay (CORE-0369).
+	// Moves and copies still go by fingerprint above; encrypted planes and
+	// managed admissions are unchanged.
+	replacedFingerprint := ""
+	if mediaID == "" && !plane.encrypted && !imported.managedAdmission {
+		mediaID, versionLabel, partOrdinal, replacedFingerprint, err = modifiedInPlaceMediaTx(ctx, tx, imported)
+		if err != nil {
+			return Media{}, MediaFile{}, false, err
+		}
+	}
 	if mediaID == "" {
 		if plane.encrypted {
 			mediaID, err = s.allocateEncryptedMediaIDLocked(ctx)
@@ -3421,6 +3433,17 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 		} else {
 			mediaID = mediaIDForFingerprint(imported.ContentFingerprint)
+			var superseded bool
+			superseded, err = fingerprintSupersededInPlaceTx(ctx, tx, imported.ContentFingerprint)
+			if err != nil {
+				return Media{}, MediaFile{}, false, err
+			}
+			if superseded {
+				// These bytes were replaced in place and now turn up at
+				// another path: a copy, so it gets its own Media rather than
+				// joining the one its old path kept.
+				mediaID = mediaIDForFingerprint(HashMediaFilePath(imported.ContentFingerprint + "\x00copy\x00" + imported.Path))
+			}
 		}
 	}
 	// A re-imported file that is not its Media's first Version leaves the row's
@@ -3443,6 +3466,10 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
 		if err != nil {
 			return Media{}, MediaFile{}, false, nil, err
+		}
+		if first != "" && first == replacedFingerprint {
+			// New bytes in the first Version's place describe it now.
+			first = imported.ContentFingerprint
 		}
 		keepTitle = first != "" && first != imported.ContentFingerprint
 		keepProbeFacts = keepTitle || (first != "" && imported.KeepProbeFacts)
@@ -3598,6 +3625,48 @@ func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID 
 		}
 	}
 	return trashed, nil
+}
+
+// modifiedInPlaceMediaTx returns the Media, Version/Part slot and fingerprint
+// of the live file the import's path holds in its Library under other bytes,
+// or "" when the path holds none (CORE-0369). Only an untrashed Media
+// qualifies. upsertMediaFileTx then retires the old bytes as a missing row.
+func modifiedInPlaceMediaTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, string, int, string, error) {
+	var (
+		mediaID        MediaID
+		label          string
+		ordinal        int
+		oldFingerprint string
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT f.media_id, f.version_label, f.part_ordinal, f.content_fingerprint
+		FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE f.path = ? AND f.content_fingerprint <> ? AND f.missing_at_ms IS NULL
+		  AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		LIMIT 1
+	`, imported.Path, imported.ContentFingerprint, imported.LibraryID).Scan(&mediaID, &label, &ordinal, &oldFingerprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", 0, "", nil
+	}
+	if err != nil {
+		return "", "", 0, "", err
+	}
+	return mediaID, label, ordinal, oldFingerprint, nil
+}
+
+// fingerprintSupersededInPlaceTx reports whether fingerprint's file row is
+// missing because other bytes replaced it at its path under the same Media.
+func fingerprintSupersededInPlaceTx(ctx context.Context, tx *sql.Tx, fingerprint string) (bool, error) {
+	var superseded bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM media_file old JOIN media_file successor
+		    ON successor.media_id = old.media_id AND successor.path = old.path
+		  WHERE old.content_fingerprint = ? AND old.missing_at_ms IS NOT NULL
+		    AND successor.missing_at_ms IS NULL AND successor.content_fingerprint <> old.content_fingerprint
+		)
+	`, fingerprint).Scan(&superseded)
+	return superseded, err
 }
 
 // subscriptionEntryMediaForPathTx returns the untrashed, still file-less
