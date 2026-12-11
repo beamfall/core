@@ -578,6 +578,15 @@ type TrackPreferences struct {
 // item. Its tokens follow the current item's target and lifetime rules.
 type NextInfo struct {
 	MediaID string `json:"mediaID"`
+	// Title, Artist and ArtworkURL let a client show an Up Next card
+	// without a catalog read of its own (CORE-3350). All three are optional:
+	// Artist is filled only when the item's Library plugin declares an artist
+	// relation and one is linked, and ArtworkURL only when the item has stored
+	// artwork. ArtworkURL is the same content-addressed serve URL the catalog
+	// reads emit (/api/media/artwork/<id>/<slot>?v=<version>, ADR-0014 §2).
+	Title      string `json:"title,omitempty"`
+	Artist     string `json:"artist,omitempty"`
+	ArtworkURL string `json:"artworkURL,omitempty"`
 	// MediaClass mirrors InfoResponse.MediaClass for the declared next item, so
 	// a gapless audio queue keeps routing audio transport across the handoff.
 	MediaClass string         `json:"mediaClass,omitempty"`
@@ -684,6 +693,7 @@ type Service struct {
 	partDurations   partDurationCache
 	copyPeakScanner CopyPeakScanner
 	playerSpecs     PlayerSpecSource
+	nextDescriber   NextDescriber
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -1062,9 +1072,40 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 				Loudness:      next.loudnessInfo,
 				AudioQuality:  next.audioQuality,
 			}
+			s.describeNext(ctx, scope, next.media, resp.Next)
 		}
 	}
 	return resp, nil
+}
+
+// NextDescription is the catalog decoration for an Up Next card: the next
+// item's artist and artwork serve URL. Either may be empty.
+type NextDescription struct {
+	Artist     string
+	ArtworkURL string
+}
+
+// NextDescriber reads the Up Next decoration for a Media the scope can
+// already see. It must not fail: an item it knows nothing about returns the
+// zero value.
+type NextDescriber func(ctx context.Context, scope auth.Scope, id store.MediaID) NextDescription
+
+// SetNextDescriber wires the catalog read that fills NextInfo's artist and
+// artwork. Optional; nil (the default) sends the next item's title only.
+func (s *Service) SetNextDescriber(describe NextDescriber) {
+	s.nextDescriber = describe
+}
+
+// describeNext fills the card fields of a resolved next item. It decorates,
+// never gates: the next decision already passed the scope checks.
+func (s *Service) describeNext(ctx context.Context, scope auth.Scope, media store.Media, next *NextInfo) {
+	next.Title = strings.TrimSpace(media.Title)
+	if s.nextDescriber == nil || media.ID == "" {
+		return
+	}
+	description := s.nextDescriber(ctx, scope, media.ID)
+	next.Artist = strings.TrimSpace(description.Artist)
+	next.ArtworkURL = description.ArtworkURL
 }
 
 // remoteCappedProfile returns the CapabilityProfile the decision runs under.

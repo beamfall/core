@@ -1651,6 +1651,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Party entries name what their Library plugin's subtitle template
 	// renders; the store cannot read plugin bundles itself (CORE-3048).
 	st.SetPartySubtitler(graphHandler.MediaSubtitles)
+	// The Up Next card's artist and artwork come from the catalog reads the
+	// graph owns; playback cannot import graph (CORE-3350).
+	playbackInfo.SetNextDescriber(graphHandler.NextItemDescription)
 	scanEnqueue := v1ScanEnqueuer(st, jobWake)
 	srv.SetV1ScanEnqueuer(scanEnqueue)
 	srv.SetV1ProgressRecorder(graphHandler)
