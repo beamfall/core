@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/gif"
@@ -510,5 +512,30 @@ func TestUploadArtworkSlotChangedIsRetryableConflict(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if apply.calls != 1 || rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), artworkSlotChangedMessage) {
 		t.Fatalf("slot changed upload calls=%d status=%d body=%s, want one apply and 409 %q", apply.calls, rec.Code, rec.Body, artworkSlotChangedMessage)
+	}
+}
+
+// TestUploadArtworkPixelCapMatchesUnmatchedArtworkRoute proves an upload whose
+// header declares more pixels than the unmatched-artwork route's 40 MP ceiling
+// is refused from the header alone, before any full decode (CORE-0731).
+func TestUploadArtworkPixelCapMatchesUnmatchedArtworkRoute(t *testing.T) {
+	if maxArtworkImagePixels != maxArtworkPixels {
+		t.Fatalf("upload pixel cap = %d, unmatched-artwork cap = %d", maxArtworkImagePixels, maxArtworkPixels)
+	}
+	// 7000x7000 = 49 MP: above 40 MP, below the old 100 MP cap. Only the PNG
+	// signature and IHDR are present, so a full decode would fail differently.
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], 7000)
+	binary.BigEndian.PutUint32(ihdr[4:8], 7000)
+	ihdr[8], ihdr[9] = 8, 6 // 8-bit RGBA
+	var header bytes.Buffer
+	header.WriteString("\x89PNG\r\n\x1a\n")
+	_ = binary.Write(&header, binary.BigEndian, uint32(13))
+	chunk := append([]byte("IHDR"), ihdr...)
+	header.Write(chunk)
+	_ = binary.Write(&header, binary.BigEndian, crc32.ChecksumIEEE(chunk))
+	_, err := readAndValidateArtworkImage(bytes.NewReader(header.Bytes()))
+	if err == nil || err.Error() != "image dimensions exceed upload limit" {
+		t.Fatalf("readAndValidateArtworkImage err = %v, want the pixel-limit refusal", err)
 	}
 }

@@ -2651,16 +2651,18 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	}
 	defer func() {
 		shutdown := shutdownSequence{
-			stopClaims:    stopClaims,
-			claimsDrained: claimsDrained,
-			gracePeriod:   a.drainGrace,
-			after:         a.drainAfter,
-			cancelJobs:    cancelJobs,
-			joinWorkers:   jobsDone.Wait,
-			joinBound:     workerJoinBound,
-			joinAfter:     time.After,
-			checkpoint:    a.checkpointRuntimeState,
-			closeStore:    a.store.Close,
+			stopClaims:      stopClaims,
+			claimsDrained:   claimsDrained,
+			gracePeriod:     a.drainGrace,
+			after:           a.drainAfter,
+			cancelJobs:      cancelJobs,
+			joinWorkers:     jobsDone.Wait,
+			joinBound:       workerJoinBound,
+			joinAfter:       time.After,
+			checkpoint:      a.checkpointRuntimeState,
+			checkpointBound: checkpointBound,
+			checkpointAfter: time.After,
+			closeStore:      a.store.Close,
 		}
 		if err := shutdown.run(); err != nil {
 			a.logger.Error("ordered shutdown failed", "error", err)

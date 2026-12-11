@@ -20,6 +20,11 @@ const (
 	// closeCheckpointBound caps the runtime checkpoint in App.Close, so a
 	// wedged watcher or runtime close cannot hang the in-process harness path.
 	closeCheckpointBound = 10 * time.Second
+	// checkpointBound caps the runtime checkpoint. A worker that outlived the
+	// join can still hold a lock the checkpoint needs (an ffmpeg wedged in
+	// uninterruptible I/O under Sessions.mu), so the store closes after this
+	// bound whether or not the checkpoint returned.
+	checkpointBound = 15 * time.Second
 )
 
 // errWorkerJoinTimedOut reports that cancellation did not retire every runtime
@@ -29,8 +34,9 @@ const (
 var errWorkerJoinTimedOut = errors.New("app: runtime workers outlasted the shutdown join bound")
 
 // errCheckpointTimedOut reports that the runtime checkpoint did not return
-// within its bound. The store still closes after it.
-var errCheckpointTimedOut = errors.New("app: runtime checkpoint outlasted the close bound")
+// within its bound: closeCheckpointBound for App.Close, checkpointBound for
+// the Run shutdown sequence. The store closes anyway (CORE-0559, CORE-0730).
+var errCheckpointTimedOut = errors.New("app: runtime checkpoint outlasted its shutdown or close bound")
 
 // closeBounded runs checkpoint within bound, then closes the store whether
 // or not the checkpoint finished, joining a timeout into the result. The
@@ -68,7 +74,11 @@ type shutdownSequence struct {
 	joinBound     time.Duration
 	joinAfter     func(time.Duration) <-chan time.Time
 	checkpoint    func() error
-	closeStore    func() error
+	// checkpointBound and checkpointAfter bound the checkpoint the way
+	// joinBound and joinAfter bound the worker join.
+	checkpointBound time.Duration
+	checkpointAfter func(time.Duration) <-chan time.Time
+	closeStore      func() error
 }
 
 func (s shutdownSequence) run() error {
@@ -76,7 +86,7 @@ func (s shutdownSequence) run() error {
 	s.awaitClaimDrain()
 	s.cancelJobs()
 	joinErr := s.awaitWorkers()
-	checkpointErr := s.checkpoint()
+	checkpointErr := s.awaitCheckpoint()
 	closeErr := s.closeStore()
 	return errors.Join(joinErr, checkpointErr, closeErr)
 }
@@ -104,6 +114,20 @@ func (s shutdownSequence) awaitWorkers() error {
 		return nil
 	case <-s.joinAfter(s.joinBound):
 		return errWorkerJoinTimedOut
+	}
+}
+
+// awaitCheckpoint runs the checkpoint within checkpointBound. Past the bound
+// the checkpoint goroutine is abandoned so the store close still runs; the
+// process is exiting, so it cannot outlive shutdown for long.
+func (s shutdownSequence) awaitCheckpoint() error {
+	result := make(chan error, 1)
+	go func() { result <- s.checkpoint() }()
+	select {
+	case err := <-result:
+		return err
+	case <-s.checkpointAfter(s.checkpointBound):
+		return errCheckpointTimedOut
 	}
 }
 

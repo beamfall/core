@@ -28,10 +28,12 @@ const artworkUploadPattern = "/api/media/artwork/upload"
 // — the only existing binary-upload boundary in this codebase — sized down
 // for a single artwork image rather than a full backup payload.
 const (
-	maxArtworkSlotUploadBody  = 16 << 20    // 16 MiB overall body cap
-	maxArtworkMultipartMemory = 1 << 20     // 1 MiB in-memory multipart threshold
-	maxArtworkImageSniffBytes = 1 << 20     // 1 MiB read for image.DecodeConfig sniffing
-	maxArtworkImagePixels     = 100_000_000 // decompression-bomb ceiling, same as the backup route
+	maxArtworkSlotUploadBody  = 16 << 20 // 16 MiB overall body cap
+	maxArtworkMultipartMemory = 1 << 20  // 1 MiB in-memory multipart threshold
+	maxArtworkImageSniffBytes = 1 << 20  // 1 MiB read for image.DecodeConfig sniffing
+	// maxArtworkImagePixels is the decompression-bomb ceiling checked before
+	// the full decode. It matches the unmatched-artwork route (CORE-0731).
+	maxArtworkImagePixels = maxArtworkPixels
 )
 
 // ArtworkImporter prepares a validated upload against the visible Media. The
