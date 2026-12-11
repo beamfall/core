@@ -80,7 +80,7 @@ func TestBackupEncryptedLibraryCiphertextPublishesPrivateCopy(t *testing.T) {
 func TestCheckpointEncryptedLibraryWALFailsWhenBusy(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "library.db")
-	writer, err := openEncryptedLibrarySQLiteWriter(path)
+	writer, err := openEncryptedLibrarySQLiteWriter(path, "", nil)
 	if err != nil {
 		t.Fatalf("open writer: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestCheckpointEncryptedLibraryWALFailsWhenBusy(t *testing.T) {
 		t.Fatalf("insert 1: %v", err)
 	}
 
-	reader, err := openEncryptedLibrarySQLiteReader(path)
+	reader, err := openEncryptedLibrarySQLiteReader(path, "", nil)
 	if err != nil {
 		t.Fatalf("open reader: %v", err)
 	}

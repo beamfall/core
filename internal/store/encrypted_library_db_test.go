@@ -1666,7 +1666,7 @@ func TestHelperEncryptedWALCrash(t *testing.T) {
 	if dir == "" {
 		return
 	}
-	w, err := openEncryptedLibrarySQLiteWriter(filepath.Join(dir, "working.db"))
+	w, err := openEncryptedLibrarySQLiteWriter(filepath.Join(dir, "working.db"), "", nil)
 	if err != nil {
 		t.Fatalf("open writer: %v", err)
 	}
