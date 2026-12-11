@@ -36,8 +36,12 @@ type Item struct {
 	// ContentPath is the absolute path to the payload: a single file, or a
 	// directory for multi-file downloads.
 	ContentPath string
-	// Files are the payload's member files (relative to ContentPath when
-	// ContentPath is a directory). Empty for single-file payloads.
+	// SavePath is the torrent's save directory. Member RelPaths are relative to
+	// it and already include the torrent's root folder, if any. Empty means
+	// RelPaths are taken relative to ContentPath.
+	SavePath string
+	// Files are the payload's member files (relative to SavePath, or to
+	// ContentPath when SavePath is empty). Empty for single-file payloads.
 	Files []ItemFile
 	// FileListErr is set when this torrent's member-file lookup failed. The
 	// Item is offered without a payload listing and must be retried on a later
@@ -47,7 +51,8 @@ type Item struct {
 
 // ItemFile is one member file of a multi-file Item.
 type ItemFile struct {
-	// RelPath is the file path relative to the Item's content root.
+	// RelPath is the file path relative to the Item's SavePath (including the
+	// torrent root folder, e.g. "Root/ep1.mkv").
 	RelPath string
 	// Size is the file size in bytes.
 	Size int64
@@ -93,6 +98,9 @@ func (s *qbtSource) CompletedItems(ctx context.Context) ([]Item, error) {
 			ReleaseName: torrent.Name,
 			Category:    strings.TrimSpace(torrent.Category),
 			ContentPath: filepath.Clean(torrent.ContentPath),
+		}
+		if sp := strings.TrimSpace(torrent.SavePath); sp != "" {
+			item.SavePath = filepath.Clean(sp)
 		}
 		if item.ID == "" || item.ContentPath == "" || item.ContentPath == "." {
 			continue

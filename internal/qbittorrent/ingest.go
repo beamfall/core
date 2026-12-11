@@ -543,7 +543,15 @@ func (i *Ingestor) mediaFilesFor(ctx context.Context, item Item) ([]resolvedFile
 		if !isMediaFile(rel) || isJunkPath(rel) {
 			continue
 		}
-		abs := filepath.Join(item.ContentPath, rel)
+		// Member names are relative to the torrent's save path and already carry
+		// the root folder (Root/ep1.mkv), so joining them to ContentPath would
+		// double the root. Fall back to ContentPath only when the source
+		// supplied no save path.
+		memberBase := item.SavePath
+		if memberBase == "" {
+			memberBase = item.ContentPath
+		}
+		abs := filepath.Join(memberBase, rel)
 		// escapesRoot only inspected the literal rel string; the member (or an
 		// intermediate component) may still be a symlink whose target escapes
 		// the content root. Resolve symlinks and require the real path stay

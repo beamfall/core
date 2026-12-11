@@ -607,12 +607,12 @@ func TestIngestMultiFileSkipsJunkAndDuplicates(t *testing.T) {
 	writePayload(t, filepath.Join(contentRoot, "readme.nfo"))
 
 	src := &fakeSource{items: []Item{{
-		ID: "pack", ReleaseName: "Pack.S01", Category: "films", ContentPath: contentRoot,
+		ID: "pack", ReleaseName: "Pack.S01", Category: "films", ContentPath: contentRoot, SavePath: filepath.Join(tmp, "downloads"),
 		Files: []ItemFile{
-			{RelPath: "ep1.mkv", Size: 7},
-			{RelPath: "ep2.mkv", Size: 7},
-			{RelPath: filepath.Join("Sample", "sample.mkv"), Size: 7},
-			{RelPath: "readme.nfo", Size: 7},
+			{RelPath: "Pack/ep1.mkv", Size: 7},
+			{RelPath: "Pack/ep2.mkv", Size: 7},
+			{RelPath: filepath.Join("Pack", "Sample", "sample.mkv"), Size: 7},
+			{RelPath: "Pack/readme.nfo", Size: 7},
 		},
 	}}}
 	cat := &fakeCatalog{
@@ -630,13 +630,13 @@ func TestIngestMultiFileSkipsJunkAndDuplicates(t *testing.T) {
 		t.Fatalf("expected the pack to import (with ep1), got %+v", result)
 	}
 	incoming := filepath.Join(libRoot, IncomingFolderName)
-	if _, err := os.Stat(filepath.Join(incoming, "ep1.mkv")); err != nil {
+	if _, err := os.Stat(filepath.Join(incoming, "Pack", "ep1.mkv")); err != nil {
 		t.Errorf("ep1 should be linked: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(incoming, "ep2.mkv")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(incoming, "Pack", "ep2.mkv")); !os.IsNotExist(err) {
 		t.Errorf("ep2 is a duplicate and must not be linked")
 	}
-	if _, err := os.Stat(filepath.Join(incoming, "Sample", "sample.mkv")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(incoming, "Pack", "Sample", "sample.mkv")); !os.IsNotExist(err) {
 		t.Errorf("sample junk must not be linked")
 	}
 	if _, err := os.Stat(filepath.Join(incoming, "readme.nfo")); !os.IsNotExist(err) {
@@ -863,5 +863,55 @@ func TestAuditDistinctTorrentsSameFilename(t *testing.T) {
 	retry, err := incomingDestination(incoming, "hash-b", "movie.mkv", b)
 	if err != nil || retry != filepath.Join(incoming, "hash-b", "movie.mkv") {
 		t.Fatalf("retry destination = %q, %v, want the per-torrent path", retry, err)
+	}
+}
+
+// TestIngestMultiFileNoSubfolderLayout: with qBittorrent's NoSubfolder layout
+// content_path equals save_path and member names carry no root folder.
+func TestIngestMultiFileNoSubfolderLayout(t *testing.T) {
+	tmp := t.TempDir()
+	libRoot := filepath.Join(tmp, "library")
+	save := filepath.Join(tmp, "downloads")
+	writePayload(t, filepath.Join(save, "ep1.mkv"))
+
+	src := &fakeSource{items: []Item{{
+		ID: "flat", ReleaseName: "Flat.S01", Category: "films", ContentPath: save, SavePath: save,
+		Files: []ItemFile{{RelPath: "ep1.mkv", Size: 7}, {RelPath: "ep2.mkv", Size: 7}},
+	}}}
+	cat := &fakeCatalog{roots: map[store.LibraryID][]string{"lib-films": {libRoot}}}
+	ing, _ := newTestIngestor(t, src, cat, &fakeScan{}, map[string]store.LibraryID{"films": "lib-films"}, save)
+	if _, err := ing.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(libRoot, IncomingFolderName, "ep1.mkv")); err != nil {
+		t.Errorf("ep1 should be linked: %v", err)
+	}
+}
+
+// TestIngestMultiFileMemberOutsideContentPathRefused: a member that resolves
+// under SavePath but outside ContentPath is refused.
+func TestIngestMultiFileMemberOutsideContentPathRefused(t *testing.T) {
+	tmp := t.TempDir()
+	libRoot := filepath.Join(tmp, "library")
+	save := filepath.Join(tmp, "downloads")
+	content := filepath.Join(save, "Root")
+	writePayload(t, filepath.Join(content, "ep1.mkv"))
+	writePayload(t, filepath.Join(save, "Other", "stolen.mkv"))
+
+	src := &fakeSource{items: []Item{{
+		ID: "sibling", ReleaseName: "Root.S01", Category: "films", ContentPath: content, SavePath: save,
+		Files: []ItemFile{{RelPath: "Root/ep1.mkv", Size: 7}, {RelPath: "Other/stolen.mkv", Size: 7}},
+	}}}
+	cat := &fakeCatalog{roots: map[store.LibraryID][]string{"lib-films": {libRoot}}}
+	ing, _ := newTestIngestor(t, src, cat, &fakeScan{}, map[string]store.LibraryID{"films": "lib-films"}, save)
+	if _, err := ing.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	incoming := filepath.Join(libRoot, IncomingFolderName)
+	if _, err := os.Stat(filepath.Join(incoming, "Root", "ep1.mkv")); err != nil {
+		t.Errorf("ep1 should be linked: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(incoming, "Other", "stolen.mkv")); !os.IsNotExist(err) {
+		t.Errorf("member outside ContentPath must not be linked")
 	}
 }
