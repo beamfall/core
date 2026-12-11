@@ -56,3 +56,45 @@ func TestActiveEntityEnrichmentsKeepsOnlyDeclaredEnrichments(t *testing.T) {
 		t.Fatalf("enrichments without a registry = %+v, want none", got)
 	}
 }
+
+// Only bundle scrapers that declare an EntityEnrichment become keyed
+// enrichers, in declaration order and with the field types of the kind they
+// enrich; one keyed on a field its kind does not declare never runs
+// (CORE-4265).
+func TestActiveKeyedEnrichersKeepsDeclaredEnrichers(t *testing.T) {
+	bundle := testHydrationBundle()
+	bundle.EntityKinds[0].Fields = []plugin.FieldSpec{
+		{Name: "musicbrainz-id", Type: "text", Label: plugin.L("MusicBrainz ID")},
+		{Name: "country", Type: "text", Label: plugin.L("Country")},
+	}
+	enricher := func(id, key string, rank int) plugin.ScraperSpec {
+		return plugin.ScraperSpec{
+			ID: id, DisplayName: plugin.L("Images"), Kind: "http-json", Endpoint: "https://images.test/v3",
+			LookupTemplate: "/music/{id}", Attribution: &plugin.Attribution{Text: plugin.L("Images from images.test"), URL: "https://images.test"},
+			EntityEnrichment: &plugin.EntityEnrichmentSpec{
+				Kind: "artist", KeyField: key, ArtworkMap: map[string]string{"logo": "logo"}, ArtworkPrecedence: rank,
+			},
+		}
+	}
+	bundle.Scrapers = append(bundle.Scrapers,
+		plugin.ScraperSpec{ID: "search", DisplayName: plugin.L("Search"), Kind: "http-json", Endpoint: "https://provider.test/api",
+			SearchTemplate: "/search?q={query}", CandidatesPath: "hits", CandidateIDPath: "id", LookupTemplate: "/item/{id}"},
+		enricher("photos", "musicbrainz-id", 1),
+		enricher("images", "musicbrainz-id", 0),
+	)
+	registry, err := plugin.NewRegistry([]plugin.Bundle{bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := activeKeyedEnrichers(registry)
+	if len(got) != 2 || got[0].Spec.ID != "photos" || got[1].Spec.ID != "images" {
+		t.Fatalf("keyed enrichers = %+v, want photos then images", got)
+	}
+	if got[0].PluginID != testHydrationPluginID || got[0].FieldTypes["musicbrainz-id"] != "text" || got[0].FieldTypes["country"] != "text" {
+		t.Fatalf("keyed enricher = %+v, want the artist kind's field types", got[0])
+	}
+	if got := activeKeyedEnrichers(nil); got != nil {
+		t.Fatalf("keyed enrichers without a registry = %+v, want none", got)
+	}
+}

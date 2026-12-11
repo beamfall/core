@@ -26,6 +26,8 @@ type (
 	EntityFilter         = sdk.EntityFilter
 	MediaFieldRoute      = sdk.MediaFieldRoute
 	ScraperSpec          = sdk.ScraperSpec
+	ClientAuthSpec       = sdk.ClientAuthSpec
+	EntityEnrichmentSpec = sdk.EntityEnrichmentSpec
 	Attribution          = sdk.Attribution
 	EntityMap            = sdk.EntityMap
 	LabelMapSpec         = sdk.LabelMapSpec

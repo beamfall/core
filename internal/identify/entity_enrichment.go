@@ -113,15 +113,55 @@ func NewEnrichmentJob(createdAt time.Time) store.Job {
 // serverFilter reads the shared catalog as the server.
 var serverFilter = store.LibraryFilter{Revealed: true, AllLibraries: true}
 
+// EnrichmentPass is one walk of the enrichment job: the Entities due for it,
+// in id order after a cursor, and the work for one of them. The job walks its
+// passes in order, so a checkpoint's pass index stays valid while passes are
+// only appended.
+type EnrichmentPass interface {
+	Name() string
+	Due(ctx context.Context, after store.EntityID, now time.Time, limit int) ([]store.EntityRef, error)
+	Enrich(ctx context.Context, ref store.EntityRef) (bool, error)
+}
+
+// errEnrichmentPassStopped ends a pass for the rest of a claim: its provider
+// refused the request in a way every remaining Entity would repeat, such as a
+// rejected key. The job moves on to the next pass.
+var errEnrichmentPassStopped = errors.New("identify: enrichment pass stopped")
+
+// entityEnrichmentPass runs one plugin wiring's EntityEnrichment (CORE-2884).
+type entityEnrichmentPass struct {
+	st         EnrichmentStore
+	engine     Engine
+	enrichment EntityEnrichment
+}
+
+func (p entityEnrichmentPass) Name() string { return p.enrichment.RecordKey() }
+
+func (p entityEnrichmentPass) Due(ctx context.Context, after store.EntityID, now time.Time, limit int) ([]store.EntityRef, error) {
+	return p.st.EntitiesDueForEnrichment(ctx, p.enrichment.PluginID, p.enrichment.Kind, p.enrichment.RecordKey(),
+		after, now.Add(-EnrichmentRetryAfter), limit)
+}
+
+func (p entityEnrichmentPass) Enrich(ctx context.Context, ref store.EntityRef) (bool, error) {
+	return enrichEntity(ctx, p.st, p.engine, p.enrichment, ref)
+}
+
 // EnrichmentHandler returns the handler for EnrichmentJobKind. Each claim
-// looks up a batch of due Entities, enrichment by enrichment in id order, and
-// records each check. A transient provider error ends the claim with the
-// checkpoint kept and the job requeued after EnrichmentTransientDelay; any
-// other per-Entity error is counted and the Entity is left for the next pass.
-func EnrichmentHandler(st EnrichmentStore, engine Engine, enrichments []EntityEnrichment, logger *slog.Logger) jobs.Handler {
+// looks up a batch of due Entities, pass by pass in id order, and records
+// each check: first the wirings' enrichments, then the extra passes, such as
+// the bundles' entity-keyed enrichers (CORE-4265). A transient provider error
+// ends the claim with the checkpoint kept and the job requeued after
+// EnrichmentTransientDelay; any other per-Entity error is counted and the
+// Entity is left for the next pass.
+func EnrichmentHandler(st EnrichmentStore, engine Engine, enrichments []EntityEnrichment, logger *slog.Logger, extra ...EnrichmentPass) jobs.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	passes := make([]EnrichmentPass, 0, len(enrichments)+len(extra))
+	for _, enrichment := range enrichments {
+		passes = append(passes, entityEnrichmentPass{st: st, engine: engine, enrichment: enrichment})
+	}
+	passes = append(passes, extra...)
 	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		var checkpoint enrichmentCheckpoint
 		if len(job.Checkpoint) > 0 {
@@ -130,16 +170,14 @@ func EnrichmentHandler(st EnrichmentStore, engine Engine, enrichments []EntityEn
 			}
 		}
 		now := time.Now().UTC()
-		retryBefore := now.Add(-EnrichmentRetryAfter)
 		done := 0
 		more := false
 		var runAfter time.Time
 	walk:
-		for checkpoint.Index < len(enrichments) {
-			enrichment := enrichments[checkpoint.Index]
+		for checkpoint.Index < len(passes) {
+			pass := passes[checkpoint.Index]
 			limit := enrichmentBatchSize - done + 1
-			refs, err := st.EntitiesDueForEnrichment(ctx, enrichment.PluginID, enrichment.Kind, enrichment.RecordKey(),
-				store.EntityID(checkpoint.LastID), retryBefore, limit)
+			refs, err := pass.Due(ctx, store.EntityID(checkpoint.LastID), now, limit)
 			if err != nil {
 				return jobs.Result{}, err
 			}
@@ -155,13 +193,19 @@ func EnrichmentHandler(st EnrichmentStore, engine Engine, enrichments []EntityEn
 					}
 					return jobs.Result{}, err
 				}
-				matched, err := enrichEntity(ctx, st, engine, enrichment, ref)
+				matched, err := pass.Enrich(ctx, ref)
 				if err != nil && ctx.Err() != nil {
 					more = true
 					break walk
 				}
+				if errors.Is(err, errEnrichmentPassStopped) {
+					logger.WarnContext(ctx, "entity enrichment pass stopped", "pass", pass.Name(), "error", err)
+					checkpoint.Index++
+					checkpoint.LastID = ""
+					continue walk
+				}
 				if err != nil && scrape.IsTransient(err) {
-					logger.InfoContext(ctx, "entity enrichment paused on provider error", "plugin", enrichment.PluginID, "key", enrichment.Key, "error", err)
+					logger.InfoContext(ctx, "entity enrichment paused on provider error", "pass", pass.Name(), "error", err)
 					more = true
 					runAfter = time.Now().UTC().Add(EnrichmentTransientDelay)
 					break walk
@@ -169,7 +213,7 @@ func EnrichmentHandler(st EnrichmentStore, engine Engine, enrichments []EntityEn
 				switch {
 				case err != nil:
 					checkpoint.Failed++
-					logger.DebugContext(ctx, "entity enrichment failed", "entity", ref.ID, "key", enrichment.Key, "error", err)
+					logger.DebugContext(ctx, "entity enrichment failed", "entity", ref.ID, "pass", pass.Name(), "error", err)
 				default:
 					checkpoint.Checked++
 					if matched {
@@ -184,7 +228,7 @@ func EnrichmentHandler(st EnrichmentStore, engine Engine, enrichments []EntityEn
 				checkpoint.LastID = ""
 			}
 			if done >= enrichmentBatchSize {
-				more = checkpoint.Index < len(enrichments)
+				more = checkpoint.Index < len(passes)
 				break
 			}
 		}

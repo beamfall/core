@@ -675,12 +675,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		posterRules = withCategoryPosterRules(plugins, posterRules)
 	}
 	artworkService.SetEntityPosterRules(posterRules)
-	// Plugin wirings declare per-Entity provider lookups; the enrichment job
-	// runs them after scans and at boot (CORE-2884). The conformance corpus
-	// never reaches a provider.
-	var entityEnrichments []EntityEnrichment
+	// Plugin wirings declare per-Entity provider lookups and bundle scrapers
+	// declare entity-keyed enrichers; the enrichment job runs them after scans
+	// and at boot (CORE-2884, CORE-4265). The conformance corpus never reaches
+	// a provider.
+	var entityEnrichments entityEnrichmentWiring
 	if !conformanceMode {
-		entityEnrichments = activeEntityEnrichments(executablePlugins, hooks.EntityEnrichments, logger)
+		entityEnrichments = entityEnrichmentWiring{
+			enrichments: activeEntityEnrichments(executablePlugins, hooks.EntityEnrichments, logger),
+			keyed:       activeKeyedEnrichers(executablePlugins),
+		}
 	}
 	jobRegistry := jobs.NewRegistry(st, "beamfall-server")
 	jobRegistry.SetLogger(logger)
@@ -1168,7 +1172,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}))
 	// Network-bound and paced by the scraper, so it takes no generation slot.
-	jobRegistry.Register(identify.EnrichmentJobKind, identify.EnrichmentHandler(st, scrapeEngine, entityEnrichments, logger))
+	jobRegistry.Register(identify.EnrichmentJobKind, entityEnrichments.handler(st, scrapeEngine, artworkService, logger))
 	// Construct the confined proxy archive before native root observation starts.
 	// A malformed/replaced archive root therefore cannot leak watcher resources.
 	proxyTee, err := proxytee.New(

@@ -5,8 +5,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/identify"
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -78,11 +81,57 @@ func entityEnrichmentFault(bundle plugin.Bundle, enrichment EntityEnrichment) st
 	return "scraper " + enrichment.Spec.ID + " is not declared on its endpoint"
 }
 
+// entityEnrichmentWiring is what the enrichment job runs: the plugin
+// wirings' enrichments (CORE-2884) and the bundles' entity-keyed enrichers
+// (CORE-4265).
+type entityEnrichmentWiring struct {
+	enrichments []EntityEnrichment
+	keyed       []identify.KeyedEnricher
+}
+
+func (w entityEnrichmentWiring) active() bool {
+	return len(w.enrichments) > 0 || len(w.keyed) > 0
+}
+
+// handler returns the enrichment job's handler: the wirings' enrichments
+// first, then each keyed enricher through the scraper engine and the
+// artwork service's declared precedence.
+func (w entityEnrichmentWiring) handler(st *store.Store, engine *scrape.Engine, art *artwork.Service, logger *slog.Logger) jobs.Handler {
+	return identify.EnrichmentHandler(st, engine, w.enrichments, logger,
+		identify.KeyedEnrichmentPasses(st, engine, engine, art, w.keyed, logger)...)
+}
+
+// activeKeyedEnrichers lists the activated bundles' scrapers that declare an
+// EntityEnrichment, in activation then declaration order, with the field
+// types of the kind they enrich. One whose kind or key field the bundle does
+// not declare is skipped; bundle validation already refuses it.
+func activeKeyedEnrichers(registry *plugin.Registry) []identify.KeyedEnricher {
+	var keyed []identify.KeyedEnricher
+	for _, id := range registry.IDs() {
+		bundle, ok := registry.Bundle(id)
+		if !ok {
+			continue
+		}
+		for _, scraper := range bundle.Scrapers {
+			enrichment := scraper.EntityEnrichment
+			if enrichment == nil {
+				continue
+			}
+			types := bundle.EntityFieldTypes(enrichment.Kind)
+			if types[enrichment.KeyField] == "" {
+				continue
+			}
+			keyed = append(keyed, identify.KeyedEnricher{PluginID: string(id), Spec: scraper, FieldTypes: types})
+		}
+	}
+	return keyed
+}
+
 // enqueueEntityEnrichment schedules the enrichment pass when any enrichment is
 // active; failure to enqueue is logged, never fatal — the next scan or restart
 // re-arms it.
-func enqueueEntityEnrichment(ctx context.Context, st *store.Store, logger *slog.Logger, wake *jobWake, enrichments []EntityEnrichment) {
-	if len(enrichments) == 0 {
+func enqueueEntityEnrichment(ctx context.Context, st *store.Store, logger *slog.Logger, wake *jobWake, enrichments entityEnrichmentWiring) {
+	if !enrichments.active() {
 		return
 	}
 	if _, err := enqueueAndWake(ctx, st, wake, identify.NewEnrichmentJob(time.Now().UTC())); err != nil {

@@ -723,7 +723,9 @@ func (h *Handler) declaredScrapersForAuthRef(authRef string) ([]string, bool) {
 			continue
 		}
 		for _, scraper := range bundle.Scrapers {
-			if scraper.AuthRef == authRef {
+			// A scraper's personal key (ClientAuth) is its own credential
+			// target, set the same way as the project key (CORE-4265).
+			if scraper.AuthRef == authRef || (scraper.ClientAuth != nil && scraper.ClientAuth.AuthRef == authRef) {
 				refs = append(refs, string(id)+":"+scraper.ID)
 			}
 		}

@@ -697,6 +697,8 @@ func TestRegistryScopesScraperAndImporterCredentialRefsPerPlugin(t *testing.T) {
 		b := validBundle()
 		b.ID = id
 		b.Scrapers[0].AuthRef = "shared-key"
+		b.Scrapers[0].AuthStyle = "query:api_key"
+		b.Scrapers[0].ClientAuth = &ClientAuthSpec{AuthRef: "personal-key", AuthStyle: "query:client_key"}
 		b.Importers = []ImporterSpec{{
 			ID:            "source-import",
 			DisplayName:   L("Source import"),
@@ -724,6 +726,9 @@ func TestRegistryScopesScraperAndImporterCredentialRefsPerPlugin(t *testing.T) {
 		}
 		if got := activated.Importers[0].CredentialRef; got != want {
 			t.Fatalf("plugin %q importer CredentialRef = %q, want %q", id, got, want)
+		}
+		if got, want := activated.Scrapers[0].ClientAuth.AuthRef, ScopedCredentialRef(id, "personal-key"); got != want {
+			t.Fatalf("plugin %q scraper ClientAuth.AuthRef = %q, want %q", id, got, want)
 		}
 		refs[id] = activated.Scrapers[0].AuthRef
 	}
@@ -1127,5 +1132,17 @@ func TestRegistryIsOfficialSigned(t *testing.T) {
 		if invReg.IsOfficialSigned(id) {
 			t.Fatalf("%s unexpectedly reported IsOfficialSigned == true", id)
 		}
+	}
+}
+
+// A personal key ref that names another plugin's scoped secret is refused, as
+// a scraper AuthRef is (CORE-4265).
+func TestRegistryRefusesForeignClientCredentialRef(t *testing.T) {
+	b := validBundle()
+	b.Scrapers[0].AuthRef = "api-key"
+	b.Scrapers[0].AuthStyle = "query:api_key"
+	b.Scrapers[0].ClientAuth = &ClientAuthSpec{AuthRef: ScopedCredentialRef("other", "personal-key"), AuthStyle: "query:client_key"}
+	if _, err := NewRegistry([]Bundle{b}); err == nil {
+		t.Fatal("registry accepted a client credential ref scoped to another plugin")
 	}
 }
