@@ -5,6 +5,7 @@ import {
   Disc3,
   Eye,
   EyeOff,
+  Heart,
   Link2,
   ListPlus,
   MoreVertical,
@@ -27,6 +28,7 @@ import type { ItemTarget, MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { removeFromContinueWatching, useItemActions, useItemHide } from "../actions";
+import { useMediaFavorite } from "../actions/useMediaFavorite";
 import { entityPath } from "../lib/entityAddress";
 import { editServerQueue } from "../lib/musicQueue";
 import { moreWithLead } from "../lib/related";
@@ -124,6 +126,8 @@ export function MediaItemCardMenu({
   });
   const watched = state?.watched ?? false;
   const hide = useItemHide(target, title, { enabled: opened });
+  const favoriteMediaID = isMedia && "mediaID" in target ? target.mediaID : undefined;
+  const favorite = useMediaFavorite(favoriteMediaID, { enabled: opened });
   const radio = useStartRadio();
   const resetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioID = isAudio && isMedia && "mediaID" in target ? target.mediaID : undefined;
@@ -264,7 +268,7 @@ export function MediaItemCardMenu({
           {queueNotice.text}
         </span>
       ) : (
-        (failed || hide.failed) && (
+        (failed || hide.failed || favorite.failed) && (
           <span role="status" className="bf-card-action-error">
             {t("itemActionFailed")}
           </span>
@@ -379,6 +383,20 @@ export function MediaItemCardMenu({
                 >
                   <X aria-hidden="true" size={15} />
                   {t("itemContinueRemove")}
+                </Menu.Item>
+              )}
+              {favoriteMediaID && (
+                <Menu.Item
+                  className="bf-card-menu-item"
+                  disabled={favorite.pending || favorite.favorited === null}
+                  onClick={() => void favorite.toggle()}
+                >
+                  <Heart
+                    aria-hidden="true"
+                    size={15}
+                    fill={favorite.favorited ? "currentColor" : "none"}
+                  />
+                  {t(favorite.favorited ? "imageViewerUnfavorite" : "imageViewerFavorite")}
                 </Menu.Item>
               )}
               <Menu.Item
