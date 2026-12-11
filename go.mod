@@ -1,6 +1,6 @@
 module github.com/beamfall/core
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/beamfall/plugin-audiobook v0.1.24
