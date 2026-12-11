@@ -176,6 +176,52 @@ func TestBackupUploadGrantDiesWithItsKey(t *testing.T) {
 	}
 }
 
+// TestBackupUploadGrantIsBoundToItsMintingDevice: each device holds its own
+// backup key, and a grant is bound to the key that minted it, not merely to the
+// Profile. Revoking one device's key kills that device's grant while another
+// device of the same Profile, minting for the same session, keeps working.
+func TestBackupUploadGrantIsBoundToItsMintingDevice(t *testing.T) {
+	srv, fake, deviceA := backupUploadServer(t)
+	deviceB := mintKey(t, fake.Store, "backup-second-device", "profile-default", store.ScopeBackup)
+	grantA := backupUploadGrant(t, srv, fake, deviceA)
+	grantB := backupUploadGrant(t, srv, fake, deviceB)
+
+	keys, err := fake.ScopedAPIKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked := false
+	for _, k := range keys {
+		if k.Name == "backup-profile" {
+			if err := fake.RevokeScopedAPIKey(context.Background(), k.ID); err != nil {
+				t.Fatal(err)
+			}
+			revoked = true
+		}
+	}
+	if !revoked {
+		t.Fatal("device A's key not found")
+	}
+
+	// Device B's live key, sent alongside device A's grant, does not revive it.
+	withDeviceB := withUploadGrant(grantA, backupUploadChunkHeaders)
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"device A grant":                putBackupChunk(t, srv, backupUploadPath, grantA),
+		"device A grant + device B key": backupUploadRequest(t, srv, http.MethodPut, backupUploadPath, deviceB, []byte("hello"), withDeviceB),
+		"device A grant finalize":       finalizeBackupUpload(t, srv, backupUploadFinalizePath, grantA),
+	} {
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s after device A's key was revoked = %d, want 401: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("store reached with a revoked device's grant: %v", fake.calls)
+	}
+	if rec := putBackupChunk(t, srv, backupUploadPath, grantB); rec.Code != http.StatusOK {
+		t.Fatalf("device B grant PUT = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // TestBackupUploadRedirectReplayCarriesNoReusableCredential replays exactly
 // the headers a client sent on a chunk PUT, as a followed redirect would, at
 // every other backup and catalog route: the grant opens none of them, and
