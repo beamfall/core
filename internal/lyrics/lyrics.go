@@ -14,6 +14,9 @@ import (
 // MaxLines bounds how many lines one document returns.
 const MaxLines = 2000
 
+// maxOffsetMs bounds an LRC [offset:] tag; a larger shift is ignored.
+const maxOffsetMs = 3_600_000
+
 // Line is one lyric line. StartMs is set only for synced lyrics.
 type Line struct {
 	StartMs *int
@@ -59,7 +62,7 @@ func Parse(text string) Document {
 		trimmed := strings.TrimSpace(line)
 		if m := lrcTag.FindStringSubmatch(trimmed); m != nil && !lrcStamp.MatchString(trimmed) {
 			if strings.EqualFold(m[1], "offset") {
-				if v, err := strconv.Atoi(strings.TrimSpace(m[2])); err == nil {
+				if v, err := strconv.Atoi(strings.TrimSpace(m[2])); err == nil && v >= -maxOffsetMs && v <= maxOffsetMs {
 					offset = v
 				}
 			}
@@ -67,13 +70,23 @@ func Parse(text string) Document {
 		}
 		var starts []int
 		rest := trimmed
+		malformed := false
 		for {
 			m := lrcStamp.FindStringSubmatch(rest)
 			if m == nil {
 				break
 			}
-			starts = append(starts, stampMs(m[1], m[2], m[3]))
+			start, ok := stampMs(m[1], m[2], m[3])
+			if !ok {
+				malformed = true
+				break
+			}
+			starts = append(starts, start)
 			rest = rest[len(m[0]):]
+		}
+		if malformed {
+			// A line whose stamp is out of range is neither timed nor shown.
+			continue
 		}
 		if len(starts) == 0 {
 			plain = append(plain, spaceTrail.ReplaceAllString(line, ""))
@@ -111,9 +124,14 @@ func plainDocument(lines []string) Document {
 	return Document{Lines: capLines(out)}
 }
 
-func stampMs(minutes, seconds, fraction string) int {
+// stampMs converts an LRC stamp to milliseconds. ok is false when the seconds
+// field is 60 or more, which no valid stamp carries.
+func stampMs(minutes, seconds, fraction string) (int, bool) {
 	m, _ := strconv.Atoi(minutes)
 	s, _ := strconv.Atoi(seconds)
+	if s >= 60 {
+		return 0, false
+	}
 	ms := 0
 	if fraction != "" {
 		f, _ := strconv.Atoi(fraction)
@@ -126,7 +144,7 @@ func stampMs(minutes, seconds, fraction string) int {
 			ms = f
 		}
 	}
-	return (m*60+s)*1000 + ms
+	return (m*60+s)*1000 + ms, true
 }
 
 func capLines(lines []Line) []Line {

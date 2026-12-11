@@ -53,6 +53,20 @@ func TestParseLRC(t *testing.T) {
 	equal(t, starts(doc), []int{0, 570, 12000, 19500, 64800})
 }
 
+// CORE-0399: LRC stamps are parsed strictly. A stamp with 60 or more seconds
+// drops its line instead of timing it, and an out-of-range offset is ignored.
+func TestParseLRCStrictStamps(t *testing.T) {
+	doc := Parse("[offset:-99999999999]\n[00:01.00]One\n[00:75.00]Bad seconds\n[00:02.00][01:60]Half bad\n[00:03.00]Three\n")
+	if !doc.Synced {
+		t.Fatal("want synced")
+	}
+	equal(t, texts(doc), []string{"One", "Three"})
+	equal(t, starts(doc), []int{1000, 3000})
+	if !Parse("[00:99.00]only malformed\n").Empty() {
+		t.Fatal("a malformed-only LRC should be empty")
+	}
+}
+
 func TestParsePlain(t *testing.T) {
 	doc := Parse("\n\n  Verse one  \nline two\n\nVerse two\n\n")
 	if doc.Synced {
