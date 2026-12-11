@@ -810,6 +810,8 @@ type Handler struct {
 type OfflinePackService interface {
 	BuildPack(ctx context.Context, scope auth.Scope, req offlinepack.BuildPackRequest) (store.OfflinePack, error)
 	AdmitBuild(ctx context.Context, scope auth.Scope, req offlinepack.BuildPackRequest) error
+	// Estimate sizes a target per quality without building (CORE-4173).
+	Estimate(ctx context.Context, scope auth.Scope, req offlinepack.BuildPackRequest) (offlinepack.PackEstimate, error)
 	Revoke(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	Pack(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	Packs(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
@@ -7903,6 +7905,7 @@ var queryFields = map[string]bool{
 	"scrobbleeligibility":    true, // MUSIC-7 (ADR-0098 area 7): per-visible-Library scrobble eligibility
 	"scrobblestatus":         true, // MUSIC-7 (ADR-0098 area 7): admin diagnostic (dead-letter/skip/adapters)
 	"offlinepacks":           true, // MUSIC-6 (ADR-0098 area 6): own Offline Packs + their fetch tokens
+	"offlinepackestimate":    true, // CORE-4173: per-quality size estimate for an Offline Pack target (read only)
 	"mutes":                  true, // ENR-4 (ADR-0054 §2.8): own self-authored mute list
 	"engagementcounter":      true, // ADULT-1 (ADR-0027 D1): own per-Profile engagement counter (count + history)
 	"profilesessions":        true,

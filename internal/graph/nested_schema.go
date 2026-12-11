@@ -516,6 +516,7 @@ var resultTypes = map[string]any{
 	"setsonicanalysisenabled":   SonicAnalysisInfo{},
 	"setpreplayclips":           PrePlayClipsInfo{},
 	"offlinepacks":              []OfflinePackInfo{},
+	"offlinepackestimate":       OfflinePackEstimateInfo{},
 	"createofflinepack":         OfflinePackInfo{},
 	"revokeofflinepack":         OfflinePackInfo{},
 	"retryofflinepack":          OfflinePackInfo{},
@@ -544,6 +545,13 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "targetKind", Kind: "string"},
 		{Name: "targetRef", Kind: "string"},
 		{Name: "wrapSuite", Kind: "string", Optional: true},
+	},
+	// CORE-4173: offlinePackEstimate takes createOfflinePack's target
+	// arguments, so they are wire contract too.
+	"offlinepackestimate": {
+		{Name: "selectedVersions", Kind: "object", Optional: true},
+		{Name: "targetKind", Kind: "string"},
+		{Name: "targetRef", Kind: "string"},
 	},
 	"deletemyengagement": {
 		{Name: "expectedHistoryToken", Kind: "string", Optional: true},

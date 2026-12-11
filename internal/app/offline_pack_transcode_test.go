@@ -324,3 +324,21 @@ func TestOfflinePackTranscoderForwardsProgressAndProbedDuration(t *testing.T) {
 		t.Fatalf("progress with persisted streams = %+v, want [%+v]", got, want)
 	}
 }
+
+// TestOfflinePackQualityKbpsReadsThePackPresets: the size estimate's rate per
+// quality is the transcode preset's video plus audio ceiling, and Original has
+// none (CORE-4173).
+func TestOfflinePackQualityKbpsReadsThePackPresets(t *testing.T) {
+	for quality, want := range map[string]int{
+		offlinepack.QualityHigh:   8000 + 192,
+		offlinepack.QualityMedium: 4000 + 160,
+		offlinepack.QualityLow:    1500 + 128,
+	} {
+		if got, ok := offlinePackQualityKbps(quality); !ok || got != want {
+			t.Errorf("offlinePackQualityKbps(%q) = %d, %v; want %d", quality, got, ok, want)
+		}
+	}
+	if _, ok := offlinePackQualityKbps(offlinepack.QualityOriginal); ok {
+		t.Error("original quality has a preset rate, want none")
+	}
+}

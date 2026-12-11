@@ -682,8 +682,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "limit", Kind: "int", Optional: true},
 		{Name: "unreadOnly", Kind: "boolean", Optional: true},
 	},
-	"offlinepacks":       {},
-	"operationsgovernor": {},
+	"offlinepackestimate": fieldArguments["offlinepackestimate"],
+	"offlinepacks":        {},
+	"operationsgovernor":  {},
 	"operatordeleteprofiledata": {
 		{Name: "profileID", Kind: "string"},
 	},

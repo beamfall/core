@@ -249,6 +249,7 @@ type Service struct {
 	transcode       Transcoder
 	pipeTranscode   PipeTranscoder
 	pipeProbe       PipeDurationProbe
+	qualityKbps     QualityKbps
 	deviceMu        sync.RWMutex
 	devices         map[string]deviceRegistration
 	speedMu         sync.RWMutex
@@ -500,13 +501,41 @@ func (s *Service) AdmitBuild(ctx context.Context, scope auth.Scope, req BuildPac
 // resolveBuildSources resolves the request's target to the visible Media to
 // pack and preflights each item's source file and bounds.
 func (s *Service) resolveBuildSources(ctx context.Context, scope auth.Scope, req BuildPackRequest, quality string) ([]packBuildSource, error) {
+	target, err := s.resolveTargetMedia(ctx, scope, req)
+	if err != nil {
+		return nil, err
+	}
+	sources, err := s.preflightBuildSources(ctx, scope, target.ids, target.visible, target.filter, req, quality)
+	if err != nil {
+		return nil, err
+	}
+	if len(sources) == 0 {
+		return nil, ErrEmptyTarget
+	}
+	return sources, nil
+}
+
+// resolvedTargetMedia is a target resolved for the caller: the resolver's
+// ordered Media ids, the visible catalog rows among them, and the filter they
+// were read through.
+type resolvedTargetMedia struct {
+	ids     []store.MediaID
+	visible map[store.MediaID]store.Media
+	filter  store.LibraryFilter
+}
+
+// resolveTargetMedia resolves the request's target through its registered
+// resolver under the caller's Library filter (Reveal and Sealed applied) and
+// re-reads the result as visible Media. A build and an estimate share it, so
+// both see the same pack membership.
+func (s *Service) resolveTargetMedia(ctx context.Context, scope auth.Scope, req BuildPackRequest) (resolvedTargetMedia, error) {
 	resolver, ok := s.resolvers[req.TargetKind]
 	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrUnknownTargetKind, req.TargetKind)
+		return resolvedTargetMedia{}, fmt.Errorf("%w: %q", ErrUnknownTargetKind, req.TargetKind)
 	}
 	filter, err := s.filter(ctx, scope)
 	if err != nil {
-		return nil, err
+		return resolvedTargetMedia{}, err
 	}
 	var resolved ResolvedTarget
 	if profileResolver, ok := resolver.(ProfileTargetResolver); ok {
@@ -515,13 +544,13 @@ func (s *Service) resolveBuildSources(ctx context.Context, scope auth.Scope, req
 		resolved, err = resolver.Resolve(ctx, req.TargetRef, filter)
 	}
 	if err != nil {
-		return nil, err
+		return resolvedTargetMedia{}, err
 	}
 	if len(resolved.MediaIDs) == 0 {
-		return nil, ErrEmptyTarget
+		return resolvedTargetMedia{}, ErrEmptyTarget
 	}
 	if len(resolved.MediaIDs) > MaxManifestItems {
-		return nil, errors.New("offline pack exceeds item bound")
+		return resolvedTargetMedia{}, errors.New("offline pack exceeds item bound")
 	}
 	// Defense in depth: re-confirm every resolved id is visible Media before it
 	// is frozen, and build the manifest from those rows so titles are the
@@ -529,16 +558,9 @@ func (s *Service) resolveBuildSources(ctx context.Context, scope auth.Scope, req
 	// hidden id (a bug) is dropped here, not written into the pack.
 	visible, err := s.store.VisibleMediaBatch(ctx, resolved.MediaIDs, filter)
 	if err != nil {
-		return nil, err
+		return resolvedTargetMedia{}, err
 	}
-	sources, err := s.preflightBuildSources(ctx, scope, resolved.MediaIDs, visible, filter, req, quality)
-	if err != nil {
-		return nil, err
-	}
-	if len(sources) == 0 {
-		return nil, ErrEmptyTarget
-	}
-	return sources, nil
+	return resolvedTargetMedia{ids: resolved.MediaIDs, visible: visible, filter: filter}, nil
 }
 
 func selectWrapRecipient(req BuildPackRequest) (string, string, error) {

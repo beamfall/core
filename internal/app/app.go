@@ -1736,6 +1736,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return "", "", errors.New("encrypted media object identity unavailable")
 	})
 	offlinePacks.SetTranscoder(offlinePackTranscoder(ffmpegRunner))
+	// The size estimate reads the same presets the transcoder encodes with.
+	offlinePacks.SetQualityKbps(offlinePackQualityKbps)
 	// An Encrypted Library's reduced qualities transcode through the loopback
 	// decrypt endpoint so no plaintext reaches disk (ADR-0235).
 	offlinePacks.SetPipeTranscoder(offlinePackPipeTranscoder(ffmpegRunner))

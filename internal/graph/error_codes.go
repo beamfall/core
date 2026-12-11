@@ -424,6 +424,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"history token does not match":                                                         ErrorCodeConflict,  // CORE-3619
 	"pack generation does not match":                                                       ErrorCodeConflict,  // CORE-3620
 	"offline pack not found":                                                               ErrorCodeNotFound,  // CORE-3620
+	"offline pack target has no available media":                                           ErrorCodeNotFound,  // CORE-4173
 	"clientKey is too long":                                                                ErrorCodeInvalid,   // CORE-3620
 	"offline report has no Device or session":                                              ErrorCodeInvalid,   // CORE-3619
 	"the Profile's history was deleted":                                                    ErrorCodeConflict,  // CORE-3619

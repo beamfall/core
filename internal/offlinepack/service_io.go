@@ -127,6 +127,12 @@ func (s *Service) SetTranscoder(transcode Transcoder) {
 	s.transcode = transcode
 }
 
+// SetQualityKbps sets the bitrate ceiling of each reduced quality's transcode
+// preset, which Estimate sizes transcoded video items by.
+func (s *Service) SetQualityKbps(rate QualityKbps) {
+	s.qualityKbps = rate
+}
+
 func (s *Service) RegisterDeviceKey(ctx context.Context, enrollmentID string, publicKey, attestation []byte) error {
 	if s.attester == nil {
 		return errors.New("offline pack attestation verifier is required")
