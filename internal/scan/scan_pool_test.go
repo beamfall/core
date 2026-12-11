@@ -151,11 +151,15 @@ func TestScanWorkerPoolMatchesSequentialResults(t *testing.T) {
 			t.Fatal(err)
 		}
 		// "Alpha" and "moved/Alpha Copy" share content, so they dedupe into one
-		// Media whose title follows the later-walked path — in both stores.
-		for _, title := range []string{"Alpha Copy", "Beta", "Gamma", "track"} {
+		// Media that keeps the first-walked path and title; the later path is
+		// recorded as a copy (CORE-2775) — in both stores.
+		for _, title := range []string{"Alpha", "Beta", "Gamma", "track"} {
 			if !hasSourceItemWithTitle(items, title) {
 				t.Fatalf("store missing %q import: %#v", title, items)
 			}
+		}
+		if hasSourceItemWithTitle(items, "Alpha Copy") {
+			t.Fatalf("store titled the Media from its copy: %#v", items)
 		}
 	}
 }
