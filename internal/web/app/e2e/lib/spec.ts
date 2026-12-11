@@ -52,10 +52,30 @@ export async function expectLargeTextApplied(page: Page): Promise<void> {
 }
 
 export async function expectNoHorizontalDocumentOverflow(page: Page): Promise<void> {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBeLessThanOrEqual(1);
+  const measure = () =>
+    page.evaluate(() => {
+      const width = document.documentElement.clientWidth;
+      const offenders = [...document.querySelectorAll("body *")]
+        .map((el) => ({ el, right: el.getBoundingClientRect().right }))
+        .filter(({ right }) => right > width + 1)
+        .sort((a, b) => b.right - a.right)
+        .slice(0, 5)
+        .map(
+          ({ el, right }) =>
+            `${el.tagName.toLowerCase()}.${String(el.className)} right=${Math.round(right)}`,
+        );
+      return { overflow: document.documentElement.scrollWidth - width, offenders };
+    });
+  // Layout may still be settling (images, fonts); wait for it, bounded, with
+  // the same <= 1 bound.
+  await expect
+    .poll(async () => (await measure()).overflow, { timeout: 5_000 })
+    .toBeLessThanOrEqual(1)
+    .catch(async (error) => {
+      throw new Error(
+        `${String(error)}\noffenders: ${JSON.stringify((await measure()).offenders)}`,
+      );
+    });
 }
 
 export async function expectReducedMotionActive(page: Page): Promise<void> {
