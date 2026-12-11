@@ -71,6 +71,9 @@ func TestUnlockWithPINRestoresTheSameDEK(t *testing.T) {
 }
 
 func TestWrongPINCountsDownThrottlesAndWipesAtTheLimit(t *testing.T) {
+	if pinMaxAttempts != 5 {
+		t.Fatalf("pinMaxAttempts = %d, want 5 (CORE-3837 acceptance)", pinMaxAttempts)
+	}
 	m, store := newTestManager()
 	provisionPINLibrary(t, m)
 	if err := m.EnrollPIN(testLib, testPIN, testPINPass, ""); err != nil {
@@ -259,4 +262,67 @@ func TestPINEnrollmentWithOutOfBoundsKDFParamsIsCleared(t *testing.T) {
 	if status, _ := restarted.PINStatus(testLib); status.Enrolled || status.Armed {
 		t.Fatalf("PINStatus with out-of-bounds params = %+v, want the record cleared", status)
 	}
+}
+
+// TestPINPersistsNoKeyMaterial: across enroll, a wrong PIN, a PIN unlock and a
+// restart re-arm, the secure store (everything on disk) holds neither the DEK,
+// P = argon2id(PIN), the key that wraps P, the process secret, the in-memory
+// arm key nor the PIN-wrapped DEK, in any encoding (ADR-0045 §2.4).
+func TestPINPersistsNoKeyMaterial(t *testing.T) {
+	m, store := newTestManager()
+	dek := provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN, testPINPass, ""); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	e, ok, err := m.loadPINEnrollment(testLib)
+	if err != nil || !ok {
+		t.Fatalf("loadPINEnrollment = %v, %v; want the persisted record", ok, err)
+	}
+	p := derivePassphraseKey(testPIN, e.Salt, e.params())
+	enrollKey, err := pinEnrollKey(dek, testLib)
+	if err != nil {
+		t.Fatalf("pinEnrollKey: %v", err)
+	}
+	// Not vacuous: the record holds P, but only wrapped under the DEK-bound key.
+	if got, err := aeadUnwrap(enrollKey, e.PINKeyUnderDEK); err != nil || !bytes.Equal(got, p) {
+		t.Fatalf("persisted PIN key does not unwrap to P under the DEK-bound key: %v", err)
+	}
+	inMemory := func(m *Manager) [][]byte {
+		t.Helper()
+		m.pin.mu.Lock()
+		defer m.pin.mu.Unlock()
+		arm := m.pin.arms[testLib]
+		if arm == nil || len(m.pin.secret) == 0 {
+			t.Fatal("expected an armed PIN with a process secret")
+		}
+		armKey, err := pinArmKey(p, m.pin.secret, testLib)
+		if err != nil {
+			t.Fatalf("pinArmKey: %v", err)
+		}
+		return [][]byte{dek, p, enrollKey, m.pin.secret, armKey, arm.dekUnderPIN}
+	}
+	assertNone := func(needles [][]byte) {
+		t.Helper()
+		for _, needle := range needles {
+			assertSecretAbsent(t, store, needle)
+		}
+	}
+	assertNone(inMemory(m)) // after enroll
+
+	m.Seal(testLib)
+	var incorrect *PINIncorrectError
+	if err := m.UnlockWithPIN(testLib, testPINWrong); !errors.As(err, &incorrect) {
+		t.Fatalf("wrong PIN = %v, want a counted failure", err)
+	}
+	m.pin.now = func() time.Time { return time.Now().Add(time.Hour) }
+	if err := m.UnlockWithPIN(testLib, testPIN); err != nil {
+		t.Fatalf("UnlockWithPIN: %v", err)
+	}
+	assertNone(inMemory(m)) // after a wrong PIN and a PIN unlock
+
+	restarted := NewManagerWithParams(store, TestArgon2Params)
+	if err := restarted.PassphraseUnseal(testLib, testPINPass); err != nil {
+		t.Fatalf("PassphraseUnseal: %v", err)
+	}
+	assertNone(append(inMemory(m), inMemory(restarted)...)) // after a restart re-arm
 }
