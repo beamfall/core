@@ -3537,7 +3537,33 @@ type StoredFingerprint struct {
 	ContentFingerprint string
 	SizeBytes          int64
 	ModTime            time.Time
-	OK                 bool
+	// Identity is the file-system identity the last scan recorded for the
+	// file; zero when none was recorded (CORE-0701).
+	Identity FileIdentity
+	OK       bool
+}
+
+// FileIdentity is a scanned file's file-system identity: its device and inode
+// numbers and its inode change time in nanoseconds, as raw 64-bit values. A
+// zero Inode means unknown (a platform without inode numbers, or a row no
+// scan has recorded one for since catalog 0185), and a scan then falls back to
+// size and mtime alone (CORE-0701).
+type FileIdentity struct {
+	Device  int64
+	Inode   int64
+	CtimeNS int64
+}
+
+// Known reports whether the identity carries an inode number.
+func (i FileIdentity) Known() bool { return i.Inode != 0 }
+
+// Unchanged reports whether observed may be the same, unchanged file that i
+// was recorded for. Device, inode and ctime must all match when both sides
+// are known; any write to the file, a replacement at its path or a metadata
+// change moves its ctime. An unknown side gives no evidence, so it leaves the
+// decision to size and mtime.
+func (i FileIdentity) Unchanged(observed FileIdentity) bool {
+	return !i.Known() || !observed.Known() || i == observed
 }
 
 // MediaFileFingerprintByPath reads the stored fingerprint and file stats for
@@ -3767,7 +3793,7 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 	var mtimeMS int64
 	reader := s.catalogR
 	query := `
-		SELECT media_id, content_fingerprint, size_bytes, mtime_ms
+		SELECT media_id, content_fingerprint, size_bytes, mtime_ms, stat_device, stat_inode, stat_ctime_ns
 		FROM media_file
 		WHERE path = ? AND missing_at_ms IS NULL
 	`
@@ -3781,7 +3807,8 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 		query += " AND (SELECT library_id FROM media WHERE id = media_file.media_id) = ?"
 		args = append(args, libraryID)
 	}
-	err := reader.QueryRowContext(ctx, query, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS)
+	err := reader.QueryRowContext(ctx, query, args...).Scan(&fp.MediaID, &fp.ContentFingerprint, &fp.SizeBytes, &mtimeMS,
+		&fp.Identity.Device, &fp.Identity.Inode, &fp.Identity.CtimeNS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StoredFingerprint{}, nil
 	}
@@ -3791,6 +3818,153 @@ func (s *Store) mediaFileFingerprintByPath(ctx context.Context, path string, lib
 	fp.ModTime = mediaFileMillisToTime(mtimeMS)
 	fp.OK = true
 	return fp, nil
+}
+
+// MovedMediaFile is a catalogued file whose recorded device and inode match a
+// file a scan found at another path: the candidate for a rename or move.
+type MovedMediaFile struct {
+	Path   string
+	Stored StoredFingerprint
+}
+
+// MovedMediaFileByIdentity returns the Library's one non-provisional file row,
+// live or missing, recorded with identity's device and inode at a path other
+// than path, taking the newest row at each path. OK is false when there is
+// none, or rows at more than one path (hard links leave the move ambiguous). The caller still checks size, mtime and content
+// and that the old path is gone before relinking (CORE-0701).
+func (s *Store) MovedMediaFileByIdentity(ctx context.Context, libraryID LibraryID, path string, identity FileIdentity) (MovedMediaFile, error) {
+	if libraryID == "" {
+		return MovedMediaFile{}, errors.New("library ID is required")
+	}
+	if !identity.Known() {
+		return MovedMediaFile{}, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return MovedMediaFile{}, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return MovedMediaFile{}, err
+	}
+	// An in-place edit leaves the superseded row at the same path with the
+	// same inode, so only the most recently seen row per path is a candidate.
+	rows, err := plane.reader.QueryContext(ctx, `
+		SELECT path, media_id, content_fingerprint, size_bytes, mtime_ms, stat_device, stat_inode, stat_ctime_ns
+		FROM (
+		  SELECT f.*, ROW_NUMBER() OVER (
+		    PARTITION BY f.path ORDER BY f.last_seen_at_ms DESC, f.missing_at_ms IS NULL DESC, f.rowid DESC
+		  ) AS newest
+		  FROM media_file f JOIN media m ON m.id = f.media_id
+		  WHERE f.stat_device = ? AND f.stat_inode = ? AND f.stat_inode <> 0 AND f.path <> ?
+		    AND f.provisional = 0 AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		)
+		WHERE newest = 1
+		LIMIT 2
+	`, identity.Device, identity.Inode, path, libraryID)
+	if err != nil {
+		return MovedMediaFile{}, err
+	}
+	defer rows.Close()
+	var found []MovedMediaFile
+	for rows.Next() {
+		var moved MovedMediaFile
+		var mtimeMS int64
+		if err := rows.Scan(&moved.Path, &moved.Stored.MediaID, &moved.Stored.ContentFingerprint, &moved.Stored.SizeBytes, &mtimeMS,
+			&moved.Stored.Identity.Device, &moved.Stored.Identity.Inode, &moved.Stored.Identity.CtimeNS); err != nil {
+			return MovedMediaFile{}, err
+		}
+		moved.Stored.ModTime = mediaFileMillisToTime(mtimeMS)
+		moved.Stored.OK = true
+		found = append(found, moved)
+	}
+	if err := rows.Err(); err != nil {
+		return MovedMediaFile{}, err
+	}
+	if len(found) != 1 {
+		return MovedMediaFile{}, nil
+	}
+	return found[0], nil
+}
+
+// RelinkMovedMediaFile moves the Library's file row for fingerprint from from
+// to to, keeping its Media and Version/Part slot, so the Media's user state
+// and metadata stay with the renamed or moved file instead of a new Media
+// taking its bytes. A missing row comes back live. It reports false, changing
+// nothing, when the row is gone, its Media is trashed, another live file holds
+// to, or another live file has since taken the row's slot (CORE-0701).
+func (s *Store) RelinkMovedMediaFile(ctx context.Context, libraryID LibraryID, fingerprint, from, to string, identity FileIdentity, seenAt time.Time) (bool, error) {
+	if libraryID == "" {
+		return false, errors.New("library ID is required")
+	}
+	if fingerprint == "" || from == "" || to == "" {
+		return false, errors.New("fingerprint and both paths are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return false, err
+	}
+	result, err := plane.writer.ExecContext(ctx, `
+		UPDATE media_file
+		SET path = ?, missing_at_ms = NULL, last_seen_at_ms = ?,
+		    stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
+		WHERE content_fingerprint = ? AND path = ? AND provisional = 0
+		  AND media_id IN (SELECT id FROM media WHERE library_id = ? AND trashed_at_ms IS NULL)
+		  AND NOT EXISTS (SELECT 1 FROM media_file live WHERE live.path = ? AND live.missing_at_ms IS NULL)
+		  AND (missing_at_ms IS NULL OR NOT EXISTS (
+		    SELECT 1 FROM media_file live
+		    WHERE live.media_id = media_file.media_id AND live.version_label = media_file.version_label
+		      AND live.missing_at_ms IS NULL
+		      AND (live.part_ordinal = media_file.part_ordinal
+		        OR (live.part_role = 'motion' AND media_file.part_role = 'motion'))
+		  ))
+	`, to, timeToMillis(seenAt), identity.Device, identity.Inode, identity.CtimeNS,
+		fingerprint, from, libraryID, to)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return changed == 1, nil
+}
+
+// RecordMediaFileIdentity stores the file-system identity a scan observed for
+// the Library's live file row at path with fingerprint, once the scan has
+// verified or imported those bytes. A row that already carries identity, or
+// none at all, is left unchanged (CORE-0701).
+func (s *Store) RecordMediaFileIdentity(ctx context.Context, libraryID LibraryID, path, fingerprint string, identity FileIdentity) error {
+	if libraryID == "" {
+		return errors.New("library ID is required")
+	}
+	if path == "" || fingerprint == "" || !identity.Known() {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return err
+	}
+	_, err = plane.writer.ExecContext(ctx, `
+		UPDATE media_file
+		SET stat_device = ?, stat_inode = ?, stat_ctime_ns = ?
+		WHERE path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
+		  AND media_id IN (SELECT id FROM media WHERE library_id = ?)
+		  AND (stat_device, stat_inode, stat_ctime_ns) <> (?, ?, ?)
+	`, identity.Device, identity.Inode, identity.CtimeNS, path, fingerprint, libraryID,
+		identity.Device, identity.Inode, identity.CtimeNS)
+	return err
 }
 
 // The media_file column uses zero for unknown mtimes. Reserve an otherwise

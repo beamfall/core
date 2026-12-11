@@ -243,4 +243,8 @@ package store
 // CORE-0410 adds 0184_media_file_stream_sar_field_order, two defaulted text
 // columns on media_file_stream read with the existing fingerprint-keyed stream
 // inventory once per playback decision; no index, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 176
+// CORE-0701 adds 0185_media_file_stat_identity: three defaulted integer
+// columns on media_file (device, inode, ctime) and a partial (device, inode)
+// index, read by the scan's per-file fast-path lookup and its moved-file
+// relink only, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 177

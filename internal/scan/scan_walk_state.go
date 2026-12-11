@@ -210,7 +210,7 @@ func (s *scanWalkState) admitEntry(path string, entry fs.DirEntry, err error) (*
 	mtime := time.UnixMilli(info.ModTime().UnixNano() / int64(time.Millisecond))
 	return &workerTask{
 		path: path,
-		info: fileStat{size: info.Size(), modTime: mtime},
+		info: fileStat{size: info.Size(), modTime: mtime, identity: fileIdentityOf(info)},
 		done: make(chan struct{}),
 	}, nil
 }
@@ -233,6 +233,9 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 			task.stored = stored
 			task.err, task.fastPath = nil, true
 		}
+		// The bytes behind this stat were never verified, so its identity
+		// must not vouch for them on a later scan (CORE-0701).
+		task.info.identity = store.FileIdentity{}
 	}
 	if task.err == nil && task.fastPath {
 		// An unchanged file whose Media still holds legacy parser fields is

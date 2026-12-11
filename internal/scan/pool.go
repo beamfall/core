@@ -2,8 +2,10 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -63,6 +65,8 @@ type workerTask struct {
 	// Filled by the worker; the consumer must not read them before done closes.
 	stored        store.StoredFingerprint
 	fastPath      bool
+	relinkFrom    string // the old path of the row this moved file takes over (CORE-0701)
+	relinked      bool   // the consumer moved that row to this path
 	fingerprint   string
 	oshash        string
 	probe         probeOutcome
@@ -74,11 +78,13 @@ type workerTask struct {
 	done          chan struct{}
 }
 
-// fileStat is the slice of fs.FileInfo the pipeline needs (size + mtime),
-// captured at admit time so tasks never hold a live DirEntry.
+// fileStat is the slice of fs.FileInfo the pipeline needs (size, mtime and
+// file-system identity), captured at admit time so tasks never hold a live
+// DirEntry.
 type fileStat struct {
-	size    int64
-	modTime time.Time
+	size     int64
+	modTime  time.Time
+	identity store.FileIdentity
 }
 
 // probeOutcome is one file's probe result as the worker observed it. succeeded
@@ -106,15 +112,17 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 		return
 	}
 	t.stored = stored
+	t.relinkFrom = ""
 	// The stored mtime is millisecond-resolution (the store truncates on
 	// write), so compare at the same granularity — a file mtime carries
 	// sub-millisecond precision that would otherwise never match.
 	modTimeMS := t.info.modTime.UTC().Truncate(time.Millisecond)
-	t.fastPath = stored.OK &&
-		stored.ContentFingerprint != "" &&
-		stored.SizeBytes == t.info.size &&
-		!stored.ModTime.IsZero() &&
-		stored.ModTime.Equal(modTimeMS)
+	statMatches := storedStatMatches(stored, t.info.size, modTimeMS)
+	// Size and mtime alone are reused only while the recorded device, inode
+	// and ctime still match: a replacement written with the same size and
+	// mtime has another inode or ctime (CORE-0701). Without a recorded or
+	// observable identity the triple decides as before.
+	t.fastPath = statMatches && stored.Identity.Unchanged(t.info.identity)
 	if t.fastPath {
 		return
 	}
@@ -127,25 +135,39 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 			return
 		}
 	}
+	moved, err := t.movedFile(ctx, libraryID, st, libStored, modTimeMS)
+	if err != nil {
+		t.err = err
+		return
+	}
 	fingerprint, err := hashScanFile(ctx, t.path, t.legacyComparison(ctx, libStored, reservations))
 	if err != nil {
 		t.err = err
 		return
 	}
 	t.fingerprint = fingerprint
-	// Encrypted media_file rows are intentionally omitted from the global
-	// plain path lookup so rename-over detection still re-verifies bytes; once
-	// the file's fingerprint is confirmed unchanged, promote it to the fast
-	// path before probing or frame grabbing so we don't re-extract metadata.
-	if !t.stored.OK &&
-		libStored.OK &&
-		t.fingerprint == libStored.ContentFingerprint &&
-		libStored.SizeBytes == t.info.size &&
-		!libStored.ModTime.IsZero() &&
-		libStored.ModTime.Equal(modTimeMS) {
+	switch {
+	case statMatches && fingerprint == stored.ContentFingerprint:
+		// Only the identity changed (a chmod, a hard link, or a remount that
+		// renumbered an unstable inode) and the bytes still match, so the row
+		// stays and the scan records the new identity.
+		t.fastPath = true
+		return
+	case !t.stored.OK && fingerprint == libStored.ContentFingerprint && storedStatMatches(libStored, t.info.size, modTimeMS):
+		// Encrypted media_file rows are intentionally omitted from the global
+		// plain path lookup so rename-over detection still re-verifies bytes;
+		// once the file's fingerprint is confirmed unchanged, promote it to the
+		// fast path before probing or frame grabbing so we don't re-extract
+		// metadata.
 		t.stored = libStored
 		t.fastPath = true
 		return
+	case moved.Stored.OK && fingerprint == moved.Stored.ContentFingerprint:
+		// The renamed or moved file keeps its row, Media and metadata: the
+		// consumer relinks the row to this path before importing, instead of
+		// adding new Media. The file is still probed and imported in full, as
+		// any file at a new path is, so path-tracking metadata sees the move.
+		t.relinkFrom = moved.Path
 	}
 	oshash, err := OSHash(t.path)
 	if err != nil {
@@ -172,6 +194,36 @@ func (t *workerTask) fill(ctx context.Context, libraryID store.LibraryID, st *st
 			slog.Debug("scan: perceptual hash failed", "path", t.path, "error", phashErr.Error())
 		}
 	}
+}
+
+// storedStatMatches reports whether stored was recorded for a file with this
+// size and millisecond mtime.
+func storedStatMatches(stored store.StoredFingerprint, size int64, modTimeMS time.Time) bool {
+	return stored.OK &&
+		stored.ContentFingerprint != "" &&
+		stored.SizeBytes == size &&
+		!stored.ModTime.IsZero() &&
+		stored.ModTime.Equal(modTimeMS)
+}
+
+// movedFile finds the row a renamed or moved file left behind: a file at a
+// path without a row of its own whose device and inode match exactly one row
+// recorded with the same size and mtime, and whose old path is gone. A file
+// still at the old path is a hard link or a replacement, not a move. The
+// caller relinks only once the bytes hash to that row's fingerprint
+// (CORE-0701).
+func (t *workerTask) movedFile(ctx context.Context, libraryID store.LibraryID, st *store.Store, libStored store.StoredFingerprint, modTimeMS time.Time) (store.MovedMediaFile, error) {
+	if libStored.OK || !t.info.identity.Known() {
+		return store.MovedMediaFile{}, nil
+	}
+	moved, err := st.MovedMediaFileByIdentity(ctx, libraryID, t.path, t.info.identity)
+	if err != nil || !moved.Stored.OK || !storedStatMatches(moved.Stored, t.info.size, modTimeMS) {
+		return store.MovedMediaFile{}, err
+	}
+	if _, err := os.Lstat(moved.Path); !errors.Is(err, fs.ErrNotExist) {
+		return store.MovedMediaFile{}, nil
+	}
+	return moved, nil
 }
 
 // Fingerprint reads share a slot across all scan runs, including the legacy

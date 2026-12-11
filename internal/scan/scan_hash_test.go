@@ -226,7 +226,14 @@ func TestScanTreatsUnstableSampleAsUnchanged(t *testing.T) {
 						file.PartOrdinal != want.PartOrdinal {
 						t.Fatalf("Part %d = %+v, want original identity and ordinal %+v", i, file, want)
 					}
-					if got := stats(file.Path); got != beforeStats[i] {
+					got := stats(file.Path)
+					if i == 1 {
+						// A scan may record the untouched Part's file identity
+						// for the first time (CORE-0701); the unstable Part's
+						// identity must stay unrecorded.
+						got.Identity = beforeStats[i].Identity
+					}
+					if got != beforeStats[i] {
 						t.Fatalf("Part %d stats = %+v, want %+v", i, got, beforeStats[i])
 					}
 				}
@@ -311,6 +318,12 @@ func TestScanTreatsUnstableSampleAsUnchanged(t *testing.T) {
 				t.Fatalf("stable retry did not complete both Parts: %+v", stable)
 			}
 			beforeStats[0].ModTime = mtime
+			// Once its bytes verify, the scan records the Part's file identity.
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeStats[0].Identity = fileIdentityOf(info)
 			checkParts()
 		})
 	}
