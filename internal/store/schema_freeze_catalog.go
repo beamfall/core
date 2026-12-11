@@ -216,4 +216,7 @@ package store
 // CORE-3511 adds 0171_identification_erasure_artwork_retry: a revision's actor
 // may be cleared by a Profile erasure, and artwork actions carry retry columns
 // read through a partial due index by the artwork worker only.
-const schemaFreezeCatalogMigrations = 167
+// CORE-4190 adds 0177_home_layout_document: Home layout documents, their
+// revisions and lock records, keyed by (scope, scope ID) and read only by the
+// Home layout resolver and editor, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 168

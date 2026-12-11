@@ -501,9 +501,17 @@ func deleteMyCatalogFootprintTx(ctx context.Context, tx *sql.Tx, profileID Profi
 		return err
 	}
 	// The Profile's own Home layout and its history (CORE-1972) plus Home config.
-	for _, table := range []string{"nav_override", "nav_override_history", "home_config"} {
+	for _, table := range []string{"nav_override", "nav_override_history", "home_config", "home_layout_document", "home_layout_revision", "home_layout_lock"} {
 		// #nosec G202 -- table is drawn from the closed literal list above.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE scope = 'profile' AND scope_id = ?`, profileID); err != nil {
+			return err
+		}
+	}
+	// Home layout rows the Profile wrote at other scopes (a Manager editing
+	// the template) keep their content but drop the erased Profile as actor.
+	for _, table := range []string{"home_layout_document", "home_layout_revision", "home_layout_lock"} {
+		// #nosec G202 -- table is drawn from the closed literal list above.
+		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET actor = '' WHERE actor = ?`, "profile:"+string(profileID)); err != nil {
 			return err
 		}
 	}

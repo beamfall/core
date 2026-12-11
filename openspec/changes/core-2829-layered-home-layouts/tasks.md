@@ -1,6 +1,6 @@
 ## Tasks
 
-- [ ] Layout document and revision storage, locks, v1 and CORE-1972 conversion (CORE-4190)
+- [x] Layout document and revision storage, locks, v1 and CORE-1972 conversion (CORE-4190)
 - [ ] Plugin SDK `homeRows` declaration and validation (CORE-4191)
 - [ ] Layered resolver in the manifest with anchored insertion and access filter (CORE-4192)
 - [ ] GraphQL surface from ADR-0251 §4 as an additive wire minor (CORE-4193)
