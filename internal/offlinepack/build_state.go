@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,32 @@ func FailureReason(err error) string {
 	default:
 		return FailureBuild
 	}
+}
+
+// BuildError is a failed build job's error carrying its closed FailureReason
+// code. Its text starts with the code, so the job's recorded error names it.
+type BuildError struct {
+	Reason string
+	Err    error
+}
+
+func (e *BuildError) Error() string { return e.Reason + ": " + e.Err.Error() }
+
+func (e *BuildError) Unwrap() error { return e.Err }
+
+// JobFailureReason reads the closed failure code back from a failed build
+// job's recorded error, or "" when the record starts with no known code.
+func JobFailureReason(recorded string) string {
+	code, _, ok := strings.Cut(recorded, ": ")
+	if !ok {
+		return ""
+	}
+	switch code {
+	case FailureEmptyTarget, FailureUnknownTargetKind, FailureUnknownQuality, FailureDeviceAttestation,
+		FailureSourceUnavailable, FailureTranscode, FailureByteBound, FailureBuild, FailurePartsUnsupported:
+		return code
+	}
+	return ""
 }
 
 // TrackBuild records the pending building row for a queued background build
@@ -207,8 +234,13 @@ type JobReader interface {
 // still writing the pack folder.
 func (s *Service) RunBuildJob(ctx context.Context, jobs JobReader, job store.Job) error {
 	_, err := s.HandleBuildJob(ctx, job.Payload)
-	if err == nil || ctx.Err() == nil {
-		return err
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() == nil {
+		// The job record and log name the closed reason, so a build that
+		// leaves no pack row still says why (CORE-3598).
+		return &BuildError{Reason: FailureReason(err), Err: err}
 	}
 	current, readErr := jobs.Job(context.WithoutCancel(ctx), job.ID)
 	if readErr != nil {

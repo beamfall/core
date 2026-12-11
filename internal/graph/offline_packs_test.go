@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -385,5 +386,32 @@ func TestCreateOfflinePackQueuesTranscodedQualityOverTheItemBound(t *testing.T) 
 	}
 	if len(queued) != 1 {
 		t.Fatalf("queued jobs = %d, want 1", len(queued))
+	}
+}
+
+type rejectingOfflinePackAttester struct{}
+
+func (rejectingOfflinePackAttester) VerifyDeviceKey(context.Context, string, []byte, []byte) error {
+	return errors.New("attestation rejected")
+}
+
+// TestCreateOfflinePackSyncBuildFailureNamesItsReason covers CORE-3598: a
+// one-tap download whose inline build fails names the closed failure code
+// instead of the bare "did not produce a pack", and the job record keeps it.
+func TestCreateOfflinePackSyncBuildFailureNamesItsReason(t *testing.T) {
+	handler, st, _, svc := newOfflinePackHandlerWith(t, nil)
+	svc.SetDeviceKeyAttestationVerifier(rejectingOfflinePackAttester{})
+	body := `{"query":"mutation { createOfflinePack { id } }","variables":{"targetKind":"media","targetRef":"media-alpha"}}`
+	_, errs := post(t, handler, body, authorizeViewer)
+	want := "offline pack build failed: " + offlinepack.FailureDeviceAttestation
+	if len(errs) != 1 || errs[0].Message != want || errs[0].Extensions.Code != ErrorCodeInternal {
+		t.Fatalf("errors = %#v, want one INTERNAL %q", errs, want)
+	}
+	recorded, err := st.ListJobs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recorded) != 1 || offlinepack.JobFailureReason(recorded[0].Error) != offlinepack.FailureDeviceAttestation {
+		t.Fatalf("jobs = %+v, want one failed job naming %s", recorded, offlinepack.FailureDeviceAttestation)
 	}
 }

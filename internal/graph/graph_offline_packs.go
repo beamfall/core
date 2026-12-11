@@ -236,12 +236,13 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 	}); err != nil {
 		return OfflinePackInfo{}, err
 	}
-	if _, err := h.jobRunner.RunOne(ctx, []store.JobClass{store.JobClassInteractive}, started); err != nil {
+	ran, err := h.jobRunner.RunOne(ctx, []store.JobClass{store.JobClassInteractive}, started)
+	if err != nil {
 		return OfflinePackInfo{}, err
 	}
 	pack, err := h.latestOfflinePack(ctx, scope.ProfileID, kind, build.TargetRef, started)
 	if err != nil {
-		return OfflinePackInfo{}, err
+		return OfflinePackInfo{}, h.offlinePackBuildFailure(ctx, ran, err)
 	}
 	return h.withPackTokens(ctx, scope, pack, offlinePackInfo(pack)), nil
 }
@@ -555,6 +556,26 @@ func manifestPlayerSpecKey(playerSpec bool) string {
 func offlinePackBuildDedupeKey(profileID store.ProfileID, kind, ref string) string {
 	return string(profileID) + "\x1f" + kind + "\x1f" + ref
 }
+
+// offlinePackBuildFailure names the closed reason a build job that produced
+// no pack recorded (CORE-3598); without one it returns err unchanged.
+func (h *Handler) offlinePackBuildFailure(ctx context.Context, ran store.Job, err error) error {
+	if ran.ID == "" || ran.Kind != offlinepack.BuildJobKind {
+		return err
+	}
+	job, readErr := h.store.Job(ctx, ran.ID)
+	if readErr != nil || job.Status != store.JobStatusFailed {
+		return err
+	}
+	if reason := offlinepack.JobFailureReason(job.Error); reason != "" {
+		return clientError(offlinePackBuildFailedPrefix + reason)
+	}
+	return err
+}
+
+// offlinePackBuildFailedPrefix starts the refusal of a build that failed
+// before it produced a pack; a closed FailureReason code follows it.
+const offlinePackBuildFailedPrefix = "offline pack build failed: "
 
 func (h *Handler) latestOfflinePack(ctx context.Context, profileID store.ProfileID, kind, ref string, since time.Time) (store.OfflinePack, error) {
 	packs, err := h.offlinePacks.Packs(ctx, profileID)
