@@ -432,6 +432,8 @@ for outer in (
         raise SystemExit(f"canonical check remains outside the coordinator: {outer}")
 
 ordered = [
+    # CORE-2049: the instant Docker precondition precedes the slow smoke.
+    'run_step "tone-map Docker precondition" tonemap_docker_precondition',
     'run_macos_step "web UI E2E smoke (pre-gate)" webe2e make web-ui-e2e-smoke',
     'run_step "release workflow pins check" make release-workflow-pins-check',
     'full_gate_only_step "vulnerability check" make vuln-check',

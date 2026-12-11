@@ -1614,10 +1614,10 @@ preflight_step() { run_step "$@"; }
 preflight_scoped_step() { run_scoped_step "$@"; }
 
 run_gate_preflight_steps() {
+  preflight_step "tone-map Docker precondition" tonemap_docker_precondition
   preflight_step "release workflow pins check" make release-workflow-pins-check
   preflight_step "contract registry check" python3 script/check-contract-registry.py
   preflight_step "quarantine manifest" script/check-quarantine.sh
-  preflight_step "tone-map Docker precondition" tonemap_docker_precondition
   preflight_step "gate fixture guard selftest" python3 script/gate_fixture_guard_test.py
   preflight_step "API docs drift selftest" python3 script/check_api_docs_test.py
   preflight_step "API docs drift" python3 script/check-api-docs.py
@@ -1684,6 +1684,9 @@ run_outer_checks() {
   # bundle and server binary from source, so no later gate step can change what
   # it tests; the late "second pass" (re-added by GATE-OUTER-COORDINATION-1 after
   # GATE-WEB-E2E-DEDUP-1 removed it) repeated identical inputs and is gone.
+  # CORE-2049: instant precondition first, so a missing Docker daemon fails in
+  # seconds instead of after the multi-minute smoke.
+  run_step "tone-map Docker precondition" tonemap_docker_precondition
   run_macos_step "web UI E2E smoke (pre-gate)" webe2e make web-ui-e2e-smoke
   run_step "release workflow pins check" make release-workflow-pins-check
   full_gate_only_step "vulnerability check" make vuln-check
@@ -1714,7 +1717,6 @@ fi
 # expiresAt (unbounded quarantine is prohibited); also fails if entry count
 # exceeds the hard cap. Runs first so a stale quarantine is caught before tests.
 run_step "quarantine manifest" script/check-quarantine.sh
-run_step "tone-map Docker precondition" tonemap_docker_precondition
 run_step "gate fixture guard selftest" python3 script/gate_fixture_guard_test.py
 run_step "API docs drift selftest" python3 script/check_api_docs_test.py
 run_step "API docs drift" python3 script/check-api-docs.py
