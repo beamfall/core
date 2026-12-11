@@ -3548,6 +3548,78 @@ describe("usePlayer", () => {
       }
     });
 
+    it("reloads the source after a fatal manifest error and reaches Try again within the budget (CORE-0599)", async () => {
+      const hls = await renderHlsPlaying();
+      const manifestError = {
+        fatal: true,
+        type: "networkError",
+        details: "manifestLoadError",
+      };
+      vi.useFakeTimers();
+      try {
+        for (const delay of [1000, 2000, 4000]) {
+          act(() => hls.emitError(manifestError));
+          expect(hls.destroyed()).toBe(false);
+          await act(() => vi.advanceTimersByTimeAsync(delay));
+        }
+        expect(hls.startLoad).not.toHaveBeenCalled();
+        expect(hls.sources).toHaveLength(4);
+        // Nothing buffers after the last reload: the deadline spends the budget.
+        await act(() => vi.advanceTimersByTimeAsync(15_000));
+        expect(hls.destroyed()).toBe(true);
+        expect(screen.getByTestId("phase")).toHaveTextContent("message");
+        expect(screen.getByTestId("action")).toHaveTextContent("retry");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a recurring media error from looping plain recovery after one FRAG_BUFFERED (CORE-0599)", async () => {
+      const hls = await renderHlsPlaying();
+      const mediaError = { fatal: true, type: "mediaError" };
+      act(() => hls.emitError(mediaError));
+      act(() => hls.emitFragBuffered());
+      act(() => hls.emitError(mediaError));
+      expect(hls.swapAudioCodec).toHaveBeenCalledTimes(1);
+      act(() => hls.emitFragBuffered());
+      act(() => hls.emitError(mediaError));
+      expect(hls.recoverMediaError).toHaveBeenCalledTimes(2);
+      expect(hls.destroyed()).toBe(true);
+      expect(screen.getByTestId("phase")).toHaveTextContent("message");
+    });
+
+    it("spends one retry when two fatal network errors land inside one backoff window (CORE-0599)", async () => {
+      const hls = await renderHlsPlaying();
+      vi.useFakeTimers();
+      try {
+        act(() => hls.emitError(networkError));
+        act(() => hls.emitError(networkError));
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        expect(hls.startLoad).toHaveBeenCalledTimes(1);
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+        expect(hls.startLoad).toHaveBeenCalledTimes(1);
+        // The second retry still has its 2s delay, not the 4s one.
+        act(() => hls.emitError(networkError));
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        expect(hls.startLoad).toHaveBeenCalledTimes(2);
+        expect(hls.destroyed()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("clears the reconnecting badge when the playhead advances, not only on FRAG_BUFFERED (CORE-0599)", async () => {
+      const hls = await renderHlsPlaying();
+      const video = screen.getByTestId("player") as HTMLVideoElement;
+      video.currentTime = 10;
+      act(() => hls.emitError(networkError));
+      expect(screen.getByTestId("recovering")).toHaveTextContent("yes");
+      Object.defineProperty(video, "paused", { configurable: true, value: false });
+      video.currentTime = 11;
+      fireEvent.timeUpdate(video);
+      expect(screen.getByTestId("recovering")).toHaveTextContent("no");
+    });
+
     it("re-runs the load for the same media when retry is invoked from the message state", async () => {
       const hls = await renderHlsPlaying();
       act(() => hls.emitError({ fatal: true, type: "otherError" }));
