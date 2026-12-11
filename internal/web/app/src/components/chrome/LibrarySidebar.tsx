@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { Link } from "react-router";
+import { timelineField } from "@/areas/viewer/lib/timeline";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, NavigationNode, PluginSurfaceDescriptor } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -253,14 +254,19 @@ export function LibrarySidebar({
     return (
       <li key={node.id}>
         <Link
-          // A Library reopens on the pivot last used there (CORE-2826); the
-          // open one keeps the pivot on screen, which is stored only after render.
+          // A Library reopens on the pivot last used there (CORE-2826), and a
+          // Timeline Library first opens on its Timeline (CORE-2985); the open
+          // one keeps the pivot on screen, which is stored only after render.
           to={withExperienceModeParam(
             !node.libraryID
               ? nodePath(node.id)
               : active
                 ? nodePath(node.id, pivotOfPath(pathname), node.libraryID)
-                : rememberedLibraryPath(node.id, node.libraryID),
+                : rememberedLibraryPath(
+                    node.id,
+                    node.libraryID,
+                    timelineField({ libraries }, node.libraryID) ? "/all" : "",
+                  ),
             lensMode,
           )}
           aria-current={active ? "page" : undefined}

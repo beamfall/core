@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import type { LibraryItemsLetter } from "../lib/libraryBrowse";
 import { letterRailOwner } from "./LibraryLetterRail";
-import { virtualGridIndexAt, virtualGridScrollTop } from "./useVirtualGrid";
+import { virtualGridIndexAt, virtualGridRowStart, virtualGridScrollTop } from "./useVirtualGrid";
 
 // The sticky header's height plus a little air, kept clear above a jumped-to row.
 const LETTER_JUMP_HEADER_CLEARANCE = 72;
@@ -13,7 +13,9 @@ export const LETTER_RAIL_MIN_ITEMS = 60;
 // to the row holding that offset; the window then loads its page, and the
 // settle effect puts the row under the header once its card lands, focusing
 // the card when the jump asked for it. While `enabled`, the current letter
-// follows the row at the top of the grid. `titleAt` reads a loaded item's
+// follows the row at the top of the grid; after a jump it names the jumped-to
+// entry while that row stays on top, since an entry can start mid-row and the
+// row's first item still belongs to the one before. `titleAt` reads a loaded item's
 // title; `loadedTick` changes when a page lands; a new `resultKey` (another
 // query, or a retry) drops a jump still heading for a row.
 export function useLetterJump({
@@ -34,18 +36,21 @@ export function useLetterJump({
   resultKey: string;
 }) {
   const pendingJumpRef = useRef<{ offset: number; focus: boolean } | null>(null);
+  const jumpedRef = useRef<number | null>(null);
   const [, setJumpTick] = useState(0);
   const titleAtRef = useRef(titleAt);
   titleAtRef.current = titleAt;
 
   useEffect(() => {
     pendingJumpRef.current = null;
+    jumpedRef.current = null;
   }, [resultKey]);
 
   function jumpTo(offset: number, focus: boolean) {
     const grid = listRef.current;
     if (!grid) return;
     pendingJumpRef.current = { offset, focus };
+    jumpedRef.current = offset;
     const top = virtualGridScrollTop(grid, offset, columns);
     window.scrollTo({ top: Math.max(0, top - LETTER_JUMP_HEADER_CLEARANCE) });
     setJumpTick((tick) => tick + 1);
@@ -77,11 +82,20 @@ export function useLetterJump({
         window.scrollY + LETTER_JUMP_HEADER_CLEARANCE,
         columns,
       );
+      // A jump holds its entry while its row stays on top.
+      if (jumpedRef.current !== null) {
+        if (virtualGridRowStart(grid, jumpedRef.current, columns) !== index)
+          jumpedRef.current = null;
+      }
+      const jumped = jumpedRef.current;
+      const held =
+        jumped === null ? undefined : letters.findLast((entry) => entry.offset <= jumped);
       // The loaded item there names its own initial: "#" can hold titles at
       // both ends of the order, so the first offsets are not ranges. Before
       // its page lands, the last letter starting at or above it stands in.
       const title = titleAtRef.current(index);
       const at =
+        held ||
         (title !== undefined && letterRailOwner(letters, title, index)) ||
         letters.findLast((entry) => entry.offset <= index) ||
         letters[0];

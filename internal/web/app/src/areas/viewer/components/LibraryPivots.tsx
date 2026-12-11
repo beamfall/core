@@ -8,6 +8,7 @@ import type { StringKey } from "@/strings";
 import { useLibraryHasFavorites } from "../lib/favorites";
 import { useLibraryHasFeeds } from "../lib/feeds";
 import { useIsKaraokeLibrary } from "../lib/karaoke";
+import { useTimelineField } from "../lib/timeline";
 
 // The pivots under a Library's name (CORE-2437): Recommended (the plugin's hub
 // Layout), Library (the full browse), Collections and Categories. Each is a
@@ -27,6 +28,16 @@ const PIVOTS: { path: LibraryPivotPath; label: StringKey }[] = [
 // Collections and Categories stay as the secondary ways in.
 const KARAOKE_PIVOTS: { path: LibraryPivotPath; label: StringKey }[] = [
   { path: "", label: "karaokeSongbookPivot" },
+  { path: "/collections", label: "libraryPivotCollections" },
+  { path: "/categories", label: "libraryPivotCategories" },
+];
+
+// A Library with a Timeline (CORE-2985), Photos among them, leads with it:
+// the full browse opens on the Timeline there, so its pivot is named for it
+// and comes before Recommended.
+const TIMELINE_PIVOTS: { path: LibraryPivotPath; label: StringKey }[] = [
+  { path: "/all", label: "libraryBrowseSortTimeline" },
+  { path: "", label: "libraryPivotRecommended" },
   { path: "/collections", label: "libraryPivotCollections" },
   { path: "/categories", label: "libraryPivotCategories" },
 ];
@@ -52,7 +63,9 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
   const { pathname } = useLocation();
   const hasFeeds = useLibraryHasFeeds(libraryID);
   const onFeeds = pivotOfPath(pathname) === FEEDS_PIVOT.path;
-  const base = useIsKaraokeLibrary(libraryID) ? KARAOKE_PIVOTS : PIVOTS;
+  const karaoke = useIsKaraokeLibrary(libraryID);
+  const timeline = !!useTimelineField(libraryID);
+  const base = karaoke ? KARAOKE_PIVOTS : timeline ? TIMELINE_PIVOTS : PIVOTS;
   const hasFavorites = useLibraryHasFavorites(libraryID);
   const onFavorites = pivotOfPath(pathname) === FAVORITES_PIVOT.path;
   const pivots = [

@@ -36,6 +36,8 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     setClientPref: vi.fn(async () => undefined),
   };
 });
+// The Library's plugin; "photos" gives it a Timeline (CORE-2985).
+const sessionPlugin = vi.hoisted(() => ({ id: "music" }));
 vi.mock("@/lib/session", () => ({
   useSession: () => ({
     loading: false,
@@ -43,6 +45,7 @@ vi.mock("@/lib/session", () => ({
       navigation: [
         { id: "tunes", view: "layout", layoutID: "l", libraryID: "lib", title: { en: "Tunes" } },
       ],
+      libraries: [{ id: "lib", pluginID: sessionPlugin.id }],
     },
   }),
   useViewerIdentity: () => ({ profileID: "p", revealed: false }),
@@ -143,6 +146,7 @@ afterEach(() => {
   vi.mocked(cachedLibraryEntities).mockReset();
   vi.mocked(fetchLibraryItems).mockReset();
   window.localStorage.clear();
+  sessionPlugin.id = "music";
 });
 
 // A long user-event flow: it runs in well under a second alone but can pass 5s
@@ -259,6 +263,34 @@ describe("Library views (CORE-2362)", () => {
 
     await user.click(screen.getByRole("button", { name: "Makers" }));
     expect(await screen.findByRole("list", { name: "Makers" })).toBeInTheDocument();
+  });
+
+  it("opens a Library with a Timeline on it, leading the switcher (CORE-2985)", async () => {
+    sessionPlugin.id = "photos";
+    renderAt("/n/tunes/all");
+
+    const switcher = await screen.findByRole("group", { name: "Browse by" });
+    const chips = within(switcher).getAllByRole("button");
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Timeline",
+      "Makers",
+      "Records",
+      "Folders",
+    ]);
+    expect(chips[0]).toHaveAttribute("aria-pressed", "true");
+    // The kinds read asks for no kind's grid; the Timeline reads its items in
+    // capture order, newest first.
+    expect(vi.mocked(fetchLibraryEntities).mock.calls[0][0]).toMatchObject({ limit: 1 });
+    await waitFor(() => expect(fetchLibraryItems).toHaveBeenCalled());
+    expect(vi.mocked(fetchLibraryItems).mock.calls[0][0]).toMatchObject({
+      timelineField: "capture-date",
+      state: expect.objectContaining({ sort: "timeline", direction: "desc" }),
+    });
+    expect(screen.getByTestId("where")).toHaveTextContent("/n/tunes/all");
+
+    await userEvent.click(chips[1]);
+    expect(await screen.findByRole("list", { name: "Makers" })).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent("view=maker");
   });
 
   it("opens on the Media view, with Folders beside it, when the Library has no browse kinds", async () => {

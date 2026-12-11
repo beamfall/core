@@ -2,7 +2,8 @@ import { nodePath } from "./nodePath";
 
 // The last Library pivot a viewer used, per Library navigation node (CORE-2826).
 // It is a per-viewer convenience, so it lives in this browser only; a blocked or
-// cleared store, or a value that is no longer a pivot, means Recommended.
+// cleared store, or a value that is no longer a pivot, means the Library's
+// landing pivot: Recommended, or a Timeline Library's Timeline (CORE-2985).
 
 /** Each pivot's sub-path under the Library's address; "" is Recommended and
  * "/feeds" is Following (CORE-2957) and "/favorites" the viewer's favourites
@@ -28,7 +29,10 @@ export function pivotOfPath(pathname: string): LibraryPivotPath {
   return LIBRARY_PIVOT_PATHS.find((path) => path === (match?.[1] ?? "")) ?? "";
 }
 
-export function readLibraryPivot(libraryID: string): LibraryPivotPath {
+export function readLibraryPivot(
+  libraryID: string,
+  landing: LibraryPivotPath = "",
+): LibraryPivotPath {
   let stored: string | null = null;
   try {
     // A pivot remembered before CORE-2343 sits under the node's old doubled ID.
@@ -36,9 +40,9 @@ export function readLibraryPivot(libraryID: string): LibraryPivotPath {
       window.localStorage.getItem(PIVOT_KEY + libraryID) ??
       window.localStorage.getItem(LEGACY_PIVOT_KEY + libraryID);
   } catch {
-    // A blocked store falls back to Recommended.
+    // A blocked store falls back to the landing pivot.
   }
-  return LIBRARY_PIVOT_PATHS.find((path) => path === stored) ?? "";
+  return LIBRARY_PIVOT_PATHS.find((path) => path === stored) ?? landing;
 }
 
 export function writeLibraryPivot(libraryID: string, pivot: LibraryPivotPath): void {
@@ -50,6 +54,10 @@ export function writeLibraryPivot(libraryID: string, pivot: LibraryPivotPath): v
 }
 
 /** Where a link that names only the Library goes: its remembered pivot. */
-export function rememberedLibraryPath(nodeID: string, libraryID: string): string {
-  return nodePath(nodeID, readLibraryPivot(libraryID), libraryID);
+export function rememberedLibraryPath(
+  nodeID: string,
+  libraryID: string,
+  landing: LibraryPivotPath = "",
+): string {
+  return nodePath(nodeID, readLibraryPivot(libraryID, landing), libraryID);
 }

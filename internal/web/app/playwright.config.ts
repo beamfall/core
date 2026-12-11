@@ -174,6 +174,16 @@ const config = defineConfig({
         storageState: join(authDir, "viewer.json"),
       },
     },
+    // PHOTOS TIMELINE (CORE-2985): a real Photos-plugin Library of generated
+    // pictures, scrubbed on its date rail. After music for the same reason.
+    {
+      name: "photos",
+      testMatch: /photos-timeline\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: join(authDir, "viewer.json"),
+      },
+    },
     {
       name: "web-compat-firefox",
       testMatch: /browser-compat\.spec\.ts/,
