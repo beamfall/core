@@ -6,15 +6,15 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
-// CORE-4281, CORE-4282: the pinned plugin releases offer their metadata API
-// keys as optional server-scoped credentials in Library setup. filmtv
-// (CORE-4280) joins this table when its release passes core's registry.
+// CORE-4281, CORE-4282, CORE-4280: the pinned plugin releases offer their
+// metadata API keys as optional server-scoped credentials in Library setup.
 // Each ref must reach the bundled setup fields as an optional server-scoped
 // secret with a signup link and a degraded line.
 func TestBundledSetupFieldsOfferServerScopedCredentialRefs(t *testing.T) {
 	want := map[sdk.ID][]string{
 		"music":     {"lastfm-api-key", "lastfm-api-secret"},
 		"audiobook": {"google-books-api-key"},
+		"filmtv":    {"fanart-client-key"},
 	}
 	got := map[sdk.ID]map[string]sdk.LibrarySetupField{}
 	for _, bundle := range firstPartyBundles() {
