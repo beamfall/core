@@ -14,6 +14,7 @@ export const profileDeviceStrings = {
     consoleProfilesCreate: "Create profile",
     consoleProfilesSave: "Save",
     consoleProfilesCreateFailed: "Could not create the profile.",
+    consoleProfilesPinNeededNote: "Set an Entry PIN before anyone can switch to this Profile.",
     consoleProfilesDisable: "Disable",
     consoleProfilesDisableConfirm: "Disable this profile?",
     consoleProfilesDisableEffect:
@@ -52,6 +53,8 @@ export const profileDeviceStrings = {
     consoleProfilesCreate: "Créer un profil",
     consoleProfilesSave: "Enregistrer",
     consoleProfilesCreateFailed: "Impossible de créer le profil.",
+    consoleProfilesPinNeededNote:
+      "Définissez un code PIN d'entrée avant que quiconque puisse passer à ce profil.",
     consoleProfilesDisable: "Désactiver",
     consoleProfilesDisableConfirm: "Désactiver ce profil ?",
     consoleProfilesDisableEffect:
@@ -90,6 +93,8 @@ export const profileDeviceStrings = {
     consoleProfilesCreate: "Profil erstellen",
     consoleProfilesSave: "Speichern",
     consoleProfilesCreateFailed: "Das Profil konnte nicht erstellt werden.",
+    consoleProfilesPinNeededNote:
+      "Legen Sie eine Eintritts-PIN fest, bevor jemand zu diesem Profil wechseln kann.",
     consoleProfilesDisable: "Deaktivieren",
     consoleProfilesDisableConfirm: "Dieses Profil deaktivieren?",
     consoleProfilesDisableEffect:
@@ -128,6 +133,8 @@ export const profileDeviceStrings = {
     consoleProfilesCreate: "Crear perfil",
     consoleProfilesSave: "Guardar",
     consoleProfilesCreateFailed: "No se pudo crear el perfil.",
+    consoleProfilesPinNeededNote:
+      "Establece un PIN de entrada antes de que alguien pueda cambiar a este perfil.",
     consoleProfilesDisable: "Desactivar",
     consoleProfilesDisableConfirm: "¿Desactivar este perfil?",
     consoleProfilesDisableEffect:
@@ -166,6 +173,8 @@ export const profileDeviceStrings = {
     consoleProfilesCreate: "Criar perfil",
     consoleProfilesSave: "Salvar",
     consoleProfilesCreateFailed: "Não foi possível criar o perfil.",
+    consoleProfilesPinNeededNote:
+      "Defina um PIN de entrada antes que alguém possa mudar para este perfil.",
     consoleProfilesDisable: "Desativar",
     consoleProfilesDisableConfirm: "Desativar este perfil?",
     consoleProfilesDisableEffect:

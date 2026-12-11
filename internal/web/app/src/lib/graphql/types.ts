@@ -2587,6 +2587,8 @@ export interface ProfileAdminInfo {
   avatar?: string;
   /** The uploaded picture's URL (see ProfileSummary.pictureURL). */
   pictureURL?: string;
+  /** Whether switching into this Profile requires an entry PIN (see ProfileSummary.entryPinSet). */
+  entryPinSet?: boolean;
   /** Player Profiles only: whether walk-up browsing is on (ADR-0240 D7). */
   walkUpEnabled?: boolean;
 }
