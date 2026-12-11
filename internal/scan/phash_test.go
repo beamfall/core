@@ -6,7 +6,12 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"image/png"
+	"math"
+	"math/bits"
 	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -71,5 +76,130 @@ func TestPHashGrabFailure(t *testing.T) {
 	grabber := &jpegGrabber{err: errors.New("ffmpeg is not available")}
 	if _, err := PHash(context.Background(), grabber, "/media/clip.mkv", 120); err == nil {
 		t.Fatal("PHash with failing grabber returned nil error")
+	}
+}
+
+// photoImage draws a smooth synthetic photograph: overlapping soft blobs
+// whose layout depends on seed, so two seeds are two different pictures.
+func photoImage(width, height int, seed float64) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			u, v := float64(x)/float64(width), float64(y)/float64(height)
+			lum := 0.5 + 0.25*math.Sin(6.1*u*seed+2.3*v) + 0.25*math.Cos(4.7*v*seed-3.1*u*u)
+			r := uint8(math.Max(0, math.Min(255, 255*lum)))
+			g := uint8(math.Max(0, math.Min(255, 255*(1-lum*0.6))))
+			img.SetRGBA(x, y, color.RGBA{R: r, G: g, B: uint8(255 * u), A: 255})
+		}
+	}
+	return img
+}
+
+// boxDownscale shrinks src by an integer factor, averaging each block.
+func boxDownscale(src *image.RGBA, factor int) *image.RGBA {
+	b := src.Bounds()
+	dst := image.NewRGBA(image.Rect(0, 0, b.Dx()/factor, b.Dy()/factor))
+	for y := 0; y < dst.Bounds().Dy(); y++ {
+		for x := 0; x < dst.Bounds().Dx(); x++ {
+			var r, g, bl uint32
+			for dy := 0; dy < factor; dy++ {
+				for dx := 0; dx < factor; dx++ {
+					c := src.RGBAAt(x*factor+dx, y*factor+dy)
+					r, g, bl = r+uint32(c.R), g+uint32(c.G), bl+uint32(c.B)
+				}
+			}
+			n := uint32(factor * factor)                                                              // #nosec G115 -- small positive test factor.
+			dst.SetRGBA(x, y, color.RGBA{R: uint8(r / n), G: uint8(g / n), B: uint8(bl / n), A: 255}) // #nosec G115 -- a mean of uint8 values fits uint8.
+		}
+	}
+	return dst
+}
+
+func writeImageFile(t *testing.T, path string, img image.Image, quality int) {
+	t.Helper()
+	f, err := os.Create(path) // #nosec G304 -- path is under this test's t.TempDir().
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if quality == 0 {
+		err = png.Encode(f, img)
+	} else {
+		err = jpeg.Encode(f, img, &jpeg.Options{Quality: quality})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustImagePHash(t *testing.T, path string) uint64 {
+	t.Helper()
+	hex, err := ImagePHash(context.Background(), path)
+	if err != nil {
+		t.Fatalf("ImagePHash(%s): %v", path, err)
+	}
+	value, err := strconv.ParseUint(hex, 16, 64)
+	if err != nil || len(hex) != 16 {
+		t.Fatalf("ImagePHash(%s) = %q, want 16 hex digits", path, hex)
+	}
+	return value
+}
+
+// TestImagePHashNearDuplicatesAndDistinct: a JPEG, its 80 % re-encode, a
+// half-size copy and a lossless PNG of the same picture hash within a few
+// bits of each other; a different picture does not; hashing is repeatable.
+func TestImagePHashNearDuplicatesAndDistinct(t *testing.T) {
+	dir := t.TempDir()
+	original := photoImage(1600, 1200, 1.0)
+	paths := map[string]string{
+		"original": filepath.Join(dir, "original.jpg"),
+		"reencode": filepath.Join(dir, "reencode-80.jpg"),
+		"resized":  filepath.Join(dir, "resized.jpg"),
+		"png":      filepath.Join(dir, "lossless.png"),
+		"distinct": filepath.Join(dir, "distinct.jpg"),
+	}
+	writeImageFile(t, paths["original"], original, 95)
+	writeImageFile(t, paths["reencode"], original, 80)
+	writeImageFile(t, paths["resized"], boxDownscale(original, 4), 85)
+	writeImageFile(t, paths["png"], original, 0)
+	writeImageFile(t, paths["distinct"], photoImage(1600, 1200, 2.7), 95)
+
+	base := mustImagePHash(t, paths["original"])
+	if again := mustImagePHash(t, paths["original"]); again != base {
+		t.Fatalf("ImagePHash not deterministic: %016x then %016x", base, again)
+	}
+	for _, name := range []string{"reencode", "resized", "png"} {
+		if d := bits.OnesCount64(base ^ mustImagePHash(t, paths[name])); d > 4 {
+			t.Errorf("%s is %d bits from the original, want <= 4", name, d)
+		}
+	}
+	if d := bits.OnesCount64(base ^ mustImagePHash(t, paths["distinct"])); d <= 10 {
+		t.Errorf("a different picture is only %d bits away, want > 10", d)
+	}
+}
+
+// TestImagePHashRejectsUndecodable: bytes the standard library cannot decode
+// return an error so the scan leaves phash empty.
+func TestImagePHashRejectsUndecodable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fake.jpg")
+	if err := os.WriteFile(path, []byte("\xff\xd8\xff\xe0 not really a jpeg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ImagePHash(context.Background(), path); err == nil {
+		t.Fatalf("ImagePHash(fake) = %q, want an error", got)
+	}
+}
+
+// TestDHash64LargeFrameSampled: a frame far past the per-cell sample cap
+// still hashes a horizontal gradient to all ones.
+func TestDHash64LargeFrameSampled(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 4032, 3024))
+	for y := 0; y < 3024; y++ {
+		for x := 0; x < 4032; x++ {
+			img.SetGray(x, y, color.Gray{Y: uint8(x * 255 / 4031)})
+		}
+	}
+	if got := dHash64(img); got != ^uint64(0) {
+		t.Fatalf("dHash64(large gradient) = %016x, want ffffffffffffffff", got)
 	}
 }
