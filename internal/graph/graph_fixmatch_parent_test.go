@@ -30,7 +30,12 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 		case "/api/v1/candidates/42/groups":
 			http.ServeFile(w, r, "testdata/fix-match-children/level-1.json")
 		case "/api/v1/candidates/42/groups/0/items/0?index=0":
-			http.ServeFile(w, r, "testdata/fix-match-children/level-2.json")
+			// The shared level-2 rows plus one the source left unnumbered.
+			_, _ = w.Write([]byte(`[
+				{"key":27,"name":"Opening","number":2,"index":1},
+				{"key":"finale","name":"Finale","index":"3"},
+				{"key":"hidden","name":"Hidden track","number":5}
+			]`))
 		case "/api/v1/title/42":
 			_, _ = w.Write([]byte(`{"name":"Opening","overview":"From the chosen group","year":2023}`))
 		default:
@@ -110,4 +115,12 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 	}
 	// A row with no sequence matches an ordinal that names only its index.
 	execGraph(t, handler, authorizeManager, fixMatchParentPreviewQuery, vars("0", nil, 3), "fixMatchPreview", &diff)
+
+	// A row the source left unnumbered (CORE-4142) takes the index the
+	// operator entered on its sequence, and the parent is kept with it.
+	execGraph(t, handler, authorizeManager, fixMatchParentMutation, vars("0", "5", 12), "fixMatch", &applied)
+	ordinal, err = st.MediaOperatorOrdinal(t.Context(), media.ID)
+	if want := (store.MediaOrdinal{Sequence: "5", Index: 12, Parent: "0"}); err != nil || ordinal == nil || *ordinal != want {
+		t.Fatalf("stored unnumbered-row ordinal = %+v, %v; want %+v", ordinal, err, want)
+	}
 }

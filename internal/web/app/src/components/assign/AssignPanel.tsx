@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { getIdentityEpochSignal } from "@/lib/api";
+import { ApiError, getIdentityEpochSignal } from "@/lib/api";
 import {
   fixMatch,
   fixMatchCandidates,
@@ -105,6 +105,15 @@ function diffKey(row: Pairing) {
 function ordinalVars(row: Pick<Pairing, "locked" | "clearLocks" | "ordinal"> | undefined) {
   if (!row) return undefined;
   return { clearLocks: row.clearLocks, ...(keepsOrdinal(row) ? undefined : row.ordinal) };
+}
+
+// The server's own reason for refusing a preview as INVALID (CORE-4142), such
+// as a source that needs the release chosen first, or a track that is not on it.
+function refusalMessage(err: unknown) {
+  if (!(err instanceof ApiError)) return undefined;
+  const errors = (err.payload as { errors?: { extensions?: { code?: string } }[] } | undefined)
+    ?.errors;
+  return errors?.some((e) => e.extensions?.code === "INVALID") ? err.message : undefined;
 }
 
 function previewPairing(candidate: MatchTarget, row: Pairing | undefined, mediaID: string) {
@@ -350,8 +359,11 @@ export function AssignPanel({
         }),
       );
       if (currentRequest()) setApproval({ candidate, rows, epoch });
-    } catch {
-      if (currentRequest()) report(t(unmatched ? "unmatchedUnavailable" : "assignPreviewFailed"));
+    } catch (err) {
+      if (currentRequest())
+        report(
+          refusalMessage(err) ?? t(unmatched ? "unmatchedUnavailable" : "assignPreviewFailed"),
+        );
     } finally {
       setActivity(false);
     }
@@ -396,8 +408,12 @@ export function AssignPanel({
         if (!row) return [];
         const index = row.index ?? ordinalIndex(choice.index);
         if (index === undefined) return [];
-        const parent = row.index == null ? undefined : parentOf(levels.length);
-        return [{ mediaID, ordinal: { sequence: row.sequence ?? "", index, ...parent } }];
+        return [
+          {
+            mediaID,
+            ordinal: { sequence: row.sequence ?? "", index, ...parentOf(levels.length) },
+          },
+        ];
       })
     : [];
   const canPreviewPairs =
@@ -765,7 +781,11 @@ export function AssignPanel({
                 setOrdinalEntry(undefined);
               }}
               onPreview={(ordinal) =>
-                void loadPreview(selectedID, false, [{ mediaID: first.mediaID, ordinal }])
+                // Numbers typed for an unnumbered row, or entered by hand
+                // while a release is open, apply that release (CORE-4142).
+                void loadPreview(selectedID, false, [
+                  { mediaID: first.mediaID, ordinal: { ...ordinal, ...parentOf(levels.length) } },
+                ])
               }
             />
           )}
