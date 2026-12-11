@@ -83,6 +83,9 @@ func validateBundleCredentialRefs(bundle Bundle) error {
 		if scraper.AuthRef != "" && !validPortableCredentialName(scraper.AuthRef) {
 			return fmt.Errorf("plugin %s scraper %s has invalid credential ref %q", bundle.ID, scraper.ID, scraper.AuthRef)
 		}
+		if scraper.ClientAuth != nil && !validPortableCredentialName(scraper.ClientAuth.AuthRef) {
+			return fmt.Errorf("plugin %s scraper %s has invalid client credential ref %q", bundle.ID, scraper.ID, scraper.ClientAuth.AuthRef)
+		}
 	}
 	for _, importer := range bundle.Importers {
 		if importer.CredentialRef != "" && !validPortableCredentialName(importer.CredentialRef) {
@@ -96,6 +99,13 @@ func scopeBundleCredentialRefs(bundle *Bundle) {
 	for i := range bundle.Scrapers {
 		if bundle.Scrapers[i].AuthRef != "" {
 			bundle.Scrapers[i].AuthRef = ScopedCredentialRef(bundle.ID, bundle.Scrapers[i].AuthRef)
+		}
+		// The personal key is scoped the same way, so one plugin can never
+		// name another plugin's secret (CORE-4265).
+		if client := bundle.Scrapers[i].ClientAuth; client != nil {
+			scoped := *client
+			scoped.AuthRef = ScopedCredentialRef(bundle.ID, client.AuthRef)
+			bundle.Scrapers[i].ClientAuth = &scoped
 		}
 	}
 	for i := range bundle.Importers {

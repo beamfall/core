@@ -765,6 +765,57 @@ func TestScraperCredentialsAreIsolatedAcrossPluginBoundary(t *testing.T) {
 	}
 }
 
+// A scraper's personal key (ClientAuth) is a credential target of its own:
+// the owner sets it by its scoped ref, apart from the project key, and another
+// plugin's copy of the same local name stays out of reach (CORE-4265).
+func TestScraperClientCredentialIsSettable(t *testing.T) {
+	st := storetest.Open(t)
+	bundle := func(id plugin.ID) plugin.Bundle {
+		return plugin.Bundle{
+			ID: id, Version: "0.1.0", DisplayName: plugin.L(string(id)), MediaLabel: plugin.L("Item"),
+			Layouts: []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+			Scrapers: []plugin.ScraperSpec{{
+				ID: "images", DisplayName: plugin.L("Images"), Kind: "http-json",
+				Endpoint: "https://images.example.test", AuthRef: "project-key", AuthStyle: "query:api_key", OptionalAuth: true,
+				ClientAuth:     &plugin.ClientAuthSpec{AuthRef: "personal-key", AuthStyle: "query:client_key"},
+				LookupTemplate: "/item/{id}",
+			}},
+		}
+	}
+	registry, err := newTestPluginRegistry([]plugin.Bundle{bundle("alpha"), bundle("beta")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandlerWithPlugins(st, registry)
+	secrets := &memoryScraperCredentials{}
+	handler.SetScraperCredentialStore(secrets)
+	openManagerAdminSession(t, st)
+
+	clientRef := plugin.ScopedCredentialRef("alpha", "personal-key")
+	set := func(ref string) (ScraperCredentialInfo, []graphError) {
+		t.Helper()
+		data, errs := post(t, handler, fmt.Sprintf(`{"query":"mutation($authRef:String!,$secret:String!){ setScraperCredential(authRef:$authRef, secret:$secret) { authRef credentialConfigured scraperIDs } }","variables":{"authRef":%q,"secret":"personal-secret"}}`, ref), authorizeManager)
+		var info ScraperCredentialInfo
+		if len(errs) == 0 {
+			mustUnmarshal(t, data["setScraperCredential"], &info)
+		}
+		return info, errs
+	}
+	info, errs := set(clientRef)
+	if len(errs) != 0 {
+		t.Fatalf("set personal key errors = %#v", errs)
+	}
+	if !info.CredentialConfigured || strings.Join(info.ScraperIDs, ",") != "alpha:images" {
+		t.Fatalf("personal key result = %#v, want alpha's scraper configured", info)
+	}
+	if secrets.values[clientRef] != "personal-secret" || secrets.values[plugin.ScopedCredentialRef("alpha", "project-key")] != "" {
+		t.Fatalf("stored secrets = %v, want only the personal key", secrets.values)
+	}
+	if _, errs := set("personal-key"); len(errs) == 0 || !strings.Contains(errs[0].Message, "unknown scraper credential") {
+		t.Fatalf("unscoped personal key write errors = %#v, want unknown credential", errs)
+	}
+}
+
 // TestSetConsoleConfigPersistsAndActivatesPlugin proves the two console-config
 // mutations work end to end: a config write reads back, and a plugin
 // deactivation is reflected in the next consoleConfig read; an unknown plugin id

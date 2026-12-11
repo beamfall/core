@@ -1360,8 +1360,59 @@ func (e *Engine) InvalidateCredential(ref string) {
 // authorizer resolves spec's AuthRef and returns the request-mutation step
 // for its AuthStyle (one of the fixed plugin.AuthStyleForms), or nil for
 // unauthenticated specs. The login-bearer exchange happens here, through the
-// same vetted fetch path as every other scraper request.
+// same vetted fetch path as every other scraper request. A ClientAuth
+// personal key, when the owner has set one, rides beside the project key.
 func (e *Engine) authorizer(ctx context.Context, spec plugin.ScraperSpec) (func(*http.Request), error) {
+	project, err := e.projectAuthorizer(ctx, spec)
+	if err != nil || project == nil {
+		return project, err
+	}
+	client, err := e.clientAuthorizer(spec)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return project, nil
+	}
+	return func(req *http.Request) {
+		project(req)
+		client(req)
+	}, nil
+}
+
+// clientAuthorizer resolves spec's optional ClientAuth personal key into its
+// header or query placement. An unset or blank personal key is omitted: the
+// request goes out with the project key alone and never fails for it.
+func (e *Engine) clientAuthorizer(spec plugin.ScraperSpec) (func(*http.Request), error) {
+	client := spec.ClientAuth
+	if client == nil || client.AuthRef == "" {
+		return nil, nil
+	}
+	secret, err := resolveCredential(e.credentials, client.AuthRef, fmt.Sprintf("scraper %q client auth: ", spec.ID))
+	var missing *CredentialMissingError
+	if errors.As(err, &missing) || err == nil && strings.TrimSpace(secret) == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if name, ok := strings.CutPrefix(client.AuthStyle, "header:"); ok {
+		return func(req *http.Request) {
+			req.Header.Set(name, secret)
+		}, nil
+	}
+	if param, ok := strings.CutPrefix(client.AuthStyle, "query:"); ok {
+		return func(req *http.Request) {
+			query := req.URL.Query()
+			query.Set(param, secret)
+			req.URL.RawQuery = query.Encode()
+		}, nil
+	}
+	return nil, fmt.Errorf("scrape: scraper %q has unknown client auth style %q", spec.ID, client.AuthStyle)
+}
+
+// projectAuthorizer is authorizer for the scraper's own AuthRef.
+func (e *Engine) projectAuthorizer(ctx context.Context, spec plugin.ScraperSpec) (func(*http.Request), error) {
 	if spec.AuthRef == "" {
 		return nil, nil
 	}
