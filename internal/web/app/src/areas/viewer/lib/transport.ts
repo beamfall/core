@@ -725,11 +725,28 @@ export function buildRenditionMenuModel({
       options: [...(rememberedID ? [auto(false)] : []), direct, ...rows(stepDown, "")],
     };
   }
-  const remembered = renditionIndex(renditions, rememberedID) >= 0 ? rememberedID : "";
+  const currentBandwidths = renditions
+    .map((rendition) => rendition.bandwidth)
+    .filter((bandwidth): bandwidth is number => typeof bandwidth === "number" && bandwidth > 0);
+  const lowest = currentBandwidths.length ? Math.min(...currentBandwidths) : 0;
+  const lowerStepDown =
+    stream?.kind === "hls" &&
+    alternate?.kind === "hls" &&
+    Array.isArray(alternate.renditions) &&
+    lowest > 0
+      ? alternate.renditions.filter(
+          (rendition) =>
+            typeof rendition.bandwidth === "number" &&
+            rendition.bandwidth > 0 &&
+            rendition.bandwidth < lowest,
+        )
+      : [];
+  const combined = [...renditions, ...lowerStepDown];
+  const remembered = renditionIndex(combined, rememberedID) >= 0 ? rememberedID : "";
   const pinned = manualRenditionID || remembered;
   return {
     manualPinActive: !!manualRenditionID,
-    options: [auto(!pinned), ...rows(renditions, pinned)],
+    options: [auto(!pinned), ...rows(combined, pinned)],
   };
 }
 

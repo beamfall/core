@@ -37,8 +37,8 @@ func TestInfoSelectsCompatiblePrecomputedRenditionBeforeLiveTranscode(t *testing
 	if resp.Decision != "precomputed-rendition" {
 		t.Fatalf("Decision = %q, want precomputed-rendition", resp.Decision)
 	}
-	if len(resp.Streams) != 1 {
-		t.Fatalf("Streams = %#v, want one cached HLS stream", resp.Streams)
+	if len(resp.Streams) == 0 || !strings.HasPrefix(resp.Streams[0].ID, "precomputed-") {
+		t.Fatalf("Streams = %#v, want cached precomputed HLS stream first", resp.Streams)
 	}
 	stream := resp.Streams[0]
 	if stream.Kind != "hls" || !strings.HasPrefix(stream.URL, "/api/media/hls/") || !strings.HasSuffix(stream.URL, "/master.m3u8") {
@@ -57,6 +57,90 @@ func TestInfoSelectsCompatiblePrecomputedRenditionBeforeLiveTranscode(t *testing
 	if grant.PlaybackRenditionID != wantRenditionID {
 		t.Fatalf("PlaybackRenditionID = %q, want %q", grant.PlaybackRenditionID, wantRenditionID)
 	}
+}
+
+func TestInfoPrecomputedRenditionOffersLowerLiveSteps(t *testing.T) {
+	t.Run("offers live HLS sibling with lower rendition beside cached 720p", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMedia(t, st, "fp-precompute-lower", "mkv", "hevc", 3840, 2160, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 8, "smpte2084"),
+		})
+		insertReadyPlaybackRendition(t, st, mediaID, "precompute-720p", 720)
+
+		resp, err := service.Info(context.Background(), scope, InfoRequest{
+			MediaID: string(mediaID),
+			CapabilityProfile: CapabilityProfile{
+				Client:     "beamfall-test",
+				Containers: []string{"mp4"},
+				VideoCodecs: []VideoCodecCap{
+					{Codec: "h264", MaxHeight: 720},
+				},
+				HDRFormats: []string{"hdr10"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Info returned error: %v", err)
+		}
+		if resp.Decision != "precomputed-rendition" {
+			t.Fatalf("Decision = %q, want precomputed-rendition", resp.Decision)
+		}
+		if len(resp.Streams) != 2 {
+			t.Fatalf("Streams = %#v, want cached stream plus live HLS sibling", resp.Streams)
+		}
+		cached := resp.Streams[0]
+		if !strings.HasPrefix(cached.ID, "precomputed-") || cached.Kind != "hls" {
+			t.Fatalf("Streams[0] = %#v, want cached precomputed HLS stream", cached)
+		}
+		if len(cached.Renditions) != 1 || cached.Renditions[0].ID != "720p" || cached.Renditions[0].Height != 720 {
+			t.Fatalf("Streams[0].Renditions = %#v, want cached 720p rung", cached.Renditions)
+		}
+		live := resp.Streams[1]
+		if !strings.HasPrefix(live.ID, "hls-") || live.Kind != "hls" {
+			t.Fatalf("Streams[1] = %#v, want live HLS stream", live)
+		}
+		foundLower := false
+		for _, r := range live.Renditions {
+			if r.ID == "480p" && r.Bandwidth > 0 && r.Bandwidth < cached.Renditions[0].Bandwidth {
+				foundLower = true
+				break
+			}
+		}
+		if !foundLower {
+			t.Fatalf("Streams[1].Renditions = %#v, want a 480p rendition below cached bandwidth %d", live.Renditions, cached.Renditions[0].Bandwidth)
+		}
+	})
+
+	t.Run("withholds live HLS sibling when transcode is refused", func(t *testing.T) {
+		service, st, scope := capabilityTestService(t)
+		transcode := false
+		setProfileSettings(t, st, scope.ProfileID, store.ProfileSettings{TranscodeAllowed: &transcode})
+
+		mediaID := importProbedMedia(t, st, "fp-precompute-refused", "mkv", "hevc", 3840, 2160, []store.MediaFileStream{
+			videoStream("hevc", "Main 10", 8, "smpte2084"),
+		})
+		insertReadyPlaybackRendition(t, st, mediaID, "precompute-720p", 720)
+
+		resp, err := service.Info(context.Background(), scope, InfoRequest{
+			MediaID: string(mediaID),
+			CapabilityProfile: CapabilityProfile{
+				Client:     "beamfall-test",
+				Containers: []string{"mp4"},
+				VideoCodecs: []VideoCodecCap{
+					{Codec: "h264", MaxHeight: 720},
+				},
+				HDRFormats: []string{"hdr10"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Info returned error: %v", err)
+		}
+		if resp.Decision != "precomputed-rendition" {
+			t.Fatalf("Decision = %q, want precomputed-rendition", resp.Decision)
+		}
+		if len(resp.Streams) != 1 || !strings.HasPrefix(resp.Streams[0].ID, "precomputed-") {
+			t.Fatalf("Streams = %#v, want only the cached stream when transcode is refused", resp.Streams)
+		}
+	})
 }
 
 func TestInfoSkipsPrecomputedRenditionAboveCodecBitrateCap(t *testing.T) {

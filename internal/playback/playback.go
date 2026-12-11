@@ -1884,11 +1884,21 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			if !barred && bitrateCeilingRefusedDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov) {
 				reason = ov.ceilingReason(media)
 			}
+			streams := []StreamChoice{cached}
+			if transcodeRefusal == "" && sourceVideo.fullTranscodeRefusal(ctx) == "" && policyRefusal == "" {
+				hls, err := s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+				if err != nil && !errors.Is(err, errNoLegalVideoRung) {
+					return decision{}, err
+				}
+				if err == nil && hasLowerRendition(hls, cached) {
+					streams = append(streams, hls)
+				}
+			}
 			return decision{
 				media:          media,
 				verdict:        "precomputed-rendition",
 				reason:         reason,
-				streams:        []StreamChoice{cached},
+				streams:        streams,
 				timeline:       timeline,
 				parts:          parts,
 				assets:         assets,
@@ -2304,6 +2314,26 @@ func (s *Service) precomputedStreamChoice(ctx context.Context, grant streamtoken
 			Bandwidth: int(rendition.Bandwidth),
 		}},
 	}, nil
+}
+
+// hasLowerRendition reports whether live offers at least one rendition with a
+// strictly lower bandwidth than the lowest rendition in cached.
+func hasLowerRendition(live, cached StreamChoice) bool {
+	if len(cached.Renditions) == 0 {
+		return false
+	}
+	lowest := cached.Renditions[0].Bandwidth
+	for _, r := range cached.Renditions[1:] {
+		if r.Bandwidth < lowest {
+			lowest = r.Bandwidth
+		}
+	}
+	for _, r := range live.Renditions {
+		if r.Bandwidth > 0 && r.Bandwidth < lowest {
+			return true
+		}
+	}
+	return false
 }
 
 func precomputedRenditionCompatible(ctx context.Context, r store.PlaybackRendition, profile CapabilityProfile, sourceVideo VideoSignal, sourceHasAudio bool, wantedAudio ffmpeg.AudioProfile, ov quirkOverlay) bool {
