@@ -359,7 +359,8 @@ var entityFieldTables = []string{
 }
 
 // Entity returns an Entity instance only when its Library is visible under
-// the provided filter (the Reveal contract covers entities, not just Media).
+// the provided filter (the Reveal contract covers entities, not just Media)
+// and the filter's browse ceiling leaves it some visible Media (CORE-3832).
 func (s *Store) Entity(ctx context.Context, id EntityID, filter LibraryFilter) (Entity, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1383,6 +1384,15 @@ func (s *Store) visibleEntitySQLFrom(ctx context.Context, db *sql.DB, id EntityI
 		return Entity{}, err
 	}
 	if !libraryVisible(library, filter) {
+		return Entity{}, errVisibleEntityNotFound
+	}
+	// An Entity whose reached Media the browse ceiling all hides is missing
+	// to this scope, as the libraryEntities list leaves it out (CORE-3832).
+	hidden, err := s.entityHiddenByCeilingLocked(ctx, filter, library, entity.ID)
+	if err != nil {
+		return Entity{}, err
+	}
+	if hidden {
 		return Entity{}, errVisibleEntityNotFound
 	}
 	return entity, nil

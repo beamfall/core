@@ -213,7 +213,7 @@ func TestEntityFiltersRejectWrongKindSideRow(t *testing.T) {
 
 	visible, restricted := visibleAndRestricted(t, st, LibraryFilter{AllLibraries: true})
 	st.mu.RLock()
-	ranked, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, "beacon", 10, entity.Kind, opts.Filters)
+	ranked, err := st.fuzzySearchEntitiesLocked(ctx, visible, restricted, nil, "beacon", 10, entity.Kind, opts.Filters)
 	st.mu.RUnlock()
 	if err != nil {
 		t.Fatal(err)
