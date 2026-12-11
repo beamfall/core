@@ -101,6 +101,7 @@ export const CONSOLE_ROUTES = Object.freeze([
   "sessions",
   "history",
   "stalls",
+  "reports",
   "health",
   "activity",
   "logs",
