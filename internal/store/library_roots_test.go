@@ -189,3 +189,22 @@ func TestBootstrapOwnerGrantsUngrantedLibrary(t *testing.T) {
 		t.Fatalf("owner library grants = %v, want [%s]", owner.Library, library.ID)
 	}
 }
+
+// TestCreateLibraryWithRootsEchoesAIIndexingDefault asserts the returned
+// Library directly, so a change to only the column default still fails here.
+func TestCreateLibraryWithRootsEchoesAIIndexingDefault(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
+	if err != nil {
+		t.Fatalf("Open returned error: %v", err)
+	}
+	defer st.Close()
+
+	created, err := st.CreateLibraryWithRoots(ctx, "Movies", false, "filmtv", "profile-default", nil, "films")
+	if err != nil {
+		t.Fatalf("CreateLibraryWithRoots returned error: %v", err)
+	}
+	if !created.AIIndexing {
+		t.Fatal("created library AIIndexing = false, want the schema default true")
+	}
+}
