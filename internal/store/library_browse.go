@@ -245,8 +245,15 @@ func ValidLibraryBrowseQuality(quality string) bool {
 // trash, extras, per-Profile Mute) is the all-items Source's, so a browse never
 // returns or counts an item a rail would hide. Watch state lives in a separate
 // database from the catalog, so the candidate set is merged, filtered and
-// sorted here rather than in one SQL statement.
+// sorted here rather than in one SQL statement. A plain date-field browse,
+// the photo timeline, is answered in SQL instead (libraryBrowseDatesSQLLocked).
 func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query LibraryBrowseQuery) (LibraryBrowseResult, error) {
+	return s.libraryBrowse(ctx, filter, query, true)
+}
+
+// libraryBrowse is LibraryBrowse; dateSQL false keeps every browse on the Go
+// path, so a test can compare the two.
+func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query LibraryBrowseQuery, dateSQL bool) (LibraryBrowseResult, error) {
 	empty := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}, Dates: []LibraryBrowseDate{}}
 	filter, ok := narrowLibraryFilter(filter, query.LibraryID)
 	if !ok {
@@ -271,6 +278,15 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		return empty, err
 	}
 	query.Watch = watch
+	if dateSQL {
+		result, ok, err := s.libraryBrowseDatesSQLLocked(ctx, filter, query, limit, offset)
+		if err != nil {
+			return empty, err
+		}
+		if ok {
+			return result, nil
+		}
+	}
 
 	set, err := s.libraryVisibleSetLocked(ctx, filter, query.ProfileID)
 	if err != nil || len(set.visible) == 0 {
@@ -383,22 +399,18 @@ func (s *Store) annotateLibraryItemsLocked(ctx context.Context, reader *sql.DB, 
 }
 
 func libraryBrowseCandidates(ctx context.Context, reader *sql.DB, certify func() (string, []any), visible []LibraryID, entityFilter *EntityFilter, only []MediaID) ([]libraryBrowseCandidate, error) {
-	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible))
-	for i, id := range visible {
-		placeholders[i] = "?"
-		args = append(args, id)
-	}
-	entityClause, entityArgs := entityRelationFilterSQL(entityFilter, visible, true)
-	args = append(args, entityArgs...)
-	certClause, certArgs := certify()
-	args = append(args, certArgs...)
 	// only, when set, narrows the read to those Media. The library term is
 	// then written +m.library_id so the planner reads those rows by primary
 	// key rather than scanning the Library.
-	onlyClause, libraryColumn := "", "m.library_id"
+	libraryColumn := "m.library_id"
 	if len(only) > 0 {
 		libraryColumn = "+m.library_id"
+	}
+	where, args := libraryVisibleMediaClause(libraryColumn, visible, certify)
+	entityClause, entityArgs := entityRelationFilterSQL(entityFilter, visible, true)
+	args = append(args, entityArgs...)
+	onlyClause := ""
+	if len(only) > 0 {
 		onlyClause = " AND m.id IN (" + sqlPlaceholders(len(only)) + ")"
 		for _, id := range only {
 			args = append(args, string(id))
@@ -408,10 +420,7 @@ func libraryBrowseCandidates(ctx context.Context, reader *sql.DB, certify func()
 	rows, err := reader.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds, COALESCE(m.year, 0), m.video_width, m.video_height, m.rowid
 		FROM media m
-		WHERE `+libraryColumn+` IN (`+strings.Join(placeholders, ", ")+`)
-		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
-		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
-		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+entityClause+certClause+onlyClause+`
+		WHERE `+where+entityClause+onlyClause+`
 	`, args...)
 	if err != nil {
 		return nil, err
@@ -428,6 +437,23 @@ func libraryBrowseCandidates(ctx context.Context, reader *sql.DB, certify func()
 		candidates = append(candidates, c)
 	}
 	return candidates, rows.Err()
+}
+
+// libraryVisibleMediaClause is the WHERE body every Library view reads its
+// Media through: the visible Libraries (by libraryColumn, m.library_id or
+// +m.library_id), not trashed, not an extra, not wholly missing on disk, and
+// the plane's certification clause.
+func libraryVisibleMediaClause(libraryColumn string, visible []LibraryID, certify func() (string, []any)) (string, []any) {
+	args := make([]any, 0, len(visible))
+	for _, id := range visible {
+		args = append(args, id)
+	}
+	certClause, certArgs := certify()
+	args = append(args, certArgs...)
+	return libraryColumn + ` IN (` + sqlPlaceholders(len(visible)) + `)
+		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + `
+		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))` + certClause, args
 }
 
 // libraryBrowseUnmutedLocked applies the per-Profile Mute predicate to the
@@ -717,6 +743,13 @@ func libraryBrowseEntityTitles(ctx context.Context, reader *sql.DB, kind string,
 		return facet, err
 	}
 	defer rows.Close()
+	return collectLibraryBrowseEntityFacet(facet, rows, shown, includeMembers)
+}
+
+// collectLibraryBrowseEntityFacet counts the (title, Media) rows of one
+// Entity Kind's facet into its top titles. shown, when non-nil, keeps only
+// the rows of those Media.
+func collectLibraryBrowseEntityFacet(facet LibraryBrowseEntityFacet, rows *sql.Rows, shown map[MediaID]bool, includeMembers bool) (LibraryBrowseEntityFacet, error) {
 	// Two Entities may share a title; a Media reaching both counts once.
 	reached := map[string]map[MediaID]bool{}
 	for rows.Next() {
@@ -725,7 +758,7 @@ func libraryBrowseEntityTitles(ctx context.Context, reader *sql.DB, kind string,
 		if err := rows.Scan(&title, &mediaID); err != nil {
 			return facet, err
 		}
-		if !shown[mediaID] {
+		if shown != nil && !shown[mediaID] {
 			continue
 		}
 		if reached[title] == nil {
@@ -794,6 +827,12 @@ func libraryBrowseFacets(candidates []libraryBrowseCandidate) LibraryBrowseFacet
 			tiers[QualityTierForHeight(c.height)] = true
 		}
 	}
+	return libraryBrowseFacetsOf(decades, tiers)
+}
+
+// libraryBrowseFacetsOf lists the decade and quality facets present, newest
+// decade and best tier first.
+func libraryBrowseFacetsOf(decades map[int]bool, tiers map[string]bool) LibraryBrowseFacets {
 	facets := LibraryBrowseFacets{Entities: []LibraryBrowseEntityFacet{}, Decades: make([]int, 0, len(decades)), Qualities: []string{}}
 	for decade := range decades {
 		facets.Decades = append(facets.Decades, decade)
@@ -884,16 +923,7 @@ func sortLibraryBrowse(candidates []libraryBrowseCandidate, query LibraryBrowseQ
 		})
 		return
 	}
-	titles := make(map[MediaID]string, len(candidates))
-	for _, c := range candidates {
-		titles[c.item.ID] = strings.ToLower(c.titleKey())
-	}
-	byTitle := func(a, b libraryBrowseCandidate) int {
-		if cmp := strings.Compare(titles[a.item.ID], titles[b.item.ID]); cmp != 0 {
-			return cmp
-		}
-		return strings.Compare(string(a.item.ID), string(b.item.ID))
-	}
+	byTitle := libraryBrowseByTitle(candidates)
 	var key func(libraryBrowseCandidate) int64
 	switch query.Sort {
 	case LibraryBrowseSortYear:
@@ -942,6 +972,21 @@ func sortLibraryBrowse(candidates []libraryBrowseCandidate, query LibraryBrowseQ
 		}
 		return 1
 	})
+}
+
+// libraryBrowseByTitle is the title-then-id order every browse sort falls
+// back to: the lower-cased title key, then the Media ID.
+func libraryBrowseByTitle(candidates []libraryBrowseCandidate) func(a, b libraryBrowseCandidate) int {
+	titles := make(map[MediaID]string, len(candidates))
+	for _, c := range candidates {
+		titles[c.item.ID] = strings.ToLower(c.titleKey())
+	}
+	return func(a, b libraryBrowseCandidate) int {
+		if cmp := strings.Compare(titles[a.item.ID], titles[b.item.ID]); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(string(a.item.ID), string(b.item.ID))
+	}
 }
 
 // narrowLibraryFilter narrows a caller's Library filter to the one browsed
