@@ -21,6 +21,8 @@ type ManagementRouteRequestContract struct {
 	MaxBodyBytes    int64                     `json:"maxBodyBytes,omitempty"`
 	PathFields      []ManagementFieldContract `json:"pathFields,omitempty"`
 	MultipartFields []ManagementFieldContract `json:"multipartFields,omitempty"`
+	// BodyFields are the members of an application/json request body.
+	BodyFields []ManagementFieldContract `json:"bodyFields,omitempty"`
 }
 
 type ManagementRouteResponseContract struct {
@@ -158,6 +160,57 @@ var managementRouteContracts = []ManagementRouteContract{
 		},
 	},
 	{Method: http.MethodGet, Pattern: "/api/events", Note: "SSE event fanout: real-time server events for Console/Manage UIs"},
+	{
+		Method:  http.MethodPost,
+		Pattern: compatHandshakePath,
+		Note: "Client compatibility handshake (ADR-0063): a client posts its build contract and gets the server's decision. " +
+			"Without a credential the server answers decision=bootstrap and reads no body. decision is the closed vocabulary " +
+			"bootstrap|compatible|degraded|client-too-old|server-too-old|server-installation-inconsistent; decisionID is set " +
+			"only when the decision was recorded, and the client sends it back on later requests. A type T[] is a JSON " +
+			"array of T and integer[2] a [min, max] revision pair.",
+		Authorization: "optional-session",
+		Request: &ManagementRouteRequestContract{
+			ContentType:  "application/json",
+			MaxBodyBytes: maxControlBody,
+			BodyFields: []ManagementFieldContract{
+				{Name: "surface", Type: "string", Required: true},
+				{Name: "appVersion", Type: "string", Required: true},
+				{Name: "buildID", Type: "string", Required: true},
+				{Name: "artifactHash", Type: "string", Required: true},
+				{Name: "coreContractRevRange", Type: "integer[2]", Required: true},
+				{Name: "renderingContractRevRange", Type: "integer[2]", Required: true},
+				{Name: "renderingStamps", Type: "string[]"},
+				{Name: "fixedVocabularies", Type: "string[]"},
+				{Name: "requestedCapabilities", Type: "string[]"},
+				{Name: "developerAPIMajor", Type: "integer"},
+			},
+		},
+		Success: &ManagementRouteResponseContract{
+			Status:      http.StatusOK,
+			ContentType: "application/json",
+			Fields: []ManagementFieldContract{
+				{Name: "decision", Type: "string", Required: true},
+				{Name: "decisionID", Type: "string"},
+				{Name: "reasonCode", Type: "string"},
+				{Name: "disabledCapabilities", Type: "string[]"},
+				{Name: "messageClass", Type: "string", Required: true},
+			},
+		},
+		Errors: []ManagementRouteErrorContract{
+			{Status: http.StatusBadRequest, Messages: []string{"invalid JSON body"}},
+			{Status: http.StatusUnauthorized, Messages: []string{"invalid session"}},
+			{Status: http.StatusConflict, Messages: []string{profileMismatchRESTMessage}},
+			{Status: http.StatusRequestEntityTooLarge, Messages: []string{"request body too large"}},
+			{Status: http.StatusUnsupportedMediaType, Messages: []string{"Content-Type must be application/json"}},
+			{
+				Status: http.StatusServiceUnavailable,
+				Messages: []string{
+					"device surface unavailable",
+					"compatibility policy changed; retry",
+				},
+			},
+		},
+	},
 }
 
 // ManagementRouteContracts returns a detached copy of the server-owned
@@ -170,6 +223,7 @@ func ManagementRouteContracts() []ManagementRouteContract {
 			request := *route.Request
 			request.PathFields = cloneManagementFields(route.Request.PathFields)
 			request.MultipartFields = cloneManagementFields(route.Request.MultipartFields)
+			request.BodyFields = cloneManagementFields(route.Request.BodyFields)
 			contracts[i].Request = &request
 		}
 		if route.Success != nil {

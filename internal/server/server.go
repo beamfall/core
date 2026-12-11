@@ -368,7 +368,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, apiDocsPath, "", s.apiDocsReference)
 	s.handle(http.MethodGet, apiDocsOpenAPIPath, "", s.apiDocsOpenAPI)
 	s.handle(http.MethodPost, "/api/graphql", reveal.ContentJSON, s.graphQL)
-	s.handle(http.MethodPost, "/api/compat/handshake", reveal.ContentJSON, s.compatHandshake)
+	s.handle(http.MethodPost, compatHandshakePath, reveal.ContentJSON, s.compatHandshake)
 	s.handle(http.MethodPost, createMediaArtworkRoutePattern, reveal.ContentJSON, s.createMediaWithArtwork)
 	s.handle(http.MethodGet, "/api/manifest", reveal.ContentJSON, s.manifestDocument)
 	s.handle(http.MethodGet, subscriptionExportPath, reveal.ContentBytes, s.exportSubscriptions)

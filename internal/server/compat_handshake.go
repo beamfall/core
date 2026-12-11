@@ -14,6 +14,10 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
+// compatHandshakePath is the compatibility handshake route; its wire shape is
+// published in managementRouteContracts (CORE-1945).
+const compatHandshakePath = "/api/compat/handshake"
+
 type compatHandshakeResponse struct {
 	Decision             string   `json:"decision"`
 	DecisionID           string   `json:"decisionID,omitempty"`
