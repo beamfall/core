@@ -305,7 +305,7 @@ func TestEncryptDecryptFileRoundTrip(t *testing.T) {
 	if err := m.EncryptFile(testLib, plainPath, ctPath, testObj); err != nil {
 		t.Fatalf("EncryptFile: %v", err)
 	}
-	ct, err := os.ReadFile(ctPath)
+	ct, err := os.ReadFile(ctPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read ciphertext: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestEncryptDecryptFileRoundTrip(t *testing.T) {
 	if err := m.DecryptFile(testLib, ctPath, outPath, testObj); err != nil {
 		t.Fatalf("DecryptFile: %v", err)
 	}
-	out, err := os.ReadFile(outPath)
+	out, err := os.ReadFile(outPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read output: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestSealDBFileCycleAndNoPlaintextAtRest(t *testing.T) {
 	if _, err := os.Stat(workingPath); !os.IsNotExist(err) {
 		t.Fatal("working copy still present after SealDBFile — plaintext left on disk")
 	}
-	ct, err := os.ReadFile(ctPath)
+	ct, err := os.ReadFile(ctPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read ciphertext: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestSealDBFileCycleAndNoPlaintextAtRest(t *testing.T) {
 	if err := m.UnsealDBFile(testLib, ctPath, workingPath, testObj); err != nil {
 		t.Fatalf("UnsealDBFile: %v", err)
 	}
-	got, err := os.ReadFile(workingPath)
+	got, err := os.ReadFile(workingPath) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read recovered working DB: %v", err)
 	}
@@ -447,7 +447,7 @@ func TestCrashResidueImageHarness(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			cmd := exec.Command(os.Args[0], "-test.run=^TestCrashResidueImageHarness$")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestCrashResidueImageHarness$") // #nosec G204 G702 -- test re-executes its own test binary with fixed arguments
 			cmd.Env = append(os.Environ(),
 				"BEAMFALL_LIBENCRYPT_CRASH_CHILD="+tc.name,
 				"BEAMFALL_LIBENCRYPT_CRASH_DIR="+dir,
@@ -469,7 +469,7 @@ func crashResidueChild(t *testing.T, mode string) {
 		t.Fatal("missing crash dir")
 	}
 	workDir := filepath.Join(dir, "work")
-	if err := os.MkdirAll(workDir, 0o700); err != nil {
+	if err := os.MkdirAll(workDir, 0o700); err != nil { // #nosec G703 -- path is a test temp path built by the test, not external input
 		t.Fatal(err)
 	}
 	secrets := diskSecretStore{dir: filepath.Join(dir, "secrets")}
@@ -481,7 +481,7 @@ func crashResidueChild(t *testing.T, mode string) {
 
 	switch mode {
 	case "write":
-		if err := os.WriteFile(workingPath, payload, 0o600); err != nil {
+		if err := os.WriteFile(workingPath, payload, 0o600); err != nil { // #nosec G703 -- path is a test temp path built by the test, not external input
 			t.Fatal(err)
 		}
 	case "post-seal":
@@ -501,7 +501,7 @@ func crashResidueChild(t *testing.T, mode string) {
 			t.Fatal(err)
 		}
 		plainPath := filepath.Join(workDir, "original.bin")
-		if err := os.WriteFile(plainPath, payload, 0o600); err != nil {
+		if err := os.WriteFile(plainPath, payload, 0o600); err != nil { // #nosec G703 -- path is a test temp path built by the test, not external input
 			t.Fatal(err)
 		}
 		if err := m.EncryptFile(testLib, plainPath, ctPath, testObj); err != nil {
@@ -529,7 +529,7 @@ func provisionAndSealWorkingDB(t *testing.T, m *Manager, passphrase, workingPath
 	if _, err := m.Provision(testLib, UnsealModePassphrase, passphrase); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(workingPath, payload, 0o600); err != nil {
+	if err := os.WriteFile(workingPath, payload, 0o600); err != nil { // #nosec G703 -- path is a test temp path built by the test, not external input
 		t.Fatal(err)
 	}
 	if err := m.SealDBFile(testLib, workingPath, ctPath, testObj); err != nil {

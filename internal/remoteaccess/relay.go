@@ -711,14 +711,14 @@ func (c *RelayClient) clearBackendDialError(generation uint64) {
 // base64-decoded, and never sent.
 func (c *RelayClient) resolveToken() ([]byte, error) {
 	path := filepath.Join(c.secretDir, relayTokenFile)
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) // #nosec G703 -- path is the operator-configured secret dir/CA path, read as-is by design
 	if err != nil {
 		return nil, fmt.Errorf("relay token unavailable at %s (expected mode 0600)", path)
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("relay token file %s must be mode 0600 — refusing group/other-accessible secret", path)
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 G703 -- path is the operator-configured secret dir/CA path, read as-is by design
 	if err != nil {
 		return nil, fmt.Errorf("relay token file %s unreadable (expected mode 0600)", path)
 	}
@@ -806,7 +806,7 @@ func relayTLSConfig(endpoint string, roots *x509.CertPool, quicCarrier bool) (*t
 }
 
 func loadRelayRoots(caPath string) (*x509.CertPool, error) {
-	// #nosec G304 -- caPath is an explicit operator-configured trust-store path;
+	// #nosec G304 G703 -- caPath is an explicit operator-configured trust-store path;
 	// reading that exact file is the feature and its bytes are parsed only as PEM certificates.
 	pemBytes, err := os.ReadFile(caPath)
 	if err != nil {

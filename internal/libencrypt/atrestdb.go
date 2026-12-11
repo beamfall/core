@@ -139,7 +139,7 @@ func (r *decryptReadSeekCloser) Close() error {
 // no-op success — the store will create the working DB fresh and SealDBFile will
 // mint the first ciphertext.
 func (m *Manager) unsealDBFileLocked(libraryID, ciphertextPath, workingPath string, obj ObjectContext) error {
-	if _, err := os.Stat(ciphertextPath); os.IsNotExist(err) {
+	if _, err := os.Stat(ciphertextPath); os.IsNotExist(err) { // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return nil
 	} else if err != nil {
 		return err
@@ -165,7 +165,7 @@ func encryptFileWithDEK(plaintextPath, ciphertextPath string, dek []byte, format
 	if err := assertDEKLen(dek); err != nil {
 		return err
 	}
-	src, err := os.Open(plaintextPath)
+	src, err := os.Open(plaintextPath) // #nosec G304 G703 -- path is derived from the library layout by the manager, never request input
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func decryptFileWithDEK(ciphertextPath, plaintextPath string, dek []byte, format
 	if err := assertDEKLen(dek); err != nil {
 		return err
 	}
-	src, err := os.Open(ciphertextPath)
+	src, err := os.Open(ciphertextPath) // #nosec G304 G703 -- path is derived from the library layout by the manager, never request input
 	if err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func stageRewrapFileWithDEK(ciphertextPath string, oldDEK, newDEK []byte, oldFor
 	if err := checkRewrapStagingSpace(ciphertextPath); err != nil {
 		return stagedRewrapFile{}, err
 	}
-	src, err := os.Open(ciphertextPath)
+	src, err := os.Open(ciphertextPath) // #nosec G304 G703 -- path is derived from the library layout by the manager, never request input
 	if err != nil {
 		return stagedRewrapFile{}, err
 	}
@@ -259,7 +259,7 @@ func stageRewrapFileWithDEK(ciphertextPath string, oldDEK, newDEK []byte, oldFor
 // consumption — this enforces the cumulative requirement too. An unsupported
 // platform (ok==false) skips the check rather than failing the re-wrap.
 func checkRewrapStagingSpace(ciphertextPath string) error {
-	info, err := os.Stat(ciphertextPath)
+	info, err := os.Stat(ciphertextPath) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 	if err != nil {
 		return err
 	}
@@ -267,7 +267,7 @@ func checkRewrapStagingSpace(ciphertextPath string) error {
 	if err != nil {
 		return err
 	}
-	if ok && free < uint64(info.Size()) {
+	if ok && info.Size() >= 0 && free < uint64(info.Size()) { // #nosec G115 -- info.Size() >= 0 is checked on this line
 		return fmt.Errorf("%w: %s needs %d bytes, %d free", ErrRewrapInsufficientSpace, ciphertextPath, info.Size(), free)
 	}
 	return nil
@@ -281,8 +281,8 @@ func atomicWrite(dst string, write func(io.Writer) error) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		_ = os.Remove(tmpName)
+	if err := os.Rename(tmpName, dst); err != nil { // #nosec G703 -- path is derived from the library layout by the manager, never request input
+		_ = os.Remove(tmpName) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return err
 	}
 	return nil
@@ -297,21 +297,21 @@ func stagedAtomicWrite(dst string, write func(io.Writer) error) (string, error) 
 	tmpName := tmp.Name()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return "", err
 	}
 	if err := write(tmp); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return "", err
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return "", err
 	}
 	return tmpName, nil
@@ -367,7 +367,7 @@ func syncDirs(dirs []string) error {
 		if synced[dir] {
 			continue
 		}
-		d, err := os.Open(dir)
+		d, err := os.Open(dir) // #nosec G304 -- path is derived from the library layout by the manager, never request input
 		if err != nil {
 			return err
 		}
@@ -394,14 +394,14 @@ func rollbackStagedRewrapFiles(swapped []stagedRewrapFile) {
 // hygiene (see SealDBFile). A missing file is not an error — the working copy may
 // already be gone.
 func wipeFile(path string) error {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) // #nosec G703 -- path is derived from the library layout by the manager, never request input
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY, 0o600) // #nosec G304 G703 -- path is derived from the library layout by the manager, never request input
 	if err != nil {
 		return err
 	}
@@ -425,7 +425,7 @@ func wipeFile(path string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil {
+	if err := os.Remove(path); err != nil { // #nosec G703 -- path is derived from the library layout by the manager, never request input
 		return fmt.Errorf("libencrypt: remove working copy: %w", err)
 	}
 	return nil

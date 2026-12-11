@@ -206,7 +206,7 @@ func TestSelfSignedRejectsLooseKeyMode(t *testing.T) {
 		t.Fatalf("initial LoadOrCreateSelfSigned: %v", err)
 	}
 	keyPath := filepath.Join(dir, selfSignedKeyFile)
-	if err := os.Chmod(keyPath, 0o644); err != nil {
+	if err := os.Chmod(keyPath, 0o644); err != nil { // #nosec G302 -- test deliberately loosens the mode to exercise the permission refusal
 		t.Fatal(err)
 	}
 	if _, err := LoadOrCreateSelfSigned(dir); err == nil {
@@ -267,7 +267,7 @@ func TestComposeWithACMESelectsIdentityBySNI(t *testing.T) {
 	}
 	ln := NewTLSMuxListener(raw, composed)
 	defer ln.Close()
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	})}
 	go srv.Serve(ln)
@@ -278,7 +278,7 @@ func TestComposeWithACMESelectsIdentityBySNI(t *testing.T) {
 		t.Helper()
 		conn, err := tls.Dial("tcp", addr, &tls.Config{
 			ServerName:         sni,
-			InsecureSkipVerify: true, // pin-based, not CA/name
+			InsecureSkipVerify: true, // #nosec G402 -- pin-based verification, not CA/name
 			MinVersion:         tls.VersionTLS12,
 		})
 		if err != nil {
@@ -337,7 +337,7 @@ func TestTLSMuxServesBothSchemesOnOnePort(t *testing.T) {
 	ln := NewTLSMuxListener(raw, id.TLSConfig())
 	defer ln.Close()
 
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	})}
 	go srv.Serve(ln)
@@ -351,7 +351,7 @@ func TestTLSMuxServesBothSchemesOnOnePort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("http GET on mux port: %v", err)
 	}
-	resHTTP.Body.Close()
+	_ = resHTTP.Body.Close()
 	if resHTTP.StatusCode != http.StatusOK {
 		t.Fatalf("http status = %d, want 200", resHTTP.StatusCode)
 	}
@@ -360,7 +360,7 @@ func TestTLSMuxServesBothSchemesOnOnePort(t *testing.T) {
 	httpsClient := &http.Client{
 		Timeout: 3 * time.Second,
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true, // trust is established by the SPKI pin below, not CA/name
+			InsecureSkipVerify: true, // #nosec G402 -- trust is established by the SPKI pin below, not CA/name
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				got := "sha256-" + base64.StdEncoding.EncodeToString(func() []byte {
 					s := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
@@ -378,7 +378,7 @@ func TestTLSMuxServesBothSchemesOnOnePort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("https GET on mux port (pinned): %v", err)
 	}
-	resHTTPS.Body.Close()
+	_ = resHTTPS.Body.Close()
 	if resHTTPS.StatusCode != http.StatusOK {
 		t.Fatalf("https status = %d, want 200", resHTTPS.StatusCode)
 	}

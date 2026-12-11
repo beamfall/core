@@ -196,7 +196,7 @@ func writeRelayFrame(w io.Writer, frame relayFrame) error {
 		return errRelayFrameTooLarge
 	}
 	var hdr [4]byte
-	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload))) // #nosec G115 -- len(payload) is bounded by relayMaxFrameSize above
 	if _, err := w.Write(hdr[:]); err != nil {
 		return fmt.Errorf("write relay frame length: %w", err)
 	}

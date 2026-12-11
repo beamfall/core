@@ -62,7 +62,7 @@ func conformanceVectorsPath(t *testing.T) string {
 func loadConformanceVectors(t *testing.T) conformanceVectorFile {
 	t.Helper()
 	path := conformanceVectorsPath(t)
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a test temp path built by the test, not external input
 	if err != nil {
 		t.Fatalf("load relay golden vectors %s: %v", path, err)
 	}

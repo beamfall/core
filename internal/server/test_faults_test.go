@@ -71,7 +71,7 @@ func TestTestFaultsCloseDropsRealConnection(t *testing.T) {
 	setFaultURL(t, ts.URL, `{"method":"GET","path":"/health","rule":{"close":true}}`)
 	resp, err := http.Get(ts.URL + "/health")
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatalf("GET /health succeeded with status %d, want connection error", resp.StatusCode)
 	}
 }

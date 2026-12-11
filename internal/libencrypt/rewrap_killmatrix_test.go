@@ -286,7 +286,7 @@ func TestRewrapKillMatrixRenameEIO(t *testing.T) {
 	oldRK, paths := provisionEncryptedFiles(t, m, 2)
 	original := make(map[string][]byte, len(paths))
 	for i, path := range paths {
-		ciphertext, err := os.ReadFile(path)
+		ciphertext, err := os.ReadFile(path) // #nosec G304 -- path is a test temp path built by the test, not external input
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,7 +333,7 @@ func TestRewrapKillMatrixRenameEIO(t *testing.T) {
 	// Rewrap's real failure path must restore every destination, remove unused
 	// staged files, and clear the uncommitted journal before it returns.
 	for _, path := range paths {
-		ciphertext, err := os.ReadFile(path)
+		ciphertext, err := os.ReadFile(path) // #nosec G304 -- path is a test temp path built by the test, not external input
 		if err != nil {
 			t.Fatal(err)
 		}

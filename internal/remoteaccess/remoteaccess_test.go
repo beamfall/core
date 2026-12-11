@@ -378,7 +378,7 @@ func TestRelayDisabledReturnsNil(t *testing.T) {
 func TestRelayRefusesInsecureTokenFile(t *testing.T) {
 	dir := t.TempDir()
 	tokenPath := filepath.Join(dir, relayTokenFile)
-	if err := os.WriteFile(tokenPath, []byte("carrier-secret\n"), 0o644); err != nil {
+	if err := os.WriteFile(tokenPath, []byte("carrier-secret\n"), 0o644); err != nil { // #nosec G306 -- test deliberately loosens the mode to exercise the permission refusal
 		t.Fatal(err)
 	}
 	c := newConfiguredRelay(t, dir)
@@ -682,7 +682,7 @@ func TestRelayCarryForwardsStreamToBackend(t *testing.T) {
 			if aerr != nil {
 				return
 			}
-			go func() { _, _ = io.Copy(conn, conn); conn.Close() }()
+			go func() { _, _ = io.Copy(conn, conn); _ = conn.Close() }()
 		}
 	}()
 
@@ -1047,7 +1047,7 @@ func startStubRelay(t *testing.T, handshake func(net.Conn) (*yamux.Session, bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			conn, aerr := ln.Accept()
@@ -1056,11 +1056,11 @@ func startStubRelay(t *testing.T, handshake func(net.Conn) (*yamux.Session, bool
 			}
 			session, ok := handshake(conn)
 			if !ok {
-				conn.Close()
+				_ = conn.Close()
 				continue
 			}
 			// Hold the session open for the test's lifetime.
-			t.Cleanup(func() { session.Close() })
+			t.Cleanup(func() { _ = session.Close() })
 		}
 	}()
 	return stubRelay{addr: ln.Addr().String()}
