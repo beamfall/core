@@ -188,6 +188,13 @@ type MediaOrdinalSource interface {
 	ParsedMediaOrdinal(ctx context.Context, mediaID store.MediaID, pluginID string) (sequence string, index int, err error)
 }
 
+// MediaAbsoluteOrdinalSource is optionally implemented by a MediaTitleSource.
+// It supplies the plugin parser's absolute ordinal for a Media item (the 13
+// in "[Group] Show - 13"), 0 when the parser supplies none (CORE-0362).
+type MediaAbsoluteOrdinalSource interface {
+	ParsedMediaAbsoluteOrdinal(ctx context.Context, mediaID store.MediaID, pluginID string) (int, error)
+}
+
 // MediaHintSource is optionally implemented by a MediaTitleSource. It
 // supplies the named search hints the plugin parser gives a Media item, read
 // for a manual search so a SearchTemplate's {hint.<key>} placeholders carry
@@ -434,7 +441,7 @@ func (s *Service) Lookup(ctx context.Context, pluginID, scraperID, candidateID s
 	if strings.TrimSpace(candidateID) == "" {
 		return Candidate{}, errors.New("identify: candidate ID is required")
 	}
-	_, _, result, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, nil, false)
+	_, _, result, _, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, nil, false)
 	if err != nil {
 		return Candidate{}, err
 	}
@@ -454,7 +461,7 @@ func (s *Service) PreviewLookup(ctx context.Context, pluginID, scraperID, candid
 	if err != nil {
 		return Candidate{}, "", err
 	}
-	bundle, spec, result, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, ordinal, clearOrdinal)
+	bundle, spec, result, _, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, ordinal, clearOrdinal)
 	if err != nil {
 		return Candidate{}, "", err
 	}
@@ -464,27 +471,32 @@ func (s *Service) PreviewLookup(ctx context.Context, pluginID, scraperID, candid
 }
 
 // lookup resolves the scraper and runs the engine's lookup for candidateID
-// with mediaID's fingerprint and effective ordinal variables.
-func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID string, mediaID store.MediaID, ordinal *store.MediaOrdinal, clearOrdinal bool) (plugin.Bundle, plugin.ScraperSpec, scrape.Result, error) {
-	bundle, spec, err := s.spec(pluginID, scraperID)
+// with mediaID's fingerprint and effective ordinal variables. placed is the
+// season and episode an absolute-numbered file was placed on through the
+// candidate's episode order (CORE-0362), nil otherwise.
+func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID string, mediaID store.MediaID, ordinal *store.MediaOrdinal, clearOrdinal bool) (bundle plugin.Bundle, spec plugin.ScraperSpec, result scrape.Result, placed *store.MediaOrdinal, err error) {
+	bundle, spec, err = s.spec(pluginID, scraperID)
 	if err != nil {
-		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, err
+		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
 	}
 	vars, err := s.variables(ctx, mediaID)
 	if err != nil {
-		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, err
+		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
 	}
 	vars.PluginID = pluginID
 	if ordinal != nil {
 		vars.Sequence, vars.Index = ordinal.Sequence, ordinal.Index
-	} else {
-		s.applyOrdinal(ctx, mediaID, pluginID, &vars, clearOrdinal)
+	} else if s.applyOrdinal(ctx, mediaID, pluginID, &vars, clearOrdinal) {
+		placed = s.placeAbsolute(ctx, mediaID, pluginID, spec, candidateID)
+		if placed != nil {
+			vars.Sequence, vars.Index = placed.Sequence, placed.Index
+		}
 	}
-	result, err := s.engine.Lookup(ctx, spec, candidateID, vars)
+	result, err = s.engine.Lookup(ctx, spec, candidateID, vars)
 	if err != nil {
-		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, err
+		return plugin.Bundle{}, plugin.ScraperSpec{}, scrape.Result{}, nil, err
 	}
-	return bundle, spec, result, nil
+	return bundle, spec, result, placed, nil
 }
 
 // variables loads mediaID's content-identity values for the engine's
@@ -523,32 +535,34 @@ func (s *Service) mediaHints(ctx context.Context, mediaID store.MediaID, pluginI
 }
 
 // applyOrdinal reads the manual tier before falling back to the parser. A
-// failed read leaves the ordinal unknown.
-func (s *Service) applyOrdinal(ctx context.Context, mediaID store.MediaID, pluginID string, vars *scrape.Variables, clearOrdinal bool) {
+// failed read leaves the ordinal unknown. It reports whether the parser's
+// ordinal carries no sequence, so an absolute-numbered file may be placed.
+func (s *Service) applyOrdinal(ctx context.Context, mediaID store.MediaID, pluginID string, vars *scrape.Variables, clearOrdinal bool) bool {
 	if mediaID == "" {
-		return
+		return false
 	}
 	if source, ok := s.store.(mediaOrdinalReader); ok && !clearOrdinal {
 		ordinal, err := source.MediaOperatorOrdinal(ctx, mediaID)
 		if err != nil {
 			slog.Debug("identify: operator ordinal unavailable", "media", mediaID, "error", err)
-			return
+			return false
 		}
 		if ordinal != nil {
 			vars.Sequence, vars.Index = ordinal.Sequence, ordinal.Index
-			return
+			return false
 		}
 	}
 	source, ok := s.titles.(MediaOrdinalSource)
 	if !ok {
-		return
+		return true
 	}
 	sequence, index, err := source.ParsedMediaOrdinal(ctx, mediaID, pluginID)
 	if err != nil {
 		slog.Debug("identify: parser ordinal unavailable", "media", mediaID, "error", err)
-		return
+		return false
 	}
 	vars.Sequence, vars.Index = sequence, index
+	return sequence == ""
 }
 
 // effectiveOperatorOrdinal is the manual-tier ordinal the lookup used: the
@@ -785,7 +799,7 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 		}
 		if s.entities != nil && rev.Revision == latestRev {
 			if _, spec, specErr := s.spec(req.PluginID, req.ScraperID); specErr == nil && len(spec.EntityMaps) > 0 {
-				bundle, spec, result, lookupErr := s.lookup(ctx, req.PluginID, req.ScraperID, req.CandidateID, req.MediaID, audit.OperatorOrdinal, audit.Ordinal == "cleared")
+				bundle, spec, result, _, lookupErr := s.lookup(ctx, req.PluginID, req.ScraperID, req.CandidateID, req.MediaID, audit.OperatorOrdinal, audit.Ordinal == "cleared")
 				if lookupErr != nil {
 					return false, "", lookupErr
 				}
@@ -860,7 +874,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 			ctx = store.WithArtworkOwner(ctx, owner)
 		}
 	}
-	bundle, spec, result, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
+	bundle, spec, result, placed, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
 	if err != nil {
 		return hintLookupError{err}
 	}
@@ -893,7 +907,7 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		return fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
 	}
 	manual := s.effectiveOperatorOrdinal(ctx, mediaID, edit)
-	fields := identifiedMediaFields(bundle, spec, result)
+	fields := withPlacedOrdinal(identifiedMediaFields(bundle, spec, result), placed)
 	if committer, ok := s.store.(fixMatchCommitter); fix != nil && ok {
 		if _, err := committer.CommitFixMatch(ctx, mediaID, store.FixMatchCommit{
 			IdentificationCommit: store.IdentificationCommit{

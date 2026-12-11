@@ -3851,6 +3851,24 @@ func (t parserMediaTitles) ParsedMediaOrdinal(ctx context.Context, mediaID store
 	return parsed.Sequence, parsed.Index, nil
 }
 
+// ParsedMediaAbsoluteOrdinal is the plugin parser's absolute ordinal for the
+// Media item's primary file, read like ParsedMediaOrdinal (CORE-0362).
+func (t parserMediaTitles) ParsedMediaAbsoluteOrdinal(ctx context.Context, mediaID store.MediaID, pluginID string) (int, error) {
+	parser, ok := t.parsers[pluginID]
+	if !ok || parser == nil {
+		return 0, nil
+	}
+	file, err := t.store.PrimaryMediaFile(ctx, mediaID, metadataLibraryFilter)
+	if err != nil {
+		return 0, err
+	}
+	parsed, ok := parser.Parse(file.Path, scanpkg.ParseProbe{})
+	if !ok {
+		return 0, nil
+	}
+	return parsed.AbsoluteOrdinal, nil
+}
+
 // ParsedMediaHints is the plugin parser's named search hints for the Media
 // item's primary file, read the same unfiltered way as ParsedMediaTitle. The
 // probe is empty (embedded tags are not stored), so only hints the parser

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -231,15 +232,32 @@ func newFilmTVEpisodeOrder() *filmtvEpisodeOrder {
 }
 
 func (o *filmtvEpisodeOrder) ScorerFor(ctx context.Context, request identify.CandidateScoring) identify.MatchScorer {
-	if request.Parsed.AbsoluteOrdinal < 1 || request.Parsed.Sequence != "" || request.Candidate.ID == "" ||
-		request.LookupDocument == nil || !strings.Contains(request.Scraper.LookupTemplate, "embed=episodes") {
-		return nil
-	}
-	episodes := o.episodes(ctx, request)
+	episodes := o.order(ctx, request)
 	if len(episodes) == 0 {
 		return nil
 	}
 	return filmtv.NewScorer().WithAbsoluteOrder(episodes)
+}
+
+// PlaceAbsolute places the file on the season and episode the show's order
+// gives its absolute number, from the list ScorerFor cached for the show, so
+// the identified item files under its season (identify.AbsoluteOrdinalPlacer).
+func (o *filmtvEpisodeOrder) PlaceAbsolute(ctx context.Context, request identify.CandidateScoring) (string, int, bool) {
+	episode, ok := filmtv.AbsoluteEpisode(o.order(ctx, request), request.Parsed.AbsoluteOrdinal)
+	if !ok {
+		return "", 0, false
+	}
+	return strconv.Itoa(episode.Season), episode.Number, true
+}
+
+// order is the candidate show's episode order for an absolute-numbered parse,
+// nil when the parse or the scraper does not qualify.
+func (o *filmtvEpisodeOrder) order(ctx context.Context, request identify.CandidateScoring) []filmtv.EpisodeRef {
+	if request.Parsed.AbsoluteOrdinal < 1 || request.Parsed.Sequence != "" || request.Candidate.ID == "" ||
+		request.LookupDocument == nil || !strings.Contains(request.Scraper.LookupTemplate, "embed=episodes") {
+		return nil
+	}
+	return o.episodes(ctx, request)
 }
 
 // episodes returns the show's cached episode order, fetching it on a miss. A
