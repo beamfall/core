@@ -181,3 +181,36 @@ func (h *Handler) relatedMedia(ctx context.Context, scope auth.Scope, req reques
 	}
 	return resp, nil
 }
+
+// Similar Entities (CORE-3100): the Entities of an Entity's kind ranked by
+// the neighbors they share with it, read through the store with the acting
+// scope's Library filter, then annotated like the entity(id) related cards.
+const (
+	similarEntitiesDefaultLimit = 20
+	similarEntitiesMaxLimit     = 50
+)
+
+// similarEntities answers similarEntities(entityID, limit).
+func (h *Handler) similarEntities(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
+	entityID := store.EntityID(trimmedVariable(req, "entityID"))
+	if entityID == "" {
+		return nil, clientError("entityID is required")
+	}
+	filter := scope.LibraryFilter()
+	if _, err := h.store.Entity(ctx, entityID, filter); err != nil {
+		return nil, clientError("unknown entity")
+	}
+	limit := boundedIntVar(req, "limit", similarEntitiesDefaultLimit, similarEntitiesMaxLimit)
+	items, err := h.store.SimilarEntities(ctx, entityID, filter, limit)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.annotateCardsForProfile(ctx, scope.ProfileID, filter, items, false); err != nil {
+		return nil, err
+	}
+	resp := make([]SourceItem, len(items))
+	for i, item := range items {
+		resp[i] = h.sourceItem(item, scope.Revealed)
+	}
+	return resp, nil
+}

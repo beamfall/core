@@ -10,6 +10,7 @@ import {
   type FollowInfo,
   fetchEntity,
   fetchMediaForEntity,
+  fetchSimilarEntities,
   fetchSubscriptionEntries,
   fetchSubscriptionFollow,
   type SubscriptionEntry,
@@ -586,6 +587,20 @@ export function EntityPage() {
     };
   }, [similarFrom]);
 
+  // Any other Entity that is not a container (an artist, say) asks the server
+  // for same-kind Entities sharing its neighbors (CORE-3100). A failed read
+  // leaves the rail hidden.
+  const similarServerID =
+    entity && entity.id === entityId && entity.archetype !== "container" ? entity.id : "";
+  useEffect(() => {
+    if (!similarServerID) return;
+    const controller = new AbortController();
+    fetchSimilarEntities(similarServerID, SIMILAR_LIMIT, controller.signal)
+      .then((items) => setSimilar({ id: similarServerID, items }))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [similarServerID]);
+
   // Plays or resumes the next-up child with the container's order as the queue.
   function playNext() {
     if (!nextUp) return;
@@ -985,7 +1000,8 @@ export function EntityPage() {
           {/* An audio container names its people under the title instead. */}
           {people.length === 0 && <CastRow credits={groupCredits(groups.people, displayLocale)} />}
 
-          {/* Similar containers, ranked by shared categories and people (CORE-2512). */}
+          {/* Similar containers, ranked by shared categories and people (CORE-2512),
+              or similar Entities from the server (CORE-3100). */}
           {similarItems.length > 0 && (
             <RelatedGroup title={t("mediaDetailRelated")} items={similarItems} />
           )}

@@ -7,6 +7,7 @@ package conformance
 var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SearchEntitiesByName":                  {},
 	"EntitiesSharingNeighbors":              {},
+	"SimilarEntities":                       {},
 	"FollowedSubscriptions":                 {},
 	"FollowNotifications":                   {},
 	"CreateRequestNotification":             {},

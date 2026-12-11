@@ -7904,6 +7904,7 @@ var queryFields = map[string]bool{
 	"medialyrics":            true,
 	"relatedmedia":           true,
 	"similarmedia":           true, // CORE-3074: sonically similar Media
+	"similarentities":        true, // CORE-3100: same-kind Entities sharing neighbors
 	"mediarelations":         true,
 	"mediafields":            true,
 	"artworkcandidates":      true,

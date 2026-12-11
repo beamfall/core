@@ -611,6 +611,7 @@ var walkUpBlockedFields = map[string]bool{
 	"subscriptionentries": true,
 	"subscriptionfollow":  true,
 	"relatedmedia":        true,
+	"similarentities":     true,
 	"similarmedia":        true,
 }
 

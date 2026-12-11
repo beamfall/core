@@ -456,6 +456,27 @@ export async function fetchSimilarMedia(
   return data.similarMedia ?? [];
 }
 
+const SIMILAR_ENTITIES_QUERY =
+  "query SimilarEntities($entityID: String!, $limit: Int) { similarEntities(entityID: $entityID, limit: $limit) { id kind title summary artwork { poster } artworkSlots mediaClass year byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+
+/**
+ * SimilarEntities — Entities of an Entity's kind in its Library ranked by the
+ * neighbor Entities they share with it, reached directly or through their
+ * Media (CORE-3100). Empty when nothing is shared.
+ */
+export async function fetchSimilarEntities(
+  entityID: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<SourceItem[]> {
+  const data = await graphql<{ similarEntities: SourceItem[] | null }>(
+    SIMILAR_ENTITIES_QUERY,
+    { entityID, limit },
+    signal,
+  );
+  return data.similarEntities ?? [];
+}
+
 // --- Search ---------------------------------------------------------------
 
 const SEARCH_QUERY =

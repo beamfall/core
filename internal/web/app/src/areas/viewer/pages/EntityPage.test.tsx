@@ -9,6 +9,7 @@ import {
   fetchItemState,
   fetchMedia,
   fetchMediaForEntity,
+  fetchSimilarEntities,
   fetchSourceItems,
   fetchSubscriptionFollow,
   setFollow,
@@ -41,6 +42,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchItemState: vi.fn(),
   fetchMedia: vi.fn(),
   fetchMediaForEntity: vi.fn(),
+  fetchSimilarEntities: vi.fn(),
   fetchSourceItems: vi.fn(),
   fetchSubscriptionEntries: vi.fn(),
   fetchSubscriptionFollow: vi.fn(),
@@ -170,6 +172,7 @@ beforeEach(() => {
   vi.mocked(fetchMediaForEntity)
     .mockReset()
     .mockReturnValue(new Promise(() => {}));
+  vi.mocked(fetchSimilarEntities).mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -2086,5 +2089,45 @@ describe("EntityPage child search", () => {
 
     await userEvent.clear(box);
     expect(await screen.findByText("Child One")).toBeInTheDocument();
+  });
+});
+
+// feature:similar-entities (CORE-3100)
+describe("EntityPage similar Entities", () => {
+  const artist: EntityInfo = {
+    id: "e1",
+    kind: "artist",
+    archetype: "person",
+    title: "An Artist",
+    fields: [],
+  };
+
+  it("ends a non-container page with the server's similar Entities, hidden when there are none", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue(artist);
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([]);
+    vi.mocked(fetchSimilarEntities).mockResolvedValue([
+      { id: "a2", kind: "entity", title: "Close Artist" },
+      { id: "a3", kind: "entity", title: "Further Artist" },
+    ]);
+    renderEntity();
+    await act(async () => {});
+    await act(async () => {});
+
+    expect(fetchSimilarEntities).toHaveBeenCalledWith("e1", 20, expect.any(AbortSignal));
+    const rail = screen.getByRole("heading", { name: "Related" }).closest("section") as HTMLElement;
+    expect(
+      within(rail)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Close Artist", "Further Artist"]);
+
+    cleanup();
+    clearViewerCache();
+    vi.mocked(fetchSimilarEntities).mockResolvedValue([]);
+    renderEntity();
+    await act(async () => {});
+    await act(async () => {});
+    expect(screen.getByRole("heading", { level: 1, name: "An Artist" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Related" })).toBeNull();
   });
 });

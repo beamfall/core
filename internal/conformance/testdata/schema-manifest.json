@@ -2125,6 +2125,11 @@
     "tier": "admin"
   },
   {
+    "field": "similarentities",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "similarmedia",
     "effect": "read",
     "tier": "session"

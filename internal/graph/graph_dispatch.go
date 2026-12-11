@@ -739,6 +739,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"mediatracks":                        newFieldHandler("mediaTracks", "mediaTracks", fieldRead, roleSession, 9),
 	"medialyrics":                        newFieldHandler("mediaLyrics", "mediaLyrics", fieldRead, roleSession, 9),
 	"relatedmedia":                       newFieldHandler("relatedMedia", "relatedMedia", fieldRead, roleSession, 9),
+	"similarentities":                    newFieldHandler("similarEntities", "similarEntities", fieldRead, roleSession, 9),
 	"similarmedia":                       newFieldHandler("similarMedia", "similarMedia", fieldRead, roleSession, 9),
 	"mediarelations":                     newFieldHandler("mediaRelations", "mediaRelations", fieldRead, roleSession, 10),
 	"mergeentities":                      newFieldHandler("mergeEntities", "mergeEntities", fieldMutation, roleSession|roleManager, 110),
@@ -1216,6 +1217,12 @@ func dispatchFieldBlock009(dispatch *fieldDispatchContext) response {
 	if fields["similarmedia"] {
 		items, err := h.similarMedia(ctx, scope, req)
 		if resp := resolveField(dispatch, "similarmedia", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["similarentities"] {
+		items, err := h.similarEntities(ctx, scope, req)
+		if resp := resolveField(dispatch, "similarentities", items, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
