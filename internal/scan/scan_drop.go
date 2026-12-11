@@ -12,8 +12,12 @@ var sampleWord = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])sample(?:[^a-z0-9]|$)`)
 
 // dropReason reports why the walk leaves a video file out (CORE-0364): a
 // release sample, by its name or a Sample folder below the Library root, or
-// a file under Request.MinVideoBytes. Other classes are never dropped.
+// a file under Request.MinVideoBytes. Any file under the Library's minimum
+// file size is dropped whatever its class.
 func (s *scanWalkState) dropReason(path string, size int64) string {
+	if s.minFileBytes > 0 && size < s.minFileBytes {
+		return "below library minimum size"
+	}
 	if !videoExtensions[strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")] {
 		return ""
 	}
