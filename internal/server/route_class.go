@@ -139,6 +139,11 @@ var exactRouteClasses = map[string]AccessClass{
 	"GET /api/media/assets/":            AccessPrivateUI,
 	"GET /api/media/subtitle/":          AccessPrivateUI,
 	"GET /api/media/sidecar/":           AccessPrivateUI,
+	// Device upload grants (CORE-3807): minted, listed and revoked by an Admin
+	// Session; the grant itself is read only by the /api/media/uploads routes.
+	"POST /api/media/upload-grants":        AccessPrivateUI,
+	"GET /api/media/upload-grants":         AccessPrivateUI,
+	"DELETE /api/media/upload-grants/{id}": AccessPrivateUI,
 	// Per-Profile subtitle preference writes. They persist
 	// viewer state behind a Profile session, exactly like the moderation
 	// report/block writes above, so they are private-UI rather than public-v1 or

@@ -1249,6 +1249,36 @@ func (s *Service) EndAdminSession(ctx context.Context, scope Scope) error {
 	return s.store.SetSessionAdminUntil(ctx, scope.SessionID, time.Time{})
 }
 
+// AdminAuthorityStamp identifies the standing admin authority behind scope,
+// apart from its Admin Session window: an adult Profile that is the designated
+// owner (or any adult while none is designated), the Device's effective role
+// and the stored admin credential. Each change the store treats as revoking
+// open Admin Session windows (a password reset, ownership moving off the
+// Profile, demoting or player-binding the Device) changes the stamp, so a
+// capability minted under an Admin Session can outlive the window lapsing but
+// not those revocations. It is empty when scope could not hold admin at all.
+func (s *Service) AdminAuthorityStamp(ctx context.Context, scope Scope) (string, error) {
+	if scope.Profile != store.ProfileAdult || scope.ProfileID == "" {
+		return "", nil
+	}
+	designated, err := s.store.OwnerDesignated(ctx)
+	if err != nil {
+		return "", err
+	}
+	if designated {
+		isOwner, err := s.store.ProfileIsOwner(ctx, scope.ProfileID)
+		if err != nil || !isOwner {
+			return "", err
+		}
+	}
+	credential, err := s.store.AdminCredentialStamp(ctx)
+	if err != nil || credential == "" {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(string(scope.ProfileID) + "\x00" + string(scope.DeviceRole) + "\x00" + credential))
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // adminAttemptKey keys the admin re-auth lane by Profile, not session:
 // renewal mints a new session ID on demand and a Manager can mint pairing
 // codes for new Devices, so a session or device key would let a holder of a

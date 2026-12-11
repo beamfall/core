@@ -98,6 +98,10 @@ type Server struct {
 	library       LibrarySizeProvider
 	relayMetrics  RelayMetricsProvider
 	publicMetrics bool
+	// deviceGrants holds the upload-only grants an Admin Session mints for its
+	// own Device and one Library, so a photo import outlives the admin window
+	// (CORE-3807).
+	deviceGrants *deviceUploadGrants
 	// metricsScrapeDigest is the SHA-256 of this run's /metrics scrape
 	// credential; nil means none was established, which refuses every bearer.
 	metricsScrapeDigest []byte
@@ -300,6 +304,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 		mux:             http.NewServeMux(),
 		accessClasses:   make(map[string]AccessClass),
 		uploadGrants:    newBackupUploadGrants(time.Now),
+		deviceGrants:    newDeviceUploadGrants(time.Now),
 		ffmpegSourceDir: ffmpegSourceDir,
 		manifest:        manifests,
 		playback:        playbackInfo,
@@ -420,6 +425,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	// from the JSON-Content-Type check below, mirroring "/v1/backups/media".
 	s.handle(http.MethodPost, artworkUploadPattern, reveal.ContentJSON, s.uploadArtwork)
 	s.registerMediaUploadRoutes()
+	s.registerDeviceUploadGrantRoutes()
 	s.handle(http.MethodPost, profilePictureUploadPattern, reveal.ContentJSON, s.uploadProfilePicture)
 	s.handle(http.MethodDelete, profilePicturePattern, reveal.ContentJSON, s.deleteProfilePicture)
 	s.handle(http.MethodGet, profilePicturePattern, reveal.ContentBytes, s.profilePicture)
