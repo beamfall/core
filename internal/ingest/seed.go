@@ -251,10 +251,10 @@ func (s *Seeder) commit(ctx context.Context, libraryID store.LibraryID, dir stri
 	if err != nil {
 		return 0, outcome, err
 	}
-	if _, busy := s.poller.inflight.LoadOrStore(subscription.ID, struct{}{}); busy {
+	if !s.claimSeed(subscription.ID) {
 		return 0, outcome, nil
 	}
-	defer s.poller.inflight.Delete(subscription.ID)
+	defer s.poller.continuePoll(subscription.ID, false)
 	entries, err := st.SubscriptionEntries(ctx, subscription.ID)
 	if err != nil {
 		return 0, outcome, err
@@ -629,4 +629,20 @@ func SeedHandler(s *Seeder) jobs.Handler {
 			"folders", len(report.Folders), "settled", report.Settled, "pending", pending, "associated", report.Associated)
 		return jobs.Result{}, nil
 	}
+}
+
+// claimSeed takes the poller's in-flight guard for id without asking a poll
+// that holds it to run again; continuePoll(id, false) releases it.
+func (s *Seeder) claimSeed(id store.SubscriptionID) bool {
+	p := s.poller
+	p.inflightMu.Lock()
+	defer p.inflightMu.Unlock()
+	if _, busy := p.inflight[id]; busy {
+		return false
+	}
+	if p.inflight == nil {
+		p.inflight = map[store.SubscriptionID]bool{}
+	}
+	p.inflight[id] = false
+	return true
 }
