@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/beamfall/plugin-sdk"
@@ -102,6 +104,14 @@ type CreatedLibraryInfo struct {
 // leaves such a Library without folders.
 func (h *Handler) SetLibraryMediaDir(dir string) {
 	h.libraryMediaDir = dir
+}
+
+// SetLibrarySetupHooks wires compiled plugin values keyed by plugin ID. Core
+// finds a plugin's optional sdk.LibrarySetupValidator and
+// sdk.LibrarySetupApplier by type assertion, as it finds LiveSourceProvider
+// (ADR-0248 D3).
+func (h *Handler) SetLibrarySetupHooks(hooks map[string]any) {
+	h.librarySetupHooks = maps.Clone(hooks)
 }
 
 // libraryTypes lists the library types of every visible plugin, in plugin
@@ -212,6 +222,9 @@ type librarySetupPlan struct {
 	// liveSource is the provider config for a live-source plugin, or nil.
 	liveSource *LiveSourceConfig
 	feeds      []librarySetupFeed
+	// applyInput is the setup without its secret fields, for the plugin's
+	// optional applier.
+	applyInput sdk.LibrarySetupInput
 }
 
 // librarySetupFeed is one address of a feed type's url-list field.
@@ -241,9 +254,10 @@ func setupRefusedError(refusals []sdk.LibrarySetupRefusal) error {
 }
 
 // planLibrarySetup resolves createLibrary's libraryType and validates its
-// setup input before anything is created (ADR-0248 D4/D5). Refusals come back
-// as one client error that names fields and codes only.
-func (h *Handler) planLibrarySetup(scope auth.Scope, pluginID string, bundle plugin.Bundle, hasBundle bool, typeID, familyScope string, roots []string, req request) (*librarySetupPlan, error) {
+// setup input before anything is created (ADR-0248 D4/D5), last through the
+// plugin's optional validator. Refusals come back as one client error that
+// names fields and codes only.
+func (h *Handler) planLibrarySetup(ctx context.Context, scope auth.Scope, pluginID string, bundle plugin.Bundle, hasBundle bool, typeID, familyScope string, roots []string, req request) (*librarySetupPlan, error) {
 	if typeID == "" {
 		return nil, clientError("setup requires a libraryType")
 	}
@@ -333,6 +347,12 @@ func (h *Handler) planLibrarySetup(scope auth.Scope, pluginID string, bundle plu
 	if len(refusals) > 0 {
 		return nil, setupRefusedError(sdk.SanitizeLibrarySetupRefusals(spec.Setup, refusals))
 	}
+	if validator, ok := h.librarySetupHooks[pluginID].(sdk.LibrarySetupValidator); ok {
+		if refused := validator.ValidateLibrarySetup(ctx, spec.ID, input); len(refused) > 0 {
+			return nil, setupRefusedError(sdk.SanitizeLibrarySetupRefusals(spec.Setup, refused))
+		}
+	}
+	plan.applyInput = input.NonSecret(spec.Setup)
 	return plan, nil
 }
 
@@ -493,6 +513,32 @@ func (h *Handler) followLibrarySetupFeeds(ctx context.Context, scope auth.Scope,
 		refusals = append(refusals, sdk.LibrarySetupRefusal{Field: feed.field, Index: feed.index, Code: sdk.SetupRefusalRejected})
 	}
 	return setupRefusalInfos(sdk.SanitizeLibrarySetupRefusals(plan.spec.Setup, refusals))
+}
+
+// applyLibrarySetupHook hands a created Library's setup, without its secret
+// fields, to the plugin's optional LibrarySetupApplier (ADR-0248 D3). What
+// the applier refuses is reported and the Library kept. A failed call refuses
+// every value it was given; its error stays out of the response and the log.
+func (h *Handler) applyLibrarySetupHook(ctx context.Context, pluginID string, library store.LibraryID, plan *librarySetupPlan, roots []string) []LibrarySetupRefusalInfo {
+	applier, ok := h.librarySetupHooks[pluginID].(sdk.LibrarySetupApplier)
+	if !ok {
+		return nil
+	}
+	input := plan.applyInput
+	input.Folders = slices.Clone(roots)
+	result, err := applier.ApplyLibrarySetup(ctx, string(library), plan.spec.ID, input)
+	refused := result.Refused
+	if err != nil {
+		slog.Warn("library setup applier failed", "plugin", pluginID, "library", library, "type", plan.spec.ID)
+		refused = make([]sdk.LibrarySetupRefusal, 0, len(input.Values)+1)
+		for _, value := range input.Values {
+			refused = append(refused, sdk.LibrarySetupRefusal{Field: value.Name, Index: -1, Code: sdk.SetupRefusalRejected})
+		}
+		if len(refused) == 0 {
+			refused = append(refused, sdk.LibrarySetupRefusal{Field: sdk.SetupFieldFolders, Index: -1, Code: sdk.SetupRefusalRejected})
+		}
+	}
+	return setupRefusalInfos(sdk.SanitizeLibrarySetupRefusals(plan.spec.Setup, refused))
 }
 
 func setupRefusalInfos(refusals []sdk.LibrarySetupRefusal) []LibrarySetupRefusalInfo {
