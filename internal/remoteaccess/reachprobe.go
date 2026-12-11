@@ -30,6 +30,15 @@ import (
 // outside clients could connect, so with an active mapping a refused or
 // timed-out direct probe reports hairpin_unverified rather than claiming the
 // port is closed.
+//
+// When the relay carrier is connected the direct path is first tested from
+// outside (CORE-2030): the relay dials the mapped external address and port
+// and sends the same nonce-only ClientHello. The relay dials only the
+// requesting connection's own public address, so this opens no new inbound
+// exposure, and it reports only whether the connection opened; this server
+// decides by whether its listener saw the nonce. A pass is Method
+// relay_dial_back. When the relay cannot run the probe (an older relay, a
+// target it refuses, rate limiting) the gateway loopback check runs instead.
 
 // Reachability paths.
 const (
@@ -42,6 +51,9 @@ const (
 const (
 	ReachMethodGatewayLoopback = "gateway_loopback"
 	ReachMethodRelay           = "relay"
+	// ReachMethodRelayDialBack: the relay dialed the mapped port from
+	// outside the network, so a pass is verified from outside.
+	ReachMethodRelayDialBack = "relay_dial_back"
 )
 
 // Reachability reason codes, a closed vocabulary the Console localizes.
@@ -179,7 +191,14 @@ type ReachInputs struct {
 	RelayConfigured bool
 	RelayConnected  bool
 	RelayPublicHost string
+	// DialBack, when set, asks the relay to dial the mapped port from
+	// outside. Nil when no relay carrier is connected.
+	DialBack DialBackFunc
 }
+
+// DialBackFunc asks the relay to dial target and offer only nonce as ALPN,
+// returning the relay's RelayReach* status (RelayClient.DialBackProbe).
+type DialBackFunc func(ctx context.Context, target netip.AddrPort, nonce string) (string, error)
 
 // Check probes both paths concurrently.
 func (p *ReachProber) Check(ctx context.Context, in ReachInputs) ReachReport {
@@ -188,7 +207,7 @@ func (p *ReachProber) Check(ctx context.Context, in ReachInputs) ReachReport {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		report.Direct = p.checkDirect(ctx, in.Mapping)
+		report.Direct = p.checkDirect(ctx, in.Mapping, in.DialBack)
 	}()
 	go func() {
 		defer wg.Done()
@@ -198,7 +217,7 @@ func (p *ReachProber) Check(ctx context.Context, in ReachInputs) ReachReport {
 	return report
 }
 
-func (p *ReachProber) checkDirect(ctx context.Context, m PortMapStatus) ReachVerdict {
+func (p *ReachProber) checkDirect(ctx context.Context, m PortMapStatus, dialBack DialBackFunc) ReachVerdict {
 	v := ReachVerdict{Path: ReachPathDirect}
 	if m.State != PortMapMapped || m.ExternalPort == 0 {
 		v.Reason = ReachReasonNotMapped
@@ -213,8 +232,16 @@ func (p *ReachProber) checkDirect(ctx context.Context, m PortMapStatus) ReachVer
 		v.Reason = ReachReasonDoubleNAT
 		return v
 	}
+	target := netip.AddrPortFrom(addr, m.ExternalPort)
+	if dialBack != nil {
+		if reachable, reason, ok := p.probeDialBack(ctx, target, dialBack); ok {
+			v.Method = ReachMethodRelayDialBack
+			v.Reachable, v.Reason = reachable, reason
+			return v
+		}
+	}
 	v.Method = ReachMethodGatewayLoopback
-	v.Reachable, v.Reason = p.Probe(ctx, netip.AddrPortFrom(addr, m.ExternalPort).String(), addr.String())
+	v.Reachable, v.Reason = p.Probe(ctx, target.String(), addr.String())
 	if v.Reason == ReachReasonTimeout || v.Reason == ReachReasonConnectionRefused {
 		v.Reason = ReachReasonHairpinUnverified
 	}
@@ -290,6 +317,44 @@ func (p *ReachProber) Probe(ctx context.Context, addr, serverName string) (bool,
 		return false, ReachReasonTimeout
 	}
 	return false, ReachReasonWrongResponder
+}
+
+// probeDialBack asks the relay to probe target from outside. ok is false when
+// the relay could not run the probe, so the caller falls back to the gateway
+// loopback check.
+func (p *ReachProber) probeDialBack(ctx context.Context, target netip.AddrPort, dialBack DialBackFunc) (reachable bool, reason string, ok bool) {
+	nonce, err := reachNonce()
+	if err != nil {
+		return false, "", false
+	}
+	seen, done := p.responder.register(nonce)
+	defer done()
+	ctx, cancel := context.WithTimeout(ctx, relayReachHandshakeBound)
+	defer cancel()
+	status, err := dialBack(ctx, target, nonce)
+	if err != nil {
+		return false, "", false
+	}
+	switch status {
+	case RelayReachConnected:
+		// The relay reports once its ClientHello is answered; the responder
+		// records the nonce before it aborts, so a short grace covers the
+		// scheduling between the two.
+		grace := time.NewTimer(reachAlertGrace)
+		defer grace.Stop()
+		select {
+		case <-seen:
+			return true, "", true
+		case <-grace.C:
+			return false, ReachReasonWrongResponder, true
+		}
+	case RelayReachRefused:
+		return false, ReachReasonConnectionRefused, true
+	case RelayReachTimeout:
+		return false, ReachReasonTimeout, true
+	default:
+		return false, "", false
+	}
 }
 
 func dialReason(err error) string {

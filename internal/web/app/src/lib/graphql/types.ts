@@ -1640,9 +1640,10 @@ export interface ReachabilityVerdict {
   path: string;
   reachable: boolean;
   /**
-   * How the probe was sent, when one ran: gateway_loopback (direct path, from
-   * inside the network through the router's NAT hairpin, so a pass is not an
-   * outside test) or relay.
+   * How the probe was sent, when one ran: relay_dial_back (direct path, the
+   * relay dialed the mapped port from outside the network), gateway_loopback
+   * (direct path, from inside the network through the router's NAT hairpin, so
+   * a pass is not an outside test) or relay.
    */
   method?: string;
   /** Reason code when unreachable; hairpin_unverified means unknown, not closed. */

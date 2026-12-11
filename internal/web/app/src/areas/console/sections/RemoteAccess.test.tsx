@@ -321,6 +321,27 @@ describe("PortMapping (CORE-1969)", () => {
     expect(relay).not.toHaveTextContent("router’s loopback");
   });
 
+  it("labels a relay dial-back pass as verified from outside", async () => {
+    setRemoteAccess({
+      ...mapped,
+      reachability: {
+        checkedAt: "2030-01-02T01:04:05Z",
+        verdicts: [
+          { path: "direct", reachable: true, method: "relay_dial_back" },
+          { path: "relay", reachable: true, method: "relay" },
+        ],
+      },
+    });
+    renderStatus();
+
+    const direct = await screen.findByTestId("reach-direct");
+    expect(direct).toHaveTextContent("Reachable");
+    expect(direct).toHaveTextContent(
+      "Verified from outside your network: the relay connected to the mapped port.",
+    );
+    expect(direct).not.toHaveTextContent("router’s loopback");
+  });
+
   it("explains a refused mapping with the reason and router code", async () => {
     setRemoteAccess({
       ...lanOnly,

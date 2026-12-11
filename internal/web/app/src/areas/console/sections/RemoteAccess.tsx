@@ -564,6 +564,11 @@ export function PortMapping({
                         {t("reachabilityMethodGatewayLoopback")}
                       </p>
                     )}
+                    {verdict.reachable && verdict.method === "relay_dial_back" && (
+                      <p className="text-xs text-muted-foreground">
+                        {t("reachabilityMethodRelayDialBack")}
+                      </p>
+                    )}
                     {!verdict.reachable && verdict.reason && (
                       <p className="text-xs text-muted-foreground">
                         {why ? t(why) : ""} <span className="console-mono">{verdict.reason}</span>

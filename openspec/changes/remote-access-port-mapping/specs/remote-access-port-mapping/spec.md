@@ -97,7 +97,7 @@ through the relay's public host, so the relay forwards the probe byte-blind.
 ### Requirement: Loopback-limited direct verdict
 
 The direct probe runs from inside the network through the gateway's loopback (NAT hairpin). Each
-verdict whose probe ran SHALL name its method, `gateway_loopback` or `relay`, and the Console SHALL
+verdict whose probe ran SHALL name its method, `relay_dial_back`, `gateway_loopback` or `relay`, and the Console SHALL
 say a direct pass was checked through the router's loopback, not from outside.
 
 #### Scenario: Direct pass is labelled
@@ -105,6 +105,21 @@ say a direct pass was checked through the router's loopback, not from outside.
 - **WHEN** the direct probe reaches the server's listener
 - **THEN** the verdict has method `gateway_loopback`
 - **AND** the Console says it was checked from inside the network through the router's loopback
+
+### Requirement: Direct verdict verified from outside by relay dial-back
+
+When the relay carrier is connected, the direct path SHALL first be tested from outside: the server
+asks the relay to dial its mapped external address and port with the nonce-only ClientHello
+(CORE-2030). The relay SHALL dial only the requesting connection's own public source address and
+SHALL rate-limit requests. A pass SHALL carry method `relay_dial_back` and the Console SHALL say it
+was verified from outside. When the relay cannot run the probe (an older relay, a refused target,
+rate limiting), the gateway loopback check SHALL run instead.
+
+#### Scenario: Relay dial-back reaches the mapped port
+
+- **WHEN** the relay is connected and its dial-back reaches the server's listener with the nonce
+- **THEN** the direct verdict is reachable with method `relay_dial_back`
+- **AND** the Console says it was verified from outside the network
 
 ### Requirement: Unverified direct verdict without hairpin
 
