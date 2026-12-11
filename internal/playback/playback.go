@@ -379,7 +379,6 @@ type InfoResponse struct {
 	// preset. It is optional on the wire because a server older than 3.24.0
 	// sends none and the client then uses its compiled preset (ADR-0246);
 	// omitempty marks that and never omits a struct value.
-	// The next block carries none; the next item resolves when it starts.
 	PlayerSpec playerspec.ResolvedPlayerSpec `json:"playerSpec,omitempty"`
 	// Next is the ahead-of-time decision for the declared next queue item.
 	// Omitted whenever the next item cannot be served — an item the scope
@@ -615,6 +614,12 @@ type NextInfo struct {
 	// AudioQuality mirrors InfoResponse.AudioQuality for the declared next
 	// item, so a queue knows ahead of the handoff whether it stays lossless.
 	AudioQuality *AudioQuality `json:"audioQuality,omitempty"`
+	// PlayerSpec is the next item's own resolution (ADR-0246 §4.3), from the
+	// next decision's facts under this request's client and Profile, so a
+	// gapless or auto-advanced handoff renders the next item's player shape
+	// without waiting for its playback info (CORE-3897). A server older than
+	// 3.29.0 sends none.
+	PlayerSpec *playerspec.ResolvedPlayerSpec `json:"playerSpec,omitempty"`
 }
 
 // StreamChoice is one playable stream option.
@@ -1081,6 +1086,8 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 				AudioQuality:  next.audioQuality,
 			}
 			s.describeNext(ctx, scope, next.media, resp.Next)
+			nextSpec := resolvePlayerSpec(s.playerSpecInput(ctx, scope, req, policy, next))
+			resp.Next.PlayerSpec = &nextSpec
 		}
 	}
 	return resp, nil

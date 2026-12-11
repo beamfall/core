@@ -210,3 +210,22 @@ Audio is exempt here because the autoplay came from the host preset, not from a
 plugin or library. The client then re-checks its managed Profile policy, as it does
 for a server-sent spec. `TestStillWatchingPromptIsAResolutionOutput` in
 `internal/playerspec` pins the rule against the resolver.
+
+### 3. The next block carries the next item's spec
+
+From client-core-wire 3.29.0, `next.playerSpec` holds the next item's own
+`ResolvedPlayerSpec`. Core resolves it from the next decision's facts, under the same
+request's rendering capabilities and Profile, just as `playerSpec` is resolved for the
+main item. This amends the ADR-0246 §4.3 bullet that gave the next block no spec. The
+next item still gets a fresh resolution when its play starts. What changes is the
+handoff: a gapless or auto-advanced switch to an item of another shape, such as a
+podcast after a music track, renders the next item's transport at once.
+
+- At the handoff, render `next.playerSpec`. When the next item's own playback info
+  arrives, switch to its `playerSpec` if `ref.digest` differs. The facts are the same,
+  so the digest usually matches.
+- A 3.24.0 to 3.28.x server sends `playerSpec` but no `next.playerSpec`. Before the
+  handoff there, the client calls `POST /api/player-spec/resolve` with
+  `next.mediaID`. That call opens no session and uses catalog facts. If it fails, the
+  client keeps the current spec until the next item's playback info arrives.
+- `TestInfoResolvesTheNextItemsOwnPlayerSpec` in `internal/playback` pins this.
