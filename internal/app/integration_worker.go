@@ -435,6 +435,10 @@ type integrationManager struct {
 	// build finishes a worker deferred at startup because it was disabled or
 	// its plugin deactivated; nil once the worker is built.
 	build func(context.Context) (*integrationManager, error)
+	// extensions is the broker wiring shared by every worker of this server;
+	// a worker rewires itself through it when a generation launches with a
+	// manifest it was not wired for at startup.
+	extensions *integrationExtensionWiring
 
 	mu         sync.Mutex
 	supervisor *integrationhost.Supervisor
@@ -545,6 +549,12 @@ func buildIntegrationManager(ctx context.Context, st *store.Store, plugins *plug
 }
 
 func wireIntegrationExtensions(ctx context.Context, st *store.Store, order []string, workers map[string]*integrationManager, logger *slog.Logger) error {
+	wiring := &integrationExtensionWiring{st: st, workers: workers}
+	for _, m := range workers {
+		if m != nil {
+			m.extensions = wiring
+		}
+	}
 	var hasExtensions bool
 	manifestByID := make(map[string]plugin.PackageManifest, len(workers))
 	for _, id := range order {
@@ -597,7 +607,7 @@ func wireIntegrationExtensions(ctx context.Context, st *store.Store, order []str
 		acceptedChildren = append(acceptedChildren, m.manifest)
 	}
 
-	broker := integrationhost.NewLocalExtensionBroker()
+	broker := wiring.ensureBroker()
 	slotsByKey := make(map[string]plugin.ExtensionPointSpec)
 	for _, id := range order {
 		m := workers[id]

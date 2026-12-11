@@ -230,6 +230,9 @@ func (m *integrationManager) reloadArtifact(ctx context.Context, artifactSHA256 
 	m.permissions = permissions
 	m.manifestBinding = manifestBinding
 	m.mu.Unlock()
+	if err := m.rewireExtensions(); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -259,6 +262,9 @@ func (m *integrationManager) completeDeferredBuild(ctx context.Context) (bool, e
 	m.manifestBinding = built.manifestBinding
 	m.build = nil
 	m.mu.Unlock()
+	if err := m.rewireExtensions(); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -269,20 +275,22 @@ func (m *integrationManager) runGeneration(ctx context.Context) (result error) {
 	deps := m.deps // setArtworkWriter writes it under mu
 	// reloadArtifact swaps these under mu after an applied update.
 	artifact, permissions, manifestBinding := m.artifact, m.permissions, m.manifestBinding
+	// rewireExtensions swaps these under mu for the launching manifest.
+	broker, attenuatedGrant := m.extensionBroker, m.attenuatedGrant
 	m.mu.Unlock()
 	var grantSource integrationhost.GrantSource = integrationGrantStore{
 		st: m.st, declaredPermissions: permissions, manifestBinding: manifestBinding,
 	}
-	if m.attenuatedGrant != nil {
-		grantSource = m.attenuatedGrant
+	if attenuatedGrant != nil {
+		grantSource = attenuatedGrant
 	}
 	host := integrationhost.NewHost(m.pluginID, deps, grantSource, time.Now)
 	sup := integrationhost.NewSupervisor(m.pluginID, artifact, host, m.logger, time.Now)
 	sup.SetHardeningShim(m.shimPath)
 	sup.SetGenerationLease(lease)
-	if m.extensionBroker != nil {
-		m.extensionBroker.SetInvoker(m.pluginID, sup)
-		defer m.extensionBroker.SetInvoker(m.pluginID, nil)
+	if broker != nil {
+		broker.SetInvoker(m.pluginID, sup)
+		defer broker.SetInvoker(m.pluginID, nil)
 	}
 
 	m.mu.Lock()

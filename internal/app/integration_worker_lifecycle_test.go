@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/integrationhost"
+	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -299,5 +301,85 @@ func TestIntegrationWorkerDisabledAtBootLaunchesOnceEnabled(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("manager did not stop")
+	}
+}
+
+func TestIntegrationWorkerRewiresExtensionsForReloadedManifest(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	fixture, err := os.ReadFile(filepath.Join("..", "plugin", "testdata", "package-integration.json")) // #nosec G304 -- fixed test fixture path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentManifest, err := plugin.ParsePackageManifest(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentManifest.ID = "parent-ext"
+	parentManifest.ExtensionPoints = []plugin.ExtensionPointSpec{{
+		ID: "slot", Interface: "beamfall.media.slot", APIFloor: "1.0.0", APICeiling: "2.0.0",
+		DisplayName: plugin.L("Slot"), PermissionCeiling: []string{integrationhost.PermStatusWrite},
+		MaxChildren: 1, MaxPayloadBytes: 4096, CallTimeoutSeconds: 5, MaxConcurrentCalls: 2,
+	}}
+	const childID = "child-ext"
+	parent := &integrationManager{
+		st: st, pluginID: parentManifest.ID, manifest: parentManifest, hasManifest: true,
+		permissions: []string{integrationhost.PermStatusWrite},
+	}
+	// The child's boot generation declares no extension, so startup leaves it unwired.
+	child := &integrationManager{
+		st: st, pluginID: childID, lifecycle: integrationLifecycle(st),
+		artifact: integrationhost.Artifact{PluginID: childID, VerifiedSHA256: "boot"},
+	}
+	workers := map[string]*integrationManager{parent.pluginID: parent, childID: child}
+	if err := wireIntegrationExtensions(ctx, st, []string{parent.pluginID, childID}, workers, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if child.extensionBroker != nil {
+		t.Fatal("child without extension declarations was wired at boot")
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal(fixture, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["id"] = childID
+	doc["extends"] = []map[string]any{{
+		"parentPluginID": parent.pluginID, "extensionPointID": "slot", "interface": "beamfall.media.slot",
+		"interfaceVersion": "1.5.0", "requestedPermissions": []string{integrationhost.PermStatusWrite},
+	}}
+	childRaw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("child worker v2")
+	sum := sha256.Sum256(content)
+	digest := hex.EncodeToString(sum[:])
+	objectPath := filepath.Join(st.IntegrationArtifactRoot(), "sha256", digest)
+	if err := os.MkdirAll(filepath.Dir(objectPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(objectPath, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(integrationhost.VerifiedUpdateManifestPath(objectPath), childRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
+		PluginID: childID, Version: "2.0", State: "installed", ArtifactSHA256: digest,
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	ready, err := child.reloadArtifact(ctx, digest)
+	if err != nil || !ready {
+		t.Fatalf("reloadArtifact ready=%v err=%v", ready, err)
+	}
+	if child.extensionBroker == nil || child.attenuatedGrant == nil {
+		t.Fatal("updated child generation launches without extension wiring from its new manifest")
+	}
+	bindings, err := parent.deps.Extensions.ListExtensions(ctx, parent.pluginID)
+	if err != nil || len(bindings) != 1 || bindings[0].ChildPluginID != childID {
+		t.Fatalf("parent bindings = %+v (err=%v), want %s", bindings, err, childID)
 	}
 }
