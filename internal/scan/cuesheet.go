@@ -42,7 +42,7 @@ func readCueSheetFile(cuePath string) ([]byte, bool, error) {
 	if info.Size() > maxCueSheetBytes {
 		return nil, true, fmt.Errorf("cue sheet exceeds %d bytes", maxCueSheetBytes)
 	}
-	f, err := os.Open(cuePath)
+	f, err := os.Open(cuePath) // #nosec G304 -- sibling of a scanned library file
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
