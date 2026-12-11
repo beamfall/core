@@ -281,8 +281,13 @@ const (
 // markMissingIfPlausible runs the post-walk missing pass only when the walk
 // result is believable, after the caller has validated root readability.
 // A root that walked no media files while it still has present rows, or a
-// pass tripping the missing-ratio guard, skips marking with a warning.
+// pass tripping the missing-ratio guard, skips marking with a warning. Paths
+// the walk could not verify were kept present as it went (keepPresent).
 func (s *scanWalkState) markMissingIfPlausible(scanStarted time.Time) error {
+	if s.keepPresentFailed.Load() {
+		slog.Warn("scan: not marking files missing", "library", string(s.req.LibraryID), "root", s.req.Root, "reason", "an unverified path could not be kept present")
+		return nil
+	}
 	present, stale, err := s.presentFilesUnderRoot(scanStarted)
 	if err != nil {
 		return err

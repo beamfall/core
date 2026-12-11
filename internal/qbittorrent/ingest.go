@@ -256,6 +256,7 @@ func (i *Ingestor) Run(ctx context.Context) (RunResult, error) {
 	if err != nil {
 		return result, err
 	}
+	var ledgerErr error
 	for _, item := range items {
 		if runCtx.Err() != nil {
 			if errors.Is(context.Cause(runCtx), errGenerationRetired) {
@@ -268,24 +269,31 @@ func (i *Ingestor) Run(ctx context.Context) (RunResult, error) {
 		}
 		libraryID, routed := routing[item.Category]
 		if !routed {
-			i.recordUnrouted(item)
+			if err := i.recordUnrouted(item); err != nil {
+				ledgerErr = err
+				break
+			}
 			result.Unrouted++
 			continue
 		}
-		libraryID, armed, outcome := i.importItem(runCtx, item, libraryID, guard)
+		libraryID, armed, outcome, err := i.importItem(runCtx, item, libraryID, guard)
+		if armed {
+			result.ScansArmed[libraryID] = true
+		}
+		if err != nil {
+			// The outcome could not be recorded: stop the pass and fail it,
+			// so the torrent is retried rather than taken as done.
+			result.Errors++
+			ledgerErr = err
+			break
+		}
 		switch outcome {
 		case OutcomeImported:
 			result.Imported++
-			if armed {
-				result.ScansArmed[libraryID] = true
-			}
 		case OutcomeAlreadyInCatalog:
 			result.Skipped++
 		case OutcomeError:
 			result.Errors++
-			if armed {
-				result.ScansArmed[libraryID] = true
-			}
 		}
 	}
 	// One scan per Library that received files (deduped by the scan substrate).
@@ -298,6 +306,9 @@ func (i *Ingestor) Run(ctx context.Context) (RunResult, error) {
 		if err := i.scan.EnqueueScan(runCtx, libraryID, root); err != nil {
 			i.logger.WarnContext(runCtx, "qbittorrent: scan enqueue failed", "library", string(libraryID))
 		}
+	}
+	if ledgerErr != nil {
+		return result, fmt.Errorf("qbittorrent: record ingest outcome: %w", ledgerErr)
 	}
 	return result, nil
 }
@@ -342,45 +353,45 @@ func (i *Ingestor) fingerprintPayload(ctx context.Context, path string, admitted
 // importItem relocates an item's media-bearing files into the target Library's
 // Incoming Folder, skipping fingerprint duplicates, and records the
 // outcome. It returns the Library, whether at least one file landed (so a scan
-// should be armed), and the recorded outcome.
+// should be armed), the recorded outcome, and an error only when the ledger
+// could not record it.
 //
 // Containment: the endpoint-nominated ContentPath must confine
 // to an approved download root before ANY payload work — no stat/fingerprint
 // of an unconfined path — and each resolved file re-confines (with the
 // no-follow leaf check) immediately before its fingerprint/link/sidecar step.
-func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.LibraryID, guard rootGuard) (store.LibraryID, bool, Outcome) {
+func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.LibraryID, guard rootGuard) (store.LibraryID, bool, Outcome, error) {
 	if !guard.confinesPath(item.ContentPath) {
 		detail := "content path outside approved download roots"
 		if len(guard.approved) == 0 {
 			detail = "no approved download roots configured"
 		}
-		i.recordError(item, libraryID, detail)
-		return libraryID, false, OutcomeError
+		return libraryID, false, OutcomeError, i.recordError(item, libraryID, detail)
 	}
 	incoming, err := i.incomingFolder(ctx, libraryID)
 	if err != nil {
-		i.recordError(item, libraryID, "library root unavailable")
-		return libraryID, false, OutcomeError
+		return libraryID, false, OutcomeError, i.recordError(item, libraryID, "library root unavailable")
 	}
 	mediaFiles, err := i.mediaFilesFor(ctx, item)
 	if err != nil {
-		i.recordError(item, libraryID, "payload unreadable")
-		return libraryID, false, OutcomeError
+		return libraryID, false, OutcomeError, i.recordError(item, libraryID, "payload unreadable")
 	}
 	if len(mediaFiles) == 0 {
 		// No media-bearing files (samples/junk stay with the seed, §5). Mark
 		// processed so it is not re-examined every pass; report as unrouted-ish
 		// via an error-free skip recorded as already-in-catalog would mislead,
 		// so record an informational error-free entry.
-		i.ledger.Record(StatusEntry{
+		if err := i.ledger.Record(StatusEntry{
 			TorrentHash: item.ID,
 			ReleaseName: item.ReleaseName,
 			Category:    item.Category,
 			Outcome:     OutcomeImported,
 			LibraryID:   string(libraryID),
 			Detail:      "no media-bearing files",
-		})
-		return libraryID, false, OutcomeImported
+		}); err != nil {
+			return libraryID, false, OutcomeError, err
+		}
+		return libraryID, false, OutcomeImported, nil
 	}
 
 	linkedAny := false
@@ -399,17 +410,15 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 		}
 		sample, fingerprint, err := i.fingerprintPayload(ctx, mediaFile.absolutePath, admitted)
 		if err != nil {
-			i.recordError(item, libraryID, "fingerprint failed")
-			return libraryID, linkedAny, OutcomeError
+			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "fingerprint failed")
 		}
 		existing, exists, err := i.catalog.LiveMediaFileExistsByFingerprint(ctx, sample, fingerprint)
 		if err != nil {
-			i.recordError(item, libraryID, "catalog lookup failed")
-			return libraryID, linkedAny, OutcomeError
+			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "catalog lookup failed")
 		}
 		if exists {
 			// Cataloged identity: nothing linked, seed untouched (§5).
-			i.ledger.Record(StatusEntry{
+			if err := i.ledger.Record(StatusEntry{
 				TorrentHash:  item.ID,
 				ReleaseName:  item.ReleaseName,
 				Category:     item.Category,
@@ -417,7 +426,9 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 				LibraryID:    string(libraryID),
 				MediaPointer: string(existing),
 				Detail:       relName(mediaFile.relPath),
-			})
+			}); err != nil {
+				return libraryID, linkedAny, OutcomeError, err
+			}
 			// A duplicate among a multi-file payload still lets the rest import;
 			// continue rather than abort. The whole-item outcome is decided
 			// after the loop.
@@ -434,8 +445,7 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 		}
 		mode, err := relocateFile(mediaFile.absolutePath, dst)
 		if err != nil {
-			i.recordError(item, libraryID, "relocate failed")
-			return libraryID, linkedAny, OutcomeError
+			return libraryID, linkedAny, OutcomeError, i.recordError(item, libraryID, "relocate failed")
 		}
 		lastMode = mode
 		linkedAny = true
@@ -451,21 +461,22 @@ func (i *Ingestor) importItem(ctx context.Context, item Item, libraryID store.Li
 			// At least one member was refused by containment and nothing
 			// landed: report an error (not processed) so a later legitimate
 			// configuration can retry, and the refusal is operator-visible.
-			i.recordError(item, libraryID, "payload files outside approved download roots")
-			return libraryID, false, OutcomeError
+			return libraryID, false, OutcomeError, i.recordError(item, libraryID, "payload files outside approved download roots")
 		}
 		// Every member already had a cataloged identity.
-		return libraryID, false, OutcomeAlreadyInCatalog
+		return libraryID, false, OutcomeAlreadyInCatalog, nil
 	}
-	i.ledger.Record(StatusEntry{
+	if err := i.ledger.Record(StatusEntry{
 		TorrentHash: item.ID,
 		ReleaseName: item.ReleaseName,
 		Category:    item.Category,
 		Outcome:     OutcomeImported,
 		LibraryID:   string(libraryID),
 		Mode:        lastMode,
-	})
-	return libraryID, true, OutcomeImported
+	}); err != nil {
+		return libraryID, true, OutcomeError, err
+	}
+	return libraryID, true, OutcomeImported, nil
 }
 
 // resolvedFile is a media-bearing file to relocate: its absolute source path
@@ -596,23 +607,25 @@ func (i *Ingestor) incomingFolder(ctx context.Context, libraryID store.LibraryID
 	return filepath.Join(roots[0], IncomingFolderName), nil
 }
 
-func (i *Ingestor) recordUnrouted(item Item) {
+func (i *Ingestor) recordUnrouted(item Item) error {
 	detail := "uncategorized"
 	if item.Category != "" {
 		detail = "category not mapped"
 	}
-	i.ledger.Record(StatusEntry{
+	i.logger.Info("qbittorrent: torrent unrouted", "category", item.Category)
+	return i.ledger.Record(StatusEntry{
 		TorrentHash: item.ID,
 		ReleaseName: item.ReleaseName,
 		Category:    item.Category,
 		Outcome:     OutcomeUnrouted,
 		Detail:      detail,
 	})
-	i.logger.Info("qbittorrent: torrent unrouted", "category", item.Category)
 }
 
-func (i *Ingestor) recordError(item Item, libraryID store.LibraryID, detail string) {
-	i.ledger.Record(StatusEntry{
+// recordError records a failed item and returns the ledger's own error, if
+// any; the item failure itself is the recorded outcome, not an error.
+func (i *Ingestor) recordError(item Item, libraryID store.LibraryID, detail string) error {
+	err := i.ledger.Record(StatusEntry{
 		TorrentHash: item.ID,
 		ReleaseName: item.ReleaseName,
 		Category:    item.Category,
@@ -627,6 +640,7 @@ func (i *Ingestor) recordError(item Item, libraryID store.LibraryID, detail stri
 		"library", string(libraryID),
 		"detail", detail,
 	)
+	return err
 }
 
 func relName(rel string) string {

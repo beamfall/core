@@ -99,21 +99,39 @@ func (l *Ledger) Processed(hash string) bool {
 // Record finalizes one torrent: it marks the hash processed (idempotency) for
 // every terminal outcome EXCEPT a transient error — an error stays
 // unprocessed so the next run retries it (§5 retry-with-backoff). It appends a
-// status entry and persists atomically.
+// status entry and persists atomically. If the write fails nothing changes,
+// in memory either, so the torrent is not taken as processed (CORE-0701).
 func (l *Ledger) Record(entry StatusEntry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if entry.At.IsZero() {
 		entry.At = time.Now().UTC()
 	}
-	if entry.Outcome != OutcomeError && entry.Outcome != OutcomeUnrouted && entry.TorrentHash != "" {
-		l.state.Processed[entry.TorrentHash] = entry.At
+	status := l.state.Status
+	hash := entry.TorrentHash
+	previous, wasProcessed := l.state.Processed[hash]
+	markProcessed := entry.Outcome != OutcomeError && entry.Outcome != OutcomeUnrouted && hash != ""
+	if markProcessed {
+		l.state.Processed[hash] = entry.At
 	}
-	l.state.Status = append(l.state.Status, entry)
-	if len(l.state.Status) > maxStatus {
-		l.state.Status = l.state.Status[len(l.state.Status)-maxStatus:]
+	next := make([]StatusEntry, 0, len(status)+1)
+	next = append(append(next, status...), entry)
+	if len(next) > maxStatus {
+		next = next[len(next)-maxStatus:]
 	}
-	return l.persistLocked()
+	l.state.Status = next
+	if err := l.persistLocked(); err != nil {
+		l.state.Status = status
+		if markProcessed {
+			if wasProcessed {
+				l.state.Processed[hash] = previous
+			} else {
+				delete(l.state.Processed, hash)
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // Status returns a copy of the current status feed, newest first.
