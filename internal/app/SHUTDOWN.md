@@ -12,7 +12,6 @@ outlives cancellation.
 |---|---|---|
 | Signal disposition | `cmd/beamfall.main` | `signal.NotifyContext`; the default disposition is restored after the first INT/TERM, so a second one is an escape rather than being swallowed |
 | Bound HTTP listener + its connections | `App.Run` | `drainHTTPServer` (graceful window, then an outright close) |
-| LAN mDNS/DNS-SD advert | `App.Run` (deferred `discovery.Advertiser.Stop`) | responder cancel, then a wait bounded by `dnssdShutdownBound` |
 | Relay carrier backend server | its own goroutine under `jobsCtx` | `bsrv.Shutdown` on `jobsCtx.Done` |
 | Node-facing session listener | its own goroutine under `jobsCtx` | listener close, then `nodehostd.Server.Shutdown` |
 | Node-facing per-connection handlers | `nodehostd.Server` | `nodehostd.Server.Shutdown` (closes every live connection, then joins the handlers) |
@@ -55,14 +54,6 @@ into a process that never exits and never releases its port:
   deadline, so waiting for one to finish is unbounded by construction; a
   connection still live at the bound is closed outright. The forced close is an
   ordinary outcome, logged, not an error.
-- `dnssdShutdownBound` (2 s, `internal/discovery`) caps the discovery stop.
-  brutella/dnssd checks its context only between packets, and each multicast
-  write may block for its own one-second deadline on every interface, so on a
-  host with many interfaces that cannot send multicast (container bridges,
-  tunnels) one probe round outlasted cancellation by about 30 seconds. That
-  wait, not a worker, was the ~30 s container stop in CORE-2160. Past the bound
-  the responder is abandoned; its goodbye packets are best effort and a stale
-  advert expires on its TTL.
 - `workerJoinBound` caps the worker join. Past it, `errWorkerJoinTimedOut` is
   reported and phases 5 and 6 still run — the durable checkpoint and the store
   close are what an operator loses when shutdown stalls.
