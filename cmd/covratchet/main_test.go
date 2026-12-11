@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -239,5 +240,52 @@ func TestMeasurementLeavesNoDiagnosticsOnGreenOrTestFailure(t *testing.T) {
 	retainDiagnostics(dir, failed)
 	if _, statErr := os.Stat(dir); statErr == nil {
 		t.Fatal("diagnostics dir created for a test failure")
+	}
+}
+
+func TestRepoCoverageFloorRatchetsInternalStoreDrop(t *testing.T) {
+	floors, err := loadFloors(filepath.Join("..", "..", defaultFloorPath))
+	if err != nil {
+		t.Fatalf("loadFloors: %v", err)
+	}
+	const storePkg = "github.com/beamfall/core/internal/store"
+	storeFloor, ok := floors.Floors[storePkg]
+	if !ok {
+		t.Fatalf("%s missing floor for %s", defaultFloorPath, storePkg)
+	}
+
+	measured := &measurement{
+		Packages: make(map[string]float64, len(floors.Floors)),
+	}
+	if floors.Aggregate != nil {
+		measured.Aggregate = *floors.Aggregate
+	}
+	for pkg, floor := range floors.Floors {
+		measured.Packages[pkg] = floor
+	}
+
+	var got int
+	captureStdout(t, func() {
+		got = check(measured, floors)
+	})
+	if got != 0 {
+		t.Fatalf("check at floors exit = %d, want 0", got)
+	}
+
+	measured.Packages[storePkg] = storeFloor - 0.1
+	out := captureStdout(t, func() {
+		got = check(measured, floors)
+	})
+	if got == 0 {
+		t.Fatal("check passed with internal/store coverage below floor")
+	}
+	for _, want := range []string{
+		"FAIL  internal/store",
+		fmt.Sprintf("measured=%.1f%% floor=%.1f%%", storeFloor-0.1, storeFloor),
+		"(Δ=-0.1%)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output = %q, want %q", out, want)
+		}
 	}
 }
