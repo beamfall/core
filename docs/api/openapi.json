@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Beamfall Developer API",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "The Beamfall `/v1/` stable developer contract (ADR-0040). Every endpoint under `/v1/` is part of the stability promise: no breaking changes within this major version; a breaking change requires a new prefix (`/v2/`) with a minimum two-release deprecation window. Each operation lists the credentials it accepts in `x-credentials`. Automation operations accept a scoped developer API key (`Authorization: Bearer bfk_...`) carrying the single scope the operation declares in `x-required-scope`. Client operations accept an enrolled device Session (the `X-Beamfall-Session`, `X-Beamfall-Device` and `X-Beamfall-Device-Secret` headers together), which acts as that Session's Profile with its reveal state. The catalog reads accept either. Adding an operation, a response field or an optional request field is a minor version change, and clients must ignore response fields they do not know. All catalog and session reads are Reveal-filtered and Profile-bound to the key's binding (ADR-0004): a Profile-bound key never sees content or sessions outside its Profile, and restricted content it cannot Reveal never appears. The wire entity is `Media`; this surface is domain-agnostic (no plugin/domain vocabulary)."
   },
   "servers": [
@@ -459,6 +459,197 @@
           "400": { "description": "scheme or value missing, or scheme malformed.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/v1/lookup/path": {
+      "get": {
+        "operationId": "lookupMediaByPath",
+        "summary": "Find the Media owning a file at a server path.",
+        "description": "Accepts a scoped key with the `read-catalog` scope or an enrolled device Session. Library Automation Contract (see library-automation.md). Answers which Media owns a file an automation tool wrote to an absolute path on the server. Only files still present match: a file the scanner marked missing does not. Reveal-filtered: Media the caller cannot see are dropped, so an empty list never says whether hidden Media own the file. A path normally names one Media; duplicate imports can share one until a dedupe pass resolves them.",
+        "x-required-scope": "read-catalog",
+        "x-credentials": [
+          "scopedKey",
+          "deviceSession"
+        ],
+        "security": [
+          {
+            "scopedKey": [
+              "read-catalog"
+            ]
+          },
+          {
+            "deviceSession": [],
+            "deviceID": [],
+            "deviceSecret": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Absolute file path as the server sees it; it is cleaned before matching."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The visible Media owning a present file at the path; empty when none do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "media": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "$ref": "#/components/schemas/MediaDetail"
+                      }
+                    }
+                  },
+                  "required": [
+                    "media"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "path missing or not absolute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/availability": {
+      "get": {
+        "operationId": "getAvailability",
+        "summary": "Report whether an item, or how much of it, is in the library.",
+        "description": "Accepts a scoped key with the `read-catalog` scope or an enrolled device Session. Library Automation Contract (see library-automation.md). Send exactly one of `scheme` with `value`, or `mediaID`. An identifier matches the Media carrying it and the Media whose metadata match a plugin scraper made under that scheme, so an identifier for a container counts its member Media. `known` counts matched Media in Libraries the caller can see, trashed Media included; `present` counts the untrashed ones. `status` is `unavailable` when `present` is 0, `available` when `present` equals `known`, and `partial` otherwise. Purged Media and Media the caller cannot see count in neither, so the answer never says whether hidden Media exist. `known` counts Media the library has imported, not members it has never seen.",
+        "x-required-scope": "read-catalog",
+        "x-credentials": [
+          "scopedKey",
+          "deviceSession"
+        ],
+        "security": [
+          {
+            "scopedKey": [
+              "read-catalog"
+            ]
+          },
+          {
+            "deviceSession": [],
+            "deviceID": [],
+            "deviceSecret": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheme",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9.-]+$"
+            },
+            "description": "Identifier scheme, as plugins attach it. Sent with value."
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Identifier value within the scheme. Sent with scheme."
+          },
+          {
+            "name": "mediaID",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "One Media, instead of an identifier."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The availability answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "partial",
+                        "unavailable"
+                      ]
+                    },
+                    "known": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Matched Media in visible Libraries, trashed included."
+                    },
+                    "present": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Matched Media not in the trash."
+                    },
+                    "media": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "description": "Present matched Media, at most 50; the counts cover every match.",
+                      "items": {
+                        "$ref": "#/components/schemas/MediaSummary"
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "known",
+                    "present",
+                    "media"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither or both query forms, scheme without value or value without scheme, or scheme malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
         }
       }
     },

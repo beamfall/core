@@ -102,6 +102,10 @@
       "effect": "write"
     },
     {
+      "field": "commentitemreport",
+      "effect": "write"
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write"
     },
@@ -184,6 +188,10 @@
     {
       "field": "inspectbackup",
       "effect": "write"
+    },
+    {
+      "field": "itemreports",
+      "effect": "read"
     },
     {
       "field": "job",
@@ -439,6 +447,10 @@
     },
     {
       "field": "setextensionpreauthorization",
+      "effect": "write"
+    },
+    {
+      "field": "setitemreportstatus",
       "effect": "write"
     },
     {

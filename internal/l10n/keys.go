@@ -40,6 +40,13 @@ const (
 	FixMatchParentRequired        Key = "fix_match.parent_required"
 )
 
+// Item problem report notices (CORE-4256): the title, and the body of a
+// resolve notice, which stores no text of its own.
+const (
+	NotificationItemReportTitle    Key = "notification.item_report.title"
+	NotificationItemReportResolved Key = "notification.item_report.resolved"
+)
+
 // Notification inbox titles, rendered per request from the notification kind.
 const (
 	NotificationSubscriptionNewTitle  Key = "notification.subscription_new.title"
@@ -48,6 +55,7 @@ const (
 	NotificationExtensionRequestTitle Key = "notification.extension_request.title"
 	NotificationWatchPartyInviteTitle Key = "notification.watch_party_invite.title"
 	NotificationWatchPartySeekTitle   Key = "notification.watch_party_request.title"
+	NotificationWatchlistArrivalTitle Key = "notification.watchlist_arrival.title"
 	WatchPartyParticipantFallback     Key = "watch_party.participant_fallback"
 )
 

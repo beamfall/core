@@ -295,6 +295,11 @@
     "tier": "session"
   },
   {
+    "field": "commentitemreport",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "commitscanpreview",
     "effect": "write",
     "tier": "admin"
@@ -730,6 +735,11 @@
     "tier": "session"
   },
   {
+    "field": "itemreports",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "itemstate",
     "effect": "read",
     "tier": "session"
@@ -1000,6 +1010,11 @@
     "tier": "session"
   },
   {
+    "field": "myitemreports",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "myplayhistory",
     "effect": "read",
     "tier": "session"
@@ -1031,6 +1046,11 @@
   },
   {
     "field": "notification",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "notificationpreferences",
     "effect": "read",
     "tier": "session"
   },
@@ -1525,6 +1545,11 @@
     "tier": "session"
   },
   {
+    "field": "reportitemproblem",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "reportplayback",
     "effect": "write",
     "tier": "session"
@@ -1930,6 +1955,11 @@
     "tier": "session"
   },
   {
+    "field": "setitemreportstatus",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setjellyfincompat",
     "effect": "write",
     "tier": "admin"
@@ -1986,6 +2016,11 @@
   },
   {
     "field": "setnavoverride",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setnotificationpreference",
     "effect": "write",
     "tier": "session"
   },

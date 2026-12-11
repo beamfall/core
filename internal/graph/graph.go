@@ -7923,6 +7923,7 @@ func formatOptionalTime(value time.Time) string {
 var queryFields = map[string]bool{
 	"notification":                     true,
 	"subscriptionnotificationsettings": true,
+	"notificationpreferences":          true, // CORE-4257
 
 	"connectionendpoints":    true,
 	"navigationmanifest":     true,
@@ -8058,6 +8059,9 @@ var queryFields = map[string]bool{
 	"sonicanalysisenabled": true,
 	"notifications":        true,
 	"extensionrequest":     true,
+	// CORE-4256: item problem reports, own and admin reads.
+	"myitemreports": true,
+	"itemreports":   true,
 	// ADR-0113 §2.2: per-title access request reads.
 	"accessrequest":         true,
 	"pendingaccessrequests": true,
@@ -8124,8 +8128,14 @@ var queryFields = map[string]bool{
 
 // mutationFields are the scoped top-level fields that write or command state.
 var mutationFields = map[string]bool{
+	// CORE-4256: item problem reports.
+	"reportitemproblem":   true,
+	"commentitemreport":   true,
+	"setitemreportstatus": true,
+
 	"setfollownotifications":              true,
 	"setsubscriptionnotificationsettings": true,
+	"setnotificationpreference":           true, // CORE-4257
 
 	"switchprofile":                true,
 	"precomputeplaybackrenditions": true,
@@ -8478,6 +8488,10 @@ var mutationFields = map[string]bool{
 //     does not enumerate; left at manager tier to avoid over-gating (§4 is
 //     declared v1-complete).
 var adminFields = map[string]bool{
+	// Item problem reports (CORE-4256)
+	"itemreports":         true,
+	"commentitemreport":   true,
+	"setitemreportstatus": true,
 	// Libraries (§4)
 	"createlibrary":          true,
 	"libraries":              true,

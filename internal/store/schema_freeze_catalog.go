@@ -247,6 +247,14 @@ package store
 // columns on media_file (device, inode, ctime) and a partial (device, inode)
 // index, read by the scan's per-file fast-path lookup and its moved-file
 // relink only, off the entity-query hot path.
+// CORE-4256 adds 0186_item_reports, Profile problem reports on Media and their
+// admin comments, read only by the report surfaces, off the entity-query hot
+// path.
+// CORE-4257 adds 0187_notification_preferences, a per-Profile kind × delivery
+// matrix read when a notification is created, and the watchlist arrival
+// container and seen tables written by a background pass. A partial index and
+// a media delete trigger cover watchlist-arrival rows only; neither table is
+// read on the entity-query hot path.
 // CORE-0619 adds 0189_library_min_file_size, one defaulted integer column on
 // library read with the Library list and once per scan; no index.
 // CORE-2775 adds 0190_media_file_copy: one row per further path holding a
@@ -261,4 +269,4 @@ package store
 // CORE-3671 adds 0193_subscription_share_links, two defaulted link columns on
 // subscription and subscription_entry read by mediaShareLinks by Media ID, off
 // the entity-query hot path.
-const schemaFreezeCatalogMigrations = 182
+const schemaFreezeCatalogMigrations = 184

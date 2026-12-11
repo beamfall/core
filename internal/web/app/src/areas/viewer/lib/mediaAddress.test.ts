@@ -39,7 +39,7 @@ describe("routes built from known Media IDs", () => {
     ["viewer/pages/ImageViewerPage.tsx", ["view", "view", "watch", "watch"]],
     ["viewer/pages/MediaDetailPage.tsx", ["view", "watch", "media"]],
     ["viewer/pages/MyDataPage.tsx", ["media"]],
-    ["viewer/pages/NotificationsPage.tsx", ["media", "media", "watch"]],
+    ["viewer/pages/NotificationsPage.tsx", ["media", "media", "media", "watch"]],
     ["viewer/pages/PlayerPage.tsx", ["view", "watch", "watch", "media", "watch", "watch", "watch"]],
     ["viewer/pages/PlaylistPage.tsx", ["media", "watch"]],
     ["viewer/remote/RemoteReceiver.tsx", ["watch"]],

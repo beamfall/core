@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/lookup/path?path=/media/archive/automation/part-3.mkv"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "media": []
+    }
+  }
+}

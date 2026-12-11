@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
 import {
   fetchNotification,
+  fetchNotificationPreferences,
   fetchSubscriptionNotificationSettings,
   saveSubscriptionNotificationSettings,
 } from "@/lib/graphql/subscriptionNotifications";
@@ -44,6 +45,8 @@ vi.mock("@/lib/graphql/subscriptionNotifications", () => ({
   fetchNotification: vi.fn(),
   fetchSubscriptionNotificationSettings: vi.fn(),
   saveSubscriptionNotificationSettings: vi.fn(),
+  fetchNotificationPreferences: vi.fn(),
+  saveNotificationPreference: vi.fn(),
 }));
 
 const disabledSettings = {
@@ -113,6 +116,7 @@ const hostingParty: WatchPartyState = {
 beforeEach(() => {
   vi.mocked(fetchNotification).mockReset();
   vi.mocked(fetchSubscriptionNotificationSettings).mockResolvedValue(disabledSettings);
+  vi.mocked(fetchNotificationPreferences).mockResolvedValue([]);
   vi.mocked(saveSubscriptionNotificationSettings).mockReset();
   vi.mocked(getWatchParty).mockReset();
   vi.mocked(joinWatchParty).mockReset();
@@ -156,6 +160,39 @@ describe("NotificationsPage", () => {
 
     expect(await screen.findByText("player media-new")).toBeVisible();
     expect(fetchNotification).toHaveBeenCalledWith("event-handle");
+  });
+
+  it("opens the newest arrival from a watchlist-arrival push event", async () => {
+    vi.mocked(fetchNotification).mockResolvedValue({
+      kind: "watchlist-arrival",
+      ref: "media-arrived",
+    });
+    renderNotificationsPage("/notifications?eventId=event-arrival");
+
+    expect(await screen.findByText("player media-arrived")).toBeVisible();
+  });
+
+  it("renders a watchlist arrival with its count and newest link", async () => {
+    vi.mocked(fetchNotifications).mockResolvedValue([
+      {
+        ...unreadNotification,
+        id: "arrival-1",
+        kind: "watchlist-arrival",
+        title: "New arrivals in a watchlisted title",
+        body: "Arrival Show",
+        ref: "media-arrived",
+        mediaCount: 3,
+      },
+    ]);
+    renderNotificationsPage();
+
+    expect(await screen.findByText("New arrivals in a watchlisted title")).toBeVisible();
+    expect(screen.getByText("Watchlist arrival")).toBeVisible();
+    expect(screen.getByText("3 new items")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open newest" })).toHaveAttribute(
+      "href",
+      "/media/media-arrived",
+    );
   });
 
   it("shows the localized fallback when an event is unavailable", async () => {

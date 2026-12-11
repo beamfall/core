@@ -278,6 +278,11 @@
       "tier": "session"
     },
     {
+      "field": "commentitemreport",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write",
       "tier": "admin"
@@ -693,6 +698,11 @@
       "tier": "session"
     },
     {
+      "field": "itemreports",
+      "effect": "read",
+      "tier": "admin"
+    },
+    {
       "field": "itemstate",
       "effect": "read",
       "tier": "session"
@@ -948,6 +958,11 @@
       "tier": "session"
     },
     {
+      "field": "myitemreports",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "myplayhistory",
       "effect": "read",
       "tier": "session"
@@ -979,6 +994,11 @@
     },
     {
       "field": "notification",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "notificationpreferences",
       "effect": "read",
       "tier": "session"
     },
@@ -1443,6 +1463,11 @@
       "tier": "session"
     },
     {
+      "field": "reportitemproblem",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "reportplayback",
       "effect": "write",
       "tier": "session"
@@ -1828,6 +1853,11 @@
       "tier": "session"
     },
     {
+      "field": "setitemreportstatus",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "setlibraryaiindexing",
       "effect": "write",
       "tier": "admin"
@@ -1874,6 +1904,11 @@
     },
     {
       "field": "setnavoverride",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "setnotificationpreference",
       "effect": "write",
       "tier": "session"
     },
@@ -5662,6 +5697,104 @@
         },
         {
           "name": "kind",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "commentitemreport",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
           "kind": "scalar"
         }
       ]
@@ -16587,6 +16720,104 @@
         },
         {
           "name": "partyID",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "itemreports",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
           "kind": "scalar"
         }
       ]
@@ -27706,6 +27937,104 @@
       ]
     },
     {
+      "field": "myitemreports",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "myplayhistory",
       "kind": "object",
       "children": [
@@ -30840,6 +31169,24 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "notificationpreferences",
+      "kind": "object",
+      "children": [
+        {
+          "name": "inbox",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        },
+        {
+          "name": "push",
           "kind": "scalar"
         }
       ]
@@ -59088,6 +59435,104 @@
       ]
     },
     {
+      "field": "reportitemproblem",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "reportplayback",
       "kind": "object",
       "arguments": [
@@ -69846,6 +70291,104 @@
       ]
     },
     {
+      "field": "setitemreportstatus",
+      "kind": "object",
+      "children": [
+        {
+          "name": "category",
+          "kind": "scalar"
+        },
+        {
+          "name": "comment",
+          "kind": "scalar"
+        },
+        {
+          "name": "comments",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "authorName",
+                "kind": "scalar"
+              },
+              {
+                "name": "body",
+                "kind": "scalar"
+              },
+              {
+                "name": "createdAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "authorName",
+              "kind": "scalar"
+            },
+            {
+              "name": "body",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterName",
+          "kind": "scalar"
+        },
+        {
+          "name": "reporterProfileID",
+          "kind": "scalar"
+        },
+        {
+          "name": "resolvedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "status",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "setlibraryaiindexing",
       "kind": "object",
       "children": [
@@ -70655,6 +71198,24 @@
         },
         {
           "name": "themeAccentColor",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setnotificationpreference",
+      "kind": "object",
+      "children": [
+        {
+          "name": "inbox",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        },
+        {
+          "name": "push",
           "kind": "scalar"
         }
       ]
@@ -84861,6 +85422,202 @@
         ]
       },
       {
+        "operationID": "lookupMediaByPath",
+        "method": "GET",
+        "pattern": "/v1/lookup/path",
+        "scope": "read-catalog",
+        "credentials": [
+          "scopedKey",
+          "deviceSession"
+        ],
+        "revealClass": "content-json",
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "media",
+                "shape": {
+                  "type": "array",
+                  "element": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "name": "id",
+                        "shape": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "name": "libraryID",
+                        "shape": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "name": "title",
+                        "shape": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "name": "summary",
+                        "shape": {
+                          "type": "string"
+                        },
+                        "omitempty": true
+                      },
+                      {
+                        "name": "year",
+                        "shape": {
+                          "type": "integer"
+                        },
+                        "omitempty": true
+                      },
+                      {
+                        "name": "durationSeconds",
+                        "shape": {
+                          "type": "integer"
+                        },
+                        "omitempty": true
+                      },
+                      {
+                        "name": "externalIDs",
+                        "shape": {
+                          "type": "array",
+                          "element": {
+                            "type": "object",
+                            "fields": [
+                              {
+                                "name": "scheme",
+                                "shape": {
+                                  "type": "string"
+                                }
+                              },
+                              {
+                                "name": "value",
+                                "shape": {
+                                  "type": "string"
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        "omitempty": true
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "listBounds": [
+          {
+            "field": "media",
+            "maxItems": 20
+          },
+          {
+            "field": "media.externalIDs",
+            "maxItems": 32
+          }
+        ]
+      },
+      {
+        "operationID": "getAvailability",
+        "method": "GET",
+        "pattern": "/v1/availability",
+        "scope": "read-catalog",
+        "credentials": [
+          "scopedKey",
+          "deviceSession"
+        ],
+        "revealClass": "content-json",
+        "response": {
+          "contentType": "application/json",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "status",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "known",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "present",
+                "shape": {
+                  "type": "integer"
+                }
+              },
+              {
+                "name": "media",
+                "shape": {
+                  "type": "array",
+                  "element": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "name": "id",
+                        "shape": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "name": "libraryID",
+                        "shape": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "name": "title",
+                        "shape": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "name": "summary",
+                        "shape": {
+                          "type": "string"
+                        },
+                        "omitempty": true
+                      },
+                      {
+                        "name": "year",
+                        "shape": {
+                          "type": "integer"
+                        },
+                        "omitempty": true
+                      },
+                      {
+                        "name": "durationSeconds",
+                        "shape": {
+                          "type": "integer"
+                        },
+                        "omitempty": true
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "listBounds": [
+          {
+            "field": "media",
+            "maxItems": 50
+          }
+        ]
+      },
+      {
         "operationID": "getPlaybackInfo",
         "method": "POST",
         "pattern": "/v1/media/{mediaID}/playback-info",
@@ -86329,6 +87086,10 @@
         "effect": "write"
       },
       {
+        "field": "commentitemreport",
+        "effect": "write"
+      },
+      {
         "field": "commitscanpreview",
         "effect": "write"
       },
@@ -86411,6 +87172,10 @@
       {
         "field": "inspectbackup",
         "effect": "write"
+      },
+      {
+        "field": "itemreports",
+        "effect": "read"
       },
       {
         "field": "job",
@@ -86666,6 +87431,10 @@
       },
       {
         "field": "setextensionpreauthorization",
+        "effect": "write"
+      },
+      {
+        "field": "setitemreportstatus",
         "effect": "write"
       },
       {

@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/l10n"
@@ -81,4 +82,53 @@ func (h *Handler) setFollowNotifications(ctx context.Context, scope auth.Scope, 
 		return FollowInfo{}, err
 	}
 	return h.followInfo(ctx, scope, subscription)
+}
+
+// NotificationPreferenceInfo is one cell of the calling Profile's
+// notification preference matrix (CORE-4257).
+type NotificationPreferenceInfo struct {
+	Kind  string `json:"kind"`
+	Inbox bool   `json:"inbox"`
+	Push  bool   `json:"push"`
+}
+
+func (h *Handler) notificationPreferences(ctx context.Context, scope auth.Scope) ([]NotificationPreferenceInfo, error) {
+	prefs, err := h.store.NotificationPreferences(ctx, scope.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]NotificationPreferenceInfo, 0, len(prefs))
+	for _, p := range prefs {
+		out = append(out, NotificationPreferenceInfo{Kind: string(p.Kind), Inbox: p.Inbox, Push: p.Push})
+	}
+	return out, nil
+}
+
+func (h *Handler) setNotificationPreference(ctx context.Context, scope auth.Scope, req request) ([]NotificationPreferenceInfo, error) {
+	if _, err := checkExpectedProfile(scope, req); err != nil {
+		return nil, err
+	}
+	pref := store.NotificationPreference{
+		Kind:  store.NotificationKind(trimmedVariable(req, "kind")),
+		Inbox: boolVar(req, "inbox"), Push: boolVar(req, "push"),
+	}
+	if err := h.whileScopeProfile(ctx, scope, func() error {
+		return h.store.SetNotificationPreference(ctx, scope.ProfileID, pref)
+	}); err != nil {
+		if errors.Is(err, store.ErrUnknownNotificationKind) {
+			err = clientError("unknown notification kind")
+		}
+		return nil, err
+	}
+	return h.notificationPreferences(ctx, scope)
+}
+
+// RecordWatchlistArrivals runs one watchlist-arrival pass over the activated
+// plugins' container relations and returns the notifications to push.
+func (h *Handler) RecordWatchlistArrivals(ctx context.Context, now time.Time) ([]store.Notification, error) {
+	var resolve func([]store.ProfileCertificationCeiling) []store.CertificationConstraint
+	if h.auth != nil {
+		resolve = h.auth.CertificationConstraints
+	}
+	return h.store.RecordWatchlistArrivals(ctx, now, h.engagementContainers, resolve)
 }

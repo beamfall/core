@@ -44,6 +44,8 @@ var notificationTitleKeys = map[store.NotificationKind]l10n.Key{
 	store.NotificationExtensionRequest:  l10n.NotificationExtensionRequestTitle,
 	store.NotificationWatchPartyInvite:  l10n.NotificationWatchPartyInviteTitle,
 	store.NotificationWatchPartyRequest: l10n.NotificationWatchPartySeekTitle,
+	store.NotificationItemReport:        l10n.NotificationItemReportTitle,
+	store.NotificationWatchlistArrival:  l10n.NotificationWatchlistArrivalTitle,
 }
 
 // storedNotificationTitle is the source-locale title saved with a new
@@ -66,10 +68,15 @@ func notificationTitle(ctx context.Context, n store.Notification) string {
 const legacyParticipantFallback = "Participant"
 
 // notificationBody renders a notification's body in the request locale. Only
-// a seek request without a member name has server text in its body.
+// a seek request without a member name and an item report resolve notice
+// (whose body is empty; a comment notice carries the admin's words) have
+// server text in their body.
 func notificationBody(ctx context.Context, n store.Notification) string {
 	if n.Kind == store.NotificationWatchPartyRequest && (n.Body == "" || n.Body == legacyParticipantFallback) {
 		return participantFallback(ctx)
+	}
+	if n.Kind == store.NotificationItemReport && n.Body == "" {
+		return l10n.Text(l10n.FromContext(ctx), l10n.NotificationItemReportResolved, nil)
 	}
 	return n.Body
 }

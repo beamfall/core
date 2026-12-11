@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/lookup/path?path=/media/local/automation/part-1.mkv"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "media": [
+        {
+          "id": "media-lac1-conformance-fingerp",
+          "libraryID": "library-local",
+          "title": "Automation part-1.mkv",
+          "externalIDs": [
+            {
+              "scheme": "example.db",
+              "value": "item-7"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

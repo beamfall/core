@@ -1,4 +1,5 @@
 import { viewerAccessEndedStrings } from "./viewer-access-ended";
+import { viewerNotificationPreferencesStrings } from "./viewer-notification-preferences";
 
 export const viewerAccountStrings = {
   en: {
@@ -62,6 +63,7 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Review request",
     notificationKindExtensionRequest: "Extension request",
     notificationKindWatchPartyInvite: "Watch Party invite",
+    ...viewerNotificationPreferencesStrings.en,
     myData: "My Data",
     myDataTitle: "My Data & Privacy",
     myDataLead:
@@ -134,6 +136,7 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Examiner la demande",
     notificationKindExtensionRequest: "Demande d’extension",
     notificationKindWatchPartyInvite: "Invitation Watch Party",
+    ...viewerNotificationPreferencesStrings.fr,
     myData: "Mes données",
     myDataTitle: "Mes données et ma confidentialité",
     myDataLead:
@@ -206,6 +209,7 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Anfrage prüfen",
     notificationKindExtensionRequest: "Verlängerungsanfrage",
     notificationKindWatchPartyInvite: "Watch-Party-Einladung",
+    ...viewerNotificationPreferencesStrings.de,
     myData: "Meine Daten",
     myDataTitle: "Meine Daten & Privatsphäre",
     myDataLead:
@@ -277,6 +281,7 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Revisar solicitud",
     notificationKindExtensionRequest: "Solicitud de extensión",
     notificationKindWatchPartyInvite: "Invitación Watch Party",
+    ...viewerNotificationPreferencesStrings.es,
     myData: "Mis datos",
     myDataTitle: "Mis datos y privacidad",
     myDataLead:
@@ -348,6 +353,7 @@ export const viewerAccountStrings = {
     notificationOpenAccessRequest: "Rever pedido",
     notificationKindExtensionRequest: "Solicitação de extensão",
     notificationKindWatchPartyInvite: "Convite Watch Party",
+    ...viewerNotificationPreferencesStrings.pt,
     myData: "Meus dados",
     myDataTitle: "Meus dados e privacidade",
     myDataLead:

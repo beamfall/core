@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/availability?mediaID=media-lac3-conformance-fingerp"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": "unavailable",
+      "known": 0,
+      "present": 0,
+      "media": []
+    }
+  }
+}

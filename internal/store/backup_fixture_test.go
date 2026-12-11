@@ -1141,6 +1141,8 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"home_layout_lock.scope":              "profile",
 		"home_layout_lock.mode":               "rows",
 		"subscription_seed_folder.state":      "pending",
+		"item_report.category":                "video",
+		"item_report.status":                  "open",
 	}[table+"."+column]; ok {
 		return value
 	}

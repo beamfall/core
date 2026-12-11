@@ -85,6 +85,7 @@ var activityKinds = map[string]string{
 	store.ActivityEnroll:           KindDeviceEnrolled,
 	store.ActivityDeviceRevoke:     KindDeviceRevoked,
 	store.ActivitySessionTerminate: KindSessionTerminated,
+	store.ActivityItemReportCreate: KindItemReported,
 }
 
 var activityActions = func() []string {
@@ -350,9 +351,15 @@ func (d *deriver) activity(ctx context.Context, e *Emitter) error {
 		return err
 	}
 	for _, entry := range entries {
-		if kind, ok := activityKinds[entry.Action]; ok && entry.LibraryID == "" && e.subscribed(kind) {
-			if err := e.notify(ctx, d.activityNotification(ctx, kind, entry)); err != nil {
+		if kind, ok := activityKinds[entry.Action]; ok && e.subscribed(kind) {
+			n, emit, err := d.activityEvent(ctx, kind, entry)
+			if err != nil {
 				return err
+			}
+			if emit {
+				if err := e.notify(ctx, n); err != nil {
+					return err
+				}
 			}
 		}
 		if err := d.state.SetActivityCursor(entry.ID); err != nil {
@@ -360,6 +367,48 @@ func (d *deriver) activity(ctx context.Context, e *Emitter) error {
 		}
 	}
 	return nil
+}
+
+// activityEvent builds the event for one allowlisted activity row. A
+// Library-scoped row yields nothing, except a problem report, which is gated
+// exactly like media.added on the reported item.
+func (d *deriver) activityEvent(ctx context.Context, kind string, entry store.ActivityEntry) (Notification, bool, error) {
+	if kind == KindItemReported {
+		return d.itemReported(ctx, entry)
+	}
+	if entry.LibraryID != "" {
+		return Notification{}, false, nil
+	}
+	return d.activityNotification(ctx, kind, entry), true, nil
+}
+
+// itemReported derives item.reported from a report's activity row. A Media
+// that is no longer readable, sits in a restricted Library or in a sealed one
+// yields nothing. The reporter's free-text comment is never sent off the
+// server; the admin reads it in the Console.
+func (d *deriver) itemReported(ctx context.Context, entry store.ActivityEntry) (Notification, bool, error) {
+	if entry.TargetType != "media" || entry.TargetID == "" {
+		return Notification{}, false, nil
+	}
+	m, err := d.catalog.Media(ctx, store.MediaID(entry.TargetID), deriveFilter)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Notification{}, false, ctx.Err()
+		}
+		return Notification{}, false, nil
+	}
+	if d.isSealed(m.LibraryID) || strings.TrimSpace(m.Title) == "" {
+		return Notification{}, false, nil
+	}
+	n := d.mediaNotification(KindItemReported, m)
+	n.ID = "activity-" + strconv.FormatInt(entry.ID, 10)
+	n.OccurredAt = entry.OccurredAt
+	if entry.ProfileID != "" {
+		if p, err := d.catalog.Profile(ctx, entry.ProfileID); err == nil {
+			n.ProfileName = p.Name
+		}
+	}
+	return n, true, nil
 }
 
 func (d *deriver) activityNotification(ctx context.Context, kind string, entry store.ActivityEntry) Notification {

@@ -3,6 +3,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  Flag,
   Link2,
   ListPlus,
   MoreHorizontal,
@@ -18,6 +19,7 @@ import { mediaPath } from "../lib/mediaAddress";
 import { useSubtitleSearchAvailable } from "../lib/subtitleSearch";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
 import { EditMediaDetailsDialog } from "./EditMediaDetailsDialog";
+import { ReportItemProblemDialog } from "./ReportItemProblemDialog";
 import { SubtitleSearchDialog } from "./SubtitleSearchDialog";
 
 const COPIED_RESET_MS = 2000;
@@ -30,7 +32,8 @@ const COPIED_RESET_MS = 2000;
 // for subtitles shows only when the server has a provider enabled and this
 // viewer may use it (CORE-1690); a download calls onSubtitleAdded. Edit
 // details opens the metadata editor for the admin, the manager on the adult
-// Profile that Manage also requires (CORE-2905).
+// Profile that Manage also requires (CORE-2905). Report a problem files
+// this Profile's problem report for the admins (CORE-4256).
 export function MediaDetailMoreMenu({
   mediaID,
   title,
@@ -51,6 +54,7 @@ export function MediaDetailMoreMenu({
   const [copied, setCopied] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [opened, setOpened] = useState(false);
   const hide = useItemHide({ mediaID }, title, { enabled: opened });
   const subtitleSearch = useSubtitleSearchAvailable(opened);
@@ -123,6 +127,10 @@ export function MediaDetailMoreMenu({
                   {t("itemMetadataEditDetails")}
                 </Menu.Item>
               )}
+              <Menu.Item className="bf-card-menu-item" onClick={() => setReportOpen(true)}>
+                <Flag aria-hidden="true" size={15} />
+                {t("itemReportMenu")}
+              </Menu.Item>
               <Menu.Item className="bf-card-menu-item" closeOnClick={false} onClick={copyLink}>
                 {copied ? (
                   <Check aria-hidden="true" size={15} />
@@ -144,6 +152,13 @@ export function MediaDetailMoreMenu({
           title={title}
           onClose={() => setSubtitlesOpen(false)}
           onDownloaded={onSubtitleAdded}
+        />
+      )}
+      {reportOpen && (
+        <ReportItemProblemDialog
+          mediaID={mediaID}
+          title={title}
+          onClose={() => setReportOpen(false)}
         />
       )}
       {editOpen && (

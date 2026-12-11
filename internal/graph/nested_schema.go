@@ -46,6 +46,8 @@ var resultTypes = map[string]any{
 	"subscriptionnotificationsettings":    SubscriptionNotificationSettingsInfo{},
 	"setfollownotifications":              FollowInfo{},
 	"setsubscriptionnotificationsettings": SubscriptionNotificationSettingsInfo{},
+	"notificationpreferences":             NotificationPreferenceInfo{},
+	"setnotificationpreference":           NotificationPreferenceInfo{},
 
 	// Unauthenticated.
 	"serverinfo": ServerInfo{},
@@ -157,6 +159,11 @@ var resultTypes = map[string]any{
 	"pendingaitagqueue":             PendingAITagInfo{},
 	"skipdetectionenabled":          SkipDetectionInfo{},
 	"notifications":                 NotificationInfo{},
+	"reportitemproblem":             ItemReportInfo{},
+	"myitemreports":                 ItemReportInfo{},
+	"itemreports":                   ItemReportInfo{},
+	"commentitemreport":             ItemReportInfo{},
+	"setitemreportstatus":           ItemReportInfo{},
 	"extensionrequest":              ExtensionRequestInfo{},
 	"playqueue":                     PlayQueueInfo{},
 	"similarmedia":                  SourceItem{},

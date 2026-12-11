@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/availability?scheme=example.db&value=item-7&mediaID=media-lac1-conformance-fingerp"
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "send either scheme and value, or mediaID"
+    }
+  }
+}

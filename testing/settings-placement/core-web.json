@@ -212,6 +212,14 @@
       "availability": "shipped"
     },
     {
+      "id": "console.reports",
+      "surface": "core-web",
+      "category": "library-scanning",
+      "scope": "instance",
+      "storageClass": "server_db",
+      "availability": "shipped"
+    },
+    {
       "id": "console.health",
       "surface": "core-web",
       "category": "library-scanning",

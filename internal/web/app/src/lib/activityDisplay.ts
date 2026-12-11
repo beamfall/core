@@ -163,6 +163,14 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "access.resolve": label("access", "activityEventAccessResolve"),
   "extension.request": label("access", "activityEventExtensionRequest"),
   "extension.response": label("access", "activityEventExtensionResponse"),
+  "item_report.create": label(
+    "library",
+    "activityEventItemReportCreate",
+    "activityNounItem",
+    "media",
+  ),
+  "item_report.comment": label("library", "activityEventItemReportComment"),
+  "item_report.status": label("library", "activityEventItemReportStatus"),
   "extension.preauth": label(
     "access",
     "activityEventExtensionPreauth",

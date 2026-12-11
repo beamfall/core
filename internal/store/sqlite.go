@@ -2076,8 +2076,10 @@ func (s *Store) visibleMediaSQLFrom(ctx context.Context, db *sql.DB, id MediaID,
 
 type mediaReaders struct {
 	skipShared bool
-	catalog    rowsQueryer
-	encrypted  func(LibraryID) rowsQueryer
+	// includeTrashed admits trashed rows too; every other read skips them.
+	includeTrashed bool
+	catalog        rowsQueryer
+	encrypted      func(LibraryID) rowsQueryer
 }
 
 func (s *Store) encryptedMediaReaderLocked(id LibraryID) rowsQueryer {
@@ -2139,8 +2141,9 @@ func scanVisibleMedia(rows *sql.Rows) (Media, error) {
 	return media, nil
 }
 
-// eachVisibleMedia reads the untrashed Media among ids that the filter's
-// Libraries and certification rules admit, from the catalog and every open
+// eachVisibleMedia reads the untrashed Media (every Media when
+// readers.includeTrashed) among ids that the filter's Libraries and
+// certification rules admit, from the catalog and every open
 // Encrypted Library readers can open, selecting columns and handing each row scanned by scan to
 // emit.
 func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, filter LibraryFilter, columns string, scan func(*sql.Rows) (Media, error), emit func(Media)) error {
@@ -2179,6 +2182,10 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 		return rows.Err()
 	}
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	trashClause := "\n\t\t\t\t  AND m.trashed_at_ms IS NULL"
+	if readers.includeTrashed {
+		trashClause = ""
+	}
 	const chunkSize = 500
 	for start := 0; start < len(ids); start += chunkSize {
 		chunk := ids[start:min(start+chunkSize, len(ids))]
@@ -2193,8 +2200,7 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 			err := read(readers.catalog, `
 				SELECT `+columns+`
 				FROM media m
-				WHERE m.id IN (`+placeholders+`)
-				  AND m.trashed_at_ms IS NULL`+certClause+`
+				WHERE m.id IN (`+placeholders+`)`+trashClause+certClause+`
 			`, args, func(media Media) bool { return visibleLibraries[media.LibraryID] })
 			if err != nil {
 				return err
@@ -2222,8 +2228,7 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 				SELECT `+columns+`
 				FROM media m
 				WHERE m.id IN (`+placeholders+`)
-				  AND m.library_id = ?
-				  AND m.trashed_at_ms IS NULL`+planeCertClause+`
+				  AND m.library_id = ?`+trashClause+planeCertClause+`
 			`, args, func(Media) bool { return true })
 			if err != nil {
 				return err
