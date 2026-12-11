@@ -43,6 +43,9 @@ type scanWalkState struct {
 	// durationlessPaths are the unchanged files probed on the fast path
 	// because their Media holds no duration.
 	durationlessPaths map[string]struct{}
+	// phashlessPaths are the unchanged image files hashed on the fast path
+	// because their stored perceptual hash is empty (CORE-0308).
+	phashlessPaths map[string]struct{}
 	// localBackfillPaths are unchanged video files probed once on the fast
 	// path so local extractors can run on previously unextracted clips.
 	localBackfillPaths map[string]struct{}
@@ -244,6 +247,9 @@ func (s *scanWalkState) fill(ctx context.Context, task *workerTask) {
 		_, localBackfill := s.localBackfillPaths[task.path]
 		if legacy || (durationless || localBackfill) && verified {
 			task.probeFile(ctx, s.prober)
+		}
+		if _, phashless := s.phashlessPaths[task.path]; phashless && verified && imageClassForPath(task.path) {
+			task.hashImage(ctx)
 		}
 	}
 	if class := localMetadataClass(task.path, task.probe); task.err == nil && class != "" {

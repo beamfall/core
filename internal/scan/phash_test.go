@@ -203,3 +203,55 @@ func TestDHash64LargeFrameSampled(t *testing.T) {
 		t.Fatalf("dHash64(large gradient) = %016x, want ffffffffffffffff", got)
 	}
 }
+
+// withEXIFOrientation inserts an APP1 Exif segment holding only an
+// orientation tag right after the JPEG's SOI marker.
+func withEXIFOrientation(t *testing.T, path string, orientation byte) {
+	t.Helper()
+	data, err := os.ReadFile(path) // #nosec G304 -- path is under this test's t.TempDir().
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiff := []byte{'I', 'I', 42, 0, 8, 0, 0, 0, // little-endian header, IFD0 at 8
+		1, 0, // one entry
+		0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0, // Orientation, SHORT, 1
+		0, 0, 0, 0} // no next IFD
+	payload := append([]byte("Exif\x00\x00"), tiff...)
+	length := len(payload) + 2
+	segment := append([]byte{0xFF, 0xE1, byte(length >> 8), byte(length)}, payload...) // #nosec G115 -- a short test segment fits two bytes.
+	out := append(append(append([]byte{}, data[:2]...), segment...), data[2:]...)
+	if err := os.WriteFile(path, out, 0o600); err != nil { // #nosec G703 -- path is under this test's t.TempDir().
+		t.Fatal(err)
+	}
+}
+
+// TestImagePHashAppliesEXIFOrientation: a photo stored sideways with
+// orientation 6 (display rotated 90° clockwise) hashes like the upright
+// photo, and the same sideways pixels without the tag do not (CORE-0308).
+func TestImagePHashAppliesEXIFOrientation(t *testing.T) {
+	dir := t.TempDir()
+	upright := photoImage(1200, 900, 1.0)
+	b := upright.Bounds()
+	// Store the picture rotated 90° counter-clockwise; orientation 6 turns it back.
+	sideways := image.NewRGBA(image.Rect(0, 0, b.Dy(), b.Dx()))
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			sideways.SetRGBA(y, b.Dx()-1-x, upright.RGBAAt(x, y))
+		}
+	}
+	uprightPath := filepath.Join(dir, "upright.jpg")
+	taggedPath := filepath.Join(dir, "tagged.jpg")
+	untaggedPath := filepath.Join(dir, "untagged.jpg")
+	writeImageFile(t, uprightPath, upright, 95)
+	writeImageFile(t, taggedPath, sideways, 95)
+	writeImageFile(t, untaggedPath, sideways, 95)
+	withEXIFOrientation(t, taggedPath, 6)
+
+	base := mustImagePHash(t, uprightPath)
+	if d := bits.OnesCount64(base ^ mustImagePHash(t, taggedPath)); d > 4 {
+		t.Errorf("the orientation-6 copy is %d bits from the upright photo, want <= 4", d)
+	}
+	if d := bits.OnesCount64(base ^ mustImagePHash(t, untaggedPath)); d <= 10 {
+		t.Errorf("the untagged sideways copy is only %d bits away, want > 10", d)
+	}
+}

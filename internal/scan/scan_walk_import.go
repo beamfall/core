@@ -80,6 +80,7 @@ func (s *scanWalkState) consumeFastTask(task *workerTask) error {
 		Container:          containerFromPath(path),
 		Codec:              "h264",
 		ContentFingerprint: stored.ContentFingerprint,
+		PHash:              task.phash,
 		SizeBytes:          stored.SizeBytes,
 		ModTime:            stored.ModTime,
 		Extra:              isExtraPath(s.extrasRoot, path),

@@ -126,6 +126,14 @@ func jpegMetadata(b []byte) (orientation int, icc []byte) {
 	return orientation, icc
 }
 
+// JPEGOrientation reports a JPEG's EXIF orientation (1 to 8) read through r,
+// or 0 when it has none or the header is unreadable, so a caller decoding the
+// pixels itself (scan's still-image dHash, CORE-0308) shares this parser.
+func JPEGOrientation(r io.ReaderAt, size int64) int {
+	orientation, _, _ := jpegMetadataAt(r, size)
+	return orientation
+}
+
 // jpegMetadataAt walks a JPEG's header segments through r, reading only the
 // APP1/APP2 payloads, so metadata after a large prefix of other segments is
 // still found. complete reports that the walk reached the first scan: when it

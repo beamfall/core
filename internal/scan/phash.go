@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"  // still images the standard library decodes (CORE-0308)
 	_ "image/jpeg" // FrameGrab emits JPEG frames
 	_ "image/png"
 	"os"
 	"path/filepath"
+
+	"github.com/beamfall/core/internal/ffmpeg"
 )
 
 // FrameGrabber is scan's slice of the FFmpeg seam for perceptual hashing
@@ -88,11 +91,67 @@ func ImagePHash(ctx context.Context, path string) (string, error) {
 	if _, err := f.Seek(0, 0); err != nil {
 		return "", err
 	}
-	img, _, err := image.Decode(f)
+	img, format, err := image.Decode(f)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%016x", dHash64(img)), nil
+	orientation := 0
+	if format == "jpeg" {
+		if info, err := f.Stat(); err == nil {
+			orientation = ffmpeg.JPEGOrientation(f, info.Size())
+		}
+	}
+	return fmt.Sprintf("%016x", dHash64(orientedImage(img, orientation))), nil
+}
+
+// orientedImage presents img as it displays under an EXIF orientation (1 to
+// 8), so a photo stored sideways with an orientation tag hashes like the same
+// photo stored upright. Any other value leaves img as it is.
+func orientedImage(img image.Image, orientation int) image.Image {
+	if orientation < 2 || orientation > 8 {
+		return img
+	}
+	return exifOriented{src: img, orientation: orientation}
+}
+
+// exifOriented maps each display pixel back to its stored pixel; only Bounds
+// and At are read by dHash64.
+type exifOriented struct {
+	src         image.Image
+	orientation int
+}
+
+func (o exifOriented) ColorModel() color.Model { return o.src.ColorModel() }
+
+func (o exifOriented) Bounds() image.Rectangle {
+	b := o.src.Bounds()
+	if o.orientation >= 5 {
+		return image.Rect(0, 0, b.Dy(), b.Dx())
+	}
+	return image.Rect(0, 0, b.Dx(), b.Dy())
+}
+
+func (o exifOriented) At(x, y int) color.Color {
+	b := o.src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	var sx, sy int
+	switch o.orientation {
+	case 2: // mirrored horizontally
+		sx, sy = w-1-x, y
+	case 3: // rotated 180°
+		sx, sy = w-1-x, h-1-y
+	case 4: // mirrored vertically
+		sx, sy = x, h-1-y
+	case 5: // transposed
+		sx, sy = y, x
+	case 6: // displays rotated 90° clockwise
+		sx, sy = y, h-1-x
+	case 7: // transversed
+		sx, sy = w-1-y, h-1-x
+	default: // 8: displays rotated 90° counter-clockwise
+		sx, sy = w-1-y, x
+	}
+	return o.src.At(b.Min.X+sx, b.Min.Y+sy)
 }
 
 // dHashCellSamples caps the samples per cell axis. Frames grabbed for video

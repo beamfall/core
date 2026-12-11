@@ -114,6 +114,10 @@ type LibraryBrowseQuery struct {
 	// FacetFields names text Media fields whose values are reported as facet
 	// values, in this order, counted over the Library before any filter.
 	FacetFields []string
+	// PhotoStacks collapses each duplicate, burst or edited-copy stack of
+	// photos into one card, its primary, carrying a StackCount (CORE-0308).
+	// Totals, dates and paging count cards.
+	PhotoStacks bool
 	Limit       int
 	Offset      int
 }
@@ -331,6 +335,13 @@ func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query L
 	candidates = slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool {
 		return !libraryBrowseMatches(c, query)
 	})
+	if query.PhotoStacks {
+		primaries, err := photoStackPrimaries(ctx, reader, query.LibraryID)
+		if err != nil {
+			return empty, err
+		}
+		candidates = collapsePhotoStacks(candidates, primaries)
+	}
 	sortLibraryBrowse(candidates, query)
 	switch query.Sort {
 	case "", LibraryBrowseSortTitle:

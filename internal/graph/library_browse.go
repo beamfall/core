@@ -305,6 +305,7 @@ func libraryItemsFieldQuery(req request, query *store.LibraryBrowseQuery) error 
 	if !store.ValidLibraryBrowseDateBucket(query.DateBucket) {
 		return clientError("dateBucket must be year, month or day")
 	}
+	query.PhotoStacks = boolVar(req, "stacks")
 	query.Seek = trimmedVariable(req, "seek")
 	if query.Seek != "" && !store.ValidLibraryBrowseDateKey(query.Seek) {
 		return clientError("seek must be a year, month or day key")
