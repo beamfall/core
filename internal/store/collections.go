@@ -50,7 +50,9 @@ func (c Collection) Private() bool { return c.OwnerProfileID != "" }
 // the one predicate every filtered Collection read goes through (CORE-2988).
 // A household Collection is visible to everyone with the Library. A private
 // one is visible to its owner and to a Profile it is shared with; a shared
-// screen sees it only when it is shared to Ambient. A filter without a viewer
+// screen sees it only when it is shared to Ambient, and an Ambient read from a
+// Profile's own Device (PersonalScreen) also needs that Profile to be the
+// owner or a grantee. A filter without a viewer
 // never sees a private Collection. collectionVisibilitySQL is the same rule
 // for list queries and must stay in step.
 func collectionViewable(ctx context.Context, reader rowsQueryer, c Collection, filter LibraryFilter) (bool, error) {
@@ -63,14 +65,26 @@ func collectionViewable(ctx context.Context, reader rowsQueryer, c Collection, f
 	if !filter.SharedScreen && c.OwnerProfileID == filter.ViewerProfileID {
 		return true, nil
 	}
-	kind, grantee := collectionShareProfile, filter.ViewerProfileID
-	if filter.SharedScreen {
-		kind, grantee = collectionShareAmbient, ""
+	if !filter.SharedScreen {
+		return collectionShareExists(ctx, reader, c.ID, collectionShareProfile, filter.ViewerProfileID)
 	}
+	ambient, err := collectionShareExists(ctx, reader, c.ID, collectionShareAmbient, "")
+	if err != nil || !ambient || !filter.PersonalScreen {
+		return ambient, err
+	}
+	// An Ambient queue on a Profile's own Device also needs that Profile's
+	// own access to the album.
+	if c.OwnerProfileID == filter.ViewerProfileID {
+		return true, nil
+	}
+	return collectionShareExists(ctx, reader, c.ID, collectionShareProfile, filter.ViewerProfileID)
+}
+
+func collectionShareExists(ctx context.Context, reader rowsQueryer, id CollectionID, kind string, grantee ProfileID) (bool, error) {
 	rows, err := reader.QueryContext(ctx, `
 		SELECT 1 FROM collection_share
 		WHERE collection_id = ? AND grantee_kind = ? AND grantee_profile_id = ?
-	`, c.ID, kind, grantee)
+	`, id, kind, grantee)
 	if err != nil {
 		return false, err
 	}
@@ -85,6 +99,13 @@ func collectionVisibilitySQL(filter LibraryFilter) (string, []any) {
 	switch {
 	case filter.ViewerProfileID == "":
 		return "c.owner_profile_id IS NULL", nil
+	case filter.SharedScreen && filter.PersonalScreen:
+		return `(c.owner_profile_id IS NULL OR (EXISTS (
+			SELECT 1 FROM collection_share s
+			WHERE s.collection_id = c.id AND s.grantee_kind = 'ambient') AND (c.owner_profile_id = ? OR EXISTS (
+			SELECT 1 FROM collection_share s
+			WHERE s.collection_id = c.id AND s.grantee_kind = 'profile' AND s.grantee_profile_id = ?))))`,
+			[]any{filter.ViewerProfileID, filter.ViewerProfileID}
 	case filter.SharedScreen:
 		return `(c.owner_profile_id IS NULL OR EXISTS (
 			SELECT 1 FROM collection_share s

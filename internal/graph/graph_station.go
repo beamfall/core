@@ -208,6 +208,7 @@ func (h *Handler) sealedFreeStationFilter(ctx context.Context, scope auth.Scope)
 		// other Collection read (CORE-2992 owner, CORE-2988 shares).
 		ViewerProfileID: scope.ProfileID,
 		SharedScreen:    scope.IsPlayerBound() || scope.AmbientPosture,
+		PersonalScreen:  scope.AmbientPosture && !scope.IsPlayerBound(),
 	}, nil
 }
 
