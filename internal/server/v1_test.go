@@ -632,6 +632,17 @@ func TestV1PlaybackControlRejectsInvalidOrUnavailableTargets(t *testing.T) {
 			want: http.StatusBadRequest,
 		},
 		{
+			// join-group and leave-group need a groupID the /v1 body cannot carry.
+			name: "join-group without group",
+			body: `{"sessionID":"session-default","command":"join-group"}`,
+			want: http.StatusBadRequest,
+		},
+		{
+			name: "leave-group without group",
+			body: `{"sessionID":"session-default","command":"leave-group"}`,
+			want: http.StatusBadRequest,
+		},
+		{
 			name: "inactive session",
 			body: `{"sessionID":"session-default","command":"pause"}`,
 			want: http.StatusNotFound,

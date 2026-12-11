@@ -457,7 +457,7 @@ func fieldResolverReads(t testing.TB) (map[string]map[string]string, map[string]
 // through a computed key, with every name each one reads. The analysis cannot
 // see those names, so a function that gains one must list it here too.
 var dynamicArgumentReads = map[string][]string{
-	"sessionControlArgsFromVariables": {"direction", "mediaID", "text"},
+	"sessionControlArgsFromVariables": {"direction", "groupID", "mediaID", "text"},
 	"profileSettingsFromVariables":    {"audioLanguages", "disabled", "preferSDH", "subtitleLanguages", "transcodeAllowed"},
 	"setTranscodeConfig":              {"codec", "device", "quality"},
 	"ownTrackPreferenceWrite": {"audioLanguages", "disabled", "entryPIN", "kind", "maxConcurrentStreams", "name",

@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
@@ -134,6 +135,16 @@ func (h *Handler) joinGroup(ctx context.Context, scope auth.Scope, req request) 
 	if err != nil {
 		return GroupInfo{}, conductorClientError(err)
 	}
+	// A group already showing slides re-states its slide timeline so the
+	// joining (or reconnecting) member syncs in; members already on it see
+	// the same schedule and change nothing (CORE-2989).
+	if slides, ok, err := h.conductor.SlideTransition(groupID, scope.ProfileID); err != nil {
+		return GroupInfo{}, conductorClientError(err)
+	} else if ok {
+		if err := h.broadcastTransition(ctx, groupID, scope.ProfileID, slides); err != nil {
+			return GroupInfo{}, err
+		}
+	}
 	if err := h.logActivity(ctx, scope, store.ActivityGroupControl, "group", groupID, ""); err != nil {
 		return GroupInfo{}, err
 	}
@@ -199,6 +210,9 @@ func (h *Handler) transitionGroup(ctx context.Context, scope auth.Scope, req req
 	if groupID == "" {
 		return GroupTransitionResult{}, clientError("groupID is required")
 	}
+	if action := trimmedVariable(req, "slideAction"); action != "" {
+		return h.controlGroupSlides(ctx, scope, groupID, action, store.MediaID(trimmedVariable(req, "item")))
+	}
 	item := store.MediaID(trimmedVariable(req, "item"))
 	if item == "" {
 		return GroupTransitionResult{}, clientError("item is required")
@@ -207,8 +221,18 @@ func (h *Handler) transitionGroup(ctx context.Context, scope auth.Scope, req req
 	if _, err := h.conductor.Group(groupID, scope.ProfileID); err != nil {
 		return GroupTransitionResult{}, conductorClientError(err)
 	}
-	position := time.Duration(int64Var(req, "positionMS")) * time.Millisecond
-	transition, _, err := h.conductor.Transition(groupID, scope.ProfileID, scope.SessionID, item, position)
+	var transition conductor.Transition
+	var err error
+	if _, slides := req.Variables["slideIndex"]; slides {
+		items, itemsErr := slideItemsFromVariables(req)
+		if itemsErr != nil {
+			return GroupTransitionResult{}, itemsErr
+		}
+		transition, err = h.conductor.SlideSequence(groupID, scope.ProfileID, scope.SessionID, slidesFromVariables(req, item), items)
+	} else {
+		position := time.Duration(int64Var(req, "positionMS")) * time.Millisecond
+		transition, _, err = h.conductor.Transition(groupID, scope.ProfileID, scope.SessionID, item, position)
+	}
 	if err != nil {
 		return GroupTransitionResult{}, conductorClientError(err)
 	}
@@ -332,14 +356,45 @@ func (h *Handler) reportPartyDrift(ctx context.Context, scope auth.Scope, partyI
 }
 
 func (h *Handler) broadcastTransition(ctx context.Context, groupID string, profile store.ProfileID, t conductor.Transition) error {
-	return h.publishGroupSync(ctx, store.GroupSyncPayload{
+	payload := store.GroupSyncPayload{
 		GroupID:     groupID,
 		ProfileID:   profile,
 		Signal:      store.GroupSignalTransition,
 		Item:        t.Item,
 		PositionMS:  t.Position.Milliseconds(),
 		PresentAtMS: t.PresentAt.UnixMilli(),
-	}, time.Now().UTC())
+	}
+	if s := t.Slide; s != nil {
+		payload.Slides = true
+		payload.Paused = s.Paused
+		payload.SlideIndex = s.Index
+		payload.IntervalMS = s.Interval.Milliseconds()
+		payload.FadeMS = s.Fade.Milliseconds()
+		payload.Queue = s.Queue
+		if t.Hidden != nil {
+			payload.Hidden = mediaIDStrings(*t.Hidden)
+		}
+	}
+	return h.publishGroupSync(ctx, payload, time.Now().UTC())
+}
+
+// slidesFromVariables reads a slide-timeline transition (CORE-2989): the
+// anchor slide's index and Media, the interval and fade in milliseconds,
+// whether it is paused, and the opaque sequence descriptor. The Conductor
+// validates the ranges.
+func slidesFromVariables(req request, item store.MediaID) conductor.Slides {
+	index := int64Var(req, "slideIndex")
+	if index < 0 || index > math.MaxInt32 {
+		index = -1
+	}
+	return conductor.Slides{
+		Index:    int(index),
+		Item:     item,
+		Interval: time.Duration(int64Var(req, "intervalMS")) * time.Millisecond,
+		Fade:     time.Duration(int64Var(req, "fadeMS")) * time.Millisecond,
+		Paused:   boolVar(req, "paused"),
+		Queue:    stringVar(req, "queue"),
+	}
 }
 
 func (h *Handler) publishGroupSync(ctx context.Context, payload store.GroupSyncPayload, now time.Time) error {
@@ -360,6 +415,12 @@ func conductorClientError(err error) error {
 		return clientError("unknown group")
 	case errors.Is(err, conductor.ErrNotMember):
 		return clientError("not a member of this group")
+	case errors.Is(err, conductor.ErrSlides):
+		return clientError("invalid slide timeline")
+	case errors.Is(err, conductor.ErrNoSlides):
+		return clientError("the group shows no slides")
+	case errors.Is(err, conductor.ErrSlideAction):
+		return clientError("invalid slide command")
 	default:
 		return err
 	}

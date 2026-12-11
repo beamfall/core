@@ -385,6 +385,8 @@ const (
 	SessionCommandSelectSubtitleTrack = "select-subtitle-track"
 	SessionCommandPlayMedia           = "play-media"
 	SessionCommandDisplayMessage      = "display-message"
+	SessionCommandJoinGroup           = "join-group"
+	SessionCommandLeaveGroup          = "leave-group"
 )
 
 // Skip directions carried by skip-media and skip-track.
@@ -398,6 +400,7 @@ const (
 	SessionControlMaxVolume      = 100
 	SessionControlMaxTrackIDLen  = 128
 	SessionControlMaxMessageRune = 256
+	SessionControlMaxGroupIDLen  = 128
 	// SessionControlMaxPositionMs bounds seek/play-media positions at 7 days,
 	// far past any real Media and well inside int64 and JSON number precision.
 	SessionControlMaxPositionMs = int64(7 * 24 * time.Hour / time.Millisecond)
@@ -417,6 +420,8 @@ var sessionControlCommands = map[string]bool{
 	SessionCommandSelectSubtitleTrack: true,
 	SessionCommandPlayMedia:           true,
 	SessionCommandDisplayMessage:      true,
+	SessionCommandJoinGroup:           true,
+	SessionCommandLeaveGroup:          true,
 }
 
 // SessionControlCommandValid reports whether command is a member of the closed
@@ -447,6 +452,8 @@ type SessionControlArgs struct {
 	TrackID    *string
 	MediaID    MediaID
 	Text       string
+	// GroupID names the ambient group join-group and leave-group act on.
+	GroupID string
 }
 
 // ValidateSessionControlArgs checks a command and its arguments against the
@@ -458,7 +465,7 @@ func ValidateSessionControlArgs(command string, args SessionControlArgs) (Sessio
 	if !sessionControlCommands[command] {
 		return SessionControlArgs{}, ValidationError("unknown transport command")
 	}
-	var allowed struct{ direction, position, volume, track, media, text bool }
+	var allowed struct{ direction, position, volume, track, media, text, group bool }
 	switch command {
 	case SessionCommandSkipMedia, SessionCommandSkipTrack:
 		allowed.direction = true
@@ -511,6 +518,14 @@ func ValidateSessionControlArgs(command string, args SessionControlArgs) (Sessio
 				return SessionControlArgs{}, ValidationError("text must not contain control characters")
 			}
 		}
+	case SessionCommandJoinGroup, SessionCommandLeaveGroup:
+		allowed.group = true
+		if args.GroupID == "" {
+			return SessionControlArgs{}, ValidationError(command + " requires groupID")
+		}
+		if len(args.GroupID) > SessionControlMaxGroupIDLen || strings.TrimSpace(args.GroupID) != args.GroupID {
+			return SessionControlArgs{}, ValidationError("groupID is invalid")
+		}
 	}
 	if args.PositionMs != nil && (*args.PositionMs < 0 || *args.PositionMs > SessionControlMaxPositionMs) {
 		return SessionControlArgs{}, ValidationError("positionMs is out of range")
@@ -523,7 +538,8 @@ func ValidateSessionControlArgs(command string, args SessionControlArgs) (Sessio
 		(args.Volume != nil && !allowed.volume) ||
 		(args.TrackID != nil && !allowed.track) ||
 		(args.MediaID != "" && !allowed.media) ||
-		(args.Text != "" && !allowed.text) {
+		(args.Text != "" && !allowed.text) ||
+		(args.GroupID != "" && !allowed.group) {
 		return SessionControlArgs{}, ValidationError(command + " does not take that argument")
 	}
 	return args, nil
@@ -566,6 +582,7 @@ type SessionControlPayload struct {
 	Volume          *int      `json:"volume,omitempty"`
 	TrackID         *string   `json:"trackID,omitempty"`
 	Text            string    `json:"text,omitempty"`
+	GroupID         string    `json:"groupID,omitempty"`
 }
 
 // NewSessionControlPayload validates command and args and builds the outbox
@@ -589,6 +606,7 @@ func NewSessionControlPayload(command string, args SessionControlArgs, from Devi
 		Volume:     normalized.Volume,
 		TrackID:    normalized.TrackID,
 		Text:       normalized.Text,
+		GroupID:    normalized.GroupID,
 	}, nil
 }
 
@@ -599,6 +617,7 @@ func (p SessionControlPayload) args() SessionControlArgs {
 		Volume:     p.Volume,
 		TrackID:    p.TrackID,
 		Text:       p.Text,
+		GroupID:    p.GroupID,
 	}
 	if p.Command == SessionCommandPlayMedia {
 		args.MediaID = p.MediaID
@@ -794,7 +813,8 @@ var groupSyncSignals = map[string]bool{
 //
 //   - transition: Item, Position(ms), PresentAt(server NTP, ms) — every member
 //     converts PresentAt via its own clock offset and releases at
-//     PresentAt − own_render_latency.
+//     PresentAt − own_render_latency. With Slides set it moves the slide
+//     timeline instead (see Slides below) and Position is unused.
 //   - nudge: Session (the one member it targets) + Rate (the signed ±0.1 %
 //     playback-rate delta); a member ignores a nudge whose Session is not its own.
 //   - roster: Members (display names) plus the transition fields for the
@@ -837,6 +857,19 @@ type GroupSyncPayload struct {
 	// timeline's speed in thousandths of normal; zero means normal.
 	Lead         bool `json:"lead,omitempty"`
 	RatePermille int  `json:"ratePermille,omitempty"`
+	// Slides marks a transition on the group's slide timeline (CORE-2989),
+	// independent of its audio timeline: slide SlideIndex (showing Item, when
+	// set) presents at PresentAt and slide SlideIndex+k at PresentAt +
+	// k×IntervalMS, each change fading over FadeMS. Paused holds SlideIndex.
+	// Queue is the opaque sequence descriptor the starting member supplied.
+	Slides     bool   `json:"slides,omitempty"`
+	SlideIndex int    `json:"slideIndex,omitempty"`
+	IntervalMS int64  `json:"intervalMS,omitempty"`
+	FadeMS     int64  `json:"fadeMS,omitempty"`
+	Queue      string `json:"queue,omitempty"`
+	// Hidden lists the items the remote hid from the slide sequence
+	// (CORE-2990): members drop them before counting SlideIndex.
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 // GroupSyncSignalValid reports whether signal is a member of the closed
