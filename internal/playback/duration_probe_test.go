@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
 )
@@ -98,11 +99,11 @@ func TestInfoProbesAMissingRuntimeOnce(t *testing.T) {
 	}
 }
 
-func TestInfoProbesLegacyRuntimeWithoutVerificationOrWriteBack(t *testing.T) {
+func legacyRuntimeFixture(t *testing.T) (*Service, *store.Store, auth.Scope, *Sessions, store.Media) {
+	t.Helper()
 	ctx := t.Context()
 	service, st, scope := capabilityTestService(t)
-	prober := &probingTranscoder{duration: 180}
-	sessions := newTestSessions(t, prober, t.TempDir(), nil)
+	sessions := newTestSessions(t, &probingTranscoder{duration: 180}, t.TempDir(), nil)
 	service.SetSessions(sessions)
 	path := filepath.Join(t.TempDir(), "legacy.mkv")
 	seedScratchFile(t, path)
@@ -117,31 +118,92 @@ func TestInfoProbesLegacyRuntimeWithoutVerificationOrWriteBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var verifications, writes atomic.Int32
-	sessions.matchDurationFile = func(context.Context, string, string, string) (bool, error) {
+	return service, st, scope, sessions, media
+}
+
+func TestInfoPersistsLegacyRuntimeAfterOffPathVerification(t *testing.T) {
+	ctx := t.Context()
+	service, st, scope, sessions, media := legacyRuntimeFixture(t)
+	release := make(chan struct{})
+	started := make(chan struct{}, 4)
+	var verifications atomic.Int32
+	sessions.matchDurationFile = func(ctx context.Context, _, _, _ string) (bool, error) {
 		verifications.Add(1)
-		return true, nil
-	}
-	record := sessions.recordDuration
-	sessions.recordDuration = func(ctx context.Context, libraryID store.LibraryID, id store.MediaID, fingerprint, path string, seconds int) (bool, error) {
-		writes.Add(1)
-		return record(ctx, libraryID, id, fingerprint, path, seconds)
+		started <- struct{}{}
+		select {
+		case <-release:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
 	}
 	for range 2 {
 		info, err := service.Info(ctx, scope, InfoRequest{MediaID: string(media.ID)})
 		if err != nil || info.Timeline.DurationSeconds != 180 {
-			t.Fatalf("playback runtime = %d, %v; want 180", info.Timeline.DurationSeconds, err)
+			t.Fatalf("playback runtime = %d, %v; want 180 while verification is still running", info.Timeline.DurationSeconds, err)
 		}
 	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a legacy fingerprint was never verified for write-back")
+	}
+	close(release)
+	waitStoredRuntime(t, st, scope, media.ID, 180)
 	if err := sessions.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if verifications.Load() != 0 || writes.Load() != 0 || prober.probeCount() != 1 {
-		t.Fatalf("got %d verifications, %d writes and %d probes; want only one probe", verifications.Load(), writes.Load(), prober.probeCount())
+	if got := verifications.Load(); got != 1 {
+		t.Fatalf("verifications = %d, want 1 shared by both requests", got)
 	}
-	got, err := st.Media(ctx, media.ID, scope.LibraryFilter())
-	if err != nil || got.DurationSeconds != 0 {
-		t.Fatalf("stored runtime = %d, %v; want 0", got.DurationSeconds, err)
+}
+
+// waitStoredRuntime waits for a background write-back to reach the catalog.
+func waitStoredRuntime(t *testing.T, st *store.Store, scope auth.Scope, id store.MediaID, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, err := st.Media(t.Context(), id, scope.LibraryFilter())
+		if err == nil && got.DurationSeconds == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stored runtime = %d, %v; want the probed %d without a rescan", got.DurationSeconds, err, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestInfoLegacyRuntimeStaysEligibleWhenVerificationSlotsAreBusy(t *testing.T) {
+	ctx := t.Context()
+	service, st, scope, sessions, media := legacyRuntimeFixture(t)
+	var verifications atomic.Int32
+	sessions.matchDurationFile = func(context.Context, string, string, string) (bool, error) {
+		verifications.Add(1)
+		return true, nil
+	}
+	sessions.mu.Lock()
+	sessions.legacyVerifying = legacyDurationVerifyLimit
+	sessions.mu.Unlock()
+	info, err := service.Info(ctx, scope, InfoRequest{MediaID: string(media.ID)})
+	if err != nil || info.Timeline.DurationSeconds != 180 {
+		t.Fatalf("playback runtime = %d, %v; want 180 with every slot busy", info.Timeline.DurationSeconds, err)
+	}
+	sessions.mu.Lock()
+	sessions.legacyVerifying = 0
+	sessions.mu.Unlock()
+	if verifications.Load() != 0 {
+		t.Fatalf("verified %d times while every slot was busy", verifications.Load())
+	}
+	if _, err := service.Info(ctx, scope, InfoRequest{MediaID: string(media.ID)}); err != nil {
+		t.Fatal(err)
+	}
+	waitStoredRuntime(t, st, scope, media.ID, 180)
+	if err := sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if verifications.Load() != 1 {
+		t.Fatalf("verifications = %d, want 1 retry", verifications.Load())
 	}
 }
 

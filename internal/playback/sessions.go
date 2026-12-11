@@ -829,6 +829,9 @@ type Sessions struct {
 	durationFlights   map[string]*durationFlight
 	matchDurationFile func(context.Context, string, string, string) (bool, error)
 	recordDuration    func(context.Context, store.LibraryID, store.MediaID, string, string, int) (bool, error)
+	// legacyVerifying counts running full-hash verifications of legacy
+	// sha256 fingerprints, bounded by legacyDurationVerifyLimit.
+	legacyVerifying   int
 	incompleteSources incompleteSourceCache
 	sourceOwners      map[sourceOwnerKey]*sourceGenerationOwner
 	sourceClaimOrder  uint64
