@@ -95,7 +95,7 @@ describe("Console server logs (CORE-1716)", () => {
         "# Beamfall server log bundle",
         "# Generated: 2026-11-14T00:00:00.000Z",
         "# Lines: 2 (server keeps up to 5)",
-        "# Redacted on the server: tokens, secrets, IP addresses, home folder user names",
+        "# Redacted on the server: tokens, secrets, emails, IP addresses, home folder user names, Library paths",
         "",
         "a",
         "b",
