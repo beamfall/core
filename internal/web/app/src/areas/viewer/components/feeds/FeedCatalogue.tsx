@@ -188,7 +188,7 @@ export function FeedCatalogue({
                 key={entry.mediaID}
                 data-entry={entry.mediaID}
                 data-played={entry.played ? "true" : undefined}
-                className="flex items-center gap-3 border-b border-[var(--border-subtle)] py-2"
+                className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--border-subtle)] py-2"
               >
                 <ActionTooltip label={t("feedsPlayEntry", { title: item.title })}>
                   <button
@@ -202,7 +202,11 @@ export function FeedCatalogue({
                     <Play aria-hidden />
                   </button>
                 </ActionTooltip>
-                <div className={`flex min-w-0 flex-1 flex-col ${entry.played ? "opacity-60" : ""}`}>
+                {/* The title keeps at least 10rem; on a narrow phone the badge and buttons
+                    wrap to a second line, right-aligned (CORE-4075). */}
+                <div
+                  className={`flex min-w-0 flex-[1_1_10rem] flex-col ${entry.played ? "opacity-60" : ""}`}
+                >
                   <Link
                     to={mediaPath("media", entry.mediaID)}
                     state={{
@@ -240,6 +244,7 @@ export function FeedCatalogue({
                   </span>
                 </div>
                 <Badge
+                  className="ml-auto"
                   variant={availability === "feedsDownloaded" ? "secondary" : "outline"}
                   data-availability={entry.availability}
                 >
