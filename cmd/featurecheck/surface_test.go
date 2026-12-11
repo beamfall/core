@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -148,5 +149,20 @@ func TestRunListsSharedOnlyCells(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "search-keyword @ tvos") {
 		t.Errorf("strict browse stderr lacks the unproven cell: %s", stderr.String())
+	}
+}
+
+func TestScanMarkersFollowsSymlinkedRoot(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "PlayerTests.swift"), []byte("// feature:play-video\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "beamfall-apple")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	proven, _ := scanMarkers(scanJob{dir: link, ext: ".swift", targets: []string{"ios"}})
+	if !proven["ios"]["play-video"] {
+		t.Fatalf("symlinked root: proven = %v, want ios/play-video", proven)
 	}
 }
