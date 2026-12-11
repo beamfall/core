@@ -678,7 +678,9 @@ func (h *Handler) awaitOfflinePackJob(ctx context.Context, id store.JobID, start
 			// A build that failed before it produced a pack names its closed
 			// reason (CORE-3598).
 			if reason := offlinepack.JobFailureReason(job.Error); reason != "" {
-				return clientError(offlinePackBuildFailedPrefix + reason)
+				// The literal repeats offlinePackBuildFailedPrefix so the error-code
+				// conformance check can read the message from source.
+				return clientError("offline pack build failed: " + reason)
 			}
 			return clientError("offline pack job did not produce a pack")
 		}

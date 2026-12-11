@@ -275,7 +275,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `beam` | store, auth |
 | `pairing` | store, auth |
 | `moderation` | store, jsonstate |
-| `artwork` | store, jobs |
+| `artwork` | store, jobs, libencrypt |
 | `genassets` | store, jobs |
 | `skipdetect` | store, jobs, ffmpeg (skip-segment detector, ENR-7 / ADR-0048: byte-level intro/recap/credits detection over the generic relation graph — markers + ordered-sibling walk in store, the sweep handler in jobs, chapter/fingerprint via the hardened ffmpeg seam) |
 | `scan` | store, jobs, ffmpeg |
@@ -298,7 +298,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `graphquery` | — |
 | `graphshape` | — |
 | `graph` | any capability above (incl. store, graphquery); never server, app |
-| `server` | auth, beam, capabilities, l10n, manifest, moderation, pairing, mediahttp, playback, reveal, searchquery, store, streamtoken, web |
+| `server` | auth, beam, capabilities, l10n, manifest, moderation, observability, pairing, mediahttp, playback, reveal, searchquery, store, streamtoken, web |
 | `app` | anything except conformance |
 | `conformance` | anything (it is the enforcement layer) |
 | `cmd/beamfall` | anything (sole importer of `plugin/firstparty/**`) |

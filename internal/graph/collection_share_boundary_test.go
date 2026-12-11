@@ -46,7 +46,7 @@ func TestPrivateCollectionStrangerReadsNothingOnAnyPath(t *testing.T) {
 	listQ := `{"query":"query L($libraryID:String!,$includeTrashed:Boolean){ collections(libraryID:$libraryID,includeTrashed:$includeTrashed){ id } }","variables":{"libraryID":"library-local","includeTrashed":true}}`
 	itemsQ := `{"query":"query S($v:String!){ sourceItems(kind:\"collection\", value:$v, limit:10){ id } }","variables":{"v":"` + id + `"}}`
 	// The handler binds ambientQueue's source fields by variable name.
-	ambientQ := `{"query":"query A($kind:String!,$value:String!){ ambientQueue(source:{kind:$kind, value:$value}){ id } }","variables":{"kind":"collection","value":"` + id + `"}}`
+	ambientQ := `{"query":"query A($kind:String!,$value:String!){ ambientQueue(kind:$kind, value:$value){ id } }","variables":{"kind":"collection","value":"` + id + `"}}`
 	sharesQ := `{"query":"query Q($id:String!){ collectionShares(id:$id){ collectionID } }","variables":{"id":"` + id + `"}}`
 	setShares := func(profiles string, ambient bool) {
 		t.Helper()
