@@ -114,7 +114,7 @@ func TestReplicatorManifestDecryptsTheBytesItVerified(t *testing.T) {
 	}
 }
 
-func TestReplicatorRestoreFailsClosedWhenObjectSwappedAfterVerify(t *testing.T) {
+func TestReplicatorRestoreNeverHandsUnverifiedObjectToHandler(t *testing.T) {
 	key := mintTestKey(t)
 	bucket := newMemBucket()
 	ctx := context.Background()
@@ -133,21 +133,40 @@ func TestReplicatorRestoreFailsClosedWhenObjectSwappedAfterVerify(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	swap := &swapAfterFirstGet{memBucket: bucket, key: object.ObjectKey, replacement: old}
-	swapped, err := NewReplicator(ReplicationOptions{Enabled: true, Bucket: swap, Key: key, SetID: "set-1", MaxAttempts: 1})
-	if err != nil {
-		t.Fatal(err)
+	restoreAll := func(bucket BucketClient) (string, bool, error) {
+		rep, err := NewReplicator(ReplicationOptions{Enabled: true, Bucket: bucket, Key: key, SetID: "set-1", MaxAttempts: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var delivered []byte
+		invoked := false
+		err = rep.Restore(ctx, func(_ ReplicationManifestObject, r io.Reader) error {
+			invoked = true
+			delivered, _ = io.ReadAll(r)
+			return nil
+		})
+		return string(delivered), invoked, err
 	}
-	var delivered []byte
-	var readErr error
-	err = swapped.Restore(ctx, func(_ ReplicationManifestObject, r io.Reader) error {
-		delivered, readErr = io.ReadAll(r)
-		return nil
+
+	t.Run("older valid object never reaches the handler", func(t *testing.T) {
+		current := bucket.rawBytes(object.BackupID)
+		bucket.objects[object.ObjectKey] = old
+		defer func() { bucket.objects[object.ObjectKey] = current }()
+		got, invoked, err := restoreAll(bucket)
+		if !errors.Is(err, ErrManifestIntegrity) {
+			t.Fatalf("restore error = %v; want ErrManifestIntegrity", err)
+		}
+		if invoked || got != "" {
+			t.Fatalf("handler invoked=%v with %q for an object that failed verification", invoked, got)
+		}
 	})
-	if !errors.Is(err, ErrManifestIntegrity) {
-		t.Fatalf("restore error = %v (delivered %q); want ErrManifestIntegrity", err, delivered)
-	}
-	if !errors.Is(readErr, ErrManifestIntegrity) {
-		t.Fatalf("handler stream ended with %v; want ErrManifestIntegrity, not a clean EOF", readErr)
-	}
+
+	t.Run("swap after the staged read restores the verified bytes", func(t *testing.T) {
+		current := bucket.rawBytes(object.BackupID)
+		defer func() { bucket.objects[object.ObjectKey] = current }()
+		got, _, err := restoreAll(&swapAfterFirstGet{memBucket: bucket, key: object.ObjectKey, replacement: old})
+		if err != nil || got != "new catalog" {
+			t.Fatalf("restore = %q, %v; want the verified %q", got, err, "new catalog")
+		}
+	})
 }
