@@ -10,7 +10,9 @@ import (
 )
 
 // libraryEntityReach is what one Entity's own Media links reveal: whether it
-// links any untrashed Media, and whether any of them passes the ceiling.
+// links any Media of the Library (trashed, extra and wholly missing Media
+// count as reached, never as visible: CORE-4065), and whether any browse-
+// visible one passes the ceiling.
 type libraryEntityReach struct {
 	reaches bool
 	visible bool
@@ -19,11 +21,13 @@ type libraryEntityReach struct {
 // libraryEntitiesHiddenByCeiling returns the Library's untrashed Entities a
 // browse certification ceiling hides (CORE-3832): an Entity that reaches
 // Media, its own or a descendant's through kinds at any depth (CORE-3833),
-// and none the ceiling admits. Its title would otherwise reach a Profile that
-// must not see any of that Media. An Entity that reaches no Media is not
-// hidden. certClause is the browse ceiling for a query whose Media are
-// aliased m, so an AccessGrant or a Locked ceiling keeps an Entity visible
-// exactly as it keeps the Media visible. No clause hides nothing.
+// and none the ceiling admits. Trashed, extra and wholly missing Media count
+// as reached but never as visible (CORE-4065), matching what Media browse
+// shows. Its title would otherwise reach a Profile that must not see any of
+// that Media. An Entity that reaches no Media is not hidden. certClause is
+// the browse ceiling for a query whose Media are aliased m, so an AccessGrant
+// or a Locked ceiling keeps an Entity visible exactly as it keeps the Media
+// visible. No clause hides nothing.
 //
 // It is the one visibility predicate for Entities under a ceiling: the
 // libraryEntities list and every read that names a linked Entity (card
@@ -99,21 +103,33 @@ func libraryEntityReachKinds(query LibraryEntitiesQuery) map[string][]string {
 	return kinds
 }
 
-// libraryEntityDirectReach reads, for each untrashed Entity in the Library
-// that links untrashed Media of the Library, whether any of them passes the
-// ceiling. certClause's args bind first: the clause sits in the select list.
-func libraryEntityDirectReach(ctx context.Context, reader *sql.DB, certClause string, certArgs []any, libraryID LibraryID) (map[EntityID]*libraryEntityReach, error) {
-	args := slices.Concat(certArgs, []any{libraryID, libraryID})
-	// #nosec G202 -- only closed certification SQL is interpolated; values are bound args.
-	rows, err := reader.QueryContext(ctx, `
-		SELECT e.id, MAX(CASE WHEN 1`+certClause+` THEN 1 ELSE 0 END)
+// libraryEntityDirectReachSQL renders the query behind
+// libraryEntityDirectReach: each untrashed Entity in the Library that links
+// any Media of the Library (trashed, extra and wholly missing Media count as
+// reached, never as visible: CORE-4065), paired with whether any linked Media
+// is browse-visible and passes certClause. certClause's args bind first,
+// followed by libraryID twice.
+func libraryEntityDirectReachSQL(certClause string) string {
+	return `
+		SELECT e.id, MAX(CASE WHEN m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + mediaPresentClause + certClause + ` THEN 1 ELSE 0 END)
 		FROM entity e
 		JOIN entity_relation r ON r.from_entity_id = e.id
 		JOIN media m ON m.id = r.to_media_id
 		WHERE e.library_id = ? AND e.trashed_at_ms IS NULL
-			AND m.trashed_at_ms IS NULL AND m.library_id = ?
+			AND m.library_id = ?
 		GROUP BY e.id
-	`, args...)
+	`
+}
+
+// libraryEntityDirectReach reads, for each untrashed Entity in the Library
+// that links any Media of the Library (trashed, extra and wholly missing Media
+// count as reached, never as visible: CORE-4065), whether any linked Media is
+// browse-visible and passes the ceiling. certClause's args bind first: the
+// clause sits in the select list.
+func libraryEntityDirectReach(ctx context.Context, reader *sql.DB, certClause string, certArgs []any, libraryID LibraryID) (map[EntityID]*libraryEntityReach, error) {
+	args := slices.Concat(certArgs, []any{libraryID, libraryID})
+	// #nosec G202 -- only closed certification SQL is interpolated; values are bound args.
+	rows, err := reader.QueryContext(ctx, libraryEntityDirectReachSQL(certClause), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -341,9 +357,10 @@ func (s *Store) entitiesHiddenByCeilingLocked(ctx context.Context, filter Librar
 // ceiling in filter hides entity, an untrashed Entity of library, by the rule
 // libraryEntitiesHiddenByCeiling applies to the whole Library: it reaches
 // Media, its own or a descendant's through the plugin's reach kinds at any
-// depth, and none the ceiling admits. It reads only entity's own reach, so a
-// read that names one Entity at a time (detail, watchlist rows, tags) does not
-// scan the Library per row.
+// depth, and none the ceiling admits (trashed, extra and wholly missing Media
+// count as reached, never as visible: CORE-4065). It reads only entity's own
+// reach, so a read that names one Entity at a time (detail, watchlist rows,
+// tags) does not scan the Library per row.
 func (s *Store) entityHiddenByCeilingLocked(ctx context.Context, filter LibraryFilter, library Library, entity EntityID) (bool, error) {
 	if len(filter.Certification) == 0 {
 		return false, nil
@@ -363,11 +380,11 @@ func (s *Store) entityHiddenByCeilingLocked(ctx context.Context, filter LibraryF
 	var reached, visible int
 	// #nosec G202 -- only closed certification SQL is interpolated; values are bound args.
 	err = reader.QueryRowContext(ctx, `
-		SELECT COUNT(*), COALESCE(MAX(CASE WHEN 1`+certClause+` THEN 1 ELSE 0 END), 0)
+		SELECT COUNT(*), COALESCE(MAX(CASE WHEN m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+mediaPresentClause+certClause+` THEN 1 ELSE 0 END), 0)
 		FROM entity_relation r
 		JOIN media m ON m.id = r.to_media_id
 		WHERE r.from_entity_id IN (SELECT value FROM json_each(?))
-			AND m.trashed_at_ms IS NULL AND m.library_id = ?
+			AND m.library_id = ?
 	`, slices.Concat(certArgs, []any{string(encoded), library.ID})...).Scan(&reached, &visible)
 	if err != nil {
 		return true, err
