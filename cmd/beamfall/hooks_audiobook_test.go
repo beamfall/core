@@ -3,9 +3,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/beamfall/core/internal/app"
+	"github.com/beamfall/core/internal/store"
 	books "github.com/beamfall/plugin-audiobook"
 	sdk "github.com/beamfall/plugin-sdk"
 )
@@ -140,5 +143,83 @@ func TestAudiobookHooksRehydrateRetaggedBooks(t *testing.T) {
 	}
 	if _, ok := mapper.(app.HydrationAdditiveMapper); !ok {
 		t.Fatal("audiobook replace is not additive: it would drop scraper credits")
+	}
+}
+
+// CORE-3020: the audiobook mapper reads Audiobookshelf sidecars. metadata.json
+// beats the OPF and desc.txt, its credits, series and genres are Media-target
+// relations the sidecar owns, and a folder without sidecars has none.
+func TestAudiobookHooksReadSidecars(t *testing.T) {
+	sidecars, ok := firstPartyHooks().HydrationMappers[books.PluginID].(app.HydrationSidecarMapper)
+	if !ok {
+		t.Fatal("audiobook mapper does not read sidecars")
+	}
+	if sidecars.SidecarSignatureField() != books.SidecarSignatureField {
+		t.Fatalf("sidecar field = %q, want %q", sidecars.SidecarSignatureField(), books.SidecarSignatureField)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "01.m4b")
+	if signature, err := sidecars.SidecarSignature(path); err != nil || signature != "" || sidecars.MapSidecar(path) != nil {
+		t.Fatalf("no sidecar: signature %q, %v; want none", signature, err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("metadata.json", `{"title":"Tales from Earthsea","authors":["Ursula K. Le Guin"],"narrators":["Rob Inglis"],
+		"series":[{"name":"Earthsea","sequence":"4.5"}],"genres":["Fantasy"],"publishedYear":"2001","publisher":"Harcourt"}`)
+	write("desc.txt", "Five stories.")
+	signature, err := sidecars.SidecarSignature(path)
+	if err != nil || signature == "" {
+		t.Fatalf("signature = %q, %v", signature, err)
+	}
+	local := sidecars.MapSidecar(path)
+	if local == nil || local.Unreadable || local.Signature != signature {
+		t.Fatalf("MapSidecar = %+v, want a signed parse", local)
+	}
+	if local.Title != "Tales from Earthsea" || local.Year != 2001 || local.Summary != "Five stories." {
+		t.Fatalf("local values = %+v", local)
+	}
+	fields := map[string]string{}
+	for _, field := range local.MediaFields {
+		if field.Type != store.EntityFieldText {
+			t.Fatalf("field %q type = %q, want text", field.Name, field.Type)
+		}
+		fields[field.Name] = field.Text
+	}
+	if fields["narrator"] != "Rob Inglis" || fields["publisher"] != "Harcourt" {
+		t.Fatalf("local Media fields = %v", fields)
+	}
+	relations := map[string]app.HydrationRelation{}
+	for _, relation := range local.Relations {
+		if relation.ToEntity != nil {
+			t.Fatalf("relation %q targets an Entity, want the Media", relation.Name)
+		}
+		relations[relation.From.Kind+" "+relation.From.Title] = relation
+	}
+	if r := relations[books.KindPerson+" Ursula K. Le Guin"]; r.Name != books.RelationCreditedOn || r.Attributes[books.AttributeRole] != books.RoleAuthor {
+		t.Fatalf("author credit = %+v", r)
+	}
+	if r := relations[books.KindSeries+" Earthsea"]; r.Name != books.RelationContainsBook || r.Attributes[books.AttributeSequence] != "4.5" {
+		t.Fatalf("series = %+v", r)
+	}
+	if r := relations[books.KindGenre+" Fantasy"]; r.Name != books.RelationGenreOf {
+		t.Fatalf("genre = %+v", r)
+	}
+	owned := map[store.WrittenRelation]bool{}
+	for _, relation := range local.OwnedRelations {
+		owned[relation] = true
+	}
+	for _, kind := range books.SidecarOwnedRelations() {
+		if !owned[store.WrittenRelation{Kind: kind.FromKind, Name: kind.Name}] {
+			t.Fatalf("owned relations %v miss %+v", local.OwnedRelations, kind)
+		}
+	}
+
+	write("metadata.json", "{not json")
+	if local := sidecars.MapSidecar(path); local == nil || !local.Unreadable {
+		t.Fatalf("broken metadata.json = %+v, want unreadable", local)
 	}
 }
