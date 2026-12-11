@@ -64,6 +64,11 @@ func (s *Store) SetClientPref(ctx context.Context, profileID ProfileID, key, val
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if key == ThemeSelectedPrefKey && value != "" {
+		if err := validateThemeSelection(ctx, tx, profileID, value); err != nil {
+			return err
+		}
+	}
 	if value == "" {
 		_, err = tx.ExecContext(ctx, `
 			DELETE FROM profile_client_prefs WHERE profile_id = ? AND key = ?

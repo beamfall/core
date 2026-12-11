@@ -219,4 +219,7 @@ package store
 // CORE-4184 adds 0174_governor_kind_state, one row per background job kind
 // with its governor slot, waiting and yield state, read once at startup and
 // rewritten by the governor on change, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 168
+// CORE-1178 adds 0178_profile_theme: per-Profile theme documents and the
+// owner's single-row server default theme, read by the theme API only, off
+// the entity-query hot path.
+const schemaFreezeCatalogMigrations = 169
