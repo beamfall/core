@@ -80,6 +80,14 @@ type Options struct {
 	// reset-admin-password) set it so a mistyped --data-dir is
 	// reported instead of silently becoming a new, empty server.
 	RequireExisting bool
+	// BootDegradedOnCorruption keeps a catalog or events database that fails
+	// its startup quick_check from failing Open (CORE-0483). The store opens
+	// with its health latched instead: migrations, seeding and startup
+	// recovery are skipped, every write is refused, Ready reports the
+	// *DatabaseCorruptedError and its restore guidance is logged. The serving
+	// process sets it so a restart policy does not loop on a corrupt file;
+	// offline tooling keeps the refusal.
+	BootDegradedOnCorruption bool
 }
 
 // ErrNoDataDir is returned by Open with Options.RequireExisting when the data
@@ -174,6 +182,10 @@ func OpenOwner(ctx context.Context, dataDir string, opts Options) (*Store, error
 	if err != nil {
 		return nil, err
 	}
+	// Startup recovery writes; a degraded boot leaves it for after the restore.
+	if st.Corruption() != nil {
+		return st, nil
+	}
 	if err := st.RecoverStartup(ctx); err != nil {
 		_ = st.Close()
 		return nil, err
@@ -252,31 +264,84 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 	if err := st.reconcileEncryptedLibraryDBs(ctx); err != nil {
 		return nil, err
 	}
-	if st.catalogW, err = openMonitoredSQLiteWriter(catalogPath, "catalog", st.health); err != nil {
+	if st.catalogW, err = st.openBootHandle(catalogPath, "catalog", true, opts.BootDegradedOnCorruption); err != nil {
 		return nil, err
 	}
-	if err := st.health.checkIntegrity(ctx, st.catalogW, "catalog", catalogPath); err != nil {
+	if err := st.health.checkIntegrity(ctx, st.catalogW, "catalog", catalogPath); err != nil && !st.health.latchAtBoot(opts.BootDegradedOnCorruption, err) {
 		_ = st.Close()
 		return nil, err
 	}
-	if st.eventsW, err = openMonitoredSQLiteWriter(eventsPath, "events", st.health); err != nil {
+	if st.eventsW, err = st.openBootHandle(eventsPath, "events", true, opts.BootDegradedOnCorruption); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	if err := st.health.checkIntegrity(ctx, st.eventsW, "events", eventsPath); err != nil {
+	// A latched catalog refuses the events check too, so it would only
+	// repeat the catalog's corruption under the events name.
+	if st.health.corruption() == nil {
+		if err := st.health.checkIntegrity(ctx, st.eventsW, "events", eventsPath); err != nil && !st.health.latchAtBoot(opts.BootDegradedOnCorruption, err) {
+			_ = st.Close()
+			return nil, err
+		}
+	}
+	if st.health.corruption() == nil {
+		if err := st.migrateAndSeed(ctx, opts, logger, backupDir, catalogSet, eventsSet); err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+	}
+	if st.catalogR, err = st.openBootHandle(catalogPath, "catalog", false, opts.BootDegradedOnCorruption); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
+	if st.eventsR, err = st.openBootHandle(eventsPath, "events", false, opts.BootDegradedOnCorruption); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	logger.InfoContext(ctx, "store opened", "dataDir", dataDir)
+	return st, nil
+}
 
-	catalogApplied, err := catalogSet.migrate(ctx, logger, st.catalogW, catalogPath, "catalog", backupDir, backupDatabase)
-	if err != nil {
-		_ = st.Close()
-		return nil, err
+// openBootHandle opens one of the store's catalog or events handles. When
+// its setup fails because the file is damaged and degraded boot is allowed,
+// the corruption is latched and an unconfigured monitored handle is returned
+// instead: a writer refuses every statement, and a reader reports whatever
+// the damaged file allows (CORE-0483).
+func (s *Store) openBootHandle(path, name string, writer, degradedOK bool) (*sql.DB, error) {
+	unconfigured := func() *sql.DB {
+		txlock := ""
+		if writer {
+			txlock = "immediate"
+		}
+		return openMonitoredSQLite(sqliteDSN(path, nil, txlock), name, path, writer, s.health)
 	}
-	eventsApplied, err := eventsSet.migrate(ctx, logger, st.eventsW, eventsPath, "events", backupDir, backupDatabase)
+	// A latched writer would refuse its own setup statements.
+	if writer && degradedOK && s.health.corruption() != nil {
+		return unconfigured(), nil
+	}
+	var db *sql.DB
+	var err error
+	if writer {
+		db, err = openMonitoredSQLiteWriter(path, name, s.health)
+	} else {
+		db, err = openMonitoredSQLiteReader(path, name, s.health)
+	}
+	if err == nil || !isSQLiteCorruption(err) || !s.health.latchAtBoot(degradedOK, s.health.corruptedError(name, path, err.Error())) {
+		return db, err
+	}
+	return unconfigured(), nil
+}
+
+// migrateAndSeed applies pending migrations to both databases and the
+// optional seed profile. A degraded boot skips it: nothing writes to a
+// database that failed its startup check (CORE-0483).
+func (s *Store) migrateAndSeed(ctx context.Context, opts Options, logger *slog.Logger, backupDir string, catalogSet, eventsSet migrationSet) error {
+	catalogApplied, err := catalogSet.migrate(ctx, logger, s.catalogW, s.catalogPath, "catalog", backupDir, backupDatabase)
 	if err != nil {
-		_ = st.Close()
-		return nil, err
+		return err
+	}
+	eventsApplied, err := eventsSet.migrate(ctx, logger, s.eventsW, s.eventsPath, "events", backupDir, backupDatabase)
+	if err != nil {
+		return err
 	}
 	// One summary line rather than one per migration (CORE-1603): a fresh
 	// install applies well over a hundred, burying the first-run setup URL.
@@ -284,26 +349,15 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 		logger.InfoContext(ctx, "applied migrations", "catalog", catalogApplied, "events", eventsApplied)
 	}
 	if profile := opts.resolvedSeedProfile(); profile != "" {
-		if err := st.seedData(ctx, profile); err != nil {
-			_ = st.Close()
-			return nil, err
+		if err := s.seedData(ctx, profile); err != nil {
+			return err
 		}
-		if err := st.seedProfileEntryPINs(ctx); err != nil {
-			_ = st.Close()
-			return nil, err
+		if err := s.seedProfileEntryPINs(ctx); err != nil {
+			return err
 		}
-		st.registerSeedKindPolicies(profile)
+		s.registerSeedKindPolicies(profile)
 	}
-	if st.catalogR, err = openMonitoredSQLiteReader(catalogPath, "catalog", st.health); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	if st.eventsR, err = openMonitoredSQLiteReader(eventsPath, "events", st.health); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	logger.InfoContext(ctx, "store opened", "dataDir", dataDir)
-	return st, nil
+	return nil
 }
 
 // RecoverStartup settles pending work after both databases are open. The

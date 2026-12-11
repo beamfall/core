@@ -35,6 +35,8 @@ type sqliteHealth struct {
 	logger  *slog.Logger
 	corrupt atomic.Pointer[DatabaseCorruptedError]
 	once    sync.Once
+	// bootLogged keeps the degraded-boot guidance to one log line.
+	bootLogged atomic.Bool
 }
 
 func newSQLiteHealth(dataDir string, logger *slog.Logger) *sqliteHealth {
@@ -77,6 +79,24 @@ func (h *sqliteHealth) observe(name, path string, err error) error {
 			"newestBackup", e.NewestBackup, "restore", e.RestoreCommand)
 	})
 	return err
+}
+
+// latchAtBoot latches a startup quick_check corruption when degraded boot is
+// allowed, and reports whether it did; any other error stays fatal to Open.
+func (h *sqliteHealth) latchAtBoot(allowed bool, err error) bool {
+	var corrupt *DatabaseCorruptedError
+	if !allowed || !errors.As(err, &corrupt) {
+		return false
+	}
+	h.once.Do(func() { h.corrupt.Store(corrupt) })
+	if h.bootLogged.Swap(true) {
+		return true
+	}
+	latched := h.corrupt.Load()
+	h.logger.Error("database failed its startup integrity check; starting degraded with writes refused and migrations skipped until it is restored",
+		"database", latched.Name, "path", latched.Path, "detail", latched.Detail,
+		"newestBackup", latched.NewestBackup, "restore", latched.RestoreCommand, "guidance", latched.Error())
+	return true
 }
 
 // isSQLiteCorruption reports whether err carries SQLITE_CORRUPT or

@@ -151,14 +151,14 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := cipher.UnsealDBFile(ctx, libraryID, paths.ciphertext, paths.working); err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, nil, paths.working, err)
 	}
-	writer, err := openEncryptedLibrarySQLiteWriter(paths.working)
+	writer, err := openEncryptedLibrarySQLiteWriter(paths.working, encryptedLibraryHealthName(libraryID), s.health)
 	if err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, nil, paths.working, err)
 	}
 	if err := migrateEncryptedLibrary(ctx, s.logger, writer, paths.working, paths.ciphertext, s.encryptedLibraryBackupDir(libraryID)); err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
 	}
-	reader, err := openEncryptedLibrarySQLiteReader(paths.working)
+	reader, err := openEncryptedLibrarySQLiteReader(paths.working, encryptedLibraryHealthName(libraryID), s.health)
 	if err != nil {
 		return s.unwindEncryptedLibraryUnsealLocked(libraryID, nil, writer, paths.working, err)
 	}
@@ -492,7 +492,7 @@ func (s *Store) repairEncryptedLibraryPlaintextQuarantineLocked(ctx context.Cont
 	case err == nil:
 		// Recover and checkpoint any committed WAL frames before sealing so a
 		// crash between a protected-plane commit and cleanup cannot lose data.
-		writer, err := openEncryptedLibrarySQLiteWriter(paths.working)
+		writer, err := openEncryptedLibrarySQLiteWriter(paths.working, "", nil)
 		if err != nil {
 			return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
 		}
@@ -582,12 +582,21 @@ func ensureEncryptedLibraryWorkingRoot(root string) error {
 	return os.WriteFile(tag, []byte(cacheDirTagHeader+"# Beamfall encrypted-library plaintext working area.\n"), 0o600)
 }
 
-func openEncryptedLibrarySQLiteWriter(path string) (*sql.DB, error) {
-	return openSQLiteWriterWithPragmas(path, encryptedLibrarySQLiteTempPragmas(filepath.Dir(path)))
+// openEncryptedLibrarySQLiteWriter opens an unsealed working copy's writer.
+// With health set, a corruption error latches the store's health exactly as
+// on the catalog and events databases, and writes are refused (CORE-0483).
+func openEncryptedLibrarySQLiteWriter(path, name string, health *sqliteHealth) (*sql.DB, error) {
+	return openSQLiteWriterHandle(path, encryptedLibrarySQLiteTempPragmas(filepath.Dir(path)), name, health)
 }
 
-func openEncryptedLibrarySQLiteReader(path string) (*sql.DB, error) {
-	return openSQLiteReaderWithPragmas(path, encryptedLibrarySQLiteTempPragmas(filepath.Dir(path)))
+func openEncryptedLibrarySQLiteReader(path, name string, health *sqliteHealth) (*sql.DB, error) {
+	return openSQLiteReaderHandle(path, encryptedLibrarySQLiteTempPragmas(filepath.Dir(path)), name, health)
+}
+
+// encryptedLibraryHealthName names an encrypted library's database in
+// corruption reports without exposing the Library name.
+func encryptedLibraryHealthName(libraryID LibraryID) string {
+	return "encrypted-library " + string(libraryID)
 }
 
 func encryptedLibrarySQLiteTempPragmas(dir string) []string {

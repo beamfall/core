@@ -91,8 +91,11 @@ type integrationActionRunnerHolder struct {
 }
 
 type App struct {
-	cfg        config.Config
-	store      *store.Store
+	cfg   config.Config
+	store *store.Store
+	// degraded is set when the store booted with a corrupt database latched
+	// (CORE-0483); the app then serves only this handler. See degraded.go.
+	degraded   http.Handler
 	libEncrypt *libencrypt.Manager
 	plugins    *plugin.Registry
 	// shippedPlugins is every plugin this server ships, including bundles a
@@ -344,9 +347,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		Logger:                            logger,
 		EnableEncryptedLibraryDBLifecycle: true,
 		Role:                              cfg.Role,
+		BootDegradedOnCorruption:          true,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if st.Corruption() != nil {
+		return newDegradedApp(cfg, logger, st), nil
 	}
 	st.SetSnapshotSealer(backupcore.NewDirectorySealer(cfg.DataDir))
 	if err := ensureBackupBootstrap(cfg.DataDir, time.Now().UTC()); err != nil {
@@ -2384,6 +2391,9 @@ func searchFeedDirectories(ctx context.Context, query string, searchITunes, sear
 
 // Handler returns the production HTTP handler.
 func (a *App) Handler() http.Handler {
+	if a.degraded != nil {
+		return a.degraded
+	}
 	serverHandler := http.Handler(a.server)
 	if a.compat != nil {
 		serverHandler = compatPrefixHandler{compat: a.compat, next: serverHandler}
@@ -2447,6 +2457,9 @@ func (h wakingHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // Routes returns the derived route table.
 func (a *App) Routes() []server.Route {
+	if a.server == nil {
+		return nil
+	}
 	return a.server.Routes()
 }
 
@@ -2457,6 +2470,9 @@ func (a *App) Surfaces() *reveal.Registry {
 
 // Close releases process resources owned by the app.
 func (a *App) Close() error {
+	if a.degraded != nil {
+		return a.store.Close()
+	}
 	checkpointErr := a.checkpointRuntimeState()
 	return errors.Join(checkpointErr, a.store.Close())
 }
@@ -2540,6 +2556,9 @@ const artworkReplayInterval = 5 * time.Minute
 func (a *App) Run(ctx context.Context) (resultErr error) {
 	if !a.runStarted.CompareAndSwap(false, true) {
 		return errAlreadyRun
+	}
+	if a.degraded != nil {
+		return a.runDegraded(ctx)
 	}
 	// Preserve request-scoped values while making job cancellation an explicit
 	// shutdown phase. Deriving from ctx would cancel handlers immediately and
