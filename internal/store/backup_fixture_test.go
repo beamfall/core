@@ -578,6 +578,9 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 			if column.defaultSQL.Valid {
 				want = column.defaultSQL.String
 			}
+			if derived, ok := fixtureColumnBackfills[key+"."+column.name]; ok {
+				want = derived
+			}
 			var n int
 			query := "SELECT count(*) FROM " + quoteFixtureIdentifier(table) + " WHERE " + quoteFixtureIdentifier(column.name) + " COLLATE BINARY IS NOT (" + want + ")" //nolint:gosec // G202: identifiers are quoted names and the default is SQL from the fixture's local SQLite schema.
 			if err := db.QueryRowContext(ctx, query).Scan(&n); err != nil {
@@ -625,6 +628,32 @@ var fixtureTableBackfills = map[string]string{
 		  AND server_scope NOT GLOB '*[^0-9a-f]*'
 		  AND (SELECT count(*) FROM live_source_identity_scope) = 1
 	`, // 0161_live_source_identity (CORE-245)
+	// The migration seeds one random generation per Profile owner, so the drill
+	// proves the owner set and each generation's shape: every row must survive
+	// this filter, and there is exactly one row per distinct non-empty owner.
+	"catalog.offline_pack_owner_generation": `
+		SELECT owner_id, generation
+		FROM offline_pack_owner_generation
+		WHERE owner_id IN (SELECT owner_id FROM profile WHERE owner_id <> '')
+		  AND length(generation) = 35 AND generation GLOB 'pg-*'
+		  AND substr(generation, 4) NOT GLOB '*[^0-9a-f]*'
+		  AND (SELECT count(*) FROM offline_pack_owner_generation) =
+		      (SELECT count(DISTINCT owner_id) FROM profile WHERE owner_id <> '')
+		ORDER BY owner_id
+	`, // 0166_offline_pack_owner_generation (CORE-3620)
+}
+
+// fixtureColumnBackfills names added columns that their migration derives from
+// other rows. Each value is an SQL expression over the migrated table's row that
+// every row's column must equal, in place of the declared default.
+var fixtureColumnBackfills = map[string]string{
+	// 0166_offline_pack_owner_generation (CORE-3620): packs and pending builds
+	// take their Profile's owner, and builds the owner's seeded generation.
+	"catalog.offline_pack.owner_id":       `COALESCE((SELECT p.owner_id FROM profile p WHERE p.id = offline_pack.profile_id), '')`,
+	"catalog.offline_pack_build.owner_id": `COALESCE((SELECT p.owner_id FROM profile p WHERE p.id = offline_pack_build.profile_id), '')`,
+	"catalog.offline_pack_build.pack_generation": `COALESCE((SELECT g.generation FROM profile p
+		JOIN offline_pack_owner_generation g ON g.owner_id = p.owner_id
+		WHERE p.id = offline_pack_build.profile_id), '')`,
 }
 
 // fixtureIdentityBackfills names added columns that their migration fills with
