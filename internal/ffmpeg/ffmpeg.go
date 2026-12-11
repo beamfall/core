@@ -186,6 +186,33 @@ type ProbeStream struct {
 	EncoderDelaySamples   int
 	EncoderPaddingSamples int
 	DecodedSamples        int64
+	// Spatial is the stream's declared spatial and stereo metadata (ADR-0141
+	// §2, CORE-0227); nil when ffprobe reports neither a Stereo 3D nor a
+	// Spherical Mapping side data entry, which is the flat mono default.
+	Spatial *SpatialProbe
+}
+
+// SpatialProbe carries a video stream's spatial side data as ffprobe states
+// it, without classifying it: ADR-0141's projection, presentation and view
+// layout facets are decided from these values at scan.
+type SpatialProbe struct {
+	// Projection is the Spherical Mapping projection ("equirectangular",
+	// "half equirectangular", "cubemap", "fisheye", ...); "" when absent.
+	Projection string
+	// StereoType is the Stereo 3D packing ("2D", "side by side", "top and
+	// bottom", "frame alternate", "unspecified", ...); "" when absent, and
+	// StereoInverted is set when the right view comes first.
+	StereoType     string
+	StereoInverted bool
+	// View says which views the frames carry: "packed" holds both in each
+	// frame, "left" or "right" one view of a multiview source.
+	View string
+	// PrimaryEye is the view a mono presentation should show, the base view
+	// of a multiview source ("left" or "right"); "none" or "" when undeclared.
+	PrimaryEye string
+	// Evidence lists each side data entry the fields came from, e.g.
+	// "Stereo 3D: type=side by side view=packed", for debugging.
+	Evidence []string
 }
 
 // AudioProfile is the HLS transcode audio target selected by playback.
@@ -3793,6 +3820,12 @@ type probeDocument struct {
 			SideDataType string `json:"side_data_type"`
 			DVProfile    int    `json:"dv_profile"`
 			DVBLCompatID int    `json:"dv_bl_signal_compatibility_id"`
+			// Stereo 3D and Spherical Mapping entries (CORE-0227).
+			StereoType string `json:"type"`
+			Inverted   int    `json:"inverted"`
+			View       string `json:"view"`
+			PrimaryEye string `json:"primary_eye"`
+			Projection string `json:"projection"`
 		} `json:"side_data_list"`
 	} `json:"streams"`
 	Chapters []struct {
@@ -3863,6 +3896,25 @@ func parseProbe(data []byte, path string) (Probe, error) {
 			if side.DVProfile > 0 {
 				ps.DoViProfile = side.DVProfile
 				ps.DoViBLCompatID = side.DVBLCompatID
+			}
+			switch side.SideDataType {
+			case "Stereo 3D":
+				if ps.Spatial == nil {
+					ps.Spatial = &SpatialProbe{}
+				}
+				ps.Spatial.StereoType = side.StereoType
+				ps.Spatial.StereoInverted = side.Inverted != 0
+				ps.Spatial.View = side.View
+				ps.Spatial.PrimaryEye = side.PrimaryEye
+				ps.Spatial.Evidence = append(ps.Spatial.Evidence, fmt.Sprintf(
+					"Stereo 3D: type=%s inverted=%d view=%s primary_eye=%s",
+					side.StereoType, side.Inverted, side.View, side.PrimaryEye))
+			case "Spherical Mapping":
+				if ps.Spatial == nil {
+					ps.Spatial = &SpatialProbe{}
+				}
+				ps.Spatial.Projection = side.Projection
+				ps.Spatial.Evidence = append(ps.Spatial.Evidence, "Spherical Mapping: projection="+side.Projection)
 			}
 		}
 		probe.Streams = append(probe.Streams, ps)

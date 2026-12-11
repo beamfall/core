@@ -296,6 +296,36 @@ func TestParseProbeStreamInventory(t *testing.T) {
 				},
 			},
 		},
+		{
+			// A stereo 360 video: Spherical Mapping and Stereo 3D side data
+			// populate Spatial (CORE-0227); the audio stream stays nil.
+			name:        "spatial stereo equirectangular",
+			fixturePath: "testdata/stream_inventory_spatial_stereo_equirect.ffprobe.json",
+			mediaPath:   "/media/Spatial.mp4",
+			wantStreams: []ProbeStream{
+				{
+					Type:  "video",
+					Codec: "hevc",
+					Spatial: &SpatialProbe{
+						Projection: "equirectangular",
+						StereoType: "top and bottom",
+						View:       "packed",
+						PrimaryEye: "left",
+						Evidence: []string{
+							"Spherical Mapping: projection=equirectangular",
+							"Stereo 3D: type=top and bottom inverted=0 view=packed primary_eye=left",
+						},
+					},
+				},
+				{
+					Index:         1,
+					Type:          "audio",
+					Codec:         "aac",
+					Channels:      2,
+					ChannelLayout: "stereo",
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
