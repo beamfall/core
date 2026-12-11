@@ -165,3 +165,48 @@ that does not know a new value takes its compiled preset's value for that field
 - Every change regenerates these files in the same commit as the Go change. It also
   bumps the client-core wire if `playbackInfo.playerSpec` changes shape, and it
   refreshes each consumer's vendored copy before core pins the new version.
+
+## Contract decisions (CORE-3897)
+
+Clients building against ADR-0246 found three gaps. Core decided each one as follows.
+
+### 1. Telling whether a server sends `playerSpec`
+
+`serverInfo` does not advertise a wire version or a Player Spec schema version. The
+gate is the presence of `playerSpec` in the playback info response:
+
+- Playback info is a JSON endpoint (`POST /api/playback-info`), not a GraphQL
+  selection. A client sends one request shape to every server. A server older than
+  client-core-wire 3.24.0 leaves the key out, and nothing is rejected.
+- Every server from 3.24.0 sends `playerSpec`, never null, on every response. The
+  resolver falls back to the stream-shape preset rather than fail.
+  `internal/playback/player_spec_test.go` (`TestInfoAlwaysCarriesAPlayerSpec`) pins
+  this, an unknown item included.
+- So a missing `playerSpec` means a pre-spec server, and the client renders its
+  compiled stream-shape preset (`video` if the stream has video, else
+  `audio-track`). `schemaVersion` and `ref.presetsVersion` inside the spec say
+  which spec and presets the server speaks. A client does not need anything else.
+
+A version advert would not help. A pre-spec server sends no plugin spec under any
+gate, so the client would still use the stream-shape preset. On such a server, an
+audiobook or podcast loses the speed and sleep controls of `audio-long-form`, as
+ADR-0246 §4.3 accepts. Do not guess a preset from `mediaClass` to win them back:
+that is the client-side guess the ADR removes.
+
+### 2. `stillWatchingPrompt` is a resolution output
+
+`queue.stillWatchingPrompt` exists only in `ResolvedPlayerSpec`. It is a step 5
+policy result, not a declared field, so `presets.json` and plugin specs never carry
+it. The validator rejects it in a declared spec as an unknown field.
+
+A client that renders a compiled preset because the server sent no `playerSpec`
+sets it with the same rule core uses for a preset:
+
+```
+stillWatchingPrompt = queue.autoplayNext && stage == "video"
+```
+
+Audio is exempt here because the autoplay came from the host preset, not from a
+plugin or library. The client then re-checks its managed Profile policy, as it does
+for a server-sent spec. `TestStillWatchingPromptIsAResolutionOutput` in
+`internal/playerspec` pins the rule against the resolver.
