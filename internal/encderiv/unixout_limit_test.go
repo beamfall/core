@@ -176,10 +176,7 @@ func TestUploadedBackPressureFinishReleasesHeldSegment(t *testing.T) {
 	f, _ := limitedUnixRun(t, -1, nil)
 	f.send(t, liveInitName, testInitSegment())
 	for i := range unixSegmentWindow + 1 {
-		waitUntil(t, segmentName(i)+" bound", func() bool {
-			_, err := os.Lstat(filepath.Join(f.dir, segmentName(i)))
-			return err == nil
-		})
+		f.waitListening(t, i)
 		f.send(t, segmentName(i), testMediaSegment(i))
 	}
 	done := make(chan struct{})
