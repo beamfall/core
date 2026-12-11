@@ -36,8 +36,31 @@ func (h *Handler) rotateMedia(ctx context.Context, scope auth.Scope, req request
 	if !ok {
 		return MediaInfo{}, clientError("photo rotation is unavailable on this server")
 	}
-	if _, err := rotator.RotateImage(ctx, mediaID, turns); err != nil {
+	stored, err := rotator.RotateImage(ctx, mediaID, turns)
+	if err != nil {
 		return MediaInfo{}, err
 	}
-	return h.mediaInfo(ctx, scope, media)
+	info, err := h.mediaInfo(ctx, scope, media)
+	if err != nil {
+		return MediaInfo{}, err
+	}
+	// The answer carries the stored angle and the poster at its new artwork
+	// version, so a viewer reloads the turned derivative without a second read.
+	info.Rotation = (stored%4 + 4) % 4 * 90
+	info.ArtworkSlots = h.mediaArtworkSlots(mediaID)
+	return info, nil
+}
+
+// mediaRotation is a photo's stored orientation override in clockwise degrees
+// (0 when upright, unreadable or not a photo). Visibility is settled by the
+// caller's filtered Media read; the override read carries no filter.
+func (h *Handler) mediaRotation(ctx context.Context, media store.Media) int {
+	if media.Class != store.MediaClassImage {
+		return 0
+	}
+	turns, err := h.store.MediaOrientationOverride(ctx, media.ID)
+	if err != nil {
+		return 0
+	}
+	return (turns%4 + 4) % 4 * 90
 }

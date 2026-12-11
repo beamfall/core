@@ -6295,6 +6295,11 @@ type MediaInfo struct {
 	// Profile, and only from that Profile's own rows; absent when it never
 	// asked (CORE-3790, ADR-0113 §2.2).
 	AccessRequest *AccessRequestInfo `json:"accessRequest,omitempty"`
+	// Rotation is a photo's non-destructive clockwise orientation override in
+	// degrees (90, 180 or 270; omitted when upright, CORE-2991). Derivatives
+	// already carry it; a client showing the original file applies it. Filled
+	// only by the media(id) read and the rotateMedia answer.
+	Rotation int `json:"rotation,omitempty"`
 }
 
 // MediaCreditInfo is one Entity a Media item is linked to, with the declared
@@ -6350,6 +6355,7 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.DurationSeconds = media.DurationSeconds
 	info.MediaClass = string(media.Class)
 	info.LibraryID = string(media.LibraryID)
+	info.Rotation = h.mediaRotation(ctx, media)
 	if live, err := h.store.MediaIsLive(ctx, media.ID); err == nil {
 		info.Live = live
 	}

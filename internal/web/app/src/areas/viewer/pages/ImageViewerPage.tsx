@@ -35,10 +35,12 @@ import {
   isClipClass,
   isImageClass,
   nextZoom,
+  rotateMedia,
   setMediaFavorite,
   trashMedia,
   trashStepTarget,
   viewerNeighbours,
+  withRotation,
 } from "../lib/imageViewer";
 import { mediaPath } from "../lib/mediaAddress";
 import { fetchMedia, fetchMediaDetailFields } from "../lib/mediaDetail";
@@ -69,7 +71,7 @@ import {
 type Loaded = { id: string; media: GenericMediaInfo | null };
 type Original = { id: string; url: string; state: "loading" | "ready" | "failed" };
 type Toast = {
-  kind: "trashed" | "trashFailed" | "restoreFailed";
+  kind: "trashed" | "trashFailed" | "restoreFailed" | "rotateFailed";
   id: string;
   title: string;
   /** The queue as it was before the trash, which Undo puts back. */
@@ -363,6 +365,41 @@ export function ImageViewerPage() {
     );
   }, [canTrash, index, items, media, mediaId, navState.queue, step]);
 
+  // Rotate (CORE-2991): a manager stores the quarter turn through the
+  // rotateMedia mutation, with the turn shown in CSS while it saves; the
+  // answer's artwork slots carry the new artwork version, which reloads the
+  // derivative turned. Anyone else keeps a view-only CSS turn.
+  const rotating = useRef(false);
+  const rotate = useCallback(() => {
+    if (!isManager || !media || !isImageClass(media.mediaClass)) {
+      setRotation((value) => (value + 90) % 360);
+      return;
+    }
+    if (!mediaId || rotating.current) return;
+    const id = mediaId;
+    const title = media.title || "";
+    rotating.current = true;
+    setRotation(90);
+    rotateMedia(id).then(
+      (result) => {
+        rotating.current = false;
+        if (!mounted.current) return;
+        setLoaded((current) =>
+          current && current.id === id && current.media
+            ? { id, media: withRotation(current.media, result) }
+            : current,
+        );
+        if (currentId.current === id) setRotation(0);
+      },
+      () => {
+        rotating.current = false;
+        if (!mounted.current) return;
+        if (currentId.current === id) setRotation(0);
+        setToast({ kind: "rotateFailed", id, title });
+      },
+    );
+  }, [isManager, media, mediaId]);
+
   const undoTrash = useCallback(
     (entry: Toast) => {
       if (trashing.current) return;
@@ -485,7 +522,7 @@ export function ImageViewerPage() {
           break;
         case "r":
         case "R":
-          setRotation((value) => (value + 90) % 360);
+          rotate();
           break;
         case "f":
         case "F":
@@ -514,6 +551,7 @@ export function ImageViewerPage() {
     infoOpen,
     next,
     previous,
+    rotate,
     scale,
     step,
     toggleClip,
@@ -623,7 +661,7 @@ export function ImageViewerPage() {
             <button
               type="button"
               className="bf-image-viewer-button"
-              onClick={() => setRotation((value) => (value + 90) % 360)}
+              onClick={rotate}
               aria-label={t("imageViewerRotate")}
             >
               <RotateCw aria-hidden />
@@ -692,7 +730,7 @@ export function ImageViewerPage() {
           <div
             className="bf-image-viewer-frame"
             style={{
-              transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale}) rotate(${rotation}deg)`,
+              transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale}) rotate(${rotation + (showOriginal ? (media?.rotation ?? 0) : 0)}deg)`,
             }}
           >
             {derivative && !showOriginal && (
@@ -854,7 +892,9 @@ export function ImageViewerPage() {
                 ? "imageViewerTrashed"
                 : toast.kind === "trashFailed"
                   ? "imageViewerTrashFailed"
-                  : "imageViewerRestoreFailed",
+                  : toast.kind === "rotateFailed"
+                    ? "imageViewerRotateFailed"
+                    : "imageViewerRestoreFailed",
             )}
           </p>
           {toast.kind === "trashed" && (

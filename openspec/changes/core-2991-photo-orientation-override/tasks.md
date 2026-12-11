@@ -8,3 +8,8 @@
 ## 2. Tests
 
 - [x] 2.1 Store accumulation, derivative rebuild with original bytes unchanged, graph gating
+
+## 3. Clients
+
+- [x] 3.1 `media(id).rotation` and the `rotateMedia` answer's rotation and artwork slots
+- [x] 3.2 Web image viewer stores Rotate through `rotateMedia` for a manager on a photo; vitest

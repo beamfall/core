@@ -1,4 +1,5 @@
 import { graphql, postJSON } from "@/lib/api";
+import type { GenericMediaInfo } from "@/lib/graphql/types";
 import { probeCapabilityProfile } from "./capabilityProfile";
 import type { PlaybackInfo } from "./playback";
 import type { PlayQueueItem } from "./watchQueue";
@@ -135,6 +136,32 @@ const TRASH_MEDIA_MUTATION =
 /** Moves one Media to the server trash through the audited trashMedia mutation (manager role). */
 export async function trashMedia(mediaID: string): Promise<void> {
   await graphql<{ trashMedia: unknown }>(TRASH_MEDIA_MUTATION, { mediaID });
+}
+
+const ROTATE_MEDIA_MUTATION =
+  "mutation RotateMedia($mediaID: String!, $quarterTurns: Int!) { rotateMedia(mediaID: $mediaID, quarterTurns: $quarterTurns) { id rotation artworkSlots } }";
+
+/** The server answer to a rotate: the stored clockwise angle and the turned derivatives. */
+export interface RotateResult {
+  rotation: number;
+  artworkSlots?: Record<string, string>;
+}
+
+/** Stores a clockwise quarter turn of a photo through rotateMedia (manager only, CORE-2991). */
+export async function rotateMedia(mediaID: string): Promise<RotateResult> {
+  const data = await graphql<{
+    rotateMedia: { rotation?: number; artworkSlots?: Record<string, string> };
+  }>(ROTATE_MEDIA_MUTATION, { mediaID, quarterTurns: 1 });
+  return { rotation: data.rotateMedia.rotation ?? 0, artworkSlots: data.rotateMedia.artworkSlots };
+}
+
+/** The Media after a stored rotate: the new angle, and the derivatives at their new artwork version. */
+export function withRotation(media: GenericMediaInfo, result: RotateResult): GenericMediaInfo {
+  return {
+    ...media,
+    rotation: result.rotation,
+    artworkSlots: result.artworkSlots ?? media.artworkSlots,
+  };
 }
 
 const VIEWER_THUMB_QUERY =
