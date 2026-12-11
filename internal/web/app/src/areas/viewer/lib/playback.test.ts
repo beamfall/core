@@ -52,6 +52,7 @@ describe("fetchPlaybackInfo", () => {
     expect(postJSON).toHaveBeenCalledWith(
       "/api/playback-info",
       expect.objectContaining({ mediaID: "a", nextMediaID: "b" }),
+      undefined,
     );
     expect(info.next).toEqual({ mediaID: "b", title: "Title b" });
   });
@@ -90,6 +91,7 @@ describe("fetchPlaybackInfo", () => {
     expect(postJSON).toHaveBeenCalledWith(
       "/api/playback-info",
       expect.objectContaining({ mediaID: "media-a", nextMediaID: "card-next" }),
+      undefined,
     );
     // The Play all queue's title is not borrowed for the card queue's item.
     expect(info.next).toEqual({ mediaID: "card-next" });
@@ -115,6 +117,7 @@ describe("fetchPlaybackInfo", () => {
     expect(postJSON).toHaveBeenCalledWith(
       "/api/playback-info",
       expect.objectContaining({ mediaID: "media-v", selectedVersion: "v0123456789abcdef" }),
+      undefined,
     );
 
     postJSON.mockClear();

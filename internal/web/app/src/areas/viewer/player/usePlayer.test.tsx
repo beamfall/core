@@ -1386,6 +1386,7 @@ describe("usePlayer", () => {
       DEFAULT_ADJUSTMENT,
       "v-uhd",
       undefined,
+      expect.any(AbortSignal),
     );
   });
 
@@ -1400,6 +1401,7 @@ describe("usePlayer", () => {
       DEFAULT_ADJUSTMENT,
       "",
       undefined,
+      expect.any(AbortSignal),
     );
     const video = screen.getByTestId("player");
     expect(video).toHaveAttribute("src", "/api/media/direct/token");
@@ -1436,6 +1438,7 @@ describe("usePlayer", () => {
       adjustment,
       "",
       undefined,
+      expect.any(AbortSignal),
     );
     const restarted = screen.getByTestId("player") as HTMLVideoElement;
     fireEvent.loadedMetadata(restarted);
@@ -2534,6 +2537,7 @@ describe("usePlayer", () => {
       DEFAULT_ADJUSTMENT,
       "",
       undefined,
+      expect.any(AbortSignal),
     );
     expect(screen.getByTestId("up-next")).toHaveTextContent("media-next");
   });
