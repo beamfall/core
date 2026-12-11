@@ -941,3 +941,101 @@ func TestScanFinishesDuplicateImagesBetweenPendingParts(t *testing.T) {
 		})
 	}
 }
+
+// cancellingImageDeriver cancels the scan when it derives the image named
+// cancelAt.
+type cancellingImageDeriver struct {
+	cancelAt string
+	cancel   context.CancelFunc
+}
+
+func (d cancellingImageDeriver) DeriveImage(_ context.Context, _ store.MediaID, path, _ string) error {
+	if filepath.Base(path) == d.cancelAt {
+		d.cancel()
+	}
+	return nil
+}
+
+func TestScanFinishesHundredDuplicateImagePairsBetweenPendingParts(t *testing.T) {
+	// feature:scan-pipeline
+	// A hundred identical-byte image pairs between numbered parts complete
+	// while the parts hold the resume point. A job that yields every
+	// scanJobFileBatchSize reports finishes in one pass instead of resuming
+	// onto the same checkpoint forever, and a job cancelled among the held
+	// images replays them without counting their files as added again: both
+	// end with an uninterrupted scan's counts (CORE-2200).
+	const pairs = 100
+	parsers := map[string]FilenameParser{"parts": numberedPartsParser{}}
+	for _, workers := range []int{1, 4} {
+		for _, stop := range []string{"yield", "cancel"} {
+			t.Run(fmt.Sprintf("workers=%d/%s", workers, stop), func(t *testing.T) {
+				ctx, cancelTest := context.WithTimeout(t.Context(), time.Minute)
+				defer cancelTest()
+				fresh := func() (*store.Store, Request) {
+					root := t.TempDir()
+					for _, name := range []string{"01.mp3", "03.mp3"} {
+						writeScanFile(t, root, name, []byte(name))
+					}
+					for i := range pairs {
+						for _, copy := range []string{"a", "b"} {
+							writeScanFile(t, root, fmt.Sprintf("02-%03d-%s.jpg", i, copy), jpegBytes(fmt.Sprintf("pair %d", i)))
+						}
+					}
+					st := storetest.Open(t)
+					return st, Request{LibraryID: partsLibrary(t, st), Root: root}
+				}
+				st, req := fresh()
+				whole, err := scanFromCheckpoint(ctx, st, nil, nil, parsers, nil, nil, nil, nil, fixedGovernor(workers), nil, req, jobCheckpoint{}, time.Now().UTC(), nil)
+				if err != nil {
+					t.Fatalf("uninterrupted scan: %v", err)
+				}
+				if whole.FilesSeen != 2+2*pairs || whole.MediaImported != 1+pairs {
+					t.Fatalf("uninterrupted scan seen=%d imported=%d, want %d and %d", whole.FilesSeen, whole.MediaImported, 2+2*pairs, 1+pairs)
+				}
+				st, req = fresh()
+				started := time.Now().UTC()
+				var checkpoint jobCheckpoint
+				var result Result
+				for run := 1; ; run++ {
+					if run > 3 {
+						t.Fatalf("scan still stopping after %d runs, FilesAdded %d, checkpoint %+v", run-1, checkpoint.FilesAdded, checkpoint)
+					}
+					runCtx, cancelRun := context.WithCancel(ctx)
+					var deriver ImageDeriver
+					if stop == "cancel" && run == 1 {
+						deriver = cancellingImageDeriver{cancelAt: fmt.Sprintf("02-%03d-b.jpg", pairs/2), cancel: cancelRun}
+					}
+					reports := 0
+					yieldEveryBatch := func(c jobCheckpoint, _ store.JobProgress) error {
+						checkpoint = c
+						if reports++; reports >= scanJobFileBatchSize {
+							return jobs.ErrYielded
+						}
+						return nil
+					}
+					result, err = scanFromCheckpoint(runCtx, st, nil, nil, parsers, nil, nil, nil, nil, fixedGovernor(workers), deriver, req, checkpoint, started, yieldEveryBatch)
+					cancelRun()
+					if errors.Is(err, jobs.ErrYielded) {
+						continue
+					}
+					if errors.Is(err, context.Canceled) && ctx.Err() == nil && result.interrupted != nil {
+						checkpoint = *result.interrupted
+						if checkpoint.LastPath != "" {
+							t.Fatalf("cancel landed outside the held images: %+v", checkpoint)
+						}
+						continue
+					}
+					if err != nil {
+						t.Fatalf("run %d: %v", run, err)
+					}
+					break
+				}
+				got := [5]int{result.FilesSeen, result.FilesAdded, result.FilesChanged, result.MediaImported, result.MediaUnmatched}
+				want := [5]int{whole.FilesSeen, whole.FilesAdded, whole.FilesChanged, whole.MediaImported, whole.MediaUnmatched}
+				if got != want {
+					t.Fatalf("resumed seen/added/changed/imported/unmatched = %v, uninterrupted %v", got, want)
+				}
+			})
+		}
+	}
+}

@@ -249,4 +249,7 @@ package store
 // relink only, off the entity-query hot path.
 // CORE-0619 adds 0189_library_min_file_size, one defaulted integer column on
 // library read with the Library list and once per scan; no index.
-const schemaFreezeCatalogMigrations = 178
+// CORE-2775 adds 0190_media_file_copy: one row per further path holding a
+// file's bytes, keyed by path with a fingerprint index, read by the scan's
+// import and missing pass and by folder browse, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 179
