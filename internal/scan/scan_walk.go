@@ -262,6 +262,15 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 	}
 	state.countUnmatchedVersions()
+	// A failed grouping leaves processed and sensor stills standalone, as
+	// before it. It runs first so a grouped still can still take its motion
+	// Part on its default Version.
+	if _, err := st.GroupStillVersions(ctx, req.LibraryID, stillVersionLabels, time.Now().UTC()); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return state.stopped(ctxErr)
+		}
+		slog.Warn("scan: still Version grouping failed", "library", string(req.LibraryID), "error", err)
+	}
 	// A failed pairing leaves stills and clips standalone, as before it.
 	if _, err := st.PairMotionParts(ctx, req.LibraryID, time.Now().UTC()); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

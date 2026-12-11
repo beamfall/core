@@ -155,9 +155,12 @@ func (s *Store) PairMotionParts(ctx context.Context, library LibraryID, now time
 	return paired, nil
 }
 
-// motionCandidatesSQL reads every live single-file still and clip of library
-// that a pairing could join: one available file at Part 0 with no role, a
-// Media in no relation, and for a still no Part already beside it.
+// motionCandidatesSQL reads every live still and single-file clip of library
+// that a pairing could join: an available file at Part 0 with no role on a
+// Media in no relation. A still sits in the default Version with no Part
+// beside it; other Versions of its Media (a grouped companion still, ADR-0045
+// amendment A.3) do not stop it pairing, and the motion Part joins the
+// default Version only.
 func motionCandidatesSQL(ctx context.Context, db *sql.DB, library LibraryID) ([]motionCandidate, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT m.id, m.media_class, m.duration_seconds, f.path, f.content_fingerprint, f.version_label,
@@ -165,11 +168,12 @@ func motionCandidatesSQL(ctx context.Context, db *sql.DB, library LibraryID) ([]
 		FROM media m
 		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
 		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND m.media_class IN (?, ?)
-		  AND f.part_ordinal = 0 AND f.part_role = ''
-		  AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.media_id = m.id AND o.id <> f.id)
+		  AND f.part_ordinal = 0 AND f.part_role = '' AND (m.media_class = ? OR f.version_label = '')
+		  AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.media_id = m.id AND o.id <> f.id
+		                  AND (m.media_class = ? OR o.version_label = f.version_label))
 		  AND NOT EXISTS (SELECT 1 FROM media_relation r WHERE r.from_media_id = m.id OR r.to_media_id = m.id)
 		ORDER BY f.path, m.id
-	`, PairingKeyField, library, MediaClassImage, MediaClassVideo)
+	`, PairingKeyField, library, MediaClassImage, MediaClassVideo, MediaClassVideo, MediaClassVideo)
 	if err != nil {
 		return nil, err
 	}
@@ -287,9 +291,9 @@ func pairMotionPartTx(ctx context.Context, tx *sql.Tx, still, clip motionCandida
 		  AND EXISTS (SELECT 1 FROM media WHERE id = ? AND trashed_at_ms IS NULL)
 		  AND EXISTS (SELECT 1 FROM media_file s WHERE s.media_id = ? AND s.content_fingerprint = ?
 		              AND s.part_ordinal = 0 AND s.part_role = '' AND s.missing_at_ms IS NULL)
-		  AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.media_id = ? AND o.content_fingerprint <> ?)
+		  AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.media_id = ? AND o.version_label = ? AND o.content_fingerprint <> ?)
 	`, still.media, still.version, PartRoleMotion, clip.fingerprint, clip.media,
-		still.media, still.media, still.fingerprint, still.media, still.fingerprint)
+		still.media, still.media, still.fingerprint, still.media, still.version, still.fingerprint)
 	if err != nil {
 		if isUniqueConstraint(err) {
 			return false, nil

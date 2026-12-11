@@ -187,6 +187,16 @@ func (s *Store) ApplyLocalExtraction(ctx context.Context, in LocalExtractionInpu
 
 const legacyPartReservationField = "legacy-part-reservation"
 
+// scanGroupedStillShape matches a still Media whose files are only what a
+// scan's still Version grouping (CORE-4204) and motion pairing (CORE-4203)
+// make: Part 0 stills in any Version, plus motion Parts on the default
+// Version (ADR-0045 amendment A). The standalone reconcile keeps such a Media
+// whole; splitting it would undo the grouping at every scan start.
+const scanGroupedStillShape = `(m.media_class = 'image' AND NOT EXISTS (
+		    SELECT 1 FROM media_file sf WHERE sf.media_id = m.id
+		      AND NOT ((sf.part_ordinal = 0 AND sf.part_role = '')
+		               OR (sf.version_label = '' AND sf.part_ordinal > 0 AND sf.part_role = 'motion'))))`
+
 type reconcileGroupedFile struct {
 	mediaID            MediaID
 	mediaClass         string
@@ -245,6 +255,7 @@ func (s *Store) ReconcileStandaloneLibraryMedia(ctx context.Context, libraryID L
 			    AND (gf.version_label <> '' OR gf.part_ordinal <> 0)
 			)
 		  )
+		  AND NOT ` + scanGroupedStillShape + `
 		ORDER BY m.id,
 		         CASE WHEN f.missing_at_ms IS NULL THEN 0 ELSE 1 END,
 		         f.version_label, f.part_ordinal, f.path, f.id
@@ -265,6 +276,7 @@ func (s *Store) ReconcileStandaloneLibraryMedia(ctx context.Context, libraryID L
 			    AND (gf.version_label <> '' OR gf.part_ordinal <> 0)
 			)
 		  )
+		  AND NOT `+scanGroupedStillShape+`
 	`, libraryID).Scan(&preCount); err != nil {
 		return err
 	}

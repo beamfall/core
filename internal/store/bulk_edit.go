@@ -321,6 +321,10 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if kind == opKindPairMotionPart {
 		return BulkOpBatch{}, ValidationError("a motion Part pairing cannot be undone as a batch")
 	}
+	// Nor is a scan's still Version grouping (CORE-4204).
+	if kind == opKindGroupStillVersion {
+		return BulkOpBatch{}, ValidationError("a still Version grouping cannot be undone as a batch")
+	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return BulkOpBatch{}, err
