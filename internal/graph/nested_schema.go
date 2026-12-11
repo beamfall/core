@@ -669,6 +669,7 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "candidateID", Kind: "string"},
 		{Name: "index", Kind: "int", Optional: true},
 		{Name: "mediaID", Kind: "string"},
+		{Name: "parentKey", Kind: "string", Optional: true},
 		{Name: "pluginID", Kind: "string"},
 		{Name: "scraperID", Kind: "string"},
 		{Name: "sequence", Kind: "string", Optional: true},
