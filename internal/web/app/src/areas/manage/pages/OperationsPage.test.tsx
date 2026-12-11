@@ -153,7 +153,7 @@ describe("OperationsPage CORE-0060 recovery", () => {
   });
 
   it("offers Try again when schedules fails to load (CORE-0060)", async () => {
-    vi.mocked(fetchSchedules).mockRejectedValueOnce(new Error("down"));
+    vi.mocked(fetchSchedules).mockRejectedValueOnce(new Error("down")).mockResolvedValue([]);
     const user = userEvent.setup();
     render(
       <I18nProvider>
