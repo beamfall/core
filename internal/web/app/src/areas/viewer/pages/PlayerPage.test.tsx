@@ -1442,7 +1442,7 @@ describe("PlayerPage video sleep timer (CORE-3696)", () => {
     vi.mocked(PlayerTransport).mockClear();
   });
   afterEach(() => {
-    vi.mocked(PlayerTransport).mockImplementation(() => null);
+    vi.mocked(PlayerTransport).mockImplementation(() => <></>);
   });
 
   const video = () =>
