@@ -3300,7 +3300,7 @@ func replaceMediaFileSidecarsTx(ctx context.Context, tx *sql.Tx, fingerprint str
 // row (no row with this id existed before), so the caller can emit media.created
 // vs media.updated. Existence is read inside the same tx as the upsert so the
 // classification cannot race a concurrent writer.
-func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, imported ImportMediaFile, now time.Time) (Media, MediaFile, bool, error) {
+func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, imported ImportMediaFile, now time.Time) (Media, MediaFile, bool, []MediaID, error) {
 	// Observe the admitted inode before opening the write transaction. Only
 	// an exact legacy reimport uses these stats, to invalidate stale values.
 	var admittedSize, admittedMtime int64
@@ -3311,25 +3311,25 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	}
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return Media{}, MediaFile{}, false, err
+		return Media{}, MediaFile{}, false, nil, err
 	}
 	defer tx.Rollback()
 
 	if !imported.managedAdmission {
 		_, foreign, err := importFingerprintOwnerTx(ctx, tx, imported)
 		if err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 		if foreign {
-			return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
+			return Media{}, MediaFile{}, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
 		}
 	}
 	pathConflict, err := importPathOwnedByOtherLibraryTx(ctx, tx, imported)
 	if err != nil {
-		return Media{}, MediaFile{}, false, err
+		return Media{}, MediaFile{}, false, nil, err
 	}
 	if pathConflict {
-		return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, pathConflict: true}
+		return Media{}, MediaFile{}, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, pathConflict: true}
 	}
 
 	var mediaID MediaID
@@ -3359,7 +3359,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		))
 	`, imported.ContentFingerprint, imported.Path, imported.LibraryID, legacyPartReservationField).Scan(&mediaID, &versionLabel, &partOrdinal)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return Media{}, MediaFile{}, false, err
+		return Media{}, MediaFile{}, false, nil, err
 	}
 	if imported.managedAdmission {
 		for _, fingerprint := range []string{imported.ContentFingerprint, imported.legacyFingerprint} {
@@ -3368,7 +3368,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 			existing, err := checkManagedAdmissionFingerprintTx(ctx, tx, imported, fingerprint)
 			if err != nil {
-				return Media{}, MediaFile{}, false, err
+				return Media{}, MediaFile{}, false, nil, err
 			}
 			if existing != "" && fingerprint == imported.legacyFingerprint {
 				imported.ContentFingerprint, mediaID = fingerprint, existing
@@ -3377,9 +3377,20 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 					SET mtime_ms = 0, size_bytes = CASE WHEN size_bytes = ? THEN size_bytes ELSE 0 END
 					WHERE content_fingerprint = ? AND (size_bytes <> ? OR mtime_ms <> ?)
 				`, admittedSize, fingerprint, admittedSize, admittedMtime); err != nil {
-					return Media{}, MediaFile{}, false, err
+					return Media{}, MediaFile{}, false, nil, err
 				}
 			}
+		}
+	}
+	// The same bytes published for another feed entry (two GUIDs, one
+	// enclosure) match the first entry's file, and one file belongs to one
+	// Media. That entry joins the Media, and its own file-less Media moves to
+	// the recoverable trash, which is shared-plane only (CORE-3040).
+	var displaced []MediaID
+	if mediaID != "" && !plane.encrypted {
+		displaced, err = rebindDuplicateEntryDownloadsTx(ctx, tx, imported.LibraryID, imported.Path, mediaID, now)
+		if err != nil {
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	// A file a Subscription downloaded to its recorded target path joins the
@@ -3391,12 +3402,12 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	if mediaID == "" {
 		mediaID, err = subscriptionEntryMediaForPathTx(ctx, tx, imported.LibraryID, imported.Path)
 		if err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 		if mediaID == "" && !plane.encrypted {
 			mediaID, err = bindStagedSubscriptionEntryTx(ctx, tx, imported.LibraryID, imported.Path)
 			if err != nil {
-				return Media{}, MediaFile{}, false, err
+				return Media{}, MediaFile{}, false, nil, err
 			}
 		}
 		boundEntry = mediaID != ""
@@ -3405,7 +3416,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		if plane.encrypted {
 			mediaID, err = s.allocateEncryptedMediaIDLocked(ctx)
 			if err != nil {
-				return Media{}, MediaFile{}, false, err
+				return Media{}, MediaFile{}, false, nil, err
 			}
 		} else {
 			mediaID = mediaIDForFingerprint(imported.ContentFingerprint)
@@ -3420,7 +3431,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS(SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ?)
 		`, mediaID, legacyPartReservationField).Scan(&splitReserved); err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 		if splitReserved != 0 {
 			// Split standalone reservations keep non-zero version/part slots only
@@ -3430,7 +3441,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		}
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
 		if err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 		keepTitle = first != "" && first != imported.ContentFingerprint
 		keepProbeFacts = keepTitle || (first != "" && imported.KeepProbeFacts)
@@ -3445,12 +3456,12 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM media_file WHERE media_id = ? AND provisional = 1
 		`, mediaID); err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, imported, plane.encrypted, keepTitle, keepProbeFacts)
 	if err != nil {
-		return Media{}, MediaFile{}, false, err
+		return Media{}, MediaFile{}, false, nil, err
 	}
 	file := MediaFile{
 		MediaID:            mediaID,
@@ -3465,13 +3476,13 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		LastSeenAt:         now,
 	}
 	if err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
-		return Media{}, MediaFile{}, false, err
+		return Media{}, MediaFile{}, false, nil, err
 	}
 	if !strings.HasPrefix(imported.ContentFingerprint, "sha256:") {
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?
 		`, mediaID, legacyPartReservationField); err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	if boundEntry {
@@ -3479,7 +3490,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			UPDATE subscription_entry SET download_state = 'downloaded'
 			WHERE media_id = ? AND download_path = ?
 		`, mediaID, imported.Path); err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	if splitReserved != 0 {
@@ -3488,7 +3499,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE media_file SET version_label = '', part_ordinal = 0 WHERE content_fingerprint = ?",
 			imported.ContentFingerprint); err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	// Per-stream inventory: a probe full-replaces the stored
@@ -3498,7 +3509,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	// as the fingerprint hashes.
 	if imported.Streams != nil || imported.FontAttachments != nil {
 		if err := replaceMediaFileInventoryTx(ctx, tx, plane.encrypted, imported.ContentFingerprint, imported.Streams, imported.FontAttachments); err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	// Sidecar caption tracks: a non-nil slice
@@ -3508,13 +3519,84 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	// stored sidecars intact, like the empty-never-clobbers inventory above.
 	if imported.Sidecars != nil {
 		if err := replaceMediaFileSidecarsTx(ctx, tx, imported.ContentFingerprint, imported.Sidecars); err != nil {
-			return Media{}, MediaFile{}, false, err
+			return Media{}, MediaFile{}, false, nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return Media{}, MediaFile{}, false, err
+		return Media{}, MediaFile{}, false, nil, err
 	}
-	return media, file, created, nil
+	return media, file, created, displaced, nil
+}
+
+// rebindDuplicateEntryDownloadsTx points the Library's feed entries whose
+// recorded download path is path, and whose own Media has no kept file, at
+// mediaID, the Media that already holds the file's bytes. Each displaced
+// Media no entry still uses is trashed; their IDs are returned.
+func rebindDuplicateEntryDownloadsTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, path string, mediaID MediaID, now time.Time) ([]MediaID, error) {
+	type entryKey struct {
+		subscription SubscriptionID
+		guid         string
+		media        MediaID
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT se.subscription_id, se.guid, se.media_id
+		FROM subscription_entry se
+		JOIN subscription s ON s.id = se.subscription_id
+		JOIN media m ON m.id = se.media_id
+		WHERE se.download_path = ? AND s.library_id = ? AND m.library_id = ? AND se.media_id <> ?
+		  AND NOT EXISTS (SELECT 1 FROM media_file f
+		    WHERE f.media_id = se.media_id AND f.missing_at_ms IS NULL AND f.provisional = 0)
+		ORDER BY se.subscription_id, se.guid
+	`, path, libraryID, libraryID, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	var entries []entryKey
+	for rows.Next() {
+		var e entryKey
+		if err = rows.Scan(&e.subscription, &e.guid, &e.media); err != nil {
+			break
+		}
+		entries = append(entries, e)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	// The transaction's one connection must be free before the updates.
+	if closeErr := rows.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	var trashed []MediaID
+	for _, e := range entries {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE subscription_entry SET media_id = ?, download_state = 'downloaded'
+			WHERE subscription_id = ? AND guid = ?
+		`, mediaID, e.subscription, e.guid); err != nil {
+			return nil, err
+		}
+		// A stream of the entry may have left a range cache on its Media.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file WHERE media_id = ? AND provisional = 1`, e.media); err != nil {
+			return nil, err
+		}
+		result, err := tx.ExecContext(ctx, `
+			UPDATE media SET trashed_at_ms = ?
+			WHERE id = ? AND trashed_at_ms IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM subscription_entry WHERE media_id = ?)
+			  AND NOT EXISTS (SELECT 1 FROM media_file WHERE media_id = ? AND missing_at_ms IS NULL)
+		`, timeToMillis(now), e.media, e.media, e.media)
+		if err != nil {
+			return nil, err
+		}
+		if moved, err := result.RowsAffected(); err != nil {
+			return nil, err
+		} else if moved != 0 {
+			trashed = append(trashed, e.media)
+		}
+	}
+	return trashed, nil
 }
 
 // subscriptionEntryMediaForPathTx returns the untrashed, still file-less

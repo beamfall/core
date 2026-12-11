@@ -637,3 +637,50 @@ func TestDownloadAfterRangePlayBindsToEntryMedia(t *testing.T) {
 		t.Fatalf("files = %+v, %v; want only the downloaded file", files, err)
 	}
 }
+
+func TestIdenticalEnclosureUnderTwoGUIDsMarksBothEntriesDownloaded(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	sub, err := st.AddSubscription(ctx, Subscription{LibraryID: "library-local", FeedURL: "https://feeds.example.test/twice.xml", Root: t.TempDir()}, time.Unix(100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	var mediaIDs []MediaID
+	for _, guid := range []string{"entry-first", "entry-second"} {
+		mediaID := seedFilelessEntryMedia(t, st, string(sub.ID)+"\x00"+guid, false)
+		path := filepath.Join(sub.Root, guid+".mp3")
+		if err := os.WriteFile(path, []byte("same enclosure"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.catalogW.ExecContext(ctx, `
+			INSERT INTO subscription_entry(subscription_id, guid, media_id, first_seen_at_ms, enclosure_type, download_state, download_path)
+			VALUES (?, ?, ?, 100, 'audio/mpeg', 'queued', ?)
+		`, sub.ID, guid, mediaID, path); err != nil {
+			t.Fatal(err)
+		}
+		paths, mediaIDs = append(paths, path), append(mediaIDs, mediaID)
+	}
+	for i, path := range paths {
+		media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: path, Title: "episode",
+			Container: "mp3", Codec: "mp3", Class: MediaClassAudio, ContentFingerprint: "sha256:same-enclosure",
+		})
+		if err != nil || media.ID != mediaIDs[0] {
+			t.Fatalf("import %d = %s, %v; want the first entry's Media %s", i, media.ID, err, mediaIDs[0])
+		}
+	}
+	entries, err := st.SubscriptionEntries(ctx, sub.ID)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %+v, %v; want two", entries, err)
+	}
+	for _, entry := range entries {
+		if entry.MediaID != mediaIDs[0] || !entry.Downloaded || entry.DownloadState != EntryDownloadDownloaded {
+			t.Fatalf("entry %s = %+v; want downloaded on %s", entry.GUID, entry, mediaIDs[0])
+		}
+	}
+	var trashed sql.NullInt64
+	if err := st.catalogW.QueryRowContext(ctx, `SELECT trashed_at_ms FROM media WHERE id = ?`, mediaIDs[1]).Scan(&trashed); err != nil || !trashed.Valid {
+		t.Fatalf("second entry's file-less Media trashed = %v, %v; want trashed", trashed, err)
+	}
+}

@@ -4149,12 +4149,17 @@ func (s *Store) importMediaFileLocked(ctx context.Context, imported ImportMediaF
 	if err != nil {
 		return Media{}, MediaFile{}, err
 	}
-	media, file, created, err := s.importMediaFileSQL(ctx, plane, imported, now)
+	media, file, created, displaced, err := s.importMediaFileSQL(ctx, plane, imported, now)
 	if err != nil {
 		return Media{}, MediaFile{}, err
 	}
 	if plane.encrypted {
 		return media, file, nil
+	}
+	for _, id := range displaced {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, id, mediaDeletedPayload(imported.LibraryID), now); eventErr != nil {
+			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", id, "error", eventErr)
+		}
 	}
 	// Emit the realtime event AFTER the catalog write committed (cross-DB
 	// ordering: see appendMediaEventLocked). A failed outbox write must not fail
