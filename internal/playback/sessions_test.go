@@ -2819,3 +2819,241 @@ func TestTerminatePlaybackStopsOnlyThatMediasTranscode(t *testing.T) {
 		t.Fatalf("second TerminatePlayback = %d, want 0", got)
 	}
 }
+
+// etaClock is a manually advanced Sessions clock for CORE-0023's rate tests.
+type etaClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newETAClock() *etaClock { return &etaClock{t: time.Unix(1_800_000_000, 0)} }
+
+func (c *etaClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *etaClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// etaSession is a published session whose run encodes rung 720p from
+// segment 0, with no process behind it, on clock.
+func etaSession(t *testing.T, clock *etaClock) (*Sessions, *hlsSession, *encoderRun, Rung) {
+	t.Helper()
+	s := &Sessions{sessions: make(map[SessionKey]*hlsSession), now: clock.now}
+	session := newSessionReservation(SessionKey{SessionID: "eta", MediaID: "eta-media"})
+	rung := Rung{ID: "720p", Height: 720}
+	run := &encoderRun{session: session, proc: &ffmpeg.HLSProcess{}, reaped: make(chan struct{})}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.transitionLocked(session, publishSession{}).accepted {
+		t.Fatal("could not publish the session")
+	}
+	session.run, session.proc = run, run.proc
+	session.currentRung, session.baseSegment, session.frontier = rung.ID, 0, -1
+	session.durationSeconds = 3600
+	return s, session, run, rung
+}
+
+// produceAt advances run's frontier by count segments over elapsed clock time.
+func produceAt(s *Sessions, session *hlsSession, run *encoderRun, clock *etaClock, elapsed time.Duration, count int) {
+	clock.advance(elapsed)
+	s.mu.Lock()
+	s.advanceFrontierLocked(session, run, session.currentRung, session.baseSegment, session.frontier+count)
+	s.mu.Unlock()
+}
+
+// TestSeekLookaheadFollowsEncoderETA proves CORE-0023's decision on a fake
+// clock: once a run has a production-rate sample, a request 10 segments past
+// the frontier waits for a run making 4 segments/s (2.5s ETA) and restarts
+// for one making 0.5 segments/s (20s ETA). Before any sample, and when the
+// only interval spans a pause, the fixed 3-segment rule decides as before.
+func TestSeekLookaheadFollowsEncoderETA(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		perSec   float64
+		wantWait bool
+	}{
+		{"fast encoder waits", 4, true},
+		{"slow encoder restarts", 0.5, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newETAClock()
+			s, session, run, rung := etaSession(t, clock)
+			// The first advance only anchors: warm-up is not production.
+			produceAt(s, session, run, clock, 3*time.Second, 4)
+			s.mu.Lock()
+			if run.rate != 0 {
+				t.Fatalf("rate after the first advance = %v, want no sample", run.rate)
+			}
+			s.mu.Unlock()
+			for range 3 {
+				produceAt(s, session, run, clock, time.Duration(4/tc.perSec*float64(time.Second)), 4)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if math.Abs(run.rate-tc.perSec) > 1e-9 {
+				t.Fatalf("rate = %v segments/s, want %v", run.rate, tc.perSec)
+			}
+			if !session.withinSeekLookaheadLocked(rung, 0, session.frontier+seekLookaheadSegments) {
+				t.Fatal("a request inside the 3-segment floor restarted")
+			}
+			ahead := session.frontier + 10
+			if got := session.withinSeekLookaheadLocked(rung, 0, ahead); got != tc.wantWait {
+				t.Fatalf("request 10 segments ahead at %v segments/s: wait = %v, want %v", tc.perSec, got, tc.wantWait)
+			}
+		})
+	}
+
+	t.Run("no sample keeps the fixed floor", func(t *testing.T) {
+		clock := newETAClock()
+		s, session, run, rung := etaSession(t, clock)
+		produceAt(s, session, run, clock, time.Second, 4)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !session.withinSeekLookaheadLocked(rung, 0, session.frontier+seekLookaheadSegments) ||
+			session.withinSeekLookaheadLocked(rung, 0, session.frontier+seekLookaheadSegments+1) {
+			t.Fatal("a run with no rate sample did not keep the 3-segment rule")
+		}
+	})
+
+	t.Run("an interval spanning a pause is not sampled", func(t *testing.T) {
+		clock := newETAClock()
+		s, session, run, rung := etaSession(t, clock)
+		produceAt(s, session, run, clock, time.Second, 4)
+		run.resumedAt.Store(1) // a pause and resume since the anchor
+		produceAt(s, session, run, clock, 30*time.Second, 4)
+		s.mu.Lock()
+		if run.rate != 0 || session.withinSeekLookaheadLocked(rung, 0, session.frontier+10) {
+			s.mu.Unlock()
+			t.Fatalf("paused interval sampled: rate = %v", run.rate)
+		}
+		s.mu.Unlock()
+		produceAt(s, session, run, clock, time.Second, 4)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if run.rate != 4 || !session.withinSeekLookaheadLocked(rung, 0, session.frontier+10) {
+			t.Fatalf("rate after resume = %v, want 4 from the resumed interval alone", run.rate)
+		}
+	})
+
+	t.Run("a no-time interval keeps its segments", func(t *testing.T) {
+		clock := newETAClock()
+		s, session, run, _ := etaSession(t, clock)
+		produceAt(s, session, run, clock, time.Second, 4)
+		produceAt(s, session, run, clock, 0, 2)
+		produceAt(s, session, run, clock, time.Second, 2)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if run.rate != 4 {
+			t.Fatalf("rate = %v, want 4 over the whole second", run.rate)
+		}
+	})
+}
+
+// progressingEncoder stands in for an ffmpeg whose output time keeps
+// advancing, so the stall watcher never kills it while a request waits.
+func progressingEncoder() []string {
+	return []string{"sh", "-c", `i=1; while :; do printf 'out_time_us=%d000000\nprogress=continue\n' "$i"; i=$((i+1)); sleep 0.02; done`, "sh", "-progress", "pipe:1"}
+}
+
+// TestForwardSeekWaitsOnFastEncoder proves CORE-0023 end to end on a fake
+// clock: the session's own watcher samples the run's frontier advances, and a
+// request 10 segments past the frontier is served by the running process when
+// it produced 4 segments/s, while at 0.5 segments/s the same request restarts
+// the encoder at the requested segment.
+func TestForwardSeekWaitsOnFastEncoder(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		perSec      float64
+		wantRestart bool
+	}{
+		{"4 segments per second waits", 4, false},
+		{"0.5 segments per second restarts", 0.5, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clock := newETAClock()
+			var dirMu sync.Mutex
+			var rungDir string
+			transcoder := &scriptedTranscoder{cmds: make(chan *exec.Cmd, 4)}
+			transcoder.start = func(n int, dir string, startSegment int) []string {
+				dirMu.Lock()
+				rungDir = dir
+				dirMu.Unlock()
+				writeSegments(t, dir, startSegment, startSegment+3)
+				return progressingEncoder()
+			}
+			sessions := newTestSessions(t, transcoder, t.TempDir(), clock.now)
+			sessions.stallTimeout = 100 * time.Millisecond
+			sessions.waitWindow = 5 * time.Second
+			key := SessionKey{SessionID: store.SessionID("session-eta-" + strconv.FormatFloat(tc.perSec, 'f', -1, 64)), MediaID: "media-eta"}
+
+			if _, err := pacingPath(sessions, key, 0); err != nil {
+				t.Fatalf("seg0: %v", err)
+			}
+			<-transcoder.cmds
+			run := pacedRun(sessions, key)
+			frontierIs := func(want int) func() bool {
+				return func() bool {
+					sessions.mu.Lock()
+					defer sessions.mu.Unlock()
+					return sessions.sessions[key] != nil && sessions.sessions[key].frontier == want
+				}
+			}
+			waitUntil(t, "frontier anchors at 3", frontierIs(3))
+			dirMu.Lock()
+			dir := rungDir
+			dirMu.Unlock()
+			last := 3
+			for range 2 {
+				clock.advance(time.Duration(4 / tc.perSec * float64(time.Second)))
+				// Highest first, so the unbroken frontier moves once per batch.
+				for seg := last + 4; seg > last; seg-- {
+					writeSegments(t, dir, seg, seg)
+				}
+				last += 4
+				waitUntil(t, fmt.Sprintf("frontier reaches %d", last), frontierIs(last))
+			}
+			sessions.mu.Lock()
+			rate := run.rate
+			sessions.mu.Unlock()
+			if math.Abs(rate-tc.perSec) > 1e-9 {
+				t.Fatalf("sampled rate = %v segments/s, want %v", rate, tc.perSec)
+			}
+
+			target := last + 10
+			served := make(chan error, 1)
+			go func() {
+				_, err := pacingPath(sessions, key, target)
+				served <- err
+			}()
+			if tc.wantRestart {
+				if err := <-served; err != nil {
+					t.Fatalf("seg%d: %v", target, err)
+				}
+				transcoder.mu.Lock()
+				starts := append([]int(nil), transcoder.starts...)
+				transcoder.mu.Unlock()
+				if len(starts) != 2 || starts[1] != target {
+					t.Fatalf("starts = %v, want a restart at %d", starts, target)
+				}
+				return
+			}
+			waitUntil(t, "request waits on the running encoder", func() bool { return run.waiting.Load() > 0 })
+			writeSegments(t, dir, last+1, target)
+			if err := <-served; err != nil {
+				t.Fatalf("seg%d: %v", target, err)
+			}
+			if pacedRun(sessions, key) != run || transcoder.startCount() != 1 {
+				t.Fatalf("a request the running encoder reaches in %.1fs restarted it: starts = %d", 10/tc.perSec, transcoder.startCount())
+			}
+		})
+	}
+}

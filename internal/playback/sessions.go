@@ -99,8 +99,13 @@ const (
 	// of pretending copied video can honor the re-encode path's 4s cadence.
 	audioCopySegmentSeconds = 10
 	// seekLookaheadSegments is how far past the produced frontier a request
-	// may wait for the running transcode instead of forcing a restart.
+	// may always wait for the running transcode instead of forcing a restart.
+	// Past it, a run with a production-rate sample waits only when its ETA
+	// fits PostSeekTranscodeLatencyBudget (CORE-0023).
 	seekLookaheadSegments = 3
+	// segmentRateAlpha weights each new frontier-advance sample in a run's
+	// production-rate EWMA (CORE-0023).
+	segmentRateAlpha = 0.3
 	// Time-based lookahead for keyframe timelines and short-segment rungs where
 	// segments are 1–2s, preventing unnecessary remux/transcode restarts on
 	// small forward seeks, startup prefetches, or 10s merged-segment prefetches
@@ -223,6 +228,50 @@ type encoderRun struct {
 	// before it wrote anything; set once before launch and read-only
 	// afterwards (CORE-0022).
 	preexisting *segmentSnapshot
+	// rate is the run's segment production rate in segments per wall second
+	// (Sessions.now), an EWMA over frontier advances, or 0 before the first
+	// sample (CORE-0023). rateAnchor is the frontier at the last advance,
+	// rateAnchorAt when it was seen and rateResumes the resumedAt value then,
+	// so an interval that spans a pause is not sampled. The first advance only
+	// anchors, keeping encoder warm-up out of the rate. Guarded by Sessions.mu.
+	rate         float64
+	rateAnchor   int
+	rateAnchorAt time.Time
+	rateResumes  int64
+}
+
+// noteAdvanceLocked folds a frontier advance seen at now into the run's
+// production rate. An interval with no elapsed clock time keeps its anchor so
+// the segments still count; one that spans a pause re-anchors unsampled.
+func (r *encoderRun) noteAdvanceLocked(frontier int, now time.Time) {
+	resumes := r.resumedAt.Load()
+	if !r.rateAnchorAt.IsZero() && !r.paused.Load() && resumes == r.rateResumes {
+		elapsed := now.Sub(r.rateAnchorAt).Seconds()
+		if elapsed <= 0 {
+			return
+		}
+		sample := float64(frontier-r.rateAnchor) / elapsed
+		if r.rate == 0 {
+			r.rate = sample
+		} else {
+			r.rate += segmentRateAlpha * (sample - r.rate)
+		}
+	}
+	r.rateAnchor, r.rateAnchorAt, r.rateResumes = frontier, now, resumes
+}
+
+// advanceFrontierLocked caches a scanned frontier for run and, when it moved,
+// samples run's production rate on the manager clock. It reports whether the
+// session accepted the scan as run's.
+func (s *Sessions) advanceFrontierLocked(session *hlsSession, run *encoderRun, rungID string, base, scanned int) bool {
+	prior := session.frontier
+	if !s.transitionLocked(session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: scanned}).accepted {
+		return false
+	}
+	if scanned > prior {
+		run.noteAdvanceLocked(scanned, s.now())
+	}
+	return true
 }
 
 // segmentSnapshot records the segment files a run's rung directories held
@@ -1720,7 +1769,9 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 // such as a stalled run, a run another request replaced or restarted, or a run
 // started past the segment, fails as before. A run writes its segments in
 // order from its base, and the request is at most seekLookaheadSegments past
-// the frontier when the wait starts, so the number of extra windows is bounded.
+// the frontier, or as far as the run's measured rate covers within
+// PostSeekTranscodeLatencyBudget, when the wait starts, so the number of extra
+// windows is bounded.
 func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, budget time.Duration) (artifactObservation, error) {
 	for {
 		windowStart := time.Now()
@@ -2284,7 +2335,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 				s.mu.Unlock()
 				continue
 			}
-			if scanned && s.transitionLocked(session, advanceFrontier{run: old, rungID: rung.ID, base: base, scanned: frontier}).accepted &&
+			if scanned && s.advanceFrontierLocked(session, old, rung.ID, base, frontier) &&
 				session.withinSeekLookaheadLocked(rung, base, segment) {
 				shouldResume := old != nil && old.paused.Load() &&
 					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
@@ -2488,7 +2539,8 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 
 // maybePauseAhead pauses a live encoder that has raced encodeAheadHighWater
 // segments past the viewer's highest requested segment while no request is
-// waiting on it (CORE-0022).
+// waiting on it (CORE-0022). Each call also caches the run's frontier, which
+// samples its production rate (CORE-0023).
 func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	if run == nil || run.proc == nil || run.paused.Load() {
 		return
@@ -2502,18 +2554,19 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	}
 	rungID := session.currentRung
 	base := session.baseSegment
-	req := session.requestedFrontier
 	s.mu.Unlock()
 
 	frontier, scanned := session.scanFrontier(rungID, base, run.preexisting)
-	if !scanned || frontier-req < encodeAheadHighWater {
+	if !scanned {
 		return
 	}
 	s.mu.Lock()
 	session = run.session
 	stillActive := session != nil && session.proc == run.proc && session.run == run && session.state == sessionRunning
 	if stillActive {
-		s.transitionLocked(session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: frontier})
+		// Every tick caches the frontier, so the run's production rate is
+		// sampled even while it is well behind the high-water mark (CORE-0023).
+		s.advanceFrontierLocked(session, run, rungID, base, frontier)
 		stillActive = frontier-session.requestedFrontier >= encodeAheadHighWater
 	}
 	s.mu.Unlock()
@@ -2529,6 +2582,11 @@ func (s *hlsSession) withinSeekLookaheadLocked(rung Rung, base, segment int) boo
 	}
 	if segment <= s.frontier+seekLookaheadSegments {
 		return true
+	}
+	if s.run != nil && s.run.rate > 0 {
+		// Wait when the running encoder reaches segment sooner than a restart
+		// is budgeted to; otherwise a restart at segment is the faster path.
+		return float64(segment-s.frontier)/s.run.rate < PostSeekTranscodeLatencyBudget.Seconds()
 	}
 	if (s.timeline == nil && rungSegmentSeconds(rung) >= segmentSeconds) || rung.AudioOnly {
 		return false
