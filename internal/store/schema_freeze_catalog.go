@@ -237,4 +237,7 @@ package store
 // CORE-1205 adds 0180_identify_request: the per-Media identification requests
 // a scan leaves for its Library's identify job, read and deleted by that job
 // only, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 174
+// CORE-2964 adds 0181_subscription_seed_folder: one row per folder the
+// seed-from-folder job evaluated (accepted, pending review or skipped), read
+// by that job and its review list only, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 175

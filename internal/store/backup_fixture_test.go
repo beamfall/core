@@ -1140,6 +1140,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"home_layout_revision.kind":           "save",
 		"home_layout_lock.scope":              "profile",
 		"home_layout_lock.mode":               "rows",
+		"subscription_seed_folder.state":      "pending",
 	}[table+"."+column]; ok {
 		return value
 	}

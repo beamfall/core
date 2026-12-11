@@ -1489,6 +1489,23 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// key pair, else the pair an official build bundled (CORE-3005).
 	graphFeedSearcher := activeFeedSearcher(executablePlugins, hooks.FeedSearcher, scrapeEngine,
 		newFeedDirectoryCredentials(scraperCredentials), filepath.Join(cfg.DataDir, "feed-directory-budget.json"), FeedSearcherOptions{AppleChart: cfg.PodcastAppleChart})
+	// Seed from folder (CORE-2964): match a folder's existing downloads to
+	// feeds through the poller's engine and guard, reading the feed and entry
+	// tags with ffprobe and asking the directory when no tag names a feed.
+	subscriptionSeeder := ingest.NewSeeder(subscriptionPoller, func(ctx context.Context, path string) (map[string]string, error) {
+		return ffmpegRunner.ProbeMetadataTags(ctx, path, ingest.SeedTagKeys())
+	})
+	if graphFeedSearcher != nil {
+		subscriptionSeeder.SetDirectorySearch(func(ctx context.Context, query string) ([]string, error) {
+			results, err := graphFeedSearcher.SearchFeeds(ctx, query)
+			urls := make([]string, 0, len(results))
+			for _, result := range results {
+				urls = append(urls, result.FeedURL)
+			}
+			return urls, err
+		})
+	}
+	jobRegistry.Register(ingest.SeedJobKind, ingest.SeedHandler(subscriptionSeeder))
 	// Directory artwork reaches clients only through the server (CORE-2966):
 	// the graph registers each remote image address and hands out a
 	// server-relative path, fetched through the same egress-guarded engine.
