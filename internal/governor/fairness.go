@@ -29,10 +29,12 @@ const (
 	waiterTTL = 2 * time.Minute
 )
 
-// waiter is a job kind refused a budget slot, in arrival order.
+// waiter is a job kind refused a budget slot, in arrival order. since is when
+// it began waiting and seen when it last asked.
 type waiter struct {
-	kind string
-	seen time.Time
+	kind  string
+	since time.Time
+	seen  time.Time
 }
 
 // turn is a kind's current spell with the slot: when it began, how many
@@ -65,6 +67,7 @@ func (g *Governor) takeSlotLocked(kind string, blocked bool) bool {
 		g.turns[kind] = t
 	}
 	t.leases++
+	g.dirty = true
 	return true
 }
 
@@ -86,10 +89,12 @@ func (g *Governor) mustWaitLocked(kind string, now time.Time) bool {
 	return t == nil || now.Sub(t.start) >= turnQuantum
 }
 
-// enqueueLocked records a refusal: kind joins the back of the queue or, when
-// already queued, keeps its place. A kind holding no lease loses its turn, so
-// its next admission starts a new quantum.
+// enqueueLocked records a refusal: kind yields once more and joins the back of
+// the queue or, when already queued, keeps its place. A kind holding no lease
+// loses its turn, so its next admission starts a new quantum.
 func (g *Governor) enqueueLocked(kind string, now time.Time) {
+	g.yields[kind]++
+	g.dirty = true
 	if t := g.turns[kind]; t != nil && t.leases == 0 {
 		delete(g.turns, kind)
 	}
@@ -99,13 +104,14 @@ func (g *Governor) enqueueLocked(kind string, now time.Time) {
 			return
 		}
 	}
-	g.waiters = append(g.waiters, waiter{kind: kind, seen: now})
+	g.waiters = append(g.waiters, waiter{kind: kind, since: now, seen: now})
 }
 
 func (g *Governor) dequeueLocked(kind string) {
 	for i, w := range g.waiters {
 		if w.kind == kind {
 			g.waiters = append(g.waiters[:i], g.waiters[i+1:]...)
+			g.dirty = true
 			return
 		}
 	}
@@ -119,6 +125,9 @@ func (g *Governor) pruneLocked(now time.Time) {
 		if now.Sub(w.seen) <= waiterTTL {
 			kept = append(kept, w)
 		}
+	}
+	if len(kept) != len(g.waiters) {
+		g.dirty = true
 	}
 	g.waiters = kept
 	for kind, t := range g.turns {
@@ -139,4 +148,5 @@ func (g *Governor) endLeaseLocked(kind string) {
 		t.leases = 0
 		t.released = g.now()
 	}
+	g.dirty = true
 }

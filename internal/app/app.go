@@ -632,6 +632,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		GenerationWorkers:   consoleConfig.BackgroundWorkers,
 		BackgroundCPUBudget: cfg.BackgroundCPUBudget,
 	})
+	restoreGovernorState(ctx, resourceGovernor, st, logger)
 	observabilityController := observability.New(observability.DefaultRingSize)
 	if err := observabilityController.SetEnabled(ctx, consoleConfig.ObservabilityEnabled); err != nil {
 		_ = st.Close()
@@ -2332,6 +2333,10 @@ func (a *App) Close() error {
 // harness pattern — replays it harmlessly.
 func (a *App) checkpointRuntimeState() error {
 	var err error
+	// Best effort: a lost save costs only yield history and waiting order.
+	if saveErr := a.saveGovernorState(); saveErr != nil {
+		a.logger.Warn("governor: saving job kind state failed", "error", saveErr.Error())
+	}
 	if a.watcher != nil {
 		if closeErr := a.watcher.Close(); closeErr != nil {
 			a.logger.Warn("watcher close failed", "error", closeErr)
@@ -2428,6 +2433,13 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		defer jobsDone.Done()
 		a.stallSampler.Run(jobsCtx)
 	}()
+	if a.governor != nil {
+		jobsDone.Add(1)
+		go func() {
+			defer jobsDone.Done()
+			a.runGovernorStateSaver(jobsCtx)
+		}()
+	}
 	// Artwork actions an identification committed before the last stop but
 	// never fetched complete now, each exactly once (CORE-0706). A failed
 	// fetch is deferred with backoff, so the replay repeats on a timer and

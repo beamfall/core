@@ -83,6 +83,10 @@ type Governor struct {
 	now     func() time.Time
 	waiters []waiter
 	turns   map[string]*turn
+	// yields counts each kind's refused admissions and preemptions, and dirty
+	// marks per-kind state not yet saved (CORE-4184, state.go).
+	yields map[string]int64
+	dirty  bool
 }
 
 // New creates a Governor with no background-CPU budget cap beyond the
@@ -112,6 +116,7 @@ func NewWithOptions(opts Options) *Governor {
 		generations: map[int64]*GenerationLease{},
 		now:         now,
 		turns:       map[string]*turn{},
+		yields:      map[string]int64{},
 	}
 }
 
@@ -151,6 +156,7 @@ func (g *Governor) BeginTranscode() *TranscodeLease {
 	for _, lease := range g.generations {
 		preempted = append(preempted, lease)
 	}
+	g.countYieldsLocked(preempted)
 	g.mu.Unlock()
 	// Cancel outside the lock: cancellation may run context AfterFuncs, and a
 	// preempted generation racing to release itself must never deadlock on g.mu.
@@ -216,6 +222,12 @@ type GenerationLease struct {
 	// kind is the job kind a budgeted lease was admitted for; empty when the
 	// caller opted out of fair admission.
 	kind string
+	// yielded is set under g.mu the first time the lease is preempted, so a
+	// lease preempted twice counts one yield.
+	yielded bool
+	// stopReap unregisters the reaper that releases the lease when its parent
+	// context ends (CORE-4184).
+	stopReap func() bool
 }
 
 // BeginGeneration admits one background generation against the transcode-
@@ -270,6 +282,7 @@ func (g *Governor) BeginScan(parent context.Context) (*GenerationLease, bool) {
 	lease.scan = true
 	g.activeScans++
 	sweeps := g.sweepsLocked()
+	g.countYieldsLocked(sweeps)
 	g.mu.Unlock()
 	for _, sweep := range sweeps {
 		sweep.cancel(ErrScanPriority)
@@ -305,6 +318,7 @@ func (g *Governor) budgetedLeaseLocked(parent context.Context, kind string, swee
 	lease := &GenerationLease{g: g, id: id, ctx: leaseCtx, cancel: cancel, budgeted: true, sweep: sweep, kind: kind}
 	g.generations[id] = lease
 	g.activeGeneration++
+	lease.stopReap = context.AfterFunc(parent, lease.Release)
 	return lease
 }
 
@@ -314,6 +328,7 @@ func (g *Governor) budgetedLeaseLocked(parent context.Context, kind string, swee
 func (g *Governor) PreemptSweeps() int {
 	g.mu.Lock()
 	sweeps := g.sweepsLocked()
+	g.countYieldsLocked(sweeps)
 	g.mu.Unlock()
 	for _, sweep := range sweeps {
 		sweep.cancel(ErrScanPriority)
@@ -356,6 +371,7 @@ func (g *Governor) beginLocked(parent context.Context) (*GenerationLease, bool) 
 	leaseCtx, cancel := context.WithCancelCause(parent)
 	lease := &GenerationLease{g: g, id: id, ctx: leaseCtx, cancel: cancel}
 	g.generations[id] = lease
+	lease.stopReap = context.AfterFunc(parent, lease.Release)
 	return lease, true
 }
 
@@ -372,9 +388,20 @@ func (l *GenerationLease) Context() context.Context {
 // collapse to one accounting effect. It cancels the derived context with a nil
 // cause (leaving any earlier ErrPreempted cause intact) purely to free context
 // resources — the cause callers inspect is whichever cancellation happened first.
+//
+// The lease is also released when its parent context ends, so a holder that
+// died without calling Release (its job cancelled, its job lease lost, or the
+// server shutting down) cannot keep a slot or block sweeps (CORE-4184).
+// Preemption cancels only the lease's own context and reaps nothing: the
+// holder still releases after it yields.
 func (l *GenerationLease) Release() {
 	l.release.Do(func() {
 		l.g.mu.Lock()
+		// stopReap is set under g.mu, so read it there: a parent already done
+		// at admission runs this reaper before the assignment returns.
+		if l.stopReap != nil {
+			defer l.stopReap()
+		}
 		if _, ok := l.g.generations[l.id]; ok {
 			delete(l.g.generations, l.id)
 			if l.budgeted {
