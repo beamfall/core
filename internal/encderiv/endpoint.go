@@ -116,6 +116,11 @@ type endpoint struct {
 	lastSeen      time.Time
 	failErr       error
 	inflight      sync.WaitGroup
+	// held pauses idle accounting while the encoder is stopped on purpose
+	// (LiveRun.Suspend). holds counts every hold change, so a read that
+	// timed out across a Suspend or Continue can tell (CORE-0022).
+	held  bool
+	holds uint64
 
 	abortOnce  sync.Once
 	revokeOnce sync.Once
@@ -319,7 +324,7 @@ func (e *endpoint) enter(upload bool) (Opener, error) {
 		return nil, ErrRevoked
 	}
 	now := e.now()
-	if e.expired || !now.Before(e.deadline) || (e.active == 0 && now.Sub(e.lastSeen) > e.idle) {
+	if e.expired || !now.Before(e.deadline) || (e.active == 0 && !e.held && now.Sub(e.lastSeen) > e.idle) {
 		e.expired = true
 		return nil, ErrExpired
 	}
@@ -341,6 +346,7 @@ func (e *endpoint) enter(upload bool) (Opener, error) {
 // longer than the idle timeout past the last upload progress, which every
 // admitted body read and every finished upload records. It returns the
 // error enter would once the token is cut off or that time has passed.
+// While the endpoint is held the idle bound only paces the recheck.
 func (e *endpoint) slotWait() (time.Duration, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -349,7 +355,10 @@ func (e *endpoint) slotWait() (time.Duration, error) {
 	}
 	now := e.now()
 	wait := e.deadline.Sub(now)
-	if e.idle > 0 {
+	switch {
+	case e.idle > 0 && e.held:
+		wait = min(wait, e.idle)
+	case e.idle > 0:
 		wait = min(wait, e.idle-now.Sub(e.lastSeen))
 	}
 	if e.expired || wait <= 0 {
@@ -368,6 +377,26 @@ func (e *endpoint) exit(upload bool) {
 	e.lastSeen = e.now()
 	e.mu.Unlock()
 	e.inflight.Done()
+}
+
+// hold starts or ends a deliberate encoder stop. A stopped encoder sends
+// nothing, and that silence is not a stall: while held, no idle timeout
+// expires the token. Either change restarts the idle clock from now, so a
+// resumed encoder gets a full idle timeout to send again.
+func (e *endpoint) hold(on bool) {
+	e.mu.Lock()
+	e.held = on
+	e.holds++
+	e.lastSeen = e.now()
+	e.mu.Unlock()
+}
+
+// holdState reports whether the endpoint is held and how many hold changes
+// it has seen.
+func (e *endpoint) holdState() (bool, uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.held, e.holds
 }
 
 func (e *endpoint) cutOffLocked() bool {
@@ -598,17 +627,11 @@ func (b *uploadBody) Read(p []byte) (int, error) {
 		b.err = err
 		return 0, err
 	}
-	if b.e.idle > 0 {
-		if err := b.rc.SetReadDeadline(time.Now().Add(b.e.idle)); err != nil {
-			b.err = err
-			return 0, err
-		}
-	}
 	// One byte past the limit is enough to tell an oversized body.
 	if int64(len(p)) > b.remaining+1 {
 		p = p[:b.remaining+1]
 	}
-	n, err := b.src.Read(p)
+	n, err := b.readHeld(p)
 	if int64(n) > b.remaining {
 		b.err = errUploadTooLarge
 		return 0, b.err
@@ -628,6 +651,31 @@ func (b *uploadBody) Read(p []byte) (int, error) {
 		return 0, liveErr
 	}
 	return n, err
+}
+
+// readHeld reads src under the idle deadline. A timeout that a hold covered
+// (the endpoint is held, or a Suspend or Continue fell inside the read) is
+// the stopped encoder's silence, not a stall: the deadline is rearmed and
+// the read goes on, as the connection allows after a deadline (CORE-0022).
+func (b *uploadBody) readHeld(p []byte) (int, error) {
+	for {
+		_, before := b.e.holdState()
+		if b.e.idle > 0 {
+			if err := b.rc.SetReadDeadline(time.Now().Add(b.e.idle)); err != nil {
+				return 0, err
+			}
+		}
+		n, err := b.src.Read(p)
+		if n > 0 || !isTimeout(err) {
+			return n, err
+		}
+		if held, after := b.e.holdState(); !held && after == before {
+			return n, err
+		}
+		if liveErr := b.e.live(); liveErr != nil {
+			return 0, liveErr
+		}
+	}
 }
 
 type sourceReader struct {

@@ -886,6 +886,30 @@ func (r *LiveRun) Enable() {
 	}
 }
 
+// Suspend holds the run's idle timeout while its encoder is stopped on
+// purpose (encode-ahead pacing stops it with SIGSTOP, CORE-0022): an upload
+// cut off mid-segment, a slot wait or the gap before the next upload does not
+// expire the token while it is held. The run's TTL still applies.
+func (r *LiveRun) Suspend() {
+	for _, ep := range r.endpoints() {
+		ep.hold(true)
+	}
+}
+
+// Continue ends a Suspend. The idle timeout starts again from now, so the
+// resumed encoder has all of it to send again.
+func (r *LiveRun) Continue() {
+	for _, ep := range r.endpoints() {
+		ep.hold(false)
+	}
+}
+
+// Suspended reports whether the run is held by Suspend.
+func (r *LiveRun) Suspended() bool {
+	held, _ := r.ep.holdState()
+	return held
+}
+
 // endpoints is the pair (when there is one) and then the first rung: the
 // order every teardown takes, so the first rung's socket directory, which
 // holds the pair's, is removed last.

@@ -373,17 +373,37 @@ func (r *encoderRun) pauseIfIdle() {
 	if r.paused.Load() || r.waiting.Load() > 0 {
 		return
 	}
-	if r.proc.Pause() {
-		r.paused.Store(true)
-		// Recheck waiting under pauseMu after publishing paused=true: paired
-		// with waitForEncoder's waiting.Add(1) -> resumeIfPaused() paused.Load(),
-		// sequentially consistent atomics guarantee at least one side observes
-		// the other and wakes the encoder immediately.
-		if r.waiting.Load() > 0 {
-			r.resumedAt.Store(time.Now().UnixNano())
-			_ = r.proc.Resume()
-			r.paused.Store(false)
-		}
+	// Hold the live run's idle timeout first: a stopped encoder sends
+	// nothing, and an uploaded rung's endpoint would otherwise expire the run
+	// and kill the paused encoder after its idle timeout.
+	r.holdLive(true)
+	if !r.proc.Pause() {
+		r.holdLive(false)
+		return
+	}
+	r.paused.Store(true)
+	// Recheck waiting under pauseMu after publishing paused=true: paired
+	// with waitForEncoder's waiting.Add(1) -> resumeIfPaused() paused.Load(),
+	// sequentially consistent atomics guarantee at least one side observes
+	// the other and wakes the encoder immediately.
+	if r.waiting.Load() > 0 {
+		r.resumedAt.Store(time.Now().UnixNano())
+		_ = r.proc.Resume()
+		r.holdLive(false)
+		r.paused.Store(false)
+	}
+}
+
+// holdLive suspends or continues the live run's idle timeout around a
+// pause. run.live is set before the watcher that pauses starts, and never
+// changes after.
+func (r *encoderRun) holdLive(on bool) {
+	switch {
+	case r.live == nil:
+	case on:
+		r.live.Suspend()
+	default:
+		r.live.Continue()
 	}
 }
 
@@ -403,6 +423,7 @@ func (r *encoderRun) resumeIfPaused() {
 	// watchForStall tick can never observe paused==false with a stale timestamp.
 	r.resumedAt.Store(time.Now().UnixNano())
 	_ = r.proc.Resume()
+	r.holdLive(false)
 	r.paused.Store(false)
 }
 
