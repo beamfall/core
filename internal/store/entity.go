@@ -859,8 +859,14 @@ func (s *Store) ReplaceEntityRelations(ctx context.Context, fromID EntityID, nam
 	return tx.Commit()
 }
 
-// hydrationRelationBlocked also honors stored single-valued locks when a
-// derived writer omits cardinality.
+// hydrationRelationBlocked reports whether a derived writer must not write a
+// Media-target row. An operator lock blocks it, including a stored
+// single-valued lock when the writer omits cardinality. So does an operator
+// removal (CORE-3032): when the newest audited relation write naming this
+// source Entity removed its link, the link stays deleted across rescans. The
+// removal leaves no row, so its media_relation_activity record is the
+// tombstone. An Entity displaced by an operator set is not tombstoned: once
+// that set is removed, the derived link may return.
 func hydrationRelationBlocked(ctx context.Context, tx *sql.Tx, relation EntityRelation) (bool, error) {
 	var blocked bool
 	err := tx.QueryRowContext(ctx, `
@@ -868,8 +874,17 @@ func hydrationRelationBlocked(ctx context.Context, tx *sql.Tx, relation EntityRe
 			SELECT 1 FROM entity_relation
 			WHERE to_media_id = ? AND relation = ? AND operator_locked_at_ms IS NOT NULL
 			  AND (operator_lock_one = 1 OR ? OR from_entity_id = ?)
-		)
-	`, relation.ToMediaID, relation.Name, relation.Cardinality == "one", relation.FromEntityID).Scan(&blocked)
+		) OR COALESCE((
+			SELECT json_array_length(a.after_rows) = 0
+			FROM media_relation_activity a
+			WHERE a.media_id = ? AND a.relation = ? AND (
+				EXISTS (SELECT 1 FROM json_each(a.before_rows) b WHERE json_extract(b.value, '$.entityID') = ?)
+				OR EXISTS (SELECT 1 FROM json_each(a.after_rows) b WHERE json_extract(b.value, '$.entityID') = ?)
+			)
+			ORDER BY a.id DESC LIMIT 1
+		), 0)
+	`, relation.ToMediaID, relation.Name, relation.Cardinality == "one", relation.FromEntityID,
+		relation.ToMediaID, relation.Name, relation.FromEntityID, relation.FromEntityID).Scan(&blocked)
 	return blocked, err
 }
 
