@@ -58,7 +58,7 @@ func TestServeConformanceServesCorpusGoldenOverHTTP(t *testing.T) {
 	// insertion-order JSON. Comparing canonicalized forms proves byte-equal
 	// content without coupling to whitespace/key-order encoding differences.
 	goldenPath := filepath.Join("..", "..", "internal", "conformance", "testdata", "corpus", "revealed-adult", "playback-info.json")
-	want, err := os.ReadFile(goldenPath)
+	want, err := os.ReadFile(goldenPath) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read corpus golden: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestServeConformanceServesManifestGoldenOverHTTP(t *testing.T) {
 	}
 
 	goldenPath := filepath.Join("..", "..", "internal", "conformance", "testdata", "corpus", "revealed-adult", "manifest.json")
-	want, err := os.ReadFile(goldenPath)
+	want, err := os.ReadFile(goldenPath) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read corpus manifest golden: %v", err)
 	}

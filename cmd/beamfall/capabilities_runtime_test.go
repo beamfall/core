@@ -54,7 +54,7 @@ func TestCapabilitiesCommandReflectsPersistedFlip(t *testing.T) {
 	if err := st.SetCapabilityEnabled(context.Background(), "conversion", false, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	_ = st.Close()
 
 	var out bytes.Buffer
 	if err := capabilitiesCommand(nil, &out); err != nil {

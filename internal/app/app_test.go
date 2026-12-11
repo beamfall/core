@@ -2910,7 +2910,7 @@ func startAppStubRelay(t *testing.T) appStubRelay {
 			return
 		}
 		ack := []byte(`{"type":"ack","ack":{"version":1,"carrier_id":"carrier-test"}}`)
-		binary.BigEndian.PutUint32(hdr[:], uint32(len(ack)))
+		binary.BigEndian.PutUint32(hdr[:], uint32(len(ack))) // #nosec G115 -- ack is a short fixed literal, length far below uint32 range
 		if _, err := conn.Write(hdr[:]); err != nil {
 			return
 		}
@@ -3112,7 +3112,7 @@ func TestRunSelfSignedServesBothSchemesAndPinMatches(t *testing.T) {
 		cancel()
 		t.Fatalf("GET /health over http: %v", err)
 	}
-	resHTTP.Body.Close()
+	_ = resHTTP.Body.Close()
 	if resHTTP.StatusCode != http.StatusOK {
 		cancel()
 		t.Fatalf("http /health status = %d, want 200", resHTTP.StatusCode)
@@ -3122,7 +3122,7 @@ func TestRunSelfSignedServesBothSchemesAndPinMatches(t *testing.T) {
 	httpsClient := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true, // pin-based trust, not CA/name
+			InsecureSkipVerify: true, // #nosec G402 -- test client; VerifyConnection below enforces the enrollment SPKI pin
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				sum := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
 				got := "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
@@ -3139,7 +3139,7 @@ func TestRunSelfSignedServesBothSchemesAndPinMatches(t *testing.T) {
 		cancel()
 		t.Fatalf("GET /health over https (pinned self-signed): %v", err)
 	}
-	resHTTPS.Body.Close()
+	_ = resHTTPS.Body.Close()
 	if resHTTPS.StatusCode != http.StatusOK {
 		cancel()
 		t.Fatalf("https /health status = %d, want 200", resHTTPS.StatusCode)
@@ -3300,7 +3300,7 @@ func TestAdvertisedEndpointsAreConnectableWithAdvertisedScheme(t *testing.T) {
 			if err != nil {
 				t.Fatalf("advertised %s (%s): http handshake failed: %v", ep.Kind, ep.URL, err)
 			}
-			res.Body.Close()
+			_ = res.Body.Close()
 			if res.StatusCode != http.StatusOK {
 				t.Fatalf("advertised %s (%s): http /health = %d, want 200", ep.Kind, ep.URL, res.StatusCode)
 			}
@@ -3599,7 +3599,7 @@ func dialTLSServedPin(t *testing.T, addr, sni string) string {
 	t.Helper()
 	conn, err := tls.Dial("tcp", addr, &tls.Config{
 		ServerName:         sni,
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, // #nosec G402 -- test probe only reads the served leaf SPKI pin to compare with the expected pin; no request data is sent
 		MinVersion:         tls.VersionTLS12,
 	})
 	if err != nil {
@@ -3663,7 +3663,7 @@ func TestLANEnrollmentPinCaptureAndPinnedReconnect(t *testing.T) {
 		return &http.Client{
 			Timeout: 5 * time.Second,
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true, // pin-based trust
+				InsecureSkipVerify: true, // #nosec G402 -- test client; VerifyConnection below enforces the enrollment SPKI pin
 				VerifyConnection: func(cs tls.ConnectionState) error {
 					sum := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
 					got := "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
@@ -3681,7 +3681,7 @@ func TestLANEnrollmentPinCaptureAndPinnedReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pinned reconnect with captured pin failed: %v", err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("pinned reconnect /health = %d, want 200", res.StatusCode)
 	}

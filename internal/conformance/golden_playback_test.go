@@ -60,10 +60,10 @@ func TestGoldenPlaybackInfo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.MkdirAll(filepath.Dir(goldenPlaybackPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(goldenPlaybackPath), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(goldenPlaybackPath, append(pretty, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(goldenPlaybackPath, append(pretty, '\n'), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("golden playback-info updated: %s — copy it to the client repos' contract fixtures", goldenPlaybackPath)

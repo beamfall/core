@@ -79,10 +79,10 @@ func TestGoldenGraphResponse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.MkdirAll(filepath.Dir(goldenGraphPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(goldenGraphPath), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(goldenGraphPath, append(pretty, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(goldenGraphPath, append(pretty, '\n'), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("golden graph response updated: %s — copy it to the client repos' contract fixtures", goldenGraphPath)

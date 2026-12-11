@@ -51,10 +51,10 @@ func TestGoldenManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.MkdirAll(filepath.Dir(goldenManifestPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(goldenManifestPath), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(goldenManifestPath, append(pretty, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(goldenManifestPath, append(pretty, '\n'), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("golden manifest updated: %s — copy it to the client repos' contract fixtures", goldenManifestPath)

@@ -57,7 +57,7 @@ func TestGoldenHashes(t *testing.T) {
 			t.Errorf("%s missing an entry for %s — regenerate with `go run ./tools/golden-hashes`", goldensSHA256Path, name)
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join("testdata", name))
+		content, err := os.ReadFile(filepath.Join("testdata", name)) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 		if err != nil {
 			t.Errorf("golden %s missing (%v) — generate with BEAMFALL_UPDATE_GOLDEN=1", name, err)
 			continue

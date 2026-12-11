@@ -13,10 +13,10 @@ func TestFolderTreeOverGraphQL(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "inbox"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "inbox"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "inbox", "item.mp4"), []byte("media"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "inbox", "item.mp4"), []byte("media"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetLibraryRoots(t.Context(), "library-local", []string{root}); err != nil {
@@ -102,7 +102,7 @@ func TestManagedPathOpsOverGraphQL(t *testing.T) {
 		t.Fatalf("create errors = %#v", created.Errors)
 	}
 	file := filepath.Join(created.Data.CreateManagedFolder.Path, "item.txt")
-	if err := os.WriteFile(file, []byte("media"), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte("media"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	renameResp := graphPost(t, handler, authorizeManager,
@@ -120,7 +120,7 @@ func TestManagedPathOpsOverGraphQL(t *testing.T) {
 		t.Fatalf("rename = %#v errors=%#v", renamed.Data.RenameManagedPath, renamed.Errors)
 	}
 	destination := filepath.Join(root, "destination")
-	if err := os.Mkdir(destination, 0o755); err != nil {
+	if err := os.Mkdir(destination, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	moveResp := graphPost(t, handler, authorizeManager,

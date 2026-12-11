@@ -49,7 +49,7 @@ func TestConformanceArtworkServesVendoredBytesDeterministically(t *testing.T) {
 	// repo source (the embed is private to package store) — this is the exact
 	// byte sequence every conformance artwork URL must serve.
 	srcPath := filepath.Join("..", "store", "seedart", "media-alpha.poster.png")
-	srcBytes, err := os.ReadFile(srcPath)
+	srcBytes, err := os.ReadFile(srcPath) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read seedart source: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestConformanceArtworkServesVendoredBytesDeterministically(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PosterDerivative(%s): %v", bucket, err)
 		}
-		servedBytes, err := os.ReadFile(served)
+		servedBytes, err := os.ReadFile(served) // #nosec G304 -- path is a test fixture path built by the test, not external input
 		if err != nil {
 			t.Fatalf("read served bucket %s: %v", bucket, err)
 		}

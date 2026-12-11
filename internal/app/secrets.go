@@ -22,7 +22,7 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
-const reviewDemoEnrollmentSecretRef = "review-demo-enrollment-key"
+const reviewDemoEnrollmentSecretRef = "review-demo-enrollment-key" // #nosec G101 -- name of a credential file reference, not a secret value
 
 // metricsScrapeSecretRef names the /metrics scrape credential inside the 0600
 // secrets directory (GCR-012-H).
@@ -273,7 +273,7 @@ func (f secretFiles) Secret(ref string) (string, error) {
 	if info.Mode().Perm()&0o077 != 0 {
 		return "", fmt.Errorf("credential file %s must be mode 0600 — refusing group/other-accessible secret", path)
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- ref is validated above as a bare file name inside the operator-configured credential dir, and the file must be a regular 0600 file
 	if err != nil {
 		return "", err
 	}
@@ -522,7 +522,7 @@ func writeAndSyncSecret(tmp *os.File, value string) error {
 
 // syncDir fsyncs a directory so a rename/unlink of one of its entries is durable.
 func syncDir(dir string) error {
-	d, err := os.Open(dir)
+	d, err := os.Open(dir) // #nosec G304 -- dir is the operator-configured credential directory (f.dir), never request input
 	if err != nil {
 		return err
 	}

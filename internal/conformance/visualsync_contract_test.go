@@ -82,15 +82,15 @@ func assertPinnedJSON(t *testing.T, path string, live any) {
 	}
 	liveJSON = append(liveJSON, '\n')
 	if os.Getenv("BEAMFALL_UPDATE_AUDIOFRAME_GOLDENS") == "1" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, liveJSON, 0o644); err != nil {
+		if err := os.WriteFile(path, liveJSON, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	committed, err := os.ReadFile(path)
+	committed, err := os.ReadFile(path) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
@@ -105,7 +105,7 @@ func assertPinnedFrames(t *testing.T, path string, live visualsync.Fixture) {
 		assertPinnedJSON(t, path, live)
 		return
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}

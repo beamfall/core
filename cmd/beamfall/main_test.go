@@ -287,7 +287,7 @@ func TestRestoreCommandVerifiesBeforeSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	_ = st.Close()
 	if err := os.WriteFile(result.Catalog.BackupPath, []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestRestoreCommandSnapshotsCurrentDataDirThenRestores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	_ = st.Close()
 	dataDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dataDir, "current.txt"), []byte("current"), 0o600); err != nil {
 		t.Fatal(err)
@@ -341,7 +341,7 @@ func TestRestoreCommandSnapshotsCurrentDataDirThenRestores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open restored data dir: %v", err)
 	}
-	restored.Close()
+	_ = restored.Close()
 }
 
 func TestRestoreCommandRollsBackMigrationSnapshotWithoutKey(t *testing.T) {
@@ -522,7 +522,7 @@ func TestResetAdminPasswordCanOverwriteExisting(t *testing.T) {
 	if err := st.SetAdminPassword(context.Background(), "old-password", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	_ = st.Close()
 
 	if err := resetAdminPassword(context.Background(), []string{
 		"--data-dir", dataDir,

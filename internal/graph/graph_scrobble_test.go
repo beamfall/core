@@ -93,7 +93,7 @@ func (f *fakeSecretStore) get(ref string) (string, bool) {
 
 // scrobbleToken is the secret the link mutation must route to the secure store
 // and NEVER into the engagement DB or the My-Data export.
-const scrobbleToken = "SECRET-OAUTH-TOKEN-do-not-leak-7f3a"
+const scrobbleToken = "SECRET-OAUTH-TOKEN-do-not-leak-7f3a" // #nosec G101 -- test-only marker string used to assert it never leaks
 
 // TestScrobbleLinkSecretGoesToSecureStoreNotDB: linking writes the credential to
 // the secure store under the deterministic ref and records a NON-SECRET link

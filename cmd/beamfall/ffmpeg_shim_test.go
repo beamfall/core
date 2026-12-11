@@ -199,7 +199,7 @@ func TestFFmpegShimAppliesRlimits(t *testing.T) {
 	dir := t.TempDir()
 	// Shim argv: confine to a real dir (so the parse succeeds), then exec this
 	// binary in report mode as the stand-in "ffmpeg".
-	cmd := exec.Command(self, append([]string{"ffmpeg-shim", "--ro", dir, "--"}, self)...)
+	cmd := exec.Command(self, append([]string{"ffmpeg-shim", "--ro", dir, "--"}, self)...) // #nosec G204 -- test re-executes its own test binary (os.Executable) with fixed arguments
 	cmd.Env = append(os.Environ(), shimReportEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

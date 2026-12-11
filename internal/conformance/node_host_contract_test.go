@@ -223,7 +223,7 @@ func TestNodehostProductionHasNoNodeListener(t *testing.T) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		src, err := os.ReadFile(path)
+		src, err := os.ReadFile(path) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 		if err != nil {
 			t.Fatal(err)
 		}

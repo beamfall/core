@@ -664,14 +664,14 @@ func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
 	srcDir := filepath.Join("..", "integrationhost", "testdata", "fixtureworker")
 	pluginDir := t.TempDir()
 	bin := filepath.Join(pluginDir, pluginID)
-	build := exec.Command("go", "build", "-o", bin, "./fixtureworker")
+	build := exec.Command("go", "build", "-o", bin, "./fixtureworker") // #nosec G204 -- test builds its fixture worker with a fixed go build command into a test temp dir
 	build.Dir = filepath.Dir(srcDir)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build fixture worker: %v\n%s", err, out)
 	}
 
 	// Install: worker row + hash-pinned Update Source + an approved read-catalog grant.
-	data, err := os.ReadFile(bin)
+	data, err := os.ReadFile(bin) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -705,7 +705,7 @@ func TestBuildIntegrationManagerVerifiesAndRuns(t *testing.T) {
 	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	done := make(chan struct{})
-	go func() { m.Run(runCtx); close(done) }()
+	go func() { _ = m.Run(runCtx); close(done) }()
 	// Give the worker time to launch + probe, then cancel so the bounded-restart
 	// loop exits cleanly.
 	time.Sleep(2 * time.Second)
@@ -724,7 +724,7 @@ func TestBuildIntegrationManagerRejectsTamperedArtifact(t *testing.T) {
 	ctx := context.Background()
 	const pluginID = "fixture"
 	pluginDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(pluginDir, pluginID), []byte("not the pinned bytes"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(pluginDir, pluginID), []byte("not the pinned bytes"), 0o700); err != nil { // #nosec G306 -- fixture worker binary must be executable; written to a test temp dir
 		t.Fatal(err)
 	}
 	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{PluginID: pluginID, State: "installed"}, time.Now()); err != nil {
@@ -788,7 +788,7 @@ func TestBuildIntegrationManagerInstallsHardeningShim(t *testing.T) {
 	pluginDir := t.TempDir()
 	artifactPath := filepath.Join(pluginDir, pluginID)
 	data := []byte("verified-worker-bytes")
-	if err := os.WriteFile(artifactPath, data, 0o755); err != nil {
+	if err := os.WriteFile(artifactPath, data, 0o700); err != nil { // #nosec G306 -- fixture worker binary must be executable; written to a test temp dir
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
@@ -830,12 +830,12 @@ func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
 	srcDir := filepath.Join("..", "integrationhost", "testdata", "fixtureworker")
 	pluginDir := t.TempDir()
 	bin := filepath.Join(pluginDir, pluginID)
-	build := exec.Command("go", "build", "-o", bin, "./fixtureworker")
+	build := exec.Command("go", "build", "-o", bin, "./fixtureworker") // #nosec G204 -- test builds its fixture worker with a fixed go build command into a test temp dir
 	build.Dir = filepath.Dir(srcDir)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build fixture worker: %v\n%s", err, out)
 	}
-	data, err := os.ReadFile(bin)
+	data, err := os.ReadFile(bin) // #nosec G304 -- path is a test fixture path built by the test, not external input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -875,7 +875,7 @@ func TestBuildIntegrationManagerVerifiesSigningKeyAndRuns(t *testing.T) {
 	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	done := make(chan struct{})
-	go func() { m.Run(runCtx); close(done) }()
+	go func() { _ = m.Run(runCtx); close(done) }()
 	time.Sleep(2 * time.Second)
 	cancel()
 	select {
@@ -894,7 +894,7 @@ func TestBuildIntegrationManagerRejectsTamperedSignature(t *testing.T) {
 	const pluginID = "fixture"
 	pluginDir := t.TempDir()
 	data := []byte("signed-worker-bytes")
-	if err := os.WriteFile(filepath.Join(pluginDir, pluginID), data, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(pluginDir, pluginID), data, 0o700); err != nil { // #nosec G306 -- fixture worker binary must be executable; written to a test temp dir
 		t.Fatal(err)
 	}
 	pub, priv, err := ed25519.GenerateKey(nil)

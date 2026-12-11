@@ -36,7 +36,7 @@ func TestFieldInventory(t *testing.T) {
 	live = append(live, '\n')
 
 	if os.Getenv("BEAMFALL_UPDATE_GOLDEN") == "1" {
-		if err := os.WriteFile(fieldInventoryPath, live, 0o644); err != nil {
+		if err := os.WriteFile(fieldInventoryPath, live, 0o600); err != nil {
 			t.Fatalf("write %s: %v", fieldInventoryPath, err)
 		}
 		t.Logf("field inventory updated: %s", fieldInventoryPath)

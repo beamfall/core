@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"hash/fnv"
@@ -695,9 +696,7 @@ func rankStationCandidates(candidates []stationScored, tuning stationTuning) {
 func stationRankKey(id store.MediaID, rankSeed uint64) uint64 {
 	hsh := fnv.New64a()
 	var buf [8]byte
-	for i := 0; i < 8; i++ {
-		buf[i] = byte(rankSeed >> (8 * i))
-	}
+	binary.LittleEndian.PutUint64(buf[:], rankSeed)
 	_, _ = hsh.Write(buf[:])
 	_, _ = hsh.Write([]byte(id))
 	return hsh.Sum64()

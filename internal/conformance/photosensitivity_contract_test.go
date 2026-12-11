@@ -32,7 +32,7 @@ type flashFixture struct {
 
 func loadBounds(t *testing.T, name string) visualsync.PhotosensitivityBounds {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(photosensitivityDir, name))
+	data, err := os.ReadFile(filepath.Join(photosensitivityDir, name)) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read %s: %v", name, err)
 	}
@@ -45,7 +45,7 @@ func loadBounds(t *testing.T, name string) visualsync.PhotosensitivityBounds {
 
 func loadFlashFrames(t *testing.T, name string) []visualsync.AudioFrame {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(photosensitivityDir, name))
+	data, err := os.ReadFile(filepath.Join(photosensitivityDir, name)) // #nosec G304 -- path is a repository testdata or source path built by the test, not external input
 	if err != nil {
 		t.Fatalf("read %s: %v", name, err)
 	}

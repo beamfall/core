@@ -37,7 +37,7 @@ func TestNestedSchema(t *testing.T) {
 	live = append(live, '\n')
 
 	if os.Getenv("BEAMFALL_UPDATE_GOLDEN") == "1" {
-		if err := os.WriteFile(nestedSchemaPath, live, 0o644); err != nil {
+		if err := os.WriteFile(nestedSchemaPath, live, 0o600); err != nil {
 			t.Fatalf("write %s: %v", nestedSchemaPath, err)
 		}
 		t.Logf("nested schema updated: %s", nestedSchemaPath)
