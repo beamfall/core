@@ -632,9 +632,63 @@ func TestPollPreservesLegacyEnclosureIdentityAcrossRestartAndRotation(t *testing
 	if entries := dirEntries(t, root); len(entries) != 1 || entries[0] != "First Entry.mp3" {
 		t.Errorf("published files = %v, want only the original", entries)
 	}
-	if resolved, skipped, err := st.ReconcileSubscriptionSeenEntries(ctx); err != nil || resolved != 2 || skipped != 0 {
-		t.Errorf("reconciling original and derived GUIDs with existing Media = %d, %d, %v, want 2, 0, nil",
+	// The catalogue already bound the derived GUID to the existing Media
+	// (CORE-3038), so only the original enclosure-URL GUID is left to add.
+	if resolved, skipped, err := st.ReconcileSubscriptionSeenEntries(ctx); err != nil || resolved != 1 || skipped != 0 {
+		t.Errorf("reconciling the original GUID with existing Media = %d, %d, %v, want 1, 0, nil",
 			resolved, skipped, err)
+	}
+}
+
+// A download an older poller recorded under its enclosure URL binds the
+// derived-GUID catalogue entry to its Media instead of minting a second,
+// file-less one (CORE-3038).
+func TestPollBindsLegacyEnclosureDownloadToItsMedia(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	fs := newFeedServer(t)
+	fs.enclosures["original.mp3"] = []byte("original")
+	fs.setFeed(fs.guidlessItem("First Entry", "original.mp3"))
+
+	root := t.TempDir()
+	sub, err := addDownloadAllSubscription(ctx, st, store.Subscription{
+		LibraryID: "library-local",
+		FeedURL:   fs.server.URL + "/feed.xml",
+		Root:      root,
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "First Entry.mp3")
+	if err := os.WriteFile(target, []byte("previously ingested"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:          sub.LibraryID,
+		Path:               target,
+		Title:              "First Entry",
+		Container:          "mp3",
+		Codec:              "mp3",
+		Class:              store.MediaClassAudio,
+		ContentFingerprint: "legacy-entry-fingerprint",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkSubscriptionEntrySeen(ctx, sub.ID, fs.server.URL+"/files/original.mp3", target, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	if count, err := poller.pollSubscription(ctx, sub); err != nil || count != 0 {
+		t.Fatalf("legacy poll = %d, %v, want no download", count, err)
+	}
+	entries, err := st.SubscriptionEntries(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].MediaID != media.ID || !entries[0].Downloaded {
+		t.Fatalf("catalogue = %+v, want one downloaded entry bound to the legacy Media %s", entries, media.ID)
 	}
 }
 
