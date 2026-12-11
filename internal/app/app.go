@@ -2457,8 +2457,7 @@ func (a *App) Surfaces() *reveal.Registry {
 
 // Close releases process resources owned by the app.
 func (a *App) Close() error {
-	checkpointErr := a.checkpointRuntimeState()
-	return errors.Join(checkpointErr, a.store.Close())
+	return closeBounded(a.checkpointRuntimeState, a.store.Close, closeCheckpointBound)
 }
 
 // checkpointRuntimeState stops stateful runtime resources while the store is
