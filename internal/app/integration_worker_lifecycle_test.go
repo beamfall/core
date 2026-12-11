@@ -235,3 +235,69 @@ func TestIntegrationWorkerRelaunchesAfterReEnableAndAppliedUpdate(t *testing.T) 
 		t.Fatal("manager did not stop after cancel")
 	}
 }
+
+func TestIntegrationWorkerDisabledAtBootLaunchesOnceEnabled(t *testing.T) {
+	st := storetest.Open(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const pluginID = "fixture"
+	installIntegrationWorkerFixture(t, ctx, st, pluginID, false)
+	row, _, err := st.IntegrationWorker(ctx, pluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.State = "disabled"
+	if err := st.SetIntegrationWorker(ctx, row, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	lifecycle := integrationLifecycle(st)
+	manager, err := buildIntegrationManager(ctx, st, nil, secretFiles{dir: t.TempDir()}, lifecycle, slog.Default(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manager == nil || manager.workers[pluginID] == nil {
+		t.Fatalf("manager = %+v, want the disabled worker supervised", manager)
+	}
+	worker := manager.workers[pluginID]
+	if _, registered, err := lifecycle.OutboundPolicy(ctx, pluginID); err != nil || registered {
+		t.Fatalf("disabled worker outbound declaration registered=%v err=%v, want none at boot", registered, err)
+	}
+	launched := make(chan string, 4)
+	worker.runSupervisor = func(runCtx context.Context) error {
+		worker.mu.Lock()
+		digest := worker.artifact.VerifiedSHA256
+		worker.mu.Unlock()
+		launched <- digest
+		<-runCtx.Done()
+		return context.Cause(runCtx)
+	}
+	done := make(chan error, 1)
+	go func() { done <- manager.Run(ctx) }()
+
+	select {
+	case <-launched:
+		t.Fatal("disabled worker launched before it was enabled")
+	case <-time.After(4 * pluginActivationPollInterval):
+	}
+	row.State = "installed"
+	if err := st.SetIntegrationWorker(ctx, row, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case digest := <-launched:
+		if digest != row.ArtifactSHA256 {
+			t.Fatalf("enabled worker launched artifact %q, want verified %q", digest, row.ArtifactSHA256)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker disabled at boot did not launch after enable without a restart")
+	}
+	if _, registered, err := lifecycle.OutboundPolicy(ctx, pluginID); err != nil || !registered {
+		t.Fatalf("enabled worker outbound declaration registered=%v err=%v, want registered before launch", registered, err)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("manager did not stop")
+	}
+}

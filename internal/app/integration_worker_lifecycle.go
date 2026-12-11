@@ -123,6 +123,11 @@ func (m *integrationManager) artifactReplaced(artifactSHA256 string) bool {
 // worker relaunches once it is runnable again (from the updated, hash-verified
 // artifact after ApplyUpdate) instead of staying down until a server restart.
 func (m *integrationManager) superviseLifecycle(ctx context.Context) error {
+	if m.buildPending() {
+		if err := m.awaitRelaunch(ctx); err != nil {
+			return err
+		}
+	}
 	for {
 		err := m.Run(ctx)
 		if ctx.Err() != nil {
@@ -147,6 +152,15 @@ func (m *integrationManager) awaitRelaunch(ctx context.Context) error {
 		}
 		if runnable {
 			ready, err := m.reloadArtifact(ctx, artifactSHA256)
+			var quarantine *integrationWorkerQuarantineError
+			if errors.As(err, &quarantine) {
+				if qErr := quarantineIntegrationWorker(ctx, m.st, m.pluginID, quarantine.err); qErr != nil {
+					return errors.Join(err, qErr)
+				}
+				if m.logger != nil {
+					m.logger.Error("integration worker quarantined", "plugin_id", m.pluginID, "error", quarantine.err)
+				}
+			}
 			if err != nil || ready {
 				return err
 			}
@@ -165,6 +179,9 @@ func (m *integrationManager) awaitRelaunch(ctx context.Context) error {
 // the candidate's outbound declaration before the worker can launch, matching
 // the startup build path. It reports false while the candidate must wait.
 func (m *integrationManager) reloadArtifact(ctx context.Context, artifactSHA256 string) (bool, error) {
+	if m.buildPending() {
+		return m.completeDeferredBuild(ctx)
+	}
 	if !m.artifactReplaced(artifactSHA256) {
 		return true, nil
 	}
@@ -212,6 +229,35 @@ func (m *integrationManager) reloadArtifact(ctx context.Context, artifactSHA256 
 	m.hasManifest = found
 	m.permissions = permissions
 	m.manifestBinding = manifestBinding
+	m.mu.Unlock()
+	return true, nil
+}
+
+func (m *integrationManager) buildPending() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.build != nil
+}
+
+// completeDeferredBuild runs the startup build for a worker that was not
+// runnable at boot: the same pin verification, quarantine, permission
+// reapproval and outbound registration. It reports false while the worker
+// still cannot launch.
+func (m *integrationManager) completeDeferredBuild(ctx context.Context) (bool, error) {
+	m.mu.Lock()
+	build := m.build
+	m.mu.Unlock()
+	built, err := build(ctx)
+	if err != nil || built == nil || built.buildPending() {
+		return false, err
+	}
+	m.mu.Lock()
+	m.artifact = built.artifact
+	m.manifest = built.manifest
+	m.hasManifest = built.hasManifest
+	m.permissions = built.permissions
+	m.manifestBinding = built.manifestBinding
+	m.build = nil
 	m.mu.Unlock()
 	return true, nil
 }

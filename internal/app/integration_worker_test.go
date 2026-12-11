@@ -448,7 +448,8 @@ func TestBuildIntegrationManagerQuarantinesMalformedManifest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("plugin-local manifest failure aborted manager discovery: %v", err)
 		}
-		if manager == nil || manager.pluginID != "valid" || manager.artifact.Path == filepath.Join(validDir, "valid") {
+		if manager == nil || len(manager.workers) != 1 || manager.workers["valid"] == nil ||
+			manager.workers["valid"].artifact.Path == filepath.Join(validDir, "valid") {
 			t.Fatalf("manager = %+v, want later valid worker", manager)
 		}
 		assertIntegrationWorkerQuarantined(t, ctx, st, "broken")
