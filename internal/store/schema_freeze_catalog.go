@@ -201,4 +201,7 @@ package store
 // CORE-3878 adds 0165_copy_peak_facts, measured copy-video HLS peak evidence
 // keyed by content fingerprint, read by playback decisions and written by a
 // background scan, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 161
+// CORE-3814 adds 0166_media_operator_ordinal_parent, the parent row key of a
+// manual ordinal, read with the ordinal by Media ID off the entity-query hot
+// path.
+const schemaFreezeCatalogMigrations = 162

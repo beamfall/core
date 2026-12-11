@@ -243,13 +243,13 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 	var err error
 	if metadata.OperatorOrdinal != nil {
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO media_operator_ordinal(media_id, sequence, ordinal_index, set_at_ms, actor_profile_id)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''))
+			INSERT INTO media_operator_ordinal(media_id, sequence, ordinal_index, parent_key, set_at_ms, actor_profile_id)
+			VALUES (?, ?, ?, ?, ?, NULLIF(?, ''))
 			ON CONFLICT(media_id) DO UPDATE SET sequence = excluded.sequence,
-				ordinal_index = excluded.ordinal_index, set_at_ms = excluded.set_at_ms,
-				actor_profile_id = excluded.actor_profile_id`,
+				ordinal_index = excluded.ordinal_index, parent_key = excluded.parent_key,
+				set_at_ms = excluded.set_at_ms, actor_profile_id = excluded.actor_profile_id`,
 			id, metadata.OperatorOrdinal.Sequence, metadata.OperatorOrdinal.Index,
-			timeToMillis(now), metadata.OrdinalActor)
+			metadata.OperatorOrdinal.Parent, timeToMillis(now), metadata.OrdinalActor)
 	} else if metadata.ClearOrdinal {
 		_, err = deleteMediaOrdinal(ctx, tx, id)
 	}

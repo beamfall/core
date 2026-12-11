@@ -177,7 +177,9 @@ package store
 // Encrypted-library 0025 mirrors catalog 0159's live year index in the
 // owning Library plane.
 // Encrypted-library 0026 mirrors catalog 0160's Library-scoped Entity title prefix index.
+// Encrypted-library 0027 (CORE-3814) mirrors catalog 0166's manual ordinal
+// parent key.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 26
+	schemaFreezeEncryptedLibraryMigrations = 27
 )
