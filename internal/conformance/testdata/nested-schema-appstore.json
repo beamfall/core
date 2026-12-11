@@ -21245,6 +21245,11 @@
         "kind": "scalar"
       },
       {
+        "name": "partRole",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "path",
         "kind": "scalar"
       },

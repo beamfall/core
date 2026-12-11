@@ -23470,6 +23470,11 @@
           "kind": "scalar"
         },
         {
+          "name": "partRole",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "path",
           "kind": "scalar"
         },
@@ -86001,6 +86006,13 @@
                     "type": "number",
                     "optional": true
                   }
+                },
+                {
+                  "name": "partRole",
+                  "shape": {
+                    "type": "string",
+                    "optional": true
+                  }
                 }
               ]
             },
@@ -86725,6 +86737,13 @@
                         "name": "startSeconds",
                         "shape": {
                           "type": "number",
+                          "optional": true
+                        }
+                      },
+                      {
+                        "name": "partRole",
+                        "shape": {
+                          "type": "string",
                           "optional": true
                         }
                       }

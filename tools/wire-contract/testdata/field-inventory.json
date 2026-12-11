@@ -2368,6 +2368,7 @@
         "osHash",
         "pHash",
         "partOrdinal",
+        "partRole",
         "path",
         "versionLabel"
       ]

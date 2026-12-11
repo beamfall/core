@@ -928,6 +928,9 @@ type PartInfo struct {
 	Selector        string   `json:"selector"`
 	DurationSeconds *float64 `json:"durationSeconds,omitempty"`
 	StartSeconds    *float64 `json:"startSeconds,omitempty"`
+	// PartRole is omitted for a sequential Part and "motion" for a still's
+	// companion clip (ADR-0045 amendment A.1), which no timeline includes.
+	PartRole string `json:"partRole,omitempty"`
 	// versionLabel and partOrdinal are the internal coordinates the selector is
 	// minted from; they are never marshaled (the selector is the only wire form).
 	versionLabel string
@@ -1474,7 +1477,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		if len(parts) == 0 {
 			// Keep the primary-only response identifiable as a multipart
 			// fallback even when only one file is available.
-			parts = []PartInfo{{Ordinal: file.PartOrdinal, versionLabel: file.VersionLabel, partOrdinal: file.PartOrdinal, file: file}}
+			parts = []PartInfo{{Ordinal: file.PartOrdinal, PartRole: file.PartRole, versionLabel: file.VersionLabel, partOrdinal: file.PartOrdinal, file: file}}
 		}
 	}
 	expirySeconds := 0
@@ -2082,7 +2085,7 @@ func (s *Service) negotiateVersion(ctx context.Context, media store.Media, files
 	}
 	parts := make([]PartInfo, len(version))
 	for i, part := range version {
-		parts[i] = PartInfo{Ordinal: part.PartOrdinal, versionLabel: part.VersionLabel, partOrdinal: part.PartOrdinal, file: part}
+		parts[i] = PartInfo{Ordinal: part.PartOrdinal, PartRole: part.PartRole, versionLabel: part.VersionLabel, partOrdinal: part.PartOrdinal, file: part}
 	}
 	return version[0], streams[chosen], parts, infos, nil
 }
