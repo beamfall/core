@@ -385,6 +385,7 @@ var resultTypes = map[string]any{
 	"identifyapply":                      MediaInfo{},
 	"fixmatch":                           MediaInfo{},
 	"clearmediaordinal":                  false,
+	"setmediaordinal":                    false,
 	"addmediaexternalid":                 MediaInfo{},
 	"rotatemedia":                        MediaInfo{},
 	"dismissunmatched":                   deleteLibraryResult{},
@@ -617,6 +618,7 @@ var fieldArguments = map[string][]NestedArgument{
 	"switchhomefocus":    {{Name: "modeID", Kind: "string"}, {Name: "timeZone", Kind: "string", Optional: true}},
 	"sethomemediaview":   {{Name: "timeZone", Kind: "string", Optional: true}, {Name: "view", Kind: "string", Enum: []string{manifest.HomeMediaAll, manifest.HomeMediaListen, manifest.HomeMediaWatch}}},
 	"clearmediaordinal":  {{Name: "mediaID", Kind: "string"}},
+	"setmediaordinal":    {{Name: "index", Kind: "int", Optional: true}, {Name: "mediaID", Kind: "string"}, {Name: "sequence", Kind: "string", Optional: true}},
 	"ambientqueue":       sourceArguments(),
 	"entitiesformedia":   {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
 	"entitysearch": {
