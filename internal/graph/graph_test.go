@@ -2664,6 +2664,10 @@ func TestCreateProfileAcceptsPlaybackPolicyFields(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	openManagerAdminSession(t, st)
+	// The converting permission is owner-only (CORE-2886).
+	if err := st.SetProfileOwner(t.Context(), "profile-default"); err != nil {
+		t.Fatalf("designate owner: %v", err)
+	}
 	body := `{"query":"mutation CreateProfile($name: String!, $kind: String!) { createProfile(name: $name, kind: $kind) { id maxConcurrentStreams transcodeAllowed audioLanguages subtitleLanguages subtitleMode preferSDH } }","variables":{"name":"Salon","kind":"managed","maxConcurrentStreams":2,"transcodeAllowed":false,"audioLanguages":["fr-CA","en"],"subtitleLanguages":["fr"],"subtitleMode":"smart","preferSDH":true}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader([]byte(body)))
 	authorizeManager(req)

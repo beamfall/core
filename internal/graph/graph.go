@@ -3012,6 +3012,13 @@ type ProfileSummary struct {
 	// PIN. An adult Profile without one opens freely and a managed Profile
 	// never needs one (owner decision 2026-11-18, CORE-2581).
 	EntryPinSet bool `json:"entryPinSet"`
+	// TranscodeAllowed is the Profile's converting permission and
+	// PreferredSubtitleLanguages its ordered subtitle language preference.
+	// Only the server owner reads them here (CORE-2886): for every other caller,
+	// Manager, Admin Session or the Profile itself, both are omitted. A Profile
+	// reads its own subtitle preference from currentSession.
+	TranscodeAllowed           *bool     `json:"transcodeAllowed,omitempty"`
+	PreferredSubtitleLanguages *[]string `json:"preferredSubtitleLanguages,omitempty"`
 }
 
 // profilePictureURL is the versioned path a client fetches a Profile's
@@ -3028,15 +3035,17 @@ func profilePictureURL(id store.ProfileID, version int64) string {
 // are not accounts, so the list is not role-gated, and disabled
 // Profiles are hidden — they refuse new sessions and profile switches alike.
 // The list is in the manager-chosen picker order (CORE-2477).
-func (h *Handler) profiles(ctx context.Context) ([]ProfileSummary, error) {
-	return h.profileSummaries(ctx, func(profile store.Profile) bool {
+func (h *Handler) profiles(ctx context.Context, scope auth.Scope) ([]ProfileSummary, error) {
+	return h.profileSummaries(ctx, scope, func(profile store.Profile) bool {
 		return !profile.Disabled && profile.Kind != store.ProfilePlayer
 	})
 }
 
 // profileSummaries builds the picker shape for every Profile include accepts,
-// in picker order.
-func (h *Handler) profileSummaries(ctx context.Context, include func(store.Profile) bool) ([]ProfileSummary, error) {
+// in picker order. The owner-only policy fields are filled only when scope is
+// the server owner (CORE-2886).
+func (h *Handler) profileSummaries(ctx context.Context, scope auth.Scope, include func(store.Profile) bool) ([]ProfileSummary, error) {
+	_, isOwner := h.callerPrivilege(ctx, scope)
 	all, err := h.store.Profiles(ctx)
 	if err != nil {
 		return nil, err
@@ -3066,7 +3075,7 @@ func (h *Handler) profileSummaries(ctx context.Context, include func(store.Profi
 				AllowUnrated: ceiling.AllowUnrated,
 			})
 		}
-		summaries = append(summaries, ProfileSummary{
+		summary := ProfileSummary{
 			ID:                    string(profile.ID),
 			Name:                  profile.Name,
 			Kind:                  string(profile.Kind),
@@ -3075,7 +3084,14 @@ func (h *Handler) profileSummaries(ctx context.Context, include func(store.Profi
 			CertificationCeilings: ceilings,
 			RemoteMaxBitrate:      profile.RemoteMaxBitrate,
 			EntryPinSet:           entryPINs[profile.ID],
-		})
+		}
+		if isOwner {
+			transcodeAllowed := profile.TranscodeAllowed
+			languages := append([]string{}, profile.SubtitleLanguages...)
+			summary.TranscodeAllowed = &transcodeAllowed
+			summary.PreferredSubtitleLanguages = &languages
+		}
+		summaries = append(summaries, summary)
 	}
 	return summaries, nil
 }
@@ -3101,7 +3117,7 @@ func (h *Handler) reorderProfiles(ctx context.Context, scope auth.Scope, req req
 	if err := h.logActivity(ctx, scope, store.ActivityProfileOrder, "profile", "", ""); err != nil {
 		return nil, err
 	}
-	return h.profiles(ctx)
+	return h.profiles(ctx, scope)
 }
 
 // setProfileAvatar sets any Profile's avatar token (CORE-1241,
@@ -3127,7 +3143,7 @@ func (h *Handler) setProfileAvatar(ctx context.Context, scope auth.Scope, req re
 	if err := h.logActivity(ctx, scope, store.ActivityProfileAvatar, "profile", profileID, ""); err != nil {
 		return ProfileSummary{}, err
 	}
-	summaries, err := h.profileSummaries(ctx, func(profile store.Profile) bool { return profile.ID == id })
+	summaries, err := h.profileSummaries(ctx, scope, func(profile store.Profile) bool { return profile.ID == id })
 	if err != nil {
 		return ProfileSummary{}, err
 	}
@@ -3239,6 +3255,9 @@ func (h *Handler) createProfile(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return ProfileInfo{}, err
 	}
+	if err := h.requireOwnerForOwnerOnlyProfileFields(ctx, scope, "", settings); err != nil {
+		return ProfileInfo{}, err
+	}
 	profile, err := h.store.CreateProfile(ctx, name, store.ProfileKind(kind), scope.LibraryFilter())
 	if err != nil {
 		return ProfileInfo{}, err
@@ -3250,6 +3269,25 @@ func (h *Handler) createProfile(ctx context.Context, scope auth.Scope, req reque
 	}
 	return h.profileInfoForScope(ctx, scope, profile)
 }
+
+// requireOwnerForOwnerOnlyProfileFields refuses a write of a Profile's
+// converting permission, or of another Profile's subtitle languages, unless the
+// caller is the server owner: the same owner check that gates reading them on
+// profiles (CORE-2886). A Profile still writes its own subtitle languages
+// (CORE-1937). target is empty for a Profile being created.
+func (h *Handler) requireOwnerForOwnerOnlyProfileFields(ctx context.Context, scope auth.Scope, target store.ProfileID, settings store.ProfileSettings) error {
+	ownSubtitles := target != "" && target == scope.ProfileID
+	if settings.TranscodeAllowed == nil && (settings.SubtitleLanguages == nil || ownSubtitles) {
+		return nil
+	}
+	if _, isOwner := h.callerPrivilege(ctx, scope); !isOwner {
+		return clientError(serverOwnerRequiredMessage)
+	}
+	return nil
+}
+
+// serverOwnerRequiredMessage refuses an owner-only Profile policy write.
+const serverOwnerRequiredMessage = "server owner required"
 
 // updateProfile applies a partial Profile policy write (Admin Session gated
 // in execute, except a session writing only its own Profile's track
@@ -3276,6 +3314,9 @@ func (h *Handler) updateProfile(ctx context.Context, scope auth.Scope, req reque
 		return ProfileInfo{}, clientError("entryPIN must be updated separately from profile settings")
 	}
 	id := store.ProfileID(profileID)
+	if err := h.requireOwnerForOwnerOnlyProfileFields(ctx, scope, id, settings); err != nil {
+		return ProfileInfo{}, err
+	}
 	if hasEntryPIN {
 		if err := h.store.SetProfileEntryPIN(ctx, id, strings.TrimSpace(entryPIN)); err != nil {
 			return ProfileInfo{}, err

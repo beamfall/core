@@ -312,6 +312,8 @@ var clientErrorCodes = map[string]ErrorCode{
 	"index must be an integer from 0 to 2147483647":      ErrorCodeInvalid,
 
 	"admin password rejected": ErrorCodeForbidden,
+	// CORE-2886: converting permission and other Profiles' subtitle languages.
+	serverOwnerRequiredMessage: ErrorCodeForbidden,
 	// CORE-2992: Collection edits check authority in the handler.
 	"manager role required":                                          ErrorCodeForbidden,
 	"player display cannot run this operation":                       ErrorCodeForbidden,

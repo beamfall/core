@@ -1092,7 +1092,7 @@ func dispatchFieldBlock002(dispatch *fieldDispatchContext) response {
 	ctx := dispatch.ctx
 	fields := dispatch.fields
 	if fields["profiles"] {
-		profiles, err := h.profiles(ctx)
+		profiles, err := h.profiles(ctx, dispatch.scope)
 		if resp := resolveField(dispatch, "profiles", profiles, err); len(resp.Errors) > 0 {
 			return resp
 		}
