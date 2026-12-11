@@ -131,6 +131,7 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 	root = filepath.Clean(root)
 	seen := map[string]bool{}
 	walked, added := 0, 0
+	ignores := newScanIgnores(root)
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -141,7 +142,7 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 			}
 			return nil
 		}
-		if skipErr := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); skipErr != nil {
+		if skip, skipErr := ignores.skip(path, entry); skip {
 			return skipErr
 		}
 		if entry.IsDir() {

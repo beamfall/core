@@ -165,6 +165,7 @@ func estimateRoot(ctx context.Context, root string, rule ImageRule, est *Estimat
 	if root == "" {
 		return nil
 	}
+	ignores := newScanIgnores(root)
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -178,7 +179,7 @@ func estimateRoot(ctx context.Context, root string, rule ImageRule, est *Estimat
 			}
 			return nil
 		}
-		if skipErr := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); skipErr != nil {
+		if skip, skipErr := ignores.skip(path, entry); skip {
 			return skipErr
 		}
 		if entry.IsDir() {

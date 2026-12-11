@@ -493,3 +493,89 @@ func waitForQueuedScanJob(ctx context.Context, st *store.Store, deadline time.Ti
 	}
 	return store.Job{}, fmt.Errorf("timed out waiting for queued scan job")
 }
+
+// Remove lets the counting backend stand in for fsnotify's per-path release.
+func (b *countingBackend) Remove(path string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.watched[path]; ok {
+		delete(b.watched, path)
+		b.live--
+	}
+	return nil
+}
+
+func (b *countingBackend) isWatched(path string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, ok := b.watched[path]
+	return ok
+}
+
+// CORE-0364: the watcher arms no folder the scan ignores, drops a subtree
+// once a .nomedia marker appears in it, and arms it again once the marker
+// goes away.
+func TestWatcherSkipsIgnoredFoldersAndFollowsMarkers(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"Films", "Private/Deeper", "Globbed", "Later/Sub"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "Private", ".nomedia"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".beamfallignore"), []byte("Globbed/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	be := newCountingBackend()
+	service := NewService(Options{
+		Debounce:   time.Hour,
+		NewWatcher: func() (watchBackend, error) { return be, nil },
+	})
+	t.Cleanup(func() { _ = service.Close() })
+	if status := service.Observe("library-local", root); !status.Active {
+		t.Fatalf("status after Observe = %#v, want active", status)
+	}
+	for _, tc := range []struct {
+		rel  string
+		want bool
+	}{
+		{".", true},
+		{"Films", true},
+		{"Private", true}, // the marker's own folder stays armed to see the marker go
+		{"Private/Deeper", false},
+		{"Globbed", false},
+		{"Later", true},
+		{"Later/Sub", true},
+	} {
+		if got := be.isWatched(filepath.Join(root, tc.rel)); got != tc.want {
+			t.Errorf("watched %q = %v, want %v", tc.rel, got, tc.want)
+		}
+	}
+
+	st, ok := service.rootStateForTest("library-local", root)
+	if !ok {
+		t.Fatal("no root state")
+	}
+	marker := filepath.Join(root, "Later", ".nomedia")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st.handleEvent(fsnotify.Event{Name: marker, Op: fsnotify.Create})
+	if be.isWatched(filepath.Join(root, "Later", "Sub")) {
+		t.Fatal("Later/Sub still watched after a .nomedia marker appeared in Later")
+	}
+	if !be.isWatched(filepath.Join(root, "Later")) {
+		t.Fatal("Later lost its own watch, so the marker's removal would go unseen")
+	}
+
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	st.handleEvent(fsnotify.Event{Name: marker, Op: fsnotify.Remove})
+	if !be.isWatched(filepath.Join(root, "Later", "Sub")) {
+		t.Fatal("Later/Sub not watched again after the .nomedia marker went away")
+	}
+}

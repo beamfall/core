@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beamfall/core/internal/scan/scanignore"
 	"github.com/beamfall/core/internal/store"
 	"github.com/fsnotify/fsnotify"
 )
@@ -610,6 +611,10 @@ func (s *rootState) handleEvent(event fsnotify.Event) {
 	if event.Name == "" {
 		return
 	}
+	if s.handleIgnoreMarker(event) {
+		s.trigger()
+		return
+	}
 	if event.Op&fsnotify.Create != 0 {
 		path := event.Name
 		if resolved, err := filepath.EvalSymlinks(event.Name); err == nil {
@@ -791,6 +796,7 @@ func (s *rootState) addTree(root string) error {
 		s.logger.Debug("skipping unwatchable directory", "library", string(s.key.libraryID), "root", s.key.root, "path", path, "reason", err)
 		return true
 	}
+	ignores := scanignore.New(s.key.root)
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if skippable(path, err) {
@@ -805,6 +811,17 @@ func (s *rootState) addTree(root string) error {
 			return nil
 		}
 		path = filepath.Clean(path)
+		// An ignored folder's subtree is left unwatched, as the scan leaves
+		// it unscanned (CORE-0364). A folder holding a marker keeps its own
+		// watch so removing the marker arms the subtree again.
+		var descend error
+		if path != root && path != filepath.Clean(s.key.root) {
+			if scanignore.HasMarker(path) {
+				descend = fs.SkipDir
+			} else if ignores.Skip(path, true) {
+				return fs.SkipDir
+			}
+		}
 
 		s.mu.Lock()
 		if s.closed || s.backend == nil {
@@ -813,7 +830,7 @@ func (s *rootState) addTree(root string) error {
 		}
 		if _, ok := s.watched[path]; ok {
 			s.mu.Unlock()
-			return nil
+			return descend
 		}
 		if len(s.watched) >= s.maxWatch {
 			if !s.capWarned {
@@ -840,7 +857,7 @@ func (s *rootState) addTree(root string) error {
 		}
 		s.watched[path] = struct{}{}
 		s.mu.Unlock()
-		return nil
+		return descend
 	})
 }
 
@@ -858,5 +875,53 @@ func addWithTimeout(ctx context.Context, backend Backend, path string, timeout t
 	case <-timer.C:
 		_ = backend.Close()
 		return fmt.Errorf("watch registration for %q timed out after %s: %w", path, timeout, context.DeadlineExceeded)
+	}
+}
+
+// handleIgnoreMarker reacts to the ignore files changing (CORE-0364): a new
+// .nomedia or .ignore marker drops the watches below its folder, keeping the
+// folder's own so the marker's removal is seen, and a removed marker or a
+// changed .beamfallignore arms what is no longer ignored. A folder a changed
+// .beamfallignore newly excludes keeps its watch until the watcher restarts;
+// the scan it triggers skips that folder all the same. It reports whether
+// event was about an ignore file.
+func (s *rootState) handleIgnoreMarker(event fsnotify.Event) bool {
+	name := filepath.Base(event.Name)
+	if !scanignore.IsMarkerName(name) && name != scanignore.RulesFileName {
+		return false
+	}
+	dir := filepath.Dir(event.Name)
+	switch {
+	case scanignore.IsMarkerName(name) && event.Op&fsnotify.Create != 0:
+		if filepath.Clean(dir) != filepath.Clean(s.key.root) {
+			s.unwatchBelow(dir)
+		}
+	case event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename) != 0:
+		if err := s.addTree(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.logger.Debug("watch for unignored directory failed", "library", string(s.key.libraryID), "root", s.key.root, "path", dir, "reason", err)
+		}
+	}
+	return true
+}
+
+// unwatchBelow releases the backend watches on path's descendants, when the
+// backend can, and forgets them; path's own watch stays.
+func (s *rootState) unwatchBelow(path string) {
+	prefix := filepath.Clean(path) + string(filepath.Separator)
+	s.mu.Lock()
+	remover, _ := s.backend.(interface{ Remove(string) error })
+	var dropped []string
+	for watched := range s.watched {
+		if strings.HasPrefix(watched, prefix) {
+			dropped = append(dropped, watched)
+			delete(s.watched, watched)
+		}
+	}
+	s.mu.Unlock()
+	if remover == nil {
+		return
+	}
+	for _, watched := range dropped {
+		_ = remover.Remove(watched)
 	}
 }

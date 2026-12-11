@@ -261,6 +261,7 @@ func runScanPipeline(
 	}
 
 	walkDone := make(chan error, 1)
+	ignores := newScanIgnores(root)
 	go func() {
 		defer close(ordered)
 		defer close(work)
@@ -269,7 +270,7 @@ func runScanPipeline(
 				return err
 			}
 			if walkErr == nil {
-				if skipErr := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); skipErr != nil {
+				if skip, skipErr := ignores.skip(path, entry); skip {
 					return skipErr
 				}
 			}

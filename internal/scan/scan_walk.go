@@ -139,6 +139,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 	if err != nil {
 		return state.stopped(err)
 	}
+	ignores := newScanIgnores(req.Root)
 	if state.result.totalFiles == 0 {
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
@@ -151,7 +152,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			if err != nil {
 				return nil
 			}
-			if skipErr := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); skipErr != nil {
+			if skip, skipErr := ignores.skip(path, entry); skip {
 				return skipErr
 			}
 			if !entry.Type().IsRegular() || !mediaExtensions[strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")] {
@@ -184,7 +185,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 				return ctxErr
 			}
 			if walkErr == nil {
-				if skipErr := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); skipErr != nil {
+				if skip, skipErr := ignores.skip(path, entry); skip {
 					return skipErr
 				}
 			}
