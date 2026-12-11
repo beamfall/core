@@ -40,14 +40,14 @@ type pipeTranscoder interface {
 	ProbePipeDuration(ctx context.Context, in ffmpeg.PipeInput) (time.Duration, error)
 }
 
-// offlinePackQualityKbps is a reduced quality's preset bitrate ceiling, video
-// plus audio, for the offline pack size estimate (CORE-4173).
-func offlinePackQualityKbps(quality string) (int, bool) {
+// offlinePackQualityKbps is a reduced quality's preset video bitrate ceiling
+// and audio bitrate, for the offline pack size estimate (CORE-4173).
+func offlinePackQualityKbps(quality string) (offlinepack.QualityRate, bool) {
 	profile, ok := ffmpeg.PackProfileByName(offlinePackPresets[quality])
 	if !ok {
-		return 0, false
+		return offlinepack.QualityRate{}, false
 	}
-	return profile.MaxVideoKbps + profile.AudioKbps, true
+	return offlinepack.QualityRate{VideoKbps: profile.MaxVideoKbps, AudioKbps: profile.AudioKbps}, true
 }
 
 // offlinePackProfile is the preset for quality, carrying the source's video

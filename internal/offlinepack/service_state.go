@@ -164,6 +164,22 @@ func (s *Service) selectedVersionParts(ctx context.Context, id store.MediaID, fi
 	if err != nil {
 		return nil, err
 	}
+	if !slices.ContainsFunc(files, func(file store.MediaFile) bool { return file.VersionLabel == selected }) {
+		return nil, errNoSelectedVersionFile
+	}
+	catalogued, err := s.store.MediaVersionPartCount(ctx, id, selected)
+	if err != nil {
+		return nil, err
+	}
+	return versionParts(files, selected, catalogued)
+}
+
+var errNoSelectedVersionFile = errors.New("offline pack selected Version has no available file")
+
+// versionParts picks the selected Version's Parts from a Media's available
+// files and checks them against its catalogued Part count, as
+// selectedVersionParts describes. The estimate shares it over a batch read.
+func versionParts(files []store.MediaFile, selected string, catalogued int) ([]store.MediaFile, error) {
 	var parts []store.MediaFile
 	for _, file := range files {
 		if file.VersionLabel == selected {
@@ -171,11 +187,7 @@ func (s *Service) selectedVersionParts(ctx context.Context, id store.MediaID, fi
 		}
 	}
 	if len(parts) == 0 {
-		return nil, errors.New("offline pack selected Version has no available file")
-	}
-	catalogued, err := s.store.MediaVersionPartCount(ctx, id, selected)
-	if err != nil {
-		return nil, err
+		return nil, errNoSelectedVersionFile
 	}
 	if catalogued != len(parts) {
 		return nil, errors.New("offline pack selected Version has a missing Part")

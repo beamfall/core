@@ -604,3 +604,101 @@ func (s *Store) MediaVersionPartCount(ctx context.Context, id MediaID, versionLa
 	).Scan(&parts)
 	return parts, err
 }
+
+// MediaVersionFiles is one Media's file set as MediaVersionFilesBatch reads
+// it: the available files ordered by (VersionLabel, PartOrdinal), as
+// MediaFilesForMedia returns them, and per Version label the number of
+// sequential Parts catalogued, counting files marked missing, as
+// MediaVersionPartCount counts them.
+type MediaVersionFiles struct {
+	Files           []MediaFile
+	CataloguedParts map[string]int
+}
+
+// MediaVersionFilesBatch reads the file sets of the visible Media among ids
+// in one query per catalog plane, keyed by id. Hidden, trashed or unknown
+// ids are absent, as is a visible Media with no file row. It is the batch
+// form of MediaFilesForMedia plus MediaVersionPartCount, for a caller sizing
+// many Media at once (CORE-4173).
+func (s *Store) MediaVersionFilesBatch(ctx context.Context, ids []MediaID, filter LibraryFilter) (map[MediaID]MediaVersionFiles, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	visible, err := s.visibleMediaIDsSQL(ctx, ids, filter)
+	if err != nil {
+		return nil, err
+	}
+	pending := make([]MediaID, 0, len(visible))
+	for id := range visible {
+		pending = append(pending, id)
+	}
+	out := make(map[MediaID]MediaVersionFiles, len(pending))
+	// A Media lives in one plane; the catalog is read first, as
+	// catalogPlaneForMediaLocked resolves it.
+	for _, plane := range s.allCatalogPlanesLocked() {
+		if len(pending) == 0 {
+			break
+		}
+		if err := readMediaVersionFiles(ctx, plane.reader, pending, out); err != nil {
+			return nil, err
+		}
+		next := pending[:0]
+		for _, id := range pending {
+			if _, ok := out[id]; !ok {
+				next = append(next, id)
+			}
+		}
+		pending = next
+	}
+	return out, nil
+}
+
+func readMediaVersionFiles(ctx context.Context, reader *sql.DB, ids []MediaID, out map[MediaID]MediaVersionFiles) error {
+	placeholders, args := mediaIDPlaceholders(ids)
+	//nolint:gosec // G202: only generated placeholders are interpolated; IDs are bound args.
+	rows, err := reader.QueryContext(ctx, `
+		SELECT media_id, path, content_fingerprint, version_label, part_ordinal, part_role, oshash, phash, size_bytes, last_seen_at_ms, missing_at_ms IS NOT NULL
+		FROM media_file
+		WHERE media_id IN (`+placeholders+`)
+		ORDER BY media_id, version_label, part_ordinal
+	`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	sequential := map[MediaID]map[string]map[int]bool{}
+	for rows.Next() {
+		var file MediaFile
+		var lastSeen int64
+		var missing bool
+		if err := rows.Scan(&file.MediaID, &file.Path, &file.ContentFingerprint, &file.VersionLabel, &file.PartOrdinal, &file.PartRole, &file.OSHash, &file.PHash, &file.SizeBytes, &lastSeen, &missing); err != nil {
+			return err
+		}
+		set := out[file.MediaID]
+		if set.CataloguedParts == nil {
+			set.CataloguedParts = map[string]int{}
+		}
+		if file.PartRole == "" {
+			if sequential[file.MediaID] == nil {
+				sequential[file.MediaID] = map[string]map[int]bool{}
+			}
+			ordinals := sequential[file.MediaID][file.VersionLabel]
+			if ordinals == nil {
+				ordinals = map[int]bool{}
+				sequential[file.MediaID][file.VersionLabel] = ordinals
+			}
+			if !ordinals[file.PartOrdinal] {
+				ordinals[file.PartOrdinal] = true
+				set.CataloguedParts[file.VersionLabel]++
+			}
+		}
+		if !missing {
+			file.LastSeenAt = millisToTime(lastSeen)
+			set.Files = append(set.Files, file)
+		}
+		out[file.MediaID] = set
+	}
+	return rows.Err()
+}

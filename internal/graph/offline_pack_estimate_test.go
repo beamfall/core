@@ -1,7 +1,10 @@
 package graph
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -12,7 +15,7 @@ import (
 // surface for the caller's visible Media only, and writes nothing (CORE-4173).
 func TestOfflinePackEstimateQuery(t *testing.T) {
 	handler, st := newOfflinePackHandler(t)
-	body := `{"query":"query { offlinePackEstimate { targetKind itemCount durationSeconds qualities { quality bytes kbps willTranscode } } }","variables":{"targetKind":"media","targetRef":"media-alpha,media-archive"}}`
+	body := `{"query":"query { offlinePackEstimate { targetKind itemCount durationSeconds qualities { quality bytes kbps videoKbps audioKbps willTranscode } } }","variables":{"targetKind":"media","targetRef":"media-alpha,media-archive"}}`
 	data, errs := post(t, handler, body, authorizeViewer)
 	if len(errs) != 0 {
 		t.Fatalf("offlinePackEstimate errors = %#v", errs)
@@ -28,6 +31,9 @@ func TestOfflinePackEstimateQuery(t *testing.T) {
 	for _, q := range got.Qualities {
 		if q.Bytes != size || q.WillTranscode {
 			t.Errorf("%s = %+v, want the %d audio source bytes without a transcode", q.Quality, q, size)
+		}
+		if q.Quality == "original" && (q.VideoKbps != 0 || q.AudioKbps != 0) {
+			t.Errorf("original = %+v, want no preset rate", q)
 		}
 	}
 	if got.Qualities[0].Quality != "original" {
@@ -55,5 +61,21 @@ func TestOfflinePackEstimateRefusesUnknownAndEmptyTargets(t *testing.T) {
 		if len(errs) == 0 || !strings.Contains(errs[0].Message, tc.want) {
 			t.Errorf("variables %s: errors = %#v, want %q", tc.vars, errs, tc.want)
 		}
+	}
+}
+
+// TestOfflinePackEstimateNeedsASession: the estimate reads the caller's
+// visible Media, so a request without a session is refused before any read.
+func TestOfflinePackEstimateNeedsASession(t *testing.T) {
+	handler, _ := newOfflinePackHandler(t)
+	body := `{"query":"query { offlinePackEstimate { itemCount } }","variables":{"targetKind":"media","targetRef":"media-alpha"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "itemCount") {
+		t.Fatalf("body = %s, want no estimate data", rec.Body.String())
 	}
 }

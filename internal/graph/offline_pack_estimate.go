@@ -24,12 +24,15 @@ type OfflinePackEstimateInfo struct {
 // OfflinePackQualityEstimateInfo is one quality's estimate. Bytes is the
 // estimated pack size, Kbps the average rate over the pack's duration (0 when
 // no item records a duration), and WillTranscode whether any item would be
-// transcoded at this quality. Original is the summed source sizes and never
-// transcodes.
+// transcoded at this quality. VideoKbps and AudioKbps are the quality's
+// transcode preset (the video ceiling and the audio rate), 0 for Original.
+// Original is the summed source sizes and never transcodes.
 type OfflinePackQualityEstimateInfo struct {
 	Quality       string `json:"quality"`
 	Bytes         int64  `json:"bytes"`
 	Kbps          int    `json:"kbps"`
+	VideoKbps     int    `json:"videoKbps"`
+	AudioKbps     int    `json:"audioKbps"`
 	WillTranscode bool   `json:"willTranscode"`
 }
 
@@ -68,7 +71,8 @@ func (h *Handler) offlinePackEstimate(ctx context.Context, scope auth.Scope, req
 			return OfflinePackEstimateInfo{}, errors.New("offline pack estimate overflows")
 		}
 		out.Qualities = append(out.Qualities, OfflinePackQualityEstimateInfo{
-			Quality: quality.Quality, Bytes: int64(quality.Bytes), Kbps: quality.Kbps, WillTranscode: quality.WillTranscode,
+			Quality: quality.Quality, Bytes: int64(quality.Bytes), Kbps: quality.Kbps,
+			VideoKbps: quality.VideoKbps, AudioKbps: quality.AudioKbps, WillTranscode: quality.WillTranscode,
 		})
 	}
 	return out, nil
