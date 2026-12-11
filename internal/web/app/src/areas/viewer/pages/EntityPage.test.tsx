@@ -2058,3 +2058,33 @@ describe("EntityPage rolled-up Media (CORE-3058)", () => {
     expect(screen.getByRole("status", { name: "player" })).toHaveTextContent("ep-2");
   });
 });
+
+describe("EntityPage child search", () => {
+  it("lists only the server's matches for the typed text, then restores the full list", async () => {
+    const children = ["One", "Two", "Three"].map((name) => ({
+      id: `c-${name}`,
+      kind: "media",
+      title: `Child ${name}`,
+      mediaClass: "video",
+    }));
+    vi.mocked(fetchEntity).mockResolvedValue({ ...entity, archetype: "container" });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue(children);
+    vi.mocked(fetchSourceItems).mockResolvedValue([children[2]]);
+    renderEntity();
+    await screen.findByText("Child One");
+
+    const box = screen.getByRole("searchbox");
+    await userEvent.type(box, "kiln");
+
+    await vi.waitFor(() => expect(screen.queryByText("Child One")).not.toBeInTheDocument());
+    expect(screen.getByText("Child Three")).toBeInTheDocument();
+    expect(vi.mocked(fetchSourceItems).mock.calls.at(-1)?.[0]).toMatchObject({
+      kind: "entity-media",
+      entityID: "e1",
+      query: "kiln",
+    });
+
+    await userEvent.clear(box);
+    expect(await screen.findByText("Child One")).toBeInTheDocument();
+  });
+});

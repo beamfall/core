@@ -624,3 +624,26 @@ func boundedEditDistance(a, b string, maxDistance int) int {
 	}
 	return row[len(br)]
 }
+
+// entityMediaSearchLocked searches within one Entity's related Media (the
+// children of a parent) by title, summary and the
+// plugin-declared searchable Media fields (transcript text among them). It
+// reuses the archive search ranking, scoped to the Entity's relations, and
+// errors for a missing or hidden Entity exactly like the unfiltered read.
+func (s *Store) entityMediaSearchLocked(ctx context.Context, filter LibraryFilter, entityID EntityID, query string, limit, offset int) ([]SourceItem, error) {
+	plane, err := s.catalogPlaneForEntityLocked(ctx, entityID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.visibleEntitySQLFrom(ctx, plane.reader, entityID, filter); err != nil {
+		return nil, err
+	}
+	scope := archiveSearchScope{
+		fields: ` AND m.id IN (SELECT r.to_media_id FROM entity_relation r WHERE r.from_entity_id = ?)`,
+		args:   []any{entityID},
+	}
+	if limit < 0 {
+		limit = SearchCandidateLimit
+	}
+	return s.archiveSearchMediaLocked(ctx, filter, query, scope, limit, offset)
+}

@@ -4423,6 +4423,9 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		if query.EntityID == "" {
 			return []SourceItem{}, nil
 		}
+		if text := strings.TrimSpace(query.Query); text != "" {
+			return s.entityMediaSearchLocked(ctx, filter, query.EntityID, text, limit, offset)
+		}
 		return s.mediaForEntitySQL(ctx, query.EntityID, filter, limit, offset, &query)
 	}
 	return s.sourceItemsSQL(ctx, filter, query.FieldFilters, query.EntityFilter, limit, offset)

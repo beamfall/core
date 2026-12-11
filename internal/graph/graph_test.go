@@ -6189,3 +6189,49 @@ func TestUploadedArtworkRevokedRetryKeepsNoOriginal(t *testing.T) {
 		t.Fatalf("revoked retry recreated the original: %v", err)
 	}
 }
+
+func TestSourceItemsEntityMediaQueryFiltersByTranscriptNotTitle(t *testing.T) {
+	handler := newTestHandler(t)
+	ctx := context.Background()
+	library, err := handler.store.CreateLibrary(ctx, "Show Archive", false, "podcasts", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.store.ReplaceMediaFieldSearchPolicies(ctx, []store.MediaFieldSearchPolicy{{
+		PluginID: "podcasts", Field: "transcript", Type: store.EntityFieldText, Searchable: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.store.UpsertEntity(ctx, store.Entity{ID: "entity-show", LibraryID: library.ID, Kind: "series", Title: "Show"}); err != nil {
+		t.Fatal(err)
+	}
+	var hitID store.MediaID
+	for i, spec := range []struct{ title, transcript string }{
+		{"Episode One", "the kiln calibration walkthrough"},
+		{"Episode Two", "unrelated chatter"},
+	} {
+		media, _, err := handler.store.ImportMediaFile(ctx, store.ImportMediaFile{
+			LibraryID: library.ID, Path: fmt.Sprintf("/show/%d.mp3", i), Title: spec.title,
+			Container: "mp3", Codec: "mp3", ContentFingerprint: fmt.Sprintf("sha256:show-%d", i),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			hitID = media.ID
+		}
+		if err := handler.store.SetMediaFields(ctx, media.ID, []store.MediaField{{Name: "transcript", Type: store.EntityFieldText, Text: spec.transcript}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.store.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "entity-show", Name: "episode", ToMediaID: media.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var items []SourceItem
+	execGraph(t, handler, authorizeViewer,
+		`query($q: String!) { sourceItems(kind:"entity-media", entityID:"entity-show", query:$q) { id title } }`,
+		map[string]any{"q": "calibration"}, "sourceItems", &items)
+	if len(items) != 1 || items[0].ID != string(hitID) {
+		t.Fatalf("items = %#v, want only %s (transcript match, title does not match)", items, hitID)
+	}
+}
