@@ -175,3 +175,75 @@ func TestBatchEditScopeAndBound(t *testing.T) {
 		t.Fatalf("oversize err = %v", err)
 	}
 }
+
+func TestBatchEditPreviewMatchesApplyForSortTitle(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	media := importBatchMedia(t, st, 1)
+	set := []BatchEditItem{{MediaID: media[0].ID, Name: "sortTitle", Value: "Zed"}}
+	if results, err := st.BatchEditApply(ctx, set, batchTestFilter, nil); err != nil || !results[0].OK {
+		t.Fatalf("seed sort title = %#v, %v", results, err)
+	}
+	items := []BatchEditItem{{MediaID: media[0].ID, Name: "sortTitle", Value: "  Pad  "}}
+	diffs, err := st.BatchEditPreview(ctx, items, batchTestFilter, nil)
+	if err != nil || diffs[0].Error != "" {
+		t.Fatalf("preview = %#v, %v", diffs, err)
+	}
+	if diffs[0].Old != "Zed" {
+		t.Fatalf("preview old = %q, want the stored sort title Zed", diffs[0].Old)
+	}
+	if results, err := st.BatchEditApply(ctx, items, batchTestFilter, nil); err != nil || !results[0].OK {
+		t.Fatalf("apply = %#v, %v", results, err)
+	}
+	got, err := st.MediaSortTitle(ctx, media[0].ID, batchTestFilter)
+	if err != nil || got != diffs[0].New {
+		t.Fatalf("applied sort title = %q, %v; preview promised %q", got, err, diffs[0].New)
+	}
+}
+
+func TestBatchEditPreviewResolvesFieldTypesOutsideStoreLock(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	media := importBatchMedia(t, st, 1)
+	types := func(ctx context.Context, id LibraryID) (map[string]EntityFieldType, error) {
+		// A resolver reads the store (LibraryPluginID); a nested read lock
+		// deadlocks once a writer queues between the two.
+		if !st.mu.TryLock() {
+			t.Error("field types resolved while the store lock is held")
+		} else {
+			st.mu.Unlock()
+		}
+		return batchTestTypes(ctx, id)
+	}
+	items := []BatchEditItem{{MediaID: media[0].ID, Name: "artist", Value: "A"}}
+	if diffs, err := st.BatchEditPreview(ctx, items, batchTestFilter, types); err != nil || diffs[0].Error != "" {
+		t.Fatalf("preview = %#v, %v", diffs, err)
+	}
+	if results, err := st.BatchEditApply(ctx, items, batchTestFilter, types); err != nil || !results[0].OK {
+		t.Fatalf("apply = %#v, %v", results, err)
+	}
+}
+
+func TestBatchEditHonoursLiveWriteScope(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	media := importBatchMedia(t, st, 1)
+	// The manager Profile loses the Library after its scope was issued.
+	if _, err := st.SetProfileLibraries(ctx, "profile-default", []LibraryID{"library-archive"}); err != nil {
+		t.Fatal(err)
+	}
+	filter := batchTestFilter.WithWriteScope("profile-default", "session-manager", LibraryWriteManager)
+	items := []BatchEditItem{{MediaID: media[0].ID, Name: "title", Value: "Leaked"}}
+	diffs, err := st.BatchEditPreview(ctx, items, filter, nil)
+	if err != nil || diffs[0].Error != errBatchEditNotFound.Error() {
+		t.Fatalf("preview = %#v, %v; want not found", diffs, err)
+	}
+	results, err := st.BatchEditApply(ctx, items, filter, nil)
+	if err != nil || results[0].OK || results[0].Error != errBatchEditNotFound.Error() {
+		t.Fatalf("apply = %#v, %v; want not found", results, err)
+	}
+	got, err := st.Media(ctx, media[0].ID, batchTestFilter)
+	if err != nil || got.Title != "orig-0" {
+		t.Fatalf("title = %q, %v; the revoked Library must not be written", got.Title, err)
+	}
+}

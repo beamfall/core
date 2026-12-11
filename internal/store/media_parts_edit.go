@@ -190,7 +190,9 @@ func (s *Store) CombineMedia(ctx context.Context, target MediaID, sources []Medi
 	defer etx.Rollback()
 	for i := range states {
 		state := &states[i]
-		if err := foldCombinedEngagementTx(ctx, etx, state.Prior.ID, target, state.OffsetSeconds, state.Prior.DurationSeconds, total, known || i < len(states)-1 && state.OffsetSeconds > 0); err != nil {
+		// A resume point maps when every runtime before its source is known
+		// (OffsetSeconds is set only then); the source's own runtime may not be.
+		if err := foldCombinedEngagementTx(ctx, etx, state.Prior.ID, target, state.OffsetSeconds, state.Prior.DurationSeconds, total, state.OffsetSeconds > 0); err != nil {
 			return BulkOpBatch{}, err
 		}
 		if state.Queue, err = moveQueueEntriesTx(ctx, etx, state.Prior.ID, target); err != nil {
@@ -930,9 +932,9 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 			}
 		}
 		event.PositionSeconds, event.Watched, event.PlayCount, event.ExplicitCount = position, watched, playCount, playCount
-		if total > 0 {
-			event.DurationSeconds = total
-		}
+		// The source's own runtime would sit behind the mapped position; the
+		// combined runtime is unknown (0) until every Part's runtime is.
+		event.DurationSeconds = total
 		if err := recordVersionMergeProgressTx(ctx, tx, event); err != nil {
 			return err
 		}
