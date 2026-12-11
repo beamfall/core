@@ -553,6 +553,11 @@
       "tier": "session"
     },
     {
+      "field": "fixmatchplan",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "fixmatchpreview",
       "effect": "read",
       "tier": "session"
@@ -949,6 +954,11 @@
     },
     {
       "field": "offlineowner",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "offlinepackestimate",
       "effect": "read",
       "tier": "session"
     },
@@ -12734,8 +12744,21 @@
           "optional": true
         },
         {
+          "name": "keepLocks",
+          "kind": "list",
+          "optional": true,
+          "elem": {
+            "kind": "string"
+          }
+        },
+        {
           "name": "mediaID",
           "kind": "string"
+        },
+        {
+          "name": "planToken",
+          "kind": "string",
+          "optional": true
         },
         {
           "name": "pluginID",
@@ -13257,6 +13280,72 @@
         },
         {
           "name": "value",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "fixmatchplan",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "candidateID",
+          "kind": "string"
+        },
+        {
+          "name": "index",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "pluginID",
+          "kind": "string"
+        },
+        {
+          "name": "scraperID",
+          "kind": "string"
+        },
+        {
+          "name": "sequence",
+          "kind": "string",
+          "optional": true
+        }
+      ],
+      "children": [
+        {
+          "name": "decisions",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "field",
+                "kind": "scalar"
+              },
+              {
+                "name": "value",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "field",
+              "kind": "scalar"
+            },
+            {
+              "name": "value",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "planToken",
           "kind": "scalar"
         }
       ]
@@ -30141,6 +30230,87 @@
         },
         {
           "name": "packGeneration",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "offlinepackestimate",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "selectedVersions",
+          "kind": "object",
+          "optional": true
+        },
+        {
+          "name": "targetKind",
+          "kind": "string"
+        },
+        {
+          "name": "targetRef",
+          "kind": "string"
+        }
+      ],
+      "children": [
+        {
+          "name": "durationSeconds",
+          "kind": "scalar"
+        },
+        {
+          "name": "itemCount",
+          "kind": "scalar"
+        },
+        {
+          "name": "qualities",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "bytes",
+                "kind": "scalar"
+              },
+              {
+                "name": "kbps",
+                "kind": "scalar"
+              },
+              {
+                "name": "quality",
+                "kind": "scalar"
+              },
+              {
+                "name": "willTranscode",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "bytes",
+              "kind": "scalar"
+            },
+            {
+              "name": "kbps",
+              "kind": "scalar"
+            },
+            {
+              "name": "quality",
+              "kind": "scalar"
+            },
+            {
+              "name": "willTranscode",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "targetKind",
+          "kind": "scalar"
+        },
+        {
+          "name": "targetRef",
           "kind": "scalar"
         }
       ]

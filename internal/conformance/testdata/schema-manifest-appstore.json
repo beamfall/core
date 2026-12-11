@@ -550,6 +550,11 @@
     "tier": "session"
   },
   {
+    "field": "fixmatchplan",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "fixmatchpreview",
     "effect": "read",
     "tier": "session"
@@ -946,6 +951,11 @@
   },
   {
     "field": "offlineowner",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "offlinepackestimate",
     "effect": "read",
     "tier": "session"
   },

@@ -614,6 +614,10 @@
       "effect": "write"
     },
     {
+      "field": "setserverdefaulttheme",
+      "effect": "write"
+    },
+    {
       "field": "setskipdetectionenabled",
       "effect": "write"
     },

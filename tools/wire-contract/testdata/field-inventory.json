@@ -1562,6 +1562,15 @@
       ]
     },
     {
+      "field": "fixmatchplan",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "decisions",
+        "planToken"
+      ]
+    },
+    {
       "field": "fixmatchpreview",
       "effect": "read",
       "tier": "session",
@@ -2729,6 +2738,18 @@
         "historyToken",
         "ownerID",
         "packGeneration"
+      ]
+    },
+    {
+      "field": "offlinepackestimate",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "durationSeconds",
+        "itemCount",
+        "qualities",
+        "targetKind",
+        "targetRef"
       ]
     },
     {
