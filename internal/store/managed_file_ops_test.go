@@ -616,6 +616,92 @@ func TestManagedFolderOpsFollowExternalCaseRename(t *testing.T) {
 	}
 }
 
+// TestManagedOpsFollowSymlinkedRootSpelling saves a Library root through a
+// symlink and catalogs its files under that saved spelling, as the scanner
+// does. Managed ops resolve paths with EvalSymlinks, so without matching the
+// saved spelling a rename or move moved the file and left its row at the old
+// path, and delete/restore touched no row (CORE-4439).
+func TestManagedOpsFollowSymlinkedRootSpelling(t *testing.T) {
+	for _, op := range []string{"rename", "move", "delete"} {
+		t.Run(op, func(t *testing.T) {
+			ctx := context.Background()
+			st := storetest.Open(t)
+			real := t.TempDir()
+			root := filepath.Join(t.TempDir(), "media")
+			if err := os.Symlink(real, root); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+				t.Fatal(err)
+			}
+			filter := store.LibraryFilter{AllLibraries: true}
+			saved := filepath.Join(root, "Show", "ep.mp4")
+			importManagedFile(t, st, "library-local", saved, "Ep", "cafecafe00000040")
+			// A row already under the resolved spelling (a managed import) must
+			// follow the same op.
+			resolvedRoot, err := filepath.EvalSymlinks(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			imported := filepath.Join(resolvedRoot, "Show", "extra.mp4")
+			importManagedFile(t, st, "library-local", imported, "Extra", "cafecafe00000041")
+
+			livePaths := func() map[string]bool {
+				t.Helper()
+				files, err := st.MediaFilesForLibrary(ctx, "library-local")
+				if err != nil {
+					t.Fatal(err)
+				}
+				live := map[string]bool{}
+				for _, file := range files {
+					if file.MissingAt.IsZero() {
+						live[file.Path] = true
+					}
+				}
+				return live
+			}
+			wantLive := func(want ...string) {
+				t.Helper()
+				live := livePaths()
+				for _, path := range want {
+					if !live[path] {
+						t.Fatalf("live = %v, want %v", live, want)
+					}
+				}
+				if len(live) != len(want) {
+					t.Fatalf("live = %v, want %v", live, want)
+				}
+			}
+
+			switch op {
+			case "rename":
+				if _, err := st.RenameManagedPath(ctx, "library-local", filepath.Join(root, "Show"), "Series", filter); err != nil {
+					t.Fatalf("RenameManagedPath: %v", err)
+				}
+				wantLive(filepath.Join(root, "Series", "ep.mp4"), filepath.Join(resolvedRoot, "Series", "extra.mp4"))
+			case "move":
+				if _, err := st.CreateManagedFolder(ctx, "library-local", root, "Archive", filter); err != nil {
+					t.Fatalf("CreateManagedFolder: %v", err)
+				}
+				if _, err := st.MoveManagedPath(ctx, "library-local", saved, filepath.Join(root, "Archive"), filter); err != nil {
+					t.Fatalf("MoveManagedPath: %v", err)
+				}
+				wantLive(filepath.Join(root, "Archive", "ep.mp4"), imported)
+			case "delete":
+				trash, err := st.DeleteManagedPath(ctx, "library-local", filepath.Join(root, "Show"), filter, time.Unix(1700040000, 0))
+				if err != nil {
+					t.Fatalf("DeleteManagedPath: %v", err)
+				}
+				wantLive()
+				if _, err := st.RestoreManagedPath(ctx, "library-local", trash.TrashID, filter, time.Unix(1700040100, 0)); err != nil {
+					t.Fatalf("RestoreManagedPath: %v", err)
+				}
+				wantLive(saved, imported)
+			}
+		})
+	}
+}
+
 func TestManagedPathOpsRejectTraversalAndRootEscape(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)

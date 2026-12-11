@@ -786,7 +786,7 @@ func (s *Store) RenameManagedPath(ctx context.Context, libraryID LibraryID, path
 		return ManagedPath{}, ValidationError("library root cannot be renamed")
 	}
 	target := filepath.Join(filepath.Dir(source.Path), name)
-	return s.renameManagedPathLocked(ctx, tx, live, source, root, target)
+	return s.renameManagedPathLocked(ctx, tx, live, libraryID, source, root, target)
 }
 
 // BatchRenameManagedPaths renames cataloged managed files as one journaled undo
@@ -901,7 +901,7 @@ func (s *Store) MoveManagedPath(ctx context.Context, libraryID LibraryID, path, 
 		return ManagedPath{}, ValidationError("folder cannot be moved into itself")
 	}
 	target := filepath.Join(parent.Path, filepath.Base(source.Path))
-	return s.renameManagedPathLocked(ctx, tx, live, source, root, target)
+	return s.renameManagedPathLocked(ctx, tx, live, libraryID, source, root, target)
 }
 
 // DeleteManagedPath moves one folder/file into the Library-root-local managed
@@ -924,6 +924,10 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 	}
 	if source.Path == root {
 		return ManagedTrash{}, ValidationError("library root cannot be deleted")
+	}
+	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
+	if err != nil {
+		return ManagedTrash{}, err
 	}
 	trashID, err := newManagedTrashID()
 	if err != nil {
@@ -980,9 +984,12 @@ func (s *Store) DeleteManagedPath(ctx context.Context, libraryID LibraryID, path
 			moved = false
 		}
 	}
-	if err := markManagedMediaMissingTx(ctx, tx, source.Path, source.Kind, s.managedPathFoldsCase(source.Path), now); err != nil {
-		unwind()
-		return ManagedTrash{}, err
+	foldCase := s.managedPathFoldsCase(source.Path)
+	for _, path := range aliases.spellings(source.Path) {
+		if err := markManagedMediaMissingTx(ctx, tx, path, source.Kind, foldCase, now); err != nil {
+			unwind()
+			return ManagedTrash{}, err
+		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		unwind()
@@ -1158,6 +1165,10 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if !pathWithinRoot(root, manifest.OriginalPath) || isManagedTrashInternal(root, manifest.OriginalPath) {
 		return ManagedPath{}, ValidationError("restore target escapes the library root")
 	}
+	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
+	if err != nil {
+		return ManagedPath{}, err
+	}
 	if _, err := os.Lstat(manifest.OriginalPath); err == nil {
 		return ManagedPath{}, ValidationError("restore target already exists")
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -1177,9 +1188,12 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 	if err := executeManagedMove(move, manifest.TrashPath, manifest.OriginalPath); err != nil {
 		return ManagedPath{}, err
 	}
-	if err := restoreManagedMediaTx(ctx, tx, manifest.OriginalPath, manifest.Kind, s.managedPathFoldsCase(manifest.OriginalPath), now); err != nil {
-		_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
-		return ManagedPath{}, err
+	foldCase := s.managedPathFoldsCase(manifest.OriginalPath)
+	for _, path := range aliases.spellings(manifest.OriginalPath) {
+		if err := restoreManagedMediaTx(ctx, tx, path, manifest.Kind, foldCase, now); err != nil {
+			_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
+			return ManagedPath{}, err
+		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		_ = executeManagedMove(move, manifest.OriginalPath, manifest.TrashPath)
@@ -1192,11 +1206,15 @@ func (s *Store) RestoreManagedPath(ctx context.Context, libraryID LibraryID, tra
 // renameManagedPathLocked moves source to target and repoints its catalog
 // paths in tx, the live write already holding the catalog writer, so a policy
 // change cannot land between the move and the commit.
-func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live LibraryFilter, source ManagedPath, root, target string) (ManagedPath, error) {
+func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live LibraryFilter, libraryID LibraryID, source ManagedPath, root, target string) (ManagedPath, error) {
 	if source.Path == target {
 		return source, nil
 	}
 	if err := validateManagedTarget(root, target); err != nil {
+		return ManagedPath{}, err
+	}
+	aliases, err := s.managedRootAliasesLocked(ctx, libraryID, root)
+	if err != nil {
 		return ManagedPath{}, err
 	}
 	move, err := s.prepareManagedMove(source.Path, target)
@@ -1209,9 +1227,13 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 	if err := executeManagedMove(move, source.Path, target); err != nil {
 		return ManagedPath{}, err
 	}
-	if err := updateManagedMediaPathsTx(ctx, tx, source.Path, target, source.Kind, s.managedPathFoldsCase(source.Path)); err != nil {
-		_ = executeManagedMove(move, target, source.Path)
-		return ManagedPath{}, err
+	foldCase := s.managedPathFoldsCase(source.Path)
+	oldPaths, newPaths := aliases.spellings(source.Path), aliases.spellings(target)
+	for i := range min(len(oldPaths), len(newPaths)) {
+		if err := updateManagedMediaPathsTx(ctx, tx, oldPaths[i], newPaths[i], source.Kind, foldCase); err != nil {
+			_ = executeManagedMove(move, target, source.Path)
+			return ManagedPath{}, err
+		}
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		_ = executeManagedMove(move, target, source.Path)
@@ -1325,6 +1347,62 @@ func (s *Store) visibleLibraryRootsLocked(ctx context.Context, libraryID Library
 		return nil, ValidationError("library has no existing roots")
 	}
 	return out, nil
+}
+
+// managedRootAliases maps a path under a canonical (symlink-resolved) Library
+// root to the saved spellings of that root. Roots are saved unresolved and the
+// scanner catalogs media_file paths under the saved spelling, while managed
+// operations resolve paths with EvalSymlinks, so a root saved through a symlink
+// (macOS /var -> /private/var, a symlinked media folder) has its rows under a
+// spelling the canonical path never matches (CORE-4439). Managed imports
+// catalog the canonical spelling, so catalog updates match every spelling.
+type managedRootAliases struct {
+	canonical string
+	saved     []string
+}
+
+// managedRootAliasesLocked returns the configured roots of libraryID that are
+// spelled differently from canonicalRoot but resolve to it.
+func (s *Store) managedRootAliasesLocked(ctx context.Context, libraryID LibraryID, canonicalRoot string) (managedRootAliases, error) {
+	aliases := managedRootAliases{canonical: canonicalRoot}
+	configured, err := libraryRootsSQL(ctx, s.catalogR, libraryID)
+	if err != nil {
+		return managedRootAliases{}, err
+	}
+	for _, root := range configured {
+		saved := filepath.Clean(root)
+		if saved == canonicalRoot {
+			continue
+		}
+		resolved, err := canonicalExistingPath(saved)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return managedRootAliases{}, err
+		}
+		if resolved == canonicalRoot {
+			aliases.saved = append(aliases.saved, saved)
+		}
+	}
+	return aliases, nil
+}
+
+// spellings returns path followed by its spelling under each saved alias, in a
+// stable order, so the old and new spellings of a move pair up by index.
+func (a managedRootAliases) spellings(path string) []string {
+	out := []string{path}
+	if !pathWithinRoot(a.canonical, path) {
+		return out
+	}
+	rel, err := filepath.Rel(a.canonical, path)
+	if err != nil {
+		return out
+	}
+	for _, saved := range a.saved {
+		out = append(out, filepath.Join(saved, rel))
+	}
+	return out
 }
 
 func validateManagedName(name string) error {
