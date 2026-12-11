@@ -338,7 +338,12 @@ test.describe("console", () => {
       // Every row, not just the first: with the compact shell the table sits in
       // the viewport, and the number of E2E manager rows above the fold depends
       // on which earlier tests enrolled a device. Each row's text is asserted above.
-      mask: [devicesSection.locator('[data-slot="table-body"]')],
+      // The top-bar Admin Session badge counts down, so its pixels follow the clock; the
+      // route-identity test asserts it.
+      mask: [
+        devicesSection.locator('[data-slot="table-body"]'),
+        page.locator(".bf-header .console-admin-badge"),
+      ],
     });
   });
 
@@ -367,6 +372,38 @@ test.describe("console", () => {
       expect(errors, errors.join("\n")).toEqual([]);
     });
   }
+
+  // CORE-0059: each route keeps its own surface across direct links, refresh and history, and the
+  // Admin Session shows in the top bar with its expiry.
+  test("direct links, refresh and back/forward keep each route's identity", async ({ page }) => {
+    const errors = collectFatalErrors(page);
+    const h2 = (name: string) => page.getByRole("heading", { level: 2, name }).first();
+    const badge = page.locator(".bf-header .console-admin-badge");
+
+    await gotoConsole(page, "sessions");
+    await expect(h2("Live sessions")).toBeVisible();
+    await expect(badge).toBeVisible();
+    await expect(badge).toContainText("Admin session");
+
+    await gotoConsole(page, "updates");
+    await expect(h2("Update awareness")).toBeVisible();
+    await gotoConsole(page, "migrate");
+    await expect(h2("Migration wizard")).toBeVisible();
+
+    await page.reload();
+    await expect(h2("Migration wizard")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/console\/updates$/);
+    await expect(h2("Update awareness")).toBeVisible();
+    await expect(h2("Live sessions")).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/console\/sessions$/);
+    await expect(h2("Live sessions")).toBeVisible();
+    await page.goForward();
+    await expect(h2("Update awareness")).toBeVisible();
+    await expect(badge).toBeVisible();
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
 
   test("console/config exposes hardware transcoding controls", async ({ page }) => {
     const errors = collectFatalErrors(page);

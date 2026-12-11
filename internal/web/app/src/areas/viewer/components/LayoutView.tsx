@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigationType } from "react-router";
 import { ErrorState } from "@/components/beamfall/workbench";
 import { sectionMatchesLens, useExperienceLens } from "@/components/chrome/experienceLens";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import type { FeedSubscription, FieldFilters, Layout, Section } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
@@ -457,15 +457,7 @@ export function LayoutView({
 }
 
 function LoadFailed({ onRetry }: { onRetry: () => void }) {
-  const t = useT();
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <ErrorState message="couldNotReachServer" />
-      <Button type="button" variant="outline" onClick={onRetry}>
-        {t("tryAgain")}
-      </Button>
-    </div>
-  );
+  return <ErrorState message="couldNotReachServer" onRetry={onRetry} />;
 }
 
 // Empty-as-activation (onboarding-funnel §6). For the OWNER/manager an empty

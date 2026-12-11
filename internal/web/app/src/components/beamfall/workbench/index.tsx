@@ -1,5 +1,7 @@
 import { ChevronDown, type LucideProps } from "lucide-react";
-import { type ComponentType, type ReactNode, useEffect, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -144,15 +146,86 @@ export function EmptyState({ message }: { message: StringKey }) {
   return <p className="console-empty console-empty-line">{t(message)}</p>;
 }
 
-export function ErrorState({ message }: { message: StringKey }) {
+/** A way out of an Error (state-families §2): a second, scope-permitted action
+ *  beside the retry, either in-app navigation or a callback. */
+export type ErrorStateAction =
+  | { label: StringKey; to: string; onAction?: never }
+  | { label: StringKey; onAction: () => void; to?: never };
+
+function reloadPage(): void {
+  window.location.reload();
+}
+
+// Focus moves to a new Error only when nothing else holds it, so a section
+// failing in the background never pulls the keyboard away from what the
+// person is doing. The message is a tabIndex=-1 target: focusable by script,
+// never a tab stop, and never a trap.
+function focusIfIdle(target: HTMLElement | null): void {
+  if (!target) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement) return;
+  target.focus({ preventScroll: true });
+}
+
+/**
+ * The shared Error state (state-families §1–2): what failed in plain words, an
+ * optional `detail` line, and always an operable recovery action. A caller
+ * that can retry passes `onRetry`; one that cannot gets Reload, so no consumer
+ * renders an Error without a way forward. `back` adds a way out (return,
+ * sign in, open settings). The alert (message and detail, not the actions)
+ * announces once, on mount.
+ */
+export function ErrorState({
+  message,
+  detail,
+  onRetry,
+  retryLabel = "tryAgain",
+  back,
+}: {
+  message: StringKey;
+  detail?: StringKey;
+  onRetry?: () => void;
+  retryLabel?: StringKey;
+  back?: ErrorStateAction;
+}) {
   const t = useT();
+  const messageRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => focusIfIdle(messageRef.current), []);
   return (
-    <p role="alert" className="console-empty console-empty-line text-[var(--state-danger)]">
-      {t(message)}
-    </p>
+    <div className="flex flex-col items-start gap-3">
+      <div role="alert" className="flex flex-col gap-1">
+        <p
+          ref={messageRef}
+          tabIndex={-1}
+          className="console-empty console-empty-line text-[var(--state-danger)] outline-none!"
+        >
+          {t(message)}
+        </p>
+        {detail && <p className="m-0 text-sm text-[var(--text-secondary)]">{t(detail)}</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={onRetry ?? reloadPage}>
+          {t(onRetry ? retryLabel : "reloadPage")}
+        </Button>
+        {back?.to !== undefined && (
+          <Button asChild variant="ghost" size="sm">
+            <Link to={back.to}>{t(back.label)}</Link>
+          </Button>
+        )}
+        {back?.onAction && (
+          <Button type="button" variant="ghost" size="sm" onClick={back.onAction}>
+            {t(back.label)}
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 
+/**
+ * An inline error under the control that caused it (a form, a row action).
+ * Its recovery is that control, still operable beside it.
+ */
 export function ErrorLine({ message }: { message: string }) {
   if (!message) return null;
   return (

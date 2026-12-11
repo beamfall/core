@@ -201,7 +201,7 @@ describe("ViewerArea Profile scope", () => {
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent("Could not reach the server.");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(mocks.sessionState.refresh).toHaveBeenCalledOnce();
   });
 

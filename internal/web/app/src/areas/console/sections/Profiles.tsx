@@ -148,12 +148,10 @@ export function Profiles() {
     <Section heading="consoleProfilesHeading" lead="accessHelpProfilesLead">
       <div className="space-y-6">
         {profiles.failed && (
-          <div className="space-y-2">
-            <ErrorState message="consoleProfilesUnavailable" />
-            <Button variant="outline" size="sm" onClick={refreshAfterChange}>
-              {t("tryAgain")}
-            </Button>
-          </div>
+          <ErrorState
+            message="consoleProfilesUnavailable"
+            onRetry={() => void refreshAfterChange()}
+          />
         )}
         {!unavailable && (
           <CreateProfileForm

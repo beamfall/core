@@ -56,6 +56,7 @@ import { profileDevicePairingStrings } from "./profiles-devices-pairing";
 import { profileDeviceRequestStrings } from "./profiles-devices-requests";
 import { providerKeyStrings } from "./provider-keys";
 import { radioStrings } from "./radio";
+import { recoveryStateStrings } from "./recovery-states";
 import { remoteAccessStrings } from "./remote-access";
 import { remoteAccessMappingStrings } from "./remote-access-mapping";
 import { remoteControlStrings } from "./remote-control";
@@ -115,6 +116,7 @@ export const en = {
   ...backupRetentionHistoryStrings.en,
   ...backupRetentionExportStrings.en,
   ...sharedStateStrings.en,
+  ...recoveryStateStrings.en,
   ...viewerAccountStrings.en,
   ...viewerAccountMyDataStrings.en,
   ...whosWatchingStrings.en,
@@ -207,6 +209,7 @@ export const fr = {
   ...backupRetentionHistoryStrings.fr,
   ...backupRetentionExportStrings.fr,
   ...sharedStateStrings.fr,
+  ...recoveryStateStrings.fr,
   ...viewerAccountStrings.fr,
   ...viewerAccountMyDataStrings.fr,
   ...whosWatchingStrings.fr,
@@ -299,6 +302,7 @@ export const de = {
   ...backupRetentionHistoryStrings.de,
   ...backupRetentionExportStrings.de,
   ...sharedStateStrings.de,
+  ...recoveryStateStrings.de,
   ...viewerAccountStrings.de,
   ...viewerAccountMyDataStrings.de,
   ...whosWatchingStrings.de,
@@ -391,6 +395,7 @@ export const es = {
   ...backupRetentionHistoryStrings.es,
   ...backupRetentionExportStrings.es,
   ...sharedStateStrings.es,
+  ...recoveryStateStrings.es,
   ...viewerAccountStrings.es,
   ...viewerAccountMyDataStrings.es,
   ...whosWatchingStrings.es,
@@ -483,6 +488,7 @@ export const pt = {
   ...backupRetentionHistoryStrings.pt,
   ...backupRetentionExportStrings.pt,
   ...sharedStateStrings.pt,
+  ...recoveryStateStrings.pt,
   ...viewerAccountStrings.pt,
   ...viewerAccountMyDataStrings.pt,
   ...whosWatchingStrings.pt,

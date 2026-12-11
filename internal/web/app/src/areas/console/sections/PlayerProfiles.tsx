@@ -44,12 +44,7 @@ export function PlayerProfiles({
       </h3>
       <p className="m-0 text-sm text-muted-foreground">{t("consolePlayerProfilesLead")}</p>
       {players.failed && players.data === null ? (
-        <div className="space-y-2">
-          <ErrorState message="consoleProfilesUnavailable" />
-          <Button variant="outline" size="sm" onClick={() => void players.refresh()}>
-            {t("tryAgain")}
-          </Button>
-        </div>
+        <ErrorState message="consoleProfilesUnavailable" onRetry={() => void players.refresh()} />
       ) : rows.length === 0 ? (
         !players.loading && <EmptyState message="consolePlayerProfilesEmpty" />
       ) : (
