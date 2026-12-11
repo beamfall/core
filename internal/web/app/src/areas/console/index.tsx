@@ -515,7 +515,9 @@ function groupsForHost(appStoreHost: boolean): NavGroup[] {
 // The foot of the rail, visible at every width: the one Normal/Advanced switch
 // (CORE-1117), then the active-session status: the Console is "unlocked" as
 // visible STATE (design system: admin is visible state, never a hidden mode),
-// with the lock action.
+// with the lock action. On a phone it folds to one row, the switch then Lock
+// Console, and the status line is left to screen readers: the top-bar badge
+// already shows the session there (CORE-4060, console.css).
 function SessionBar({ onLock }: { onLock: () => void }) {
   const t = useT();
   return (
@@ -525,7 +527,7 @@ function SessionBar({ onLock }: { onLock: () => void }) {
         <span className="console-session-dot" aria-hidden />
         {t("consoleActiveLead")}
       </span>
-      <Button variant="ghost" size="sm" onClick={onLock} className="-ml-2">
+      <Button variant="ghost" size="sm" onClick={onLock} className="console-session-lock -ml-2">
         <Lock className="console-nav-icon" aria-hidden />
         {t("adminLock")}
       </Button>

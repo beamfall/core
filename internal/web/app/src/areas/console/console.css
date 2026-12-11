@@ -376,6 +376,43 @@ a.console-task:hover .console-task-icon {
   background: var(--state-success, var(--state-direct));
 }
 
+/* Phones (CORE-4060): the bar sits between the section menu and the section
+ * title, so it folds to one row: the advanced switch, then Lock Console. The
+ * top-bar Admin Session badge already shows the Console is unlocked, so the
+ * status line is kept for screen readers only. The row wraps at the narrowest
+ * widths rather than squeezing either control. */
+@media (max-width: 767px) {
+  .console-session-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 16px;
+    margin-top: 8px;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .console-advanced-switch {
+    margin-bottom: 0;
+  }
+
+  .console-session-lock {
+    margin-left: auto;
+  }
+
+  .console-session-lead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
 /* --- Section cards: dense, hairline-separated, restrained --- */
 
 .console-section + .console-section {
