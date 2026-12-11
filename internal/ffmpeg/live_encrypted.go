@@ -41,20 +41,27 @@ type UploadedLiveEndpoint struct {
 func (r *Runner) StartUploadedHLS(ctx context.Context, src string, ep UploadedLiveEndpoint, rendition Rendition) (*HLSProcess, error) {
 	return r.startUploadedHLSProcess(ctx, src, ep, rendition, func(io segmentIO, rendition Rendition) []string {
 		out, _ := parseUploadOutput(ep.Output) // validated by startUploadedHLSProcess
-		io.outputArgs = append([]string{
-			"-f", "hls",
-			"-hls_time", "4",
-			"-hls_playlist_type", "event",
-			"-hls_flags", "independent_segments",
-			"-hls_segment_type", "fmp4",
-			"-hls_fmp4_init_filename", "init.mp4",
-		}, out.protocolArgs()...)
-		io.outputArgs = append(io.outputArgs,
-			"-hls_segment_filename", ep.Output+"/seg%05d.m4s",
-			"--", ep.Output+"/index.m3u8",
-		)
+		io.outputArgs = uploadedHLSOutputArgs(ep.Output, out)
 		return hlsArgsForIO(io, rendition)
 	})
+}
+
+// uploadedHLSOutputArgs is StartUploadedHLS's muxer tail: the client metadata
+// strip (as in hlsMuxArgs), an event playlist and the upload sink's outputs.
+func uploadedHLSOutputArgs(output string, out uploadOutput) []string {
+	args := append(clientMetadataStripArgs(),
+		"-f", "hls",
+		"-hls_time", "4",
+		"-hls_playlist_type", "event",
+		"-hls_flags", "independent_segments",
+		"-hls_segment_type", "fmp4",
+		"-hls_fmp4_init_filename", "init.mp4",
+	)
+	args = append(args, out.protocolArgs()...)
+	return append(args,
+		"-hls_segment_filename", output+"/seg%05d.m4s",
+		"--", output+"/index.m3u8",
+	)
 }
 
 // StartUploadedHLSSegments is StartHLSSegments with an upload output sink.
