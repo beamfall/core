@@ -638,7 +638,7 @@ func (e *Engine) overlayItemLookup(ctx context.Context, spec plugin.ScraperSpec,
 	return nil
 }
 
-// Search executes spec's SearchTemplate with {query} (and the fingerprint
+// Search executes spec's SearchTemplate with {query} and {query.lucene} (and the fingerprint
 // variables and named hints, when supplied) substituted and returns
 // one Result per element of the CandidatesPath array (capped), each with the
 // search maps (SearchFieldMap/SearchArtworkMap when declared, else the shared
@@ -668,15 +668,16 @@ func (e *Engine) Search(ctx context.Context, spec plugin.ScraperSpec, query stri
 	}
 	fieldMap, artworkMap := searchMaps(spec)
 	fieldMap, artworkMap = e.referenceMaps(ctx, spec, config, fieldMap), e.referenceMaps(ctx, spec, config, artworkMap)
+	lucene := [2]string{luceneQueryPlaceholder, luceneQueryEscaper.Replace(query)}
 	results := make([]Result, 0, maxCandidates)
 	for page := 1; page <= searchMaxPages(spec) && len(results) < maxCandidates; page++ {
 		var root any
 		var err error
 		switch spec.Kind {
 		case "http-json":
-			root, err = e.fetchJSONDocument(ctx, spec, spec.SearchTemplate, "{query}", query, v, config, page)
+			root, err = e.fetchJSONDocument(ctx, spec, spec.SearchTemplate, "{query}", query, v, config, page, lucene)
 		case "http-graphql":
-			root, err = e.fetchGraphQLData(ctx, spec, spec.SearchTemplate, "{query}", query, v, config, page)
+			root, err = e.fetchGraphQLData(ctx, spec, spec.SearchTemplate, "{query}", query, v, config, page, lucene)
 		}
 		if err != nil {
 			return nil, err
@@ -734,8 +735,8 @@ func searchMaps(spec plugin.ScraperSpec) (fieldMap, artworkMap map[string]string
 
 // fetchJSONDocument runs one authorized http-json request built from
 // template and decodes the response.
-func (e *Engine) fetchJSONDocument(ctx context.Context, spec plugin.ScraperSpec, template, placeholder, value string, vars Variables, config map[string]string, page int) (any, error) {
-	body, err := e.fetchAuthorized(ctx, spec, http.MethodGet, buildURL(spec.Endpoint, template, placeholder, value, vars, config, page), nil, "")
+func (e *Engine) fetchJSONDocument(ctx context.Context, spec plugin.ScraperSpec, template, placeholder, value string, vars Variables, config map[string]string, page int, extra ...[2]string) (any, error) {
+	body, err := e.fetchAuthorized(ctx, spec, http.MethodGet, buildURL(spec.Endpoint, template, placeholder, value, vars, config, page, extra...), nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -748,11 +749,46 @@ func (e *Engine) fetchJSONDocument(ctx context.Context, spec plugin.ScraperSpec,
 
 var graphQLValueEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`, "\f", `\f`)
 
+// luceneQueryPlaceholder is the SearchTemplate placeholder for the free-text
+// query escaped for Apache Lucene query syntax (plugin SDK {query.lucene},
+// CORE-3252), so a title carrying a paren, colon or quote stays one term in
+// a Lucene search such as MusicBrainz's. Transport escaping (path, query or
+// GraphQL string) applies on top, as it does for {query}.
+const luceneQueryPlaceholder = "{query.lucene}"
+
+// luceneQueryEscaper backslash-escapes every Lucene query-syntax character,
+// matching the plugin SDK's scraper trace.
+var luceneQueryEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`+`, `\+`,
+	`-`, `\-`,
+	`!`, `\!`,
+	`(`, `\(`,
+	`)`, `\)`,
+	`:`, `\:`,
+	`^`, `\^`,
+	`[`, `\[`,
+	`]`, `\]`,
+	`"`, `\"`,
+	`{`, `\{`,
+	`}`, `\}`,
+	`~`, `\~`,
+	`*`, `\*`,
+	`?`, `\?`,
+	`|`, `\|`,
+	`&`, `\&`,
+	`/`, `\/`,
+)
+
 // fetchGraphQLData POSTs the substituted query and returns the response's
 // `data` value, refusing responses that carry GraphQL errors.
-func (e *Engine) fetchGraphQLData(ctx context.Context, spec plugin.ScraperSpec, template, placeholder, value string, vars Variables, config map[string]string, page int) (any, error) {
+func (e *Engine) fetchGraphQLData(ctx context.Context, spec plugin.ScraperSpec, template, placeholder, value string, vars Variables, config map[string]string, page int, extra ...[2]string) (any, error) {
 	query := template
-	for _, pair := range append([][2]string{{placeholder, value}}, vars.substitutions(page)...) {
+	// Extra pairs go first: a Lucene-escaped value backslashes every brace,
+	// so it cannot spell a placeholder, while the primary value keeps its
+	// braces and must not be rescanned for an extra placeholder.
+	pairs := append(append([][2]string{}, extra...), [2]string{placeholder, value})
+	for _, pair := range append(pairs, vars.substitutions(page)...) {
 		query = strings.ReplaceAll(query, pair[0], graphQLValueEscaper.Replace(pair[1]))
 	}
 	query = substituteConfig(query, config, graphQLValueEscaper.Replace)
