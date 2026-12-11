@@ -25,7 +25,11 @@ import (
 // MediaRatingFrom, CORE-2398, CORE-2415); Media without them keep the zero
 // values. Every open catalog plane is read, so an
 // unsealed Encrypted Library's Media are annotated too. The same read sets a
-// media-kind item's DurationSeconds. Safe on any SourceItem slice.
+// media-kind item's DurationSeconds. An item that names its Library takes its
+// facts only from the row in that Library, so a card whose ID survives in
+// another plane after a move keeps the facts of the row it was selected from
+// (CORE-2795); one that names none takes the first plane's row. Safe on any
+// SourceItem slice.
 func (s *Store) AnnotateMediaClass(ctx context.Context, items []SourceItem) error {
 	var ids, entityIDs []MediaID
 	for i := range items {
@@ -44,6 +48,7 @@ func (s *Store) AnnotateMediaClass(ctx context.Context, items []SourceItem) erro
 		return err
 	}
 	type cardFacts struct {
+		library       LibraryID
 		class         MediaClass
 		year          int
 		duration      int
@@ -51,7 +56,9 @@ func (s *Store) AnnotateMediaClass(ctx context.Context, items []SourceItem) erro
 		score         sql.NullFloat64
 		votes         sql.NullFloat64
 	}
-	facts := make(map[MediaID]cardFacts, len(ids))
+	// facts holds each ID's rows in plane order, so an item that names its
+	// Library can pick its own row (CORE-2795).
+	facts := make(map[MediaID][]cardFacts, len(ids))
 	for _, reader := range s.openCatalogReadersLocked() {
 		for start := 0; start < len(ids); start += engagementChunkSize {
 			chunk := ids[start:min(start+engagementChunkSize, len(ids))]
@@ -60,22 +67,23 @@ func (s *Store) AnnotateMediaClass(ctx context.Context, items []SourceItem) erro
 				args[i] = id
 			}
 			// #nosec G202 -- only generated placeholders are interpolated; IDs are bound args.
-			rows, err := reader.QueryContext(ctx, `SELECT id, media_class, year, duration_seconds, `+mediaRatingColumns+` FROM media WHERE id IN (`+sqlPlaceholders(len(chunk))+`)`, args...)
+			rows, err := reader.QueryContext(ctx, `SELECT id, library_id, media_class, year, duration_seconds, `+mediaRatingColumns+` FROM media WHERE id IN (`+sqlPlaceholders(len(chunk))+`)`, args...)
 			if err != nil {
 				return err
 			}
 			for rows.Next() {
 				var id MediaID
+				var library LibraryID
 				var class MediaClass
 				var year sql.NullInt64
 				var duration sql.NullInt64
 				var certification string
 				var score, votes sql.NullFloat64
-				if err := rows.Scan(&id, &class, &year, &duration, &certification, &score, &votes); err != nil {
+				if err := rows.Scan(&id, &library, &class, &year, &duration, &certification, &score, &votes); err != nil {
 					_ = rows.Close()
 					return err
 				}
-				facts[id] = cardFacts{class: class, year: int(year.Int64), duration: int(duration.Int64), certification: certification, score: score, votes: votes}
+				facts[id] = append(facts[id], cardFacts{library: library, class: class, year: int(year.Int64), duration: int(duration.Int64), certification: certification, score: score, votes: votes})
 			}
 			if err := rows.Close(); err != nil {
 				return err
@@ -94,12 +102,19 @@ func (s *Store) AnnotateMediaClass(ctx context.Context, items []SourceItem) erro
 			items[i].MediaClass = entityClasses[items[i].ID]
 			continue
 		}
-		items[i].MediaClass = facts[items[i].ID].class
-		items[i].Year = facts[items[i].ID].year
-		items[i].DurationSeconds = facts[items[i].ID].duration
-		items[i].Certification = facts[items[i].ID].certification
-		items[i].AudienceScore = votedAudienceScore(facts[items[i].ID].score, facts[items[i].ID].votes)
-		items[i].AudienceScoreVotes = audienceScoreVotes(items[i].AudienceScore, facts[items[i].ID].votes)
+		var card cardFacts
+		for _, row := range facts[items[i].ID] {
+			if items[i].LibraryID == "" || row.library == items[i].LibraryID {
+				card = row
+				break
+			}
+		}
+		items[i].MediaClass = card.class
+		items[i].Year = card.year
+		items[i].DurationSeconds = card.duration
+		items[i].Certification = card.certification
+		items[i].AudienceScore = votedAudienceScore(card.score, card.votes)
+		items[i].AudienceScoreVotes = audienceScoreVotes(items[i].AudienceScore, card.votes)
 	}
 	return nil
 }
