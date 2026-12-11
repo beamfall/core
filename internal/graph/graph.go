@@ -8261,6 +8261,7 @@ var mutationFields = map[string]bool{
 	"splitmedia":                         true,
 	"reorderparts":                       true,
 	"clearmediaordinal":                  true,
+	"setmediaordinal":                    true,
 	"dismissunmatched":                   true,
 	"createmediafromunmatched":           true, // METAPARITY-6 (ADR-0068 §A): hand-authored no-match Media
 	"suppressunmatched":                  true, // METAPARITY-7 (ADR-0068 §A): one scoped suppression

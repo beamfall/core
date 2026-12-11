@@ -26,6 +26,7 @@ const fixMatchOrdinalPreview = `query($mediaID: String!, $candidateID: String!, 
 }`
 
 const clearMediaOrdinalMutation = `mutation($mediaID: String!) { clearMediaOrdinal(mediaID: $mediaID) }`
+const setMediaOrdinalMutation = `mutation($mediaID: String!, $sequence: String, $index: Int) { setMediaOrdinal(mediaID: $mediaID, sequence: $sequence, index: $index) }`
 const mediaOrdinalMetadataQuery = `query($mediaID: String!) { mediaMetadata(mediaID: $mediaID) { operatorOrdinal { sequence index } } }`
 
 type ordinalTestParser struct{}
@@ -295,7 +296,7 @@ func TestFixMatchOperatorOrdinalValidationAndAccess(t *testing.T) {
 			}
 		}
 	}
-	for _, query := range []string{fixMatchOrdinalMutation, fixMatchOrdinalPreview, clearMediaOrdinalMutation, mediaOrdinalMetadataQuery} {
+	for _, query := range []string{fixMatchOrdinalMutation, fixMatchOrdinalPreview, clearMediaOrdinalMutation, setMediaOrdinalMutation, mediaOrdinalMetadataQuery} {
 		for _, tc := range []struct {
 			id        string
 			authorize func(*http.Request)
@@ -310,4 +311,50 @@ func TestFixMatchOperatorOrdinalValidationAndAccess(t *testing.T) {
 			}
 		}
 	}
+}
+
+// CORE-3133: a library move sets the operator ordinal without a candidate; a
+// rescan keeps it, the caller must manage the Library, and a missing ordinal is
+// refused.
+func TestSetMediaOrdinalWithoutCandidateSurvivesRescan(t *testing.T) {
+	handler, st := newIdentifyTestHandler(t)
+	handler.SetIdentify(newOrdinalTestService(&ordinalTestEngine{}, handler.plugins, st))
+	ctx := t.Context()
+	const id = "media-alpha"
+	vars := map[string]any{"mediaID": id, "sequence": "2", "index": 7}
+
+	var set bool
+	execGraph(t, handler, authorizeManager, setMediaOrdinalMutation, vars, "setMediaOrdinal", &set)
+	if !set {
+		t.Fatal("ordinal was not set")
+	}
+	want := store.MediaOrdinal{Sequence: "2", Index: 7}
+	assertStored := func() {
+		t.Helper()
+		got, err := st.MediaOperatorOrdinal(ctx, id)
+		if err != nil || got == nil || *got != want {
+			t.Fatalf("stored ordinal = %+v, %v, want %+v", got, err, want)
+		}
+	}
+	assertStored()
+	if err := st.RefreshParserMediaFields(ctx, id, store.ParserFieldRefresh{}); err != nil {
+		t.Fatal(err)
+	}
+	assertStored()
+
+	// A second write replaces the first.
+	vars["index"] = 8
+	execGraph(t, handler, authorizeManager, setMediaOrdinalMutation, vars, "setMediaOrdinal", &set)
+	want.Index = 8
+	assertStored()
+
+	resp := postGraphJSON(t, handler, authorizeViewer, setMediaOrdinalMutation, vars)
+	if len(resp.Errors) != 1 || resp.Errors[0].Extensions.Code != ErrorCodeForbidden {
+		t.Fatalf("viewer set = %+v", resp.Errors)
+	}
+	resp = postGraphJSON(t, handler, authorizeManager, setMediaOrdinalMutation, map[string]any{"mediaID": id})
+	if len(resp.Errors) != 1 || resp.Errors[0].Extensions.Code != ErrorCodeInvalid {
+		t.Fatalf("empty set = %+v", resp.Errors)
+	}
+	assertStored()
 }

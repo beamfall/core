@@ -328,6 +328,34 @@ func fixMatchLookupError(err error) error {
 	return err
 }
 
+// setMediaOrdinal stores the manual disc/track ordinal for a Media item
+// without a lookup (CORE-3133). The caller must manage the item's Library.
+func (h *Handler) setMediaOrdinal(ctx context.Context, scope auth.Scope, req request) (bool, error) {
+	ordinal, err := fixMatchOrdinal(req)
+	if err != nil {
+		return false, err
+	}
+	if ordinal == nil {
+		return false, clientError("sequence or index is required")
+	}
+	id := store.MediaID(trimmedVariable(req, "mediaID"))
+	if id == "" {
+		return false, clientError("mediaID is required")
+	}
+	media, err := h.store.Media(ctx, id, scope.LibraryWriteFilter(store.LibraryWriteManager))
+	if err != nil {
+		return false, clientError("unknown media")
+	}
+	set, err := h.identify.SetMediaOrdinal(ctx, media.ID, *ordinal, scope.ProfileID)
+	if err != nil {
+		return false, err
+	}
+	if set {
+		h.logMediaActivity(ctx, scope, store.ActivityMediaFieldLock, media.ID)
+	}
+	return set, nil
+}
+
 func (h *Handler) clearMediaOrdinal(ctx context.Context, scope auth.Scope, req request) (bool, error) {
 	media, err := h.fixMatchMedia(ctx, scope, store.MediaID(trimmedVariable(req, "mediaID")))
 	if err != nil {

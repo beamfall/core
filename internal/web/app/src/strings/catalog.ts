@@ -8,6 +8,7 @@ import { addLibraryKindsStrings } from "./add-library-kinds";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
 import { assignAudiobookStrings } from "./assign-audiobook";
+import { assignLibraryStrings } from "./assign-library";
 import { assignPartsStrings } from "./assign-parts";
 import { castStrings } from "./cast";
 import { opsStrings } from "./catalog-ops";
@@ -132,6 +133,7 @@ export const en = {
   ...migrationStrings.en,
   ...migrationUnmatchedStrings.en,
   ...migrationFixmatchStrings.en,
+  ...assignLibraryStrings.en,
   ...migrationCreateStrings.en,
   ...assignAudiobookStrings.en,
   ...assignPartsStrings.en,
@@ -223,6 +225,7 @@ export const fr = {
   ...migrationStrings.fr,
   ...migrationUnmatchedStrings.fr,
   ...migrationFixmatchStrings.fr,
+  ...assignLibraryStrings.fr,
   ...migrationCreateStrings.fr,
   ...assignAudiobookStrings.fr,
   ...assignPartsStrings.fr,
@@ -314,6 +317,7 @@ export const de = {
   ...migrationStrings.de,
   ...migrationUnmatchedStrings.de,
   ...migrationFixmatchStrings.de,
+  ...assignLibraryStrings.de,
   ...migrationCreateStrings.de,
   ...assignAudiobookStrings.de,
   ...assignPartsStrings.de,
@@ -405,6 +409,7 @@ export const es = {
   ...migrationStrings.es,
   ...migrationUnmatchedStrings.es,
   ...migrationFixmatchStrings.es,
+  ...assignLibraryStrings.es,
   ...migrationCreateStrings.es,
   ...assignAudiobookStrings.es,
   ...assignPartsStrings.es,
@@ -496,6 +501,7 @@ export const pt = {
   ...migrationStrings.pt,
   ...migrationUnmatchedStrings.pt,
   ...migrationFixmatchStrings.pt,
+  ...assignLibraryStrings.pt,
   ...migrationCreateStrings.pt,
   ...assignAudiobookStrings.pt,
   ...assignPartsStrings.pt,
