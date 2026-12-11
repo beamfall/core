@@ -1507,6 +1507,32 @@ export interface MediaFieldInfo {
   value: string;
 }
 
+/** One per-item edit (CORE-3135): `field` is "title" or a plugin-declared Media field. */
+export interface BatchEditItemInput {
+  mediaID: string;
+  field: string;
+  value: string;
+}
+
+/** One previewed per-item edit; `error` is non-empty when the row would not be written (graph.BatchEditDiffInfo). */
+export interface BatchEditDiffInfo {
+  mediaID: string;
+  libraryID: string;
+  title: string;
+  field: string;
+  old: string;
+  new: string;
+  error: string;
+}
+
+/** One applied per-item edit (graph.BatchEditResultInfo). */
+export interface BatchEditResultInfo {
+  mediaID: string;
+  field: string;
+  ok: boolean;
+  error: string;
+}
+
 /** One previewed bulk-edit change (graph.BulkEditChangeInfo). */
 export interface BulkEditChangeInfo {
   mediaID: string;

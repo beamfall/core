@@ -17,6 +17,9 @@ import type {
   BackupKeyStatusInfo,
   BackupStatusInfo,
   BackupUpgradeGate,
+  BatchEditDiffInfo,
+  BatchEditItemInput,
+  BatchEditResultInfo,
   BatchResultInfo,
   BulkEditChangeInfo,
   BulkOpResult,
@@ -404,6 +407,30 @@ export async function fetchMediaFields(mediaID: string): Promise<EntityFieldInfo
     mediaID,
   });
   return data.mediaFields ?? [];
+}
+
+const BATCH_EDIT_PREVIEW_QUERY =
+  "query BatchEditPreview($items: [BatchEditItemInput!]!) { batchEditPreview(items: $items) { mediaID libraryID title field old new error } }";
+
+/** BatchEditPreview — preview a per-item value for each (media, field); a bad row carries an error and writes nothing. */
+export async function batchEditPreview(items: BatchEditItemInput[]): Promise<BatchEditDiffInfo[]> {
+  const data = await graphql<{ batchEditPreview: BatchEditDiffInfo[] | null }>(
+    BATCH_EDIT_PREVIEW_QUERY,
+    { items },
+  );
+  return data.batchEditPreview ?? [];
+}
+
+const BATCH_EDIT_APPLY_MUTATION =
+  "mutation BatchEditApply($items: [BatchEditItemInput!]!) { batchEditApply(items: $items) { mediaID field ok error } }";
+
+/** BatchEditApply — write per-item values at the manual tier; each row succeeds or fails alone. */
+export async function batchEditApply(items: BatchEditItemInput[]): Promise<BatchEditResultInfo[]> {
+  const data = await graphql<{ batchEditApply: BatchEditResultInfo[] | null }>(
+    BATCH_EDIT_APPLY_MUTATION,
+    { items },
+  );
+  return data.batchEditApply ?? [];
 }
 
 const MEDIA_FILES_QUERY =

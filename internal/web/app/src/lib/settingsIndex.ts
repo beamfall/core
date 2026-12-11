@@ -635,6 +635,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["unmatched", "unmatchedHeading", "unmatchedLead"],
       ["collections", "collections", "manageCollectionsLead"],
       ["bulk", "bulkOpsHeading", "bulkOpsLead"],
+      ["songbook", "songbookHeading", "songbookLead"],
       ["tags", "tagsHeading", "tagsLead"],
       ["curation", "curationHeading", "curationLead"],
       ["entities", "manageEntitiesTitle", "manageEntitiesLead"],
