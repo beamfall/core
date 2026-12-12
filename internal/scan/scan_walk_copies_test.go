@@ -783,3 +783,29 @@ func assertCopyVersionsPlayable(t *testing.T, st *store.Store, id store.MediaID,
 		}
 	}
 }
+
+func TestScanVerifiedCopyFoldCountsSurvivingMediaOnly(t *testing.T) {
+	st := storetest.Open(t)
+	root := t.TempDir()
+	library := createVersionLibrary(t, st)
+	data := []byte("identical bytes")
+	legacy := writeScanFile(t, root, "Same Title.mkv", data)
+	sample := writeScanFile(t, root, "Same Title.mp4", data)
+	seedLegacyCopy(t, st, library, legacy)
+	result, err := Scan(t.Context(), st, nil, nil, map[string]FilenameParser{"titled": titledParser{title: "Same Title"}},
+		nil, nil, Request{LibraryID: library, Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folded := copyAtPath(t, st, library, legacy)
+	if folded.MediaID != copyAtPath(t, st, library, sample).MediaID {
+		t.Fatal("scan did not fold the verified copy")
+	}
+	surviving := map[store.MediaID]bool{}
+	for _, file := range result.Files {
+		surviving[file.MediaID] = true
+	}
+	if result.MediaImported != len(surviving) || len(surviving) != 1 {
+		t.Fatalf("MediaImported = %d over %d surviving Media, want 1 and 1", result.MediaImported, len(surviving))
+	}
+}
