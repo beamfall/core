@@ -256,3 +256,31 @@ func TestMotionPartServedWithoutLocationMetadata(t *testing.T) {
 		}
 	})
 }
+
+// TestEncryptedLibraryNeverServesMotionPart pins the Encrypted Library leg of
+// CORE-4303: a Part, the motion clip included, is refused there before any
+// decryption, so its QuickTime location boxes cannot leave through the
+// encrypted plane. If Parts are ever served there, serveEncryptedDirect
+// already strips through photoStripper, as the plaintext route does.
+func TestEncryptedLibraryNeverServesMotionPart(t *testing.T) {
+	movie, _, _ := motionMovieWithLocationMetadata()
+	f := newPartBookFixture(t)
+	still, _, _ := importMotionPairWithClip(t, f, movie)
+	info := f.playbackInfo(t, still, f.allCodecs)
+	motionURL := info.Streams[0].URL + "/parts/" + info.Parts[1].Selector
+	if err := f.store.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	decryptor := &fakeEncryptedStreamingDecryptor{fakeEncryptedByteDecryptor: fakeEncryptedByteDecryptor{body: movie}}
+	f.handler.SetEncryptedBytes(decryptor)
+
+	for _, byteRange := range []string{"", "bytes=0-1023"} {
+		rec := f.get(motionURL, byteRange)
+		if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte("+37.7749")) {
+			t.Fatalf("encrypted motion Part (range %q) = %d %q, want 404 without location", byteRange, rec.Code, rec.Body.String())
+		}
+	}
+	if decryptor.openCalls != 0 || decryptor.calls != 0 {
+		t.Fatalf("decryptor opened %d / decrypted %d times, want neither", decryptor.openCalls, decryptor.calls)
+	}
+}

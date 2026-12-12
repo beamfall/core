@@ -10,7 +10,7 @@ require (
 	github.com/beamfall/plugin-karaoke v0.1.18
 	github.com/beamfall/plugin-livetv v0.0.6
 	github.com/beamfall/plugin-music v0.1.27
-	github.com/beamfall/plugin-photos v0.1.18
+	github.com/beamfall/plugin-photos v0.1.20
 	github.com/beamfall/plugin-podcasts v0.1.23
 	github.com/beamfall/plugin-sdk v0.7.8
 	github.com/brutella/dnssd v1.2.14

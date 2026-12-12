@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand"
 	"net"
@@ -1506,7 +1507,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	graphUpdateChecker := updateCheckAdapter{service: updatecheck.New(updateOpts...)}
 	// The directory searcher signs Podcast Index requests with the operator's
-	// key pair, else the pair an official build bundled (CORE-3005).
+	// key pair, else the pair an official build bundled (CORE-3005). Its refs
+	// are scoped to its plugin, so a pair saved under the old unscoped refs
+	// moves there first (CORE-4277).
+	if hooks.FeedSearcher != nil && cfg.DataDir != "" {
+		migratePluginCredentialRefs(scraperCredentials.secretFiles, plugin.ID(hooks.FeedSearcher.PluginID), slices.Sorted(maps.Keys(podcastIndexCredentialPairs)), logger)
+	}
 	graphFeedSearcher := activeFeedSearcher(executablePlugins, hooks.FeedSearcher, scrapeEngine,
 		newFeedDirectoryCredentials(scraperCredentials), filepath.Join(cfg.DataDir, "feed-directory-budget.json"), FeedSearcherOptions{AppleChart: cfg.PodcastAppleChart})
 	// Seed from folder (CORE-2964): match a folder's existing downloads to
@@ -1694,6 +1700,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		// (CORE-4017).
 		graphHandler.SetLibraryMediaDir(filepath.Join(cfg.DataDir, "library-media"))
 	}
+	// Setup credential fields keep the feed directory's key pair rule: both
+	// halves are entered together (CORE-4277).
+	graphHandler.SetSetupCredentialPairs(podcastIndexCredentialPairs)
 	graphHandler.SetAgentAccess(agentAccess, cfg.AgentAllowProfiles)
 	if lh := activeLibrarySetupHooks(executablePlugins, hooks.LibrarySetupHooks); len(lh) > 0 {
 		graphHandler.SetLibrarySetupHooks(lh)

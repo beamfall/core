@@ -176,3 +176,44 @@ func TestExportStripRefusesMalformedPhoto(t *testing.T) {
 		t.Fatalf("export wrote %v (%v) after a refused strip", entries, err)
 	}
 }
+
+// locatedMovie is a minimal QuickTime clip whose moov/udta carries a location
+// and device box, the shape of a Live Photo's motion Part.
+func locatedMovie() []byte {
+	box := func(typ string, body ...byte) []byte {
+		return append(append([]byte{0, 0, 0, byte(8 + len(body))}, typ...), body...) // #nosec G115 -- test boxes are a few bytes long
+	}
+	movie := box("ftyp", []byte("qt  \x00\x00\x00\x00qt  ")...)
+	udta := box("udta", append(box("\xa9xyz", []byte("\x00\x10\x15\xc7"+"+37.7749-122.4194/")...), box("\xa9mod", []byte("iPhone")...)...)...)
+	movie = append(movie, box("moov", append(box("mvhd", make([]byte, 20)...), udta...)...)...)
+	return append(movie, box("mdat", []byte("frames")...)...)
+}
+
+// TestExportStripsMotionPartLocationMetadata is the export leg of CORE-4303:
+// with the setting on, a Live Photo's motion clip (partRole motion) leaves its
+// QuickTime location and device boxes behind, at the same length, frames
+// intact.
+func TestExportStripsMotionPartLocationMetadata(t *testing.T) {
+	original, _ := gpsJPEG()
+	st := gpsPhotoStore(t, original)
+	st.strip = true
+	movie := locatedMovie()
+	motion := writeOriginal(t, t.TempDir(), "photo.mov", movie, "", 1)
+	motion.PartRole = store.PartRoleMotion
+	item := st.items["m1"]
+	item.Files = []store.ExportFile{item.Files[0], motion}
+	st.items["m1"] = item
+	dest := t.TempDir()
+	if _, err := NewService(st, nil).Export(context.Background(), "lib", dest); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	got := exportedBytes(t, dest, itemByID(t, readManifest(t, dest), "m1").Files[1])
+	if len(got) != len(movie) || !bytes.HasSuffix(got, []byte("frames")) {
+		t.Fatalf("exported motion = %q, want same length with frames intact", got)
+	}
+	for _, marker := range []string{"+37.7749", "iPhone", "\xa9xyz"} {
+		if bytes.Contains(got, []byte(marker)) {
+			t.Errorf("exported motion still contains %q", marker)
+		}
+	}
+}
