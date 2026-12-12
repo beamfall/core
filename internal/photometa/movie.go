@@ -30,7 +30,7 @@ var movieFirstBoxes = map[string]bool{
 // returns (nil, nil) when the bytes do not open with an ftyp box or a classic
 // QuickTime top-level atom, so the caller serves them unchanged, and an error
 // wrapping ErrMalformed when a recognised container does not parse or keeps
-// its movie header zlib-compressed (cmov), where its metadata cannot be
+// its moov header zlib-compressed (cmov), where its metadata cannot be
 // neutralised in place.
 func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 	head := make([]byte, 8)
@@ -74,7 +74,7 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 				case "udta", "meta":
 					targets = append(targets, c)
 				case "cmov":
-					return nil, malformed("clip compressed movie header")
+					return nil, malformed("clip compressed moov header")
 				case "trak":
 					trakChildren, err := boxes(src, c.body, c.end)
 					if err != nil {
