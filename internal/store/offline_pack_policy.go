@@ -30,24 +30,6 @@ func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePac
 	if publication.Now == nil {
 		publication.Now = time.Now
 	}
-	// Any write to the catalog moves data_version, including an unrelated build's
-	// progress write. A change is retried against a fresh snapshot: authorize
-	// reads the policy again, so a real revocation is still refused.
-	var lastErr error
-	for range offlinePackAuthorizationAttempts {
-		created, err := s.createAuthorizedOfflinePackOnce(ctx, pack, items, now, publication, authorize)
-		if !errors.Is(err, ErrOfflinePackAuthorizationChanged) {
-			return created, err
-		}
-		lastErr = err
-	}
-	return OfflinePack{}, lastErr
-}
-
-// offlinePackAuthorizationAttempts bounds the fresh-snapshot retries.
-const offlinePackAuthorizationAttempts = 3
-
-func (s *Store) createAuthorizedOfflinePackOnce(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, publication OfflinePackPublication, authorize func() (string, time.Time, error)) (OfflinePack, error) {
 	snapshot, err := s.offlinePackPolicySnapshot(ctx, pack.LibraryIDs)
 	for _, read := range snapshot {
 		defer read.db.Close()

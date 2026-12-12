@@ -142,31 +142,3 @@ func TestOfflinePackItemsNeedReadableMedia(t *testing.T) {
 		t.Fatalf("pack items after catalog Media delete = %+v, want none", items)
 	}
 }
-
-// TestAuthorizedOfflinePackSurvivesAnUnrelatedCatalogWrite pins that a write
-// from another build between authorization and commit retries against a fresh
-// snapshot instead of discarding the authorized pack (CORE-3735).
-func TestAuthorizedOfflinePackSurvivesAnUnrelatedCatalogWrite(t *testing.T) {
-	st, library, _, _, media := openEncryptedPackLibrary(t)
-	ctx := context.Background()
-	publication := OfflinePackPublication{Guard: func(commit func() error) error { return commit() }}
-	calls := 0
-	pack, err := st.CreateAuthorizedOfflinePack(ctx, OfflinePack{
-		ProfileID: "profile-default", TargetKind: "media", TargetRef: string(media), State: OfflinePackReady,
-		LibraryIDs: []LibraryID{library},
-	}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC(), publication, func() (string, time.Time, error) {
-		calls++
-		if calls == 1 {
-			if _, err := st.CreateLibrary(ctx, "Unrelated", false, "", "profile-default"); err != nil {
-				t.Errorf("unrelated catalog write: %v", err)
-			}
-		}
-		return "test manifest", time.Time{}, nil
-	})
-	if err != nil {
-		t.Fatalf("CreateAuthorizedOfflinePack after an unrelated write: %v", err)
-	}
-	if calls != 2 || pack.ID == "" {
-		t.Fatalf("authorize calls = %d, pack = %+v; want one retry and a published pack", calls, pack)
-	}
-}
