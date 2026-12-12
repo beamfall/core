@@ -49,6 +49,7 @@ import type {
   PrePlayItem,
   ProfileSessionInfo,
   ProfileSummary,
+  ProfileTheme,
   ReportPlaybackResult,
   ReportPlaybackVars,
   RevealState,
@@ -828,6 +829,14 @@ export function fetchClientPrefs(): Promise<ClientPref[]> {
   clientPrefsInflight = request;
   request.then(clear, clear);
   return request;
+}
+
+const THEMES_QUERY = "query Themes { themes { themeID document selected } }";
+
+/** Themes — the Profile's saved themes, oldest first (ADR-0231 D6, CORE-1178). */
+export async function fetchThemes(): Promise<ProfileTheme[]> {
+  const data = await graphql<{ themes: ProfileTheme[] | null }>(THEMES_QUERY, {});
+  return data.themes ?? [];
 }
 
 const PRE_PLAY_QUEUE_QUERY =

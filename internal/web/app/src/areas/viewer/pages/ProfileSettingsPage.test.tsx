@@ -10,6 +10,7 @@ import {
   fetchClientPrefs,
   fetchMetadataCredits,
   fetchMutes,
+  fetchThemes,
   setClientPref,
 } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
@@ -28,6 +29,7 @@ vi.mock("@/lib/graphql", () => ({
   clearMute: vi.fn(async () => undefined),
   clearAllMutes: vi.fn(async () => 0),
   fetchMetadataCredits: vi.fn(),
+  fetchThemes: vi.fn(async () => []),
   setClientPref: vi.fn(),
 }));
 
@@ -66,6 +68,7 @@ beforeEach(() => {
   vi.mocked(setClientPref).mockResolvedValue({ key: "autoskip.recap" });
   vi.mocked(fetchMetadataCredits).mockReset();
   vi.mocked(fetchMetadataCredits).mockResolvedValue([]);
+  vi.mocked(fetchThemes).mockReset().mockResolvedValue([]);
   setProfileKind("adult");
 });
 
@@ -319,6 +322,90 @@ describe("ProfileSettingsPage", () => {
     },
     SLOW_FLOW_TIMEOUT,
   );
+
+  it(
+    "lists the Profile's saved themes, applies one through theme.selected, and a preset clears it (CORE-1184)",
+    async () => {
+      const user = userEvent.setup();
+      vi.mocked(fetchThemes).mockResolvedValue([
+        {
+          themeID: "t1",
+          document: JSON.stringify({
+            schema_version: 3,
+            name: "Dusk",
+            color_overrides: { dark: { accent: "#e07a5f" }, light: { accent: "#e07a5f" } },
+          }),
+          selected: false,
+        },
+        { themeID: "t2", document: '{"schema_version":3}', selected: false },
+      ]);
+      vi.mocked(setClientPref).mockResolvedValue(undefined as never);
+      renderPage();
+
+      await user.click(await screen.findByLabelText("Theme"));
+      expect(await screen.findByRole("option", { name: "Custom theme 2" })).toBeTruthy();
+      await user.click(await screen.findByRole("option", { name: "Dusk" }));
+      expect(setClientPref).toHaveBeenCalledWith("theme.selected", "t1");
+      expect(setClientPref).toHaveBeenCalledTimes(1);
+      expect(document.documentElement.style.getPropertyValue("--theme-dark-accent")).toBe(
+        "#e07a5f",
+      );
+      await waitFor(() => expect(screen.getByLabelText("Theme")).toHaveTextContent("Dusk"));
+
+      await user.click(screen.getByLabelText("Theme"));
+      await user.click(await screen.findByRole("option", { name: "Tide" }));
+      await waitFor(() => expect(setClientPref).toHaveBeenCalledWith("theme.selected", ""));
+      expect(setClientPref).toHaveBeenCalledWith("theme.preset", "tide");
+      expect(screen.getByLabelText("Theme")).toHaveTextContent("Tide");
+      expect(JSON.parse(localStorage.getItem("beamfall.web.appearance.v1") ?? "{}")).toEqual({
+        scheme: "dark",
+        preset: "tide",
+      });
+      localStorage.clear();
+    },
+    SLOW_FLOW_TIMEOUT,
+  );
+
+  it("picks an accent over the theme, saves it to the Profile and clears it (CORE-1184)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setClientPref).mockResolvedValue(undefined as never);
+    renderPage();
+
+    const group = await screen.findByRole("radiogroup", { name: "Accent color" });
+    expect(within(group).getByRole("radio", { name: "Theme default" })).toBeChecked();
+    expect(within(group).getByLabelText("Custom accent color")).toBeTruthy();
+    await user.click(within(group).getByRole("radio", { name: "Ember" }));
+    expect(setClientPref).toHaveBeenCalledWith("theme.accent", "#ff7a3d");
+    expect(within(group).getByRole("radio", { name: "Ember" })).toBeChecked();
+    expect(JSON.parse(localStorage.getItem("beamfall.web.appearance.v1") ?? "{}").accent).toBe(
+      "#ff7a3d",
+    );
+
+    await user.click(within(group).getByRole("radio", { name: "Theme default" }));
+    expect(setClientPref).toHaveBeenLastCalledWith("theme.accent", "");
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("beamfall.web.appearance.v1") ?? "{}")).toEqual({
+        scheme: "dark",
+        preset: "beamfall",
+      }),
+    );
+    localStorage.clear();
+  });
+
+  it("rolls the accent back when the save fails (CORE-1184)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setClientPref).mockRejectedValue(new Error("offline"));
+    renderPage();
+
+    const group = await screen.findByRole("radiogroup", { name: "Accent color" });
+    await user.click(within(group).getByRole("radio", { name: "Moss" }));
+    expect(setClientPref).toHaveBeenCalledWith("theme.accent", "#9ecb9a");
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    await waitFor(() =>
+      expect(within(group).getByRole("radio", { name: "Theme default" })).toBeChecked(),
+    );
+    localStorage.clear();
+  });
 
   it("persists the downstream audio preference", async () => {
     const user = userEvent.setup();

@@ -63,9 +63,11 @@ export const PREF_KEYS = {
   showUnplayedDetails: "profile.show-unplayed-details",
   // Automatically reclaim watched Offline Packs for this profile.
   offlinePackReclaimWatched: "profile.offline-pack-reclaim-watched",
-  // Theme preset and reserved accent (CORE-1179, ADR-0231 D10); the scheme stays on the device.
+  // Theme preset, accent seed and selected saved theme (CORE-1179, CORE-1184, ADR-0231 D6/D10);
+  // the scheme stays on the device.
   themePreset: THEME_PREF_KEYS.preset,
   themeAccent: THEME_PREF_KEYS.accent,
+  themeSelected: THEME_PREF_KEYS.selected,
   // Experience Lens startup behavior and last active mode per Profile.
   experienceLaunch: "web.experience-launch",
   experienceLastMode: "web.experience-last-mode",
