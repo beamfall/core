@@ -210,7 +210,10 @@ package store
 // bookmark API and My Data, off the entity-query hot path.
 // Encrypted-library 0039 (CORE-3671) mirrors catalog 0193's subscription link
 // columns.
+// Encrypted-library 0040 (CORE-3122) mirrors catalog 0194's
+// smart_collection.trashed_at_ms in the owning Library plane, read by the
+// same Smart Collection list and by-ID reads, off the entity-query hot path.
 const (
 	schemaFreezeEventsMigrations           = 40
-	schemaFreezeEncryptedLibraryMigrations = 39
+	schemaFreezeEncryptedLibraryMigrations = 40
 )

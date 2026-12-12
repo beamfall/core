@@ -189,7 +189,7 @@ func (s *Service) defaultHomeConfigWithSmart(ctx context.Context, scope auth.Sco
 		return store.HomeConfig{}, err
 	}
 	for _, lib := range libs {
-		cols, err := s.store.SmartCollections(ctx, lib.ID)
+		cols, err := s.store.SmartCollections(ctx, lib.ID, false)
 		if err != nil {
 			return store.HomeConfig{}, err
 		}

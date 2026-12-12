@@ -8447,6 +8447,7 @@ var mutationFields = map[string]bool{
 	"createsmartcollection":    true,
 	"updatesmartcollection":    true,
 	"deletesmartcollection":    true,
+	"restoresmartcollection":   true,
 	"createchannel":            true, // ADR-0158 CHAN-1: Library Channels edited via the collection-editor surface
 	"updatechannel":            true,
 	"deletechannel":            true,

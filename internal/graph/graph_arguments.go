@@ -1017,6 +1017,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"restorecollection": {
 		{Name: "id", Kind: "string"},
 	},
+	"restoresmartcollection": {
+		{Name: "id", Kind: "string"},
+	},
 	"restorelibrary": {
 		{Name: "libraryID", Kind: "string"},
 	},
@@ -1479,6 +1482,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"sonicanalysisenabled": {},
 	"smartcollections": {
 		{Name: "libraryID", Kind: "string"},
+		{Name: "includeTrashed", Kind: "boolean", Optional: true},
 	},
 	"sourceitems":     fieldArguments["sourceitems"],
 	"stagedrestore":   {},

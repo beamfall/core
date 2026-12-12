@@ -1645,6 +1645,11 @@
     "tier": "session"
   },
   {
+    "field": "restoresmartcollection",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "restoretag",
     "effect": "write",
     "tier": "session"

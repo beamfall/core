@@ -290,7 +290,7 @@ func (h *Handler) homeFilterSchema(ctx context.Context, scope auth.Scope, req re
 				})
 			}
 		}
-		if smarts, err := h.store.SmartCollections(ctx, lib.ID); err == nil {
+		if smarts, err := h.store.SmartCollections(ctx, lib.ID, false); err == nil {
 			for _, sc := range smarts {
 				out.Pinnables.SmartCollections = append(out.Pinnables.SmartCollections, HomePinnableSmart{
 					ID:        string(sc.ID),
@@ -588,7 +588,7 @@ func (h *Handler) evaluateHomeShelfRaw(ctx context.Context, scope auth.Scope, fi
 			id = shelf.Source.PlaylistID
 		}
 		kind := "collection"
-		if _, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id)); err == nil {
+		if _, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id), false); err == nil {
 			kind = "smart-collection"
 		}
 		items, err := h.readSourceItems(ctx, scopedFilter, store.SourceQuery{
