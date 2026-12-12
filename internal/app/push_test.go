@@ -88,3 +88,24 @@ func TestConfiguredPushRegistersCustomBackendHook(t *testing.T) {
 		t.Fatalf("delivered = %+v, want unifiedpush target", delivered)
 	}
 }
+
+func TestPushRegistrationOperationalNeedsABackend(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	none, _, _ := configuredPush(secretFiles{dir: t.TempDir()}, logger)
+	if pushRegistrationOperational(true, none) {
+		t.Fatal("push enabled with no backend must not advertise registration")
+	}
+	withBackend, _, _ := configuredPush(secretFiles{dir: t.TempDir()}, logger, PushBackendHook{
+		Platform: push.PushPlatform("unifiedpush"),
+		New:      func(SecretSource, *slog.Logger) (push.Backend, error) { return make(pushRecorder, 1), nil },
+	})
+	if !pushRegistrationOperational(true, withBackend) {
+		t.Fatal("push enabled with a backend must advertise registration")
+	}
+	if pushRegistrationOperational(false, withBackend) {
+		t.Fatal("push disabled in config must not advertise registration")
+	}
+	if pushRegistrationOperational(true, nil) {
+		t.Fatal("nil dispatcher must not advertise registration")
+	}
+}

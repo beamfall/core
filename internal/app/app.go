@@ -1435,7 +1435,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
 	}
 	graphPushRegistrar := pushRegistrarAdapter{
-		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
+		registrar: push.NewRegistrar(pushTokenStore{store: st}, pushRegistrationOperational(cfg.PushRegistrationEnabled, pushDispatcher)),
 		webPush:   webPush,
 	}
 	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
@@ -1808,7 +1808,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// rows + Pack-subject Stream Token grants + manifest/key serving. The Music
 	// target resolvers (Albums/Playlists/Collections/Tracks/frozen Stations)
 	// register as a plugin surface; the Station play-queue generator is a later
-	// MUSIC ticket, so the stub StationSnapshotSource is wired until it lands.
+	// MUSIC ticket: core registers no Station target, so none is advertised
+	// until the Music plugin registers one.
 	offlinePackPin, err := selfSigned.ServerSPKIPin(ctx)
 	if err != nil {
 		return nil, err
@@ -4681,6 +4682,13 @@ func (s pushTokenStore) UpsertDevicePushToken(ctx context.Context, t push.TokenR
 		Platform:  t.Platform,
 		Token:     t.Token,
 	})
+}
+
+// pushRegistrationOperational advertises push registration only when the
+// operator enabled it and at least one delivery backend is wired; with no
+// backend a registered token could never be delivered to.
+func pushRegistrationOperational(enabled bool, dispatcher *push.Dispatcher) bool {
+	return enabled && dispatcher.Configured()
 }
 
 // pushRegistrarAdapter bridges the persisting push.Registrar into the graph
