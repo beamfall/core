@@ -732,15 +732,20 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 	}
 	// Refuse an expired session before the queue repoints commit, so a policy
 	// refusal never needs the best-effort queue revert below.
+	// One instant covers this check and the catalog commit below.
+	deadlineNow := s.serverNow()
 	if live.writeScope.session != "" {
-		if err := live.writeScope.checkDeadline(s.serverNow()); err != nil {
+		if err := live.writeScope.checkDeadline(deadlineNow); err != nil {
 			return BulkOpBatch{}, err
 		}
 	}
 	if err := etx.Commit(); err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := s.commitLibraryWrite(tx, live); err != nil {
+	if hook := s.libraryWriteCommitHook; hook != nil {
+		hook()
+	}
+	if err := s.commitLibraryWriteAt(tx, live, deadlineNow); err != nil {
 		return BulkOpBatch{}, errors.Join(fmt.Errorf("version merge %s undo: catalog commit failed: %w", batchID, err),
 			s.revertQueueMovesLocked(ctx, done, false))
 	}
