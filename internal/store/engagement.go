@@ -695,16 +695,16 @@ func (s *Store) extraMediaIDsSQL(ctx context.Context, ids []MediaID) (map[MediaI
 		for rows.Next() {
 			var id MediaID
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			extras[id] = true
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return extras, nil
 }
@@ -1167,7 +1167,7 @@ func (s *Store) nextUpSQL(ctx context.Context, profileID ProfileID, filter Libra
 			var containerID EntityID
 			var mediaID MediaID
 			if err := relationRows.Scan(&containerID, &mediaID); err != nil {
-				relationRows.Close()
+				_ = relationRows.Close()
 				return nil, err
 			}
 			if engagedAt := engagedAtByMedia[mediaID]; engagedAt > lastEngagedMs[containerID] {
@@ -1175,10 +1175,10 @@ func (s *Store) nextUpSQL(ctx context.Context, profileID ProfileID, filter Libra
 			}
 		}
 		if err := relationRows.Err(); err != nil {
-			relationRows.Close()
+			_ = relationRows.Close()
 			return nil, err
 		}
-		relationRows.Close()
+		_ = relationRows.Close()
 	}
 	containers := make([]EntityID, 0, len(lastEngagedMs))
 	for id := range lastEngagedMs {
@@ -2055,7 +2055,7 @@ func (s *Store) topListeningEntitiesLocked(ctx context.Context, libraries map[Li
 			var libraryID LibraryID
 			var mediaID MediaID
 			if err := rows.Scan(&entityID, &kind, &title, &libraryID, &mediaID); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, 0, err
 			}
 			if !kindSet[kind] || !libraries[libraryID] {
@@ -2073,10 +2073,10 @@ func (s *Store) topListeningEntitiesLocked(ctx context.Context, libraries map[Li
 			}
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, 0, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	entities := make([]agg, 0, len(byEntity))
 	for _, a := range byEntity {

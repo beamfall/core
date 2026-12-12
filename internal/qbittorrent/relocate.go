@@ -94,8 +94,8 @@ func copyFile(src, dst string) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			out.Close()
-			os.Remove(tmp)
+			_ = out.Close()
+			_ = os.Remove(tmp)
 		}
 	}()
 	if _, err = io.Copy(out, in); err != nil {

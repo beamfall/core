@@ -427,7 +427,7 @@ func (e *Engine) openOriginRange(ctx context.Context, rawURL, rangeHeader string
 		return OriginResponse{}, sanitizedTransportError(parsed, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return OriginResponse{}, &statusError{host: parsed.Hostname(), code: resp.StatusCode}
 	}
 	return OriginResponse{

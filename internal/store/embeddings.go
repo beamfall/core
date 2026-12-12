@@ -699,7 +699,7 @@ func (s *Store) embeddingsForMediaLocked(ctx context.Context, ids []MediaID, fil
 			var rawID string
 			var blob []byte
 			if err := rows.Scan(&rawID, &blob); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			id := MediaID(rawID)
@@ -713,10 +713,10 @@ func (s *Store) embeddingsForMediaLocked(ctx context.Context, ids []MediaID, fil
 			out[id] = vec
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return out, nil
 }

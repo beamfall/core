@@ -267,7 +267,7 @@ func (r *Replicator) restoreObjectStream(ctx context.Context, object Replication
 		// by decrypting everything before the handler ran.
 		_, _ = io.Copy(io.Discard, pr)
 	}
-	pr.CloseWithError(handleErr)
+	_ = pr.CloseWithError(handleErr)
 	restoreErr := <-restoreDone
 	if handleErr != nil {
 		return handleErr
