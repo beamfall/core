@@ -115,6 +115,9 @@ func (s *Store) RestoreLibrary(ctx context.Context, id LibraryID) error {
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
+	if err := s.checkRestoreRootsLocked(ctx, id); err != nil {
+		return err
+	}
 	res, err := s.catalogW.ExecContext(ctx,
 		`UPDATE library SET trashed_at_ms = NULL WHERE id = ? AND trashed_at_ms IS NOT NULL`, id)
 	if err != nil {
@@ -128,6 +131,31 @@ func (s *Store) RestoreLibrary(ctx context.Context, id LibraryID) error {
 		return ValidationError("library not found or not deleted")
 	}
 	return nil
+}
+
+// checkRestoreRootsLocked refuses a restore while a live Library has since
+// claimed a folder the deleted one holds or sits inside, so one folder never
+// feeds two Libraries (CORE-1202, CORE-1283). A Library that is not deleted is
+// left to RestoreLibrary's own "not found or not deleted" refusal.
+func (s *Store) checkRestoreRootsLocked(ctx context.Context, id LibraryID) error {
+	var trashed bool
+	err := s.catalogR.QueryRowContext(ctx,
+		`SELECT trashed_at_ms IS NOT NULL FROM library WHERE id = ?`, id).Scan(&trashed)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !trashed) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	roots, err := libraryRootsSQL(ctx, s.catalogR, id)
+	if err != nil {
+		return err
+	}
+	others, err := s.liveLibraryRootsLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	return checkLibraryRootsOverlap(nil, roots, others)
 }
 
 // PurgeLibrary permanently removes a soft-deleted Library: its Media, entities,
