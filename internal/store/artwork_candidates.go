@@ -1037,6 +1037,47 @@ func (s *Store) AllArtworkCandidateIDs(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
+// ArtworkUploadRef names an uploaded artwork candidate by its Media and source.
+type ArtworkUploadRef struct {
+	MediaID   MediaID
+	SourceURL string
+}
+
+// AllArtworkUploadRefs lists every uploaded candidate row, so the artwork
+// service can tell kept upload originals that no row names from live ones
+// (server-internal callers only; sealed Libraries' rows are unreadable here).
+func (s *Store) AllArtworkUploadRefs(ctx context.Context) ([]ArtworkUploadRef, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	var refs []ArtworkUploadRef
+	for _, plane := range s.allCatalogPlanesLocked() {
+		// The prefix holds no LIKE wildcard.
+		rows, err := plane.reader.QueryContext(ctx,
+			`SELECT media_id, source_url FROM artwork_candidate WHERE source_url LIKE ?`,
+			UploadedArtworkSourcePrefix+"%")
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var ref ArtworkUploadRef
+			if err := rows.Scan(&ref.MediaID, &ref.SourceURL); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			refs = append(refs, ref)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return refs, nil
+}
+
 func artworkCandidateIDsFrom(ctx context.Context, reader *sql.DB) ([]string, error) {
 	rows, err := reader.QueryContext(ctx, `SELECT id FROM artwork_candidate`)
 	if err != nil {
