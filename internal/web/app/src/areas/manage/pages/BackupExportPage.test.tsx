@@ -547,6 +547,11 @@ describe("BackupExportPage", () => {
 
       await user.click(screen.getByRole("checkbox", { name: /Replace this server's secrets/ }));
       await user.click(screen.getByRole("button", { name: "Stage restore for next start" }));
+      expect(mockStage).not.toHaveBeenCalled();
+      const dialog = await screen.findByRole("alertdialog");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Stage restore for next start" }),
+      );
 
       expect(mockStage).toHaveBeenCalledWith(
         "/backups/beamfall-1f9a/set.bbk",
@@ -559,6 +564,20 @@ describe("BackupExportPage", () => {
       // The key is gone once the restore is staged.
       expect(screen.queryByLabelText("Backup key")).not.toBeInTheDocument();
       expect(document.body.textContent).not.toContain("secret-words");
+    });
+
+    it("stages nothing when the confirmation is cancelled", async () => {
+      const user = userEvent.setup();
+      mockInspect.mockResolvedValue(CONTENTS);
+      await selectSet(user);
+      await user.type(screen.getByLabelText("Backup key"), "secret-words");
+      await user.click(screen.getByRole("button", { name: "Show contents" }));
+      await user.click(await screen.findByRole("button", { name: "Stage restore for next start" }));
+      const dialog = await screen.findByRole("alertdialog");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      expect(mockStage).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     });
 
     it("shows an incompatible set's refusal and offers no stage", async () => {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { withAdminEpoch } from "@/areas/console/adminEpoch";
+import { ConfirmButton } from "@/areas/console/ConfirmButton";
 import {
   EmptyLine,
   ErrorLine,
@@ -678,13 +679,14 @@ function StagedRestorePanel({ selected }: { selected: BackupHistoryEntry | null 
                       text="stagedRestoreReplaceIdentityTip"
                     />
                   </div>
-                  <Button
-                    type="button"
-                    onClick={onStage}
+                  <ConfirmButton
+                    variant="default"
+                    onConfirm={onStage}
                     disabled={busy !== "" || !backupKey.trim()}
-                  >
-                    {busy === "stage" ? t("stagedRestoreStaging") : t("stagedRestoreStage")}
-                  </Button>
+                    label={busy === "stage" ? t("stagedRestoreStaging") : t("stagedRestoreStage")}
+                    actionLabel={t("stagedRestoreStage")}
+                    confirm="stagedRestoreStageConfirm"
+                  />
                 </div>
               )}
             </>

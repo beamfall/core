@@ -27,6 +27,8 @@ export const stagedRestoreStrings = {
       "Replace this server's secrets and certificates with the ones in the backup",
     stagedRestoreStage: "Stage restore for next start",
     stagedRestoreStaging: "Staging…",
+    stagedRestoreStageConfirm:
+      "Stage this restore for the next start? The server restores it when it restarts and keeps the current data as a rollback copy.",
     stagedRestoreStagedTitle: "A restore is staged",
     stagedRestoreStagedBody:
       "{set}, staged {time}. Restart the server to apply it. The current data is kept as a rollback copy.",
@@ -70,6 +72,8 @@ export const stagedRestoreStrings = {
       "Remplacer les secrets et certificats de ce serveur par ceux de la sauvegarde",
     stagedRestoreStage: "Planifier la restauration au prochain démarrage",
     stagedRestoreStaging: "Planification…",
+    stagedRestoreStageConfirm:
+      "Planifier cette restauration au prochain démarrage ? Le serveur la applique au redémarrage et conserve les données actuelles comme copie de retour.",
     stagedRestoreStagedTitle: "Une restauration est planifiée",
     stagedRestoreStagedBody:
       "{set}, planifié {time}. Redémarrez le serveur pour l’appliquer. Les données actuelles sont conservées comme copie de retour en arrière.",
@@ -112,6 +116,8 @@ export const stagedRestoreStrings = {
       "Die Geheimnisse und Zertifikate dieses Servers durch die aus dem Backup ersetzen",
     stagedRestoreStage: "Wiederherstellung für nächsten Start vormerken",
     stagedRestoreStaging: "Wird vorgemerkt…",
+    stagedRestoreStageConfirm:
+      "Diese Wiederherstellung für den nächsten Start vormerken? Der Server stellt sie beim Neustart wieder her und behält die aktuellen Daten als Rückfallkopie.",
     stagedRestoreStagedTitle: "Eine Wiederherstellung ist vorgemerkt",
     stagedRestoreStagedBody:
       "{set}, vorgemerkt {time}. Starte den Server neu, um sie anzuwenden. Die aktuellen Daten bleiben als Rollback-Kopie erhalten.",
@@ -154,6 +160,8 @@ export const stagedRestoreStrings = {
       "Reemplazar los secretos y certificados de este servidor por los de la copia de seguridad",
     stagedRestoreStage: "Preparar la restauración para el próximo inicio",
     stagedRestoreStaging: "Preparando…",
+    stagedRestoreStageConfirm:
+      "¿Preparar esta restauración para el próximo inicio? El servidor la aplica al reiniciar y conserva los datos actuales como copia de reversión.",
     stagedRestoreStagedTitle: "Hay una restauración preparada",
     stagedRestoreStagedBody:
       "{set}, preparado {time}. Reinicia el servidor para aplicarla. Los datos actuales se conservan como copia de reversión.",
@@ -196,6 +204,8 @@ export const stagedRestoreStrings = {
       "Substituir os segredos e certificados deste servidor pelos do backup",
     stagedRestoreStage: "Preparar restauração para a próxima inicialização",
     stagedRestoreStaging: "Preparando…",
+    stagedRestoreStageConfirm:
+      "Preparar esta restauração para a próxima inicialização? O servidor a aplica ao reiniciar e mantém os dados atuais como cópia de reversão.",
     stagedRestoreStagedTitle: "Há uma restauração preparada",
     stagedRestoreStagedBody:
       "{set}, preparado {time}. Reinicie o servidor para aplicá-la. Os dados atuais são mantidos como cópia de reversão.",
