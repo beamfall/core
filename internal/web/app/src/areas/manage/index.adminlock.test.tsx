@@ -91,8 +91,11 @@ function installServer(adminPassword: string) {
         });
       }
       if (operation === "Plugins") return jsonResponse({ data: { plugins: [] } });
-      if (operation === "Backup") return jsonResponse({ data: { backup: { manifest: "m" } } });
-      if (operation === "BackupHistory") return jsonResponse({ data: { backupHistory: [] } });
+      if (operation === "CreateTag") {
+        return jsonResponse({
+          data: { createTag: { id: "tag-1", name: String(variables.name), assignmentCount: 0 } },
+        });
+      }
       throw new Error(`Unexpected GraphQL operation: ${operation}`);
     }),
   );
@@ -193,42 +196,47 @@ describe("Manage without an Admin Session", () => {
     expect(requests).not.toContain("AdminSession");
   });
 
+  // Backups moved to the Console (CORE-2014); the Tags page stays in Manage and
+  // sends a mutation from a form, so it carries the retry-after-unlock proof.
   it("keeps what the manager entered and finishes the refused action after the unlock", async () => {
     const user = userEvent.setup();
     const { requests } = installServer("correct horse");
-    renderManage("/manage/backups");
+    renderManage("/manage/tags");
 
-    await user.type(await screen.findByLabelText("Destination"), "/backups/nightly");
-    await user.click(screen.getByRole("button", { name: "Run backup" }));
+    await user.type(await screen.findByLabelText("New tag"), "Noir");
+    await user.click(screen.getByRole("button", { name: "Create tag" }));
     await user.type(await screen.findByLabelText("Admin password"), "correct horse");
+    expect(screen.getByLabelText("New tag")).toHaveValue("Noir");
     await user.click(screen.getByRole("button", { name: "Unlock" }));
 
-    await waitFor(() => expect(requests).toContain("BackupHistory"));
-    expect(screen.getByLabelText("Destination")).toHaveValue("/backups/nightly");
+    await waitFor(() =>
+      expect(requests.filter((operation) => operation === "CreateTag")).toHaveLength(2),
+    );
+    await waitFor(() => expect(screen.getByLabelText("New tag")).toHaveValue(""));
     expect(screen.queryByLabelText("Admin password")).not.toBeInTheDocument();
-    expect(screen.queryByText("The backup could not be run.")).not.toBeInTheDocument();
-    expect(requests.filter((operation) => operation === "Backup")).toHaveLength(2);
   });
 
   it("asks again when the Admin Session was ended elsewhere", async () => {
     const user = userEvent.setup();
     const server = installServer("correct horse");
-    renderManage("/manage/backups");
+    renderManage("/manage/tags");
 
-    await user.type(await screen.findByLabelText("Destination"), "/backups/nightly");
-    await user.click(screen.getByRole("button", { name: "Run backup" }));
+    await user.type(await screen.findByLabelText("New tag"), "Noir");
+    await user.click(screen.getByRole("button", { name: "Create tag" }));
     await user.type(await screen.findByLabelText("Admin password"), "correct horse");
     await user.click(screen.getByRole("button", { name: "Unlock" }));
-    await waitFor(() => expect(server.requests).toContain("BackupHistory"));
+    await waitFor(() => expect(screen.getByLabelText("New tag")).toHaveValue(""));
 
     server.endAdminSession();
-    await user.click(screen.getByRole("button", { name: "Load history" }));
+    await user.type(screen.getByLabelText("New tag"), "Western");
+    await user.click(screen.getByRole("button", { name: "Create tag" }));
 
     await user.type(await screen.findByLabelText("Admin password"), "correct horse");
-    expect(screen.getByLabelText("Destination")).toHaveValue("/backups/nightly");
+    expect(screen.getByLabelText("New tag")).toHaveValue("Western");
     await user.click(screen.getByRole("button", { name: "Unlock" }));
-    // The read that was waiting completes; it is not dropped with the old session.
-    expect(await screen.findByRole("button", { name: "Load history" })).toBeEnabled();
+    // The write that was waiting completes; it is not dropped with the old session.
+    await waitFor(() => expect(screen.getByLabelText("New tag")).toHaveValue(""));
+    expect(server.requests.filter((operation) => operation === "CreateTag")).toHaveLength(4);
     expect(screen.queryByLabelText("Admin password")).not.toBeInTheDocument();
   });
 

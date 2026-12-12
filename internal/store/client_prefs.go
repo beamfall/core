@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -134,6 +135,32 @@ func legacySkipIntervalSeconds(value string) (int, bool) {
 		return 0, false
 	}
 	return min(max(n, 5), 300), true
+}
+
+// ProfileLanguagePrefKey is the client preference naming the Profile's chosen
+// interface language as a BCP 47 tag (CORE-2124). Core passes it first to
+// l10n.Negotiate; a value that names no shipped locale is ignored there.
+const ProfileLanguagePrefKey = "profile.language"
+
+// ClientPref returns one stored preference value for the Profile, or "" when
+// none is stored.
+func (s *Store) ClientPref(ctx context.Context, profileID ProfileID, key string) (string, error) {
+	if profileID == "" {
+		return "", ValidationError("profile ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return "", err
+	}
+	var value string
+	err := s.catalogR.QueryRowContext(ctx, `
+		SELECT value FROM profile_client_prefs WHERE profile_id = ? AND key = ?
+	`, profileID, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
 }
 
 // ClientPrefs returns every preference stored for the Profile, ordered by key.

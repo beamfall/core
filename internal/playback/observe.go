@@ -238,7 +238,7 @@ func (ov quirkOverlay) ceilingCause(media store.Media) string {
 // deviceRefusalCause is directPlayRefusalCause under an overlay that carries
 // no viewer ceiling.
 func deviceRefusalCause(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) string {
-	if !slices.Contains(profile.Containers, media.Container) {
+	if !containerMatches(profile.Containers, media.Container) {
 		return PlayReasonContainer
 	}
 	if ov.vetoesVideoPassthrough(media, file, streams) ||

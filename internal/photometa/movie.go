@@ -16,14 +16,22 @@ var xmpUUID = []byte{
 
 var freeBoxType = []byte("free")
 
+// movieFirstBoxes are the box types a QuickTime/MP4 clip can open with: ftyp,
+// or a classic QuickTime top-level atom in a file that predates ftyp.
+var movieFirstBoxes = map[string]bool{
+	"ftyp": true, "moov": true, "mdat": true, "wide": true, "free": true, "skip": true, "pnot": true,
+}
+
 // StripMovie inspects the QuickTime/MP4 clip in src (size bytes) and returns
 // a View that neutralises user-data and metadata boxes (moov/udta, moov/meta,
 // trak/udta, trak/meta, top-level udta/meta and the XMP uuid box) by renaming
 // them "free" and zeroing their payload in place (CORE-4303). Sample data
 // (mdat) and every other box are untouched, and no byte offset moves. It
-// returns (nil, nil) when the bytes do not start with an ftyp box, so the
-// caller serves them unchanged, and an error wrapping ErrMalformed when a
-// recognised container does not parse.
+// returns (nil, nil) when the bytes do not open with an ftyp box or a classic
+// QuickTime top-level atom, so the caller serves them unchanged, and an error
+// wrapping ErrMalformed when a recognised container does not parse or keeps
+// its moov header zlib-compressed (cmov), where its metadata cannot be
+// neutralised in place.
 func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 	head := make([]byte, 8)
 	n, err := src.ReadAt(head, 0)
@@ -31,7 +39,7 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 		return nil, err
 	}
 	head = head[:n]
-	if len(head) < 8 || string(head[4:8]) != "ftyp" {
+	if len(head) < 8 || !movieFirstBoxes[string(head[4:8])] {
 		return nil, nil
 	}
 
@@ -65,6 +73,8 @@ func StripMovie(src io.ReaderAt, size int64) (*View, error) {
 				switch c.typ {
 				case "udta", "meta":
 					targets = append(targets, c)
+				case "cmov":
+					return nil, malformed("clip compressed moov header")
 				case "trak":
 					trakChildren, err := boxes(src, c.body, c.end)
 					if err != nil {

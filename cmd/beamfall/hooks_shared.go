@@ -82,6 +82,7 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 	}
 	if active[photos.PluginID] {
 		hooks.LocalExtractors[photos.PluginID] = []scanpkg.LocalExtractor{photosLocalExtractor{inner: photos.New()}}
+		hooks.HydrationMappers[photos.PluginID] = photosHydrationMapper{}
 		hooks.MigrationSourceFactories[app.MigrationSourceKey{PluginID: photos.PluginID, ImporterID: photos.ImmichImporterID}] = func(_ []string, path string) migrate.Source {
 			return photos.NewImmichSource(path)
 		}
@@ -259,6 +260,57 @@ func (e photosLocalExtractor) ExtractLocal(ctx context.Context, class, root, pat
 		})
 	}
 	return scanpkg.LocalMetadata{Fields: result.Fields, ImpliedMediaFields: result.ImpliedMediaFields, Entities: entities}, nil
+}
+
+// photosHydrationMarkerField is the completion marker the hydration seam
+// requires of every mapper. Photos declares no flag field and its mapper never
+// marks a Media complete: its plan is always empty, because the embedded EXIF,
+// XMP and IPTC values reach Core through the local extractor. The marker only
+// lets a backfill scan visit Media imported before the mapper existed, so
+// their .xmp sidecars are applied once (CORE-0307).
+const photosHydrationMarkerField = "photos-hydrated"
+
+// photosHydrationMapper applies a photo's .xmp sidecar (caption, keywords and
+// rating) at the locked local tier through Core's sidecar seam. The seam
+// records the plugin's xmp-signature field, so an unchanged sidecar is not
+// read again, and the store never changes a value an operator set or locked
+// (CORE-0307).
+type photosHydrationMapper struct{}
+
+func (photosHydrationMapper) MarkerField() string         { return photosHydrationMarkerField }
+func (photosHydrationMapper) ExternalIDSchemes() []string { return nil }
+
+// MapHydration states nothing: photo facts come from the local extractor.
+func (photosHydrationMapper) MapHydration(map[string]string, string) app.HydrationPlan {
+	return app.HydrationPlan{}
+}
+
+// HydratedMediaFields names none, so the scan knows hydration writes no
+// scan-tier Media field here.
+func (photosHydrationMapper) HydratedMediaFields() []string { return nil }
+
+func (photosHydrationMapper) SidecarSignatureField() string { return photos.SidecarSignatureField }
+
+func (photosHydrationMapper) SidecarSignature(path string) (string, error) {
+	return photos.SidecarSignature(path)
+}
+
+// MapSidecar parses the photo's .xmp sidecar: nil when it has none,
+// Unreadable when it cannot be read now. A sidecar's values are text fields
+// the Photos bundle declares.
+func (photosHydrationMapper) MapSidecar(path string) *app.HydrationLocal {
+	sidecar := photos.LocalSidecarHydration(path)
+	if sidecar.Unreadable {
+		return &app.HydrationLocal{Unreadable: true}
+	}
+	if sidecar.Signature == "" {
+		return nil
+	}
+	local := &app.HydrationLocal{Signature: sidecar.Signature}
+	for _, field := range sidecar.MediaFields {
+		local.MediaFields = append(local.MediaFields, store.MediaField{Name: field.Name, Type: store.EntityFieldText, Text: field.Text})
+	}
+	return local
 }
 
 // musicScanParser is the music plugin's parser. It reads the title and year

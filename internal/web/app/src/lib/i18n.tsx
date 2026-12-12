@@ -1,4 +1,12 @@
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { DirectionProvider } from "@/components/ui/astryx-primitives";
 import {
   localeDirection,
@@ -7,6 +15,7 @@ import {
   SOURCE_LOCALE,
   type TextDirection,
 } from "@/l10n/locales";
+import { setRequestLocale } from "@/lib/api";
 import { isCatalogLocale, type Locale, STRINGS, type StringKey } from "@/strings";
 import { expandText } from "@/test/pseudo";
 
@@ -21,7 +30,10 @@ interface I18nValue {
   /** The `lang` and `dir` the document carries for the rendered catalog (CORE-2106). */
   lang: string;
   direction: TextDirection;
-  setLocale: (locale: Locale) => void;
+  /** The language the Profile chose, or null when the browser's languages decide. */
+  chosenLocale: Locale | null;
+  /** Show `locale` and name it to Core; null goes back to the browser's languages. */
+  setLocale: (locale: Locale | null) => void;
   t: (key: StringKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -31,6 +43,16 @@ const FALLBACK_LOCALE = SOURCE_LOCALE as Locale;
 export interface LocalePreference {
   locale: Locale;
   displayLocale: string;
+  chosen?: boolean;
+}
+
+/** The client preference holding a Profile's chosen interface language; Core reads it too. */
+export const INTERFACE_LANGUAGE_PREF_KEY = "profile.language";
+
+/** The offered catalog locale `tag` names exactly, if any (a stored Profile choice). */
+export function offeredLocale(tag: string | undefined): Locale | null {
+  if (!tag) return null;
+  return OFFERED_LOCALE_TAGS.includes(tag) && isCatalogLocale(tag) ? tag : null;
 }
 
 /** Pick the first browser language whose catalog is offered. `offered` defaults to the shared
@@ -262,6 +284,14 @@ export function I18nProvider({
     return resolveBrowserLocalePreference();
   });
 
+  const setLocale = useCallback((locale: Locale | null) => {
+    // Set before the re-render so the next request already names the choice.
+    setRequestLocale(locale ?? undefined);
+    setPreference(
+      locale ? { locale, displayLocale: locale, chosen: true } : resolveBrowserLocalePreference(),
+    );
+  }, []);
+
   const value = useMemo<I18nValue>(() => {
     const table = STRINGS[preference.locale] ?? STRINGS[FALLBACK_LOCALE];
     // CORE-2106: the pseudo-rtl build (`vite build --mode pseudo-rtl`) renders the source
@@ -275,6 +305,7 @@ export function I18nProvider({
       displayLocale: preference.displayLocale,
       lang,
       direction: localeDirection(lang),
+      chosenLocale: preference.chosen ? preference.locale : null,
       setLocale,
       t: (key, vars) => {
         const raw = table[key] ?? STRINGS[FALLBACK_LOCALE][key] ?? String(key);
@@ -288,7 +319,7 @@ export function I18nProvider({
         return pseudoRTL ? `\u202E${text}\u202C` : text;
       },
     };
-  }, [preference]);
+  }, [preference, setLocale]);
 
   // The document's language and direction follow the rendered catalog, so the browser picks
   // fonts, hyphenation and the bidi base direction, and logical CSS mirrors the layout.
@@ -304,10 +335,6 @@ export function I18nProvider({
       <DirectionProvider direction={value.direction}>{children}</DirectionProvider>
     </I18nContext.Provider>
   );
-
-  function setLocale(locale: Locale) {
-    setPreference({ locale, displayLocale: locale });
-  }
 }
 
 export function useI18n(): I18nValue {

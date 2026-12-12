@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { LOCALE_DECLARATION } from "@/l10n/locales";
 import { Advanced, AdvancedSettingsSwitch } from "@/lib/advancedSettings";
 import {
   fetchClientPrefs,
@@ -34,7 +35,7 @@ import {
   type MetadataAttribution,
   setClientPref,
 } from "@/lib/graphql";
-import { useT } from "@/lib/i18n";
+import { offeredLocale, useI18n, useT } from "@/lib/i18n";
 import { useRegister } from "@/lib/register";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { SCHEME_PREFERENCES, type SchemePreference } from "@/lib/theme/runtime";
@@ -75,6 +76,15 @@ import { applySpoilerPref } from "../lib/spoilerGuard";
 // Trim silence, skip interval and downstream audio are Advanced (CORE-1117): the
 // header's switch shows them, and each stays visible while it is not at its
 // default, so a setting in force is never out of sight.
+const LANGUAGE_DEVICE = "device";
+const OFFERED_LANGUAGES = LOCALE_DECLARATION.locales.filter((l) => l.status === "shipped");
+
+// A language is named in itself, so a reader can find their own in any interface language.
+function languageLabel(value: string, t: ReturnType<typeof useT>): string {
+  const entry = OFFERED_LANGUAGES.find((l) => l.tag === value);
+  return entry ? entry.nativeName : t("settingsLanguageDevice");
+}
+
 export function ProfileSettingsPage() {
   const t = useT();
   const { session, profiles, refreshProfiles } = useSession();
@@ -83,6 +93,7 @@ export function ProfileSettingsPage() {
   const profile = profiles.find((p) => p.id === profileID);
   const managed = session?.profile === "managed";
   const { schemePreference, setSchemePreference, preset, setPreset } = useRegister();
+  const { chosenLocale, setLocale } = useI18n();
 
   const [prefs, setPrefs] = useState<ViewerPreferences | null>(null);
   const [launchState, setLaunchState] = useState<LaunchExperiencePref | null>(null);
@@ -297,6 +308,33 @@ export function ProfileSettingsPage() {
                     {THEME_PRESETS.map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         {t(p.nameKey as StringKey)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {/* Interface language (CORE-2124): roams with the Profile through profile.language,
+                  and Core renders its own text in it. */}
+              <div className="settings-row flex items-center justify-between gap-4">
+                <Label htmlFor="settings-language">{t("settingsLanguageLabel")}</Label>
+                <Select
+                  value={chosenLocale ?? LANGUAGE_DEVICE}
+                  onValueChange={(v) => {
+                    const previous = chosenLocale;
+                    const next = offeredLocale(v as string);
+                    setLocale(next);
+                    void persist(PREF_KEYS.interfaceLanguage, next ?? "", {}).then((saved) => {
+                      if (!saved) setLocale(previous);
+                    });
+                  }}
+                >
+                  <SelectTrigger id="settings-language" className="w-44">
+                    <SelectValue>{(v: string) => languageLabel(v, t)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[LANGUAGE_DEVICE, ...OFFERED_LANGUAGES.map((l) => l.tag)].map((tag) => (
+                      <SelectItem key={tag} value={tag}>
+                        {languageLabel(tag, t)}
                       </SelectItem>
                     ))}
                   </SelectContent>

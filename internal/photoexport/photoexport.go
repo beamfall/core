@@ -281,7 +281,7 @@ func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (Man
 			return ManifestItem{}, err
 		}
 		if strip {
-			if plain, err = stripPhoto(plain); err != nil {
+			if plain, err = stripPhoto(plain, f.PartRole); err != nil {
 				return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
 			}
 		}
@@ -342,11 +342,17 @@ func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, 
 }
 
 // stripPhoto returns plain without its location and device metadata, or plain
-// itself for a format photometa leaves unchanged. A recognised image that does
-// not parse fails the export rather than being written with its metadata, the
-// same refusal the media byte route makes.
-func stripPhoto(plain []byte) ([]byte, error) {
-	view, err := photometa.Strip(bytes.NewReader(plain), int64(len(plain)))
+// itself for a format photometa leaves unchanged. A Live Photo's motion clip
+// (partRole motion) goes through the QuickTime/MP4 strip (CORE-4303), every
+// other file through the still one. A recognised container that does not parse
+// fails the export rather than being written with its metadata, the same
+// refusal the media byte route makes.
+func stripPhoto(plain []byte, partRole string) ([]byte, error) {
+	strip := photometa.Strip
+	if partRole == store.PartRoleMotion {
+		strip = photometa.StripMovie
+	}
+	view, err := strip(bytes.NewReader(plain), int64(len(plain)))
 	if err != nil {
 		return nil, fmt.Errorf("strip photo metadata: %w", err)
 	}

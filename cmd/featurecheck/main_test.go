@@ -1186,3 +1186,30 @@ func TestRecordReleaseRatchetCannotRunWithRatchetCheck(t *testing.T) {
 		t.Fatalf("run() code = %d, want 2\nstderr:\n%s", code, stderr.String())
 	}
 }
+
+func TestScanMarkersSkipsNestedLaneWorktrees(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string) {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("// feature:live-feature\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a_test.go")
+	write(".wt-cl-1/stale_test.go")
+	proven, _ := scanMarkers(scanJob{dir: root, ext: "_test.go", targets: []string{"server"}})
+	if !proven["server"]["live-feature"] {
+		t.Fatalf("the checkout's own test did not prove its marker: %v", proven)
+	}
+	write2 := filepath.Join(root, "a_test.go")
+	if err := os.Remove(write2); err != nil {
+		t.Fatal(err)
+	}
+	proven, _ = scanMarkers(scanJob{dir: root, ext: "_test.go", targets: []string{"server"}})
+	if proven["server"]["live-feature"] {
+		t.Fatalf("a nested lane worktree proved a marker: %v", proven)
+	}
+}
