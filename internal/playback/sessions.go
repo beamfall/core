@@ -2377,6 +2377,11 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			if !live {
 				return nil, ErrSessionEvicted
 			}
+			if errors.Is(pending.err, ErrSourceEnded) && requested >= 0 && !s.beyondSourceEnd(session, rung, requested) {
+				// The starter's source end is for its own segment: this request is
+				// earlier than the bound, so it proceeds on its own (CORE-2722).
+				continue
+			}
 			if pending.err != nil && !errors.Is(pending.err, context.Canceled) && !errors.Is(pending.err, context.DeadlineExceeded) {
 				return nil, pending.err
 			}
