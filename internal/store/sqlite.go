@@ -4567,7 +4567,17 @@ func (s *Store) updateMediaMetadataSQL(ctx context.Context, id MediaID, metadata
 	if metadata.Source == MutationSourceAI {
 		return s.updateAIMediaMetadataSQL(ctx, id, metadata)
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	// An Encrypted Library's Media lives in that Library's own catalog plane.
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	// The encrypted plane has no media_sort_title table, so refuse the sort
+	// title rather than fail the whole edit mid-transaction or drop it silently.
+	if plane.encrypted && metadata.SortTitle != nil {
+		return ValidationError("sort title is not supported for encrypted libraries")
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -4669,7 +4679,11 @@ func derefInt(p *int) any {
 }
 
 func (s *Store) updateAIMediaMetadataSQL(ctx context.Context, id MediaID, metadata MediaMetadata) error {
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
