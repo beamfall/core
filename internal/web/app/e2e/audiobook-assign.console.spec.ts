@@ -1,6 +1,4 @@
 import type { Page } from "@playwright/test";
-import { ADMIN_PASSWORD, CSRF_HEADER } from "./lib/harness";
-import { harnessState } from "./lib/spec";
 import { expect, test } from "./lib/test";
 
 // CORE-3138 smoke: the audiobook assign tools on the item metadata page against
@@ -66,27 +64,6 @@ async function mockAudiobook(page: Page, mocks: Mocks) {
     await route.fulfill({ json: { data: responses[operation] } });
   });
 }
-
-// The item page needs an Admin Session. Open one for this browser's cookies and
-// end it afterward so later specs start as a manager without one.
-test.beforeEach(async ({ page }) => {
-  test.skip(!harnessState().adminAvailable, "needs the harness admin password");
-  await page.request.post("/api/graphql", {
-    headers: { [CSRF_HEADER]: "1" },
-    data: {
-      query:
-        "mutation V($password: String!) { verifyAdminSession(password: $password) { active } }",
-      variables: { password: ADMIN_PASSWORD },
-    },
-  });
-});
-
-test.afterEach(async ({ page }) => {
-  await page.request.post("/api/graphql", {
-    headers: { [CSRF_HEADER]: "1" },
-    data: { query: "mutation { endAdminSession { active } }" },
-  });
-});
 
 const part = (mediaID: string, name: string, ordinal: number) => ({
   mediaID,
