@@ -1,0 +1,12 @@
+- [x] OpenSpec change for CORE-4051
+- [x] List controls: search, sort, reason filter, near-threshold one-click rule (pure helpers + unit tests)
+- [x] Page: full-height list, multi-select, bulk match with preview, bulk hide, j/k/Enter navigation
+- [x] Page: batch progress bar and result summary; "Hide all records" with "Nothing is deleted"
+- [x] Group panel: one-line reason, best candidate with "Match all N", disclosure for search, catalog ID and per-file choices
+- [x] Group panel: exits for keep as personal video, move to another library or type, ignore this folder
+- [x] Strings in en, fr, de, es, pt
+- [x] Playwright spec against stubbed queue responses
+- [ ] Visual baselines at mobile and desktop widths (recorded on the landing run)
+- [ ] Undo after bulk match or hide, persistent personal/ignored state and in-place move (need server fields; see proposal gaps)
+- [ ] Run the gate (make gate)
+- [ ] Archive the change after landing

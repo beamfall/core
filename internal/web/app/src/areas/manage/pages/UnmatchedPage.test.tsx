@@ -359,7 +359,7 @@ describe("UnmatchedPage", () => {
     await user.click(screen.getByRole("button", { name: "Match all 3" }));
     await waitFor(() => expect(fixMatch).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: /The Thing.*1 item/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Clear queue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Hide all records" })).toBeDisabled();
     vi.mocked(fixMatch).mockResolvedValue({
       id: "media-part-2",
       title: "The Outsider",
@@ -388,7 +388,7 @@ describe("UnmatchedPage", () => {
     await waitFor(() => expect(fixMatch).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(fetchUnmatchedQueuePages).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "Match all 3" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Hide all 3" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ignore this folder" })).toBeDisabled();
     reload(queue([below]));
     await screen.findByRole("button", { name: "Apply + pin" });
     expect(fixMatch).toHaveBeenCalledTimes(3);
@@ -513,7 +513,7 @@ describe("UnmatchedPage", () => {
     ).toBeVisible();
   });
 
-  it("hides one item, or the whole group after a confirm", async () => {
+  it("hides one item, or ignores the whole folder after a confirm", async () => {
     const user = userEvent.setup();
     renderPage();
     await openedOnGroup();
@@ -521,18 +521,18 @@ describe("UnmatchedPage", () => {
     await user.click(screen.getByRole("button", { name: "Hide: Part 2" }));
     expect(dismissUnmatched).toHaveBeenCalledWith("media-part-2");
 
-    await user.click(await screen.findByRole("button", { name: "Hide all 3" }));
+    await user.click(await screen.findByRole("button", { name: "Ignore this folder" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/nothing is deleted/)).toBeVisible();
+    expect(within(dialog).getByText(/Nothing is deleted/)).toBeVisible();
     expect(dismissUnmatched).toHaveBeenCalledTimes(1);
-    await user.click(within(dialog).getByRole("button", { name: "Hide all 3" }));
+    await user.click(within(dialog).getByRole("button", { name: "Ignore this folder" }));
     await waitFor(() => expect(dismissUnmatched).toHaveBeenCalledTimes(4));
   });
 
-  // A partially failed Clear queue reloads from the server: rows the server
-  // already dismissed disappear, the row it refused stays, and the error is
-  // named — local state is never trusted over the server's answer.
-  it("reloads the queue from the server when Clear queue partially fails", async () => {
+  // A partially failed Hide all records reloads from the server: rows the
+  // server already dismissed disappear, the row it refused stays, and the
+  // summary names it — local state is never trusted over the server's answer.
+  it("reloads the queue from the server when Hide all records partially fails", async () => {
     const user = userEvent.setup();
     vi.mocked(dismissUnmatched).mockImplementation(async (mediaID) => {
       if (mediaID === "media-thing") throw new Error("refused");
@@ -541,14 +541,15 @@ describe("UnmatchedPage", () => {
     renderPage();
     await openedOnGroup();
 
-    await user.click(screen.getByRole("button", { name: "Clear queue" }));
+    expect(screen.getByText("Nothing is deleted")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Hide all records" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/4 items/)).toBeVisible();
     vi.mocked(fetchUnmatchedQueuePages).mockResolvedValue(queue([below]));
-    await user.click(within(dialog).getByRole("button", { name: "Clear queue" }));
+    await user.click(within(dialog).getByRole("button", { name: "Hide all records" }));
 
     await waitFor(() => expect(dismissUnmatched).toHaveBeenCalledTimes(4));
-    expect(await screen.findByText("Could not load unmatched records.")).toBeVisible();
+    expect(await screen.findByText("Hid 3 of 4. Failed: The Thing 2011")).toBeVisible();
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /3 items/ })).not.toBeInTheDocument(),
     );
