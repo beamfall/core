@@ -32,7 +32,8 @@ func TestMultiSegmentArgsSnapshot(t *testing.T) {
 		out = append(out, clientMetadataStripArgs()...)
 		return append(out,
 			"-output_ts_offset", "12", "-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
-			"-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", "-start_number", "3",
+			"-hls_segment_type", "fmp4", "-hls_segment_options", "movflags=+frag_discont",
+			"-hls_fmp4_init_filename", "init.mp4", "-start_number", "3",
 			"-protocol_whitelist", "unix", "-hls_flags", "independent_segments",
 			"-hls_segment_filename", dir+"/seg%05d.m4s", "--", dir+"/live.m3u8",
 		)
