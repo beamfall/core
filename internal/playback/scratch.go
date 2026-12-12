@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -132,11 +130,11 @@ func NewSessionsInDir(transcoder Transcoder, scratchDir string, now func() time.
 	if err != nil {
 		return nil, err
 	}
-	lock, err := openScratchFile(dir, unix.O_RDONLY|unix.O_DIRECTORY)
+	lock, err := openScratchFile(dir, scratchOpenReadDir)
 	if err != nil {
 		return nil, err
 	}
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err = lockScratchRoot(lock); err != nil {
 		_ = lock.Close()
 		return nil, fmt.Errorf("lock transcode scratch %q: %w", dir, err)
 	}
@@ -191,7 +189,7 @@ func unlockScratchRoot(lock *os.File) error {
 	// An unrelated child can briefly inherit the open file description
 	// between fork and exec. Unlock explicitly so a completed Close makes
 	// the root available even while that descriptor is still in transit.
-	return errors.Join(unix.Flock(int(lock.Fd()), unix.LOCK_UN), lock.Close())
+	return errors.Join(unlockScratchFile(lock), lock.Close())
 }
 
 // ScratchDir returns the resolved root the manager locked at construction.

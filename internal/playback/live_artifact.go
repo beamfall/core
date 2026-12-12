@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/encderiv"
-	"golang.org/x/sys/unix"
 )
 
 // LiveArtifact owns a directory reference for the selected session. Its caller
@@ -210,7 +209,7 @@ func (a *LiveArtifact) OpenPlain() (ArtifactFile, fs.FileInfo, error) {
 		mediaDir := a.manager.sessionMediaDir(a.session)
 		file, stat, err := a.session.openArtifactIn(mediaDir, path)
 		info = stat
-		if errors.Is(err, fs.ErrInvalid) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+		if errors.Is(err, fs.ErrInvalid) || errors.Is(err, errScratchSymlinkLoop) || errors.Is(err, errScratchNotDir) {
 			err = errors.Join(fs.ErrNotExist, err)
 		}
 		return file, err
@@ -247,7 +246,7 @@ func (h *hlsSession) artifactRelativePathIn(root, path string) (string, error) {
 			return "", err
 		}
 		if !info.IsDir() {
-			return "", &os.PathError{Op: "open", Path: dir, Err: unix.ENOTDIR}
+			return "", &os.PathError{Op: "open", Path: dir, Err: errScratchNotDir}
 		}
 	}
 	return rel, nil
@@ -255,14 +254,6 @@ func (h *hlsSession) artifactRelativePathIn(root, path string) (string, error) {
 
 func (h *hlsSession) artifactRelativePath(path string) (string, error) {
 	return h.artifactRelativePathIn(h.mediaDir(), path)
-}
-
-func openScratchFile(path string, flags int) (*os.File, error) {
-	fd, err := unix.Open(path, flags|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	return os.NewFile(uintptr(fd), path), nil
 }
 
 // openArtifactIn opens a confined artifact, from segment memory when the
@@ -291,7 +282,7 @@ func (h *hlsSession) openDiskArtifactIn(root, path string) (*os.File, fs.FileInf
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := openScratchFile(filepath.Join(root, rel), unix.O_RDONLY)
+	f, err := openScratchFile(filepath.Join(root, rel), scratchOpenRead)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -311,7 +302,7 @@ func (h *hlsSession) openArtifact(path string) (ArtifactFile, fs.FileInfo, error
 }
 
 func (h *hlsSession) readRungIn(root, rung string) ([]os.DirEntry, error) {
-	dir, err := openScratchFile(filepath.Join(root, rung), unix.O_RDONLY|unix.O_DIRECTORY)
+	dir, err := openScratchFile(filepath.Join(root, rung), scratchOpenReadDir)
 	if err != nil {
 		return nil, err
 	}

@@ -15,8 +15,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // Media upload sessions (CORE-3192) stage an admin's uploaded file in a
@@ -214,11 +212,10 @@ func (s *Store) CreateMediaUpload(ctx context.Context, libraryID LibraryID, file
 	if open >= MaxMediaUploadSessions {
 		return MediaUpload{}, ValidationError("too many open uploads")
 	}
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(staging, &stat); err != nil {
+	free, err := freeDiskBytes(staging)
+	if err != nil {
 		return MediaUpload{}, err
 	}
-	free := int64(stat.Bavail) * int64(stat.Bsize) //nolint:gosec // block counts fit int64 on supported filesystems
 	if free-reserved-size < mediaUploadMinFreeBytes {
 		return MediaUpload{}, ValidationError("not enough free space for this upload")
 	}
@@ -672,11 +669,11 @@ func admitUploadIntoDir(dir *os.Root, part, name string) error {
 		return err
 	}
 	defer dirFile.Close()
-	linkErr := unix.Linkat(unix.AT_FDCWD, part, int(dirFile.Fd()), name, 0) //nolint:gosec // descriptors fit int
+	linkErr := linkUploadAt(part, dirFile, name)
 	if linkErr == nil {
 		return nil
 	}
-	if !errors.Is(linkErr, unix.EXDEV) && !mediaUploadLinkUnavailable(linkErr) {
+	if !errors.Is(linkErr, syscall.EXDEV) && !mediaUploadLinkUnavailable(linkErr) {
 		return &os.LinkError{Op: "link", Old: part, New: name, Err: linkErr}
 	}
 	src, err := os.Open(part) // #nosec G304 -- part is a validated upload id under the staging dir
@@ -693,8 +690,8 @@ func admitUploadIntoDir(dir *os.Root, part, name string) error {
 }
 
 func mediaUploadLinkUnavailable(err error) bool {
-	return errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENOSYS) ||
-		errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES)
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOSYS) ||
+		errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
 }
 
 func publishMediaUploadTemp(dir *os.Root, tmp, name string) error {
@@ -707,7 +704,7 @@ func publishMediaUploadTemp(dir *os.Root, tmp, name string) error {
 	}
 	defer fd.Close()
 	err = renameMediaUploadNoReplace(int(fd.Fd()), tmp, name) //nolint:gosec // descriptors fit int
-	if !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EINVAL) {
+	if !errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) && !errors.Is(err, syscall.EINVAL) {
 		return err
 	}
 	return publishMediaUploadOverReservation(dir, tmp, name)

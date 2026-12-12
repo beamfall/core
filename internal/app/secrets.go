@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/beamfall/core/internal/libencrypt"
@@ -556,10 +555,8 @@ func sameVolume(a, b string) bool {
 	aInfo, aErr := os.Stat(a)
 	bInfo, bErr := os.Stat(b)
 	if aErr == nil && bErr == nil {
-		aStat, aOK := aInfo.Sys().(*syscall.Stat_t)
-		bStat, bOK := bInfo.Sys().(*syscall.Stat_t)
-		if aOK && bOK {
-			return aStat.Dev == bStat.Dev
+		if same, ok := sameDevice(aInfo, bInfo); ok {
+			return same
 		}
 	}
 	rel, err := filepath.Rel(a, b)
