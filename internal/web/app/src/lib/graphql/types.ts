@@ -679,6 +679,16 @@ export interface ClientPref {
   value: string;
 }
 
+/**
+ * One of the Profile's saved themes (graph.ThemeInfo, ADR-0231 D6): the document as authored
+ * (compacted JSON) and whether theme.selected names it.
+ */
+export interface ProfileTheme {
+  themeID: string;
+  document: string;
+  selected: boolean;
+}
+
 /** One of the calling Profile's Mutes (graph.MyMuteInfo). Kind is entity, tag or media. */
 export interface MuteInfo {
   kind: string;

@@ -156,6 +156,10 @@ beforeEach(() => {
     setSchemePreference: vi.fn(),
     preset: "beamfall",
     setPreset: vi.fn(),
+    accent: "",
+    setAccent: vi.fn(),
+    savedTheme: null,
+    setSavedTheme: vi.fn(),
     applyThemeDocument: vi.fn(),
   });
   vi.mocked(useSession).mockReturnValue({

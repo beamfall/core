@@ -95,6 +95,44 @@ describe("RegisterProvider theme seam", () => {
     expect(api.preset).toBe("tide");
   });
 
+  it("layers the accent over the preset and remembers it on this device (CORE-1184)", () => {
+    mount();
+    const expected = resolveAppearance({ preset: "moss", accent: "#3366cc" });
+    if (isThemeRejection(expected)) throw new Error("accent rejected");
+    act(() => api.setPreset("moss"));
+    act(() => api.setAccent("#3366CC"));
+    expect(api.accent).toBe("#3366cc");
+    expect(role("dark", "accent")).toBe(expected.dark.accent);
+    expect(role("dark", "accent")).not.toBe(
+      THEME_PRESETS.find((p) => p.id === "moss")?.dark.accent,
+    );
+    expect(loadAppearance()).toEqual({ scheme: "dark", preset: "moss", accent: "#3366cc" });
+    act(() => api.setAccent("not-a-colour"));
+    expect(api.accent).toBe("#3366cc");
+    act(() => api.setAccent(""));
+    expect(role("dark", "accent")).toBe(THEME_PRESETS.find((p) => p.id === "moss")?.dark.accent);
+    expect(loadAppearance()).toEqual({ scheme: "dark", preset: "moss" });
+  });
+
+  it("shows a saved theme over the preset, falls back on a bad one, and a preset clears it", () => {
+    mount();
+    const document = JSON.stringify({
+      schema_version: 3,
+      color_overrides: { dark: { accent: "#e07a5f" }, light: { accent: "#e07a5f" } },
+    });
+    act(() => api.setSavedTheme({ id: "t1", document }));
+    expect(role("dark", "accent")).toBe("#e07a5f");
+    expect(loadAppearance().saved).toEqual({ id: "t1", document });
+
+    act(() => api.setSavedTheme({ id: "t2", document: "{not json" }));
+    expect(role("dark", "accent")).toBe(THEME_PRESETS[0].dark.accent);
+
+    act(() => api.setSavedTheme({ id: "t1", document }));
+    act(() => api.setPreset("tide"));
+    expect(api.savedTheme).toBeNull();
+    expect(role("dark", "accent")).toBe(THEME_PRESETS.find((p) => p.id === "tide")?.dark.accent);
+  });
+
   it("applies a theme document without a reload and keeps it on rejection", () => {
     mount();
     let result: ReturnType<typeof api.applyThemeDocument> | undefined;
