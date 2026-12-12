@@ -116,6 +116,16 @@ const AUDIO_CANDIDATES: AudioCodecCandidate[] = [
     file: "audio/flac",
   },
   { codec: "mp3", contentType: "audio/mpeg", maxChannels: 2, source: "file", file: "audio/mpeg" },
+  // Lossless codecs Safari plays as bare files; without them an ALAC or PCM
+  // track is transcoded even where the audio element could play it (CORE-1636).
+  {
+    codec: "alac",
+    contentType: 'audio/mp4; codecs="alac"',
+    maxChannels: 2,
+    source: "file",
+    file: 'audio/mp4; codecs="alac"',
+  },
+  { codec: "pcm", contentType: "audio/wav", maxChannels: 2, source: "file", file: "audio/wav" },
   {
     codec: "vorbis",
     contentType: 'audio/ogg; codecs="vorbis"',
@@ -136,6 +146,7 @@ const CONTAINER_CANDIDATES: ContainerCandidate[] = [
   { container: "flac", contentType: "audio/flac" },
   { container: "ogg", contentType: "audio/ogg" },
   { container: "wav", contentType: "audio/wav" },
+  { container: "aiff", contentType: "audio/aiff" },
 ];
 
 const PROBE_HEIGHT_1080 = 1080;
