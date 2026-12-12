@@ -598,10 +598,10 @@ func TestEntityItemsSourceBrowseRules(t *testing.T) {
 	)
 	filter := LibraryFilter{AllLibraries: true}
 	query := SourceQuery{Kind: "entity-items", EntityKind: "maker", Home: true,
-		EntityBrowseSources: map[string][]EntityBrowseSource{"shelf": {
+		EntityBrowseRules: map[string]map[string][]EntityBrowseSource{"shelf": {"maker": {
 			{Relation: "box-maker", FromKind: "box"},
 			{Relation: "credit", ExcludeMediaRelation: "contains"},
-		}},
+		}}},
 	}
 	if got, want := sourceItemIDs(mustSourceItems(t, st, filter, query)), []MediaID{"group-maker", "loose-credit", "other-maker", "unbound-maker"}; !slices.Equal(got, want) {
 		t.Fatalf("entity shelf = %v, want %v", got, want)
@@ -643,10 +643,10 @@ func TestEntityItemsSourceBrowseRuleAttributeValue(t *testing.T) {
 	}
 	relateEntities(t, st, EntityRelation{FromEntityID: "unroled", Name: "credited-on", ToMediaID: book.ID})
 	query := SourceQuery{Kind: "entity-items", EntityKind: "person", Home: true,
-		EntityBrowseSources: map[string][]EntityBrowseSource{"shelf": {
+		EntityBrowseRules: map[string]map[string][]EntityBrowseSource{"shelf": {"person": {
 			{Relation: "credited-on", Attribute: "role", Value: "author"},
 			{Relation: "credited-on", Attribute: "role"},
-		}},
+		}}},
 	}
 	if got, want := sourceItemIDs(mustSourceItems(t, st, LibraryFilter{AllLibraries: true}, query)), []MediaID{"author", "both", "unroled"}; !slices.Equal(got, want) {
 		t.Fatalf("authors = %v, want %v", got, want)

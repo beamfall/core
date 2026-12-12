@@ -901,9 +901,11 @@ type SourceQuery struct {
 	// EntityFieldFilters AND-composes registered, Filterable Entity field
 	// equality predicates for an "entity-items" query. Ignored by other kinds.
 	EntityFieldFilters []EntityField
-	// EntityBrowseSources gives each Library plugin's eligible sources for
-	// EntityKind. Libraries without a rule keep their existing eligibility.
-	EntityBrowseSources map[string][]EntityBrowseSource
+	// EntityBrowseRules gives each Library plugin's eligible sources by Entity
+	// kind. The store applies the rules for the effective EntityKind wherever
+	// it reads entity-items, including the Source a smart Collection decodes
+	// (CORE-2779). Libraries without a rule keep their existing eligibility.
+	EntityBrowseRules map[string]map[string][]EntityBrowseSource
 	// EntityID scopes an "entity-media" query to one context Entity (the
 	// detail view's entity); required for that kind, empty for the rest.
 	EntityID EntityID
@@ -5101,6 +5103,7 @@ func (s *Store) smartCollectionSourceItemsLocked(ctx context.Context, filter Lib
 	}
 	source.LibraryID = collection.LibraryID
 	source.ProfileID = query.ProfileID
+	source.EntityBrowseRules = query.EntityBrowseRules
 	return s.sourceItemsForKind(ctx, filter, source, limit, offset)
 }
 

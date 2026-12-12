@@ -38,15 +38,14 @@ func (s *Store) entityItemsSelection(query SourceQuery, visible []LibraryID, enc
 	var browse strings.Builder
 	switch {
 	case encrypted:
-		predicate, sourceArgs := entityBrowseSourceSQL(query.EntityBrowseSources[pluginID])
+		predicate, sourceArgs := entityBrowseSourceSQL(query.EntityBrowseRules[pluginID][query.EntityKind])
 		if predicate != "" {
 			browse.WriteString(" AND " + predicate)
 			args = append(args, sourceArgs...)
 		}
-	case len(query.EntityBrowseSources) > 0:
-		joins = ` JOIN library l ON l.id = e.library_id` + joins
-		for _, pluginID := range slices.Sorted(maps.Keys(query.EntityBrowseSources)) {
-			predicate, sourceArgs := entityBrowseSourceSQL(query.EntityBrowseSources[pluginID])
+	default:
+		for _, pluginID := range slices.Sorted(maps.Keys(query.EntityBrowseRules)) {
+			predicate, sourceArgs := entityBrowseSourceSQL(query.EntityBrowseRules[pluginID][query.EntityKind])
 			if predicate == "" {
 				continue
 			}
@@ -54,6 +53,9 @@ func (s *Store) entityItemsSelection(query SourceQuery, visible []LibraryID, enc
 			browse.WriteString(` AND (l.plugin_id IS NOT ? OR ` + predicate + `)`)
 			args = append(args, pluginID)
 			args = append(args, sourceArgs...)
+		}
+		if browse.Len() > 0 {
+			joins = ` JOIN library l ON l.id = e.library_id` + joins
 		}
 	}
 	return `
