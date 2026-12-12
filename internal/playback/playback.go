@@ -476,6 +476,11 @@ type CaptionTrack struct {
 	SDH            bool   `json:"sdh,omitempty"`
 	VisualImpaired bool   `json:"visualImpaired,omitempty"`
 	Commentary     bool   `json:"commentary,omitempty"`
+	// Managed marks a subtitle the server downloaded into its managed subtitle
+	// store (CORE-3103) rather than a file beside the media. ManagedName is the
+	// "file" POST /api/media/subtitle-remove takes to remove it (CORE-4481).
+	Managed     bool   `json:"managed,omitempty"`
+	ManagedName string `json:"managedName,omitempty"`
 }
 
 // AudioTrack is one audio stream of the negotiated file as surfaced in
@@ -3093,14 +3098,19 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 			}
 			base = "/api/media/sidecar/" + token + "/"
 		}
-		tracks = append(tracks, CaptionTrack{
+		track := CaptionTrack{
 			ID:       sidecarCaptionID(suffix, sc.RelPath),
 			URL:      fmt.Sprintf("%s%s.%s", base, SidecarKey(sc.RelPath), sidecarDeliveryExt(sc.Format, grant.SidecarRawASS)),
 			Format:   sc.Format,
 			Language: sc.Language,
 			Forced:   sc.Forced,
 			SDH:      sc.SDH,
-		})
+		}
+		if sc.Managed() {
+			track.Managed = true
+			track.ManagedName = sc.RelPath
+		}
+		tracks = append(tracks, track)
 	}
 	return tracks, unrenderable, nil
 }

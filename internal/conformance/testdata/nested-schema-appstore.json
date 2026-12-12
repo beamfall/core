@@ -23892,6 +23892,16 @@
                     "optional": true
                   },
                   {
+                    "name": "managed",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "managedName",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "sdh",
                     "kind": "scalar",
                     "optional": true
@@ -23935,6 +23945,16 @@
                 },
                 {
                   "name": "language",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "managed",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "managedName",
                   "kind": "scalar",
                   "optional": true
                 },
@@ -24106,6 +24126,16 @@
                   "optional": true
                 },
                 {
+                  "name": "managed",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "managedName",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "sdh",
                   "kind": "scalar",
                   "optional": true
@@ -24149,6 +24179,16 @@
               },
               {
                 "name": "language",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "managed",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "managedName",
                 "kind": "scalar",
                 "optional": true
               },
@@ -59874,6 +59914,12 @@
   {
     "field": "retryofflinepack",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "id",
+        "kind": "string"
+      }
+    ],
     "children": [
       {
         "name": "bytesReady",
@@ -60122,6 +60168,12 @@
   {
     "field": "revokeofflinepack",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "id",
+        "kind": "string"
+      }
+    ],
     "children": [
       {
         "name": "bytesReady",
@@ -79400,6 +79452,22 @@
   {
     "field": "syncofflinepackprogress",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "bytesReady",
+        "kind": "int",
+        "optional": true
+      },
+      {
+        "name": "bytesTotal",
+        "kind": "int",
+        "optional": true
+      },
+      {
+        "name": "id",
+        "kind": "string"
+      }
+    ],
     "children": [
       {
         "name": "bytesReady",

@@ -601,6 +601,15 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "mediaID", Kind: "string"},
 		{Name: "partOrdinal", Kind: "int"},
 	},
+	// CORE-4478: the offline pack lifecycle mutations publish their pack id,
+	// so consumers need no unrecorded-argument workaround for them.
+	"revokeofflinepack": {{Name: "id", Kind: "string"}},
+	"retryofflinepack":  {{Name: "id", Kind: "string"}},
+	"syncofflinepackprogress": {
+		{Name: "bytesReady", Kind: "int", Optional: true},
+		{Name: "bytesTotal", Kind: "int", Optional: true},
+		{Name: "id", Kind: "string"},
+	},
 	"issuewatchpartyjoincode": {
 		{Name: "partyID", Kind: "string"},
 		{Name: "ttlSeconds", Kind: "int", Optional: true},

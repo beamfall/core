@@ -1039,10 +1039,8 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"restoretag": {
 		{Name: "tagID", Kind: "string"},
 	},
-	"retentionrules": {},
-	"retryofflinepack": {
-		{Name: "id", Kind: "string"},
-	},
+	"retentionrules":   {},
+	"retryofflinepack": fieldArguments["retryofflinepack"],
 	"reveal": {
 		{Name: "pin", Kind: "string"},
 	},
@@ -1063,9 +1061,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"issueofflinepackdownloadgrant": fieldArguments["issueofflinepackdownloadgrant"],
 	"joinwatchpartybycode":          fieldArguments["joinwatchpartybycode"],
 	"revokewatchpartyjoincode":      fieldArguments["revokewatchpartyjoincode"],
-	"revokeofflinepack": {
-		{Name: "id", Kind: "string"},
-	},
+	"revokeofflinepack":             fieldArguments["revokeofflinepack"],
 	"rewrapencryptedlibrary": {
 		{Name: "libraryID", Kind: "string"},
 		{Name: "passphrase", Kind: "string", Optional: true},
@@ -1558,11 +1554,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "pin", Kind: "string", Optional: true},
 		{Name: "profileID", Kind: "string"},
 	},
-	"syncofflinepackprogress": {
-		{Name: "bytesReady", Kind: "int", Optional: true},
-		{Name: "bytesTotal", Kind: "int", Optional: true},
-		{Name: "id", Kind: "string"},
-	},
+	"syncofflinepackprogress": fieldArguments["syncofflinepackprogress"],
 	"tagassignments": {
 		{Name: "targetID", Kind: "string"},
 		{Name: "targetType", Kind: "string"},
