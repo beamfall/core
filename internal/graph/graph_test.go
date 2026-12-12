@@ -6039,7 +6039,9 @@ func (s trendingSearcher) TrendingFeeds(ctx context.Context, region, language st
 func TestTrendingFeedsValidatesLocaleDedupesAndGatesRole(t *testing.T) {
 	handler := newTestHandler(t)
 	var gotRegion, gotLang string
+	trenderCalls := 0
 	handler.SetFeedSearcher(trendingSearcher{fn: func(_ context.Context, region, language string) ([]FeedTrendingResult, error) {
+		trenderCalls++
 		gotRegion, gotLang = region, language
 		return []FeedTrendingResult{
 			{Title: "A", FeedURL: "https://feeds.example.com/a.xml", Source: TrendingSourceIndex},
@@ -6062,6 +6064,17 @@ func TestTrendingFeedsValidatesLocaleDedupesAndGatesRole(t *testing.T) {
 		map[string]any{"region": " CA ", "language": "KA"}, "trendingFeeds", &results)
 	if gotRegion != "us" || gotLang != "en" {
 		t.Fatalf("region/language = %q/%q, want us/en for non-ASCII or padded input", gotRegion, gotLang)
+	}
+
+	// A managed (child) profile on a viewer device is refused, and the
+	// searcher is never reached for it (CORE-3583).
+	callsBefore := trenderCalls
+	resp := postGraphJSON(t, handler, authorizeManaged, `query { trendingFeeds { title } }`, nil)
+	if len(resp.Errors) == 0 || !strings.Contains(resp.Errors[0].Message, "adult profile or manager role required") {
+		t.Fatalf("managed-profile trendingFeeds errors = %+v, want the role denial", resp.Errors)
+	}
+	if trenderCalls != callsBefore {
+		t.Fatalf("trender called %d times for the denied request, want 0", trenderCalls-callsBefore)
 	}
 }
 
