@@ -25,7 +25,7 @@ import {
 import { isSpoilerCandidate, useSpoilerGuard } from "../lib/spoilerGuard";
 import { useLiveSearch, useSearchShortcut } from "../lib/useLiveSearch";
 import {
-  navTitleFor,
+  navTitleState,
   type PlayerNavState,
   playQueueOf,
   queueWindow,
@@ -111,7 +111,7 @@ export function HeaderSearch() {
   function activate(cell: Cell) {
     const { item } = cell;
     if (cell.play) {
-      const state: PlayerNavState = { title: navTitleFor(identity, item.title) };
+      const state: PlayerNavState = { ...navTitleState(identity, item.title) };
       // A one-item queue still goes, so it ends an earlier Play all queue.
       if (identity && queue.length > 0) {
         const windowed = queueWindow(queue, item.id);
@@ -125,7 +125,7 @@ export function HeaderSearch() {
       navigate(searchRowOpenPath(item), {
         state:
           item.kind === "media"
-            ? { title: navTitleFor(identity, item.title) }
+            ? navTitleState(identity, item.title)
             : entityLinkState(item, identity),
       });
     }

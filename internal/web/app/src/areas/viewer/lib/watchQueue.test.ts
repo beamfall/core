@@ -5,6 +5,8 @@ import {
   dispatchAddToQueueToActivePlayer,
   fullCatalogQueueFor,
   listsPlaysAlone,
+  navTitleFor,
+  navTitleState,
   newStartID,
   pinActiveCatalogQueue,
   playQueueOf,
@@ -77,7 +79,26 @@ describe("watchQueue (CORE-1143)", () => {
         "v",
       ),
     ).toEqual({ title: undefined, queue: [{ id: "a", title: "A" }], queueIdentity: "v" });
-    expect(readPlayerNavState({ title: "Song" }, "v")).toEqual({ title: "Song", queue: undefined });
+    expect(readPlayerNavState({ title: "Song", titleIdentity: "v" }, "v")).toEqual({
+      title: "Song",
+      titleIdentity: "v",
+      queue: undefined,
+    });
+  });
+
+  it("drops a title written for another viewer identity, or with none (CORE-0975)", () => {
+    expect(
+      readPlayerNavState({ title: "Secret", titleIdentity: "revealed" }, "locked").title,
+    ).toBeUndefined();
+    expect(readPlayerNavState({ title: "Secret" }, "v").title).toBeUndefined();
+    expect(readPlayerNavState({ title: "Secret", queueIdentity: "v" }, "v").title).toBeUndefined();
+    expect(readPlayerNavState({ title: "Secret", titleIdentity: "v" }, null).title).toBeUndefined();
+    expect(readPlayerNavState({ title: "", titleIdentity: "v" }, "v").title).toBeUndefined();
+
+    expect(navTitleState("v", "Song")).toEqual({ title: "Song", titleIdentity: "v" });
+    expect(navTitleState(null, "Song")).toEqual({});
+    expect(navTitleState("v", "")).toEqual({});
+    expect(navTitleFor(null, "Song")).toBeUndefined();
   });
 
   it("drops a queue listed for another viewer identity, or with none", () => {
@@ -127,8 +148,9 @@ describe("start tracks in nav state (CORE-2442)", () => {
       { mediaID: "m1", audioIndex: 1.5, captionID: 4 },
       { mediaID: "m1", versionID: null },
     ]) {
-      expect(readPlayerNavState({ title: "T", tracks }, "v")).toEqual({
+      expect(readPlayerNavState({ title: "T", titleIdentity: "v", tracks }, "v")).toEqual({
         title: "T",
+        titleIdentity: "v",
         queue: undefined,
       });
     }

@@ -21,7 +21,8 @@ MSG
   exit 1
 fi
 
-tmp="$(mktemp -d "$root/.ffmpeg-tonemap.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+tmp="$(mktemp -d "${tmp_base%/}/beamfall-ffmpeg-tonemap.XXXXXX")"
 container="beamfall-ffmpeg-tonemap-$$"
 image="beamfall-ffmpeg-runtime:tonemap-$$"
 
@@ -43,14 +44,24 @@ trap 'exit 129' HUP
 docker buildx build --load --quiet --platform "linux/$arch" --target ffmpeg-runtime \
   --tag "$image" --file "$root/Dockerfile" "$root" >/dev/null
 
-CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-  go test -c -tags tonemap_conformance ./internal/ffmpeg -o "$tmp/ffmpeg.test"
+(
+  cd "$root"
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+    go test -c -tags tonemap_conformance ./internal/ffmpeg -o "$tmp/ffmpeg.test"
+)
 
-docker run --rm --name "$container" --platform "linux/$arch" \
-  --volume "$tmp/ffmpeg.test:/work/ffmpeg.test:ro" \
+# Stage the test binary via `docker cp` instead of a host bind mount: VM-backed
+# Docker contexts (such as Colima on macOS) do not share /private/tmp with the
+# guest VM, so a bind mount from a /private/tmp worktree arrives as an empty
+# directory (exit 126). `docker cp` streams over the Docker API and works from
+# any host path (CORE-0962).
+docker create --name "$container" --platform "linux/$arch" \
   --env BEAMFALL_FFMPEG_CONFORMING=1 \
   "$image" /work/ffmpeg.test \
     -test.run '^TestProductionToneMapChainRunsOrIsRefused$' \
     -test.count=1 \
     -test.timeout=90s \
-    -test.v
+    -test.v >/dev/null
+
+docker cp "$tmp/." "$container:/work"
+docker start --attach "$container"

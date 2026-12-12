@@ -98,7 +98,7 @@ import {
   consumeStagedPlayNext,
   fullCatalogQueueFor,
   insertQueueNext,
-  navTitleFor,
+  navTitleState,
   type PlayQueueItem,
   pinActiveCatalogQueue,
   type QueuePlacementAction,
@@ -1015,7 +1015,7 @@ function FeaturePlayer({
       const state = musicProfile
         ? { selectPartyTitle }
         : {
-            title: navTitleFor(identity, title),
+            ...navTitleState(identity, title),
             skipPrePlay: true,
             selectPartyTitle,
             ...(catalogQueue

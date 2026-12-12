@@ -1099,7 +1099,13 @@ case "$*" in
   info) [ "$MOCK_DOCKER" != no-daemon ] ;;
   "buildx version") [ "$MOCK_DOCKER" != no-buildx ] ;;
   "version --format {{.Server.Arch}}") printf 'arm64\n' ;;
-  "buildx build --load "* | "run --rm "* | "rm -f "* | "image rm -f "*) ;;
+  "buildx build --load "* | "create --name "* | "rm -f "* | "image rm -f "*) ;;
+  "cp "*)
+    [ "$#" -eq 3 ] && [[ "$2" == */. ]] && [ -f "${2%/.}/ffmpeg.test" ] && [[ "$3" == *:/work ]]
+    ;;
+  "start --attach "*)
+    exit "${MOCK_DOCKER_START_RC:-0}"
+    ;;
   *) exit 97 ;;
 esac
 EOF
@@ -1167,8 +1173,60 @@ PATH="$TMP/docker-bin:$PATH" MOCK_DOCKER=yes MOCK_DOCKER_LOG="$TMP/tonemap-docke
   || fail "standalone tone-map script did not use Buildx with DOCKER_BUILDKIT=0"
 grep -Eq '^buildx build --load .*--target ffmpeg-runtime ' "$TMP/tonemap-docker.log" \
   || fail "standalone script did not load the Buildx image"
-grep -Eq '^run --rm .*beamfall-ffmpeg-runtime:tonemap-' "$TMP/tonemap-docker.log" \
-  || fail "standalone script did not run the loaded image"
+grep -Eq '^create --name beamfall-ffmpeg-tonemap-[0-9]+ .*beamfall-ffmpeg-runtime:tonemap-[0-9]+ /work/ffmpeg\.test ' "$TMP/tonemap-docker.log" \
+  || fail "standalone script did not create a container for the loaded image"
+grep -Eq '^cp .*/\. beamfall-ffmpeg-tonemap-[0-9]+:/work$' "$TMP/tonemap-docker.log" \
+  || fail "standalone script did not copy the test binary into /work"
+grep -Eq '^start --attach beamfall-ffmpeg-tonemap-[0-9]+$' "$TMP/tonemap-docker.log" \
+  || fail "standalone script did not attach and start the container"
+grep -Eq '^rm -f beamfall-ffmpeg-tonemap-[0-9]+$' "$TMP/tonemap-docker.log" \
+  || fail "standalone script did not clean up the created container"
+grep -Eq '^image rm -f beamfall-ffmpeg-runtime:tonemap-[0-9]+$' "$TMP/tonemap-docker.log" \
+  || fail "standalone script did not clean up the loaded image"
+if grep -Eq '(^| )(--volume|-v|--mount)([= ]|$)' "$TMP/tonemap-docker.log"; then
+  fail "standalone script must stage ffmpeg.test via docker cp, not a host bind mount (CORE-0962)"
+fi
+
+# CORE-0962: a worktree under /private/tmp must succeed without host bind mounts
+# (Colima mounts /private/tmp files as empty directories) and leave no scratch
+# directory in the worktree.
+(
+  wt_base="$TMP"
+  if [ -d /private/tmp ] && [ -w /private/tmp ]; then
+    wt_base=/private/tmp
+  fi
+  wt="$(mktemp -d "$wt_base/beamfall-tonemap-wt.XXXXXX")"
+  trap 'rm -rf "$wt"' EXIT
+  mkdir -p "$wt/tools/gate"
+  cp "$ROOT/tools/gate/ffmpeg-tonemap-conforming.sh" "$wt/tools/gate/ffmpeg-tonemap-conforming.sh"
+  : >"$wt/Dockerfile"
+  : >"$TMP/tonemap-docker.log"
+  PATH="$TMP/docker-bin:$PATH" MOCK_DOCKER=yes MOCK_DOCKER_LOG="$TMP/tonemap-docker.log" \
+    "$wt/tools/gate/ffmpeg-tonemap-conforming.sh" >"$TMP/tonemap-standalone.log" 2>&1 \
+    || fail "tone-map script failed from a worktree under $wt_base"
+  if grep -Eq '(^| )(--volume|-v|--mount)([= ]|$)' "$TMP/tonemap-docker.log"; then
+    fail "tone-map script used a host bind mount from $wt_base"
+  fi
+  grep -Eq '^cp .*/\. beamfall-ffmpeg-tonemap-[0-9]+:/work$' "$TMP/tonemap-docker.log" \
+    || fail "tone-map script from $wt_base did not copy the test binary into /work"
+  grep -Eq '^start --attach beamfall-ffmpeg-tonemap-[0-9]+$' "$TMP/tonemap-docker.log" \
+    || fail "tone-map script from $wt_base did not start the container"
+  if [ -n "$(find "$wt" -maxdepth 1 -name '.ffmpeg-tonemap.*')" ]; then
+    fail "tone-map script left a staging directory inside the worktree"
+  fi
+)
+
+# Non-zero exit from the container must propagate and still clean up.
+: >"$TMP/tonemap-docker.log"
+if PATH="$TMP/docker-bin:$PATH" MOCK_DOCKER=yes MOCK_DOCKER_START_RC=1 \
+  MOCK_DOCKER_LOG="$TMP/tonemap-docker.log" \
+  "$ROOT/tools/gate/ffmpeg-tonemap-conforming.sh" >"$TMP/tonemap-standalone.log" 2>&1; then
+  fail "standalone tone-map script masked a failing container exit code"
+fi
+grep -Eq '^rm -f beamfall-ffmpeg-tonemap-[0-9]+$' "$TMP/tonemap-docker.log" \
+  || fail "standalone script did not clean up the container after a test failure"
+grep -Eq '^image rm -f beamfall-ffmpeg-runtime:tonemap-[0-9]+$' "$TMP/tonemap-docker.log" \
+  || fail "standalone script did not clean up the image after a test failure"
 
 # The scope above is sound only while the conformance binary is built from
 # internal/ffmpeg and its subpackages alone (with the tonemap_conformance tag
