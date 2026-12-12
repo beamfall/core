@@ -67,6 +67,10 @@ type LibrarySetupFieldInfo struct {
 	Secret      bool                       `json:"secret"`
 	Advanced    bool                       `json:"advanced"`
 	VisibleWhen *LibrarySetupConditionInfo `json:"visibleWhen,omitempty"`
+	// Credential presents a secret field the plugin declares as an API
+	// credential (CORE-4277): where it is kept and whether it is set, never
+	// its value.
+	Credential *LibrarySetupCredentialInfo `json:"credential,omitempty"`
 }
 
 // LibrarySetupOptionInfo is one choice of a select field.
@@ -129,7 +133,7 @@ func (h *Handler) libraryTypes(scope auth.Scope) []LibraryTypeInfo {
 			continue
 		}
 		for _, spec := range sdk.EffectiveLibraryTypes(bundle) {
-			infos = append(infos, libraryTypeInfo(string(id), spec))
+			infos = append(infos, libraryTypeInfo(string(id), spec, h.setupCredentialInfo))
 		}
 	}
 	return infos
@@ -149,7 +153,7 @@ func (h *Handler) pluginStoreSensitive(id plugin.ID, bundle plugin.Bundle) bool 
 	return false
 }
 
-func libraryTypeInfo(pluginID string, spec sdk.LibraryTypeSpec) LibraryTypeInfo {
+func libraryTypeInfo(pluginID string, spec sdk.LibraryTypeSpec, credential func(sdk.LibrarySetupField) *LibrarySetupCredentialInfo) LibraryTypeInfo {
 	fields := make([]LibrarySetupFieldInfo, 0, len(spec.Setup.Fields))
 	for _, field := range spec.Setup.Fields {
 		info := LibrarySetupFieldInfo{
@@ -164,6 +168,7 @@ func libraryTypeInfo(pluginID string, spec sdk.LibraryTypeSpec) LibraryTypeInfo 
 			Search:      field.Search,
 			Secret:      field.IsSecret(),
 			Advanced:    field.Advanced,
+			Credential:  credential(field),
 		}
 		if !info.Secret {
 			info.Default = field.Default
@@ -225,6 +230,9 @@ type librarySetupPlan struct {
 	// applyInput is the setup without its secret fields, for the plugin's
 	// optional applier.
 	applyInput sdk.LibrarySetupInput
+	// serverCredentials are the server credentials the setup entered,
+	// stored before the Library is created (CORE-4277).
+	serverCredentials []librarySetupCredential
 }
 
 // librarySetupFeed is one address of a feed type's url-list field.
@@ -279,7 +287,12 @@ func (h *Handler) planLibrarySetup(ctx context.Context, scope auth.Scope, plugin
 		return nil, err
 	}
 	input := sdk.LibrarySetupInput{Folders: roots, Values: values}
-	if err := sdk.ValidateLibrarySetupInput(spec.Setup, input); err != nil {
+	// Validators see a blank server credential as the stored one (CORE-4277).
+	checked, credentials, pairRefusals, err := h.resolveServerSetupCredentials(spec.Setup, input)
+	if err != nil {
+		return nil, err
+	}
+	if err := sdk.ValidateLibrarySetupInput(spec.Setup, checked); err != nil {
 		var refused *sdk.LibrarySetupError
 		if errors.As(err, &refused) {
 			return nil, setupRefusedError(sdk.SanitizeLibrarySetupRefusals(spec.Setup, refused.Refusals))
@@ -288,7 +301,13 @@ func (h *Handler) planLibrarySetup(ctx context.Context, scope auth.Scope, plugin
 	}
 	plan := &librarySetupPlan{spec: spec, familyScope: familyScope}
 	consumed := map[string]bool{}
-	var refusals []sdk.LibrarySetupRefusal
+	refusals := pairRefusals
+	// A server credential is kept in the server credential store.
+	for _, field := range spec.Setup.Fields {
+		if serverSetupCredential(field) {
+			consumed[field.Name] = true
+		}
+	}
 	switch {
 	case spec.Setup.Kind == sdk.LibrarySetupProvider && h.pluginDeclaresLiveSource(pluginID):
 		if h.liveSourceConfigs == nil {
@@ -347,12 +366,15 @@ func (h *Handler) planLibrarySetup(ctx context.Context, scope auth.Scope, plugin
 	if len(refusals) > 0 {
 		return nil, setupRefusedError(sdk.SanitizeLibrarySetupRefusals(spec.Setup, refusals))
 	}
+	// The validator sees a blank server credential as the stored one
+	// (CORE-4277), and runs before anything is stored.
 	if validator, ok := h.librarySetupHooks[pluginID].(sdk.LibrarySetupValidator); ok {
-		if refused := validator.ValidateLibrarySetup(ctx, spec.ID, input); len(refused) > 0 {
+		if refused := validator.ValidateLibrarySetup(ctx, spec.ID, checked); len(refused) > 0 {
 			return nil, setupRefusedError(sdk.SanitizeLibrarySetupRefusals(spec.Setup, refused))
 		}
 	}
 	plan.applyInput = input.NonSecret(spec.Setup)
+	plan.serverCredentials = credentials
 	return plan, nil
 }
 

@@ -17,7 +17,9 @@ import (
 	"github.com/beamfall/core/internal/app"
 	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/graph"
+	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
+	feeds "github.com/beamfall/plugin-podcasts"
 )
 
 type mapSecrets map[string]string
@@ -601,6 +603,16 @@ func TestTrendingFeedsLiveServerOverHTTP(t *testing.T) {
 		}
 		if lastPILang.Load() != "fr" || lastPIKey.Load() != "live-key" || lastCookie.Load() != "" {
 			t.Fatalf("unexpected PI request metadata lang=%v key=%v cookie=%v", lastPILang.Load(), lastPIKey.Load(), lastCookie.Load())
+		}
+		// Startup moved the pair from the old unscoped refs to the podcasts
+		// plugin's scoped refs (CORE-4277).
+		for _, ref := range []string{indexCredentialKeyRef, indexCredentialSecretRef} {
+			if _, err := os.Stat(filepath.Join(secretsDir, ref)); !os.IsNotExist(err) {
+				t.Fatalf("unscoped %s still present: %v", ref, err)
+			}
+			if _, err := os.Stat(filepath.Join(secretsDir, plugin.ScopedCredentialRef(feeds.Bundle().ID, ref))); err != nil {
+				t.Fatalf("scoped %s missing: %v", ref, err)
+			}
 		}
 	})
 

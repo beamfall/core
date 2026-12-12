@@ -377,7 +377,7 @@ func validateInventoryAdditions(executable, staged []Bundle) error {
 			}
 		}
 	}
-	return nil
+	return validateSetupCredentialRefClaims(executable, staged)
 }
 
 func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
