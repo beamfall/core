@@ -260,7 +260,7 @@ describe("visual rotation and switch settings (CORE-2234)", () => {
 
   it("offers the rotation row for a rotation and the transition rows while a visual shows", () => {
     vi.stubGlobal("WebGL2RenderingContext", class {});
-    vi.stubGlobal("OfflineAudioContext", class {});
+    vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
     render(
       <I18nProvider initialLocale="en">

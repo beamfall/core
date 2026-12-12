@@ -48,12 +48,11 @@ func TestVersionMergeUndoQueuePlanSettlesAtRestart(t *testing.T) {
 				}
 			}
 			// The events side of the undo: plan and move in one transaction.
-			var entryID string
-			var addedAtMS int64
-			if err := st.eventsR.QueryRowContext(ctx, `SELECT entry_id, added_at_ms FROM play_queue WHERE profile_id = 'profile-default'`).Scan(&entryID, &addedAtMS); err != nil {
-				t.Fatal(err)
+			entries, err := st.myQueueRows(ctx, "profile-default")
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("queue rows = %+v err=%v, want the one survivor", entries, err)
 			}
-			move := queueMove{Profile: "profile-default", AddedAtMS: addedAtMS, EntryID: entryID}
+			move := queueMove{Profile: "profile-default", AddedAtMS: timeToMillis(entries[0].AddedAt), EntryID: entries[0].ID}
 			from, to := keep, drop
 			if tc.catalogCommit {
 				from, to = drop, keep

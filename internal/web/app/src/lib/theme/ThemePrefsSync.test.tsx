@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/graphql/viewer", () => ({
   fetchClientPrefs: mocks.fetchClientPrefs,
+}));
+vi.mock("@/lib/graphql/themes", () => ({
   fetchThemes: mocks.fetchThemes,
 }));
 vi.mock("@/lib/register", () => ({

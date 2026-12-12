@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { fetchClientPrefs, fetchThemes } from "@/lib/graphql/viewer";
+import { fetchThemes } from "@/lib/graphql/themes";
+import { fetchClientPrefs } from "@/lib/graphql/viewer";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
 import { isAccent, isPresetId, THEME_PREF_KEYS } from "./runtime";

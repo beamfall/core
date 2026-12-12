@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import {
@@ -21,6 +22,12 @@ import { ProfileSettingsPage } from "./ProfileSettingsPage";
 vi.mock("@/components/chrome/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+
+const THEME_TIMES = {
+  createdAt: "2026-12-01T00:00:00Z",
+  updatedAt: "2026-12-01T00:00:00Z",
+  repairs: [],
+};
 
 vi.mock("@/lib/graphql", () => ({
   fetchClientPrefs: vi.fn(),
@@ -83,11 +90,13 @@ async function showAdvanced(user: ReturnType<typeof userEvent.setup>) {
 
 function renderPage() {
   return render(
-    <I18nProvider>
-      <RegisterProvider>
-        <ProfileSettingsPage />
-      </RegisterProvider>
-    </I18nProvider>,
+    <MemoryRouter>
+      <I18nProvider>
+        <RegisterProvider>
+          <ProfileSettingsPage />
+        </RegisterProvider>
+      </I18nProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -336,8 +345,9 @@ describe("ProfileSettingsPage", () => {
             color_overrides: { dark: { accent: "#e07a5f" }, light: { accent: "#e07a5f" } },
           }),
           selected: false,
+          ...THEME_TIMES,
         },
-        { themeID: "t2", document: '{"schema_version":3}', selected: false },
+        { themeID: "t2", document: '{"schema_version":3}', selected: false, ...THEME_TIMES },
       ]);
       vi.mocked(setClientPref).mockResolvedValue(undefined as never);
       renderPage();
@@ -584,11 +594,13 @@ describe("ProfileSettingsPage", () => {
 
     setProfileKind("adult", "p2");
     view.rerender(
-      <I18nProvider>
-        <RegisterProvider>
-          <ProfileSettingsPage />
-        </RegisterProvider>
-      </I18nProvider>,
+      <MemoryRouter>
+        <I18nProvider>
+          <RegisterProvider>
+            <ProfileSettingsPage />
+          </RegisterProvider>
+        </I18nProvider>
+      </MemoryRouter>,
     );
 
     await act(async () => {
