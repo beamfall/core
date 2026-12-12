@@ -25,15 +25,19 @@ async function mockAudiobook(page: Page, mocks: Mocks) {
     const operation = /^(?:query|mutation) (\w+)/.exec(body.query)?.[1] ?? "";
     if (operation === "Libraries" || operation === "Media") {
       // Keep the seeded item and library, relabelled as an audiobook.
-      const response = await route.fetch();
-      const json = (await response.json()) as { data?: Record<string, any> };
+      // The test can finish while a refetch is in flight; the page is gone then.
+      const json = await route
+        .fetch()
+        .then((response) => response.json() as Promise<{ data?: Record<string, any> }>)
+        .catch(() => null);
+      if (!json) return;
       if (operation === "Libraries") {
         for (const library of json.data?.libraries ?? []) library.pluginID = "audiobook";
       } else if (json.data?.media) {
         json.data.media.credits = mocks.credits;
         libraryID = String(json.data.media.libraryID ?? "");
       }
-      await route.fulfill({ json });
+      await route.fulfill({ json }).catch(() => {});
       return;
     }
     const responses: Record<string, object> = {
@@ -61,7 +65,7 @@ async function mockAudiobook(page: Page, mocks: Mocks) {
     if (body.query.startsWith("mutation")) {
       mocks.writes.push({ operation, variables: body.variables ?? {} });
     }
-    await route.fulfill({ json: { data: responses[operation] } });
+    await route.fulfill({ json: { data: responses[operation] } }).catch(() => {});
   });
 }
 
