@@ -1,10 +1,15 @@
-import { routeSyntheticAlbum, type SyntheticTrack } from "./lib/synthetic-audio";
+import {
+  routeSyntheticAlbum,
+  type SyntheticTrack,
+  syntheticStreamURL,
+} from "./lib/synthetic-audio";
 import { expect, test } from "./lib/test";
 
 // The audio stage's Oscillux visualizer (CORE-1309), in a real browser behind
 // the real server's CSP: the wasm core compiles, the visual draws through the
 // present pass and the flash limiter, and the picture moves while the track
-// plays. Headless Chromium draws WebGL on SwiftShader unless it is given the
+// plays. The analysis hears the playing element (CORE-2209), so the track is
+// fetched once, by the element, and never again for analysis. Headless Chromium draws WebGL on SwiftShader unless it is given the
 // GPU, and the visualizer refuses a software context (see
 // audio-visualizer-software-player.spec.ts), so this file runs on the GPU.
 // The player projects' testMatch (/player\.spec\.ts/) picks this file up.
@@ -28,6 +33,16 @@ test("an audio item plays with an Oscillux visual in the stage", async ({ page }
     if (message.text().startsWith("visualizer:")) problems.push(message.text());
   });
   page.on("pageerror", (error) => problems.push(error.message));
+  // Every read of the track: the element's own, as media, and any other. A
+  // media read that resumes past byte 0 continues the element's one fetch.
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname !== syntheticStreamURL(TRACK)) return;
+    const range = request.headers().range ?? "";
+    if (request.resourceType() !== "media" || !range || range.startsWith("bytes=0-")) {
+      reads.push(`${request.resourceType()} ${range}`);
+    }
+  });
   await routeSyntheticAlbum(page, [TRACK]);
   await page.goto(`/web/watch/${TRACK.id}`);
   await expect(page.getByRole("heading", { name: TRACK.title, level: 2 })).toBeVisible();
@@ -54,4 +69,6 @@ test("an audio item plays with an Oscillux visual in the stage", async ({ page }
   expect(first.equals(second)).toBe(false);
   await test.info().attach("visual", { body: second, contentType: "image/png" });
   expect(problems).toEqual([]);
+  expect(reads).toHaveLength(1);
+  expect(reads[0]).toMatch(/^media /);
 });
