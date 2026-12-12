@@ -170,6 +170,13 @@ func WithLocale(ctx context.Context, locale string) context.Context {
 	return context.WithValue(ctx, localeKey{}, locale)
 }
 
+// Fixed returns the locale WithLocale stored on ctx, or "" when none was set
+// or the locale is still to be negotiated by WithPreference.
+func Fixed(ctx context.Context) string {
+	locale, _ := ctx.Value(localeKey{}).(string)
+	return locale
+}
+
 // WithPreference returns ctx whose locale is negotiated on first use from the
 // stored profile preference, then acceptLanguage (CORE-2124). preference runs
 // at most once, and only when something renders server text, so a request

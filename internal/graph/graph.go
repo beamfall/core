@@ -7638,7 +7638,13 @@ func (h *Handler) withProfileLocale(r *http.Request, scope auth.Scope) context.C
 	if h.store == nil || scope.ProfileID == "" {
 		return ctx
 	}
-	return l10n.WithPreference(ctx, r.Header.Get("Accept-Language"), func() string {
+	// A locale already fixed on the request (the server's Accept-Language
+	// negotiation) stands in for the header, so it is not lost here.
+	accept := r.Header.Get("Accept-Language")
+	if fixed := l10n.Fixed(ctx); fixed != "" {
+		accept = fixed
+	}
+	return l10n.WithPreference(ctx, accept, func() string {
 		value, err := h.store.ClientPref(ctx, scope.ProfileID, store.ProfileLanguagePrefKey)
 		if err != nil {
 			slog.Debug("profile language preference unreadable", "error", err)
