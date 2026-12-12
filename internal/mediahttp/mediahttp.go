@@ -2159,7 +2159,7 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 // a Live Photo's motion Part, the still one otherwise (CORE-4303). Every byte
 // route of an image-class Media picks its strip here, plaintext and Encrypted
 // Library alike, so the motion clip cannot fall through to the still parser,
-// which serves a movie unchanged.
+// which serves a QuickTime clip unchanged.
 func photoStripper(file store.MediaFile) func(io.ReaderAt, int64) (*photometa.View, error) {
 	if file.PartRole == store.PartRoleMotion {
 		return photometa.StripMovie
