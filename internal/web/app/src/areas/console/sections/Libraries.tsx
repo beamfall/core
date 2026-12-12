@@ -55,6 +55,7 @@ import {
   fetchPlugins,
   fetchSchedules,
   fetchSkipDetectionEnabled,
+  fetchSonicAnalysisEnabled,
   fetchTrashedLibraries,
   fetchWatcherStatus,
   restoreLibrary,
@@ -65,6 +66,7 @@ import {
   setScheduleEnabled,
   setScheduleTrigger,
   setSkipDetectionEnabled,
+  setSonicAnalysisEnabled,
 } from "@/lib/graphql";
 import type {
   FolderEntryInfo,
@@ -235,6 +237,7 @@ function LibraryCard({
   library,
   plugins,
   skipDetectionEnabled,
+  sonicAnalysis,
   revealed,
   watcher,
   scanSchedule,
@@ -244,6 +247,8 @@ function LibraryCard({
   library: LibraryInfo;
   plugins: PluginSummary[];
   skipDetectionEnabled: boolean;
+  /** The sonic-analysis toggle; unavailable until the server reports an analyser. */
+  sonicAnalysis: { enabled: boolean; available: boolean };
   /** Changing a Library's restriction needs a revealed session (CORE-2463). */
   revealed: boolean;
   watcher?: WatcherStatusInfo;
@@ -402,6 +407,11 @@ function LibraryCard({
 
   async function toggleSkipDetection(enabled: boolean) {
     await setSkipDetectionEnabled(library.id, enabled);
+    onChanged();
+  }
+
+  async function toggleSonicAnalysis(enabled: boolean) {
+    await setSonicAnalysisEnabled(library.id, enabled);
     onChanged();
   }
 
@@ -620,6 +630,14 @@ function LibraryCard({
                   onChange={(c) => void toggleSkipDetection(c)}
                 />
                 <SettingRow
+                  label={t("sonicAnalysisLabel")}
+                  help={t(sonicAnalysis.available ? "sonicAnalysisTip" : "sonicAnalysisUnavailable")}
+                  setting="console.libraries.sonicAnalysis"
+                  checked={sonicAnalysis.enabled}
+                  disabled={!sonicAnalysis.available}
+                  onChange={(c) => void toggleSonicAnalysis(c)}
+                />
+                <SettingRow
                   label={t("libraryRestrictedLabel")}
                   help={t(revealed ? "libraryRestrictedHelp" : "libraryRestrictedNeedsUnlock")}
                   tip="libraryRestrictedTip"
@@ -694,6 +712,7 @@ export function Libraries() {
   const libs = useAsync(fetchLibraries);
   const plugins = useAsync(fetchPlugins);
   const skipDetection = useAsync(fetchSkipDetectionEnabled);
+  const sonicAnalysis = useAsync(fetchSonicAnalysisEnabled);
   const watchers = useAsync(fetchWatcherStatus);
   const schedules = useAsync(fetchSchedules);
   const trashed = useAsync(fetchTrashedLibraries);
@@ -788,6 +807,7 @@ export function Libraries() {
   const skipDetectionByLibrary = new Map(
     (skipDetection.data ?? []).map((info) => [info.libraryID, info.enabled]),
   );
+  const sonicByLibrary = new Map((sonicAnalysis.data ?? []).map((info) => [info.libraryID, info]));
 
   return (
     <Section
@@ -894,12 +914,14 @@ export function Libraries() {
                 library={library}
                 plugins={pluginList}
                 skipDetectionEnabled={skipDetectionByLibrary.get(library.id) ?? false}
+                sonicAnalysis={sonicByLibrary.get(library.id) ?? { enabled: false, available: false }}
                 revealed={revealed}
                 watcher={watchers.data?.find((w) => w.libraryID === library.id)}
                 scanSchedule={schedules.data?.find((s) => s.id === `scan:${library.id}`)}
                 onChanged={() => {
                   void refreshLibraries();
                   void skipDetection.refresh();
+                  void sonicAnalysis.refresh();
                 }}
                 onDeleted={() => void onLibraryDeleted(library)}
               />
