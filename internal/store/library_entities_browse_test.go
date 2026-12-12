@@ -165,6 +165,8 @@ func TestLibraryEntitiesBrowseFilters(t *testing.T) {
 		"until 1990":   {LibraryBrowseQuery{YearTo: 1990}, []string{"Delta"}},
 		"uhd":          {LibraryBrowseQuery{Quality: QualityTierUHD}, []string{"Alpha"}},
 		"720p":         {LibraryBrowseQuery{Quality: QualityTierHD720}, []string{"Alpha"}},
+		"uhd or 720p":  {LibraryBrowseQuery{Qualities: []string{QualityTierUHD, QualityTierHD720}}, []string{"Alpha"}},
+		"year ranges":  {LibraryBrowseQuery{YearRanges: []LibraryBrowseYearRange{{From: 1990, To: 2005}, {To: 1990}}}, []string{"Alpha", "Delta"}},
 		"rating":       {LibraryBrowseQuery{MinRating: 6}, []string{"Beta"}},
 		"media group":  {LibraryBrowseQuery{EntityFilters: []EntityFilter{{Kind: "genre", Name: "Rock"}}}, []string{"Beta"}},
 		"direct group": {LibraryBrowseQuery{EntityFilters: []EntityFilter{{Kind: "genre", Name: "Jazz"}}}, []string{"Delta"}},

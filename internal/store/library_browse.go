@@ -92,6 +92,12 @@ type LibraryBrowseQuery struct {
 	YearTo   int
 	// Quality is "" or one QualityTier* resolution bucket.
 	Quality string
+	// Qualities and YearRanges are the multi-select forms of Quality and
+	// YearFrom/YearTo (CORE-1219): an item stays when it matches any listed
+	// tier or any listed range, and each list composes by AND with the other
+	// filters. Each holds at most LibraryBrowseMaxMulti values.
+	Qualities  []string
+	YearRanges []LibraryBrowseYearRange
 	// MinRating keeps only Media the requesting Profile rated at least this
 	// high (1..ItemRatingMax); 0 applies no rating filter.
 	MinRating int
@@ -120,6 +126,35 @@ type LibraryBrowseQuery struct {
 	PhotoStacks bool
 	Limit       int
 	Offset      int
+}
+
+// LibraryBrowseMaxMulti bounds each multi-value browse filter list.
+const LibraryBrowseMaxMulti = 16
+
+// LibraryBrowseYearRange is one inclusive release-year range (a decade is
+// 2010..2019); 0 leaves a side open.
+type LibraryBrowseYearRange struct {
+	From int
+	To   int
+}
+
+// validLibraryBrowseMulti rejects multi-value lists over the bound or naming
+// an unknown tier or an inverted range.
+func validLibraryBrowseMulti(query LibraryBrowseQuery) error {
+	if len(query.Qualities) > LibraryBrowseMaxMulti || len(query.YearRanges) > LibraryBrowseMaxMulti {
+		return ValidationError("too many browse filter values")
+	}
+	for _, quality := range query.Qualities {
+		if quality == "" || !ValidLibraryBrowseQuality(quality) {
+			return ValidationError("unknown quality tier")
+		}
+	}
+	for _, r := range query.YearRanges {
+		if r.From < 0 || r.To < 0 || (r.To > 0 && r.From > r.To) {
+			return ValidationError("invalid year range")
+		}
+	}
+	return nil
 }
 
 // LibraryBrowseFacets are the filter values present in the Library's visible
@@ -259,6 +294,9 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 // path, so a test can compare the two.
 func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query LibraryBrowseQuery, dateSQL bool) (LibraryBrowseResult, error) {
 	empty := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}, Dates: []LibraryBrowseDate{}}
+	if err := validLibraryBrowseMulti(query); err != nil {
+		return empty, err
+	}
 	filter, ok := narrowLibraryFilter(filter, query.LibraryID)
 	if !ok {
 		return empty, nil
@@ -904,6 +942,14 @@ func libraryBrowseMatches(c libraryBrowseCandidate, query LibraryBrowseQuery) bo
 	}
 	// An un-probed item (height 0) has no known tier, so it matches no quality.
 	if query.Quality != "" && (c.height <= 0 || QualityTierForHeight(c.height) != query.Quality) {
+		return false
+	}
+	if len(query.Qualities) > 0 && (c.height <= 0 || !slices.Contains(query.Qualities, QualityTierForHeight(c.height))) {
+		return false
+	}
+	if len(query.YearRanges) > 0 && !slices.ContainsFunc(query.YearRanges, func(r LibraryBrowseYearRange) bool {
+		return c.year > 0 && c.year >= r.From && (r.To == 0 || c.year <= r.To)
+	}) {
 		return false
 	}
 	// An unrated item (rating 0) matches no minimum.
