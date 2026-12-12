@@ -2157,10 +2157,10 @@ func candidateFromResult(result scrape.Result) Candidate {
 	candidate.Sequence = fieldInt(result.Fields, "sequence")
 	candidate.Index = fieldInt(result.Fields, "index")
 	candidate.Popularity = fieldFloat(result.Fields, "popularity")
-	// Origin countries and season count (CORE-4053) are the two signals a
-	// plugin scorer uses to tell national versions and short shows apart. A
-	// scraper that carries them under these shape-named keys fills them; an
-	// absent key leaves the non-signal (nil, 0).
+	// Origin countries and the child-group count (CORE-4053) are the two
+	// signals a plugin scorer uses to tell regional editions and same-titled
+	// series apart. A scraper that carries them under these declared keys
+	// fills them; an absent key leaves the non-signal (nil, 0).
 	candidate.OriginCountries = fieldStrings(result.Fields, "originCountries")
 	candidate.SeasonCount = fieldInt(result.Fields, "seasonCount")
 	if len(result.Artwork) > 0 {
