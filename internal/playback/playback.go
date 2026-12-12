@@ -3143,7 +3143,7 @@ func trackPreferences(policy store.Profile) TrackPreferences {
 // legacy DirectCodecs membership when it does not — so a client that sends only
 // {Containers, DirectCodecs} is judged exactly as before.
 func canDirectPlay(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
-	if !slices.Contains(profile.Containers, media.Container) {
+	if !containerMatches(profile.Containers, media.Container) {
 		return false
 	}
 	if ov.vetoesVideoPassthrough(media, file, streams) ||
@@ -3287,7 +3287,7 @@ func audioCopyEligible(media store.Media, file store.MediaFile, streams []store.
 	if media.Class == store.MediaClassAudio {
 		return false
 	}
-	containerDeclared := slices.Contains(profile.Containers, media.Container)
+	containerDeclared := containerMatches(profile.Containers, media.Container)
 	return videoCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) &&
 		(!containerDeclared || audioNeedsRework(streams, profile, ov))
 }
@@ -3298,7 +3298,7 @@ func audioCopyEligible(media store.Media, file store.MediaFile, streams []store.
 // needs no burn-in. audioCopyEligible adds that the rung has audio work to do;
 // a non-default audio track pick supplies that work on its own.
 func videoCopyEligible(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
-	containerDeclared := slices.Contains(profile.Containers, media.Container)
+	containerDeclared := containerMatches(profile.Containers, media.Container)
 	if !containerDeclared && !remuxPreservesHDR(streams) {
 		return false
 	}
@@ -3454,7 +3454,7 @@ func hdr10BaseLayerRenderable(profile CapabilityProfile) bool {
 // audio is NOT eligible and falls through to the normal transcode/tone-map ladder,
 // keeping the P7 exception out of audioCopyEligible/direct-stream.
 func dolbyVisionP7BaseLayer(media store.Media, file store.MediaFile, streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) bool {
-	if !slices.Contains(profile.Containers, media.Container) {
+	if !containerMatches(profile.Containers, media.Container) {
 		return false
 	}
 	video, ok := primaryVideoStream(streams)
@@ -3833,4 +3833,26 @@ func containsFold(haystack []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+// containerMatches reports whether the client declared the source container.
+// Core stores the scan's first ffprobe format name ("matroska" for a
+// single-file MKV) while clients declare the extension form ("mkv"), so the
+// two Matroska spellings are one container. webm is a distinct declaration
+// and is never treated as Matroska.
+func containerMatches(declared []string, container string) bool {
+	canon := canonicalContainer(container)
+	for _, d := range declared {
+		if canonicalContainer(d) == canon {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalContainer(name string) string {
+	if name == "matroska" {
+		return "mkv"
+	}
+	return name
 }
