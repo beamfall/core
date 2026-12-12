@@ -35,6 +35,35 @@ type combinedWorkTracker struct {
 	deriveActive atomic.Int64
 	hashRuns     atomic.Int64
 	deriveRuns   atomic.Int64
+	// waiting holds paths of fills queued for the shared hash slot; each holds
+	// a governor budget slot while it waits.
+	waiting sync.Map
+	waiters atomic.Int64
+}
+
+func (t *combinedWorkTracker) noteWait(path string) {
+	if _, loaded := t.waiting.LoadOrStore(path, struct{}{}); !loaded {
+		t.waiters.Add(1)
+	}
+}
+
+func (t *combinedWorkTracker) noteEntered(path string) {
+	if _, loaded := t.waiting.LoadAndDelete(path); loaded {
+		t.waiters.Add(-1)
+	}
+}
+
+// rendezvous holds the caller until a hash and a derive have overlapped once,
+// replacing a fixed sleep so the peak does not depend on scheduler timing.
+// A hash steps aside while another fill is queued for the hash slot, because
+// that fill holds a budget slot the derive needs; the deadline only bounds a
+// genuine governor regression.
+func (t *combinedWorkTracker) rendezvous(kind string) {
+	for deadline := time.Now().Add(10 * time.Second); t.peak.Load() < 2 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if kind == "hash" && t.waiters.Load() > 0 {
+			return
+		}
+	}
 }
 
 func (t *combinedWorkTracker) run(kind string) {
@@ -50,7 +79,10 @@ func (t *combinedWorkTracker) run(kind string) {
 	n := t.active.Add(1)
 	for peak := t.peak.Load(); n > peak && !t.peak.CompareAndSwap(peak, n); peak = t.peak.Load() {
 	}
-	time.Sleep(10 * time.Millisecond)
+	// The first hash cannot wait: nothing is derived before it finishes.
+	if kind != "hash" || t.hashRuns.Load() > 1 {
+		t.rendezvous(kind)
+	}
 	t.active.Add(-1)
 	own.Add(-1)
 }
@@ -374,10 +406,13 @@ func TestPhotoScanSharesGovernorBudgetAcrossFillAndDerivation(t *testing.T) {
 	tracker := &combinedWorkTracker{}
 	originalHash := sampleScanFile
 	sampleScanFile = func(ctx context.Context, path string, check store.SampleFingerprintCheck) (string, error) {
+		tracker.noteEntered(path)
 		tracker.run("hash")
 		return originalHash(ctx, path, check)
 	}
-	t.Cleanup(func() { sampleScanFile = originalHash })
+	originalWait := onScanHashWait
+	onScanHashWait = tracker.noteWait
+	t.Cleanup(func() { sampleScanFile, onScanHashWait = originalHash, originalWait })
 	st := storetest.Open(t)
 	result, err := ScanWithWorkerGovernor(context.Background(), st, nil, nil, nil, nil, nil, nil, nil, fixedGovernor(workers), Request{LibraryID: "library-local", Root: root}, trackedImageDeriver{tracker: tracker})
 	if err != nil {
