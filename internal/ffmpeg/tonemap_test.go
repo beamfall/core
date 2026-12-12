@@ -318,6 +318,84 @@ func withToneMapSupport(t *testing.T, supported bool) {
 	t.Cleanup(func() { toneMapSupported = previous })
 }
 
+// withDoViP5ToneMapSupport states whether the build means to have proven the
+// Dolby Vision profile 5 class.
+func withDoViP5ToneMapSupport(t *testing.T, supported bool) {
+	t.Helper()
+	previous := toneMapDoViP5Supported
+	toneMapDoViP5Supported = func(context.Context) bool { return supported }
+	t.Cleanup(func() { toneMapDoViP5Supported = previous })
+}
+
+// TestDolbyVisionP5TranscodesOnlyOnAProvenBuild covers both halves of the
+// profile 5 gate (CORE-3479): refused with its own wire reason until the P5
+// probe passes, then tone-mapped on the software chain like any HDR source.
+func TestDolbyVisionP5TranscodesOnlyOnAProvenBuild(t *testing.T) {
+	withToneMapSupport(t, true)
+	p5 := Rendition{Height: 720, DoViProfile: 5}
+
+	withDoViP5ToneMapSupport(t, false)
+	if got := p5.ToneMapRefusal(); got != ToneMapRefusalDoViP5 {
+		t.Fatalf("unproven P5 refusal = %q, want %q", got, ToneMapRefusalDoViP5)
+	}
+	if got := p5.toneMapChain(); len(got.Filters) != 0 {
+		t.Fatalf("unproven P5 emitted a tone-map chain %+v", got)
+	}
+
+	withDoViP5ToneMapSupport(t, true)
+	if got := p5.ToneMapRefusal(); got != "" {
+		t.Fatalf("proven P5 refusal = %q, want none", got)
+	}
+	if got := (Rendition{Height: 720, DoViProfile: 5, CopyVideo: true}).ToneMapRefusal(); got != "" {
+		t.Fatalf("P5 with copied video refusal = %q, want none", got)
+	}
+	if got, want := p5.toneMapChain().Filters, hdrToSDRFilters(); !slices.Equal(got, want) {
+		t.Fatalf("proven P5 chain = %v, want the software chain %v", got, want)
+	}
+	// A hardware backend has no P5 row, so it never carries a P5 tone-map.
+	onDevice := p5.withHWAccel(HWAccelVAAPI).withToneMapAccel(HWAccelVAAPI)
+	if got := onDevice.toneMapChain(); got.Hardware() || !slices.Equal(got.Filters, hdrToSDRFilters()) {
+		t.Fatalf("P5 on a VAAPI encode tone-mapped off the software chain: %+v", got)
+	}
+	if !slices.Contains(p5.videoArgs(), "bt709") {
+		t.Fatalf("proven P5 encode is not tagged BT.709: %v", p5.videoArgs())
+	}
+
+	SetToneMapEnabled(false)
+	t.Cleanup(func() { SetToneMapEnabled(true) })
+	if got := p5.ToneMapRefusal(); got != ToneMapRefusalDisabled {
+		t.Fatalf("proven P5 with tone-mapping off refusal = %q, want %q", got, ToneMapRefusalDisabled)
+	}
+}
+
+// TestDolbyVisionP5ProbeFailsClosedWithoutAFixture: lavfi cannot synthesise a
+// profile 5 RPU, so every backend's P5 probe is inconclusive without rendering
+// anything, and the production gate stays shut.
+func TestDolbyVisionP5ProbeFailsClosedWithoutAFixture(t *testing.T) {
+	if _, ok := toneMapProbeSourceFor(TransferClassDoViP5); ok {
+		t.Fatal("a P5 fixture appeared; lifting the refusal needs a real sample and a colour-cast verdict (CORE-3479)")
+	}
+	for _, backend := range []HWAccel{"", HWAccelVAAPI, HWAccelNVENC} {
+		rendered := false
+		probe := ProbeToneMap(context.Background(), ToneMapOptions{
+			Backend:       backend,
+			Class:         TransferClassDoViP5,
+			GOOS:          "linux",
+			DevicePresent: alwaysPresent,
+			Runner: func(context.Context, ToneMapRender) ([]byte, error) {
+				rendered = true
+				return flatFrame(toneMapProbeFrameBytes, 100), nil
+			},
+		})
+		if probe.Status != ToneMapUnsupported || probe.Failure != ToneMapFailureInconclusive || rendered {
+			t.Fatalf("P5 probe on %q = %+v (rendered=%v), want unsupported/inconclusive with no render", backend, probe, rendered)
+		}
+	}
+	if ToneMapDoViP5SupportedContext(context.Background()) {
+		t.Fatal("P5 reported supported with no fixture to prove it")
+	}
+}
+
 // softwareToneMapRender is the production software chain over the PQ fixture,
 // as the probe hands it to the runner.
 func softwareToneMapRender() ToneMapRender {

@@ -3663,7 +3663,7 @@ func VideoSignalFromStreams(streams []store.MediaFileStream) VideoSignal {
 
 func (v VideoSignal) NeedsToneMap() bool {
 	switch {
-	case v.DoViProfile == 7 || v.DoViProfile == 8:
+	case v.DoViProfile == 5 || v.DoViProfile == 7 || v.DoViProfile == 8:
 		return true
 	case v.ColorTransfer == "smpte2084" || v.ColorTransfer == "arib-std-b67":
 		return true
@@ -3677,12 +3677,17 @@ func (v VideoSignal) NeedsToneMap() bool {
 // of inheriting whatever FFmpeg happens to sit on the developer's PATH.
 var toneMapSupported = ffmpeg.ToneMapSupportedContext
 
+// toneMapDoViP5Supported gates Dolby Vision profile 5 on the transcoder's own
+// P5 verdict, a variable for the same reason as toneMapSupported.
+var toneMapDoViP5Supported = ffmpeg.ToneMapDoViP5SupportedContext
+
 // FullTranscodeRefusal names why this source cannot be re-encoded at all, or ""
 // when it can. The reason reaches the wire as playbackInfo's `reason`, so a
 // client is told up front instead of discovering it as an opaque mid-playback
 // FFmpeg failure.
 //
-// Dolby Vision profile 5 has no base layer to tone-map. An HDR source on a
+// Dolby Vision profile 5 is refused until the build's own P5 probe passes, as
+// the transcoder refuses it (Rendition.ToneMapRefusal). An HDR source on a
 // build that has not proven it can run Beamfall's tone-map chain is refused for
 // the same reason: the honest outcome of a missing capability is fewer
 // renditions offered, never a rendition with the wrong colors.
@@ -3691,7 +3696,7 @@ func (v VideoSignal) FullTranscodeRefusal() string {
 }
 
 func (v VideoSignal) fullTranscodeRefusal(ctx context.Context) string {
-	if v.DoViProfile == 5 {
+	if v.DoViProfile == 5 && !toneMapDoViP5Supported(ctx) {
 		return ffmpeg.ToneMapRefusalDoViP5
 	}
 	if v.NeedsToneMap() {

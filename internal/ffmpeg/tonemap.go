@@ -40,8 +40,13 @@ import (
 // wire-visible `reason` playbackInfo reports, so the ffmpeg refusal and the
 // playback refusal can never drift apart.
 const (
-	// ToneMapRefusalDoViP5 is Dolby Vision profile 5: a single-layer ICtCp
-	// stream with no BT.2020 base layer to tone-map at all.
+	// ToneMapRefusalDoViP5 is Dolby Vision profile 5 on a build whose software
+	// chain has not been PROVEN on the TransferClassDoViP5 fixture. P5 is a
+	// single-layer IPT-PQ-c2 stream with no BT.2020 base layer: tonemapx can
+	// only render it by applying the per-frame RPU reshaping (apply_dovi), and
+	// a chain that drops that side data emits a green/purple picture rather
+	// than failing. Beamfall has no HDR-output transcode, so P5 to HDR10 (PQ)
+	// stays unavailable whatever the probe says (CORE-3479).
 	ToneMapRefusalDoViP5 = "dolby-vision-p5-transcode-unavailable"
 	// ToneMapRefusalUnverified is an HDR source on a build that has not proven
 	// it can run the tone-map chain. Refusing is the safe direction: the only
@@ -112,10 +117,14 @@ const (
 	// TransferClassDoVi78 is Dolby Vision profiles 7 and 8, whose tone-map path
 	// is the software chain over the HDR10-compatible PQ base layer.
 	TransferClassDoVi78 TransferClass = "dovi78"
+	// TransferClassDoViP5 is Dolby Vision profile 5, which has no base layer:
+	// the tone-map must apply the RPU reshaping itself. It is allowed only on a
+	// build whose own probe passed for this class (CORE-3479).
+	TransferClassDoViP5 TransferClass = "dovi5"
 )
 
 // ToneMapTransferClasses is the closed vocabulary in declaration order.
-var ToneMapTransferClasses = []TransferClass{TransferClassPQ, TransferClassHLG, TransferClassDoVi78}
+var ToneMapTransferClasses = []TransferClass{TransferClassPQ, TransferClassHLG, TransferClassDoVi78, TransferClassDoViP5}
 
 // TransferClassFor classifies a source's transfer characteristics exactly as
 // Rendition.needsToneMap and VideoSignal.NeedsToneMap do — Dolby Vision 7/8
@@ -123,6 +132,8 @@ var ToneMapTransferClasses = []TransferClass{TransferClassPQ, TransferClassHLG, 
 // disagree with the runtime predicate about which class a source is in.
 func TransferClassFor(colorTransfer string, doViProfile int) (TransferClass, bool) {
 	switch {
+	case doViProfile == 5:
+		return TransferClassDoViP5, true
 	case doViProfile == 7 || doViProfile == 8:
 		return TransferClassDoVi78, true
 	case colorTransfer == "smpte2084":
@@ -135,11 +146,12 @@ func TransferClassFor(colorTransfer string, doViProfile int) (TransferClass, boo
 }
 
 // HardwareCertifiableClass reports whether a hardware row may exist for this
-// class at all. Dolby Vision 7/8 cannot be synthesised by lavfi — the
-// dual-layer/RPU shape is not expressible as a filter-graph source — so under
-// the DOVI_78_FIXTURE fail-closed default it has NO hardware row and continues
-// to tone-map through the software chain on its PQ base layer, exactly as it
-// does today. This gates the hardware-GA claim only; it never causes a runtime
+// class at all. Dolby Vision cannot be synthesised by lavfi — the dual-layer
+// and RPU shapes are not expressible as a filter-graph source — so profile 5
+// has no hardware row and is refused unless the software chain proves it
+// (ToneMapDoViP5SupportedContext). Under the DOVI_78_FIXTURE fail-closed
+// default, profiles 7/8 have NO hardware row either and continue to tone-map
+// through the software chain on their PQ base layer, exactly as they do today. This gates the hardware-GA claim only; it never causes a runtime
 // refusal.
 func HardwareCertifiableClass(class TransferClass) bool {
 	return class == TransferClassPQ || class == TransferClassHLG
@@ -453,7 +465,11 @@ func toneMapProbeSourceFor(class TransferClass) (string, bool) {
 	case TransferClassHLG:
 		return toneMapProbeSourceHLG, true
 	default:
-		// Dolby Vision 7/8 cannot be synthesised by lavfi (DOVI_78_FIXTURE).
+		// Dolby Vision cannot be synthesised by lavfi (DOVI_78_FIXTURE). For
+		// profile 5 that leaves every backend unprobed and so refused: lifting
+		// it needs a real, owner-approved P5 sample, and a verdict that checks
+		// the picture for the colour cast a dropped RPU produces, because the
+		// highlight-drop floors below cannot see a hue error (CORE-3479).
 		return "", false
 	}
 }
@@ -1007,6 +1023,18 @@ func ToneMapSupportedContext(ctx context.Context) bool {
 	return toneMapCapabilityFor(ctx, "", TransferClassPQ).Status == ToneMapWorking
 }
 
+// ToneMapDoViP5SupportedContext reports whether the resolved FFmpeg binary has
+// been PROVEN able to tone-map Dolby Vision profile 5 on the software chain,
+// the only chain a P5 rendition uses: P5 has no hardware row and never takes
+// the device-decode chain. A class with no probe fixture is answered without
+// resolving the binary, since its probe could only come back inconclusive.
+func ToneMapDoViP5SupportedContext(ctx context.Context) bool {
+	if _, fixture := toneMapProbeSourceFor(TransferClassDoViP5); !fixture {
+		return false
+	}
+	return toneMapCapabilityFor(ctx, "", TransferClassDoViP5).Status == ToneMapWorking
+}
+
 // toneMapDisabled is the operator's Console tone-map switch, stored inverted so
 // the zero value keeps tone-mapping on. It is process state like the probe
 // verdict: the transcode-config mutation flips it live, and every refusal check
@@ -1030,3 +1058,7 @@ func ToneMapEnabled() bool {
 // rather than inheriting whichever FFmpeg happens to sit on the developer's
 // PATH — the same injection discipline as HWAccelRunner.
 var toneMapSupported = ToneMapSupportedContext
+
+// toneMapDoViP5Supported is the Dolby Vision profile 5 gate ToneMapUnavailable
+// consults, a variable for the same reason as toneMapSupported.
+var toneMapDoViP5Supported = ToneMapDoViP5SupportedContext

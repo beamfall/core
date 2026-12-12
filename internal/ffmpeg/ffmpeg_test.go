@@ -568,6 +568,10 @@ func TestRenditionRefusesDolbyVisionProfile5(t *testing.T) {
 	if (Rendition{DoViProfile: 8}).ToneMapUnavailable() {
 		t.Fatal("Dolby Vision profile 8 should tone-map the HDR-compatible base layer")
 	}
+	withDoViP5ToneMapSupport(t, true)
+	if (Rendition{DoViProfile: 5}).ToneMapUnavailable() {
+		t.Fatal("Dolby Vision profile 5 must transcode once the build's own P5 probe passes")
+	}
 }
 
 // TestRenditionAudioCopyArgs asserts the audio-only-transcode rendition copies
