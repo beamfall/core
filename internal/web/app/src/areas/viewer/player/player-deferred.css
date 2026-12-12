@@ -1680,6 +1680,23 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   color: color-mix(in oklab, var(--on-scrim) 60%, var(--on-scrim-muted));
 }
 
+/* The heading opens the full queue drawer: it reads as the heading with a chevron. */
+.bf-audio-upnext h3 .bf-audio-upnext-all {
+  display: inline;
+  width: auto;
+  max-width: none;
+  padding: 2px 8px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  white-space: normal;
+}
+
+.bf-audio-upnext h3 .bf-audio-upnext-all::after {
+  content: " ›";
+}
+
 .bf-audio-upnext ol {
   display: flex;
   flex-direction: column;

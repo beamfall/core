@@ -2324,6 +2324,7 @@ function FeaturePlayer({
                   quality={infoIsCurrent ? activeQuality(state.info, state.stream) : null}
                   upNext={upNextItems}
                   onPlay={partyLeads ? undefined : playUpNext}
+                  onSeeAll={drawerQueue ? () => setUpNextOpen(true) : undefined}
                 />
               </AudioStage>
             )}
