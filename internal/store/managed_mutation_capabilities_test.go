@@ -276,3 +276,40 @@ func assertMovedFile(t *testing.T, source, target, want string) {
 		t.Fatalf("moved target content = %q, want %q", data, want)
 	}
 }
+
+// The prepared strategy honors the reported hardlink capability (CORE-0710): a final move that
+// merely succeeds would also pass if production chose a hardlink unconditionally.
+func TestPreparedManagedMoveStrategyFollowsHardlinkCapability(t *testing.T) {
+	info, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = os.Stat(file); err != nil {
+		t.Fatal(err)
+	}
+	caps := func(hardlinks CapabilityStatus) MountCapabilities {
+		return MountCapabilities{
+			Mount: "m", Hardlinks: hardlinks, AtomicRename: CapabilitySupported,
+			CaseSensitive: CapabilitySupported, PermissionPreservation: CapabilitySupported,
+		}
+	}
+	for _, tc := range []struct {
+		hardlinks CapabilityStatus
+		want      managedMoveStrategy
+	}{
+		{CapabilitySupported, managedMoveHardlink},
+		{CapabilityUnsupported, managedMoveAtomicRename},
+	} {
+		move, err := prepareManagedMoveForCapabilities("/a/f.txt", "/a/g.txt", info, caps(tc.hardlinks), caps(tc.hardlinks))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if move.strategy != tc.want {
+			t.Errorf("hardlinks %v: strategy = %v, want %v", tc.hardlinks, move.strategy, tc.want)
+		}
+	}
+}
