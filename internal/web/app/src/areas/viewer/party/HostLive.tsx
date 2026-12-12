@@ -507,13 +507,9 @@ export async function searchPartyLibraries(
   libraries: ReadonlySet<string>,
   signal: AbortSignal,
 ): Promise<SearchResultItem[]> {
-  const response = await searchResult(
-    query,
-    "keyword",
-    signal,
-    { offset: 0, limit: FIND_WANT },
-    [...libraries],
-  );
+  const response = await searchResult(query, "keyword", signal, { offset: 0, limit: FIND_WANT }, [
+    ...libraries,
+  ]);
   return response.items.filter((item) => item.kind === "media");
 }
 
