@@ -1744,10 +1744,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// operator's persisted Workflow toggle overrides so a flipped capability is
 	// reflected. A read error degrades to the compiled-in default rather than
 	// failing boot.
-	capabilityOverrides, _ := st.CapabilityStates(ctx)
-	capabilityReport := capabilities.CurrentWithOverrides(capabilityOverrides)
-	srv.SetCapabilities(capabilityReport.Capabilities)
-	srv.SetSourceOfferURL(capabilityReport.CorrespondingSourceOfferURL)
+	publishCapabilities(ctx, st, srv)
+	graphHandler.SetCapabilityRepublisher(func(ctx context.Context) {
+		publishCapabilities(ctx, st, srv)
+	})
 	srv.SetPublicMetrics(cfg.PublicMetrics)
 	// GCR-012-H: /metrics admission cannot rest on the peer address, because the
 	// default bind is loopback and a same-host reverse proxy presents a loopback
@@ -5670,4 +5670,16 @@ func transcodeCapSource(stored store.TranscodeConfig, envCap int) string {
 	default:
 		return "automatic"
 	}
+}
+
+// publishCapabilities derives the advertised capabilities from the operator's
+// persisted Workflow toggles and publishes them into srv: /health, the
+// corresponding-source offer and the client-compat policy. Boot and every
+// operator flip use it, so one derivation feeds both. A read error degrades to
+// the compiled-in default rather than failing.
+func publishCapabilities(ctx context.Context, st *store.Store, srv *server.Server) {
+	overrides, _ := st.CapabilityStates(ctx)
+	report := capabilities.CurrentWithOverrides(overrides)
+	srv.SetCapabilities(report.Capabilities)
+	srv.SetSourceOfferURL(report.CorrespondingSourceOfferURL)
 }

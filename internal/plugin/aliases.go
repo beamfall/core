@@ -97,6 +97,7 @@ const (
 	MediaKindName             = sdk.MediaKindName
 	FeatureAudioStation       = sdk.FeatureAudioStation
 	FeatureLiveSource         = sdk.FeatureLiveSource
+	FeatureParty              = sdk.FeatureParty
 )
 
 func L(value string) LocaleString { return sdk.L(value) }

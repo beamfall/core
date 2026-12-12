@@ -16,9 +16,13 @@ package contract
 //
 // The hard maxima below are the same ceilings the Director's baseline clamp
 // composes (ComposeDirectorClamps): flash <= 3 Hz, luminance delta <= 0.8, flash
-// area <= 0.25, and no sustained strobe. They are derived from the WCAG 2.x
-// three-flash / general-flash thresholds that PEAT (Photosensitive Epilepsy
-// Analysis Tool) enforces; a Visual may declare stricter bounds but never looser.
+// area <= 0.25, and no sustained strobe. They are Beamfall policy ceilings, not
+// WCAG values: WCAG 2.2 defines a general flash as a pair of opposing relative
+// luminance changes of >= 0.10 where the darker image is below 0.80, and a
+// three-flash threshold (https://www.w3.org/TR/2024/REC-WCAG22-20241212/#dfn-general-flash-and-red-flash-thresholds;
+// ITU-R BT.1702-3 Annex 1 for the PEAT-style analysis). The 0.8 onset ceiling and the
+// regular-spacing strobe heuristic are choices made here. A Visual may declare
+// stricter bounds but never looser.
 
 import (
 	"errors"
@@ -161,7 +165,8 @@ func peakWindowRate(flashes []float64) float64 {
 }
 
 // strobeDetected reports a sustained regular strobe: three or more flashes inside
-// a 1-second window with near-uniform spacing (the WCAG general-flash pattern).
+// a 1-second window with near-uniform spacing. The spacing test is a Beamfall heuristic; WCAG 2.2 does
+// not specify it.
 func strobeDetected(flashes []float64) bool {
 	for i := 0; i+2 < len(flashes); i++ {
 		a, b, c := flashes[i], flashes[i+1], flashes[i+2]

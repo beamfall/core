@@ -535,6 +535,10 @@ type Handler struct {
 	// was counted.
 	historyDeleteLocks sync.Map
 
+	// capabilityRepublish re-publishes the advertised capabilities after a
+	// flip (SetCapabilityRepublisher); nil leaves the boot snapshot.
+	capabilityRepublish func(context.Context)
+
 	manifest        *manifest.Service
 	auth            *auth.Service
 	store           *store.Store

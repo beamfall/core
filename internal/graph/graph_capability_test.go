@@ -3,6 +3,7 @@
 package graph
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -281,5 +282,30 @@ func TestClientContractRenderingProfileWireProjection(t *testing.T) {
 	want := `{"renderingProfile":{"vocabularyVersion":"1.0.0","capabilities":["layout-browse","section-grid"]}}`
 	if string(got) != want {
 		t.Fatalf("Client Contract wire projection = %s, want %s", got, want)
+	}
+}
+
+// TestSetCapabilityEnabledRepublishes proves a successful flip re-publishes into
+// the running server through the wired hook, and a refused flip does not
+// (CAPSTATE-REFRESH-ON-FLIP-1).
+func TestSetCapabilityEnabledRepublishes(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newConsoleHandler(t, st)
+	calls := 0
+	handler.SetCapabilityRepublisher(func(context.Context) { calls++ })
+	openManagerAdminSession(t, st)
+
+	setWorkflowCapability(t, handler, "conversion", false)
+	if calls != 1 {
+		t.Fatalf("republish calls after flip = %d, want 1", calls)
+	}
+	body := workflowMutation(t, `mutation($capability:String!,$enabled:Boolean!) {
+		setCapabilityEnabled(capability:$capability,enabled:$enabled) { id enabled }
+	}`, map[string]any{"capability": "no-such-capability", "enabled": false})
+	if _, errs := post(t, handler, body, authorizeManager); len(errs) == 0 {
+		t.Fatal("unknown capability flip succeeded, want refusal")
+	}
+	if calls != 1 {
+		t.Fatalf("republish calls after refused flip = %d, want still 1", calls)
 	}
 }

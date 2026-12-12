@@ -36,8 +36,9 @@ func (f *fakePartyTerminator) DetachPlayback(_ store.SessionID, mediaID store.Me
 }
 
 func TestPartyStageBindingTwoRegistrationsAndNonLeakingRefusal(t *testing.T) {
-	st := storetest.Open(t)
-	h := newTestHandlerWithStore(st)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	h := newPartyEligibleHandler(t, st, dataDir)
 
 	var session PartySessionInfo
 	execGraph(t, h, withPlayerControl(authorizeRevealed), `mutation { partyStart(libraryIDs: ["library-local", "library-archive"]) { id } }`, nil, "partyStart", &session)
@@ -92,8 +93,9 @@ func TestPartyStageBindingTwoRegistrationsAndNonLeakingRefusal(t *testing.T) {
 }
 
 func TestPartyScreenLeadRefusesWhenAccessScheduleCloses(t *testing.T) {
-	st := storetest.Open(t)
-	h := newTestHandlerWithStore(st)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	h := newPartyEligibleHandler(t, st, dataDir)
 	today := time.Now().Local()
 	now := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, time.Local)
 	h.auth = auth.NewServiceWithClock(st, func() time.Time { return now })
@@ -143,8 +145,9 @@ func TestPartyScreenLeadRefusesWhenAccessScheduleCloses(t *testing.T) {
 
 func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 	ctx := context.Background()
-	st := storetest.Open(t)
-	h := newTestHandlerWithStore(st)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	h := newPartyEligibleHandler(t, st, dataDir)
 	term := &fakePartyTerminator{}
 	h.SetTranscodeTerminator(term)
 
@@ -289,9 +292,10 @@ func TestPartyStageEligibilityPerScreenAndRelockSwitchProfile(t *testing.T) {
 
 func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 	ctx := context.Background()
-	st := storetest.Open(t)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
 	clock := time.Now().UTC().Truncate(time.Millisecond)
-	h := newTestHandlerWithStore(st)
+	h := newPartyEligibleHandler(t, st, dataDir)
 	h.nowFunc = func() time.Time { return clock }
 
 	player, displaySess := setupPlayerDisplayFixture(t, st, h, &clock)
@@ -523,8 +527,9 @@ func TestPartyPlayerDisplayJoinLeadInPartyD4AndRelease(t *testing.T) {
 }
 
 func TestPartyStageAndD4RejectGuestTokens(t *testing.T) {
-	st := storetest.Open(t)
-	h := newTestHandlerWithStore(st)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	h := newPartyEligibleHandler(t, st, dataDir)
 	ctx := context.Background()
 
 	var session PartySessionInfo
