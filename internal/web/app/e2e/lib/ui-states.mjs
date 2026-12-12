@@ -90,6 +90,7 @@ export const MANAGE_ROUTES = Object.freeze([
   "field-locks",
   "navigation",
   "unmatched",
+  "unmatched/:recordID",
   "restrictions",
   "profile",
 ]);
@@ -103,6 +104,7 @@ export const CONSOLE_ROUTES = Object.freeze([
   "history",
   "stalls",
   "health",
+  "audiobook-health",
   "activity",
   "logs",
   "libraries",
