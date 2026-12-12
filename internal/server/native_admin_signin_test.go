@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/capabilities"
 	"github.com/beamfall/core/internal/pairing"
 	"github.com/beamfall/core/internal/store"
 )
@@ -192,4 +193,40 @@ func TestNativeAdminSignInRefusesBrowsers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNativeAdminSignInBindsTheShippedBuild covers CORE-4485: a native client
+// that presents its Client Contract at admin sign-in gets the same
+// device-to-build mapping as /api/enroll, and a build that does not verify
+// signs in unmapped.
+func TestNativeAdminSignInBindsTheShippedBuild(t *testing.T) {
+	linkFirstPartyBuilds(t)
+	srv, _ := newAdminSignInServer(t, "correct horse")
+	contract := compatTestContract(string(capabilities.SurfaceMacOSManager))
+	tampered := contract
+	tampered.ArtifactHash = compatTestArtifactHash("tampered")
+
+	signIn := func(c capabilities.ClientContract) pairing.EnrollResponse {
+		t.Helper()
+		body, err := json.Marshal(nativeAdminSignInRequest{
+			AdminSignInRequest: pairing.AdminSignInRequest{Password: "correct horse", DeviceName: "Mac"},
+			ClientContract:     &c,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := postNativeAdminSignIn(srv, "192.168.4.20:51000", lanHost, string(body))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("native admin sign-in status = %d, want 201: %s", rec.Code, rec.Body.String())
+		}
+		var resp pairing.EnrollResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	bound := signIn(contract)
+	assertDeviceBuilds(t, srv, bound.DeviceID, map[store.DeviceSurface]string{store.DeviceSurface(contract.Surface): contract.BuildID})
+	assertDeviceBuilds(t, srv, signIn(tampered).DeviceID, nil)
 }

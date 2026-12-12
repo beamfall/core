@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -527,17 +528,25 @@ func (s *Server) adminSignInNativeDevice(w http.ResponseWriter, r *http.Request)
 	if rejectRebindablePlainHTTPSignIn(w, r) {
 		return
 	}
-	var req pairing.AdminSignInRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var body nativeAdminSignInRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeDecodeError(w, r, err)
 		return
 	}
+	req := body.AdminSignInRequest
 	req.RemoteAddr = r.RemoteAddr
 	req.IsLAN = requestIsLAN(r)
 	resp, err := s.pairing.AdminSignIn(r.Context(), req)
 	if err != nil {
 		writeAdminSignInRefusal(w, r, err)
 		return
+	}
+	if body.ClientContract != nil {
+		// As on /api/enroll: the device and session already exist, so a failed
+		// mapping leaves the device signed in without a mapped build.
+		if err := s.bindEnrolledBuild(r.Context(), resp, *body.ClientContract); err != nil {
+			slog.WarnContext(r.Context(), "admin sign-in build mapping failed", "device", resp.DeviceID, "surface", body.ClientContract.Surface, "build", body.ClientContract.BuildID, "err", err)
+		}
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }
