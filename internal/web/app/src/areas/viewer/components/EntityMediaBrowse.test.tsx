@@ -310,14 +310,12 @@ describe("EntityMediaBrowse", () => {
       t2: { ...rows.t2, sequence: 1, index: 2 },
       t3: { ...rows.t3, sequence: 1, index: 8 },
     });
-    vi.mocked(fetchSourceItems)
-      .mockResolvedValueOnce([{ id: "other", kind: "media", title: "Another artist" }])
-      .mockResolvedValueOnce([tracks[2], tracks[0]]);
+    vi.mocked(fetchSourceItems).mockResolvedValueOnce([tracks[2], tracks[0]]);
     renderBrowse(artist, tracks);
     const top = within(await screen.findByRole("list", { name: "Top tracks" }));
     expect(fetchSourceItems).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ kind: "most-played", offset: 200 }),
+      1,
+      expect.objectContaining({ kind: "most-played", entityID: artist.id, offset: 0 }),
       expect.any(AbortSignal),
     );
     await vi.waitFor(() =>
@@ -334,23 +332,15 @@ describe("EntityMediaBrowse", () => {
     expect(screen.getByTestId("watch")).toHaveTextContent("/watch/t3|t3:audio,t1:audio,t2:audio");
   });
 
-  it("stops after five most-played pages when a person's ranking has few matches", async () => {
-    vi.mocked(fetchSourceItems).mockImplementation(async ({ offset = 0 }) => {
-      if (offset === 0) return [tracks[2]];
-      if (offset < 1000) return [{ id: "other", kind: "media", title: "Another artist" }];
-      return [];
-    });
+  it("asks the server for the person's own most-played tracks, not a profile-wide scan (CORE-2780)", async () => {
+    vi.mocked(fetchSourceItems).mockResolvedValue([tracks[2]]);
     renderBrowse(artist, tracks);
     expect(await screen.findByRole("list", { name: "Top tracks" })).toBeInTheDocument();
     expect(
-      vi.mocked(fetchSourceItems).mock.calls.map(([{ limit, offset }]) => [limit, offset]),
-    ).toEqual([
-      [200, 0],
-      [200, 200],
-      [200, 400],
-      [200, 600],
-      [200, 800],
-    ]);
+      vi
+        .mocked(fetchSourceItems)
+        .mock.calls.map(([{ kind, entityID, limit, offset }]) => [kind, entityID, limit, offset]),
+    ).toEqual([["most-played", artist.id, 10, 0]]);
   });
 
   it("lists every track under the top tracks when the top list leaves some out (CORE-2362)", async () => {
