@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -416,4 +417,22 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
+}
+
+func TestTrustRootsValidateRejectsMultiVersionRegistryRoot(t *testing.T) {
+	multi := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{
+		"registry": {ChecksVersions: map[string]struct{}{"v1": {}, "v2": {}}},
+	}}
+	if err := multi.Validate(); !errors.Is(err, ErrMultiVersionRegistryRoot) {
+		t.Fatalf("multi-version root error = %v, want ErrMultiVersionRegistryRoot", err)
+	}
+	single := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{
+		"registry": {ChecksVersions: map[string]struct{}{"v1": {}}},
+	}}
+	if err := single.Validate(); err != nil {
+		t.Fatalf("single-version root: %v", err)
+	}
+	if err := (PluginTrustRoots{}).Validate(); err != nil {
+		t.Fatalf("empty roots: %v", err)
+	}
 }

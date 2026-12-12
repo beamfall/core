@@ -30,6 +30,9 @@ import (
 type capabilities struct {
 	Filters  map[string]bool
 	Encoders map[string]bool
+	// Muxers lists the output formats; nil when `-muxers` could not be listed,
+	// which only disables what needs a muxer (styled burn-in).
+	Muxers map[string]bool
 }
 
 // missingFor names the filters and encoders args runs that the build lacks, in
@@ -137,7 +140,8 @@ func parseComponentList(output string) map[string]bool {
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if !listing {
-			listing = len(fields) == 1 && strings.HasSuffix(fields[0], ":")
+			// "Filters:", "Encoders:" or the two-word "File formats:".
+			listing = len(fields) >= 1 && len(fields) <= 2 && strings.HasSuffix(fields[len(fields)-1], ":")
 			continue
 		}
 		if len(fields) >= 2 && fields[1] != "=" {
@@ -148,14 +152,14 @@ func parseComponentList(output string) map[string]bool {
 }
 
 // componentListRunner returns the output of `ffmpeg -hide_banner <flag>` for
-// flag -filters or -encoders. It is the probe's seam, like ToneMapRunner.
+// flag -filters, -encoders or -muxers. It is the probe's seam, like ToneMapRunner.
 type componentListRunner func(ctx context.Context, flag string) ([]byte, error)
 
 // defaultComponentListRunner is the production componentListRunner: one
 // bounded, supervised listing of the resolved binary.
 func defaultComponentListRunner(ctx context.Context, flag string) ([]byte, error) {
-	if flag != "-filters" && flag != "-encoders" {
-		return nil, errors.New("ffmpeg: component listing takes -filters or -encoders")
+	if flag != "-filters" && flag != "-encoders" && flag != "-muxers" {
+		return nil, errors.New("ffmpeg: component listing takes -filters, -encoders or -muxers")
 	}
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -163,7 +167,7 @@ func defaultComponentListRunner(ctx context.Context, flag string) ([]byte, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, componentListTimeout)
 	defer cancel()
-	// #nosec G204 -- path is resolved from PATH and the flag is one of two
+	// #nosec G204 -- path is resolved from PATH and the flag is one of three
 	// fixed listing flags checked above.
 	cmd := exec.CommandContext(ctx, ffmpegPath, "-hide_banner", "-nostdin", flag)
 	out := &boundedBuffer{limit: captureLimitBytes}
@@ -178,7 +182,7 @@ func defaultComponentListRunner(ctx context.Context, flag string) ([]byte, error
 
 const componentListTimeout = 10 * time.Second
 
-// probeCapabilities lists the build's filters and encoders through run.
+// probeCapabilities lists the build's filters, encoders and muxers through run.
 func probeCapabilities(ctx context.Context, run componentListRunner) (capabilities, error) {
 	if run == nil {
 		run = defaultComponentListRunner
@@ -191,7 +195,11 @@ func probeCapabilities(ctx context.Context, run componentListRunner) (capabiliti
 	if err != nil {
 		return capabilities{}, err
 	}
-	return capabilities{Filters: parseComponentList(string(filters)), Encoders: parseComponentList(string(encoders))}, nil
+	caps := capabilities{Filters: parseComponentList(string(filters)), Encoders: parseComponentList(string(encoders))}
+	if muxers, err := run(ctx, "-muxers"); err == nil {
+		caps.Muxers = parseComponentList(string(muxers))
+	}
+	return caps, nil
 }
 
 type capabilitiesEntry = sharedResolution[capabilities]
@@ -263,11 +271,16 @@ func AudioAdjustSupportedContext(ctx context.Context, rendition Rendition) bool 
 
 // TextSubtitleBurnInSupportedContext reports whether the resolved FFmpeg build
 // can burn a styled text subtitle (ASS/SSA) into the video: it needs the
-// libass `ass` filter. A build whose components cannot be listed cannot, and a
+// libass `ass` filter and the `ass` muxer the script extraction writes through
+// (`-f ass`, CORE-3459). A build whose components cannot be listed cannot, and a
 // styled track then stays a flattened sidecar.
 func TextSubtitleBurnInSupportedContext(ctx context.Context) bool {
 	caps, err := capabilitiesForCurrentBuild(ctx)
-	return err == nil && caps.Filters["ass"]
+	return err == nil && caps.supportsTextSubtitleBurnIn()
+}
+
+func (c capabilities) supportsTextSubtitleBurnIn() bool {
+	return c.Filters["ass"] && c.Muxers["ass"]
 }
 
 // rubberbandSupported reports whether the resolved FFmpeg build includes the
