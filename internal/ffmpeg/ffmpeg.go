@@ -2256,11 +2256,16 @@ func pick(cond bool, a, b string) string {
 	return b
 }
 
-// ToneMapUnavailable reports source HDR shapes this FFmpeg recipe refuses
-// rather than producing a known-wrong SDR encode. It is a source-shape
-// predicate only; for the full spawn-time decision use ToneMapRefusal.
+// ToneMapUnavailable reports a video re-encode of a Dolby Vision profile 5
+// source on a build whose tone-map chain has not been proven on that class
+// (ToneMapDoViP5SupportedContext), which Beamfall refuses rather than produce a
+// known-wrong SDR encode. For the full spawn-time decision use ToneMapRefusal.
 func (r Rendition) ToneMapUnavailable() bool {
-	return !r.CopyVideo && r.DoViProfile == 5
+	return r.toneMapUnavailable(context.Background())
+}
+
+func (r Rendition) toneMapUnavailable(ctx context.Context) bool {
+	return !r.CopyVideo && r.DoViProfile == 5 && !toneMapDoViP5Supported(ctx)
 }
 
 // ToneMapRefusal names why this rendition's video re-encode must not be
@@ -2268,8 +2273,9 @@ func (r Rendition) ToneMapUnavailable() bool {
 // entry points consult, and it returns the same wire reasons playbackInfo
 // reports, so the transcoder and the negotiated response can never disagree.
 //
-// Two refusals: Dolby Vision profile 5 has no base layer to tone-map, and an
-// HDR source on a build whose tone-map chain has not been PROVEN runnable
+// Two refusals: Dolby Vision profile 5 on a build that has not proven its own
+// P5 probe (ToneMapUnavailable), and an HDR source on a build whose tone-map
+// chain has not been PROVEN runnable
 // (ToneMapSupported). The alternative to the second refusal is spawning a
 // filter graph the binary rejects at parse time — the FFMPEG-TONEMAP-BT2390
 // failure — or, worse, quietly emitting an untone-mapped washed-out encode. A
@@ -2280,7 +2286,7 @@ func (r Rendition) ToneMapRefusal() string {
 }
 
 func (r Rendition) toneMapRefusal(ctx context.Context) string {
-	if r.ToneMapUnavailable() {
+	if r.toneMapUnavailable(ctx) {
 		return ToneMapRefusalDoViP5
 	}
 	if !r.CopyVideo && r.needsToneMap() {
@@ -2494,7 +2500,7 @@ func (r Rendition) hwUploadFilters() []string {
 // build can actually do about it is ToneMapRefusal's business.
 func (r Rendition) needsToneMap() bool {
 	switch {
-	case r.DoViProfile == 7 || r.DoViProfile == 8:
+	case r.DoViProfile == 5 || r.DoViProfile == 7 || r.DoViProfile == 8:
 		return true
 	case r.ColorTransfer == "smpte2084" || r.ColorTransfer == "arib-std-b67":
 		return true
@@ -2517,6 +2523,12 @@ func (r Rendition) toneMapChain() ToneMapChain {
 	// only in args().
 	if r.CopyVideo || r.ToneMapUnavailable() || !r.needsToneMap() {
 		return ToneMapChain{}
+	}
+	if r.DoViProfile == 5 {
+		// Profile 5 is proven on the software chain only
+		// (ToneMapDoViP5SupportedContext), whatever backend this rendition
+		// would otherwise tone-map on.
+		return BuildToneMapChain(ToneMapChainRequest{})
 	}
 	if r.usesDeviceDecode() {
 		return BuildToneMapChain(ToneMapChainRequest{Backend: r.hwAccel, DeviceDecode: true, Height: r.Height})

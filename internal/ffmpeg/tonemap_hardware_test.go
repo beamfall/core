@@ -448,6 +448,9 @@ func TestSelectToneMapBackendPrefersVerifiedHardware(t *testing.T) {
 	if got := SelectToneMapBackend(TransferClassDoVi78, "linux"); got != "" {
 		t.Fatalf("DoVi 7/8 selected hardware %q; it has no fixture and therefore no hardware row", got)
 	}
+	if got := SelectToneMapBackend(TransferClassDoViP5, "linux"); got != "" {
+		t.Fatalf("DoVi P5 selected hardware %q; it has no fixture and therefore no hardware row", got)
+	}
 
 	withToneMapEligibility(t, func(HWAccel, TransferClass) bool { return false })
 	if got := SelectToneMapBackend(TransferClassPQ, "linux"); got != "" {
@@ -473,6 +476,8 @@ func TestTransferClassMatchesTheRuntimePredicate(t *testing.T) {
 		{"arib-std-b67", 0, TransferClassHLG},
 		{"smpte2084", 8, TransferClassDoVi78},
 		{"", 7, TransferClassDoVi78},
+		{"", 5, TransferClassDoViP5},
+		{"smpte2084", 5, TransferClassDoViP5},
 		{"bt709", 0, ""},
 	}
 	for _, tc := range tests {
@@ -488,6 +493,9 @@ func TestTransferClassMatchesTheRuntimePredicate(t *testing.T) {
 	}
 	if HardwareCertifiableClass(TransferClassDoVi78) {
 		t.Fatal("DoVi 7/8 reported hardware-certifiable; it has no synthesisable fixture")
+	}
+	if HardwareCertifiableClass(TransferClassDoViP5) {
+		t.Fatal("DoVi P5 reported hardware-certifiable; it has no synthesisable fixture")
 	}
 	for _, class := range []TransferClass{TransferClassPQ, TransferClassHLG} {
 		if !HardwareCertifiableClass(class) {

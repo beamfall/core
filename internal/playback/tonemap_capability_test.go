@@ -3,9 +3,11 @@ package playback
 import (
 	"context"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/store"
 )
 
 // TestMain pins the FFmpeg tone-map, composed-recipe and audio-adjustment
@@ -65,8 +67,8 @@ func TestFullTranscodeRefusalFailsClosedOnAnUnverifiedToneMapBuild(t *testing.T)
 	if got := (VideoSignal{}).FullTranscodeRefusal(); got != "" {
 		t.Fatalf("SDR refusal = %q, want none", got)
 	}
-	// Dolby Vision profile 5 keeps its own, more specific reason: there is no
-	// base layer to tone-map at all, verified build or not.
+	// Dolby Vision profile 5 keeps its own, more specific reason until the
+	// build's own P5 probe passes (CORE-3479).
 	if got := (VideoSignal{DoViProfile: 5}).FullTranscodeRefusal(); got != ffmpeg.ToneMapRefusalDoViP5 {
 		t.Fatalf("Dolby Vision profile 5 refusal = %q, want %q", got, ffmpeg.ToneMapRefusalDoViP5)
 	}
@@ -83,6 +85,76 @@ func TestFullTranscodeRefusalAllowsHDROnAVerifiedBuild(t *testing.T) {
 	} {
 		if got := signal.FullTranscodeRefusal(); got != "" {
 			t.Fatalf("%+v refusal = %q on a verified build, want none", signal, got)
+		}
+	}
+}
+
+// withDoViP5ToneMapSupport states whether the build means to have proven the
+// Dolby Vision profile 5 class.
+func withDoViP5ToneMapSupport(t *testing.T, supported bool) {
+	t.Helper()
+	previous := toneMapDoViP5Supported
+	toneMapDoViP5Supported = func(context.Context) bool { return supported }
+	t.Cleanup(func() { toneMapDoViP5Supported = previous })
+}
+
+// TestDolbyVisionP5FollowsItsOwnProbe: playbackInfo refuses profile 5 with the
+// transcoder's reason until the P5 probe passes, then offers the transcode the
+// transcoder will run, and never on the strength of the PQ verdict alone
+// (CORE-3479).
+func TestDolbyVisionP5FollowsItsOwnProbe(t *testing.T) {
+	withToneMapSupport(t, true)
+	p5 := VideoSignal{DoViProfile: 5}
+	if !p5.NeedsToneMap() {
+		t.Fatal("Dolby Vision profile 5 must take the tone-map path")
+	}
+
+	withDoViP5ToneMapSupport(t, false)
+	if got := p5.FullTranscodeRefusal(); got != ffmpeg.ToneMapRefusalDoViP5 {
+		t.Fatalf("unproven P5 refusal = %q, want %q", got, ffmpeg.ToneMapRefusalDoViP5)
+	}
+	withDoViP5ToneMapSupport(t, true)
+	if got := p5.FullTranscodeRefusal(); got != "" {
+		t.Fatalf("proven P5 refusal = %q, want none", got)
+	}
+	withToneMapSupport(t, false)
+	if got := p5.FullTranscodeRefusal(); got != ffmpeg.ToneMapRefusalUnverified {
+		t.Fatalf("proven P5 on an unverified chain refusal = %q, want %q", got, ffmpeg.ToneMapRefusalUnverified)
+	}
+}
+
+// TestDolbyVisionP5PlaybackInfoOnAProvenBuild is the allowed half of the
+// cross-repo fixture's "P5 file + Pixel" case: the same source and profile get
+// a transcode once the build has proven P5, and keep the wire refusal until then.
+func TestDolbyVisionP5PlaybackInfoOnAProvenBuild(t *testing.T) {
+	withToneMapSupport(t, true)
+	pixel := CapabilityProfile{
+		Containers:  []string{"mp4", "mkv"},
+		VideoCodecs: []VideoCodecCap{{Codec: "hevc", Profiles: []string{"Main", "Main 10"}, MaxHeight: 2160}},
+		AudioCodecs: []AudioCodecCap{{Codec: "eac3", MaxChannels: 6}, {Codec: "aac", MaxChannels: 6}},
+		HDRFormats:  []string{"hdr10", "hlg"},
+	}
+	for _, tc := range []struct {
+		proven       bool
+		wantDecision Decision
+		wantReason   string
+	}{
+		{false, DecisionUnavailable, ffmpeg.ToneMapRefusalDoViP5},
+		{true, DecisionTranscode, "requires-transcode"},
+	} {
+		withDoViP5ToneMapSupport(t, tc.proven)
+		service, st, scope := capabilityTestService(t)
+		mediaID := importProbedMedia(t, st, "fp-dv-p5-proven-"+strconv.FormatBool(tc.proven), "mp4", "hevc", 1920, 1080,
+			[]store.MediaFileStream{
+				{Index: 0, Type: "video", Codec: "hevc", Profile: "Main 10", DoViProfile: 5},
+				{Index: 1, Type: "audio", Codec: "eac3", Channels: 6},
+			})
+		resp, err := service.Info(context.Background(), scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: pixel})
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+		if resp.Decision != tc.wantDecision || resp.Reason != tc.wantReason {
+			t.Fatalf("proven=%v: decision %q reason %q, want %q %q", tc.proven, resp.Decision, resp.Reason, tc.wantDecision, tc.wantReason)
 		}
 	}
 }
