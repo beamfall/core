@@ -38,6 +38,10 @@ var ErrOutputOverflow = errors.New("ffmpeg: process output exceeded the bounded 
 // the macOS kill sweep gave up.
 var errGroupSurvived = errors.New("ffmpeg: process group survived SIGKILL")
 
+// ErrGroupSurvived is errGroupSurvived for callers outside the package, which
+// must not treat a leaked process group as an ordinary best-effort failure.
+var ErrGroupSurvived = errGroupSurvived
+
 // groupSurvivorReporter, when set, hears every process group that survived
 // the kill sweep, so the host can log one whatever the caller made of the
 // error: a capability probe reads a failed run as an unsupported feature.
