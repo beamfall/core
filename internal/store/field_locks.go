@@ -39,6 +39,8 @@ var lockableFields = []struct {
 	{Field: ArtworkLockField("clearart")},
 	{Field: ArtworkLockField("disc")},
 	{Field: ArtworkLockField("season-poster")},
+	{Field: ArtworkLockField("portrait")},
+	{Field: ArtworkLockField("square")},
 }
 
 // ArtworkLockField names the lock field for one artwork slot: a locked slot is

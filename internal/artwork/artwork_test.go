@@ -382,7 +382,7 @@ func TestValidSlot(t *testing.T) {
 		}
 	}
 	// portrait is an SDK slot Core does not serve yet.
-	for _, name := range []string{"", "portrait", "Poster", "Logo", "w320"} {
+	for _, name := range []string{"", "hologram", "Poster", "Logo", "w320"} {
 		if ValidSlot(name) {
 			t.Errorf("ValidSlot(%q) = true, want false", name)
 		}
@@ -922,10 +922,10 @@ func TestWidenedSlotsResolveDeriveAndFallBack(t *testing.T) {
 	}
 
 	// A slot outside the vocabulary is not importable or addressable.
-	if err := svc.ImportArtwork(ctx, "media-alpha", "portrait", []byte("x")); err == nil {
+	if err := svc.ImportArtwork(ctx, "media-alpha", "hologram", []byte("x")); err == nil {
 		t.Fatal("ImportArtwork(portrait) succeeded, want unknown-slot error")
 	}
-	if _, err := svc.ArtworkDerivative(ctx, "media-alpha", "portrait", "w640"); err == nil {
+	if _, err := svc.ArtworkDerivative(ctx, "media-alpha", "hologram", "w640"); err == nil {
 		t.Fatal("ArtworkDerivative(portrait) succeeded, want unknown-slot error")
 	}
 }
