@@ -46,11 +46,15 @@ docker buildx build --load --quiet --platform "linux/$arch" --target ffmpeg-runt
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
   go test -c -tags tonemap_conformance ./internal/ffmpeg -o "$tmp/ffmpeg.test"
 
-docker run --rm --name "$container" --platform "linux/$arch" \
-  --volume "$tmp/ffmpeg.test:/work/ffmpeg.test:ro" \
+# Stage the test binary with docker cp, not a bind mount: a bind source outside
+# the Docker VM's shared paths (a worktree under /private/tmp) shows up as an
+# empty directory (CORE-1338).
+docker create --name "$container" --platform "linux/$arch" \
   --env BEAMFALL_FFMPEG_CONFORMING=1 \
-  "$image" /work/ffmpeg.test \
+  "$image" /tmp/ffmpeg.test \
     -test.run '^TestProductionToneMapChainRunsOrIsRefused$' \
     -test.count=1 \
     -test.timeout=90s \
-    -test.v
+    -test.v >/dev/null
+docker cp "$tmp/ffmpeg.test" "$container:/tmp/ffmpeg.test"
+docker start --attach "$container"
