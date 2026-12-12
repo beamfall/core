@@ -188,6 +188,8 @@ web-e2e-rerecord-goldens:
 web-ui-e2e-runner-test:
 	@script/web-ui-e2e-runner_test.sh
 	@node script/web-ui-state-coverage_test.mjs
+	@node script/web-ui-e2e-smoke-reporter_test.mjs
+	@script/web-ui-e2e-smoke_test.sh
 
 web-build:
 	@npm --prefix internal/web/app run verify:build
