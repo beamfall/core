@@ -271,7 +271,10 @@ describe("useAutoSkip", () => {
       for (const listener of streams) listener(event);
       return { ...anchor, positionMS, paused: false };
     };
-    vi.spyOn(graphql, "calibrateWatchPartyClock").mockResolvedValue({ offsetMS: 0, roundTripMS: 1 });
+    vi.spyOn(graphql, "calibrateWatchPartyClock").mockResolvedValue({
+      offsetMS: 0,
+      roundTripMS: 1,
+    });
     vi.spyOn(graphql, "createWatchParty").mockResolvedValue({
       partyID: "p1",
       content: "m1",

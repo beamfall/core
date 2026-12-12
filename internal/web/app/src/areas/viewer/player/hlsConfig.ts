@@ -48,7 +48,7 @@ export function hlsConfig(resume: number, hint?: StartHint): Partial<HlsConfig> 
     capLevelToPlayerSize: true,
     fragLoadPolicy: loadPolicy(Hls.DefaultConfig.fragLoadPolicy),
     manifestLoadPolicy: loadPolicy(Hls.DefaultConfig.manifestLoadPolicy),
-    levelLoadPolicy: loadPolicy(Hls.DefaultConfig.levelLoadPolicy),
+    playlistLoadPolicy: loadPolicy(Hls.DefaultConfig.playlistLoadPolicy),
   };
   if (resume > 0) config.startPosition = resume;
   if (hint) {

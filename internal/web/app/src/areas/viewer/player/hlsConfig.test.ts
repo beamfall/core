@@ -17,7 +17,7 @@ describe("hlsConfig", () => {
     for (const policy of [
       config.fragLoadPolicy,
       config.manifestLoadPolicy,
-      config.levelLoadPolicy,
+      config.playlistLoadPolicy,
     ]) {
       expect(policy?.default?.maxTimeToFirstByteMs).toBeGreaterThanOrEqual(FIRST_BYTE_TIMEOUT_MS);
     }

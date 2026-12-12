@@ -86,7 +86,11 @@ describe("SetupWizard folder picker", () => {
 
   it("shows no empty-plugins message while the plugin list loads, only when it is empty (CORE-3469)", async () => {
     let resolvePlugins: (list: unknown[]) => void = () => {};
-    mocks.fetchPlugins.mockReturnValue(new Promise((resolve) => { resolvePlugins = resolve; }));
+    mocks.fetchPlugins.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePlugins = resolve;
+      }),
+    );
     renderSetupWizard();
 
     await screen.findByRole("heading", { name: "Create your first Library" });

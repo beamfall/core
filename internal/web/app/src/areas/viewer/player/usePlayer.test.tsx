@@ -82,6 +82,12 @@ vi.mock("hls.js", () => {
       SUBTITLE_TRACKS_UPDATED: "subtitleTracksUpdated",
     };
     static isSupported = vi.fn(() => false);
+    // hlsConfig reads hls.js's default load policies (CORE-1367).
+    static DefaultConfig = {
+      fragLoadPolicy: { default: { maxTimeToFirstByteMs: 10_000, maxLoadTimeMs: 120_000 } },
+      manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 10_000, maxLoadTimeMs: 20_000 } },
+      playlistLoadPolicy: { default: { maxTimeToFirstByteMs: 10_000, maxLoadTimeMs: 20_000 } },
+    };
     private handlers = new Map<string, Array<(event: string, data: unknown) => void>>();
     private isDestroyed = false;
     subtitleTrack = -1;
