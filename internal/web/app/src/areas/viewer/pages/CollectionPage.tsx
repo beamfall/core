@@ -515,10 +515,8 @@ function AddEntries({
     if (!query) return;
     setMessage(null);
     try {
-      const response = await searchResult(query, "keyword");
-      setResults(
-        response.items.filter((item) => item.kind === "media" && item.libraryID === libraryID),
-      );
+      const response = await searchResult(query, "keyword", undefined, undefined, [libraryID]);
+      setResults(response.items.filter((item) => item.kind === "media"));
     } catch {
       setResults([]);
     }

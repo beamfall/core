@@ -496,35 +496,25 @@ function AvailableDisplays({ session, run }: PanelProps) {
   );
 }
 
-const FIND_PAGE = 200;
-const FIND_MAX_PAGES = 10;
 const FIND_WANT = 50;
 
 /**
- * Keyword search kept to the party's Libraries. searchResult takes no Library
- * argument, so this pages through the ranked global hits (bounded) until it
- * has FIND_WANT in-party matches or the hits run out, rather than filtering
- * only the first page and missing matches ranked below other Libraries'.
+ * Keyword search kept to the party's Libraries: searchResult narrows to them
+ * server-side (within the caller's access), so every page of hits is in-party.
  */
 export async function searchPartyLibraries(
   query: string,
   libraries: ReadonlySet<string>,
   signal: AbortSignal,
 ): Promise<SearchResultItem[]> {
-  const found: SearchResultItem[] = [];
-  for (let page = 0; page < FIND_MAX_PAGES && found.length < FIND_WANT; page++) {
-    const response = await searchResult(query, "keyword", signal, {
-      offset: page * FIND_PAGE,
-      limit: FIND_PAGE,
-    });
-    for (const item of response.items) {
-      if (item.kind === "media" && item.libraryID !== undefined && libraries.has(item.libraryID)) {
-        found.push(item);
-      }
-    }
-    if (!response.hasMore || signal.aborted) break;
-  }
-  return found.slice(0, FIND_WANT);
+  const response = await searchResult(
+    query,
+    "keyword",
+    signal,
+    { offset: 0, limit: FIND_WANT },
+    [...libraries],
+  );
+  return response.items.filter((item) => item.kind === "media");
 }
 
 export function PartyFind({ session, run }: PanelProps) {
