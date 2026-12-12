@@ -23,11 +23,13 @@
 // side of the seam.
 
 import type { ClientPref } from "@/lib/graphql/types";
+import { INTERFACE_LANGUAGE_PREF_KEY } from "@/lib/i18n";
 import { THEME_PREF_KEYS } from "@/lib/theme/runtime";
 import type { PlayerSpecSkip } from "./playerSpec";
 
 /** Canonical clientPref keys. Mirror the server's namespaced keys exactly. */
 export const PREF_KEYS = {
+  interfaceLanguage: INTERFACE_LANGUAGE_PREF_KEY, // CORE-2124: an offered locale tag.
   autoSkipIntro: "autoskip.intro",
   autoSkipRecap: "autoskip.recap",
   autoSkipCredits: "autoskip.credits",
