@@ -1942,12 +1942,7 @@ func TestT3JoinHoldsOutputThroughPublication(t *testing.T) {
 				t.Fatalf("conflicting start advanced output to version %d", version)
 			}
 			release.open()
-			// The join releases its hold as soon as it publishes, so the waiting
-			// start may advance the version before the join's own caller
-			// revalidates; under load that surfaces as the retry signal
-			// ErrArtifactChanged (CORE-3155). Publication, checked below, is
-			// what this test proves, so only that signal is tolerated.
-			if err := waitScratchResult(t, joined); err != nil && !errors.Is(err, ErrArtifactChanged) {
+			if err := waitScratchResult(t, joined); err != nil {
 				t.Fatal(err)
 			}
 			if err := waitScratchResult(t, seek); err != nil {
@@ -1955,6 +1950,80 @@ func TestT3JoinHoldsOutputThroughPublication(t *testing.T) {
 			}
 			if len(mustRead(t, output)) != 2*len(mediaSegment())-len(emptySegment()) {
 				t.Fatal("joined output was not published")
+			}
+		})
+	}
+}
+
+// TestT3ReadinessSampleRacingAStartDoesNotRestart covers CORE-3155: a
+// request samples its segment as missing, and before it takes the lock a
+// start publishes that segment. Acting on the stale sample launched a second
+// encoder, whose version bump failed the first start's own request with
+// ErrArtifactChanged. The sample may land while the start writes ("pending")
+// or before it begins ("before").
+func TestT3ReadinessSampleRacingAStartDoesNotRestart(t *testing.T) {
+	for _, phase := range []string{"pending", "before"} {
+		t.Run(phase, func(t *testing.T) {
+			launching, launched := make(chan struct{}), make(chan struct{})
+			f := &fakeTranscoder{holdChild: true, launch: func(context.Context) (*ffmpeg.HLSProcess, error) {
+				if phase == "pending" {
+					select {
+					case <-launching:
+					default:
+						close(launching)
+					}
+					<-launched
+				}
+				return &ffmpeg.HLSProcess{}, nil // exits at once, like the T3 join fixture
+			}}
+			s := newTestSessions(t, f, t.TempDir(), nil)
+			key := SessionKey{SessionID: "sample", MediaID: "sample"}
+			if _, err := filePath720(s, key, masterPlaylistName); err != nil {
+				t.Fatal(err)
+			}
+			sampled, release := scratchLatch(t)
+			defer release.open()
+			var samples atomic.Int32
+			s.rungReady = func(session *hlsSession, path string) bool {
+				if filepath.Base(path) != "seg00000.m4s" || samples.Add(1) > 1 {
+					return session.artifactReady(path)
+				}
+				// The first sample misses. Before the start the segment is
+				// truly absent; during it the sample stands in for one that
+				// caught the encoder's truncated write.
+				ready := phase != "pending" && session.artifactReady(path)
+				close(sampled)
+				<-release.ch
+				return ready
+			}
+			seek := make(chan error, 1)
+			fetchSeek := func() {
+				_, err := filePath720(s, key, "720p/init.mp4")
+				seek <- err
+			}
+			if phase == "pending" {
+				go fetchSeek()
+				waitScratchSignal(t, launching)
+			}
+			segment := make(chan error, 1)
+			go func() {
+				_, err := filePath720(s, key, "720p/seg00000.m4s")
+				segment <- err
+			}()
+			waitScratchSignal(t, sampled)
+			close(launched)
+			if phase == "before" {
+				go fetchSeek()
+			}
+			if err := waitScratchResult(t, seek); err != nil {
+				t.Fatalf("starting request: %v", err)
+			}
+			release.open()
+			if err := waitScratchResult(t, segment); err != nil {
+				t.Fatalf("racing request: %v", err)
+			}
+			if got := f.segmentStartsSnapshot(); len(got) != 1 {
+				t.Fatalf("encoder starts = %v, want the one start the segment raced", got)
 			}
 		})
 	}

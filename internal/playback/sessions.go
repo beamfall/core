@@ -2328,6 +2328,12 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			return nil, ErrSessionEvicted
 		default:
 		}
+		// The sample is bound to the start and version around it: a start
+		// that runs between it and the lock below can publish path, or have
+		// been writing it when the sample read it (CORE-3155).
+		s.mu.Lock()
+		sampledStart, sampledVersion := session.start, session.artifactVersion
+		s.mu.Unlock()
 		ready := s.rungArtifactReady(session, path)
 		s.mu.Lock()
 		if session.state != sessionRunning {
@@ -2370,6 +2376,12 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			if pending.err != nil && !errors.Is(pending.err, context.Canceled) && !errors.Is(pending.err, context.DeadlineExceeded) {
 				return nil, pending.err
 			}
+			continue
+		}
+		if sampledStart != nil || session.artifactVersion != sampledVersion {
+			// A start ran since the sample: sample again rather than replace
+			// the run that may have just published path.
+			s.mu.Unlock()
 			continue
 		}
 		if tail := session.tailCoversLocked(rung.ID, requested); tail != nil {
