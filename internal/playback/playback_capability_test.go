@@ -3,6 +3,7 @@ package playback
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -494,6 +495,62 @@ func TestHLSAudioProfileUsesAACStereoFloorForStereoSink(t *testing.T) {
 	}, nil, -1, LoudnessData{}, false, quirkOverlay{})
 	if audio.Codec != "aac" || audio.Channels != 2 {
 		t.Fatalf("audio profile = %+v, want aac stereo floor", audio)
+	}
+}
+
+// TestHLSAudioProfileTargetSelection is the CORE-1628 target table: which
+// transcode codec a declared audio envelope selects for a source stream.
+func TestHLSAudioProfileTargetSelection(t *testing.T) {
+	flacSource := store.MediaFileStream{Index: 1, Type: "audio", Codec: "flac", Channels: 2, SampleRate: 44100}
+	hiRes := store.MediaFileStream{Index: 1, Type: "audio", Codec: "flac", Channels: 2, SampleRate: 192000}
+	dtsSource := audioStream(1, "dts", 6)
+	mp3Source := store.MediaFileStream{Index: 1, Type: "audio", Codec: "mp3", Channels: 2, SampleRate: 44100}
+	caps := func(downstream string, codecs ...string) CapabilityProfile {
+		p := CapabilityProfile{DownstreamAudio: downstream}
+		for _, codec := range codecs {
+			p.AudioCodecs = append(p.AudioCodecs, AudioCodecCap{Codec: codec, MaxChannels: 6})
+		}
+		return p
+	}
+	cases := []struct {
+		name     string
+		profile  CapabilityProfile
+		source   store.MediaFileStream
+		overlay  quirkOverlay
+		want     string
+		channels int
+	}{
+		{"nothing declared", caps(""), mp3Source, quirkOverlay{}, "aac", 2},
+		{"aac only", caps("", "aac"), mp3Source, quirkOverlay{}, "aac", 2},
+		{"eac3 for multichannel", caps("passthrough", "aac", "eac3"), dtsSource, quirkOverlay{}, "eac3", 6},
+		{"eac3 outranks opus", caps("passthrough", "opus", "eac3"), dtsSource, quirkOverlay{}, "eac3", 6},
+		{"opus when aac is not declared", caps("", "opus"), mp3Source, quirkOverlay{}, "opus", 2},
+		{"aac outranks opus", caps("", "aac", "opus"), mp3Source, quirkOverlay{}, "aac", 2},
+		{"opus denied falls back to aac", caps("", "opus"), mp3Source, quirkOverlay{DenyAudioCodecs: []string{"opus"}}, "aac", 2},
+		{"flac for a lossless source", caps("", "aac", "flac"), flacSource, quirkOverlay{}, "flac", 2},
+		{"flac outranks opus", caps("", "opus", "flac"), flacSource, quirkOverlay{}, "flac", 2},
+		{"flac needs a lossless source", caps("", "aac", "flac"), mp3Source, quirkOverlay{}, "aac", 2},
+		{"flac is not offered above 96 kHz", caps("", "aac", "flac"), hiRes, quirkOverlay{}, "aac", 2},
+		{"flac not declared stays aac", caps("", "aac"), flacSource, quirkOverlay{}, "aac", 2},
+		{"flac denied falls back to aac", caps("", "aac", "flac"), flacSource, quirkOverlay{DenyAudioCodecs: []string{"flac"}}, "aac", 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := hlsAudioProfile(tc.profile, []store.MediaFileStream{tc.source}, tc.source.Index, LoudnessData{}, true, tc.overlay)
+			if got.Codec != tc.want || got.Channels != tc.channels {
+				t.Fatalf("audio profile = %+v, want %s with %d channels", got, tc.want, tc.channels)
+			}
+		})
+	}
+}
+
+// TestHLSAudioTargetAccountingIsBounded checks that the new targets are
+// admitted by master bandwidth accounting rather than failing closed.
+func TestHLSAudioTargetAccountingIsBounded(t *testing.T) {
+	for _, codec := range []string{"opus", "flac"} {
+		if got := bandwidthForAudio(0, ffmpeg.AudioProfile{Codec: codec, Channels: 2}, false); got <= 0 || got == math.MaxInt {
+			t.Fatalf("%s bandwidth = %d, want a finite positive budget", codec, got)
+		}
 	}
 }
 

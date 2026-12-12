@@ -2773,6 +2773,16 @@ func hlsAudioProfile(profile CapabilityProfile, streams []store.MediaFileStream,
 		audio.Codec = "eac3"
 		audio.Channels = 6
 	}
+	if audio.Codec == "aac" {
+		// AAC stays the target whenever the client lists it (or lists nothing);
+		// FLAC and Opus apply only when the client declares them (CORE-1628).
+		switch {
+		case hlsAudioSupportsFLAC(profile, source) && !ov.deniesAudioCodec("flac"):
+			audio.Codec = "flac"
+		case hlsAudioSupportsOpus(profile) && !ov.deniesAudioCodec("opus"):
+			audio.Codec = "opus"
+		}
+	}
 	if ov.MaxAudioChannels > 0 && audio.Channels > ov.MaxAudioChannels {
 		audio.Channels = ov.MaxAudioChannels
 	}
@@ -2850,6 +2860,37 @@ func hlsAudioSupportsEAC3(profile CapabilityProfile) bool {
 		}
 	}
 	return false
+}
+
+// hlsAudioSupportsFLAC reports whether a lossless source can be transcoded to
+// FLAC for a client that declares it: the client lists flac, and the source is
+// lossless with a known rate at or under 96 kHz, the bound AudioBitrateKbps
+// accounts for. The target stays at most stereo, as the AAC target does.
+func hlsAudioSupportsFLAC(profile CapabilityProfile, source *store.MediaFileStream) bool {
+	if source == nil || !losslessAudioStream(*source) || source.SampleRate <= 0 || source.SampleRate > 96000 {
+		return false
+	}
+	_, ok := hlsDeclaredAudioCap(profile, "flac")
+	return ok
+}
+
+// hlsAudioSupportsOpus reports whether the client declares Opus and does not
+// declare AAC, which stays the preferred stereo target.
+func hlsAudioSupportsOpus(profile CapabilityProfile) bool {
+	if _, aac := hlsDeclaredAudioCap(profile, "aac"); aac {
+		return false
+	}
+	_, ok := hlsDeclaredAudioCap(profile, "opus")
+	return ok
+}
+
+func hlsDeclaredAudioCap(profile CapabilityProfile, codec string) (AudioCodecCap, bool) {
+	for _, cap := range profile.AudioCodecs {
+		if audioCodecFamily(cap.Codec) == codec {
+			return cap, true
+		}
+	}
+	return AudioCodecCap{}, false
 }
 
 func hasAudioStream(streams []store.MediaFileStream) bool {
