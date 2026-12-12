@@ -1083,6 +1083,7 @@ export function PlayerTransport({
                 className="bf-control is-icon"
               >
                 <Shuffle aria-hidden="true" />
+                {shuffle.on && <span aria-hidden="true" className="bf-control-dot" />}
               </button>
             )}
             {onPreviousInQueue && (
@@ -1166,6 +1167,7 @@ export function PlayerTransport({
                 ) : (
                   <Repeat aria-hidden="true" />
                 )}
+                {repeat.mode !== "off" && <span aria-hidden="true" className="bf-control-dot" />}
               </button>
             )}
           </div>
@@ -1562,6 +1564,7 @@ export function PlayerTransport({
         container={layerRef}
         skipBack={skipBack}
         skipForward={skipForward}
+        audioStage={!!audioStage}
       />
       {subtitleSearchOpen && (
         <SubtitleSearchDialog
