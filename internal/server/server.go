@@ -109,36 +109,39 @@ type Server struct {
 	buildSHA            string
 	seedProfile         string
 	seedVersion         string
-	capabilities        []string
-	sourceOfferURL      string
-	ffmpegSourceDir     string
-	proxyTee            http.HandlerFunc
-	liveTune            http.HandlerFunc
-	liveRead            bool
-	remoteArtwork       RemoteArtworkServer
-	packAuthority       http.HandlerFunc
-	packManifest        http.HandlerFunc
-	packContent         http.HandlerFunc
-	packKey             http.HandlerFunc
-	packStatus          http.HandlerFunc
-	moderation          *moderation.Service
-	observability       ObservabilityController
-	baseURL             *url.URL
-	knownProxies        *KnownProxies
-	artworkImport       ArtworkImporter
-	artworkApply        artworkApplyStore
-	mediaUploadPlanner  MediaUploadPlanner
-	mediaUploads        mediaUploadStore
-	subscriptionExport  subscriptionExportStore
-	subscriptionSealed  func(store.LibraryID) bool
-	profilePictures     profilePictureStore
-	oidc                *OIDCController
-	compat              *compatState
-	devBuilds           *devBuildsFile
-	compatRefusalDir    string
-	deviceSurfaces      deviceSurfaceStore
-	deviceBuilds        deviceBuildStore
-	playerCommanded     playerCommandedMediaStore
+	// capsMu guards capabilities and sourceOfferURL, which an operator flip
+	// re-publishes while /health and /source read them.
+	capsMu             sync.RWMutex
+	capabilities       []string
+	sourceOfferURL     string
+	ffmpegSourceDir    string
+	proxyTee           http.HandlerFunc
+	liveTune           http.HandlerFunc
+	liveRead           bool
+	remoteArtwork      RemoteArtworkServer
+	packAuthority      http.HandlerFunc
+	packManifest       http.HandlerFunc
+	packContent        http.HandlerFunc
+	packKey            http.HandlerFunc
+	packStatus         http.HandlerFunc
+	moderation         *moderation.Service
+	observability      ObservabilityController
+	baseURL            *url.URL
+	knownProxies       *KnownProxies
+	artworkImport      ArtworkImporter
+	artworkApply       artworkApplyStore
+	mediaUploadPlanner MediaUploadPlanner
+	mediaUploads       mediaUploadStore
+	subscriptionExport subscriptionExportStore
+	subscriptionSealed func(store.LibraryID) bool
+	profilePictures    profilePictureStore
+	oidc               *OIDCController
+	compat             *compatState
+	devBuilds          *devBuildsFile
+	compatRefusalDir   string
+	deviceSurfaces     deviceSurfaceStore
+	deviceBuilds       deviceBuildStore
+	playerCommanded    playerCommandedMediaStore
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
 	eventStreams eventStreamState
@@ -1187,15 +1190,29 @@ func (s *Server) SetBuildMetadata(buildSHA, seedProfile, seedVersion string) {
 	s.refreshCompatPolicy()
 }
 
+// SetCapabilities publishes the advertised capability list and re-resolves the
+// client-compat policy against it. It is safe to call while the server runs, so
+// an operator flip re-publishes through the same path boot uses.
 func (s *Server) SetCapabilities(capabilities []string) {
+	s.capsMu.Lock()
 	s.capabilities = append([]string{}, capabilities...)
+	s.capsMu.Unlock()
 	s.refreshCompatPolicy()
+}
+
+// advertisedCapabilities returns a copy of the published capability list.
+func (s *Server) advertisedCapabilities() []string {
+	s.capsMu.RLock()
+	defer s.capsMu.RUnlock()
+	return append([]string{}, s.capabilities...)
 }
 
 // SetSourceOfferURL wires the release-injected, version-specific
 // corresponding-source offer into the public /source redirect.
 func (s *Server) SetSourceOfferURL(offerURL string) {
+	s.capsMu.Lock()
 	s.sourceOfferURL = strings.TrimSpace(offerURL)
+	s.capsMu.Unlock()
 }
 
 // SetPublicMetrics allows /metrics to be scraped from non-loopback clients.
@@ -1284,7 +1301,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		"buildSHA":     s.buildSHA,
 		"seedProfile":  s.seedProfile,
 		"seedVersion":  s.seedVersion,
-		"capabilities": s.capabilities,
+		"capabilities": s.advertisedCapabilities(),
 		"features":     s.healthFeatures(ffmpegErr == nil),
 		"version":      s.buildIdentity.Version,
 		"commit":       s.buildIdentity.Commit,

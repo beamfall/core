@@ -434,6 +434,6 @@ func (s *Server) refreshCompatPolicy() {
 		return
 	}
 	policy, pluginGeneration := s.compat.snapshotInstallInputs()
-	policy.KnownCapabilities = capabilitySet(s.capabilities)
+	policy.KnownCapabilities = capabilitySet(s.advertisedCapabilities())
 	s.compat.install(policy, s.buildSHA, pluginGeneration)
 }
