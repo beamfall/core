@@ -1623,10 +1623,13 @@ function FeaturePlayer({
     ? previousInQueue?.title || playAllPrevious?.title || undefined
     : undefined;
   const nextTitle = playNext ? nextInQueue?.title || issuedNext?.title || undefined : undefined;
+  // Repeat one replays this item and an end-of-item sleep timer stops here, so
+  // neither is followed by the queue's next title (CORE-3240).
+  const announcesNext = !!nextTitle && !sleepEndsItem && playModes.repeat !== "one";
   const playingNext = usePlayingNext({
     videoRef,
     itemKey: stage.key,
-    enabled: isAudio && playing && !!nextTitle,
+    enabled: isAudio && playing && announcesNext,
     multipart,
   });
   // The card shows the next item's picture and artist from its own media read,
@@ -1640,7 +1643,7 @@ function FeaturePlayer({
   // Each appearance reads afresh, for the viewer it shows to: a card that hides
   // and comes back never shows an earlier read's picture (CORE-3353).
   const nextReadKey = JSON.stringify([queueRoute, nextID, stageOwner]);
-  const cardShown = showAudioStage && !docked && playingNext.visible;
+  const cardShown = showAudioStage && !docked && playingNext.visible && announcesNext;
   useEffect(() => {
     if (!cardShown) setNextRead(null);
     if (!nextID || !cardShown || !queueTitlesAllowed) return;
@@ -2328,7 +2331,7 @@ function FeaturePlayer({
                 />
               </AudioStage>
             )}
-            {showAudioStage && playingNext.visible && nextTitle && (
+            {showAudioStage && playingNext.visible && announcesNext && nextTitle && (
               <PlayingNextCard
                 title={nextTitle}
                 artist={nextArtist}
