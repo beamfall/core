@@ -1,8 +1,10 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PlaybackStream } from "../../lib/playback";
 import { usePrefersReducedMotion } from "../trackChangeMotion";
-import { decodable, heardTime } from "../useGaplessAudio";
-import { decodeTrack, easeFrame, silentFrame, TrackAnalysis } from "./analysis";
+import { browserPlaysNativeHls, elementSound } from "../useAudioDelay";
+import { decodable, decodedSound, heardTime } from "../useGaplessAudio";
+import { engineFor } from "../usePlayer";
+import { type AudioFrame, easeFrame, LiveAnalysis, silentFrame } from "./analysis";
 import { loadArtwork } from "./artwork";
 import { lagBounds, lagHistory, recordLag } from "./limiter";
 import { loadOscillux } from "./oscillux";
@@ -129,15 +131,27 @@ const HAVE_FUTURE_DATA = 3;
 
 export { canVisualize };
 
-/** The item the player moves to next, which the visualizer decodes ahead. */
-export interface NextTrack {
-  key: string;
-  stream?: PlaybackStream | null;
-}
+// An element for asking which engine plays HLS before the player's own is in place.
+let probe: HTMLVideoElement | null = null;
 
-interface Decode {
-  abort: AbortController;
-  pcm: Promise<Float32Array | null>;
+/**
+ * Whether the visualizer can hear the stream (CORE-2209): the gapless player's decoded track
+ * carries it, or the element's sound can be routed through Web Audio (audioDelayRoutable), as
+ * for an HLS stream hls.js plays. The browser's own HLS engine, and a stream from another origin,
+ * play silent through Web Audio.
+ */
+export function audible(stream: PlaybackStream | null, video: HTMLVideoElement | null): boolean {
+  if (!stream?.url) return false;
+  if (decodable(stream)) return true;
+  probe ??= document.createElement("video");
+  const element = video ?? probe;
+  if (stream.kind === "hls") return engineFor(element, stream) === "hlsjs";
+  try {
+    if (new URL(stream.url, window.location.href).origin !== window.location.origin) return false;
+  } catch {
+    return false;
+  }
+  return !browserPlaysNativeHls(element);
 }
 
 // A rotation: the drawn time on the current visual, when it moves on (the viewer's setting,
@@ -166,13 +180,13 @@ function queueUpcoming(renderer: Renderer, r: Rotation, current: Visual): void {
 }
 
 // The pinned Oscillux visualizer for an audio item (CORE-1309): one of the release's visuals,
-// reacting to the playing track and passed through Oscillux's frame flash limiter. It draws
-// only for a direct-play stream from this origin, which it decodes for analysis; otherwise,
-// or without hardware WebGL2, the slot stays empty. A failure at any point leaves the slot empty too:
-// the visual is decoration and never interrupts playback.
+// reacting to the playing track and passed through Oscillux's frame flash limiter. Its analysis
+// reads the sound the player makes, as it plays (CORE-2209), so it draws for any stream it can
+// hear (audible); otherwise, or without hardware WebGL2, the slot stays empty. A failure at any
+// point leaves the slot empty too: the visual is decoration and never interrupts playback.
 //
 // Track changes keep it moving (CORE-2218): the renderer stays up while the next source loads,
-// the next track is decoded ahead, and the audio values glide from one track to the next.
+// and the audio values glide from one track to the next.
 export function Visualizer({
   videoRef,
   stream,
@@ -180,11 +194,10 @@ export function Visualizer({
   visualKey = trackKey,
   choice = "album",
   artworkURL = "",
-  next = null,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   stream: PlaybackStream | null;
-  /** Stable per track: keys its analysis. */
+  /** Stable per track: the item whose heard time the analysis follows. */
   trackKey: string;
   /** Picks the visual for "album"; tracks that share it keep the same visual. Defaults to the track. */
   visualKey?: string;
@@ -192,22 +205,18 @@ export function Visualizer({
   choice?: VisualChoice;
   /** The track's artwork: the visual's image input when it is served from this origin. */
   artworkURL?: string;
-  next?: NextTrack | null;
 }) {
-  const live = (decodable(stream) && stream?.url) || "";
+  const live = (audible(stream, videoRef.current) && stream?.url) || "";
   // While the next source loads the stream is briefly null: keep the last one, so the renderer
   // (and its compiled visuals) stays up instead of being torn down and rebuilt.
   const [held, setHeld] = useState(live);
   if (stream !== null && held !== live) setHeld(live);
   const url = stream === null ? held : live;
-  // Which track the current URL belongs to: the item changes before its stream arrives.
-  const [owner, setOwner] = useState({ url, key: trackKey });
-  if (owner.url !== url) setOwner({ url, key: trackKey });
 
   const [failed, setFailed] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<Renderer | null>(null);
-  const analysisRef = useRef<{ analysis: TrackAnalysis; since: number } | null>(null);
+  const analysisRef = useRef<LiveAnalysis | null>(null);
   // The visual shown, or about to be; and for a rotation, the drawn time when it next moves on.
   const visualRef = useRef<Visual | null>(null);
   const rotateRef = useRef<Rotation>({
@@ -223,7 +232,6 @@ export function Visualizer({
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const imageRef = useRef<ImageBitmap | null>(null);
-  const decodes = useRef(new Map<string, Decode>());
   const enabled = !!url && !failed && canVisualize();
 
   // The slot shows wherever the canvas shows no judged pixel: past its edge, through its clip
@@ -270,6 +278,30 @@ export function Visualizer({
     const seen: Request = [0, 0, 0, 0, 0];
     const silent = silentFrame();
     const shown = silentFrame();
+    // When the analysis last began giving values after none: the visual glides to them.
+    let arrived = Number.POSITIVE_INFINITY;
+    // The analysis of the sound heard now, read as it plays; null while there is none. The
+    // time heard, not the element's: a decoded track sounds while the element shadows it.
+    const listen = (video: HTMLVideoElement): AudioFrame | null => {
+      const analysis = analysisRef.current;
+      if (!analysis) return null;
+      const mediaID = trackRef.current;
+      try {
+        // The decoded track while it sounds, which plays on while the element loads the item;
+        // else the element's own sound, while it plays.
+        const decoded = decodedSound(video, mediaID);
+        const sound = decoded ?? elementSound(video);
+        const playing =
+          !video.paused && (!!decoded || (!video.seeking && video.readyState >= HAVE_FUTURE_DATA));
+        return analysis.sample(sound, heardTime(video, mediaID) * 1000, playing);
+      } catch (err) {
+        // Without analysis the visual keeps drawing, idle.
+        console.warn("visualizer: no analysis", err);
+        analysisRef.current = null;
+        analysis.free();
+        return null;
+      }
+    };
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     // The slot's size from a ResizeObserver, in device pixels where the browser reports them,
     // so the draw loop reads no layout. Until it first reports, the loop measures. The
@@ -505,13 +537,12 @@ export function Visualizer({
         // before it (Codex round 5 of CORE-2744).
         const shownMs = lastWall === null ? 0 : Math.max(0, wall - lastWall);
         const [lagMs, recentLagMs] = lagBounds(lags, now);
-        const current = analysisRef.current;
-        // The time heard, not the element's: a decoded track sounds while the element shadows it.
-        const heard = heardTime(video, trackRef.current);
-        const target = current?.analysis.sample(heard * 1000) ?? silent;
+        const target = listen(video) ?? silent;
         let tau = 0;
+        if (target === silent) arrived = Number.POSITIVE_INFINITY;
+        else if (arrived > now) arrived = now;
         if (target === silent) tau = SETTLE_TAU;
-        else if (current && now - current.since < ARRIVE_SECONDS * 1000) tau = ARRIVE_TAU;
+        else if (now - arrived < ARRIVE_SECONDS * 1000) tau = ARRIVE_TAU;
         easeFrame(shown, target, tau ? 1 - Math.exp(-dt / tau) : 1);
         renderer.draw(
           width,
@@ -720,78 +751,27 @@ export function Visualizer({
     [],
   );
 
-  // The track's analysis: decoded ahead when it was the next track, else decoded now. Until it
-  // is ready the visual glides toward rest.
+  // The analysis, one for as long as the visual draws: it follows the sound from track to track.
   useEffect(() => {
     if (!enabled) return;
-    const source = owner.key === trackKey ? owner.url : "";
-    const decode = decodes.current.get(trackKey) ?? (source && start(trackKey, source));
-    if (!decode) return;
     let alive = true;
-    let analysis: TrackAnalysis | null = null;
-    Promise.all([loadOscillux(), decode.pcm])
-      .then(([osc, pcm]) => {
-        // Too long to decode: the visual keeps drawing, idle.
-        if (!alive || !pcm) return;
-        analysis = new TrackAnalysis(osc, pcm);
-        analysisRef.current = { analysis, since: performance.now() };
+    let analysis: LiveAnalysis | null = null;
+    loadOscillux()
+      .then((osc) => {
+        if (!alive) return;
+        analysis = new LiveAnalysis(osc);
+        analysisRef.current = analysis;
       })
       .catch((err) => {
         // Without analysis the visual keeps drawing, idle.
-        if (alive && !decode.abort.signal.aborted) console.warn("visualizer: no analysis", err);
+        if (alive) console.warn("visualizer: no analysis", err);
       });
     return () => {
       alive = false;
-      if (analysisRef.current?.analysis === analysis) analysisRef.current = null;
+      if (analysisRef.current === analysis) analysisRef.current = null;
       analysis?.free();
     };
-
-    function start(key: string, from: string): Decode {
-      const abort = new AbortController();
-      const entry = { abort, pcm: decodeTrack(from, abort.signal) };
-      entry.pcm.catch(() => {});
-      decodes.current.set(key, entry);
-      return entry;
-    }
-  }, [enabled, trackKey, owner]);
-
-  // The next track, decoded once this one is, so the change to it starts with its analysis.
-  // Decodes for any other track are dropped.
-  const nextKey = next?.key ?? "";
-  const nextURL = (decodable(next?.stream) && next?.stream?.url) || "";
-  useEffect(() => {
-    const map = decodes.current;
-    for (const [key, decode] of map) {
-      if (key !== trackKey && key !== nextKey) {
-        decode.abort.abort();
-        map.delete(key);
-      }
-    }
-    if (!enabled || !nextKey || !nextURL || map.has(nextKey)) return;
-    let alive = true;
-    const current = map.get(trackKey)?.pcm ?? Promise.resolve(null);
-    current
-      .catch(() => null)
-      .then(() => {
-        if (!alive || map.has(nextKey)) return;
-        const abort = new AbortController();
-        const pcm = decodeTrack(nextURL, abort.signal);
-        pcm.catch(() => {});
-        map.set(nextKey, { abort, pcm });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [enabled, trackKey, nextKey, nextURL]);
-
-  // Unmounting drops every decode in flight.
-  useEffect(() => {
-    const map = decodes.current;
-    return () => {
-      for (const decode of map.values()) decode.abort.abort();
-      map.clear();
-    };
-  }, []);
+  }, [enabled]);
 
   if (!enabled) return null;
   return <canvas ref={canvasRef} className="bf-audio-visualizer-canvas" />;

@@ -26,10 +26,24 @@ vi.mock("./oscillux", () => ({
 }));
 
 const direct = { kind: "direct-play", url: "/api/media/m1/stream" };
+// jsdom has no MediaSource, so no engine here plays HLS: its sound cannot be heard.
+const hls = { kind: "hls", url: "/api/media/m1/master.m3u8" };
+
+// A browser where hls.js plays HLS through MediaSource, whose sound Web Audio can route.
+function withHlsJs() {
+  vi.stubGlobal(
+    "MediaSource",
+    class {
+      static isTypeSupported() {
+        return true;
+      }
+    },
+  );
+}
 
 function withWebGL2() {
   vi.stubGlobal("WebGL2RenderingContext", class {});
-  vi.stubGlobal("OfflineAudioContext", class {});
+  vi.stubGlobal("AudioContext", class {});
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -47,7 +61,7 @@ afterEach(() => {
 });
 
 describe("Visualizer (CORE-1309)", () => {
-  it("mounts a canvas in the audio stage's slot for a decodable track", () => {
+  it("mounts a canvas in the audio stage's slot for a track it can hear", () => {
     withWebGL2();
     const { container } = render(
       <AudioStage
@@ -107,7 +121,7 @@ describe("Visualizer (CORE-1309)", () => {
     const slot = container.querySelector<HTMLElement>("[data-visualizer-slot]");
     expect(slot?.querySelector("canvas")).toBeTruthy();
     expect(slot?.style.backgroundColor).toBe("rgb(0, 0, 0)");
-    rerender(stage({ kind: "transcode", url: "/api/media/m1/master.m3u8" }));
+    rerender(stage(hls));
     expect(slot?.querySelector("canvas")).toBeNull();
     expect(slot?.style.backgroundColor).toBe("");
   });
@@ -131,11 +145,25 @@ describe("Visualizer (CORE-1309)", () => {
     expect(container.querySelector("canvas")).toBeNull();
   });
 
-  it("leaves the slot empty for a stream it cannot decode", () => {
+  // CORE-2209: the analysis hears the playing sound, so a stream the player transcodes or plays
+  // through hls.js reacts as a direct-play one does.
+  it("draws for a transcoded stream and an HLS stream hls.js plays", () => {
+    withWebGL2();
+    withHlsJs();
+    for (const stream of [{ kind: "transcode", url: "/api/media/m1/stream?transcode=1" }, hls]) {
+      const { container, unmount } = render(
+        <Visualizer videoRef={createRef<HTMLVideoElement>()} stream={stream} trackKey="m1" />,
+      );
+      expect(container.querySelector("canvas")).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("leaves the slot empty for a stream it cannot hear", () => {
     withWebGL2();
     for (const stream of [
       null,
-      { kind: "transcode", url: "/api/media/m1/master.m3u8" },
+      hls,
       { kind: "direct-play", url: "https://elsewhere.example/a.flac" },
     ]) {
       const { container, unmount } = render(
@@ -158,9 +186,7 @@ describe("Visualizer track change (CORE-2218)", () => {
     expect(canvas).toBeTruthy();
     rerender(<Visualizer videoRef={ref} stream={null} trackKey="m2" />);
     expect(container.querySelector("canvas")).toBe(canvas);
-    rerender(
-      <Visualizer videoRef={ref} stream={{ kind: "transcode", url: "/x.m3u8" }} trackKey="m2" />,
-    );
+    rerender(<Visualizer videoRef={ref} stream={hls} trackKey="m2" />);
     expect(container.querySelector("canvas")).toBeNull();
   });
 });

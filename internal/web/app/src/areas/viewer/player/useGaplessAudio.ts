@@ -302,6 +302,15 @@ export function heardTime(video: HTMLMediaElement, mediaID: string): number {
   return segment.offset + played;
 }
 
+/**
+ * The node carrying the decoded tracks' sound while `mediaID` is heard from one,
+ * else null: the visualizer's analysis reads it there (CORE-2209).
+ */
+export function decodedSound(video: HTMLMediaElement, mediaID: string): AudioNode | null {
+  const bridge = bridges.get(video);
+  return bridge && segmentFor(bridge, mediaID) ? bridge.output : null;
+}
+
 /** Stops the decoded audio and gives the element its sound back. */
 export function handBack(video: HTMLMediaElement) {
   const bridge = bridges.get(video);

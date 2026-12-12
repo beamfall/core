@@ -85,7 +85,7 @@ beforeEach(() => {
   callbacks = new Map();
   nextFrame = 0;
   vi.stubGlobal("WebGL2RenderingContext", class {});
-  vi.stubGlobal("OfflineAudioContext", class {});
+  vi.stubGlobal("AudioContext", class {});
   // An observer that never reports: the loop measures the slot.
   vi.stubGlobal(
     "ResizeObserver",

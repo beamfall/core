@@ -2,7 +2,12 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackStream } from "../lib/playback";
 import { writeSync } from "./playbackSync";
-import { audioDelayRoutable, browserPlaysNativeHls, useAudioDelay } from "./useAudioDelay";
+import {
+  audioDelayRoutable,
+  browserPlaysNativeHls,
+  elementSound,
+  useAudioDelay,
+} from "./useAudioDelay";
 
 const setValueAtTime = vi.fn();
 const createMediaElementSource = vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() }));
@@ -202,5 +207,53 @@ describe("useAudioDelay", () => {
       element.dispatchEvent(new Event("pause"));
     });
     expect(context.suspend).not.toHaveBeenCalled();
+  });
+});
+
+describe("elementSound (CORE-2209)", () => {
+  it("routes the element at zero delay once the visualizer asks, and hands over its source", () => {
+    const element = video("/api/media/m1/stream");
+    const { result } = render(element, "m7");
+    expect(createMediaElementSource).not.toHaveBeenCalled();
+    let sound: AudioNode | null = null;
+    act(() => {
+      sound = elementSound(element);
+    });
+    expect(createMediaElementSource).toHaveBeenCalledTimes(1);
+    expect(sound).toBe(createMediaElementSource.mock.results[0]?.value);
+    expect(setValueAtTime).toHaveBeenLastCalledWith(0, 0);
+    expect(result.current.audioDelay).toBe(0);
+  });
+
+  it("routes an element asked for before its player mounts", () => {
+    const element = video("/api/media/m1/stream");
+    expect(elementSound(element)).toBeNull();
+    render(element, "m8");
+    expect(createMediaElementSource).toHaveBeenCalledTimes(1);
+    expect(elementSound(element)).toBe(createMediaElementSource.mock.results[0]?.value);
+  });
+
+  it("never routes where the sound would go silent", () => {
+    const native = video("/api/media/m1/stream");
+    native.canPlayType = () => "maybe";
+    render(native, "m9");
+    const remote = video("https://cdn.example.invalid/x.mp4");
+    render(remote, "m9");
+    expect(elementSound(native)).toBeNull();
+    expect(elementSound(remote)).toBeNull();
+    expect(createMediaElementSource).not.toHaveBeenCalled();
+  });
+
+  it("keeps the tap when a seek flushes the delay line", () => {
+    const element = video("/api/media/m1/stream");
+    render(element, "m10");
+    const source = elementSound(element) as unknown as { disconnect: ReturnType<typeof vi.fn> };
+    const context = createMediaElementSource.mock.contexts[0] as FakeAudioContext;
+    const line = context.createDelay.mock.results[0]?.value;
+    act(() => {
+      element.dispatchEvent(new Event("seeking"));
+    });
+    expect(source.disconnect).toHaveBeenCalledTimes(1);
+    expect(source.disconnect).toHaveBeenCalledWith(line);
   });
 });

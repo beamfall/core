@@ -5,6 +5,7 @@ import { listenerMuted, setListenerMuted } from "./listenerMute";
 import {
   declaredPadding,
   decodableStream,
+  decodedSound,
   heardTime,
   MAX_DECODED_SECONDS,
   START_LOOKAHEAD_SECONDS,
@@ -703,6 +704,25 @@ describe("useGaplessAudio", () => {
     // Before the join the next track is at its start.
     context.currentTime = 5.5;
     expect(heardTime(element, "m2")).toBe(0);
+  });
+
+  it("hands the visualizer the decoded tracks' output while one is heard (CORE-2209)", async () => {
+    const element = playing();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    const context = contexts[0];
+    // The element plays m1 itself: no decoded sound.
+    expect(decodedSound(element, "m1")).toBeNull();
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    context.currentTime = 6;
+    expect(decodedSound(element, "m2")).toBe(context.createGain.mock.results[0]?.value);
+    expect(decodedSound(element, "m9")).toBeNull();
+    expect(decodedSound(document.createElement("video"), "m2")).toBeNull();
   });
 
   it("chains the track after a decoded one on the audio clock", async () => {
