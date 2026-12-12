@@ -17,6 +17,7 @@ import {
 import type { CollectionInfo, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { fetchCollection, fetchCollectionItems } from "../lib/collections";
+import { fullCatalogQueueFor, MAX_QUEUE } from "../lib/watchQueue";
 import { CollectionPage } from "./CollectionPage";
 
 const session = vi.hoisted(() => ({ isManager: true }));
@@ -139,6 +140,26 @@ describe("CollectionPage", () => {
     expect(state.title).toBe("Opening");
     expect(state.queueIdentity).toBe("viewer-1");
     expect(state.queue.map((entry: { id: string }) => entry.id)).toEqual(["m1", "m2", "m3"]);
+  });
+
+  it("keeps every member of a collection past the queue window reachable from Play all (CORE-1861)", async () => {
+    const many: SourceItem[] = Array.from({ length: MAX_QUEUE + 100 }, (_, index) => ({
+      id: `big-${index}`,
+      kind: "media",
+      title: `Entry ${index}`,
+    }));
+    vi.mocked(fetchCollectionItems).mockResolvedValue(many);
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Play all" }));
+
+    const state = JSON.parse(screen.getByTestId("state").textContent ?? "{}");
+    expect(state.queue).toHaveLength(MAX_QUEUE);
+    expect(state.catalogKey).toBeTruthy();
+    expect(fullCatalogQueueFor("viewer-1", state.queue, state.catalogKey)).toHaveLength(
+      many.length,
+    );
   });
 
   it("reorders with the full member order, keeping hidden members in place", async () => {
