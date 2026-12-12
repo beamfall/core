@@ -138,6 +138,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodGet, Pattern: "/api/media/subtitle-search", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/subtitle-search", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/subtitle-download", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/media/subtitle-remove", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/media/proxy/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/live/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/pack/authority", RevealClass: reveal.ContentJSON},

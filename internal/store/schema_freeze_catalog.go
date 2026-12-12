@@ -273,4 +273,7 @@ package store
 // column with no index: Smart Collection list and by-ID reads filter on it
 // beside their existing library and primary-key lookups, off the entity-query
 // hot path.
-const schemaFreezeCatalogMigrations = 185
+// CORE-3103 adds 0195_media_file_sidecar_managed, a defaulted owner column on
+// media_file_sidecar_caption read with the sidecar list by content fingerprint,
+// off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 186

@@ -41,6 +41,7 @@ const (
 	ActivityMediaRestore            = "media.restore"
 	ActivityMarkerDelete            = "marker.delete"
 	ActivitySubtitleDownload        = "subtitle.download"
+	ActivitySubtitleRemove          = "subtitle.remove"
 	ActivityCollectionTrash         = "collection.trash"
 	ActivityChannelDelete           = "channel.delete"
 	ActivitySavedFilterDelete       = "saved_filter.delete"

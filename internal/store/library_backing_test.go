@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -157,5 +158,62 @@ func TestPurgeExemptsCustodialLibraryMedia(t *testing.T) {
 	}
 	if _, err := st.Media(ctx, custodial.ID, filter); err != nil {
 		t.Fatalf("custodial media not readable after restore: %v", err)
+	}
+}
+
+type recordingConversionCleaner struct {
+	libraries []LibraryID
+	err       error
+}
+
+func (c *recordingConversionCleaner) CleanEncryptedConversion(_ context.Context, id LibraryID) error {
+	c.libraries = append(c.libraries, id)
+	return c.err
+}
+
+// The conversion cleanup runs once the Library is Encrypted, never when it
+// turns plaintext, and its failure is reported without undoing the conversion
+// (CORE-4480).
+func TestSetLibraryBackingRunsEncryptedConversionCleaners(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
+	if err != nil {
+		t.Fatalf("Open returned error: %v", err)
+	}
+	defer st.Close()
+	cleaner := &recordingConversionCleaner{}
+	st.SetEncryptedConversionCleaners(cleaner)
+
+	if err := st.SetLibraryBacking(ctx, "library-local", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(cleaner.libraries) != 0 {
+		t.Fatalf("cleaner ran for a plaintext Library: %v", cleaner.libraries)
+	}
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(cleaner.libraries) != 1 || cleaner.libraries[0] != "library-local" {
+		t.Fatalf("cleaner calls = %v, want one for library-local", cleaner.libraries)
+	}
+	if err := st.SetLibraryBacking(ctx, "missing-library", false, true); err == nil {
+		t.Fatal("unknown Library converted")
+	}
+	if len(cleaner.libraries) != 1 {
+		t.Fatalf("cleaner ran for a failed conversion: %v", cleaner.libraries)
+	}
+
+	cleaner.err = errors.New("cleanup failed")
+	if err := st.SetLibraryBacking(ctx, "library-archive", false, true); !errors.Is(err, cleaner.err) {
+		t.Fatalf("err = %v, want the cleanup failure", err)
+	}
+	libraries, err := st.Libraries(ctx, LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lib := range libraries {
+		if lib.ID == "library-archive" && !lib.Encrypted {
+			t.Fatal("a cleanup failure undid the conversion")
+		}
 	}
 }

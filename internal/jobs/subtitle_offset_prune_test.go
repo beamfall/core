@@ -58,7 +58,7 @@ func TestSubtitleOffsetPruneHandlerReapsAtTheRetentionEdge(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	pruner := &recordingPruner{}
 
-	if _, err := SubtitleOffsetPruneHandler(pruner, subtitleSidecarGuardStub{}, func() time.Time { return now })(context.Background(), store.Job{}); err != nil {
+	if _, err := SubtitleOffsetPruneHandler(pruner, subtitleSidecarGuardStub{}, nil, func() time.Time { return now })(context.Background(), store.Job{}); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
 
@@ -79,7 +79,7 @@ func TestSubtitleOffsetPruneHandlerReapsAtTheRetentionEdge(t *testing.T) {
 // forever.
 func TestSubtitleOffsetPruneHandlerSurfacesStoreFailure(t *testing.T) {
 	boom := errors.New("catalog is unavailable")
-	handler := SubtitleOffsetPruneHandler(&recordingPruner{pruneErr: boom}, subtitleSidecarGuardStub{}, time.Now)
+	handler := SubtitleOffsetPruneHandler(&recordingPruner{pruneErr: boom}, subtitleSidecarGuardStub{}, nil, time.Now)
 
 	if _, err := handler(context.Background(), store.Job{}); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the store failure", err)
@@ -131,7 +131,7 @@ func TestSubtitleOffsetPruneSweepSparesResolvableFingerprint(t *testing.T) {
 		}
 	}
 
-	if _, err := SubtitleOffsetPruneHandler(st, subtitleSidecarGuardStub{}, func() time.Time { return now })(ctx, store.Job{}); err != nil {
+	if _, err := SubtitleOffsetPruneHandler(st, subtitleSidecarGuardStub{}, nil, func() time.Time { return now })(ctx, store.Job{}); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
 
@@ -161,6 +161,53 @@ func TestLiveSidecarPathRejectsSymlinkEscape(t *testing.T) {
 
 	if path, ok := liveSidecarPath(mediaPath, filepath.Base(linkPath)); ok {
 		t.Fatalf("liveSidecarPath = %q, true; want symlink escape rejected", path)
+	}
+}
+
+type managedDirStub map[store.LibraryID]string
+
+func (m managedDirStub) ManagedSubtitleDir(id store.LibraryID) (string, bool) {
+	dir, ok := m[id]
+	return dir, ok
+}
+
+// CORE-3103: a managed sidecar resolves inside its Library's managed directory,
+// never beside the media, and a managed name on an unmanaged row (or the
+// reverse) resolves nowhere.
+func TestLiveSubtitleSidecarPathConfinesManagedRows(t *testing.T) {
+	managedDir, mediaDir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(managedDir, "a.srt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "item.en.srt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locator := managedDirStub{"lib": managedDir}
+	media := filepath.Join(mediaDir, "item.mkv")
+	for _, tc := range []struct {
+		sidecar store.LiveSubtitleSidecar
+		want    string
+	}{
+		{store.LiveSubtitleSidecar{MediaPath: media, RelPath: "managed/a.srt", ManagedLibraryID: "lib"}, filepath.Join(managedDir, "a.srt")},
+		{store.LiveSubtitleSidecar{MediaPath: media, RelPath: "item.en.srt"}, filepath.Join(mediaDir, "item.en.srt")},
+		{store.LiveSubtitleSidecar{MediaPath: media, RelPath: "managed/a.srt"}, ""},
+		{store.LiveSubtitleSidecar{MediaPath: media, RelPath: "item.en.srt", ManagedLibraryID: "lib"}, ""},
+		{store.LiveSubtitleSidecar{MediaPath: media, RelPath: "managed/a.srt", ManagedLibraryID: "other"}, ""},
+	} {
+		got, ok := liveSubtitleSidecarPath(tc.sidecar, locator)
+		if tc.want == "" {
+			if ok {
+				t.Fatalf("%+v resolved to %q, want refused", tc.sidecar, got)
+			}
+			continue
+		}
+		realWant, _ := filepath.EvalSymlinks(tc.want)
+		if !ok || got != realWant {
+			t.Fatalf("%+v = %q, %v; want %q", tc.sidecar, got, ok, realWant)
+		}
+	}
+	if _, ok := liveSubtitleSidecarPath(store.LiveSubtitleSidecar{MediaPath: media, RelPath: "managed/a.srt", ManagedLibraryID: "lib"}, nil); ok {
+		t.Fatal("managed row resolved without a locator")
 	}
 }
 

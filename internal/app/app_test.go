@@ -54,6 +54,7 @@ import (
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/migrate"
 	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/internal/pairing"
@@ -475,11 +476,12 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// the Player Spec re-resolution route (CORE-3870), the live tune
 	// stream route (CORE-3775), the five resumable backup upload routes
 	// (CORE-0087), the RFC 9116 security.txt route (CORE-0684), the three
-	// device upload grant routes (CORE-3807) and the two Library Automation
-	// Contract reads (CORE-4258).
+	// device upload grant routes (CORE-3807), the two Library Automation
+	// Contract reads (CORE-4258) and the managed subtitle removal route
+	// (CORE-3103).
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 108; got != want {
+	if got, want := len(beamfall.Routes()), 109; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {
@@ -1172,7 +1174,7 @@ func TestRetentionSweepReconcilesSeenPathsAndKeepsNewestEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), discardLogger())
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, discardLogger())
 
 	ids, err := st.MediaIDsByExternalID(ctx, "feed-guid", "guid-old")
 	if err != nil {
@@ -1217,7 +1219,7 @@ func TestRetentionSweepDeleteAfterPlayedRequiresAllFollowersAndSkipsFavorites(t 
 		t.Fatal(err)
 	}
 
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), discardLogger())
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, discardLogger())
 
 	trashed, err := st.TrashedMediaList(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
 	if err != nil {
@@ -1255,7 +1257,7 @@ func TestRetentionSweepSkipsWhenTrashDisabled(t *testing.T) {
 
 	var logBuf strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), logger)
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, logger)
 
 	trashed, err := st.TrashedMediaList(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
 	if err != nil {
@@ -1300,7 +1302,7 @@ func TestRetentionSweepLogsManagedFileTrashFailure(t *testing.T) {
 
 	var logBuf strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-	runRetentionPurge(context.Background(), st, artwork.NewService(st, nil, t.TempDir()), logger)
+	runRetentionPurge(context.Background(), st, artwork.NewService(st, nil, t.TempDir()), nil, logger)
 
 	if got := strings.Count(logBuf.String(), "managed file trash purge failed"); got != 1 {
 		t.Fatalf("managed-file trash purge failure log lines = %d, want exactly 1; log:\n%s", got, logBuf.String())
@@ -1323,7 +1325,7 @@ func TestExpiredTrashPurgeSkipsWithTrashDisabled(t *testing.T) {
 	}
 	storetest.BackdateTrashedMedia(t, dataDir, older, time.Now().UTC().Add(-store.TrashRetention-time.Hour))
 
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), discardLogger())
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, discardLogger())
 
 	trashed, err := st.TrashedMediaList(ctx, filter)
 	if err != nil {
@@ -1363,7 +1365,7 @@ func TestRetentionPurgeReconcilesCandidatePreviewCache(t *testing.T) {
 	}
 	storetest.BackdateTrashedMedia(t, dataDir, "media-alpha", time.Now().UTC().Add(-store.TrashRetention-time.Hour))
 
-	runRetentionPurge(ctx, st, art, discardLogger())
+	runRetentionPurge(ctx, st, art, nil, discardLogger())
 
 	if _, err := os.Stat(purgedPreview); !os.IsNotExist(err) {
 		t.Fatalf("purged candidate preview still on disk (%v): %s", err, purgedPreview)
@@ -1401,7 +1403,7 @@ func TestRetentionPurgeRemovesPurgedMediaArtwork(t *testing.T) {
 	}
 	storetest.BackdateTrashedMedia(t, dataDir, "media-alpha", time.Now().UTC().Add(-store.TrashRetention-time.Hour))
 
-	runRetentionPurge(ctx, st, art, discardLogger())
+	runRetentionPurge(ctx, st, art, nil, discardLogger())
 
 	if _, err := os.Stat(filepath.Dir(posters["media-alpha"])); !os.IsNotExist(err) {
 		t.Fatalf("purged Media artwork still on disk (%v): %s", err, posters["media-alpha"])
@@ -4585,5 +4587,39 @@ func TestSubtitleSidecarGuardMapsOversizeRejection(t *testing.T) {
 	err := (subtitleSidecarGuard{}).CheckSize("srt", subtitleingest.MaxTextBytes+1)
 	if !errors.Is(err, jobs.ErrSubtitleSidecarTooLarge) {
 		t.Fatalf("CheckSize error = %v, want ErrSubtitleSidecarTooLarge", err)
+	}
+}
+
+// The startup sweep removes a plaintext managed subtitle an interrupted
+// conversion left on an Encrypted Library, and keeps a plain Library's named
+// member (CORE-4480).
+func TestManagedSubtitleMaintenanceSweepRemovesPlaintextOfEncryptedLibrary(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	handler := mediahttp.NewHandler(st, nil, nil, nil, nil)
+	handler.SetManagedSubtitles(filepath.Join(t.TempDir(), "managed-subtitles"))
+	dir, ok := handler.ManagedSubtitleDir("library-local")
+	if !ok {
+		t.Fatal("no managed directory")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	member := filepath.Join(dir, strings.Repeat("a", 32)+".srt")
+	if err := os.WriteFile(member, []byte("1\n00:00:01,000 --> 00:00:02,000\nhi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	maintenance := &managedSubtitleMaintenance{}
+	maintenance.sweep(ctx, discardLogger()) // no handler yet: a no-op
+	if _, err := os.Stat(member); err != nil {
+		t.Fatalf("sweep without a handler touched the member: %v", err)
+	}
+	maintenance.handler.Store(handler)
+	maintenance.sweep(ctx, discardLogger())
+	if _, err := os.Stat(member); !os.IsNotExist(err) {
+		t.Fatalf("plaintext member of an Encrypted Library survived: %v", err)
 	}
 }

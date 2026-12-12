@@ -26,7 +26,7 @@ func sidecarCaptionID(suffix string, position int) string {
 // TrackInventory is the stored stream and sidecar inventory ListTracks reads.
 type TrackInventory interface {
 	MediaFileStreams(ctx context.Context, fingerprint string) ([]store.MediaFileStream, error)
-	MediaFileSidecarCaptions(ctx context.Context, fingerprint string) ([]store.MediaFileSidecarCaption, error)
+	MediaFileSidecarCaptions(ctx context.Context, mediaID store.MediaID, fingerprint string) ([]store.MediaFileSidecarCaption, error)
 	MediaFactsFingerprint(ctx context.Context, id store.MediaID) (fingerprint string, versioned bool, err error)
 }
 
@@ -107,7 +107,7 @@ func ListTracks(ctx context.Context, inv TrackInventory, media store.Media, file
 			})
 		}
 		if primary.ContentFingerprint != "" {
-			sidecars, err := inv.MediaFileSidecarCaptions(ctx, primary.ContentFingerprint)
+			sidecars, err := inv.MediaFileSidecarCaptions(ctx, mediaID, primary.ContentFingerprint)
 			if err != nil {
 				return nil, err
 			}

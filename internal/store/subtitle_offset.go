@@ -93,13 +93,16 @@ const SubtitleOffsetRetention = 365 * 24 * time.Hour
 // LiveSubtitleSidecar identifies one currently catalogued caption file whose
 // bytes can make a persisted offset fingerprint reachable.
 type LiveSubtitleSidecar struct {
-	MediaPath string
-	RelPath   string
-	Format    string
+	MediaPath        string
+	RelPath          string
+	Format           string
+	ManagedLibraryID LibraryID
 }
 
 // LiveSubtitleSidecars returns the caption sidecars attached to media files
-// that are not marked missing. The prune job re-confines each relative path and
+// that are not marked missing. A managed sidecar (CORE-3103) carries its owning
+// Library, since its bytes live in that Library's managed store rather than
+// beside the media file. The prune job re-confines each relative path and
 // hashes the guarded bytes; the store deliberately returns paths rather than
 // pretending the catalog's media-file fingerprint is the track fingerprint.
 func (s *Store) LiveSubtitleSidecars(ctx context.Context) ([]LiveSubtitleSidecar, error) {
@@ -109,7 +112,8 @@ func (s *Store) LiveSubtitleSidecars(ctx context.Context) ([]LiveSubtitleSidecar
 		return nil, err
 	}
 	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT media_file.path, media_file_sidecar_caption.rel_path, media_file_sidecar_caption.format
+		SELECT media_file.path, media_file_sidecar_caption.rel_path, media_file_sidecar_caption.format,
+		       media_file_sidecar_caption.managed_library_id
 		FROM media_file_sidecar_caption
 		JOIN media_file
 		  ON media_file.content_fingerprint = media_file_sidecar_caption.content_fingerprint
@@ -124,7 +128,7 @@ func (s *Store) LiveSubtitleSidecars(ctx context.Context) ([]LiveSubtitleSidecar
 	var sidecars []LiveSubtitleSidecar
 	for rows.Next() {
 		var sidecar LiveSubtitleSidecar
-		if err := rows.Scan(&sidecar.MediaPath, &sidecar.RelPath, &sidecar.Format); err != nil {
+		if err := rows.Scan(&sidecar.MediaPath, &sidecar.RelPath, &sidecar.Format, &sidecar.ManagedLibraryID); err != nil {
 			return nil, err
 		}
 		sidecars = append(sidecars, sidecar)

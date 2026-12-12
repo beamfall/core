@@ -125,6 +125,10 @@ func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx contex
 	}
 	if r.subtitles != nil {
 		joined = errors.Join(joined, r.subtitles.ReconcileEncryptedSubtitles(libraryID, libencrypt.HasObjectHeader))
+		// A managed subtitle stored while the Library was still plaintext
+		// (CORE-3103) is removed here, so no plaintext survives beside
+		// the sealed members.
+		joined = errors.Join(joined, r.subtitles.ReconcileManagedSubtitles(libraryID, libencrypt.HasObjectHeader))
 	}
 	joined = errors.Join(joined, playback.ReconcileEncryptedPrecomputedRenditions(r.precomputeCache, libraryID, libencrypt.HasObjectHeader))
 	// Every live fingerprint is now attributed, so the Library's generated-asset

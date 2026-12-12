@@ -473,6 +473,8 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, "/api/media/subtitle-search", reveal.ContentJSON, s.media.SubtitleSearchStatus)
 	s.handle(http.MethodPost, "/api/media/subtitle-search", reveal.ContentJSON, s.media.SearchSubtitles)
 	s.handle(http.MethodPost, "/api/media/subtitle-download", reveal.ContentJSON, s.media.DownloadSubtitle)
+	// Removal of a downloaded subtitle kept in the managed store (CORE-3103).
+	s.handle(http.MethodPost, "/api/media/subtitle-remove", reveal.ContentJSON, s.media.RemoveSubtitle)
 	// Proxy-tee stream of a provisional Media: the server ranges
 	// the origin enclosure to the client through this Stream-Token'd endpoint and
 	// tees the bytes to disk, then promotes the copy in place on completion. It

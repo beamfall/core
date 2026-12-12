@@ -3348,8 +3348,25 @@ func mediaFileStreamsFromPlane(ctx context.Context, db *sql.DB, fingerprint stri
 	return streams, rows.Err()
 }
 
-func (s *Store) mediaFileSidecarCaptionsSQL(ctx context.Context, fingerprint string) ([]MediaFileSidecarCaption, error) {
-	return mediaFileSidecarCaptionsFromPlane(ctx, s.catalogR, fingerprint)
+// mediaFileSidecarCaptionsSQL reads the sidecars of one of mediaID's files
+// from the plane holding that Media. A plaintext Library lists its scanned
+// sidecars plus its own managed ones; a managed sidecar another Library stored
+// for the same bytes stays with that Library. An Encrypted Library lists only
+// its managed sidecars, as before CORE-3103 it listed none. A Media no plane
+// holds (an unknown ID, or a Sealed Library) lists the scanned sidecars of the
+// global catalog, the pre-CORE-3103 fingerprint-keyed read.
+func (s *Store) mediaFileSidecarCaptionsSQL(ctx context.Context, mediaID MediaID, fingerprint string) ([]MediaFileSidecarCaption, error) {
+	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
+	switch {
+	case errors.Is(err, errPlaneMediaNotFound):
+		return mediaFileSidecarCaptionsWhere(ctx, s.catalogR, fingerprint, `managed_library_id = ''`)
+	case err != nil:
+		return nil, err
+	case plane.encrypted:
+		return mediaFileSidecarCaptionsWhere(ctx, plane.reader, fingerprint, `managed_library_id = ?`, plane.libraryID)
+	default:
+		return mediaFileSidecarCaptionsWhere(ctx, plane.reader, fingerprint, `managed_library_id IN ('', ?)`, plane.libraryID)
+	}
 }
 
 // mediaFileSidecarCaptionsFromPlane reads a file's sidecar caption tracks from a
@@ -3358,12 +3375,19 @@ func (s *Store) mediaFileSidecarCaptionsSQL(ctx context.Context, fingerprint str
 // through this seam; the fingerprint-keyed public read stays on the global
 // catalog for the existing serve paths.
 func mediaFileSidecarCaptionsFromPlane(ctx context.Context, db *sql.DB, fingerprint string) ([]MediaFileSidecarCaption, error) {
+	return mediaFileSidecarCaptionsWhere(ctx, db, fingerprint, `1 = 1`)
+}
+
+// mediaFileSidecarCaptionsWhere reads a fingerprint's sidecars on one plane,
+// narrowed by a closed literal filter from the callers above.
+func mediaFileSidecarCaptionsWhere(ctx context.Context, db *sql.DB, fingerprint, filter string, args ...any) ([]MediaFileSidecarCaption, error) {
+	// #nosec G202 -- filter is a closed literal from this file's callers.
 	rows, err := db.QueryContext(ctx, `
-		SELECT rel_path, kind, format, language, is_forced, is_sdh
+		SELECT rel_path, kind, format, language, is_forced, is_sdh, managed_library_id
 		FROM media_file_sidecar_caption
-		WHERE content_fingerprint = ?
+		WHERE content_fingerprint = ? AND `+filter+`
 		ORDER BY rel_path
-	`, fingerprint)
+	`, append([]any{fingerprint}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -3372,7 +3396,7 @@ func mediaFileSidecarCaptionsFromPlane(ctx context.Context, db *sql.DB, fingerpr
 	for rows.Next() {
 		var c MediaFileSidecarCaption
 		var isForced, isSDH int
-		if err := rows.Scan(&c.RelPath, &c.Kind, &c.Format, &c.Language, &isForced, &isSDH); err != nil {
+		if err := rows.Scan(&c.RelPath, &c.Kind, &c.Format, &c.Language, &isForced, &isSDH, &c.ManagedLibraryID); err != nil {
 			return nil, err
 		}
 		c.Forced = isForced != 0
@@ -3475,7 +3499,9 @@ func replaceMediaFileInventoryTx(ctx context.Context, tx *sql.Tx, encrypted bool
 // ffprobe, so they carry on ImportMediaFile independently of the probe-derived
 // stream inventory — a probe-less re-scan still leaves them nil (untouched).
 func replaceMediaFileSidecarsTx(ctx context.Context, tx *sql.Tx, fingerprint string, sidecars []MediaFileSidecarCaption) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ?", fingerprint); err != nil {
+	// A managed sidecar (CORE-3103) is not on disk beside the media, so the walk
+	// never rediscovers it: the replace keeps it.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ? AND managed_library_id = ''", fingerprint); err != nil {
 		return err
 	}
 	for _, sc := range sidecars {
