@@ -3,6 +3,8 @@ package ffmpeg
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -647,5 +649,37 @@ func TestRenditionHardwareEncodeLowPowerAndAV1(t *testing.T) {
 	runner.SetHardwareEncode(HardwareEncode{Accel: HWAccelNVENC, LowPower: true})
 	if got := runner.hardwareRendition(Rendition{Height: 720}).videoArgs(); slices.Contains(got, "-low_power") {
 		t.Fatalf("NVENC videoArgs = %v, must not carry -low_power", got)
+	}
+}
+
+// TestNVENCUnavailableReasonNamesMissingUVM pins CORE-2186: a failed NVENC
+// probe on a host with the driver loaded but no /dev/nvidia-uvm reports why,
+// and every other state reports nothing.
+func TestNVENCUnavailableReasonNamesMissingUVM(t *testing.T) {
+	dir := t.TempDir()
+	old := nvidiaDevDir
+	t.Cleanup(func() { nvidiaDevDir = old })
+	nvidiaDevDir = dir
+	failed := HWAccelResult{Results: []HWAccelProbe{{Accelerator: HWAccelNVENC, Status: HWAccelUnavailable}}}
+	working := HWAccelResult{Results: []HWAccelProbe{{Accelerator: HWAccelNVENC, Status: HWAccelWorking}}, Working: []HWAccel{HWAccelNVENC}}
+	touch := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := NVENCUnavailableReason(failed); got != "" {
+		t.Errorf("no driver: reason = %q, want none", got)
+	}
+	touch("nvidiactl")
+	if got := NVENCUnavailableReason(failed); !strings.Contains(got, "/dev/nvidia-uvm does not exist") {
+		t.Errorf("driver without nvidia-uvm: reason = %q", got)
+	}
+	if got := NVENCUnavailableReason(working); got != "" {
+		t.Errorf("working NVENC: reason = %q, want none", got)
+	}
+	touch("nvidia-uvm")
+	if got := NVENCUnavailableReason(failed); got != "" {
+		t.Errorf("nvidia-uvm present: reason = %q, want none", got)
 	}
 }

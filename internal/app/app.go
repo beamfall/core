@@ -591,6 +591,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		// stored cap still wins below.
 		cfg.TranscodeCap = ffmpeg.DefaultTranscodeCap(selected)
 		softwareTranscodeCap = ffmpeg.DefaultTranscodeCap("")
+		if reason := ffmpeg.NVENCUnavailableReason(probe); reason != "" {
+			logger.Warn("hardware acceleration probe: NVENC unavailable", "reason", reason)
+		}
 		if cfg.HardwareAcceleration.SoftwareOnly() {
 			logger.Info("hardware acceleration probe: none verified, using software transcode")
 		} else {

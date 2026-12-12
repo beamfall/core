@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -174,6 +177,7 @@ func ffmpegRules(roPaths, rwPaths []string, binary string, abi int, gpu gpuGrant
 	}
 	if gpu.nvidia {
 		rules = append(rules, nvidiaDeviceRules(abi)...)
+		rules = append(rules, nvidiaLibraryRules(abi, binary)...)
 	}
 	return rules
 }
@@ -247,9 +251,16 @@ var (
 // from compute and video workloads), nvidia-uvm-tools (the profiler event
 // interface), the nvidia-caps MIG nodes, and the rest of /dev, /proc and /sys.
 // The driver libraries (libcuda, libnvidia-encode, the PTX JIT) load from the
-// library trees runtimePaths already grants. Every path is optional: a host
-// without the driver gets no rule, and the probe that runs under this same
-// ruleset then reports NVENC unavailable.
+// library trees runtimePaths grants, or from the directory nvidiaLibraryRules
+// adds for a driver installed elsewhere. /dev/nvidia-uvm is not created here: a
+// confined job runs with no_new_privs, so the setuid nvidia-modprobe cannot
+// create it, and the server's startup probe log names a missing node instead
+// (ffmpeg.NVENCUnavailableReason). The CUDA JIT cache (~/.nv/ComputeCache) is
+// deliberately left unwritable: a cache shared across jobs would be a
+// persistent write path one job could leave code in for the next, so the PTX
+// JIT compiles ffmpeg's few CUDA filter kernels in memory on every job.
+// Every path is optional: a host without the driver gets no rule, and the
+// probe that runs under this same ruleset then reports NVENC unavailable.
 func nvidiaDeviceRules(abi int) []landlockRule {
 	nodes := []string{filepath.Join(nvidiaDevDir, "nvidiactl"), filepath.Join(nvidiaDevDir, "nvidia-uvm")}
 	matches, _ := filepath.Glob(filepath.Join(nvidiaDevDir, "nvidia[0-9]*")) // only ErrBadPattern, and the pattern is fixed
@@ -307,6 +318,161 @@ func nvidiaGPUSysfsDevices() []string {
 		}
 	}
 	return devs
+}
+
+// nvidiaDriverLibraries are the driver libraries a confined NVENC or CUDA job
+// loads: libcuda (cuInit), libnvidia-encode (NVENC) and the PTX JIT compiler
+// libcuda loads for ffmpeg's CUDA filter kernels.
+var nvidiaDriverLibraries = []string{"libcuda.so.1", "libnvidia-encode.so.1", "libnvidia-ptxjitcompiler.so.1"}
+
+// The loader inputs nvidiaLibraryRules reads, held as variables so a test can
+// point them at fixtures. nvidiaDriverLibDirs are driver directories no loader
+// default names but distribution builds of ffmpeg are linked against: NixOS
+// exposes the running driver at /run/opengl-driver/lib.
+var (
+	ldSoCachePath       = "/etc/ld.so.cache"
+	nvidiaDriverLibDirs = []string{"/run/opengl-driver/lib"}
+	selfExecutable      = "/proc/self/exe"
+)
+
+// nvidiaLibraryRules grants read and execute on the directory each NVIDIA
+// driver library resolves to, when runtimePaths does not already cover it
+// (CORE-2186): a vendor driver under /opt registered with ldconfig, or NixOS's
+// /run/opengl-driver/lib, whose entries link into /nix/store. Each library is
+// looked up in the dynamic loader's order, first match wins: LD_LIBRARY_PATH,
+// which the exec'd ffmpeg inherits, then /etc/ld.so.cache, then
+// nvidiaDriverLibDirs. A candidate counts only when it is an ELF object of this
+// process's class and machine, as the loader requires, so a 32-bit libcuda
+// listed in the cache is passed over. The grant names the directory of the
+// symlink-resolved file, because landlock checks the opened file's real path,
+// and nothing wider: the PTX JIT and libcuda's other helpers sit beside it. A
+// library found nowhere or already beneath a runtime grant adds no rule, and
+// the root directory is never granted.
+func nvidiaLibraryRules(abi int, binary string) []landlockRule {
+	class, machine, ok := elfIdentity(selfExecutable)
+	if !ok {
+		return nil
+	}
+	var covered []string
+	for _, p := range runtimePaths(binary) {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			covered = append(covered, real)
+		}
+	}
+	access := readAccess() | (handledAccess(abi) & unix.LANDLOCK_ACCESS_FS_EXECUTE)
+	var rules []landlockRule
+	for _, lib := range nvidiaDriverLibraries {
+		dir, ok := nvidiaLibraryDir(lib, class, machine)
+		if !ok || dir == "/" || beneathAny(dir, covered) {
+			continue
+		}
+		covered = append(covered, dir)
+		rules = append(rules, landlockRule{path: dir, access: access, optional: true})
+	}
+	return rules
+}
+
+// nvidiaLibraryDir returns the real directory of the first loadable lib on the
+// loader's search order (see nvidiaLibraryRules).
+func nvidiaLibraryDir(lib string, class elf.Class, machine elf.Machine) (string, bool) {
+	var candidates []string
+	for _, dir := range filepath.SplitList(os.Getenv("LD_LIBRARY_PATH")) {
+		if filepath.IsAbs(dir) {
+			candidates = append(candidates, filepath.Join(dir, lib))
+		}
+	}
+	if cache, err := os.ReadFile(ldSoCachePath); err == nil {
+		candidates = append(candidates, ldCacheLookup(cache, lib)...)
+	}
+	for _, dir := range nvidiaDriverLibDirs {
+		candidates = append(candidates, filepath.Join(dir, lib))
+	}
+	for _, candidate := range candidates {
+		real, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			continue
+		}
+		if c, m, ok := elfIdentity(real); ok && c == class && m == machine {
+			return filepath.Dir(real), true
+		}
+	}
+	return "", false
+}
+
+// elfIdentity reads an ELF object's class and machine.
+func elfIdentity(path string) (elf.Class, elf.Machine, bool) {
+	f, err := elf.Open(path)
+	if err != nil {
+		return 0, 0, false
+	}
+	defer f.Close()
+	return f.Class, f.Machine, true
+}
+
+// beneathAny reports whether dir is one of roots or lies beneath one.
+func beneathAny(dir string, roots []string) bool {
+	for _, root := range roots {
+		if dir == root || strings.HasPrefix(dir, strings.TrimSuffix(root, "/")+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// The glibc loader cache layout (glibc elf/cache.h): an optional old-format
+// header "ld.so-1.7.0" with 12-byte entries, then the new-format header,
+// 8-byte aligned, with 24-byte entries whose key and value are string offsets
+// from the new header's start.
+const (
+	ldCacheOldMagic      = "ld.so-1.7.0"
+	ldCacheNewMagic      = "glibc-ld.so.cache1.1"
+	ldCacheOldHeaderSize = 16
+	ldCacheOldEntrySize  = 12
+	ldCacheNewHeaderSize = 48
+	ldCacheNewEntrySize  = 24
+)
+
+// ldCacheLookup returns the paths /etc/ld.so.cache maps the soname lib to, in
+// cache order. A cache it cannot parse yields nothing.
+func ldCacheLookup(cache []byte, lib string) []string {
+	start := 0
+	if bytes.HasPrefix(cache, []byte(ldCacheOldMagic)) {
+		if len(cache) < ldCacheOldHeaderSize {
+			return nil
+		}
+		n := int(binary.NativeEndian.Uint32(cache[12:16]))
+		start = (ldCacheOldHeaderSize + n*ldCacheOldEntrySize + 7) &^ 7
+	}
+	if start < 0 || start+ldCacheNewHeaderSize > len(cache) || !bytes.HasPrefix(cache[start:], []byte(ldCacheNewMagic)) {
+		return nil
+	}
+	data := cache[start:]
+	n := int(binary.NativeEndian.Uint32(data[20:24]))
+	var paths []string
+	for i := 0; i < n; i++ {
+		entry := ldCacheNewHeaderSize + i*ldCacheNewEntrySize
+		if entry+ldCacheNewEntrySize > len(data) {
+			break
+		}
+		key, okKey := ldCacheString(data, binary.NativeEndian.Uint32(data[entry+4:]))
+		value, okValue := ldCacheString(data, binary.NativeEndian.Uint32(data[entry+8:]))
+		if okKey && okValue && key == lib {
+			paths = append(paths, value)
+		}
+	}
+	return paths
+}
+
+// ldCacheString reads the NUL-terminated string at off.
+func ldCacheString(data []byte, off uint32) (string, bool) {
+	if uint64(off) >= uint64(len(data)) {
+		return "", false
+	}
+	end := bytes.IndexByte(data[off:], 0)
+	if end < 0 {
+		return "", false
+	}
+	return string(data[off : int(off)+end]), true
 }
 
 // gpuNodeAccess is the file-valid access set for a GPU device node, a DRM

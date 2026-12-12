@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -737,10 +739,177 @@ func nvidiaFixture(t *testing.T) (root string) {
 func setNVIDIAPaths(t *testing.T, root string) {
 	t.Helper()
 	oldDev, oldProc, oldSys := nvidiaDevDir, nvidiaProcDir, sysfsDir
-	t.Cleanup(func() { nvidiaDevDir, nvidiaProcDir, sysfsDir = oldDev, oldProc, oldSys })
+	oldCache, oldLibDirs := ldSoCachePath, nvidiaDriverLibDirs
+	t.Cleanup(func() {
+		nvidiaDevDir, nvidiaProcDir, sysfsDir = oldDev, oldProc, oldSys
+		ldSoCachePath, nvidiaDriverLibDirs = oldCache, oldLibDirs
+	})
 	nvidiaDevDir = filepath.Join(root, "dev")
 	nvidiaProcDir = filepath.Join(root, "proc", "driver", "nvidia")
 	sysfsDir = filepath.Join(root, "sys")
+	ldSoCachePath = filepath.Join(root, "etc", "ld.so.cache")
+	nvidiaDriverLibDirs = []string{filepath.Join(root, "run", "opengl-driver", "lib")}
+}
+
+// fakeELF writes a header-only ELF object at path with this process's class
+// and, unless machine is non-zero, its machine.
+func fakeELF(t *testing.T, path string, machine elf.Machine) {
+	t.Helper()
+	self, err := os.ReadFile(selfExecutable)
+	if err != nil || len(self) < 64 || self[elf.EI_CLASS] != byte(elf.ELFCLASS64) {
+		t.Skip("needs a 64-bit ELF test binary")
+	}
+	header := slices.Clone(self[:64])
+	clear(header[32:48]) // e_phoff, e_shoff
+	clear(header[56:64]) // e_phnum, e_shentsize, e_shnum, e_shstrndx
+	if machine != 0 {
+		binary.NativeEndian.PutUint16(header[18:20], uint16(machine))
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, header, 0o600); err != nil { // #nosec G703 -- fixture path beneath a temporary directory
+		t.Fatal(err)
+	}
+}
+
+// ldCacheFixture builds a new-format ld.so.cache mapping each key to its value,
+// behind an old-format header when old is set.
+func ldCacheFixture(old bool, entries [][2]string) []byte {
+	var strtab []byte
+	base := ldCacheNewHeaderSize + len(entries)*ldCacheNewEntrySize
+	offsets := make([][2]uint32, len(entries))
+	for i, e := range entries {
+		for j, s := range e {
+			offsets[i][j] = uint32(base + len(strtab)) // #nosec G115 -- a fixture of a few hundred bytes
+			strtab = append(append(strtab, s...), 0)
+		}
+	}
+	data := make([]byte, base)
+	copy(data, ldCacheNewMagic)
+	binary.NativeEndian.PutUint32(data[20:], uint32(len(entries))) // #nosec G115 -- a handful of fixture entries
+	binary.NativeEndian.PutUint32(data[24:], uint32(len(strtab)))  // #nosec G115 -- a fixture of a few hundred bytes
+	for i := range entries {
+		entry := data[ldCacheNewHeaderSize+i*ldCacheNewEntrySize:]
+		binary.NativeEndian.PutUint32(entry[0:], 0x0303)
+		binary.NativeEndian.PutUint32(entry[4:], offsets[i][0])
+		binary.NativeEndian.PutUint32(entry[8:], offsets[i][1])
+	}
+	data = append(data, strtab...)
+	if !old {
+		return data
+	}
+	// One old-format entry leaves the new header 4 bytes short of alignment.
+	prefix := make([]byte, ldCacheOldHeaderSize+ldCacheOldEntrySize+4)
+	copy(prefix, ldCacheOldMagic)
+	binary.NativeEndian.PutUint32(prefix[12:], 1)
+	return append(prefix, data...)
+}
+
+func TestLdCacheLookup(t *testing.T) {
+	entries := [][2]string{
+		{"libc.so.6", "/lib/x86_64-linux-gnu/libc.so.6"},
+		{"libcuda.so.1", "/usr/lib32/libcuda.so.1"},
+		{"libcuda.so.1", "/opt/nvidia/lib64/libcuda.so.1"},
+	}
+	want := []string{"/usr/lib32/libcuda.so.1", "/opt/nvidia/lib64/libcuda.so.1"}
+	for _, old := range []bool{false, true} {
+		cache := ldCacheFixture(old, entries)
+		if got := ldCacheLookup(cache, "libcuda.so.1"); !slices.Equal(got, want) {
+			t.Errorf("old=%v: lookup = %q, want %q", old, got, want)
+		}
+		if got := ldCacheLookup(cache, "libnvidia-encode.so.1"); got != nil {
+			t.Errorf("old=%v: absent soname found %q", old, got)
+		}
+		for _, cut := range []int{8, ldCacheNewHeaderSize, len(cache) - 5} {
+			_ = ldCacheLookup(cache[:cut], "libcuda.so.1") // truncation must not panic
+		}
+	}
+	if got := ldCacheLookup([]byte("not a cache"), "libcuda.so.1"); got != nil {
+		t.Errorf("garbage cache found %q", got)
+	}
+}
+
+// TestNVIDIALibraryRulesGrantDriverDirsOutsideRuntimeTrees pins CORE-2186:
+// each NVIDIA driver library is found in the loader's order (LD_LIBRARY_PATH,
+// the ld.so.cache, then the NixOS driver directory), a candidate of another
+// machine is passed over, and the grant is read+execute on the resolved
+// file's directory, once, only when no runtime grant already covers it.
+func TestNVIDIALibraryRulesGrantDriverDirsOutsideRuntimeTrees(t *testing.T) {
+	root := t.TempDir()
+	setNVIDIAPaths(t, root)
+	envDir := filepath.Join(root, "env")
+	encodeDir := filepath.Join(root, "nix", "store", "nvidia-x11", "lib")
+	optDir := filepath.Join(root, "opt", "nvidia", "lib64")
+	lib32 := filepath.Join(root, "usr", "lib32", "libcuda.so.1")
+	fakeELF(t, filepath.Join(encodeDir, "libnvidia-encode.so.570"), 0)
+	fakeELF(t, filepath.Join(encodeDir, "libnvidia-ptxjitcompiler.so.570"), 0)
+	fakeELF(t, filepath.Join(optDir, "libcuda.so.1"), 0)
+	fakeELF(t, lib32, elf.EM_386)
+	nixDir := nvidiaDriverLibDirs[0]
+	for link, target := range map[string]string{
+		filepath.Join(envDir, "libnvidia-encode.so.1"):         filepath.Join(encodeDir, "libnvidia-encode.so.570"),
+		filepath.Join(nixDir, "libnvidia-ptxjitcompiler.so.1"): filepath.Join(encodeDir, "libnvidia-ptxjitcompiler.so.570"),
+		filepath.Join(nixDir, "libcuda.so.1"):                  filepath.Join(encodeDir, "missing.so"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(link), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := ldCacheFixture(false, [][2]string{{"libcuda.so.1", lib32}, {"libcuda.so.1", filepath.Join(optDir, "libcuda.so.1")}})
+	if err := os.MkdirAll(filepath.Dir(ldSoCachePath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ldSoCachePath, cache, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LD_LIBRARY_PATH", "relative:"+filepath.Join(root, "empty")+":"+envDir)
+	real := func(p string) string {
+		r, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, abi := range []int{1, 5} {
+		access := readAccess() | (handledAccess(abi) & unix.LANDLOCK_ACCESS_FS_EXECUTE)
+		got := nvidiaLibraryRules(abi, "/usr/bin/ffmpeg")
+		want := []landlockRule{
+			{path: real(optDir), access: access, optional: true},
+			{path: real(encodeDir), access: access, optional: true},
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("ABI %d library rules = %+v, want %+v", abi, got, want)
+		}
+	}
+	// A driver directory the binary's own grant already covers adds nothing.
+	got := nvidiaLibraryRules(5, filepath.Join(optDir, "ffmpeg"))
+	if len(got) != 1 || got[0].path != real(encodeDir) {
+		t.Errorf("rules with the driver beside ffmpeg = %+v, want only %q", got, real(encodeDir))
+	}
+	// Only an NVENC or CUDA job gets them.
+	for _, rule := range ffmpegRules(nil, nil, "/usr/bin/ffmpeg", 5, gpuGrant{dri: true}) {
+		if strings.HasPrefix(rule.path, real(root)) {
+			t.Errorf("ruleset without --nvidia grants driver directory %q", rule.path)
+		}
+	}
+	nvidiaRules := ffmpegRules(nil, nil, "/usr/bin/ffmpeg", 5, gpuGrant{nvidia: true})
+	if !slices.ContainsFunc(nvidiaRules, func(r landlockRule) bool { return r.path == real(optDir) }) {
+		t.Errorf("--nvidia ruleset lacks driver directory %q", real(optDir))
+	}
+}
+
+// TestNVIDIALibraryRulesWithoutDriverGrantNothing proves a host whose driver
+// libraries sit in the runtime trees, or that has none, gets no library rule.
+func TestNVIDIALibraryRulesWithoutDriverGrantNothing(t *testing.T) {
+	setNVIDIAPaths(t, filepath.Join(t.TempDir(), "absent"))
+	t.Setenv("LD_LIBRARY_PATH", "")
+	if got := nvidiaLibraryRules(5, "/usr/bin/ffmpeg"); len(got) != 0 {
+		t.Errorf("library rules on a host without the driver = %+v", got)
+	}
 }
 
 // TestFFmpegRulesGrantNVIDIAPathsOnlyWithNVIDIA pins the CORE-2182 ruleset:
