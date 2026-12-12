@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import type { PlaybackStream } from "../../lib/playback";
 import { usePrefersReducedMotion } from "../trackChangeMotion";
 import { decodable, heardTime } from "../useGaplessAudio";
+import { HeardClock } from "./heardClock";
 import { decodeTrack, easeFrame, silentFrame, TrackAnalysis } from "./analysis";
 import { loadArtwork } from "./artwork";
 import { lagBounds, lagHistory, recordLag } from "./limiter";
@@ -243,6 +244,7 @@ export function Visualizer({
     let frame = 0;
     let lastDrawn: number | null = null;
     let lastWall: number | null = null;
+    const heardClock = new HeardClock();
     // The step clock: the last tick's timestamp and the time owed to the next step.
     let lastTick: number | null = null;
     let due = 0;
@@ -503,7 +505,14 @@ export function Visualizer({
         const [lagMs, recentLagMs] = lagBounds(lags, now);
         const current = analysisRef.current;
         // The time heard, not the element's: a decoded track sounds while the element shadows it.
-        const heard = heardTime(video, trackRef.current);
+        // Smoothed: the audio clock steps in render quanta, which judders beat-driven motion.
+        const heard = heardClock.update(
+          heardTime(video, trackRef.current),
+          wall,
+          video.playbackRate || 1,
+          video.paused,
+          trackRef.current,
+        );
         const target = current?.analysis.sample(heard * 1000) ?? silent;
         let tau = 0;
         if (target === silent) tau = SETTLE_TAU;

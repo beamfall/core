@@ -4775,7 +4775,7 @@ func TestSourceItemsReportArtworkPresenceHonestly(t *testing.T) {
 		"media-alpha": {
 			artwork.SlotPoster: true, artwork.SlotBackdrop: true,
 			artwork.SlotLogo: true, artwork.SlotContainerPoster: true,
-			"portrait": true, // outside Core's vocabulary: never listed
+			"hologram": true, // outside Core's vocabulary: never listed
 		},
 	}})
 

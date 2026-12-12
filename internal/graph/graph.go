@@ -3568,6 +3568,11 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 		if !hasBundle {
 			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
+		// A store-sensitive plugin is never offered on a store surface, so a
+		// bound create is refused with or without a libraryType (CORE-4043).
+		if isAppStoreSurfaceScope(scope) && h.pluginStoreSensitive(plugin.ID(pluginID), bundle) {
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
+		}
 		if bundle.LibraryDefaults.Restricted {
 			restricted = true
 		}

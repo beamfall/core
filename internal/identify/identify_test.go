@@ -885,7 +885,7 @@ func TestApplySkipsUnknownArtworkSlots(t *testing.T) {
 		Fields: map[string]any{"title": "Blue Harvest"},
 		Artwork: map[string]string{
 			artwork.SlotPoster: "https://img.example.test/p/42.jpg",
-			"portrait":         "https://img.example.test/portrait/42.jpg",
+			"hologram":         "https://img.example.test/hologram/42.jpg",
 		},
 	}}
 	fetcher := &fakeFetcher{byURL: map[string]fetchedResource{
@@ -902,7 +902,7 @@ func TestApplySkipsUnknownArtworkSlots(t *testing.T) {
 		t.Fatalf("imports = %#v, want only poster", art.imports)
 	}
 	for _, url := range fetcher.urls {
-		if url == "https://img.example.test/portrait/42.jpg" {
+		if url == "https://img.example.test/hologram/42.jpg" {
 			t.Fatal("unknown artwork slot was fetched")
 		}
 	}

@@ -40,6 +40,10 @@ const (
 	SlotBanner   = "banner"
 	SlotClearart = "clearart"
 	SlotDisc     = "disc"
+	// SlotPortrait and SlotSquare are the plugin SDK's portrait and square
+	// art slots (CORE-0469); both are JPEG.
+	SlotPortrait = "portrait"
+	SlotSquare   = "square"
 	// SlotContainerPoster is the poster of an ordered child container. The
 	// token is fixed by the plugin SDK's artwork slot vocabulary.
 	SlotContainerPoster = "season-poster"
@@ -48,9 +52,9 @@ const (
 const PreviewUnavailableField = "preview-unavailable"
 
 // KnownSlots is the fixed Core artwork slot vocabulary. Plugins may emit
-// other SDK slot names (portrait); Core ignores them until clients and
+// other SDK slot names; Core ignores them until clients and
 // serving paths know how to handle the shape. Backdrop stays one scalar slot.
-var KnownSlots = []string{SlotPoster, SlotBackdrop, SlotThumb, SlotLogo, SlotBanner, SlotClearart, SlotDisc, SlotContainerPoster}
+var KnownSlots = []string{SlotPoster, SlotBackdrop, SlotThumb, SlotLogo, SlotBanner, SlotClearart, SlotDisc, SlotContainerPoster, SlotPortrait, SlotSquare}
 
 // posterWidth gives frame-grabbed posters enough resolution that the full
 // bucket family (w320/w640/w1280) has real headroom.
