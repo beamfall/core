@@ -20,6 +20,14 @@
       "availability": "shipped"
     },
     {
+      "id": "viewer.interfaceLanguage",
+      "surface": "core-web",
+      "category": "appearance",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
       "id": "viewer.experienceLaunch",
       "surface": "core-web",
       "category": "discovery-home",
