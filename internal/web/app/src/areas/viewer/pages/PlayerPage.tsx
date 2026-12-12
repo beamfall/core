@@ -123,6 +123,7 @@ import {
   resolveContainerSkips,
   resolveSpeed,
   speedValue,
+  storedSpeedValue,
 } from "../player/listening";
 import { MiniPlayer } from "../player/MiniPlayer";
 import { NextInSequenceCard } from "../player/NextInSequenceCard";
@@ -2061,7 +2062,7 @@ function FeaturePlayer({
   const setSpeedForContainer = useCallback(
     (on: boolean) => {
       if (!speedKey) return;
-      const value = speedValue(speed);
+      const value = storedSpeedValue(speed);
       const writes = [{ key: speedKey, value: on ? value : "" }];
       if (mediaSpeed) writes.push({ key: mediaSpeed, value: on ? "" : value });
       storePrefs(writes);
