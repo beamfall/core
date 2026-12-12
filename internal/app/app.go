@@ -1434,7 +1434,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
 	}
 	graphPushRegistrar := pushRegistrarAdapter{
-		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
+		registrar: newPushRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled, pushDispatcher),
 		webPush:   webPush,
 	}
 	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
