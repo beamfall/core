@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"log/slog"
 	"net"
 	"sync"
@@ -15,6 +16,14 @@ import (
 // handshakeTimeout bounds the whole per-connection exchange (TLS handshake +
 // one session frame) so a slow or hostile dialer cannot pin a goroutine open.
 const handshakeTimeout = 10 * time.Second
+
+// Bounds for the exponential backoff after a temporary Accept error. The wait
+// is short enough that closing the listener or Shutdown ends the retry within
+// acceptRetryMax.
+const (
+	acceptRetryMin = 5 * time.Millisecond
+	acceptRetryMax = time.Second
+)
 
 // SessionAdmitter is the subset of *nodehost.Service the session leg needs. It
 // keeps the transport testable and depends on nodehost, never the reverse.
@@ -56,11 +65,28 @@ func NewServer(admitter SessionAdmitter, policy nodehost.CompatibilityPolicy, mt
 // shutdown), which the caller treats as expected after context cancellation.
 // Every accepted connection is owned by this server until Shutdown retires it.
 func (s *Server) Serve(ln net.Listener) error {
+	var delay time.Duration
 	for {
 		raw, err := ln.Accept()
 		if err != nil {
+			// A temporary accept error (for example EMFILE under fd pressure)
+			// must not retire the listener: back off and retry, as net/http
+			// does. Permanent errors, including the closed-listener error on
+			// shutdown, still end Serve.
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() && !s.isRetired() {
+				if delay == 0 {
+					delay = acceptRetryMin
+				} else if delay *= 2; delay > acceptRetryMax {
+					delay = acceptRetryMax
+				}
+				s.logger.Warn("node-host accept failed; retrying", "error", err, "delay", delay)
+				time.Sleep(delay)
+				continue
+			}
 			return err
 		}
+		delay = 0
 		if !s.admit(raw) {
 			_ = raw.Close()
 			continue
@@ -101,6 +127,12 @@ func (s *Server) admit(conn net.Conn) bool {
 	s.live[conn] = struct{}{}
 	s.handlers.Add(1)
 	return true
+}
+
+func (s *Server) isRetired() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retired
 }
 
 func (s *Server) release(conn net.Conn) {
