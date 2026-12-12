@@ -55,6 +55,7 @@ import { RemotePage } from "./pages/RemotePage";
 import { SearchPage } from "./pages/SearchPage";
 import { SeeAllPage } from "./pages/SeeAllPage";
 import { SmartPlaylistPage } from "./pages/SmartPlaylistPage";
+import { ThemeStudioPage } from "./pages/ThemeStudioPage";
 import { LazyPlayerPage } from "./player/LazyPlayerPage";
 import { PlayerHost } from "./player/PlayerHost";
 import "./player/player-deferred.css";
@@ -368,6 +369,7 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
           <Route path="/play-on" element={<PlayOnDisplayPage />} />
           <Route path="/profiles" element={<ProfilePickerPage />} />
           <Route path="/settings" element={<ProfileSettingsPage />} />
+          <Route path="/settings/themes" element={<ThemeStudioPage />} />
           <Route path="/view/*" element={<ImageViewerPage />} />
           <Route path="/slideshow" element={<SlideshowPage />} />
           <Route path="/ambient-remote" element={<AmbientRemotePage />} />

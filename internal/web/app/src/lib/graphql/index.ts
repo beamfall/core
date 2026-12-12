@@ -12,6 +12,7 @@
 //   - libraryLock.ts — encrypted-library seal/unseal and PIN unlock
 //   - activity.ts — the paged activity log
 //   - auth.ts     — admin session + REST enroll/promote/logout/pairing codes
+//   - themes.ts   — the Profile's custom themes (Theme Studio)
 //
 // Query strings either match app.js verbatim or are substrate-only typed
 // helpers for upcoming Manage surfaces, with server-side contract coverage.
@@ -28,6 +29,7 @@ export * from "./manage";
 export * from "./mediaParts";
 export * from "./party";
 export * from "./pluginSurfaces";
+export * from "./themes";
 export type * from "./types";
 export * from "./viewer";
 export * from "./watchparty";
