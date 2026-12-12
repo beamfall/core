@@ -327,7 +327,7 @@ func (s *Store) ImportManagedFile(ctx context.Context, sessionID SessionID, libr
 		return ManagedPath{}, err
 	}
 	physical := filepath.Join(parentDir, filepath.Base(abs))
-	srcFd, err := os.OpenFile(physical, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	srcFd, err := os.OpenFile(physical, os.O_RDONLY|oNoFollow, 0)
 	if err != nil {
 		return ManagedPath{}, err
 	}
