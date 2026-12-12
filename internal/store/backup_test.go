@@ -897,6 +897,19 @@ func TestRestoreIdentityPreconditionMatchingDivergentAndOverride(t *testing.T) {
 		t.Fatalf("matching identity restore: %v", err)
 	}
 
+	// Matching identity plus an existing database: the restore replaces the
+	// database, since the identity precondition is the only guard.
+	matchingLive := t.TempDir()
+	writeBackupTestFile(t, matchingLive, "db/sentinel", "live-db")
+	writeBackupTestFile(t, matchingLive, "secrets/server.key", "backup-secret")
+	writeBackupTestFile(t, matchingLive, "tls/server.pem", "backup-tls")
+	if _, err := RestoreBackupWithOptions(ctx, result.Manifest, matchingLive, RestoreOptions{}); err != nil {
+		t.Fatalf("matching identity with live database restore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(matchingLive, "db", "sentinel")); !os.IsNotExist(err) {
+		t.Fatalf("matching-identity restore left the live database sentinel: %v", err)
+	}
+
 	divergent := t.TempDir()
 	writeBackupTestFile(t, divergent, "secrets/server.key", "different-secret")
 	_, err = RestoreBackupWithOptions(ctx, result.Manifest, divergent, RestoreOptions{})
@@ -918,8 +931,10 @@ func TestRestoreIdentityPreconditionMatchingDivergentAndOverride(t *testing.T) {
 	if err := PreflightRestoreIdentity(ctx, result.Manifest, live, false); !errors.Is(err, ErrRestoreIdentityConflict) {
 		t.Fatalf("identity preflight err = %v, want ErrRestoreIdentityConflict", err)
 	}
-	if _, err := RestoreBackupWithOptions(ctx, result.Manifest, live, RestoreOptions{}); err == nil {
-		t.Fatal("restore accepted a target containing a live database")
+	// This refusal comes from the divergent identity secret above, not from the
+	// database: prepareRestoreTarget has no live-database guard (CORE-0709).
+	if _, err := RestoreBackupWithOptions(ctx, result.Manifest, live, RestoreOptions{}); !errors.Is(err, ErrRestoreIdentityConflict) {
+		t.Fatalf("divergent identity with live database err = %v, want ErrRestoreIdentityConflict", err)
 	}
 	//nolint:gosec // test fixture: live is an isolated t.TempDir path.
 	got, readErr = os.ReadFile(filepath.Join(live, "db", "sentinel"))
