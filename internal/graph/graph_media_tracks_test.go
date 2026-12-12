@@ -98,7 +98,7 @@ func TestMediaTracksListsVersionsAndTracks(t *testing.T) {
 	if captions[0].ID != "muxed-main-3" || captions[0].StreamIndex == nil || *captions[0].StreamIndex != 3 || !captions[0].Forced || captions[0].URL != "" {
 		t.Fatalf("muxed caption = %#v", captions[0])
 	}
-	if captions[1].ID != "sidecar-main-0" || captions[1].StreamIndex != nil || captions[1].Language != "deu" || !captions[1].SDH {
+	if captions[1].ID != "sidecar-main-"+playback.SidecarKey("tracks.de.srt") || captions[1].StreamIndex != nil || captions[1].Language != "deu" || !captions[1].SDH {
 		t.Fatalf("sidecar caption = %#v", captions[1])
 	}
 	if len(second.AudioTracks) != 1 || !second.AudioTracks[0].Default || len(second.CaptionTracks) != 0 {

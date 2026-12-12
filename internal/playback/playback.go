@@ -3003,10 +3003,12 @@ func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.
 // captionTracksInfo builds the sidecar caption track advertisement for one
 // decided item: one CaptionTrack per recorded CAPTION
 // sidecar, each with a Stream-Token'd WebVTT URL under the media-sidecar target
-// and the language / forced / SDH hints. The URL index is the sidecar's
-// position in the store's relative-path-ordered FULL list (captions and any
-// interactive sidecars alike), which the byte route resolves back to the same
-// row — so an interactive sidecar in the list does not shift a caption's index.
+// and the language / forced / SDH hints. The URL names the sidecar by its
+// path-derived SidecarKey, which the byte route resolves back to the same row
+// in the store's relative-path-ordered list, so recording another sidecar
+// (a downloaded subtitle sorting earlier) does not retarget a URL or track id
+// an open player already holds. Numeric-index URLs minted before keys existed
+// still resolve by position.
 // Interactive sidecars are intentionally NOT surfaced in this
 // caption menu: they are served behind the same Stream Token but their rich UI
 // is a sideload/Mac surface, not the generic caption track menu. Returns nil
@@ -3032,7 +3034,7 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 	var base string
 	var tracks []CaptionTrack
 	unrenderable := 0
-	for i, sc := range sidecars {
+	for _, sc := range sidecars {
 		if sc.Kind == store.SidecarKindInteractive {
 			continue
 		}
@@ -3048,8 +3050,8 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 			base = "/api/media/sidecar/" + token + "/"
 		}
 		tracks = append(tracks, CaptionTrack{
-			ID:       sidecarCaptionID(suffix, i),
-			URL:      fmt.Sprintf("%s%d.%s", base, i, sidecarDeliveryExt(sc.Format, grant.SidecarRawASS)),
+			ID:       sidecarCaptionID(suffix, sc.RelPath),
+			URL:      fmt.Sprintf("%s%s.%s", base, SidecarKey(sc.RelPath), sidecarDeliveryExt(sc.Format, grant.SidecarRawASS)),
 			Format:   sc.Format,
 			Language: sc.Language,
 			Forced:   sc.Forced,
