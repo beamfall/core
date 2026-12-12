@@ -95,6 +95,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "pairing.code": label("security", "activityEventPairingCode"),
   "device.enroll": label("security", "activityEventDeviceEnroll", "activityNounDevice", "device"),
   "enroll.denied": label("security", "activityEventEnrollDenied"),
+  "device.lan_auto_join": label("security", "activityEventLanAutoJoin"),
   "device.promote": label("security", "activityEventDevicePromote", "activityNounDevice", "device"),
   "promote.denied": label("security", "activityEventPromoteDenied"),
   "device.revoke": label("security", "activityEventDeviceRevoke", "activityNounDevice", "device"),

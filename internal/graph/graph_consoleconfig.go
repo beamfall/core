@@ -46,6 +46,13 @@ type ConsoleConfigInfo struct {
 	// none can be minted and any already minted is refused at redemption.
 	// Default false. Manager pairing and the demo Viewer enrollment stay on.
 	ViewerPairingCodesDisabled bool `json:"viewerPairingCodesDisabled"`
+	// LANViewerAutoJoin lets a device on the local network that asks to join
+	// as a Viewer enroll on the owner Profile without an admin's Approve
+	// (CORE-2067). Default true: anyone on the Wi-Fi, guests included, can
+	// then connect as a Viewer. It never grants manager, never applies to
+	// relay or off-LAN requests, and is refused while Viewer pairing codes
+	// are disabled.
+	LANViewerAutoJoin bool `json:"lanViewerAutoJoin"`
 	// EventsRetentionDays is the operator-owned events.db compaction window.
 	EventsRetentionDays int `json:"eventsRetentionDays"`
 	// SessionLifetimeDays and AdminSessionMinutes are the owner-set lifetimes of
@@ -232,6 +239,7 @@ func (h *Handler) consoleConfig(ctx context.Context, _ auth.Scope, _ request) (C
 		UpdateCheckChannel:         cfg.UpdateCheckChannel,
 		RemoteEnrollmentEnabled:    cfg.RemoteEnrollmentEnabled,
 		ViewerPairingCodesDisabled: cfg.ViewerPairingCodesDisabled,
+		LANViewerAutoJoin:          cfg.LANViewerAutoJoin,
 		EventsRetentionDays:        cfg.EventsRetentionDays,
 		SessionLifetimeDays:        cfg.SessionLifetimeDays,
 		AdminSessionMinutes:        cfg.AdminSessionMinutes,
@@ -371,6 +379,10 @@ func (h *Handler) setConsoleConfig(ctx context.Context, scope auth.Scope, req re
 	}
 	if disabled, ok := v.Bool("viewerPairingCodesDisabled"); ok {
 		patch.ViewerPairingCodesDisabled = &disabled
+		has = true
+	}
+	if enabled, ok := v.Bool("lanViewerAutoJoin"); ok {
+		patch.LANViewerAutoJoin = &enabled
 		has = true
 	}
 	if number, ok := v.Number("eventsRetentionDays"); ok {

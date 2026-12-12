@@ -401,6 +401,11 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         help: "viewerPairingCodesDisabledHelp",
       },
       {
+        id: "console.config.lanViewerAutoJoin",
+        label: "lanViewerAutoJoin",
+        help: "lanViewerAutoJoinHelp",
+      },
+      {
         id: "console.config.sessionLifetime",
         label: "sessionLifetimeLabel",
         help: "sessionLifetimeHelp",

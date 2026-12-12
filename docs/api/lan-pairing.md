@@ -31,8 +31,9 @@ server itself after connecting.
 
 A device with no credential asks the server for a short code, shows it, and polls. An
 administrator sees the request in the Console's pending list and approves or denies it. Nothing
-is enrolled until an administrator approves, and the credential goes only to the device that holds
-the request secret. Nobody types a code.
+is enrolled until an administrator approves, except a Viewer request from the local network while
+LAN Viewer auto-join is on (below). The credential goes only to the device that holds the request
+secret. Nobody types a code.
 
 ```
 device                                 server                          administrator
@@ -207,3 +208,39 @@ it for a lost session.
 - No request can obtain the administrator role. A `manager` role is granted only by an
   administrator's approval that names it.
 - Approvals, denials and enrollments appear in the activity log.
+
+### LAN Viewer auto-join (CORE-2067)
+
+Console setting **Let devices on this network join as Viewers** (`lanViewerAutoJoin` on
+`consoleConfig` / `setConsoleConfig`, stored as `enrollment.lan_viewer_auto_join`). It is **on by
+default** for new servers and for existing ones that never set it (owner decision 2026-12-12); an
+administrator turns it off in Console settings, and from then on every request waits for approval
+again.
+
+While it is on, a request is approved at once, with no administrator, only when all of these hold:
+
+- It asks for the Viewer role. A `manager` request always waits for an administrator, and no
+  request can reach a role above Viewer.
+- It comes straight from the local network. The server reads the TCP peer, never a forwarded
+  header, unless the operator declared that proxy in the known-proxies list; a request with any
+  forwarding header from an undeclared proxy, or one that came through the relay, does not count.
+- The peer is a private (RFC 1918), unique-local (ULA) or link-local address, after an
+  IPv4-mapped IPv6 address is unwrapped. It is not loopback, not one of the server's own
+  addresses and not its default gateway, because a same-host reverse proxy or a router's port
+  forward presents those for traffic from anywhere. It lies inside the subnet of one of the
+  server's own network interfaces.
+- The `Host` the device used is an IP literal, `localhost` or a `.local` name, so a web page
+  cannot reach the server through DNS rebinding (the first-run LAN-claim rule).
+- Viewer pairing codes are not disabled, and the server has an enabled owner Profile.
+- That address has had fewer than 3 requests auto-approved in the last 10 minutes.
+
+The device lands as a Viewer on the owner Profile, as a one-tap approval would. The request does
+not show in the pending list. Its collection is checked again: if the setting was turned off,
+Viewer codes were disabled, or the poll does not pass the same origin test, the request goes back
+to the pending list for an administrator and nothing is enrolled. Every auto-join writes a
+`device.lan_auto_join` activity entry naming the new device, its Profile and the local address it
+joined from, next to the usual `device.enroll` entry.
+
+A server on a routed or VLAN-separated network, or one whose clients reach it through Docker's
+bridge NAT, sees clients outside its own subnets or as its gateway: those requests wait for
+approval as before.

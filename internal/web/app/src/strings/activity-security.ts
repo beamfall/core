@@ -20,6 +20,7 @@ export const activitySecurityStrings = {
     activityEventPairingCode: "{actor} created a device pairing code",
     activityEventDeviceEnroll: "{target} was paired with this server",
     activityEventEnrollDenied: "A device pairing attempt was refused",
+    activityEventLanAutoJoin: "A device on the local network joined as a Viewer without approval",
     activityEventDevicePromote: "{target} became a manager device",
     activityEventPromoteDenied: "An attempt to make a device a manager was refused",
     activityEventDeviceRevoke: "{actor} revoked {target}",
@@ -61,6 +62,8 @@ export const activitySecurityStrings = {
     activityEventPairingCode: "{actor} a créé un code de jumelage d’appareil",
     activityEventDeviceEnroll: "{target} a été jumelé à ce serveur",
     activityEventEnrollDenied: "Une tentative de jumelage d’appareil a été refusée",
+    activityEventLanAutoJoin:
+      "Un appareil du réseau local a rejoint en visionneuse sans approbation",
     activityEventDevicePromote: "{target} est devenu un appareil gestionnaire",
     activityEventPromoteDenied:
       "Une tentative de faire d’un appareil un gestionnaire a été refusée",
@@ -106,6 +109,8 @@ export const activitySecurityStrings = {
     activityEventPairingCode: "{actor} hat einen Kopplungscode für ein Gerät erstellt",
     activityEventDeviceEnroll: "{target} wurde mit diesem Server gekoppelt",
     activityEventEnrollDenied: "Ein Kopplungsversuch eines Geräts wurde abgelehnt",
+    activityEventLanAutoJoin:
+      "Ein Gerät im lokalen Netzwerk ist ohne Freigabe als Viewer beigetreten",
     activityEventDevicePromote: "{target} ist jetzt ein Manager-Gerät",
     activityEventPromoteDenied:
       "Ein Versuch, ein Gerät zum Manager-Gerät zu machen, wurde abgelehnt",
@@ -147,6 +152,7 @@ export const activitySecurityStrings = {
     activityEventPairingCode: "{actor} creó un código de emparejamiento de dispositivo",
     activityEventDeviceEnroll: "{target} se emparejó con este servidor",
     activityEventEnrollDenied: "Se rechazó un intento de emparejar un dispositivo",
+    activityEventLanAutoJoin: "Un dispositivo de la red local se unió como visor sin aprobación",
     activityEventDevicePromote: "{target} pasó a ser un dispositivo administrador",
     activityEventPromoteDenied:
       "Se rechazó un intento de convertir un dispositivo en administrador",
@@ -188,6 +194,7 @@ export const activitySecurityStrings = {
     activityEventPairingCode: "{actor} criou um código de pareamento de dispositivo",
     activityEventDeviceEnroll: "{target} foi pareado com este servidor",
     activityEventEnrollDenied: "Uma tentativa de pareamento de dispositivo foi recusada",
+    activityEventLanAutoJoin: "Um dispositivo da rede local entrou como visualizador sem aprovação",
     activityEventDevicePromote: "{target} passou a ser um dispositivo gerente",
     activityEventPromoteDenied: "Uma tentativa de tornar um dispositivo gerente foi recusada",
     activityEventDeviceRevoke: "{actor} revogou {target}",
