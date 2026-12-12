@@ -34,6 +34,7 @@ import {
   setScheduleEnabled,
   setScheduleTrigger,
   setScraperCredential,
+  setSonicAnalysisEnabled,
 } from "@/lib/graphql";
 import type {
   ConsoleConfigInfo,
