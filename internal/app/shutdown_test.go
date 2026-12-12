@@ -149,6 +149,79 @@ func TestRunShutdownRepeatedlyJoinsWorkers(t *testing.T) {
 	}
 }
 
+// A controlled worker blocks after cancellation: the sequence must stay blocked
+// until the worker exits, and checkpoint and store close may run only after that
+// exit. Removing the join lets the sequence finish while the worker still runs
+// (LCRES-11 / CORE-0714).
+func TestShutdownSequenceBlocksOnControlledWorkerExitRepeatedly(t *testing.T) {
+	for range 3 {
+		var mu sync.Mutex
+		var phases []string
+		record := func(phase string) func() error {
+			return func() error {
+				mu.Lock()
+				defer mu.Unlock()
+				phases = append(phases, phase)
+				return nil
+			}
+		}
+		claimsDrained := make(chan struct{})
+		close(claimsDrained)
+		canceled := make(chan struct{})
+		workerExit := make(chan struct{})
+		var workers sync.WaitGroup
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			<-canceled
+			<-workerExit
+			_ = record("worker-exit")()
+		}()
+		sequence := shutdownSequence{
+			stopClaims:      func() {},
+			claimsDrained:   claimsDrained,
+			gracePeriod:     time.Second,
+			after:           time.After,
+			cancelJobs:      func() { close(canceled) },
+			joinWorkers:     workers.Wait,
+			joinBound:       time.Minute,
+			joinAfter:       time.After,
+			checkpoint:      record("checkpoint-state"),
+			checkpointBound: time.Second,
+			checkpointAfter: time.After,
+			closeStore:      record("close-store"),
+		}
+		done := make(chan error, 1)
+		go func() { done <- sequence.run() }()
+		select {
+		case <-done:
+			t.Fatal("shutdown finished while the controlled worker was still running")
+		case <-time.After(50 * time.Millisecond):
+		}
+		mu.Lock()
+		early := append([]string(nil), phases...)
+		mu.Unlock()
+		if len(early) != 0 {
+			t.Fatalf("phases before worker exit = %v, want none", early)
+		}
+		close(workerExit)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("shutdown: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("shutdown did not finish after the worker exited")
+		}
+		want := []string{"worker-exit", "checkpoint-state", "close-store"}
+		mu.Lock()
+		defer mu.Unlock()
+		if !reflect.DeepEqual(phases, want) {
+			t.Fatalf("phases = %v, want %v", phases, want)
+		}
+	}
+}
+
 func TestRunShutdownWithIdleEventStreamExitsPromptly(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Addr = "127.0.0.1:0"
