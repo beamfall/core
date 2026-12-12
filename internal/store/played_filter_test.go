@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -82,5 +83,63 @@ func TestPlayedFilterNarrowsHistoryBeforePaging(t *testing.T) {
 	}
 	if len(most) != 1 || most[0].ID != ids["So What"] {
 		t.Fatalf("most-played search = %#v, want only So What", most)
+	}
+}
+
+// TestMostPlayedScopedToEntityRanksBeyondProfileCut covers CORE-2780: an
+// Entity-scoped most-played read ranks that Entity's Media by the Profile's
+// play count in the store, so an artist whose tracks sit below the profile's
+// first 1000 still gets them back, in play-count order, with limit and offset
+// applied to the artist's own ranking.
+func TestMostPlayedScopedToEntityRanksBeyondProfileCut(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	if err := st.UpsertEntity(ctx, Entity{ID: "entity-quiet", LibraryID: "library-local", Kind: "person", Title: "Quiet Artist"}); err != nil {
+		t.Fatal(err)
+	}
+	played := func(name string, count int, artist bool) MediaID {
+		t.Helper()
+		media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: "/media/top-" + name + ".flac", Title: name,
+			Container: "flac", Codec: "flac", ContentFingerprint: "sha256:top-" + name,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if artist {
+			if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "entity-quiet", Name: "performer", ToMediaID: media.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{ProfileID: "profile-default", MediaID: media.ID, PositionSeconds: 120, DurationSeconds: 120}, true, ResumePolicy{Class: MediaClassAudio}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.eventsW.ExecContext(ctx, `UPDATE playback_progress SET play_count = ? WHERE profile_id = ? AND media_id = ?`, count, "profile-default", media.ID); err != nil {
+			t.Fatal(err)
+		}
+		return media.ID
+	}
+	for i := range 1001 {
+		played("loud-"+strconv.Itoa(i), 50, false)
+	}
+	low, mid, high := played("low", 1, true), played("mid", 2, true), played("high", 3, true)
+	ids := func(limit, offset int) []MediaID {
+		t.Helper()
+		items, err := st.SourceItems(ctx, filter, SourceQuery{Kind: "most-played", ProfileID: "profile-default", EntityID: "entity-quiet", Limit: limit, Offset: offset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []MediaID{}
+		for _, item := range items {
+			out = append(out, item.ID)
+		}
+		return out
+	}
+	if got, want := ids(0, 0), []MediaID{high, mid, low}; !slices.Equal(got, want) {
+		t.Fatalf("entity most-played = %v, want %v", got, want)
+	}
+	if got, want := ids(1, 1), []MediaID{mid}; !slices.Equal(got, want) {
+		t.Fatalf("entity most-played page = %v, want %v", got, want)
 	}
 }

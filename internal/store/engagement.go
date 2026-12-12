@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -729,10 +730,22 @@ func (s *Store) engagementSourcePageLocked(ctx context.Context, filter LibraryFi
 		if query.Value == "in-progress" {
 			return s.inProgressItemsSQL(ctx, query.ProfileID, filter, limit, offset, false, filterBatch)
 		}
-	case "recently-played":
-		return s.playedItemsSQL(ctx, query.ProfileID, filter, query.Played, "last_played_at_ms DESC, media_id", limit, offset, filterBatch)
-	case "most-played":
-		return s.playedItemsSQL(ctx, query.ProfileID, filter, query.Played, "play_count DESC, last_played_at_ms DESC, media_id", limit, offset, filterBatch)
+	case "recently-played", "most-played":
+		order := "last_played_at_ms DESC, media_id"
+		if query.Kind == "most-played" {
+			order = "play_count DESC, last_played_at_ms DESC, media_id"
+		}
+		// An EntityID scopes the ranking to that Entity's Media (CORE-2780), so
+		// an artist's plays rank in the database rather than after a
+		// profile-wide cut.
+		scope, err := s.playedEntityScopeLocked(ctx, filter, query.EntityID)
+		if err != nil {
+			return nil, err
+		}
+		if scope != nil && *scope == "[]" {
+			return []SourceItem{}, nil
+		}
+		return s.playedItemsSQL(ctx, query.ProfileID, filter, query.Played, scope, order, limit, offset, filterBatch)
 	}
 	return []SourceItem{}, nil
 }
@@ -1663,12 +1676,41 @@ type PlayedFilter struct {
 	PlayedBefore int64
 }
 
+// playedEntityScopeLocked returns the JSON array of the Media a visible Entity
+// relates to, or nil when the query names no Entity. The array binds as one
+// parameter read through json_each, so the played rows are probed by their
+// (profile_id, media_id) key instead of ranked across the whole profile.
+func (s *Store) playedEntityScopeLocked(ctx context.Context, filter LibraryFilter, entityID EntityID) (*string, error) {
+	if entityID == "" {
+		return nil, nil
+	}
+	items, err := s.mediaForEntitySQL(ctx, entityID, filter, -1, 0, nil)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]MediaID, len(items))
+	for i, item := range items {
+		ids[i] = item.ID
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	scope := string(encoded)
+	return &scope, nil
+}
+
 // playedItemsSQL backs the recently-played and most-played Source kinds:
 // the Profile's played Media in the given order, each summarised by its play
-// count, narrowed by PlayedFilter before paging.
-func (s *Store) playedItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, played PlayedFilter, orderBy string, limit, offset int, filterBatch sourceBatchFilter) ([]SourceItem, error) {
+// count, narrowed by PlayedFilter before paging. A non-nil entityMedia (a JSON
+// array of Media ids) keeps only those Media.
+func (s *Store) playedItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, played PlayedFilter, entityMedia *string, orderBy string, limit, offset int, filterBatch sourceBatchFilter) ([]SourceItem, error) {
 	where := "profile_id = ? AND play_count > 0"
 	args := []any{profileID}
+	if entityMedia != nil {
+		where += " AND media_id IN (SELECT value FROM json_each(?))"
+		args = append(args, *entityMedia)
+	}
 	if played.PlayedAfter > 0 {
 		where += " AND last_played_at_ms >= ?"
 		args = append(args, played.PlayedAfter)

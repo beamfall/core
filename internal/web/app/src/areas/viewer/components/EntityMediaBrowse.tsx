@@ -208,39 +208,23 @@ function PosterGrid({
   );
 }
 
-async function readPlayedTracks(items: readonly SourceItem[], signal: AbortSignal) {
-  const remaining = new Set(items.filter((item) => item.kind === "media").map((item) => item.id));
-  const played: SourceItem[] = [];
-  const limit = 200;
-  const maxPages = 5;
-  let emptyPages = 0;
-  // Bound the profile-wide scan when the person has few plays, allowing for
-  // pages emptied by the server's post-page mute filter.
-  for (
-    let pageIndex = 0;
-    pageIndex < maxPages && remaining.size > 0 && played.length < TOP_TRACKS_LIMIT;
-    pageIndex++
-  ) {
-    const page = await fetchSourceItems(
-      {
-        kind: "most-played",
-        entityKind: "",
-        libraryID: "",
-        entityID: "",
-        fieldFilters: null,
-        entityFilter: null,
-        limit,
-        offset: pageIndex * limit,
-      },
-      signal,
-    );
-    signal.throwIfAborted();
-    for (const item of page) {
-      if (remaining.delete(item.id)) played.push(item);
-    }
-    emptyPages = page.length === 0 ? emptyPages + 1 : 0;
-    if (emptyPages === 3) break;
-  }
+// The person's tracks ranked by the profile's play count. The server scopes
+// the ranking to the entity, so plays are never cut by a profile-wide limit.
+async function readPlayedTracks(entityID: string, signal: AbortSignal) {
+  const played = await fetchSourceItems(
+    {
+      kind: "most-played",
+      entityKind: "",
+      libraryID: "",
+      entityID,
+      fieldFilters: null,
+      entityFilter: null,
+      limit: TOP_TRACKS_LIMIT,
+      offset: 0,
+    },
+    signal,
+  );
+  signal.throwIfAborted();
   return played;
 }
 
@@ -261,7 +245,7 @@ function PersonListening({
   useEffect(() => {
     if (!identity) return;
     const controller = new AbortController();
-    readPlayedTracks(items, controller.signal)
+    readPlayedTracks(entity.id, controller.signal)
       .then((played) => {
         if (!controller.signal.aborted) setRanking({ identity, items: played });
       })
@@ -269,7 +253,7 @@ function PersonListening({
         if (!controller.signal.aborted) setRanking(null);
       });
     return () => controller.abort();
-  }, [identity, items, epoch]);
+  }, [identity, entity.id, epoch]);
 
   const { tracks: top, hasPlays } = topTracks(
     items,
