@@ -70,12 +70,10 @@ export const VIEWER_ROUTES = Object.freeze([
 // areas/manage/index.tsx, under /manage/*.
 export const MANAGE_ROUTES = Object.freeze([
   "libraries",
-  "operations",
   "convert",
   "rename",
   "upload",
   "trash",
-  "backups",
   "subscriptions",
   "collections",
   "bulk",
