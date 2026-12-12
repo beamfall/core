@@ -442,13 +442,14 @@ func verifyMigratedFixture(ctx context.Context, databases map[string]*sql.DB, ex
 		}
 	}
 	if expected.columns != nil {
-		if err := relocateEvacuatedFixtureRows(ctx, databases, expected.columns, actual.Tables, unchanged); err != nil {
+		relocated, err := relocateEvacuatedFixtureRows(ctx, databases, expected.columns, actual.Tables, unchanged)
+		if err != nil {
 			return err
 		}
 		if err := reconcilePendingEvacuationMarkers(ctx, databases, expected.columns, actual.Tables, unchanged); err != nil {
 			return err
 		}
-		if err := narrowAdditiveFixtureMigration(ctx, databases, expected.columns, actual.Tables, unchanged); err != nil {
+		if err := narrowAdditiveFixtureMigration(ctx, databases, expected.columns, actual.Tables, unchanged, relocated); err != nil {
 			return err
 		}
 	}
@@ -469,7 +470,8 @@ func verifyMigratedFixture(ctx context.Context, databases map[string]*sql.DB, ex
 // catalog table of the same name is now empty and the plane rows, hashed over
 // the catalog table's historical columns, match its historical checksum
 // exactly. The plane table then stands in for the catalog table in the diff.
-func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) error {
+func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) (map[string]bool, error) {
+	relocated := map[string]bool{}
 	for key, got := range actual {
 		if !strings.HasPrefix(key, "encrypted:") || got.Rows == 0 {
 			continue
@@ -491,15 +493,16 @@ func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql
 		}
 		moved, err := fixtureTableChecksum(ctx, databases[key[:cut]], table, quoteFixtureIdentifiers(names), names)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if moved != want {
-			return fmt.Errorf("%s does not hold %s's historical rows: got %+v, want %+v", key, source, moved, want)
+			return nil, fmt.Errorf("%s does not hold %s's historical rows: got %+v, want %+v", key, source, moved, want)
 		}
 		actual[source] = want
+		relocated[source] = true
 		delete(actual, key)
 	}
-	return nil
+	return relocated, nil
 }
 
 // narrowAdditiveFixtureMigration lets an additive migration pass the drill. A
@@ -507,7 +510,7 @@ func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql
 // added column is shown to hold its declared default; a table the migration
 // created must be empty or match its declared backfill query. Any other schema
 // change still fails the checksum diff.
-func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) error {
+func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation, relocated map[string]bool) error {
 	for key, got := range actual {
 		if _, existed := before[key]; existed {
 			continue
@@ -531,7 +534,10 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 		delete(actual, key)
 	}
 	for key, old := range before {
-		if _, ok := unchanged[key]; !ok {
+		if _, ok := unchanged[key]; !ok || relocated[key] {
+			// A relocated table's historical rows now live in the plane; the
+			// relocation already hashed them over the historical columns, so the
+			// emptied catalog table must not overwrite that checksum.
 			continue
 		}
 		cut := strings.LastIndex(key, ".")
@@ -1485,7 +1491,7 @@ func TestNarrowAdditiveFixtureMigrationKeepsChecksumDiff(t *testing.T) {
 				t.Fatal(err)
 			}
 			unchanged := maps.Clone(before.Tables)
-			err = narrowAdditiveFixtureMigration(ctx, databases, map[string][]fixtureSelectedColumn{"catalog.item": columns}, after.Tables, unchanged)
+			err = narrowAdditiveFixtureMigration(ctx, databases, map[string][]fixtureSelectedColumn{"catalog.item": columns}, after.Tables, unchanged, nil)
 			if err == nil {
 				err = compareFixtureTables(after.Tables, unchanged)
 			}
@@ -1545,7 +1551,7 @@ func TestNarrowAdditiveFixtureMigrationChecksDerivedRows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = narrowAdditiveFixtureMigration(ctx, databases, columns, after.Tables, before.Tables)
+			err = narrowAdditiveFixtureMigration(ctx, databases, columns, after.Tables, before.Tables, nil)
 			if err == nil {
 				err = compareFixtureTables(after.Tables, before.Tables)
 			}
