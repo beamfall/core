@@ -22,6 +22,9 @@ import (
 // -hls_flags temp_file commit the stage watcher waits for.
 type stagedTranscoder struct {
 	holdChild bool
+	// progressChild, with holdChild, holds a child that reports progress
+	// (hungEncoder), so the stall watch and pacing run on it.
+	progressChild bool
 	// failLaunch writes init.mp4 and then fails the launch.
 	failLaunch bool
 	// fragment, when set, replaces validTestFragment.
@@ -99,6 +102,9 @@ func (f *stagedTranscoder) StartHLSSegments(ctx context.Context, _, dir string, 
 	}
 	var cmd *exec.Cmd
 	switch {
+	case f.holdChild && f.progressChild:
+		argv := hungEncoder()
+		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- a fixed test script
 	case f.holdChild:
 		cmd = exec.CommandContext(ctx, "sleep", "60")
 	case f.exitChild && f.exitGate != "":

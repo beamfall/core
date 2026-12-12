@@ -729,8 +729,7 @@ type LiveRunConfig struct {
 	// encoder back once a window of segments waits unpublished (see
 	// unixOutput). The loopback HTTP output ignores it and publishes
 	// directly. It is called with the output's staging lock held, so it must
-	// not call back into the run. Nil, the production default until
-	// CORE-2643, means no limit.
+	// not call back into the run. Nil means no limit.
 	PublishLimit func() int
 
 	now  func() time.Time

@@ -197,7 +197,7 @@ func TestUploadPublishLimitSelection(t *testing.T) {
 		want     int
 		limitNil bool
 	}{
-		{name: "staged vod", staged: true, unix: true, session: vod, want: noDemandLimit()},
+		{name: "staged vod", staged: true, unix: true, session: vod, want: 5 + leadSegments},
 		{name: "staged vod, test limit", staged: true, unix: true, session: vod, hook: limit, want: 3},
 		{name: "staging off", unix: true, session: vod, hook: limit, limitNil: true},
 		{name: "no unix output", staged: true, session: vod, hook: limit, limitNil: true},
@@ -206,15 +206,19 @@ func TestUploadPublishLimitSelection(t *testing.T) {
 		s := &Sessions{stagedOutput: tc.staged, uploadLimit: tc.hook}
 		unix := tc.unix
 		s.uploadUnixOutput = func() bool { return unix }
-		got := s.uploadPublishLimit(tc.session)
+		run := &encoderRun{}
+		got := s.uploadPublishLimit(run, tc.session, 5)
 		if tc.limitNil {
-			if got != nil {
-				t.Fatalf("%s: limit = %d, want none", tc.name, got())
+			if got != nil || run.demand != nil {
+				t.Fatalf("%s: limit set %t, demand %v, want none", tc.name, got != nil, run.demand)
 			}
 			continue
 		}
 		if got == nil || got() != tc.want {
 			t.Fatalf("%s: limit missing or not %d", tc.name, tc.want)
+		}
+		if run.demand == nil || run.demand.limit() != 5+leadSegments {
+			t.Fatalf("%s: run demand %v, want one from segment 5", tc.name, run.demand)
 		}
 	}
 }

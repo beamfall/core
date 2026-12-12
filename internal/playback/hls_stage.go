@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,9 +18,10 @@ import (
 )
 
 // This file wires the staged-output publisher (hls_pacing.go) into encoder
-// launch (CORE-0022 split, L3b). It is inactive: Sessions.stagedOutput is off
-// in production, so every launch still writes straight into its rung
-// directory. With it on, a VOD launch on a platform that can pause the encoder
+// launch (CORE-0022 split, L3b). Sessions.stagedOutput switches it on; the
+// server does so with WithStagedOutput (CORE-2643), and Sessions without it
+// write every launch straight into its rung directory. With it on, a VOD
+// launch on a platform that can pause the encoder
 // writes into its own generation's stage directory, the only directory its
 // confinement grants read-write, and a watcher publishes each committed
 // fragment, and the initialization segment ahead of the first one, into the
@@ -51,6 +51,14 @@ const (
 	stagedFileSizeLimit = 256 << 20
 )
 
+// WithStagedOutput routes VOD launches through a stage that publishes each
+// run's output only up to its viewers' demand, and paces the encoder to it
+// (CORE-2643). Linear runs, encrypted runs and platforms that cannot pause
+// an encoder keep direct, unpaced output.
+func WithStagedOutput() SessionsOption {
+	return func(s *Sessions) { s.stagedOutput = true }
+}
+
 // stagedPlaylistName is the playlist FFmpeg writes into the stage with
 // temp_file; nothing serves it. maxStagedPlaylistBytes bounds its read.
 const (
@@ -60,8 +68,6 @@ const (
 
 // errStagedBudget marks a generation killed for exceeding maxStagedBytes.
 var errStagedBudget = errors.New("playback: staged encoder output exceeds the staging budget")
-
-func noDemandLimit() int { return math.MaxInt }
 
 // encoderStage is one staged encoder generation: its publisher and the watcher
 // goroutine that owns it until finish.
@@ -73,12 +79,10 @@ type encoderStage struct {
 	beforeCommit func(n int)
 	// base is the segment the generation's encoder started at.
 	base int
-	// limit is the demand limit Publish runs under (L7a wires demand; until
-	// then noDemandLimit, or a test hook).
+	// limit is the demand limit Publish runs under: demand's, or a test hook.
 	limit func() int
 	// demand is the segment demand of the requests this generation serves
-	// (CORE-2641). Its limit becomes the publication limit when L7a
-	// activates pacing.
+	// (CORE-2641), and its limit the publication limit (CORE-2643).
 	demand *stageDemand
 
 	proc   atomic.Pointer[ffmpeg.HLSProcess]
@@ -170,7 +174,6 @@ func (s *Sessions) openEncoderStage(rungDir string, base int, rendition ffmpeg.R
 		poll:         defaultStagePoll,
 		beforeCommit: s.stageBeforeCommit,
 		base:         base,
-		limit:        noDemandLimit,
 		demand:       newStageDemand(base),
 		stop:         make(chan struct{}),
 		done:         make(chan struct{}),
@@ -179,6 +182,7 @@ func (s *Sessions) openEncoderStage(rungDir string, base int, rendition ffmpeg.R
 		abandoned:    make(chan struct{}),
 		view:         stageView{frontier: base - 1, last: base - 1, lastMedia: base - 1},
 	}
+	st.limit = st.demand.limit
 	if s.stageLimit != nil {
 		st.limit = s.stageLimit
 	}

@@ -1,12 +1,17 @@
 package playback
 
-import "sync"
+import (
+	"log/slog"
+	"sync"
+)
 
 // leadSegments is how far past the viewer's playhead a staged run may
-// publish (CORE-0022 split, L5; the L7a pacing policy pauses at it).
+// publish (CORE-0022 split, L5). The L7a pacing policy pauses the encoder
+// once its commits reach that limit (CORE-2643).
 const leadSegments = 8
 
-// stageDemand is the segment demand of one staged generation: the newest
+// stageDemand is the segment demand of one staged run (a file stage's
+// generation, or an uploaded run with a publication limit): the newest
 // request's segment, the playhead, and the last segment of every request that
 // generation serves. Its limit is the highest segment the generation may
 // publish. A request counts toward a generation only after ensureRung decided
@@ -51,7 +56,7 @@ type segmentDemand struct {
 	first, last int
 
 	mu    sync.Mutex
-	stage *encoderStage
+	owner *stageDemand
 	done  bool
 }
 
@@ -61,11 +66,11 @@ func newSegmentDemand(first, last int) *segmentDemand {
 	return &segmentDemand{first: first, last: max(first, last)}
 }
 
-// attach registers the request with stage, the generation ensureRung decided
-// serves it, and makes it the playhead. It moves the registration off the
-// generation that served the request before, and releases it for a nil stage
-// (a direct-output run). Attaching after release is a no-op.
-func (r *segmentDemand) attach(stage *encoderStage) {
+// attach registers the request with demand, the run ensureRung decided serves
+// it, and makes it the playhead. It moves the registration off the run that
+// served the request before, and releases it for a nil demand (a
+// direct-output run). Attaching after release is a no-op.
+func (r *segmentDemand) attach(demand *stageDemand) {
 	if r == nil {
 		return
 	}
@@ -74,27 +79,27 @@ func (r *segmentDemand) attach(stage *encoderStage) {
 	if r.done {
 		return
 	}
-	if r.stage != stage {
+	if r.owner != demand {
 		r.detachLocked()
-		if stage != nil {
-			stage.demand.mu.Lock()
-			stage.demand.served[r] = struct{}{}
-			stage.demand.mu.Unlock()
-			r.stage = stage
+		if demand != nil {
+			demand.mu.Lock()
+			demand.served[r] = struct{}{}
+			demand.mu.Unlock()
+			r.owner = demand
 		}
 	}
-	if stage != nil {
-		stage.demand.touch(r.first)
+	if demand != nil {
+		demand.touch(r.first)
 	}
 }
 
-// hit makes a request served from cache the playhead of the generation that
-// is running, without registering it.
-func (r *segmentDemand) hit(stage *encoderStage) {
-	if r == nil || stage == nil {
+// hit makes a request served from cache the playhead of the run that is
+// running, without registering it.
+func (r *segmentDemand) hit(demand *stageDemand) {
+	if r == nil || demand == nil {
 		return
 	}
-	stage.demand.touch(r.first)
+	demand.touch(r.first)
 }
 
 // release drops the request's registration when it returns or is cancelled.
@@ -109,35 +114,82 @@ func (r *segmentDemand) release() {
 }
 
 func (r *segmentDemand) detachLocked() {
-	if r.stage == nil {
+	if r.owner == nil {
 		return
 	}
-	r.stage.demand.mu.Lock()
-	delete(r.stage.demand.served, r)
-	r.stage.demand.mu.Unlock()
-	r.stage = nil
+	r.owner.mu.Lock()
+	delete(r.owner.served, r)
+	r.owner.mu.Unlock()
+	r.owner = nil
 }
 
-// noteDemand tells a request's demand which generation serves it, once
-// ensureRung (or the follow and restart paths after it) decided. A nil run
-// means the artifact was already cached: the request only moves the playhead
-// of the generation running rung.
+// noteDemand tells a request's demand which run serves it, once ensureRung
+// (or the follow and restart paths after it) decided. A nil run means the
+// artifact was already cached: the request only moves the playhead of the run
+// the session has live, which a cached rung on the same segment grid moves
+// too, so a viewer on a cached rendition keeps the live one's lead. A demand
+// that raises the run's limit publishes what it now admits and resumes the
+// run if its commits are behind the new limit (CORE-2643).
 func (s *Sessions) noteDemand(d *segmentDemand, session *hlsSession, rung Rung, run *encoderRun) {
 	if d == nil {
 		return
 	}
 	s.mu.Lock()
-	var stage *encoderStage
-	switch {
-	case run != nil:
-		stage = run.stage
-	case session.proc != nil && session.run != nil && session.emitsRungLocked(rung.ID):
-		stage = session.run.stage
+	target := run
+	if run == nil && session.proc != nil && session.run != nil && session.onRunGridLocked(rung) {
+		target = session.run
+	}
+	var demand *stageDemand
+	if target != nil {
+		demand = target.demand
 	}
 	s.mu.Unlock()
-	if run == nil {
-		d.hit(stage)
+	if demand == nil {
+		if run != nil {
+			d.attach(nil) // a direct-output run: release any earlier registration
+		}
 		return
 	}
-	d.attach(stage)
+	before := demand.limit()
+	if run == nil {
+		d.hit(demand)
+	} else {
+		d.attach(demand)
+	}
+	if limit := demand.limit(); limit > before {
+		s.demandRaised(session, target, rung, limit)
+	}
+}
+
+// onRunGridLocked reports whether rung's segment numbers are the live run's:
+// a rung it writes, or one cut on the same segment length.
+func (session *hlsSession) onRunGridLocked(rung Rung) bool {
+	if session.emitsRungLocked(rung.ID) {
+		return true
+	}
+	current, ok := session.rung(session.currentRung)
+	return ok && session.timeline == nil && rungSegmentSeconds(current) == rungSegmentSeconds(rung)
+}
+
+// demandRaised acts on run's raised demand limit: an uploaded run publishes
+// the staged segments it now admits (a file stage's watcher does on its next
+// poll), and a paused run whose commits are
+// behind limit resumes. One that is still at or past it stays paused.
+func (s *Sessions) demandRaised(session *hlsSession, run *encoderRun, rung Rung, limit int) {
+	s.mu.Lock()
+	live := run.live
+	rungID, base := session.currentRung, session.baseSegment
+	s.mu.Unlock()
+	if live != nil {
+		live.Publish()
+	}
+	if !run.paused.Load() {
+		return
+	}
+	if frontier, ok := session.runFrontier(run, rungID, base, run.prior()); ok && frontier >= limit {
+		return
+	}
+	if err := s.resumeEncoder(run); err != nil {
+		slog.Debug("could not resume a paced encoder", "rung", rung.ID, "err", err)
+	}
 }

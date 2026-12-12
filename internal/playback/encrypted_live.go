@@ -151,7 +151,7 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 		NoSource:     true, // FFmpeg reads session.src itself
 		Disabled:     true,
 		StartSegment: first,
-		PublishLimit: s.uploadPublishLimit(session),
+		PublishLimit: s.uploadPublishLimit(start.run, session, segment),
 		AdmitUpload: func(bytes int64) error {
 			if bytes < 0 {
 				return ErrTranscodeCapacity
@@ -212,8 +212,9 @@ func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, r
 // output gets one. Elsewhere it is nil and the run publishes as before:
 // the loopback HTTP route is the unsupported-platform fallback, unpaced,
 // and linear runs stay unpaced (CORE-0022 Q1). Until demand pacing
-// (CORE-2643) the limit is noDemandLimit.
-func (s *Sessions) uploadPublishLimit(session *hlsSession) func() int {
+// (CORE-0022 Q1). The limit is the run's demand limit (CORE-2643), which
+// also paces the run; a test hook may replace it.
+func (s *Sessions) uploadPublishLimit(run *encoderRun, session *hlsSession, segment int) func() int {
 	unix := encderiv.UnixOutputSupported
 	if s.uploadUnixOutput != nil {
 		unix = s.uploadUnixOutput()
@@ -221,10 +222,14 @@ func (s *Sessions) uploadPublishLimit(session *hlsSession) func() int {
 	if !s.stagedOutput || !unix || session.durationSeconds <= 0 {
 		return nil
 	}
+	demand := newStageDemand(segment)
+	s.mu.Lock()
+	run.demand = demand
+	s.mu.Unlock()
 	if s.uploadLimit != nil {
 		return s.uploadLimit
 	}
-	return noDemandLimit
+	return demand.limit
 }
 
 // uploadedPair is the rung an uploaded process started for rung also emits

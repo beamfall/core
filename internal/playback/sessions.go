@@ -228,6 +228,11 @@ type encoderRun struct {
 	// stage is the run's staged output generation, nil for direct output. It
 	// is set before launch; the reaper finishes it once the process exits.
 	stage *encoderStage
+	// demand is the segment demand of the requests a staged run serves, nil
+	// for an unpaced run (CORE-2643). It is set before launch; its limit is
+	// the run's publication limit, and pacing pauses the run once its
+	// commits reach it.
+	demand *stageDemand
 	// pair is the second rung this run's process emits beside the one it
 	// was started for, or "" for a single-rung run (CORE-0025). Set before
 	// spawn under the manager lock.
@@ -889,12 +894,12 @@ type Sessions struct {
 	// revocationPoll, when positive, replaces liveRevocationPoll. Tests set it.
 	revocationPoll time.Duration
 	// stagedOutput routes VOD launches through per-generation stage
-	// directories (CORE-0022 split, hls_stage.go). It is off in production.
+	// directories (CORE-0022 split, hls_stage.go). WithStagedOutput sets it.
 	stagedOutput bool
 	// uploadUnixOutput, when set, replaces encderiv.UnixOutputSupported as
 	// the platform check for staging uploaded runs. Tests set it.
 	uploadUnixOutput func() bool
-	// uploadLimit, when set, replaces noDemandLimit as a staged uploaded
+	// uploadLimit, when set, replaces the demand limit as a staged uploaded
 	// run's publication limit. Tests set it.
 	uploadLimit func() int
 	// stageSupported, when set, replaces ffmpeg.SupportsHLSPause as the
@@ -905,7 +910,7 @@ type Sessions struct {
 	// stageBeforeCommit, when set, runs before the stage watcher commits each
 	// fragment. Tests set it to hold a commit.
 	stageBeforeCommit func(n int)
-	// stageLimit, when set, replaces noDemandLimit as the limit staged
+	// stageLimit, when set, replaces the demand limit as the limit staged
 	// fragments publish under. Tests set it to latch publication.
 	stageLimit func() int
 	// stageGen numbers staged encoder generations.
@@ -2569,6 +2574,7 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 		outDir = stage.dir
 		s.mu.Lock()
 		start.run.stage = stage
+		start.run.demand = stage.demand
 		s.mu.Unlock()
 	}
 	var proc *ffmpeg.HLSProcess
@@ -2714,8 +2720,10 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 
 // maybePauseAhead pauses a live encoder that has raced encodeAheadHighWater
 // segments past the viewer's highest requested segment while no request is
-// waiting on it (CORE-0022). Each call also caches the run's frontier, which
-// samples its realtime factor (CORE-0023).
+// waiting on it (CORE-0022). A staged run pauses instead once its commits
+// reach its demand limit, which a request raising the limit lifts
+// (CORE-2643). Each call also caches the run's frontier, which samples its
+// realtime factor (CORE-0023).
 func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	if run == nil || run.proc == nil || run.paused.Load() {
 		return
@@ -2743,7 +2751,11 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 		// Every tick caches the frontier, so the run's realtime factor is
 		// sampled even while it is well behind the high-water mark (CORE-0023).
 		s.advanceFrontierLocked(session, run, rungID, base, frontier)
-		stillActive = frontier-session.requestedFrontier >= encodeAheadHighWater
+		if run.demand != nil {
+			stillActive = frontier >= run.demand.limit()
+		} else {
+			stillActive = frontier-session.requestedFrontier >= encodeAheadHighWater
+		}
 		low = session.notePaceLocked(rungID)
 	}
 	s.mu.Unlock()

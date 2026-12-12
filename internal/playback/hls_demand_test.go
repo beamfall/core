@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Tests for per-request segment demand (CORE-2641). The stage limit is not
-// wired to demand until L7a, so they read stageDemand.limit directly.
+// Tests for per-request segment demand (CORE-2641). They read
+// stageDemand.limit directly; the stage publishes under it (CORE-2643).
 
 // demandFixture is a staged session whose run started at segment 0 and has
 // seg00000.m4s public, with the session's frontier raised so a request for
@@ -140,7 +140,7 @@ func TestSessionsRewindPreservesPrimedAACTail(t *testing.T) {
 	stage := f.stage(t)
 	merged := newSegmentDemand(21, 40)
 	defer merged.release()
-	merged.attach(stage)
+	merged.attach(stage.demand)
 	f.assertLimit(t, 40)
 
 	if _, err := filePath720(f.sessions, f.key, "720p/seg00000.m4s"); err != nil {

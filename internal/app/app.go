@@ -1009,10 +1009,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// or sent off the server (CORE-3842).
 	stallRecorder := stalldiag.NewRecorder(stallRecorderConfig(cfg.StallDiagnosis))
 	var hlsSessions *playback.Sessions
+	// VOD output publishes only up to viewer demand and the encoder is paced
+	// to it (CORE-2643).
 	if startupScratchDir == "" && !cfg.TranscodeScratchDirExplicit {
-		hlsSessions, err = playback.NewSessions(ffmpegRunner, cfg.DataDir, time.Now)
+		hlsSessions, err = playback.NewSessions(ffmpegRunner, cfg.DataDir, time.Now, playback.WithStagedOutput())
 	} else {
-		hlsSessions, err = playback.NewSessionsInDir(ffmpegRunner, startupScratchDir, time.Now)
+		hlsSessions, err = playback.NewSessionsInDir(ffmpegRunner, startupScratchDir, time.Now, playback.WithStagedOutput())
 	}
 	if err != nil {
 		return nil, errors.Join(err, st.Close())
