@@ -150,7 +150,7 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 		if err := mediaRows.Scan(&m.ID, &m.LibraryID, &m.Title, &summary, &year,
 			&m.DurationSeconds, &m.Container, &m.Codec, &m.Class,
 			&m.VideoWidth, &m.VideoHeight, &m.MutatedBy, &sequence, &ordinalIndex, &parentKey); err != nil {
-			mediaRows.Close()
+			_ = mediaRows.Close()
 			return CatalogExport{}, err
 		}
 		m.Summary = summary.String
@@ -164,10 +164,10 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 		mediaIDs = append(mediaIDs, m.ID)
 	}
 	if err := mediaRows.Err(); err != nil {
-		mediaRows.Close()
+		_ = mediaRows.Close()
 		return CatalogExport{}, err
 	}
-	mediaRows.Close()
+	_ = mediaRows.Close()
 
 	fieldsByMedia := make(map[MediaID][]MediaField, len(mediaIDs))
 	if err := s.loadExportMediaFields(ctx, mediaIDs, func(id MediaID, field MediaField) {
@@ -219,7 +219,7 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 	for entityRows.Next() {
 		var e Entity
 		if err := entityRows.Scan(&e.ID, &e.LibraryID, &e.Kind, &e.Title); err != nil {
-			entityRows.Close()
+			_ = entityRows.Close()
 			return CatalogExport{}, err
 		}
 		e.Fields = []EntityField{}
@@ -229,10 +229,10 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 		export.Entities = append(export.Entities, e)
 	}
 	if err := entityRows.Err(); err != nil {
-		entityRows.Close()
+		_ = entityRows.Close()
 		return CatalogExport{}, err
 	}
-	entityRows.Close()
+	_ = entityRows.Close()
 	if err := s.loadEntityFields(ctx, ids, func(id EntityID, field EntityField) {
 		export.Entities[index[id]].Fields = append(export.Entities[index[id]].Fields, field)
 	}); err != nil {
@@ -261,7 +261,7 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 		var rel ExportedEntityRelation
 		var attrs sql.NullString
 		if err := relRows.Scan(&rel.FromEntityID, &rel.Relation, &rel.ToEntityID, &rel.ToMediaID, &attrs, &rel.OperatorLocked); err != nil {
-			relRows.Close()
+			_ = relRows.Close()
 			return CatalogExport{}, err
 		}
 		if !entitySet[rel.FromEntityID] {
@@ -274,16 +274,16 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 			continue
 		}
 		if rel.Attributes, err = decodeRelationAttributes(attrs); err != nil {
-			relRows.Close()
+			_ = relRows.Close()
 			return CatalogExport{}, err
 		}
 		export.EntityRelations = append(export.EntityRelations, rel)
 	}
 	if err := relRows.Err(); err != nil {
-		relRows.Close()
+		_ = relRows.Close()
 		return CatalogExport{}, err
 	}
-	relRows.Close()
+	_ = relRows.Close()
 
 	// Media→Media relations where BOTH endpoints are visible Media.
 	mediaRelRows, err := s.catalogR.QueryContext(ctx, `
@@ -299,23 +299,23 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 		var rel ExportedMediaRelation
 		var attrs sql.NullString
 		if err := mediaRelRows.Scan(&rel.FromMediaID, &rel.Relation, &rel.ToMediaID, &attrs); err != nil {
-			mediaRelRows.Close()
+			_ = mediaRelRows.Close()
 			return CatalogExport{}, err
 		}
 		if !mediaSet[rel.FromMediaID] || !mediaSet[rel.ToMediaID] {
 			continue
 		}
 		if rel.Attributes, err = decodeRelationAttributes(attrs); err != nil {
-			mediaRelRows.Close()
+			_ = mediaRelRows.Close()
 			return CatalogExport{}, err
 		}
 		export.MediaRelations = append(export.MediaRelations, rel)
 	}
 	if err := mediaRelRows.Err(); err != nil {
-		mediaRelRows.Close()
+		_ = mediaRelRows.Close()
 		return CatalogExport{}, err
 	}
-	mediaRelRows.Close()
+	_ = mediaRelRows.Close()
 
 	// Smart Collections in visible Libraries: plaintext Libraries' from
 	// catalog.db, Encrypted Libraries' from their unsealed protected planes. A
@@ -403,16 +403,16 @@ func (s *Store) loadExportMediaFields(ctx context.Context, ids []MediaID, assign
 					}
 				}
 				if err != nil {
-					rows.Close()
+					_ = rows.Close()
 					return err
 				}
 				assign(id, field)
 			}
 			if err := rows.Err(); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
-			rows.Close()
+			_ = rows.Close()
 		}
 	}
 	return nil
@@ -437,7 +437,7 @@ func (s *Store) loadExportMarkers(ctx context.Context, ids []MediaID) (map[Media
 		for rows.Next() {
 			marker, err := scanMarkerRow(rows.Scan)
 			if err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			marker.Tags = []string{}
@@ -446,10 +446,10 @@ func (s *Store) loadExportMarkers(ctx context.Context, ids []MediaID) (map[Media
 			markersByMedia[marker.MediaID] = append(markersByMedia[marker.MediaID], marker)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 
 		tagRows, err := s.catalogR.QueryContext(ctx, `
 			SELECT mt.marker_id, mt.tag
@@ -464,7 +464,7 @@ func (s *Store) loadExportMarkers(ctx context.Context, ids []MediaID) (map[Media
 			var markerID MarkerID
 			var tag string
 			if err := tagRows.Scan(&markerID, &tag); err != nil {
-				tagRows.Close()
+				_ = tagRows.Close()
 				return nil, err
 			}
 			position, ok := positions[markerID]
@@ -476,10 +476,10 @@ func (s *Store) loadExportMarkers(ctx context.Context, ids []MediaID) (map[Media
 			markersByMedia[position.mediaID] = markers
 		}
 		if err := tagRows.Err(); err != nil {
-			tagRows.Close()
+			_ = tagRows.Close()
 			return nil, err
 		}
-		tagRows.Close()
+		_ = tagRows.Close()
 	}
 	return markersByMedia, nil
 }
@@ -502,16 +502,16 @@ func (s *Store) loadExportArtworkPins(ctx context.Context, ids []MediaID) (map[M
 			var id MediaID
 			var pin ArtworkPin
 			if err := rows.Scan(&id, &pin.Slot, &pin.SourceURL, &pin.PluginID, &pin.ScraperID); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			pinsByMedia[id] = append(pinsByMedia[id], pin)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return pinsByMedia, nil
 }

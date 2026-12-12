@@ -3341,7 +3341,7 @@ func (s *Sessions) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.Close()
+			_ = s.Close()
 			return
 		case <-ticker.C:
 			s.reap()

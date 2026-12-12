@@ -64,6 +64,9 @@ if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
   [ -n "${tag_commit}" ] || { echo "signed release version is not a git ref: ${VERSION}" >&2; exit 2; }
   [ "${tag_commit}" = "${COMMIT}" ] || { echo "release tag ${VERSION} does not resolve to commit ${COMMIT}" >&2; exit 2; }
   [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=normal)" ] || { echo "signed releases require a clean worktree" >&2; exit 2; }
+  # Open the archive that will ship and make it say it binds this commit: a
+  # malformed, failed or stale packet must not be signed (CORE-4216).
+  "${ROOT}/script/release-gate-evidence.sh" verify-archive "${RELEASE_GATE_EVIDENCE_ARCHIVE}" --expect-commit "${COMMIT}" || { echo "release evidence archive failed verification; refusing to sign" >&2; exit 2; }
 fi
 
 # Launch artifact matrix. Windows is
