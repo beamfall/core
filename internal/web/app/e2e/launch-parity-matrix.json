@@ -183,13 +183,13 @@
     {
       "id": "LM-015",
       "task": "Jobs",
-      "route": "/web/manage/operations",
+      "route": "/web/console/operations",
       "status": "open",
       "owner": "CORE-0682",
       "evidence": [
         {
-          "spec": "manage.spec.ts",
-          "test": "operations (jobs) screen renders"
+          "spec": "console.spec.ts",
+          "test": "console/operations keeps governor tuning behind Advanced"
         }
       ]
     },

@@ -465,14 +465,11 @@ test.describe("manage", () => {
 
   test("operations (jobs) screen renders", async ({ page }) => {
     const errors = collectFatalErrors(page);
-    await gotoManage(page, "operations");
-    await expect(page.locator("#root")).not.toBeEmpty();
-    await unlockManageInPlace(page);
-    // WEB-5 evidence: the Manage operations route exposes the launch Scheduler
-    // and Watcher surfaces, not just a generic page shell.
-    for (const label of ["Jobs", "Schedules", "Folder watcher"]) {
-      await expect(page.getByText(label).filter({ visible: true }).first()).toBeVisible();
-    }
+    // One admin area (CORE-2014): Jobs, Schedules and the folder watcher live on
+    // the Console's Operations page, and the old Manage URL opens it.
+    await page.goto("/web/manage/operations");
+    await expect(page).toHaveURL(/\/web\/console\/operations$/);
+    await expect(page.getByRole("navigation", { name: "Manage" })).toHaveCount(0);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
