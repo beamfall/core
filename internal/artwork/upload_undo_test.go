@@ -63,7 +63,11 @@ func TestRecoverUploadUndoRestartBoundaries(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := writePinUndo(filepath.Join(svc.dir, string(media)), sourceURL); err != nil {
+			fence, found, err := svc.store.ReadArtworkFence(context.Background(), media, KnownSlots)
+			if err != nil || !found {
+				t.Fatalf("ReadArtworkFence found=%v err=%v", found, err)
+			}
+			if _, err := writePinUndo(filepath.Join(svc.dir, string(media)), sourceURL, fence); err != nil {
 				t.Fatal(err)
 			}
 			if tc.writeOrig {
@@ -71,7 +75,7 @@ func TestRecoverUploadUndoRestartBoundaries(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			removed, err := svc.RecoverUploadUndo(tc.live)
+			removed, err := svc.RecoverUploadUndo(context.Background(), tc.live)
 			if err != nil {
 				t.Fatalf("RecoverUploadUndo: %v", err)
 			}
@@ -101,10 +105,85 @@ func TestRecoverUploadUndoKeepsOriginalOnUnreadableRecord(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RecoverUploadUndo(nil); err == nil {
+	if _, err := svc.RecoverUploadUndo(context.Background(), nil); err == nil {
 		t.Fatal("RecoverUploadUndo accepted an unreadable record")
 	}
 	if _, err := os.Stat(bad); err != nil {
 		t.Fatalf("unreadable record was deleted: %v", err)
+	}
+}
+
+// TestRecoverUploadUndoFencesRollback: a record whose Media or slot revision no
+// longer matches keeps the original (a recreated Media or a moved slot is not
+// rolled back) but is still unlinked.
+func TestRecoverUploadUndoFencesRollback(t *testing.T) {
+	const media = store.MediaID("media-alpha")
+	data := []byte("fenced upload")
+	sourceURL := UploadedSourceURL(data)
+	cases := map[string]func(*store.ArtworkFence){
+		"recreated media":       func(f *store.ArtworkFence) { f.MediaSeq++ },
+		"changed slot revision": func(f *store.ArtworkFence) { f.SlotRevisions[SlotPoster] = "other|manual|" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
+			fence, found, err := svc.store.ReadArtworkFence(context.Background(), media, KnownSlots)
+			if err != nil || !found {
+				t.Fatalf("ReadArtworkFence found=%v err=%v", found, err)
+			}
+			mutate(&fence)
+			dst := svc.uploadedCandidatePath(media, sourceURL)
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writePinUndo(filepath.Join(svc.dir, string(media)), sourceURL, fence); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeAtomicFile(dst, data); err != nil {
+				t.Fatal(err)
+			}
+			removed, err := svc.RecoverUploadUndo(context.Background(), nil)
+			if err != nil || removed != 0 {
+				t.Fatalf("RecoverUploadUndo removed=%d err=%v, want 0 nil", removed, err)
+			}
+			if _, err := os.Stat(dst); err != nil {
+				t.Fatalf("fenced recovery removed the original: %v", err)
+			}
+			if got := undoJournals(t, svc, media); len(got) != 0 {
+				t.Fatalf("recovery left undo records %v", got)
+			}
+		})
+	}
+}
+
+// TestRecoverUploadUndoPurgesProtectedLibrary: a Media that is now in a
+// protected Library has the recorded original purged, not kept.
+func TestRecoverUploadUndoPurgesProtectedLibrary(t *testing.T) {
+	const media = store.MediaID("media-alpha")
+	data := []byte("protected upload")
+	sourceURL := UploadedSourceURL(data)
+	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
+	fence, _, err := svc.store.ReadArtworkFence(context.Background(), media, KnownSlots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.uploadedCandidatePath(media, sourceURL)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writePinUndo(filepath.Join(svc.dir, string(media)), sourceURL, fence); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomicFile(dst, data); err != nil {
+		t.Fatal(err)
+	}
+	svc.sealed = func(store.LibraryID) bool { return true }
+	live := []string{store.ArtworkCandidateID(media, SlotPoster, sourceURL)}
+	removed, err := svc.RecoverUploadUndo(context.Background(), live)
+	if err != nil || removed != 1 {
+		t.Fatalf("RecoverUploadUndo removed=%d err=%v, want 1 nil", removed, err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("protected original still present: %v", err)
 	}
 }

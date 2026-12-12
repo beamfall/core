@@ -1398,7 +1398,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// serving, removing an original no candidate row names (CORE-3751).
 	if liveCandidates, err := st.AllArtworkCandidateIDs(ctx); err != nil {
 		return nil, fmt.Errorf("listing artwork candidates for upload undo: %w", err)
-	} else if removed, err := artworkService.RecoverUploadUndo(liveCandidates); err != nil {
+	} else if removed, err := artworkService.RecoverUploadUndo(ctx, liveCandidates); err != nil {
 		slog.Warn("upload undo recovery incomplete", "removed", removed, "error", err)
 	}
 	// Auto-unseal at boot: each auto-mode encrypted Library is

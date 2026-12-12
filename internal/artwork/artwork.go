@@ -549,6 +549,12 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 		return err
 	}
 	sourceURL := UploadedSourceURL(data)
+	// The fence is read before the artwork lock is held: if the Media moves on
+	// meanwhile, recovery sees a mismatch and keeps the files.
+	fence, _, err := s.store.ReadArtworkFence(ctx, id, KnownSlots)
+	if err != nil {
+		return err
+	}
 	err = s.store.WithPlaintextMediaArtwork(ctx, id, libraryID, func() error {
 		if _, err := s.UploadedCandidate(id, sourceURL); err == nil {
 			return nil
@@ -559,7 +565,7 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 		}
 		// The original is new: record it first so a crash before the
 		// record settles can still undo an orphan (CORE-3751).
-		undo, err := writePinUndo(filepath.Dir(filepath.Dir(dst)), sourceURL)
+		undo, err := writePinUndo(filepath.Dir(filepath.Dir(dst)), sourceURL, fence)
 		if err != nil {
 			return err
 		}
