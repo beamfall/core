@@ -1501,6 +1501,21 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     expect(await screen.findByText(/^Added Podcasts/)).toBeInTheDocument();
   });
 
+  it("creates a feed library from feeds alone, leaving the folder to the server (CORE-4017)", async () => {
+    const user = userEvent.setup();
+    renderAddLibraries();
+    await chooseType(user, /^Podcasts/);
+    await user.type(screen.getByLabelText("Feeds"), "https://pod.example/rss{Enter}");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
+    expect(createInput().roots ?? []).toEqual([]);
+    expect(createInput()).toMatchObject({
+      pluginID: "podcasts",
+      setup: [{ name: "feeds", values: ["https://pod.example/rss"] }],
+    });
+  });
+
   it("refuses a non-web address before sending anything", async () => {
     const user = userEvent.setup();
     renderAddLibraries();

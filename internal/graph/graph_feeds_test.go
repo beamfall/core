@@ -501,3 +501,30 @@ func TestFollowRootJoinsAndDeduplicatesFolders(t *testing.T) {
 		t.Fatalf("followRoot under a filesystem root = %q, want %q", got, want)
 	}
 }
+
+// A Library with no folders gets the server's default download folder when a
+// feed is followed into it (CORE-4017), and still refuses without one.
+func TestFollowRootAssignsServerFolderToRootlessLibrary(t *testing.T) {
+	fx := newFeedFixture(t)
+	ctx := context.Background()
+	if err := fx.st.SetLibraryRoots(ctx, "library-local", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.handler.followRoot(ctx, "library-local", "Daily News"); err == nil {
+		t.Fatal("followRoot without a media folder succeeded, want the no-roots refusal")
+	}
+	mediaDir := filepath.Join(t.TempDir(), "library-media")
+	fx.handler.SetLibraryMediaDir(mediaDir)
+	got, err := fx.handler.followRoot(ctx, "library-local", "Daily News")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(mediaDir, "library-local", "Daily News")
+	if got != want {
+		t.Fatalf("followRoot = %q, want %q", got, want)
+	}
+	roots, err := fx.st.LibraryRoots(ctx, "library-local")
+	if err != nil || len(roots) != 1 || roots[0] != filepath.Join(mediaDir, "library-local") {
+		t.Fatalf("roots = %v, %v", roots, err)
+	}
+}
