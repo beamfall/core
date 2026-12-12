@@ -399,9 +399,7 @@ describe("PathPickerField", () => {
 
     await user.click(screen.getByRole("button", { name: "Browse" }));
     await user.click(await row("/mnt"));
-    expect(
-      await within(browser()).findByRole("button", { name: "Use this folder" }),
-    ).toBeEnabled();
+    expect(await within(browser()).findByRole("button", { name: "Use this folder" })).toBeEnabled();
 
     vi.mocked(fetchPathPicker).mockRejectedValueOnce(new Error("network down"));
     await user.click(await row("user"));
