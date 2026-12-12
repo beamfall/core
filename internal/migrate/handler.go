@@ -18,6 +18,11 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
+// categoryFavorites counts imported favourites in Result.PerCategory. The SDK
+// has no favourites category, so favourites ride the ratings category
+// (CORE-2895) and report under their own label.
+const categoryFavorites = "favorites"
+
 // Store is the migrate handler's slice of the store (consumer-defined seam,
 // ARCHITECTURE.md §4: an interface at the consumer, not store exporting one).
 // The match chain reads file identity by path; the apply step writes
@@ -58,6 +63,9 @@ type Store interface {
 	// onto the existing per-Profile projection, strictly additive (ADR-0037
 	// §2.4/§2.5). The scrobble apply path; it never touches resume/watched.
 	ApplyImportedPlays(ctx context.Context, profileID store.ProfileID, mediaID store.MediaID, playCount int, playedAt time.Time, prov store.EngagementProvenance) error
+	// ImportMediaFavorite marks a Media a favourite for the Profile, additively
+	// (CORE-2895).
+	ImportMediaFavorite(ctx context.Context, profileID store.ProfileID, mediaID store.MediaID) error
 	// MediaIDsByExternalID resolves plugin-contributed external IDs for
 	// history-backfill sources that have no trustworthy file path.
 	MediaIDsByExternalID(ctx context.Context, scheme string, value string) ([]store.MediaID, error)
@@ -421,6 +429,9 @@ func (r Result) categoryReport(categories map[string]bool) string {
 	for _, cat := range order {
 		if cat == CategoryRatings && categories[cat] {
 			parts = append(parts, fmt.Sprintf("%s=not yet importable", cat))
+			if n := r.PerCategory[categoryFavorites]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s=%d", categoryFavorites, n))
+			}
 			continue
 		}
 		if cat == CategoryCollections && categories[cat] {
@@ -872,10 +883,14 @@ func Handler(st Store, resolver SourceResolver, opts ...HandlerOption) jobs.Hand
 }
 
 func previewItemCategories(categories map[string]bool, item ForeignItem) []string {
+	var applied []string
 	if categories[CategoryWatchState] && item.WatchState.Present {
-		return []string{CategoryWatchState}
+		applied = append(applied, CategoryWatchState)
 	}
-	return nil
+	if categories[CategoryRatings] && item.Favorite {
+		applied = append(applied, categoryFavorites)
+	}
+	return applied
 }
 
 // matchByPath is the file-path step of the match chain (ADR-0028 §6,
@@ -976,6 +991,12 @@ func applyItem(ctx context.Context, st Store, resumePolicy ResumePolicyResolver,
 		if !wrote {
 			skippedBeamfallNewer = true
 		}
+	}
+	if categories[CategoryRatings] && item.Favorite {
+		if err := st.ImportMediaFavorite(ctx, store.ProfileID(payload.ProfileID), mediaID); err != nil {
+			return nil, false, err
+		}
+		applied = append(applied, categoryFavorites)
 	}
 	if fingerprint != "" {
 		// Pin the matched file so a later rescan leaves the import-applied identity

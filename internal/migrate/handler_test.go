@@ -1714,3 +1714,50 @@ func TestMigrationUnmatchedRoutesToReviewInbox(t *testing.T) {
 		t.Fatalf("dry-run persisted %d unmatched records, want 0", len(dryRecords))
 	}
 }
+
+func TestMigrationImportsFavoritesUnderRatingsCategory(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	const profileID = "profile-default"
+	fav, _ := seedMediaAtPath(t, st, "/media/films/Fav.mkv", "fp-fav-0001", "Fav")
+	plain, _ := seedMediaAtPath(t, st, "/media/films/Plain.mkv", "fp-plain-0001", "Plain")
+	source := fakeSource{
+		categories: []string{migrate.CategoryWatchState, migrate.CategoryRatings},
+		items: []migrate.ForeignItem{
+			{Path: "/media/films/Fav.mkv", Favorite: true},
+			{Path: "/media/films/Plain.mkv"},
+		},
+	}
+	payload := func(dry bool, categories ...string) migrate.Payload {
+		return migrate.Payload{Version: 1, PluginID: "filmtv", ImporterID: "jellyfin", Categories: categories,
+			DryRun: dry, ProfileID: profileID, LibraryID: "library-local"}
+	}
+	favorited := func(id store.MediaID) bool {
+		t.Helper()
+		ok, err := st.MediaFavorited(ctx, profileID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+
+	done := enqueuePayloadAndRun(t, st, source, payload(true, migrate.CategoryRatings), "fav-dry", now)
+	if !strings.Contains(done.Progress.Message, "favorites=1") || favorited(fav) {
+		t.Fatalf("dry run: message %q, favorited=%v; want favorites=1 and no write", done.Progress.Message, favorited(fav))
+	}
+	watchOnly := fakeSource{categories: []string{migrate.CategoryWatchState}, items: source.items}
+	done = enqueuePayloadAndRun(t, st, watchOnly, payload(false, migrate.CategoryWatchState), "fav-unadmitted", now)
+	if strings.Contains(done.Progress.Message, "favorites") || favorited(fav) {
+		t.Fatalf("ratings not admitted: message %q, favorited=%v", done.Progress.Message, favorited(fav))
+	}
+	for _, id := range []string{"fav-apply", "fav-rerun"} {
+		done = enqueuePayloadAndRun(t, st, source, payload(false, migrate.CategoryRatings), id, now)
+		if !strings.Contains(done.Progress.Message, "favorites=1") || !strings.Contains(done.Progress.Message, "ratings=not yet importable") {
+			t.Fatalf("%s: message %q", id, done.Progress.Message)
+		}
+		if !favorited(fav) || favorited(plain) {
+			t.Fatalf("%s: fav=%v plain=%v, want true/false", id, favorited(fav), favorited(plain))
+		}
+	}
+}

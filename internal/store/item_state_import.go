@@ -207,6 +207,16 @@ func (s *Store) applyPendingImportedStar(ctx context.Context, row pendingItemSta
 	return true, nil
 }
 
+// ImportMediaFavorite marks a Media a favourite for a Profile on behalf of a
+// foreign-library import (CORE-2895). It is additive and re-runnable: an
+// existing favourite keeps its original time and nothing is ever unfavourited.
+func (s *Store) ImportMediaFavorite(ctx context.Context, profileID ProfileID, mediaID MediaID) error {
+	if profileID == "" || mediaID == "" {
+		return ValidationError("profile ID and media ID are required")
+	}
+	return s.insertImportedFavorite(ctx, profileID, mediaID)
+}
+
 func (s *Store) insertImportedFavorite(ctx context.Context, profileID ProfileID, mediaID MediaID) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
