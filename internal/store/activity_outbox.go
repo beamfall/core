@@ -4,7 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 )
+
+// poisonedActivityPrefix marks an outbox row that cannot be published (it does
+// not decode or fails validation). A poisoned row is kept for an operator but
+// is never read again, so one bad row cannot fail every activity read.
+const poisonedActivityPrefix = "poisoned:"
 
 // artworkPinAuditOutboxPrefix keys an artwork pin's audit row by operation.
 const artworkPinAuditOutboxPrefix = "artwork.pin-audit:"
@@ -55,8 +61,17 @@ func (s *Store) flushActivityOutboxPlaneLocked(ctx context.Context, reader rowsQ
 	}
 	for _, row := range rows {
 		var activity ActivityEntry
-		if err := json.Unmarshal([]byte(row.activity), &activity); err != nil {
-			return err
+		invalid := json.Unmarshal([]byte(row.activity), &activity)
+		if invalid == nil {
+			check := activity
+			invalid = validateActivityEntry(&check)
+		}
+		if invalid != nil {
+			slog.Warn("activity outbox row quarantined", "outbox_key", row.key, "error", invalid)
+			if _, err := writer.ExecContext(ctx, `UPDATE activity_outbox SET outbox_key = ? WHERE outbox_key = ?`, poisonedActivityPrefix+row.key, row.key); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := s.publishActivityOutboxLocked(ctx, writer, row.key, activity); err != nil {
 			return err
@@ -72,7 +87,7 @@ type activityOutboxRow struct {
 }
 
 func readActivityOutbox(ctx context.Context, reader rowsQueryer) ([]activityOutboxRow, error) {
-	rows, err := reader.QueryContext(ctx, `SELECT outbox_key, activity FROM activity_outbox ORDER BY rowid`)
+	rows, err := reader.QueryContext(ctx, `SELECT outbox_key, activity FROM activity_outbox WHERE outbox_key NOT LIKE 'poisoned:%' ORDER BY rowid`)
 	if err != nil {
 		return nil, err
 	}
