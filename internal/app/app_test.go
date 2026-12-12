@@ -54,6 +54,7 @@ import (
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/migrate"
 	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/internal/pairing"
@@ -4586,5 +4587,39 @@ func TestSubtitleSidecarGuardMapsOversizeRejection(t *testing.T) {
 	err := (subtitleSidecarGuard{}).CheckSize("srt", subtitleingest.MaxTextBytes+1)
 	if !errors.Is(err, jobs.ErrSubtitleSidecarTooLarge) {
 		t.Fatalf("CheckSize error = %v, want ErrSubtitleSidecarTooLarge", err)
+	}
+}
+
+// The startup sweep removes a plaintext managed subtitle an interrupted
+// conversion left on an Encrypted Library, and keeps a plain Library's named
+// member (CORE-4480).
+func TestManagedSubtitleMaintenanceSweepRemovesPlaintextOfEncryptedLibrary(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	handler := mediahttp.NewHandler(st, nil, nil, nil, nil)
+	handler.SetManagedSubtitles(filepath.Join(t.TempDir(), "managed-subtitles"))
+	dir, ok := handler.ManagedSubtitleDir("library-local")
+	if !ok {
+		t.Fatal("no managed directory")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	member := filepath.Join(dir, strings.Repeat("a", 32)+".srt")
+	if err := os.WriteFile(member, []byte("1\n00:00:01,000 --> 00:00:02,000\nhi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	maintenance := &managedSubtitleMaintenance{}
+	maintenance.sweep(ctx, discardLogger()) // no handler yet: a no-op
+	if _, err := os.Stat(member); err != nil {
+		t.Fatalf("sweep without a handler touched the member: %v", err)
+	}
+	maintenance.handler.Store(handler)
+	maintenance.sweep(ctx, discardLogger())
+	if _, err := os.Stat(member); !os.IsNotExist(err) {
+		t.Fatalf("plaintext member of an Encrypted Library survived: %v", err)
 	}
 }

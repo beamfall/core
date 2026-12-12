@@ -1293,6 +1293,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Its managed downloaded subtitles go too (CORE-3103); the rewrap keeps
 	// those, so that purger is installed here only.
 	st.SetEncryptedConversionCleaners(managedSubtitles)
+	// A conversion interrupted after it committed left plaintext members on
+	// disk; remove them before serving instead of waiting for the first
+	// retention sweep. Failure is logged and never fatal.
+	managedSubtitles.sweep(ctx, logger)
 	st.SetEncryptedLibraryDerivativePurgers(mediaHTTP, managedSubtitlePurger{subtitles: mediaHTTP}, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}, encryptedAssetPurger{assets: assetService, libraries: st, logger: logger})
 	if err := st.CompletePendingLibraryPurges(ctx); err != nil {
 		logger.Warn("encrypted-library purge teardown incomplete; the retention sweep retries it", "error", err)
