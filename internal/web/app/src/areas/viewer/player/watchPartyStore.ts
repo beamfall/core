@@ -386,9 +386,15 @@ export const DRIFT_REPORT_INTERVAL_MS = 5000;
 /** While a party is active its clock offset is re-estimated this often (CORE-2244). */
 export const CLOCK_REFRESH_INTERVAL_MS = 30_000;
 
+/** How often the wall clock is compared with the local clock to notice a wake (CORE-2268). */
+export const CLOCK_WAKE_CHECK_INTERVAL_MS = 1000;
+/** A wall/local gap beyond this means the local clock stopped (system sleep). */
+export const CLOCK_WAKE_DIVERGENCE_MS = 1000;
+
 // The clock estimate the offset in the state comes from, and its refresh timer.
 let clock: TimedClockEstimate | null = null;
 let clockTimer: ReturnType<typeof setInterval> | null = null;
+let clockWakeTimer: ReturnType<typeof setInterval> | null = null;
 // How many players are listening for a lead party to follow.
 let watching = 0;
 // Lead parties this session left or could not join: offered, never joined unasked.
@@ -672,6 +678,25 @@ function keepClock(measured: TimedClockEstimate): void {
   clock = measured;
   if (clockTimer) return;
   clockTimer = setInterval(() => void refreshClock(), CLOCK_REFRESH_INTERVAL_MS);
+  // performance.now() may not advance during system sleep, so the offset is
+  // wrong after a wake until the next periodic estimate: re-estimate at once
+  // when the page shows again or the wall clock outruns the local clock.
+  clockWakeTimer = setInterval(checkClockWake, CLOCK_WAKE_CHECK_INTERVAL_MS);
+  document.addEventListener("visibilitychange", onClockVisibility);
+}
+
+function onClockVisibility(): void {
+  if (document.visibilityState === "visible") void refreshClock();
+}
+
+function checkClockWake(): void {
+  if (Math.abs(Date.now() - localClockMS()) > CLOCK_WAKE_DIVERGENCE_MS) void refreshClock();
+}
+
+function stopClockWatch(): void {
+  if (clockWakeTimer) clearInterval(clockWakeTimer);
+  clockWakeTimer = null;
+  document.removeEventListener("visibilitychange", onClockVisibility);
 }
 
 // Clocks drift apart and networks change: re-estimate, and keep whichever of
@@ -726,6 +751,7 @@ function reset(patch: Partial<WatchPartyState> = {}): void {
   }
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = null;
+  stopClockWatch();
   clock = null;
   generation++;
   transportEpoch++;

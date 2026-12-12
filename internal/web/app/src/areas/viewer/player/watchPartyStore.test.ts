@@ -20,6 +20,7 @@ import {
 } from "@/lib/graphql";
 import {
   CLOCK_REFRESH_INTERVAL_MS,
+  CLOCK_WAKE_CHECK_INTERVAL_MS,
   DRIFT_REPORT_INTERVAL_MS,
   decidePartyRequest,
   endParty,
@@ -1611,6 +1612,25 @@ describe("lead party (CORE-2245)", () => {
       vi.mocked(calibrateWatchPartyClock).mockResolvedValueOnce({ offsetMS: 900, roundTripMS: 60 });
       await vi.advanceTimersByTimeAsync(CLOCK_REFRESH_INTERVAL_MS);
       expect(getWatchParty().offsetMS).toBe(900);
+    });
+
+    it("re-estimates when the page becomes visible again", async () => {
+      await lead();
+      expect(calibrateWatchPartyClock).toHaveBeenCalledTimes(1);
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calibrateWatchPartyClock).toHaveBeenCalledTimes(2);
+    });
+
+    it("re-estimates when the wall clock outruns the local clock after a sleep", async () => {
+      await lead();
+      expect(calibrateWatchPartyClock).toHaveBeenCalledTimes(1);
+      // performance.now() stood still while the machine slept; Date.now() did not.
+      const wall = Date.now();
+      vi.spyOn(Date, "now").mockReturnValue(wall + 5000);
+      await vi.advanceTimersByTimeAsync(CLOCK_WAKE_CHECK_INTERVAL_MS);
+      expect(calibrateWatchPartyClock).toHaveBeenCalledTimes(2);
     });
 
     it("stops re-estimating when the party is left", async () => {
