@@ -2143,11 +2143,7 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// reading, so that path keeps the per-read context check as well.
 	var body io.ReadSeeker = f
 	if stripMeta {
-		strip := photometa.Strip
-		if file.PartRole == store.PartRoleMotion {
-			strip = photometa.StripMovie
-		}
-		stripped, ok := strippedPhoto(w, f, info.Size(), f, strip)
+		stripped, ok := strippedPhoto(w, f, info.Size(), f, photoStripper(file))
 		if !ok {
 			return
 		}
@@ -2157,6 +2153,18 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		body = requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body}
 	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), body)
+}
+
+// photoStripper returns the metadata strip for file: the QuickTime/MP4 one for
+// a Live Photo's motion Part, the still one otherwise (CORE-4303). Every byte
+// route of an image-class Media picks its strip here, plaintext and Encrypted
+// Library alike, so the motion clip cannot fall through to the still parser,
+// which serves a movie unchanged.
+func photoStripper(file store.MediaFile) func(io.ReaderAt, int64) (*photometa.View, error) {
+	if file.PartRole == store.PartRoleMotion {
+		return photometa.StripMovie
+	}
+	return photometa.Strip
 }
 
 // strippedPhoto returns the media in src with its location and device metadata
@@ -2200,7 +2208,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 				return
 			}
 			var ok bool
-			if body, ok = strippedPhoto(w, src, size, plain, photometa.Strip); !ok {
+			if body, ok = strippedPhoto(w, src, size, plain, photoStripper(file)); !ok {
 				return
 			}
 		}
@@ -2224,7 +2232,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 	var body io.ReadSeeker = bytes.NewReader(plain)
 	if stripMeta {
 		var ok bool
-		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body, photometa.Strip); !ok {
+		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body, photoStripper(file)); !ok {
 			return
 		}
 	}
