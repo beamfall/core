@@ -4821,16 +4821,19 @@ func allItemsLibrarySelection(libraries, visible []LibraryID, source SourceQuery
 	entityClause, entityArgs := entityRelationFilterSQL(source.EntityFilter, visible, false)
 	args = append(args, entityArgs...)
 	args = append(args, certArgs...)
-	// One card per edition group (CORE-2475), its representative chosen among
-	// every listed Library's visible Media, so one-Library arms agree.
-	// The unary + keeps the fold's Media lookups on the primary key, off the
-	// title index the selection streams.
+	// One card per edition group (CORE-2475). Filters run before the fold:
+	// the representative is chosen among the matching Media of every listed
+	// Library, so a group shows when any cut matches and one-Library arms
+	// agree. The unary + keeps the fold's Media lookups on the primary key,
+	// off the title index the selection streams.
 	for _, id := range visible {
 		args = append(args, id)
 	}
+	args = append(args, filterArgs...)
+	args = append(args, entityArgs...)
 	args = append(args, certArgs...)
 	editionFold := ` AND m.id NOT IN (` + editionFoldHiddenSQL(`+m.library_id IN (`+sqlPlaceholders(len(visible))+`)
-		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+certClause) + `)`
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+filterClause+entityClause+certClause) + `)`
 	matched := `
 		SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds
 		FROM media m

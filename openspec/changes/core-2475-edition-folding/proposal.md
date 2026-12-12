@@ -29,12 +29,13 @@ either list files, list Entities or must find each cut by name.
 
 ## What Changes
 
-- Store: one SQL fold, `editionFoldHiddenSQL`, selects the members a visible member of the
-  same group outranks. Library browse drops them before Mute, facets, filters, sort and
-  paging, so `total`, facets and letters count cards. The date-sort SQL path declines on a
-  plane holding any `edition-of` relation, so the folding Go path serves it. The `all-items`
-  selection excludes them, with the representative chosen over every visible Library so the
-  per-Library cursor arms agree.
+- Store: one SQL walk ranks each edition group's visible members. Library browse applies
+  its filters and text to every cut first, then folds the survivors, so a group shows when
+  any cut matches, under the representative among the matches; Mute runs after the fold.
+  Facets count the folded, unmuted cards. The date-sort SQL path declines on a plane
+  holding any `edition-of` relation, so the folding Go path serves it. The `all-items`
+  selection applies its field and Entity filters inside the fold too, with the
+  representative chosen over every visible Library so the per-Library cursor arms agree.
 - Store: the `entity-media` Source folds for non-container kinds as well as for rail reads
   that pass `excludeEditionGroupOf`. New `MediaForEntityPage` is `MediaForEntity` as a page
   lists it; the Graph `mediaForEntity` field reads it.
@@ -42,8 +43,8 @@ either list files, list Entities or must find each cut by name.
 
 ## Trade-offs
 
-- Browse filters and text run after the fold, so an item matching only a hidden edition
-  (say, its year) does not show its group. The detail page's Editions row reaches it.
+- Browse reads the fold's group pairs and loads filter values for every cut, not one per
+  group, and runs the Mute check over every cut once. That is the pre-fold cost.
 - Cost: the fold walks each group once per member, the sum of the squared group sizes over
   the plane; the `entity-media` fold walks a group once per credited member. Groups are a
   handful of cuts, so both stay small. If folding spreads to wider reads, resolve each group
@@ -52,6 +53,7 @@ either list files, list Entities or must find each cut by name.
 ## Verification
 
 Store regressions for catalog and encrypted planes: one browse card per group on the Go and
-date paths, `all-items`, the person page, a hidden parent's fallback, Mute after the fold, and
+date paths, `all-items`, the person page, a hidden parent's fallback, an edition-only text or field match
+(browse and `all-items`), Mute after the fold, and
 containers plus `MediaForEntity` unchanged. Graph regressions for the person and container
 `entity-media` Source and `mediaForEntity`. Title-cursor index-plan tests stay green.

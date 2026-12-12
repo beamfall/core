@@ -2,12 +2,11 @@
 
 ### Requirement: Library browse lists one card per edition group
 
-`libraryItems` and the `all-items` Source SHALL list one card per `edition-of` group:
-the visible member that is not itself an edition, else the lowest visible Media ID, as the
-Related rail chooses it. Visibility for that choice is the browse's own (Library, reveal,
-certification, trash and extras). The fold SHALL run before Mute, filters, facets, sort and
-paging, so `total`, facets and the letter index count cards. A muted representative SHALL
-hide its group without another edition standing in.
+`libraryItems` and the `all-items` Source SHALL list one card per `edition-of` group: among
+the visible members that pass the browse's filters and text, the one that is not itself an
+edition, else the lowest Media ID. Filters and text SHALL run before the fold, so a group
+shows when any cut matches. Mute SHALL run after it: a muted representative hides its
+group. `total`, facets and letters SHALL count cards.
 
 #### Scenario: Parent and two editions
 
@@ -23,3 +22,8 @@ hide its group without another edition standing in.
 
 - **WHEN** the Profile mutes P
 - **THEN** browse lists none of P, A or B
+
+#### Scenario: Only an edition matches
+
+- **WHEN** a text search or field filter matches edition A and not P
+- **THEN** browse lists A as the group's card

@@ -13,7 +13,9 @@ import (
 // included; its representative is, among the Media the surface may show, the
 // one that is not itself an edition, else the lowest Media ID. That is the
 // rail rule (CORE-2467), so a browse card and a Related card name the same
-// cut. A container's ordered Media never fold: they are the play-next seed
+// cut. Library browse filters and searches before it folds, so a group shows
+// when any cut matches, under the representative among the cuts that match.
+// A container's ordered Media never fold: they are the play-next seed
 // (MediaForEntity, next-up) and must list every member.
 
 // editionFoldHiddenSQL selects the Media an edition fold hides: each member of
@@ -27,6 +29,12 @@ import (
 // sorted window, and CROSS JOIN pins the walk outermost with Media read by
 // primary key, so a caller streaming rows in title-index order keeps doing so.
 func editionFoldHiddenSQL(visible string) string {
+	return editionOutrankSQL(visible, "seed")
+}
+
+// editionOutrankSQL selects columns from the pairs (seed, id) where id, a
+// visible member of seed's edition group, outranks seed.
+func editionOutrankSQL(visible, columns string) string {
 	return `
 		WITH RECURSIVE edition_edge(a, b) AS (
 			SELECT from_media_id, to_media_id FROM media_relation WHERE relation = 'edition-of'
@@ -43,41 +51,52 @@ func editionFoldHiddenSQL(visible string) string {
 			FROM edition_member g CROSS JOIN media m ON m.id = g.id
 			WHERE g.id <> g.seed AND ` + visible + `
 		)
-		SELECT seed FROM edition_rank
+		SELECT ` + columns + ` FROM edition_rank
 		WHERE id_edition < seed_edition OR (id_edition = seed_edition AND id < seed)`
 }
 
-// foldLibraryBrowseEditions drops the browse candidates an edition fold hides,
-// choosing each representative among the visible Media of the browsed
-// Libraries on reader's plane. It runs before per-Profile Mute, so a muted
-// representative hides its group rather than surfacing another cut.
-func foldLibraryBrowseEditions(ctx context.Context, reader *sql.DB, visible []LibraryID, certify func() (string, []any), candidates []libraryBrowseCandidate) ([]libraryBrowseCandidate, error) {
-	if len(candidates) == 0 {
-		return candidates, nil
-	}
+// editionOutrankers maps each visible Media of the browsed Libraries on
+// reader's plane to the visible members of its edition group that outrank it.
+// Library browse folds in Go with it, after its filters, so the
+// representative is chosen among the Media that match.
+func editionOutrankers(ctx context.Context, reader *sql.DB, visible []LibraryID, certify func() (string, []any)) (map[MediaID][]MediaID, error) {
 	// The unary + keeps the fold's Media lookups on the primary key.
 	where, args := libraryVisibleMediaClause("+m.library_id", visible, certify)
 	// #nosec G202 -- the visible clause holds generated placeholders and closed certification SQL.
-	rows, err := reader.QueryContext(ctx, editionFoldHiddenSQL(where), args...)
+	rows, err := reader.QueryContext(ctx, editionOutrankSQL(where, "seed, id"), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	hidden := map[MediaID]bool{}
+	outrankers := map[MediaID][]MediaID{}
 	for rows.Next() {
-		var id MediaID
-		if err := rows.Scan(&id); err != nil {
+		var seed, id MediaID
+		if err := rows.Scan(&seed, &id); err != nil {
 			return nil, err
 		}
-		hidden[id] = true
+		outrankers[seed] = append(outrankers[seed], id)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	return outrankers, rows.Err()
+}
+
+// foldEditionCandidates returns a new slice with one candidate per edition
+// group, then without the muted ones. A candidate drops when another candidate
+// outranks it, so the group's card is the representative among candidates.
+// Mute applies after the fold, as on the rails: a muted representative hides
+// its group instead of surfacing another cut.
+func foldEditionCandidates(candidates []libraryBrowseCandidate, outrankers map[MediaID][]MediaID, muted map[MediaID]bool) []libraryBrowseCandidate {
+	present := make(map[MediaID]bool, len(candidates))
+	for _, c := range candidates {
+		present[c.item.ID] = true
 	}
-	if len(hidden) == 0 {
-		return candidates, nil
+	folded := make([]libraryBrowseCandidate, 0, len(candidates))
+	for _, c := range candidates {
+		if muted[c.item.ID] || slices.ContainsFunc(outrankers[c.item.ID], func(id MediaID) bool { return present[id] }) {
+			continue
+		}
+		folded = append(folded, c)
 	}
-	return slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool { return hidden[c.item.ID] }), nil
+	return folded
 }
 
 // planeHasEditions reports whether reader's plane holds any edition-of

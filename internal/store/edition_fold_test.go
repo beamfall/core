@@ -60,6 +60,46 @@ func TestEditionFoldDiscoverySurfaces(t *testing.T) {
 					}
 				}
 			}
+			// Filters and search run before the fold: a group whose only
+			// match is an edition still shows, as that edition or as the
+			// representative among the cuts that match.
+			edition, sibling := f.ids["A edition"], f.ids["B sibling"]
+			tx, err := f.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := insertMediaFields(ctx, tx, edition, []MediaField{{Name: "cut", Type: EntityFieldText, Text: "director"}}); err != nil {
+				_ = tx.Rollback()
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				query LibraryBrowseQuery
+				want  []MediaID
+			}{
+				{LibraryBrowseQuery{Text: "A edition"}, []MediaID{edition}},
+				{LibraryBrowseQuery{Text: "sibling"}, []MediaID{sibling}},
+				{LibraryBrowseQuery{Text: "i"}, []MediaID{min(edition, sibling)}},
+				{LibraryBrowseQuery{FieldFilters: map[string]string{"cut": "director"}}, []MediaID{edition}},
+			} {
+				for _, dateSQL := range []bool{false, true} {
+					if got := browse(filter, tc.query, dateSQL); !reflect.DeepEqual(got, tc.want) {
+						t.Fatalf("browse %+v dateSQL=%v = %v, want %v", tc.query, dateSQL, got, tc.want)
+					}
+				}
+			}
+			if !encrypted {
+				items, err := f.st.SourceItems(ctx, filter, SourceQuery{Kind: "all-items", LibraryID: "library-local", FieldFilters: map[string]any{"cut": "director"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := f.foldedIDs(items); !reflect.DeepEqual(got, []MediaID{edition}) {
+					t.Fatalf("filtered all-items = %v, want %v", got, []MediaID{edition})
+				}
+			}
+
 			if !encrypted {
 				items, err := f.st.SourceItems(ctx, filter, SourceQuery{Kind: "all-items", LibraryID: "library-local"})
 				if err != nil {
