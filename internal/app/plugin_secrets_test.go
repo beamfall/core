@@ -17,8 +17,8 @@ import (
 
 // Test sentinels standing in for a Podcast Index pair; not credentials.
 const (
-	testIndexKey    = "index-key-sentinel"    // #nosec G101 -- a test sentinel, not a credential
-	testIndexSecret = "index-secret-sentinel" // #nosec G101 -- a test sentinel, not a credential
+	testIndexKey   = "index-key-sentinel"    // #nosec G101 -- a test sentinel, not a credential
+	testIndexPairB = "index-pair-b-sentinel" // test sentinel
 )
 
 func TestPluginSecretsScopeRefsToThePlugin(t *testing.T) {
@@ -77,14 +77,14 @@ func TestMigratePluginCredentialRefsMovesRawSecretsToPluginScope(t *testing.T) {
 	// key: raw only, moves. secret: raw and scoped, the scoped one wins.
 	writeRawSecret(t, files, "podcast-index-key", testIndexKey, 0o600)
 	writeRawSecret(t, files, "podcast-index-secret", "stale-raw-sentinel", 0o600)
-	writeRawSecret(t, files, secretScoped, testIndexSecret, 0o600)
+	writeRawSecret(t, files, secretScoped, testIndexPairB, 0o600)
 	var logs bytes.Buffer
 	migratePluginCredentialRefs(files, "podcasts", []string{"podcast-index-secret", "podcast-index-key", "absent-ref"}, slog.New(slog.NewTextHandler(&logs, nil)))
 
 	if got, err := files.Secret(keyScoped); err != nil || got != testIndexKey {
 		t.Fatalf("scoped key = %q, %v; want the raw key moved", got, err)
 	}
-	if got, err := files.Secret(secretScoped); err != nil || got != testIndexSecret {
+	if got, err := files.Secret(secretScoped); err != nil || got != testIndexPairB {
 		t.Fatalf("scoped secret = %q, %v; want the scoped value kept", got, err)
 	}
 	for _, raw := range []string{"podcast-index-key", "podcast-index-secret"} {
@@ -92,7 +92,7 @@ func TestMigratePluginCredentialRefsMovesRawSecretsToPluginScope(t *testing.T) {
 			t.Fatalf("raw %s err = %v, want it removed", raw, err)
 		}
 	}
-	for _, value := range []string{testIndexKey, testIndexSecret, "stale-raw-sentinel"} {
+	for _, value := range []string{testIndexKey, testIndexPairB, "stale-raw-sentinel"} {
 		if strings.Contains(logs.String(), value) {
 			t.Fatalf("migration log carries a secret: %s", logs.String())
 		}
