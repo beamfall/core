@@ -293,3 +293,35 @@ func TestCreateMarkerMutationCannotAuthorAdKind(t *testing.T) {
 		t.Fatalf("createMarker intro errors = %#v", errs)
 	}
 }
+
+// TestSetSkipDetectionEnabledQueuesSweepOnEnable: turning detection on queues
+// the skip-detect sweep at once (CORE-3080), so markers do not wait for a
+// rescan; turning it off queues nothing.
+func TestSetSkipDetectionEnabledQueuesSweepOnEnable(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	openManagerAdminSession(t, st)
+
+	sweeps := func() int {
+		all, err := st.ListJobs(ctx)
+		if err != nil {
+			t.Fatalf("ListJobs: %v", err)
+		}
+		n := 0
+		for _, job := range all {
+			if job.Kind == skipdetect.SweepJobKind {
+				n++
+			}
+		}
+		return n
+	}
+	setSkipDetectionViaMutation(t, h, "library-local", false)
+	if got := sweeps(); got != 0 {
+		t.Fatalf("disabling detection queued %d sweeps, want 0", got)
+	}
+	setSkipDetectionViaMutation(t, h, "library-local", true)
+	if got := sweeps(); got != 1 {
+		t.Fatalf("enabling detection queued %d sweeps, want 1", got)
+	}
+}
