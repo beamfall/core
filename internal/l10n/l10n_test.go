@@ -225,7 +225,7 @@ func TestErrorKeepsSourceTextAndLocalizes(t *testing.T) {
 
 func TestSourceStringsHaveTranslatorContext(t *testing.T) {
 	path := filepath.Join("context", Source()+".json")
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: fixed in-repo context path built from the source locale
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}

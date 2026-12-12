@@ -327,7 +327,7 @@ test.describe("viewer", () => {
       page.getByRole("combobox", { name: "Search" }),
       page.getByRole("button", { name: "Relock" }),
       page.getByRole("link", { name: /Notifications,/ }),
-      page.getByRole("button", { name: /Account menu/ }),
+      page.getByRole("button", { name: /Profile menu/ }),
     ]) {
       const box = await locator.boundingBox();
       expect(box).not.toBeNull();
@@ -335,7 +335,7 @@ test.describe("viewer", () => {
       expect(box!.x + box!.width).toBeLessThanOrEqual(375);
     }
 
-    await page.getByRole("button", { name: /Account menu/ }).click();
+    await page.getByRole("button", { name: /Profile menu/ }).click();
     for (const name of ["Switch profile", "Server console", "Manage libraries"]) {
       const link = page.getByRole("link", { name });
       await expect(link).toBeVisible();
