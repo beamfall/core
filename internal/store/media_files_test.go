@@ -380,7 +380,7 @@ func TestMediaFileCopySidecarsAndPromotion(t *testing.T) {
 	}
 
 	// Primary copy keeps its own sidecars; copies B and C each keep theirs sorted by rel_path.
-	gotOrig, err := st.MediaFileSidecarCaptions(ctx, imp.ContentFingerprint)
+	gotOrig, err := st.MediaFileSidecarCaptions(ctx, "", imp.ContentFingerprint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestMediaFileCopySidecarsAndPromotion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gotPromoted, err := st.MediaFileSidecarCaptions(ctx, imp.ContentFingerprint)
+	gotPromoted, err := st.MediaFileSidecarCaptions(ctx, "", imp.ContentFingerprint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +480,7 @@ func TestMediaFileCopySidecarsAndPromotion(t *testing.T) {
 	if err := st.MarkMissingMediaFilesNotSeenSince(ctx, "library-local", root, cutoff2); err != nil {
 		t.Fatal(err)
 	}
-	gotPromotedEmpty, err := st.MediaFileSidecarCaptions(ctx, imp.ContentFingerprint)
+	gotPromotedEmpty, err := st.MediaFileSidecarCaptions(ctx, "", imp.ContentFingerprint)
 	if err != nil {
 		t.Fatal(err)
 	}

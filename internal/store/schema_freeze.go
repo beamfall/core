@@ -210,7 +210,9 @@ package store
 // bookmark API and My Data, off the entity-query hot path.
 // Encrypted-library 0039 (CORE-3671) mirrors catalog 0193's subscription link
 // columns.
+// Encrypted-library 0040 (CORE-3103) mirrors catalog 0194's managed sidecar
+// owner column.
 const (
 	schemaFreezeEventsMigrations           = 40
-	schemaFreezeEncryptedLibraryMigrations = 39
+	schemaFreezeEncryptedLibraryMigrations = 40
 )

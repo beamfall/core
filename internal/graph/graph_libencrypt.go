@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -63,6 +64,13 @@ type EncryptedArtworkRewrapper interface {
 	RewrapEncryptedLibraryArtwork(ctx context.Context, files []store.MediaFile, rewrap func(path, immutableObjectID string) error) error
 }
 
+// EncryptedManagedSubtitleRewrapper rewrites the subtitles an Encrypted Library's
+// managers downloaded into its managed subtitle store during DEK rewrap. They
+// are not regenerable, so they are rewrapped rather than purged (CORE-3103).
+type EncryptedManagedSubtitleRewrapper interface {
+	RewrapManagedSubtitles(libraryID store.LibraryID, isCiphertext func(io.Reader) (bool, error), rewrap func(path, immutableObjectID string) error) error
+}
+
 // EncryptedDerivativePurger removes an Encrypted Library's regenerable
 // ciphertext derivatives (caches rebuilt on demand, such as extracted
 // subtitles) during a DEK rewrap instead of rewrapping them. It runs inside the
@@ -102,6 +110,10 @@ func (h *Handler) SetEncryptedGeneratedAssets(rewrapper EncryptedGeneratedAssetR
 
 func (h *Handler) SetEncryptedArtwork(rewrapper EncryptedArtworkRewrapper) {
 	h.encryptedArtwork = rewrapper
+}
+
+func (h *Handler) SetEncryptedManagedSubtitles(rewrapper EncryptedManagedSubtitleRewrapper) {
+	h.encryptedManagedSubtitles = rewrapper
 }
 
 // librarySealed reports whether a Library is currently Sealed (ADR-0098 area 2).
@@ -498,6 +510,17 @@ func (h *Handler) rewrapEncryptedLibrary(ctx context.Context, scope auth.Scope, 
 		}
 		if h.encryptedArtwork != nil {
 			if err := h.encryptedArtwork.RewrapEncryptedLibraryArtwork(ctx, files, func(path, immutableObjectID string) error {
+				return cipher.RewrapFile(path, libencrypt.ObjectContext{
+					LibraryID:         libraryID,
+					ObjectClass:       libencrypt.ObjectClassGeneratedAsset,
+					ImmutableObjectID: immutableObjectID,
+				})
+			}); err != nil {
+				return err
+			}
+		}
+		if h.encryptedManagedSubtitles != nil {
+			if err := h.encryptedManagedSubtitles.RewrapManagedSubtitles(store.LibraryID(libraryID), libencrypt.HasObjectHeader, func(path, immutableObjectID string) error {
 				return cipher.RewrapFile(path, libencrypt.ObjectContext{
 					LibraryID:         libraryID,
 					ObjectClass:       libencrypt.ObjectClassGeneratedAsset,

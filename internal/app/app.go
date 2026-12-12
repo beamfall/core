@@ -828,7 +828,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// never match a lookup again; without this sweep they accumulate for the life
 	// of the install. The sweep hashes the live sidecar inventory and deletes only
 	// old rows whose fingerprint is no longer reachable.
-	jobRegistry.Register(jobs.SubtitleOffsetPruneJobKind, jobs.SubtitleOffsetPruneHandler(st, subtitleSidecarGuard{}, time.Now))
+	jobRegistry.Register(jobs.SubtitleOffsetPruneJobKind, jobs.SubtitleOffsetPruneHandler(st, subtitleSidecarGuard{}, mediahttp.ManagedSubtitleRoot(managedSubtitleDir(cfg.DataDir)), time.Now))
 	jobRegistry.Register(eventsCompactionJobKind, eventsCompactionHandler(st, logger))
 	jobRegistry.Register(databaseBackupJobKind, databaseBackupHandler(st, cfg.DataDir, filepath.Join(cfg.DataDir, "backups"), func() store.EncryptedLibraryDBCipher {
 		if encryptedBackupCipher == nil {
@@ -1079,6 +1079,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	mediaHTTP.SetSelectors(partSelectors)
 	mediaHTTP.SetAssets(assetService)
 	mediaHTTP.SetSubtitles(ffmpegRunner, filepath.Join(cfg.DataDir, "subtitles"))
+	// Downloaded subtitles that cannot sit beside the media (a read-only share,
+	// a Custodial or Encrypted Library) live here (CORE-3103).
+	mediaHTTP.SetManagedSubtitles(managedSubtitleDir(cfg.DataDir))
 	// Bounded RAM hot-segment fan-out cache: only enabled when the
 	// operator sets a positive budget; otherwise every precomputed segment stays
 	// disk-served. Playlists are never RAM-cached; Stream Token + Reveal checks
@@ -1283,7 +1286,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// references (CORE-2193). A purge that committed before a crash or a failed
 	// teardown is finished now, before its keys are reported as orphans.
 	st.SetEncryptedLibraryKeyEraser(libraryKeyEraser{manager: libEncryptManager})
-	st.SetEncryptedLibraryDerivativePurgers(mediaHTTP, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}, encryptedAssetPurger{assets: assetService, libraries: st, logger: logger})
+	// Its managed downloaded subtitles go too (CORE-3103); the rewrap keeps
+	// those, so that purger is installed here only.
+	st.SetEncryptedLibraryDerivativePurgers(mediaHTTP, managedSubtitlePurger{subtitles: mediaHTTP}, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}, encryptedAssetPurger{assets: assetService, libraries: st, logger: logger})
 	if err := st.CompletePendingLibraryPurges(ctx); err != nil {
 		logger.Warn("encrypted-library purge teardown incomplete; the retention sweep retries it", "error", err)
 	}
@@ -1660,6 +1665,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		EncryptedLibraryDBLifecycle:  hydrationBackfillOnUnseal{encryptedLibraryDBLifecycle: st, backfill: backfillHydration},
 		EncryptedGeneratedAssets:     assetService,
 		EncryptedArtwork:             artworkService,
+		EncryptedManagedSubtitles:    mediaHTTP,
 		EncryptedDerivativePurgers:   []graph.EncryptedDerivativePurger{mediaHTTP, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}},
 		ExtensionPusher:              extensionPusher,
 		AccessRequestPusher:          accessRequestPusher,
@@ -5664,4 +5670,21 @@ func transcodeCapSource(stored store.TranscodeConfig, envCap int) string {
 	default:
 		return "automatic"
 	}
+}
+
+// managedSubtitleDir is the managed subtitle store root under the data
+// directory (CORE-3103).
+func managedSubtitleDir(dataDir string) string {
+	return filepath.Join(dataDir, "managed-subtitles")
+}
+
+// managedSubtitlePurger removes a purged Library's managed downloaded
+// subtitles (CORE-3103). It is a Library-purge seam only: the DEK rewrap
+// rewraps those members instead of dropping them.
+type managedSubtitlePurger struct {
+	subtitles *mediahttp.Handler
+}
+
+func (p managedSubtitlePurger) PurgeEncryptedDerivatives(ctx context.Context, libraryID store.LibraryID) error {
+	return p.subtitles.PurgeManagedSubtitles(ctx, libraryID)
 }

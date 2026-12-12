@@ -3020,7 +3020,7 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 	if fingerprint == "" {
 		return nil, 0, nil
 	}
-	sidecars, err := s.store.MediaFileSidecarCaptions(ctx, fingerprint)
+	sidecars, err := s.store.MediaFileSidecarCaptions(ctx, grant.MediaID, fingerprint)
 	if err != nil {
 		return nil, 0, err
 	}

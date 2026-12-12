@@ -1169,7 +1169,7 @@ func TestScanDiscoversSidecarCaptionTracks(t *testing.T) {
 	if movieFP == "" {
 		t.Fatalf("movie.mkv not imported: %#v", result.Files)
 	}
-	captions, err := st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	captions, err := st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1200,7 +1200,7 @@ func TestScanDiscoversSidecarCaptionTracks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("re-scan returned error: %v", err)
 	}
-	captions, err = st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	captions, err = st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1255,7 +1255,7 @@ func TestScanDiscoversTieredSidecarFormats(t *testing.T) {
 	if movieFP == "" {
 		t.Fatalf("movie.mkv not imported: %#v", result.Files)
 	}
-	captions, err := st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	captions, err := st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1327,7 +1327,7 @@ func TestScanDiscoversInteractiveSidecarTracks(t *testing.T) {
 	if movieFP == "" {
 		t.Fatalf("movie.mkv not imported: %#v", result.Files)
 	}
-	sidecars, err := st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	sidecars, err := st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1354,7 +1354,7 @@ func TestScanDiscoversInteractiveSidecarTracks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("re-scan returned error: %v", err)
 	}
-	sidecars, err = st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	sidecars, err = st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}

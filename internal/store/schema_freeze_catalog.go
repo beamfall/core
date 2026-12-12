@@ -269,4 +269,7 @@ package store
 // CORE-3671 adds 0193_subscription_share_links, two defaulted link columns on
 // subscription and subscription_entry read by mediaShareLinks by Media ID, off
 // the entity-query hot path.
-const schemaFreezeCatalogMigrations = 184
+// CORE-3103 adds 0194_media_file_sidecar_managed, a defaulted owner column on
+// media_file_sidecar_caption read with the sidecar list by content fingerprint,
+// off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 185

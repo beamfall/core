@@ -514,6 +514,7 @@ type Options struct {
 	EncryptedLibraryDBLifecycle EncryptedLibraryDBLifecycle
 	EncryptedGeneratedAssets    EncryptedGeneratedAssetRewrapper
 	EncryptedArtwork            EncryptedArtworkRewrapper
+	EncryptedManagedSubtitles   EncryptedManagedSubtitleRewrapper
 	EncryptedDerivativePurgers  []EncryptedDerivativePurger
 	ExtensionPusher             ExtensionPusher
 	AccessRequestPusher         AccessRequestPusher
@@ -771,6 +772,9 @@ type Handler struct {
 	// encryptedArtwork rewrites sealed Media artwork originals during
 	// encrypted-Library DEK rewrap (CORE-3761).
 	encryptedArtwork EncryptedArtworkRewrapper
+	// encryptedManagedSubtitles rewrites downloaded managed subtitles during
+	// encrypted-Library DEK rewrap (CORE-3103).
+	encryptedManagedSubtitles EncryptedManagedSubtitleRewrapper
 	// encryptedDerivativePurgers remove regenerable ciphertext derivative
 	// caches during encrypted-Library DEK rewrap.
 	encryptedDerivativePurgers []EncryptedDerivativePurger
@@ -1169,6 +1173,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.encryptedLibraryDBLifecycle = o.EncryptedLibraryDBLifecycle
 	h.encryptedGeneratedAssets = o.EncryptedGeneratedAssets
 	h.encryptedArtwork = o.EncryptedArtwork
+	h.encryptedManagedSubtitles = o.EncryptedManagedSubtitles
 	h.encryptedDerivativePurgers = o.EncryptedDerivativePurgers
 	h.extensionPusher = o.ExtensionPusher
 	h.accessRequestPusher = o.AccessRequestPusher

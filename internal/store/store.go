@@ -860,7 +860,15 @@ type MediaFileSidecarCaption struct {
 	Language string
 	Forced   bool
 	SDH      bool
+	// ManagedLibraryID is set on a managed sidecar (CORE-3103): a subtitle the
+	// server stored under its own data directory for this Library, not beside
+	// the media file. RelPath is then "managed/<name>" and names a member of
+	// that Library's managed subtitle store. Empty for a scanned sidecar.
+	ManagedLibraryID LibraryID
 }
+
+// Managed reports whether the caption is a server-managed sidecar.
+func (c MediaFileSidecarCaption) Managed() bool { return c.ManagedLibraryID != "" }
 
 // Sidecar kind values — the closed GENERIC discriminator on
 // MediaFileSidecarCaption.Kind (invariant #1). Empty (the 0059 zero value /
@@ -4388,7 +4396,7 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 		return err
 	}
 	for _, p := range promotions {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ?`, p.fingerprint); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ? AND managed_library_id = ''`, p.fingerprint); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -4561,12 +4569,14 @@ func (s *Store) MediaFileStreams(ctx context.Context, fingerprint string) ([]Med
 }
 
 // MediaFileSidecarCaptions returns the sidecar caption tracks recorded for one
-// content fingerprint, ordered by relative path so the
+// content fingerprint of mediaID, ordered by relative path so the
 // track list is stable across reads. Like MediaFileStreams, the sidecars are a
 // property of the bytes keyed by fingerprint, so this is a server-internal read
-// — visibility gating belongs to the caller. An empty fingerprint, or one with
-// no recorded sidecars, returns an empty slice.
-func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string) ([]MediaFileSidecarCaption, error) {
+// — visibility gating belongs to the caller. mediaID picks the plane and the
+// Library whose managed sidecars (CORE-3103) join the list; see
+// mediaFileSidecarCaptionsSQL. An empty fingerprint, or one with no recorded
+// sidecars, returns an empty slice.
+func (s *Store) MediaFileSidecarCaptions(ctx context.Context, mediaID MediaID, fingerprint string) ([]MediaFileSidecarCaption, error) {
 	if fingerprint == "" {
 		return nil, nil
 	}
@@ -4575,7 +4585,7 @@ func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	return s.mediaFileSidecarCaptionsSQL(ctx, fingerprint)
+	return s.mediaFileSidecarCaptionsSQL(ctx, mediaID, fingerprint)
 }
 
 // MediaFileCopySidecars returns the sidecar tracks recorded for one copy path

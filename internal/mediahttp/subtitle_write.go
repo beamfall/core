@@ -175,7 +175,7 @@ func (h *Handler) sidecarTrackFingerprint(r *http.Request, mediaID store.MediaID
 	if err != nil {
 		return "", http.StatusNotFound
 	}
-	captions, err := h.store.MediaFileSidecarCaptions(r.Context(), file.ContentFingerprint)
+	captions, err := h.store.MediaFileSidecarCaptions(r.Context(), mediaID, file.ContentFingerprint)
 	if err != nil {
 		return "", http.StatusInternalServerError
 	}
@@ -190,11 +190,7 @@ func (h *Handler) sidecarTrackFingerprint(r *http.Request, mediaID store.MediaID
 	if caption.Kind == store.SidecarKindInteractive || isBitmapSubtitleFormat(caption.Format) {
 		return "", http.StatusBadRequest
 	}
-	path, ok := sidecarFilePath(file.Path, caption.RelPath)
-	if !ok {
-		return "", http.StatusNotFound
-	}
-	_, fingerprint, err := readFingerprintedSidecar(path, caption.Format)
+	_, fingerprint, err := h.readFingerprintedCaption(r.Context(), file, caption, scope.PlaybackFilter())
 	if err != nil {
 		return "", http.StatusNotFound
 	}

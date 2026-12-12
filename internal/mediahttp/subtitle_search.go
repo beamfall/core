@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -146,6 +147,11 @@ func (h *Handler) SearchSubtitles(w http.ResponseWriter, r *http.Request) {
 	seen := map[[2]string]int{}
 	for _, file := range target.files {
 		query.OSHash, query.ByteSize = file.OSHash, file.SizeBytes
+		if target.library.Encrypted {
+			// An Encrypted Library's file hash and size identify the exact
+			// release it holds; only the title-level query leaves the server.
+			query.OSHash, query.ByteSize = "", 0
+		}
 		found, err := h.subtitleSearch.Search(r.Context(), query)
 		if err != nil {
 			writeSubtitleSearchError(w, err)
@@ -164,12 +170,15 @@ func (h *Handler) SearchSubtitles(w http.ResponseWriter, r *http.Request) {
 	writeSubtitleJSON(w, map[string]any{"results": results})
 }
 
-// DownloadSubtitle fetches one result and records it as a sidecar caption
-// beside the Media's primary file, exactly where a scan would find it. The
-// file is created exclusively (an existing file is never overwritten: a taken
-// name moves to the next number), the sidecar row makes the track playable at
-// once, and an activity row records who added it so it can be found and
-// removed later.
+// DownloadSubtitle fetches one result and records it as a sidecar caption.
+// For a Scanned, unencrypted Library it lands beside each Version's file,
+// exactly where a scan would find it: created exclusively (an existing file is
+// never overwritten: a taken name moves to the next number). When that folder
+// is read-only, and always for a Custodial or Encrypted Library, it lands in
+// the managed subtitle store under the data directory instead (CORE-3103),
+// sealed under the Library's key when the Library is Encrypted. Either way the
+// sidecar row makes the track playable at once, and an activity row records
+// who added it so it can be found and removed later.
 func (h *Handler) DownloadSubtitle(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	var req subtitleDownloadRequest
@@ -187,13 +196,51 @@ func (h *Handler) DownloadSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeSubtitleSearchError(w, err)
 		return
 	}
+	defer clear(body)
+	caption := store.MediaFileSidecarCaption{
+		Kind: store.SidecarKindCaption, Format: "srt",
+		Language: language, SDH: req.SDH, Forced: req.Forced,
+	}
+	managed := target.library.Encrypted || target.library.Custodial
+	name := ""
+	if !managed {
+		var status int
+		name, status = h.downloadBesideMedia(r, target, caption, body)
+		switch status {
+		case http.StatusOK:
+		case http.StatusConflict:
+			managed = true
+		default:
+			http.Error(w, "subtitle download failed", status)
+			return
+		}
+	}
+	if managed {
+		var status int
+		name, status = h.downloadToManagedStore(r, target, caption, body)
+		if status != http.StatusOK {
+			message := "subtitle download failed"
+			if status == http.StatusConflict {
+				message = "the media folder is not writable and no managed subtitle store is available"
+			}
+			http.Error(w, message, status)
+			return
+		}
+	}
+	h.auditSubtitleChange(r.Context(), store.ActivitySubtitleDownload, target)
+	writeSubtitleJSON(w, map[string]any{"file": name, "language": language, "managed": managed})
+}
+
+// downloadBesideMedia writes body beside every Version, so it is there
+// whichever one plays; any failure removes what this request already wrote. A
+// read-only folder answers 409 with nothing left behind, so the caller can fall
+// back to the managed store.
+func (h *Handler) downloadBesideMedia(r *http.Request, target subtitleSearchTarget, caption store.MediaFileSidecarCaption, body []byte) (string, int) {
 	roots, err := h.store.LibraryRoots(r.Context(), target.media.LibraryID)
 	if err != nil {
-		writeSubtitleWriteError(w, err, "subtitle download failed")
-		return
+		slog.Error("subtitle download roots failed", "media", target.media.ID, "error", err)
+		return "", http.StatusInternalServerError
 	}
-	// The subtitle lands beside every Version, so it is there whichever one
-	// plays; any failure removes what this request already wrote.
 	var undo []func() error
 	rollback := func() {
 		for _, remove := range undo {
@@ -204,34 +251,74 @@ func (h *Handler) DownloadSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	name := ""
 	for i, file := range target.files {
-		written, remove, err := writeSidecarExclusive(roots, file.Path, language, req.SDH, req.Forced, body)
+		written, remove, err := writeSidecarExclusive(roots, file.Path, caption.Language, caption.SDH, caption.Forced, body)
 		if err != nil {
 			rollback()
 			if errors.Is(err, fs.ErrPermission) || isReadOnlyFS(err) {
-				http.Error(w, "the media folder is not writable", http.StatusConflict)
-				return
+				return "", http.StatusConflict
 			}
 			slog.Error("subtitle download write failed", "media", target.media.ID, "error", err)
-			http.Error(w, "subtitle download failed", http.StatusInternalServerError)
-			return
+			return "", http.StatusInternalServerError
 		}
 		undo = append(undo, remove)
 		if i == 0 {
 			name = written
 		}
-		caption := store.MediaFileSidecarCaption{
-			RelPath: written, Kind: store.SidecarKindCaption, Format: "srt",
-			Language: language, SDH: req.SDH, Forced: req.Forced,
-		}
-		if err := h.store.AddMediaFileSidecarCaption(r.Context(), file.ContentFingerprint, caption); err != nil {
+		row := caption
+		row.RelPath = written
+		if err := h.store.AddMediaFileSidecarCaption(r.Context(), file.ContentFingerprint, row); err != nil {
 			rollback()
-			writeSubtitleWriteError(w, err, "subtitle download failed")
-			return
+			slog.Error("subtitle download record failed", "media", target.media.ID, "error", err)
+			return "", http.StatusInternalServerError
 		}
 	}
-	if err := h.store.AppendActivity(r.Context(), store.ActivityEntry{
+	return name, http.StatusOK
+}
+
+// downloadToManagedStore stores body once in the Library's managed directory
+// and records one managed row per Version. An Encrypted Library's body is
+// sealed from memory and its rows go to the Library's own encrypted plane, so
+// neither the subtitle nor its row reaches the shared plane in plaintext. Any
+// failure removes the rows and the member this request wrote.
+func (h *Handler) downloadToManagedStore(r *http.Request, target subtitleSearchTarget, caption store.MediaFileSidecarCaption, body []byte) (string, int) {
+	library := target.library
+	if !h.managedSubtitlesAvailable(library.Encrypted) {
+		return "", http.StatusConflict
+	}
+	name, err := h.writeManagedSubtitle(library.ID, library.Encrypted, body)
+	if err != nil {
+		slog.Error("managed subtitle write failed", "media", target.media.ID, "error", err)
+		return "", http.StatusInternalServerError
+	}
+	caption.RelPath = store.ManagedSidecarPrefix + name
+	var recorded []string
+	rollback := func() {
+		for _, fingerprint := range recorded {
+			if _, rerr := h.store.RemoveManagedSidecarCaption(r.Context(), library.ID, fingerprint, caption.RelPath); rerr != nil {
+				slog.Error("managed subtitle rollback failed", "media", target.media.ID, "error", rerr)
+			}
+		}
+		if rerr := h.removeManagedSubtitle(library.ID, name); rerr != nil {
+			slog.Error("managed subtitle rollback failed", "media", target.media.ID, "error", rerr)
+		}
+	}
+	for _, file := range target.files {
+		if err := h.store.AddManagedSidecarCaption(r.Context(), library.ID, file.ContentFingerprint, caption); err != nil {
+			rollback()
+			slog.Error("managed subtitle record failed", "media", target.media.ID, "error", err)
+			return "", http.StatusInternalServerError
+		}
+		recorded = append(recorded, file.ContentFingerprint)
+	}
+	return caption.RelPath, http.StatusOK
+}
+
+// auditSubtitleChange records who added or removed a subtitle on a Media. A
+// failed append is logged; the change itself has already happened.
+func (h *Handler) auditSubtitleChange(ctx context.Context, action string, target subtitleSearchTarget) {
+	if err := h.store.AppendActivity(ctx, store.ActivityEntry{
 		OccurredAt: time.Now().UTC(),
-		Action:     store.ActivitySubtitleDownload,
+		Action:     action,
 		SessionID:  target.scope.SessionID,
 		DeviceID:   target.scope.DeviceID,
 		ProfileID:  target.scope.ProfileID,
@@ -239,22 +326,84 @@ func (h *Handler) DownloadSubtitle(w http.ResponseWriter, r *http.Request) {
 		TargetID:   string(target.media.ID),
 		LibraryID:  target.media.LibraryID,
 	}); err != nil {
-		slog.Error("subtitle download audit append failed", "media", target.media.ID, "error", err)
+		slog.Error("subtitle audit append failed", "action", action, "media", target.media.ID, "error", err)
 	}
-	writeSubtitleJSON(w, map[string]any{"file": name, "language": language})
+}
+
+type subtitleRemoveRequest struct {
+	MediaID string `json:"mediaId"`
+	File    string `json:"file"`
+}
+
+// RemoveSubtitle removes a downloaded subtitle that lives in the managed
+// subtitle store (CORE-3103): the "file" a download answered with
+// "managed": true. Its row goes from every Version of the Media, the stored
+// member goes once no row of the Library names it, and a subtitle.remove
+// activity row records who removed it. A subtitle written beside the media is
+// an ordinary file in the operator's folder and is removed there, so any other
+// name answers 404. Removal needs the same authority as download but not an
+// enabled provider.
+func (h *Handler) RemoveSubtitle(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	var req subtitleRemoveRequest
+	target, ok := h.subtitleMediaTarget(w, r, false, &req, func() string { return req.MediaID })
+	if !ok {
+		return
+	}
+	name, managed := store.ManagedSidecarName(req.File)
+	if !managed || !validManagedSubtitleName(name) {
+		http.Error(w, "unknown managed subtitle", http.StatusNotFound)
+		return
+	}
+	library := target.library
+	removed := false
+	for _, file := range target.files {
+		gone, err := h.store.RemoveManagedSidecarCaption(r.Context(), library.ID, file.ContentFingerprint, req.File)
+		if err != nil {
+			writeSubtitleWriteError(w, err, "subtitle removal failed")
+			return
+		}
+		removed = removed || gone
+	}
+	if !removed {
+		http.Error(w, "unknown managed subtitle", http.StatusNotFound)
+		return
+	}
+	h.auditSubtitleChange(r.Context(), store.ActivitySubtitleRemove, target)
+	// A member another Media's row still names stays; an unreferenced one goes.
+	// A failure here leaves an unreferenced member, never a dangling row.
+	names, err := h.store.ManagedSidecarNames(r.Context(), library.ID)
+	if err == nil && !slices.Contains(names, name) {
+		err = h.removeManagedSubtitle(library.ID, name)
+	}
+	if err != nil {
+		slog.Error("managed subtitle member removal failed", "media", target.media.ID, "error", err)
+	}
+	writeSubtitleJSON(w, map[string]any{"file": req.File, "removed": true})
 }
 
 type subtitleSearchTarget struct {
-	scope auth.Scope
-	media store.Media
+	scope   auth.Scope
+	media   store.Media
+	library store.Library
 	// files is the first Part of each Version, the primary Version first.
 	files []store.MediaFile
 }
 
 // subtitleSearchTarget runs the shared preamble: a Profile session allowed to
 // search, an enabled searcher, a capped body, and a Media this session can see
-// in a scanned, unencrypted, unsealed Library with a primary file.
+// in an unsealed Library with a primary file. Encrypted and Custodial
+// Libraries are served through the managed subtitle store (CORE-3103).
 func (h *Handler) subtitleSearchTarget(w http.ResponseWriter, r *http.Request, into any, mediaID func() string) (subtitleSearchTarget, bool) {
+	return h.subtitleMediaTarget(w, r, true, into, mediaID)
+}
+
+// subtitleMediaTarget is the preamble shared by search, download and removal:
+// an allowed Profile session, an enabled searcher when needsSearch, a capped
+// body, and a visible, unsealed Media with a primary file, plus its Library and
+// the first Part of each Version. Removal does not need the searcher: a
+// subtitle stays removable after the provider is turned off.
+func (h *Handler) subtitleMediaTarget(w http.ResponseWriter, r *http.Request, needsSearch bool, into any, mediaID func() string) (subtitleSearchTarget, bool) {
 	scope, ok := h.profileScope(w, r)
 	if !ok {
 		return subtitleSearchTarget{}, false
@@ -263,7 +412,7 @@ func (h *Handler) subtitleSearchTarget(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "online subtitle search needs an adult Profile or a manager device", http.StatusForbidden)
 		return subtitleSearchTarget{}, false
 	}
-	if h.subtitleSearch == nil {
+	if needsSearch && h.subtitleSearch == nil {
 		http.Error(w, "online subtitle search is not enabled", http.StatusNotFound)
 		return subtitleSearchTarget{}, false
 	}
@@ -286,10 +435,6 @@ func (h *Handler) subtitleSearchTarget(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "unknown media", http.StatusNotFound)
 		return subtitleSearchTarget{}, false
 	}
-	if library.Encrypted || library.Custodial {
-		http.Error(w, "online subtitles are not available for this Library", http.StatusConflict)
-		return subtitleSearchTarget{}, false
-	}
 	primary, err := h.store.PrimaryMediaFile(r.Context(), id, scope.PlaybackFilter())
 	if err != nil || primary.Path == "" {
 		http.Error(w, "media has no file", http.StatusConflict)
@@ -309,7 +454,7 @@ func (h *Handler) subtitleSearchTarget(w http.ResponseWriter, r *http.Request, i
 		versions[file.VersionLabel] = true
 		files = append(files, file)
 	}
-	return subtitleSearchTarget{scope: scope, media: media, files: files}, true
+	return subtitleSearchTarget{scope: scope, media: media, library: library, files: files}, true
 }
 
 // subtitleSearchAllowed: searching reaches the network and downloading writes
