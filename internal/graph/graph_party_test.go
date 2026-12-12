@@ -111,7 +111,6 @@ func TestPartySessionGraphOperations(t *testing.T) {
 	if session.Current.ID != first || len(session.Skipped) != 0 || len(session.Entries) != 1 || session.Entries[0].ID == second || session.Entries[0].ID == "" {
 		t.Fatalf("partyRestore of a skipped entry = %+v", session)
 	}
-	second = session.Entries[0].ID
 
 	session = write("partyScreenDrop", fmt.Sprintf(`mutation { partyScreenDrop(screenID: %q)`, screen.ID))
 	if len(session.Screens) != 0 {

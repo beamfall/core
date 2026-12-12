@@ -301,7 +301,7 @@ func (s *Store) flushMediaRelationPlaneLocked(ctx context.Context, reader rowsQu
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, row := range bad {
 		if _, err := writer.ExecContext(ctx, `UPDATE media_relation_activity SET pending_activity = ? WHERE operation_id = ?`, poisonedActivityPrefix+row.raw, row.operationID); err != nil {
 			return err

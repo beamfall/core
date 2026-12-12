@@ -352,7 +352,7 @@ func TestPackRefusesAManifestVersionThatDiffersFromTheBundle(t *testing.T) {
 		t.Fatalf("init: %v", err)
 	}
 	manifestPath := filepath.Join(dir, "manifest.json")
-	raw, err := os.ReadFile(manifestPath)
+	raw, err := os.ReadFile(manifestPath) // #nosec G304 -- manifestPath is under t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}

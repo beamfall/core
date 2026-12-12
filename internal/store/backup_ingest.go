@@ -513,7 +513,7 @@ func wipeAndRemove(path string) error {
 	}
 	info, err := os.Lstat(path)
 	if err == nil && info.Mode().IsRegular() {
-		if f, openErr := os.OpenFile(path, os.O_WRONLY|oNoFollow, 0); openErr == nil {
+		if f, openErr := os.OpenFile(path, os.O_WRONLY|oNoFollow, 0); openErr == nil { // #nosec G304 -- path is a store-owned spool file, opened no-follow
 			_, _ = io.CopyN(f, zeroReader{}, info.Size())
 			_ = f.Close()
 		}

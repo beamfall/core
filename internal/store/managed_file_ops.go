@@ -327,7 +327,7 @@ func (s *Store) ImportManagedFile(ctx context.Context, sessionID SessionID, libr
 		return ManagedPath{}, err
 	}
 	physical := filepath.Join(parentDir, filepath.Base(abs))
-	srcFd, err := os.OpenFile(physical, os.O_RDONLY|oNoFollow, 0)
+	srcFd, err := os.OpenFile(physical, os.O_RDONLY|oNoFollow, 0) // #nosec G304 -- physical is a managed path resolved under its library root, opened no-follow
 	if err != nil {
 		return ManagedPath{}, err
 	}
