@@ -165,11 +165,16 @@ const (
 	// ActivityKeyCreate / ActivityKeyRevoke audit scoped API key lifecycle,
 	// distinct from the ADR-0013 admin token events. Neither
 	// carries the key secret.
-	ActivityKeyCreate     = "key.create"
-	ActivityKeyRevoke     = "key.revoke"
-	ActivityPairingCode   = "pairing.code"
-	ActivityEnroll        = "device.enroll"
-	ActivityEnrollDenied  = "enroll.denied"
+	ActivityKeyCreate    = "key.create"
+	ActivityKeyRevoke    = "key.revoke"
+	ActivityPairingCode  = "pairing.code"
+	ActivityEnroll       = "device.enroll"
+	ActivityEnrollDenied = "enroll.denied"
+	// ActivityLANAutoJoin records a device that enrolled as a Viewer through
+	// the LAN Viewer auto-join setting, with no admin approval (CORE-2067).
+	// DeviceID and ProfileID name the new device and its Profile; TargetType
+	// is "origin" and TargetID the local-network address it joined from.
+	ActivityLANAutoJoin   = "device.lan_auto_join"
 	ActivityPromote       = "device.promote"
 	ActivityPromoteDenied = "promote.denied"
 	// ActivityAdminLogin / ActivityAdminLoginDenied audit Admin Session

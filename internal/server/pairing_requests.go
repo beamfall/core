@@ -47,6 +47,7 @@ func (s *Server) requestDevicePairing(w http.ResponseWriter, r *http.Request) {
 	}
 	req.RemoteAddr = r.RemoteAddr
 	req.IsLAN = requestIsLAN(r)
+	req.LANAutoJoinOrigin = req.IsLAN && s.lanAutoJoinOrigin(r)
 	resp, err := s.pairing.RequestDevicePairing(r.Context(), req)
 	if err != nil {
 		writeDevicePairingError(w, r, err)
@@ -127,6 +128,7 @@ func (s *Server) pollDevicePairing(w http.ResponseWriter, r *http.Request) {
 	req := body.DevicePollRequest
 	req.RemoteAddr = r.RemoteAddr
 	req.IsLAN = requestIsLAN(r)
+	req.LANAutoJoinOrigin = req.IsLAN && s.lanAutoJoinOrigin(r)
 	resp, err := s.pairing.PollDevicePairing(r.Context(), req)
 	if err != nil {
 		writeDevicePairingError(w, r, err)

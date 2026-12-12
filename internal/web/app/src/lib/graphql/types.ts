@@ -1973,6 +1973,11 @@ export interface ConsoleConfigInfo {
    * on; optional so older fixtures compile.
    */
   stripPhotoMetadata?: boolean;
+  /**
+   * Approve device join requests from the local network as Viewers without
+   * an admin (CORE-2067). Default on; optional so older fixtures compile.
+   */
+  lanViewerAutoJoin?: boolean;
   plugins: PluginActivationInfo[];
 }
 

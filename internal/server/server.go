@@ -64,6 +64,9 @@ type Server struct {
 	handler       http.Handler
 	routes        []Route
 	accessClasses map[string]AccessClass
+	// lanAutoJoinEnv overrides the host lookups of the LAN Viewer auto-join
+	// origin test (lan_auto_join.go); nil reads the real host. Tests only.
+	lanAutoJoinEnv *lanAutoJoinEnv
 	// audit records privileged route operations (route_audit.go); nil uses
 	// the default logger.
 	audit             observability.AuditRecorder

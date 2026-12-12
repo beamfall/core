@@ -720,3 +720,39 @@ func TestStripPhotoMetadataDefaultsOnAndRoundTrips(t *testing.T) {
 		t.Fatalf("unrelated patch changed StripPhotoMetadata: %v, %v", strip, err)
 	}
 }
+
+// TestLANViewerAutoJoinDefaultsOnAndRoundTrips pins CORE-2067: LAN Viewer
+// auto-join is on for a server that never set it, and an explicit off sticks.
+func TestLANViewerAutoJoinDefaultsOnAndRoundTrips(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	cfg, err := st.ConsoleConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.LANViewerAutoJoin {
+		t.Fatal("default LANViewerAutoJoin = false, want true")
+	}
+	for _, want := range []bool{false, true, false} {
+		value := want
+		updated, err := st.SetConsoleConfig(ctx, store.ConsoleConfigPatch{LANViewerAutoJoin: &value}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reread, err := st.ConsoleConfig(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated.LANViewerAutoJoin != want || reread.LANViewerAutoJoin != want {
+			t.Fatalf("after write %v: config %v, reread %v", want, updated.LANViewerAutoJoin, reread.LANViewerAutoJoin)
+		}
+	}
+	disabled := true
+	if _, err := st.SetConsoleConfig(ctx, store.ConsoleConfigPatch{ViewerPairingCodesDisabled: &disabled}, now); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := st.ConsoleConfig(ctx); err != nil || cfg.LANViewerAutoJoin {
+		t.Fatalf("unrelated patch changed LANViewerAutoJoin: %v, %v", cfg.LANViewerAutoJoin, err)
+	}
+}
