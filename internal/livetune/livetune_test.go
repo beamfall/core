@@ -74,9 +74,10 @@ type fakeEncoder struct {
 	mu      sync.Mutex
 	started []string
 	procs   []*fakeProcess
+	windows []time.Duration
 }
 
-func (e *fakeEncoder) StartLive(_ context.Context, input io.Reader, dir string, _ ffmpeg.Rendition) (Process, error) {
+func (e *fakeEncoder) StartLive(_ context.Context, input io.Reader, dir string, rendition ffmpeg.Rendition) (Process, error) {
 	if input == nil {
 		return nil, errors.New("no input")
 	}
@@ -91,6 +92,7 @@ func (e *fakeEncoder) StartLive(_ context.Context, input io.Reader, dir string, 
 	defer e.mu.Unlock()
 	p := &fakeProcess{stop: make(chan struct{})}
 	e.started = append(e.started, dir)
+	e.windows = append(e.windows, rendition.LiveWindow)
 	e.procs = append(e.procs, p)
 	return p, nil
 }
@@ -425,5 +427,18 @@ func TestTranscodeCapRefusesNewSessionsButAdmitsJoins(t *testing.T) {
 	mu.Unlock()
 	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m8", "lib", "tuner/8", 0), Rendition: RenditionRemux, Viewer: "b"}); err != nil {
 		t.Fatalf("tune after a playback slot freed: %v", err)
+	}
+}
+
+func TestTimeshiftWindowReachesTheEncoder(t *testing.T) {
+	h := newHarness(t)
+	h.m.opts.Timeshift = 45 * time.Minute
+	if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m7", "lib", "tuner/7", 0), Rendition: RenditionRemux, Viewer: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	h.encoder.mu.Lock()
+	defer h.encoder.mu.Unlock()
+	if len(h.encoder.windows) != 1 || h.encoder.windows[0] != 45*time.Minute {
+		t.Fatalf("encoder windows = %v, want [45m]", h.encoder.windows)
 	}
 }

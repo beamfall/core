@@ -1736,6 +1736,11 @@ type Rendition struct {
 	// AudioOnly drops the video: the encode writes only the selected audio
 	// stream (an audio-only HLS rendition).
 	AudioOnly bool
+	// LiveWindow is the live HLS timeshift window (CORE-4449): how much of the
+	// stream a live session keeps behind the live edge for pause and rewind.
+	// Zero keeps the default sliding window; StartLiveHLS clamps it to
+	// MaxLiveWindow. It has no effect on on-demand encodes.
+	LiveWindow time.Duration
 	// KeepPriming marks an audio-only source: a segmenting encode that starts
 	// at position zero then omits its input seek. An input seek, even to
 	// zero, drops the source's pre-roll packet, so the decoder starts cold
