@@ -21,13 +21,13 @@ Turning it off SHALL always succeed and SHALL keep stored vectors.
 
 The analysis job SHALL consider only audio-class Media in Libraries whose toggle is on and that
 lack a vector of the analyser's kind, and SHALL skip Sealed and Encrypted Libraries. It SHALL
-decode one excerpt of at most 60 seconds from the middle of the file, keep samples in memory, and
+decode one excerpt of at most 90 seconds from the middle of the file, keep samples in memory, and
 store the analyser's vector by content fingerprint. Nothing SHALL leave the server.
 
 #### Scenario: Excerpt window
 
 - **WHEN** a 200-second file is analysed
-- **THEN** the excerpt starts at 70 seconds
+- **THEN** the excerpt starts at 55 seconds
 
 #### Scenario: Protected Library
 

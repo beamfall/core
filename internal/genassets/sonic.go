@@ -14,9 +14,9 @@ import (
 
 // Sonic analysis (CORE-3073, OpenSpec core-1974-sonic-similarity). Core owns
 // the scheduling and the storage; the analysis itself is Oscillux's sonic
-// profile, which reaches Core as a SonicAnalyzer (owner decision D1: a
-// wazero-hosted WASI artifact, CORE-3072). Until that artifact is wired the
-// analyser is nil and the job is inert. Core decodes a short excerpt with
+// vector, which reaches Core as a SonicAnalyzer (owner decision D1: a
+// wazero-hosted WASI artifact, internal/genassets/sonicwasm). Without an
+// analyser the job is inert. Core decodes a short excerpt with
 // FFmpeg, hands the samples to the analyser and stores the returned vector in
 // the ADR-0041 media_embedding table, keyed by the file's content fingerprint.
 // Nothing leaves the server.
@@ -27,10 +27,11 @@ import (
 // scan is active and yields when one starts (owner decision D2: idle-only).
 const SonicSweepJobKind store.JobKind = "sonic-analysis-sweep"
 
-// Excerpt window (owner decision D2): one minute from the middle of the file,
-// decoded at 22.05 kHz stereo, about 10 MB of samples held in memory.
+// Excerpt window (owner decision D2, 2026-12-12): 90 s from the middle of the
+// file, decoded at 22.05 kHz stereo, about 16 MB of samples held in memory.
+// The built-in analyser takes about 0.85 s of one core per excerpt.
 const (
-	sonicExcerptSeconds    = 60
+	sonicExcerptSeconds    = 90
 	sonicExcerptSampleRate = 22050
 	sonicExcerptChannels   = 2
 	// sonicMaxVectorDims bounds what an analyser may write; the sonic-v1

@@ -27,7 +27,7 @@ dropped, and candidates were ranked with a quadratic insertion sort.
 
 - Per-Library sonic-analysis toggle, default OFF, stored as a `server_config` row (no migration),
   with an Admin graph read and mutation (CORE-3073).
-- An idle-only background job decodes a 60 s excerpt with FFmpeg and stores the vector a
+- An idle-only background job decodes a 90 s excerpt with FFmpeg and stores the vector a
   `SonicAnalyzer` returns. Until the Oscillux WASI artifact and its wazero loader exist
   (CORE-3072), no analyser is wired and the job does nothing (CORE-3073).
 - Graph read `similarMedia(mediaID, limit)` and Station seed kind `sonic` (CORE-3074), an additive

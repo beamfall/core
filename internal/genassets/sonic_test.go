@@ -157,10 +157,10 @@ func TestSonicSweepAnalysesOnlyEnabledLibrariesAndResumes(t *testing.T) {
 	if got := sonicCandidates(t, st); len(got) != 0 {
 		t.Fatalf("candidates after sweep = %v, want none", got)
 	}
-	// seedAudioMedia records 200 s, so the 60 s window starts at 70 s.
+	// seedAudioMedia records 200 s, so the 90 s window starts at 55 s.
 	for _, start := range decoder.starts {
-		if start != 70 {
-			t.Fatalf("excerpt start = %v, want 70", start)
+		if start != 55 {
+			t.Fatalf("excerpt start = %v, want 55", start)
 		}
 	}
 	// A second sweep finds nothing left to do.
@@ -226,7 +226,7 @@ func TestAnalyzeSonicSkipsEncryptedAndSealedLibraries(t *testing.T) {
 }
 
 func TestSonicExcerptStartCentresWindow(t *testing.T) {
-	for duration, want := range map[int]float64{0: 0, 30: 0, 60: 0, 61: 0.5, 200: 70, 3600: 1770} {
+	for duration, want := range map[int]float64{0: 0, 30: 0, 90: 0, 91: 0.5, 200: 55, 3600: 1755} {
 		if got := sonicExcerptStart(duration); got != want {
 			t.Fatalf("sonicExcerptStart(%d) = %v, want %v", duration, got, want)
 		}

@@ -1,8 +1,7 @@
 # Design: sonic mixes and sonically similar Media
 
 Status: accepted (post-1.0). Ticket: CORE-1974. Owner decisions: CORE-3070, accepted 2026-11-21 as
-recommended (D1 wazero and WASI, D2 idle-only excerpt, D3 separate toggle default OFF, D4 DSP
-features only, D5 storage accepted).
+recommended and confirmed 2026-12-12 (below); D1-D4 decided, D5 accepted.
 
 ## Split of responsibilities
 
@@ -35,10 +34,13 @@ balance, spectral centroid and flux). Missing:
    wazero, or a small CLI reading PCM on stdin and writing the vector on stdout, listed with
    checksums in the release manifest.
 
-### sonic-v1 vector (proposed, about 32 float32)
+### sonic-v1 vector (32 float32)
 
-Each component is z-scored with fixed population constants shipped in Oscillux (a few KB), so the
-vector is centred and cosine similarity spans [-1, 1].
+Built as Oscillux `dsp::sonic_vector_v1` (`crates/oscillux-core/src/dsp/vector.rs`, which documents
+the exact layout) and written by `oscillux-sonic vector-v1`. Each component is z-scored with fixed
+analytic constants shipped in Oscillux, so the vector is roughly centred and cosine similarity spans
+[-1, 1]. The constants are typical-music centres and spreads, not a corpus fit, and the timbre
+bands are taken relative to a pink-noise reference; a corpus-fitted set is `sonic-v2`.
 
 - Tempo: octave-folded log2 tempo as (cos, sin), scaled by tempo confidence (2).
 - Key: circle-of-fifths angle, relative major and minor sharing an angle, as (cos, sin) scaled by
@@ -56,7 +58,7 @@ a new kind (`sonic-v2`), so old vectors are never compared with new ones and rea
    Reveal-eligible set, seeds excluded, at most 4M values scored (125,000 Media at 32 dims).
 2. Analysis job (CORE-3073, built): the `sonic-analysis-sweep` background job walks audio-class
    Media without a vector of the analyser's kind in Libraries whose toggle is on, in Media ID order
-   with a checkpoint, five items per slice. FFmpeg decodes a 60 s excerpt from the middle of the file
+   with a checkpoint, five items per slice. FFmpeg decodes a 90 s excerpt from the middle of the file
    at 22.05 kHz stereo into memory (`Runner.AudioExcerpt`), a `SonicAnalyzer` returns the vector, and
    `UpsertEmbedding(fingerprint, kind, v)` stores it. Vectors that are empty, wider than 256 values,
    non-finite or all zero are refused. Sealed and Encrypted Libraries are skipped. The job is
@@ -77,28 +79,44 @@ a new kind (`sonic-v2`), so old vectors are never compared with new ones and rea
 6. Web (CORE-3075, built): a "Sonically similar" row on audio Media detail pages, hidden while
    empty; non-audio Media never send the read. "Start sonic mix" waits for a client entry point.
 
-## Cost and storage (estimates, not measured)
+## Cost and storage
 
 - Storage: 32 float32 is 128 B per file, about 10 MB per 50,000 files plus row overhead.
-- Analysis: dominated by decode. Roughly 1 s of CPU per track including FFmpeg decode, so about
-  14 CPU-hours for 50,000 tracks; an excerpt (for example 90 s from the middle) cuts that by about
-  half for typical tracks at some loss on tracks that change character.
+- Analysis, measured 2026-12-12 (`BenchmarkNinetySecondExcerpt` in
+  `internal/genassets/sonicwasm`, Apple M2 Max, wazero compiler): 0.84 s of one core per 90 s
+  excerpt at 22.05 kHz stereo, about 97 MiB allocated per run (the 16 MB sample buffer, its copy in
+  the module's linear memory and the profile's working set; freed after each run). The FFmpeg
+  decode of the excerpt comes on top. One analysis runs at a time, so 50,000 tracks are about
+  12 CPU-hours of analysis plus decode, spread over idle time.
 - Query: brute force over 125,000 x 32 values is a few milliseconds of arithmetic plus the SQLite
   read of about 16 MB; larger libraries need CORE-3076.
 
-## Owner decisions (CORE-3070), accepted 2026-11-21
+## Owner decisions (CORE-3070)
 
-- **D1 Server runtime: WASI via wazero.** Core is pure Go and has no Oscillux runtime since
-  CORE-1506 removed the beat-grid analyser (Oscillux is AGPL-3.0-only since ADR-0233). The pinned
-  Oscillux sonic-profile WASI module runs in wazero (pure Go, deterministic, no CGO). Rejected: CGO
-  link of `oscillux-ffi`, a bundled CLI per platform, client-side analysis.
-- **D2 Analysis cost: idle-only, excerpt.** One 60 s window from the middle of each file, analysed
-  only while the server is idle (resource-governor admission and preemption). The cost estimate
-  above is still unmeasured; CORE-3072 benchmarks it once the artifact exists.
-- **D3 Opt-in: a separate per-Library toggle, default OFF.** Independent of `ai_indexing_enabled`.
-- **D4 Model: DSP features only.** Hand-engineered `sonic-v1` features with KB-sized normalisation
-  constants; no learned embedding and no shipped weights.
-- **D5 Storage: accepted.** About 128 B per file at 32 dims.
+Accepted 2026-11-21 as recommended, then confirmed by the owner on 2026-12-12 (CORE-3070 operator
+note): "Sonic mixes analysis runs locally on the server CPU with an open offline model; per-library
+opt-in, default off; background, low priority; no cloud cost." The decisions below follow from it.
+
+- **D1 Server runtime: Oscillux WASI command in wazero (decided).** Core is pure Go and has no
+  Oscillux runtime since CORE-1506 removed the beat-grid analyser (Oscillux is AGPL-3.0-only since
+  ADR-0233). Oscillux ships `oscillux-sonic.wasm`; core embeds it at a pinned checksum
+  (`internal/genassets/sonicwasm/pin.json`) and runs it in-process in wazero (pure Go, deterministic,
+  no CGO), the same shape as the CD+G presenter (`internal/ffmpeg/cdgrender`). The server stays one
+  binary, runs offline on its own CPU with no network or cost, and Oscillux stays the only DSP
+  source. The module sees only its arguments, stdin and stdout. A plugin `SonicAnalyzerHook` still
+  takes precedence. Rejected: CGO link of `oscillux-ffi`, a bundled CLI per platform, client-side
+  analysis, any cloud service.
+- **D2 Analysis cost: idle-only, 90 s excerpt (decided).** One 90 s window from the middle of each
+  file (the whole file when shorter), decoded through the existing FFmpeg `AudioExcerpt` path at
+  22.05 kHz stereo (about 16 MB, inside the 16 MiB capture limit). The sweep runs only while the
+  server is idle (resource-governor admission and preemption), analyses one file at a time, and
+  checkpoints by Media ID so it resumes after preemption or restart. Measured cost is above.
+- **D3 Opt-in: a separate per-Library toggle, default OFF (decided).** Independent of
+  `ai_indexing_enabled`; nothing is decoded or analysed for a Library until an Admin turns it on.
+- **D4 Model: open DSP features only (decided).** Hand-engineered `sonic-v1`, computed entirely by
+  Oscillux code with analytic normalisation constants; no learned embedding, no downloaded or shipped
+  weights. A corpus-fitted or learned model would be a new kind (`sonic-v2`).
+- **D5 Storage: accepted.** 128 B per file at 32 dims.
 
 ## Ticket map
 

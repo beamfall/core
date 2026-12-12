@@ -1,0 +1,11 @@
+{
+  "release": "",
+  "rev": "778b3d0b13edc7a940e9607dc5a3a71ab3d0d553",
+  "license": "AGPL-3.0-only",
+  "source": "https://github.com/beamfall/oscillux/commit/778b3d0b13edc7a940e9607dc5a3a71ab3d0d553",
+  "assets": {
+    "oscillux-sonic.wasm": {
+      "sha256": "ba2f8d62297ed186606f0472cbfd70c3dff703fb847e1947fc14d51e5c313cca"
+    }
+  }
+}

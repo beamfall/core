@@ -9,6 +9,9 @@
 - [x] `similarMedia` graph read and `sonic` Station seed kind (CORE-3074)
 - [x] Web "Sonically similar" row on audio Media detail (CORE-3075)
 - [ ] Publish the client-core-wire minor version (landing owner)
-- [ ] Oscillux sonic profile release and the wazero loader over its WASI artifact (CORE-3071,
-      CORE-3072)
+- [x] wazero loader over the Oscillux `oscillux-sonic` WASI command, wired as the default analyser
+      (CORE-3112; `internal/genassets/sonicwasm`); excerpt 90 s (D2, 2026-12-12)
+- [ ] Oscillux release carrying `sonic_vector_v1` and `oscillux-sonic vector-v1` (CORE-3071,
+      CORE-3072), then repin `internal/genassets/sonicwasm/pin.json` from the unreleased build to
+      that release and update NOTICE
 - [ ] Console toggle and "Start sonic mix" entry point (follow-up tickets)

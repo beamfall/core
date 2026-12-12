@@ -288,4 +288,13 @@ GET /source/ffmpeg, with its SHA-256 in the X-Checksum-SHA256 header.
 
 -------------------------------------------------------------------------------
 
+26. Oscillux oscillux-sonic.wasm (AGPL-3.0-only)
+    https://github.com/beamfall/oscillux
+    Embedded unchanged in internal/genassets/sonicwasm/ as the sonic analyser
+    for sonic mixes (CORE-3112, ADR-0228). Its build and checksum are in
+    internal/genassets/sonicwasm/pin.json; licensing and third-party notices
+    are in the Oscillux release it is pinned to.
+
+-------------------------------------------------------------------------------
+
 End of NOTICE.

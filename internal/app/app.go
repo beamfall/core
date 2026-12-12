@@ -37,6 +37,7 @@ import (
 	"github.com/beamfall/core/internal/encderiv"
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/genassets"
+	"github.com/beamfall/core/internal/genassets/sonicwasm"
 	"github.com/beamfall/core/internal/governor"
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/hostmetrics"
@@ -698,9 +699,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if analyzer := activeImageAnalyzer(executablePlugins, hooks.ImageAnalyzers, cfg, logger); analyzer != nil {
 		assetService.SetImageAnalyzer(analyzer)
 	}
-	if sonic := activeSonicAnalyzer(executablePlugins, hooks.SonicAnalyzers, cfg, logger); sonic != nil {
-		assetService.SetSonicAnalysis(ffmpegRunner, sonic)
+	// A plugin analyser wins; otherwise the built-in Oscillux sonic analyser
+	// (CORE-3112) runs in-process. Analysis still runs only for Libraries the
+	// owner opts in (default off) and only while the server is idle.
+	sonic := activeSonicAnalyzer(executablePlugins, hooks.SonicAnalyzers, cfg, logger)
+	if sonic == nil {
+		sonic = sonicwasm.New()
 	}
+	assetService.SetSonicAnalysis(ffmpegRunner, sonic)
 	skipDetection := configureSkipDetectionJobs(cfg.DataDir, trustRoots, st, ffmpegRunner, jobRegistry, resourceGovernor, jobWake, logger, activeSkipDetectors(executablePlugins, hooks.SkipDetectors)...)
 	// Manual identification uses the hardened scrape engine. Local image
 	// metadata is plugin hook code, wired below by Library plugin ID.
@@ -843,12 +849,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	assetSweepHandler := genassets.SweepHandler(assetService)
 	jobRegistry.Register(genassets.SweepJobKind, governedSweep(resourceGovernor, logger, assetSweepHandler))
 	jobRegistry.Register(genassets.CatchUpJobKind, governedSweep(resourceGovernor, logger, genassets.CatchUpHandler(assetService)))
-	// Sonic analysis (CORE-3073, owner decisions D1-D3 on CORE-3070): an
-	// opt-in, idle-only sweep governed like the other generation sweeps. The
-	// analyser is Oscillux's sonic profile run under wazero (CORE-3072); until
-	// that artifact ships no analyser is wired, the sweep is inert and the
-	// per-Library toggle reports itself unavailable. The CORE-3072 loader wires
-	// it here: assetService.SetSonicAnalysis(ffmpegRunner, analyzer).
+	// Sonic analysis (CORE-3073, owner decisions on CORE-3070): an opt-in,
+	// idle-only sweep governed like the other generation sweeps. The analyser
+	// is wired above: a plugin's, or Oscillux's sonic vector run under wazero
+	// (internal/genassets/sonicwasm).
 	jobRegistry.Register(genassets.SonicSweepJobKind, governedSweep(resourceGovernor, logger, genassets.SonicSweepHandler(assetService)))
 	// Decode-verify sampling: a low-priority background
 	// sweep that sample-decodes media bytes and flags corrupt/truncated files as
