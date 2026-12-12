@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
@@ -358,4 +359,72 @@ func TestStyledBurnKeepsSidecarWhenToneMapIsRefused(t *testing.T) {
 		t.Fatalf("Decision = %q (%q); want the source to play without a burn", resp.Decision, resp.Reason)
 	}
 	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+}
+
+// blockingStyledExtractor parks ExtractStyledSubtitle until its context ends.
+type blockingStyledExtractor struct {
+	fakeTranscoder
+	started   chan struct{}
+	cancelled chan struct{}
+}
+
+func (b *blockingStyledExtractor) ExtractStyledSubtitle(ctx context.Context, _ string, _ int) ([]byte, error) {
+	close(b.started)
+	<-ctx.Done()
+	close(b.cancelled)
+	return nil, ctx.Err()
+}
+
+func (b *blockingStyledExtractor) SubtitleFontIndexes(context.Context, string) ([]int, error) {
+	return nil, nil
+}
+
+func (b *blockingStyledExtractor) ExtractSubtitleFont(context.Context, string, int) ([]byte, error) {
+	return nil, ffmpeg.ErrFontAttachmentNotFound
+}
+
+// TestRevokedSetupStopsStyledSubtitleExtraction: a device revocation during
+// session setup cancels the ASS and font extraction instead of leaving it to
+// run until the request ends (CORE-3460).
+func TestRevokedSetupStopsStyledSubtitleExtraction(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "source")
+	seedScratchFile(t, src)
+	extractor := &blockingStyledExtractor{started: make(chan struct{}), cancelled: make(chan struct{})}
+	s := newTestSessions(t, extractor, t.TempDir(), nil)
+	key := SessionKey{SessionID: "burn-revoked", MediaID: "media-burn"}
+	binding, err := s.BindLive(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer binding.Release()
+	if err := binding.Attach("library", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	outcome := make(chan error, 1)
+	go func() {
+		_, err := binding.ArtifactShaped(t.Context(), src, 120, 1280, 720, false, false,
+			copyEvidenceCaps(), VideoSignal{}, 2, ffmpeg.AudioProfile{}, nil, StreamShape{BurnSubtitleText: true}, PriorityNormal, "720p/index.m3u8")
+		outcome <- err
+	}()
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("styled subtitle extraction never started")
+	}
+	_, wait := s.RevokeDeviceTranscodes("", []store.SessionID{key.SessionID})
+	defer wait()
+	select {
+	case <-extractor.cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("revocation did not cancel the styled subtitle extraction")
+	}
+	select {
+	case err := <-outcome:
+		if err == nil {
+			t.Fatal("setup of a revoked session succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("setup did not return after revocation")
+	}
 }
