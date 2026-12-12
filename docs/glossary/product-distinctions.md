@@ -529,6 +529,24 @@ downbeat/phrase hints, confidence, and onset strength; every cue has graceful fa
 assets are absent. _Avoid_: server-authored shows, plugin-provided timelines, downloading cue code,
 or making Overlay mode obey cinematic cues that would harm media/control legibility.
 
+**AudioFrame** *(2026-12-12)*:
+The per-tick, host-computed audio snapshot the **Visual Runtime** hands to **Visuals**, the
+**Visual Director** and a **SmartPreset** (`tools/visualsync/contract`, `contract.go`): media and
+audible time with output latency, RMS, loudness, spectrum, onset strength, and optional beat / bar /
+phrase phase. It is derived on the client from real-time PCM, never sent by the server; absent beat
+data degrades to the real-time lanes. _Avoid_: treating it as a Generated Asset or a stored record.
+
+**SmartPreset** *(2026-12-12)*:
+A versioned, declarative data artifact (`smart-preset.v1`) that maps the fixed Visual Runtime inputs
+(AudioFrame, beat grid, **Sync Lanes**, current image, Generated Assets) through curves (constant,
+easing, envelope, LFO) onto fixed targets (params, palette, motion, camera, overlay, intensity) per
+Director cue. It carries no executable code. _Avoid_: plugin-provided or downloaded preset code.
+
+**Sync Lanes** *(2026-12-12)*:
+The precomputed, time-aligned audio feature tracks (for example onset or band energy) that ship as
+optional Generated Assets beside the beat grid, so Visuals can react ahead of real-time PCM. Always
+optional: every consumer falls back to real-time AudioFrame lanes when they are absent.
+
 **Visual Runtime** *(2026-06-13)*:
 The per-platform host layer (Apple / Android / web) that runs the compiled **Visuals** and
 feeds them a **fixed input vocabulary** — and nothing else. Raw host inputs are real-time PCM
