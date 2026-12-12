@@ -367,6 +367,9 @@ func (s *Store) RecoverStartup(ctx context.Context) error {
 	if err := s.recoverVersionCopyEngagement(ctx); err != nil {
 		return fmt.Errorf("recover Version merge engagement: %w", err)
 	}
+	if err := s.recoverVersionMergeUndoQueue(ctx); err != nil {
+		return fmt.Errorf("recover Version merge undo queue moves: %w", err)
+	}
 	if err := s.importIntegrationAuthAttempts(ctx); err != nil {
 		return fmt.Errorf("import integration auth attempts: %w", err)
 	}

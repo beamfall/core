@@ -964,3 +964,17 @@ func TestAudioItemIsJudgedByItsAudioNotVideoCodecs(t *testing.T) {
 		t.Fatalf("Decision = direct-play for an undeclared audio codec")
 	}
 }
+
+func TestHLSAudioProfileBoundsPositiveGainByTruePeak(t *testing.T) {
+	for name, tc := range map[string]struct{ gain, peak, want float64 }{
+		"headroom allows the gain": {gain: 3, peak: -8, want: 3},
+		"gain capped at headroom":  {gain: 6, peak: -4, want: 3},
+		"no headroom":              {gain: 4, peak: -0.5, want: 0},
+		"attenuation untouched":    {gain: -5, peak: 2, want: -5},
+	} {
+		audio := hlsAudioProfile(CapabilityProfile{}, nil, -1, LoudnessData{GainDB: tc.gain, TruePeakDBTP: tc.peak}, true, quirkOverlay{})
+		if audio.GainDB == nil || *audio.GainDB != tc.want {
+			t.Errorf("%s: gain = %v, want %v", name, audio.GainDB, tc.want)
+		}
+	}
+}

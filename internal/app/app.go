@@ -1408,6 +1408,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := artworkService.RecoverArtworkPublications(ctx); err != nil {
 		return nil, fmt.Errorf("recovering artwork publications: %w", err)
 	}
+	// An interrupted upload keep leaves an undo record; settle it before
+	// serving, removing an original no candidate row names (CORE-3751).
+	if liveCandidates, err := st.AllArtworkCandidateIDs(ctx); err != nil {
+		return nil, fmt.Errorf("listing artwork candidates for upload undo: %w", err)
+	} else if removed, err := artworkService.RecoverUploadUndo(ctx, liveCandidates); err != nil {
+		slog.Warn("upload undo recovery incomplete", "removed", removed, "error", err)
+	}
 	// Auto-unseal at boot: each auto-mode encrypted Library is
 	// unsealed via its KEK; passphrase-mode Libraries stay Sealed until the
 	// operator unseals them (absent from search/Sources, like Reveal-filtering).

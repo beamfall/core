@@ -64,6 +64,9 @@ const fixtureMediaTable = "media"
 // pending batches, while the backup fixture covers the empty table's shape.
 const fixtureVersionMergePlaybackTable = "version_merge_playback"
 
+// Recovery settles pending undo plans, so the fixture covers the empty table.
+const fixtureVersionMergeUndoQueueTable = "version_merge_undo_queue"
+
 func TestBackupFixtureSeedCoversEveryDurableTable(t *testing.T) {
 	ctx := context.Background()
 	output := os.Getenv("BEAMFALL_BACKUP_FIXTURE_DIR")
@@ -759,7 +762,7 @@ func seedEveryDurableFixtureTable(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	for _, table := range tables {
-		if table == fixtureVersionMergePlaybackTable {
+		if table == fixtureVersionMergePlaybackTable || table == fixtureVersionMergeUndoQueueTable {
 			continue
 		}
 		var count int
@@ -1173,7 +1176,7 @@ func assertFixtureDatabase(ctx context.Context, db *sql.DB) error {
 		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+quoteFixtureIdentifier(table)).Scan(&count); err != nil {
 			return err
 		}
-		if count == 0 && table != fixtureVersionMergePlaybackTable {
+		if count == 0 && table != fixtureVersionMergePlaybackTable && table != fixtureVersionMergeUndoQueueTable {
 			return fmt.Errorf("durable table %s is empty", table)
 		}
 	}

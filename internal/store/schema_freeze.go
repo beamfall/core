@@ -217,7 +217,9 @@ package store
 // owner column.
 // Events 0041 (CORE-4450) adds live_channel_pref, keyed by Profile and read
 // only by the Profile's own channel lineup, off the entity-query hot path.
+// Events 0042 (CORE-3752) adds version_merge_undo_queue, the persisted queue
+// moves of a Version merge undo, settled by owner recovery.
 const (
-	schemaFreezeEventsMigrations           = 41
+	schemaFreezeEventsMigrations           = 42
 	schemaFreezeEncryptedLibraryMigrations = 41
 )

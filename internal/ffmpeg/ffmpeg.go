@@ -1710,13 +1710,17 @@ func bitmapSubtitleFamily(codec string) string {
 // when it is the zero value of a fresh Rendition; callers opt in explicitly by
 // setting it to a real subtitle index via WithBurnSubtitle.
 type Rendition struct {
-	Height            int
-	VideoCodec        string
-	VideoKbps         int
-	CopyVideo         bool
-	AudioCodec        string
-	AudioChannels     int
-	AudioGainDB       *float64
+	Height        int
+	VideoCodec    string
+	VideoKbps     int
+	CopyVideo     bool
+	AudioCodec    string
+	AudioChannels int
+	AudioGainDB   *float64
+	// AudioTruePeakDBTP, when set with AudioGainDB, is the source's true peak:
+	// the volume filter's gain is then bounded so the peak stays at or under
+	// PeakCeilingDBTP (CORE-1629). Nil leaves the gain as given.
+	AudioTruePeakDBTP *float64
 	AudioStreamIndex  *int
 	ColorTransfer     string
 	ColorPrimaries    string
@@ -2362,12 +2366,29 @@ func (r Rendition) audioArgs() []string {
 	}
 	filters := r.adjust.FiltersWithRubberband(r.useRubberband)
 	if r.AudioGainDB != nil {
-		filters = append(filters, fmt.Sprintf("volume=%gdB", *r.AudioGainDB))
+		gain := *r.AudioGainDB
+		if r.AudioTruePeakDBTP != nil {
+			gain = PeakSafeGainDB(gain, *r.AudioTruePeakDBTP)
+		}
+		filters = append(filters, fmt.Sprintf("volume=%gdB", gain))
 	}
 	if len(filters) > 0 {
 		args = append(args, "-af", strings.Join(filters, ","))
 	}
 	return args
+}
+
+// PeakCeilingDBTP is the true peak a gain-adjusted stream must not exceed.
+const PeakCeilingDBTP = -1.0
+
+// PeakSafeGainDB bounds a positive gain so a source peaking at truePeakDBTP
+// ends at or under PeakCeilingDBTP. Attenuation is never raised, and a
+// non-finite peak leaves the gain unchanged.
+func PeakSafeGainDB(gainDB, truePeakDBTP float64) float64 {
+	if gainDB <= 0 || math.IsNaN(truePeakDBTP) || math.IsInf(truePeakDBTP, 0) {
+		return gainDB
+	}
+	return math.Min(gainDB, math.Max(0, PeakCeilingDBTP-truePeakDBTP))
 }
 
 // AudioBitrateKbps selects the exact channel-scaled audio bitrate passed to

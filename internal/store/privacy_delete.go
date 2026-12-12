@@ -228,6 +228,10 @@ func deleteProfileMediaRowsTx(ctx context.Context, tx *sql.Tx, profileID Profile
 		profileID, mediaID, mediaID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM version_merge_undo_queue WHERE profile_id = ? AND (from_media_id = ? OR to_media_id = ?)`,
+		profileID, mediaID, mediaID); err != nil {
+		return err
+	}
 	for _, table := range []string{"watchlist_item", "item_rating"} {
 		// #nosec G202 -- table is drawn from the closed literal list above.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE profile_id = ? AND target_kind = 'media' AND target_id = ?`, profileID, mediaID); err != nil {
@@ -435,7 +439,7 @@ func (s *Store) deleteProfileEventsLocked(ctx context.Context, state profileDele
 	if err != nil || skip {
 		return err
 	}
-	for _, table := range []string{"playback_progress", "media_favorite", "entity_favorite", "engagement_event", "watchlist_item", "item_rating", "version_merge_playback", "offline_engagement_event", "bookmark", "live_channel_pref"} {
+	for _, table := range []string{"playback_progress", "media_favorite", "entity_favorite", "engagement_event", "watchlist_item", "item_rating", "version_merge_playback", "version_merge_undo_queue", "offline_engagement_event", "bookmark", "live_channel_pref"} {
 		// #nosec G202 -- table is drawn from the closed literal list above.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE profile_id = ?`, profileID); err != nil {
 			return err

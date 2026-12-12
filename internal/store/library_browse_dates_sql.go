@@ -42,7 +42,7 @@ type libraryBrowseDay struct {
 func libraryBrowseDatesSQLEligible(query LibraryBrowseQuery) bool {
 	return query.Sort == LibraryBrowseSortFieldDate && query.SortField != "" &&
 		query.Text == "" && len(query.EntityFilters) == 0 && query.Watch == "" &&
-		query.YearFrom == 0 && query.YearTo == 0 && query.Quality == "" && query.MinRating == 0 &&
+		query.YearFrom == 0 && query.YearTo == 0 && query.Quality == "" && len(query.Qualities) == 0 && len(query.YearRanges) == 0 && query.MinRating == 0 &&
 		len(query.FieldFilters) == 0 && len(query.FacetFields) == 0 && !query.PhotoStacks
 }
 

@@ -71,6 +71,28 @@ func TestStampGapless(t *testing.T) {
 		}
 	}
 
+	// A stream-copied AAC track carries the source's own trim (CORE-1856); a
+	// copied non-AAC codec or a source with video carries none.
+	aacSource := source
+	aacSource.Codec = "aac"
+	copyAudio := ffmpeg.AudioProfile{Codec: "copy"}
+	choices = fresh()
+	stampGapless(choices, []store.MediaFileStream{aacSource}, copyAudio)
+	if got, want := choices[1].Gapless, (&GaplessInfo{SampleRate: 44100, EncoderDelaySamples: 1105, EncoderPaddingSamples: 551}); got == nil || *got != *want {
+		t.Fatalf("copied AAC gapless = %+v, want the source's %+v", got, want)
+	}
+	for name, streams := range map[string][]store.MediaFileStream{
+		"copied mp3":        {source},
+		"copied with video": {{Type: "video", Codec: "h264"}, aacSource},
+		"copied undeclared": {{Type: "audio", Codec: "aac", SampleRate: 44100, DecodedSamples: 88200}},
+	} {
+		choices = fresh()
+		stampGapless(choices, streams, copyAudio)
+		if choices[1].Gapless != nil {
+			t.Fatalf("%s: stream copy must not claim a trim: %+v", name, choices[1].Gapless)
+		}
+	}
+
 	// A resumed session still carries the encoder's trim (CORE-1856): restarts
 	// seek to a whole AAC frame, so priming and end padding match a start from zero.
 	t.Run("resumed session", func(t *testing.T) {
