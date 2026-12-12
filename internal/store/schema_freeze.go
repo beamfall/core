@@ -210,7 +210,9 @@ package store
 // bookmark API and My Data, off the entity-query hot path.
 // Encrypted-library 0039 (CORE-3671) mirrors catalog 0193's subscription link
 // columns.
+// Events 0041 (CORE-4450) adds live_channel_pref, keyed by Profile and read
+// only by the Profile's own channel lineup, off the entity-query hot path.
 const (
-	schemaFreezeEventsMigrations           = 40
+	schemaFreezeEventsMigrations           = 41
 	schemaFreezeEncryptedLibraryMigrations = 39
 )

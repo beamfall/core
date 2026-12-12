@@ -131,6 +131,11 @@ func (s *Store) pruneOrphanedEngagementRowsLocked(ctx context.Context) (Engageme
 		if err != nil {
 			return EngagementPruneCounts{}, err
 		}
+		// A channel preference (CORE-4450) names a Live Source's Media.
+		_, err = tx.ExecContext(ctx, `DELETE FROM live_channel_pref WHERE media_id IN (`+placeholders+`)`, args...) // #nosec G202 -- placeholders holds only "?" marks
+		if err != nil {
+			return EngagementPruneCounts{}, err
+		}
 		for _, table := range []string{"watchlist_item", "item_rating"} {
 			// #nosec G202 -- table is drawn from the closed literal list above.
 			result, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE target_kind = 'media' AND target_id IN (`+placeholders+`)`, args...)
@@ -268,6 +273,8 @@ func (s *Store) engagementMediaIDs(ctx context.Context) ([]MediaID, error) {
 		SELECT media_id FROM offline_engagement_event
 		UNION
 		SELECT media_id FROM bookmark
+		UNION
+		SELECT media_id FROM live_channel_pref
 		UNION
 		SELECT target_id FROM watchlist_item WHERE target_kind = 'media'
 		UNION
