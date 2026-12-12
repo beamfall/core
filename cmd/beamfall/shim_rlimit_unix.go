@@ -32,15 +32,14 @@ func applyRlimits(lim ffmpeg.Rlimits) error {
 	return nil
 }
 
+// applyWorkerRlimits lowers the worker CPU and descriptor ceilings. RLIMIT_AS
+// is applied by execUnderAddressSpaceCap, atomically with the exec (CORE-2083).
 func applyWorkerRlimits(lim integrationhost.WorkerRlimits) error {
 	if err := capRlimit(unix.RLIMIT_CPU, lim.CPUSeconds); err != nil {
 		return fmt.Errorf("worker-shim: RLIMIT_CPU: %w", err)
 	}
 	if err := capRlimit(unix.RLIMIT_NOFILE, lim.NoFile); err != nil {
 		return fmt.Errorf("worker-shim: RLIMIT_NOFILE: %w", err)
-	}
-	if err := capRlimit(unix.RLIMIT_AS, lim.ASBytes); err != nil && !errors.Is(err, unix.EINVAL) {
-		return fmt.Errorf("worker-shim: RLIMIT_AS: %w", err)
 	}
 	return nil
 }

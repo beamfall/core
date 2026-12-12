@@ -43,10 +43,11 @@ func runFFmpegShim(req ffmpegShimRequest) error {
 }
 
 func runWorkerShim(argv []string) error {
-	if err := applyWorkerRlimits(integrationhost.DefaultWorkerRlimits()); err != nil {
+	lim := integrationhost.DefaultWorkerRlimits()
+	if err := applyWorkerRlimits(lim); err != nil {
 		return err
 	}
-	if err := replaceProcess(argv[0], argv, []string{}); err != nil {
+	if err := execUnderAddressSpaceCap(argv[0], argv, []string{}, lim.ASBytes); err != nil {
 		return fmt.Errorf("worker-shim: exec %q: %w", argv[0], err)
 	}
 	return nil
