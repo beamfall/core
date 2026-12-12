@@ -345,13 +345,16 @@ include tools/gate/targets.mk
 # Deliberately NOT part of default `make gate` (Playwright + a browser download
 # is heavy for the default suite); CI runs it as a separate job. First run with
 # no baselines: `make ui-catalog-record`. See ui-catalog/README.md for CI wiring.
+# The Core Web half is the production-router Playwright catalog, which keeps every
+# ui-catalog/manifest.json Web entry `captured`; the legacy capture.mjs path
+# rewrote the manifest and marked those states `listed` (CORE-4107).
 ui-catalog:
-	@script/ui-catalog.sh capture
+	@script/ui-catalog.sh catalog
 
 # Re-bless the committed baselines from the current renders. The ONLY way a
 # baseline changes — review the new images before committing.
 ui-catalog-record:
-	@script/ui-catalog.sh record
+	@script/ui-catalog.sh catalog-record
 
 APPLE_CATALOG_REPO ?= ../beamfall-apple/ui-catalog
 ANDROID_CATALOG_REPO ?= ../beamfall-android/ui-catalog
