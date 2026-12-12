@@ -3186,8 +3186,9 @@ var aacSampleRates = map[int]bool{
 // all at the source's rate. Restarts seek to a whole AAC frame (CORE-1856),
 // so resumed and seek-restarted encodes carry the same priming and end
 // padding. That holds only for a measured content length, an AAC target, and
-// a rate the encoder takes without resampling. Any other transcode carries no
-// trim rather than a wrong one.
+// a rate the encoder takes without resampling. A stream-copied AAC track
+// carries the source's own trim. Any other transcode carries no trim rather
+// than a wrong one.
 func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAudio ffmpeg.AudioProfile) {
 	source, ok := firstAudioStream(streams)
 	if !ok || source.SampleRate <= 0 {
@@ -3203,6 +3204,15 @@ func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAu
 			}
 		case choice.Kind == "hls" && strings.HasPrefix(choice.ID, "hls-"):
 			codec := normalizedAudioCodec(hlsAudio.Codec)
+			if codec == "copy" {
+				// A stream-copied AAC track decodes to the source's own packets,
+				// priming and padding included, so the source's trim holds
+				// (CORE-1856). Other copied codecs carry no trim.
+				if !hasVideo && audioCodecFamily(source.Codec) == "aac" && (source.EncoderDelaySamples > 0 || source.EncoderPaddingSamples > 0) {
+					choice.Gapless = &GaplessInfo{SampleRate: source.SampleRate, EncoderDelaySamples: source.EncoderDelaySamples, EncoderPaddingSamples: source.EncoderPaddingSamples}
+				}
+				continue
+			}
 			if hasVideo || source.DecodedSamples <= 0 || (codec != "aac" && codec != "") || !aacSampleRates[source.SampleRate] {
 				continue
 			}
