@@ -1292,10 +1292,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	st.SetEncryptedLibraryKeyEraser(libraryKeyEraser{manager: libEncryptManager})
 	// Its managed downloaded subtitles go too (CORE-3103); the rewrap keeps
 	// those, so that purger is installed here only.
-	st.SetEncryptedConversionCleaners(managedSubtitles)
-	// A conversion interrupted after it committed left plaintext members on
-	// disk; remove them before serving instead of waiting for the first
-	// retention sweep. Failure is logged and never fatal.
+	// Members whose Media was deleted before a crash are removed before
+	// serving instead of waiting for the first retention sweep. Failure is
+	// logged and never fatal.
 	managedSubtitles.sweep(ctx, logger)
 	st.SetEncryptedLibraryDerivativePurgers(mediaHTTP, managedSubtitlePurger{subtitles: mediaHTTP}, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}, encryptedAssetPurger{assets: assetService, libraries: st, logger: logger})
 	if err := st.CompletePendingLibraryPurges(ctx); err != nil {
@@ -5691,10 +5690,10 @@ func managedSubtitleDir(dataDir string) string {
 }
 
 // managedSubtitleMaintenance keeps the managed subtitle store in step with the
-// catalog (CORE-4480): it sweeps members whose Media was deleted, and removes
-// the plaintext members of a Library that has just become Encrypted. The
-// handler is set once the media handler is built; until then, and on a nil
-// receiver, every method is a no-op.
+// catalog (CORE-4480): it sweeps members whose Media was deleted. A plaintext
+// member of a Library that became Encrypted is sealed at its next unseal, not
+// here (SealEncryptedArtwork). The handler is set once the media handler is
+// built; until then, and on a nil receiver, the sweep is a no-op.
 type managedSubtitleMaintenance struct {
 	handler atomic.Pointer[mediahttp.Handler]
 }
@@ -5708,22 +5707,9 @@ func (m *managedSubtitleMaintenance) sweep(ctx context.Context, logger *slog.Log
 	if h == nil {
 		return
 	}
-	if err := h.SweepManagedSubtitles(ctx, libencrypt.HasObjectHeader); err != nil {
+	if err := h.SweepManagedSubtitles(ctx); err != nil {
 		logger.Warn("managed subtitle sweep failed", "error", err)
 	}
-}
-
-// CleanEncryptedConversion removes the plaintext managed subtitles of a
-// Library that has just become Encrypted, so none survives the conversion.
-func (m *managedSubtitleMaintenance) CleanEncryptedConversion(_ context.Context, libraryID store.LibraryID) error {
-	if m == nil {
-		return nil
-	}
-	h := m.handler.Load()
-	if h == nil {
-		return nil
-	}
-	return h.RemovePlaintextManagedSubtitles(libraryID, libencrypt.HasObjectHeader)
 }
 
 // managedSubtitlePurger removes a purged Library's managed downloaded

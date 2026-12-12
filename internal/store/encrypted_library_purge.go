@@ -58,22 +58,6 @@ func (s *Store) SetEncryptedLibraryDerivativePurgers(purgers ...EncryptedLibrary
 	s.encDerivativePurgers = slices.Clone(purgers)
 }
 
-// EncryptedConversionCleaner removes the plaintext a Library left outside its
-// protected plane when it becomes Encrypted, such as downloaded subtitles
-// stored beside the catalog (CORE-4480). It runs after the conversion commits
-// with no store lock held, and must succeed when nothing is left.
-type EncryptedConversionCleaner interface {
-	CleanEncryptedConversion(ctx context.Context, libraryID LibraryID) error
-}
-
-// SetEncryptedConversionCleaners installs the conversion cleanup seams, once
-// at wiring time like SetEncryptedLibraryDerivativePurgers.
-func (s *Store) SetEncryptedConversionCleaners(cleaners ...EncryptedConversionCleaner) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.encConversionCleaners = slices.Clone(cleaners)
-}
-
 // checkEncryptedLibraryPurgeableTx refuses an encrypted Library purge the store
 // could not finish. Without a key eraser the keys would outlive the Library. A
 // Library whose private-database folder name another encrypted Library shares

@@ -129,3 +129,44 @@ func TestManagedSidecarCaptionOfEncryptedLibraryStaysOnItsPlane(t *testing.T) {
 		t.Fatalf("sealed read = %+v, %v, want nothing", got, err)
 	}
 }
+
+// A Library that became Encrypted keeps the managed rows it recorded while
+// plaintext in catalog.db; they still name members sealed in place, so the
+// orphan sweep must count them beside the plane's own (CORE-4480).
+func TestManagedSidecarNamesIncludeLegacyCatalogRowsOfEncryptedLibrary(t *testing.T) {
+	ctx := context.Background()
+	st, media := seededEncryptedMedia(t, "Converted Subtitle Film")
+	defer st.Close()
+	libraryID := media.LibraryID
+	files, err := st.MediaFilesForMedia(ctx, media.ID, LibraryFilter{AllLibraries: true})
+	if err != nil || len(files) == 0 {
+		t.Fatalf("MediaFilesForMedia = %v, %v", files, err)
+	}
+	fp := files[0].ContentFingerprint
+	if err := st.AddManagedSidecarCaption(ctx, libraryID, fp, MediaFileSidecarCaption{RelPath: ManagedSidecarPrefix + "plane.srt", Format: "srt"}); err != nil {
+		t.Fatal(err)
+	}
+	// The legacy row's file stays in catalog.db in production; the seeded
+	// Media here lives on the plane, so the foreign key is lifted on one
+	// connection for the insert.
+	conn, err := st.catalogW.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO media_file_sidecar_caption(content_fingerprint, rel_path, kind, format, language, is_forced, is_sdh, managed_library_id)
+		VALUES (?, ?, 'caption', 'srt', '', 0, 0, ?)`, fp, ManagedSidecarPrefix+"legacy.srt", libraryID); err != nil {
+		t.Fatal(err)
+	}
+	names, err := st.ManagedSidecarNames(ctx, libraryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 2 || names[0] != "plane.srt" || names[1] != "legacy.srt" {
+		t.Fatalf("names = %v, want the plane row then the legacy catalog row", names)
+	}
+}

@@ -37,10 +37,13 @@ deletes the member once no row names it. A missing name answers 404. Every downl
 
 ## Known limits and follow-ups
 
-- A plain Library made Encrypted later has its plaintext managed members removed when the
-  conversion commits (CORE-4480); a sweep and the unseal reconcile finish it after a crash. Their
-  rows then point at nothing and read as missing tracks. Moving them under the new key is a
-  follow-up.
+- A plain Library made Encrypted later keeps its managed members as plaintext until its first
+  unseal, which has the key. Unseal then seals each member in place (CORE-4480, the artwork seal
+  path of CORE-3761): the write is atomic, so a crash leaves a member whole plaintext or whole
+  ciphertext and the next unseal finishes it, and the reconcile that follows removes any member the
+  seal did not cover, so no plaintext and sealed copy coexist after success. The rows stay in
+  catalog.db and keep naming the sealed members; the sweep counts them. The sweep never deletes
+  a member of a Library whose rows it cannot list.
 - Deleting a Media cascades its managed rows away; the retention sweep and the Media purge remove
   the members no row names (CORE-4480). A Sealed Library is skipped until it unseals.
 - Backups copy `<data-dir>/managed-subtitles` with its 0600 modes (CORE-4479).

@@ -4590,10 +4590,10 @@ func TestSubtitleSidecarGuardMapsOversizeRejection(t *testing.T) {
 	}
 }
 
-// The startup sweep removes a plaintext managed subtitle an interrupted
-// conversion left on an Encrypted Library, and keeps a plain Library's named
-// member (CORE-4480).
-func TestManagedSubtitleMaintenanceSweepRemovesPlaintextOfEncryptedLibrary(t *testing.T) {
+// The sweep never deletes the plaintext managed subtitle of a Library that
+// became Encrypted: it waits for the unseal to seal it under the Library key,
+// and nothing proves it orphaned while the Library is Sealed (CORE-4480).
+func TestManagedSubtitleMaintenanceSweepKeepsPlaintextAwaitingSeal(t *testing.T) {
 	ctx := t.Context()
 	st := storetest.Open(t)
 	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
@@ -4619,7 +4619,7 @@ func TestManagedSubtitleMaintenanceSweepRemovesPlaintextOfEncryptedLibrary(t *te
 	}
 	maintenance.handler.Store(handler)
 	maintenance.sweep(ctx, discardLogger())
-	if _, err := os.Stat(member); !os.IsNotExist(err) {
-		t.Fatalf("plaintext member of an Encrypted Library survived: %v", err)
+	if _, err := os.Stat(member); err != nil {
+		t.Fatalf("sweep deleted the plaintext member awaiting its seal: %v", err)
 	}
 }

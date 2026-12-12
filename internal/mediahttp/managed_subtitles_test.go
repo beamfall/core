@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -390,7 +392,7 @@ func TestSweepManagedSubtitlesRemovesMembersOfDeletedMedia(t *testing.T) {
 	if len(kept) != 1 {
 		t.Fatalf("managed store = %v, want the one download", kept)
 	}
-	if err := f.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+	if err := f.handler.SweepManagedSubtitles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := managedFiles(t, managedRoot); len(got) != 1 {
@@ -402,7 +404,7 @@ func TestSweepManagedSubtitlesRemovesMembersOfDeletedMedia(t *testing.T) {
 	if _, err := f.handler.writeManagedSubtitle("library-local", false, []byte(sampleDownloadedSRT)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+	if err := f.handler.SweepManagedSubtitles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := managedFiles(t, managedRoot); len(got) != 1 || got[0] != kept[0] {
@@ -421,7 +423,7 @@ func TestSweepManagedSubtitlesRemovesMembersOfDeletedMedia(t *testing.T) {
 	if got := managedFiles(t, managedRoot); len(got) != 1 {
 		t.Fatalf("purge alone removed the member: %v", got)
 	}
-	if err := f.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+	if err := f.handler.SweepManagedSubtitles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := managedFiles(t, managedRoot); len(got) != 0 {
@@ -429,36 +431,94 @@ func TestSweepManagedSubtitlesRemovesMembersOfDeletedMedia(t *testing.T) {
 	}
 }
 
-type managedConversionCleaner struct{ h *Handler }
-
-func (c managedConversionCleaner) CleanEncryptedConversion(_ context.Context, id store.LibraryID) error {
-	return c.h.RemovePlaintextManagedSubtitles(id, fakeIsCiphertext)
+// sealInPlace is the fake of the app's SealObjectFile: it replaces a plaintext
+// member with its libencrypt object, bound to the Library and object identity.
+func sealInPlace(cipher *fakeObjectCipher, libraryID store.LibraryID) func(path, objectID string) error {
+	return func(path, objectID string) error {
+		plain, err := os.ReadFile(path) // #nosec G304 -- test temp-dir path.
+		if err != nil {
+			return err
+		}
+		return cipher.EncryptObject(libraryID, bytes.NewReader(plain), path, encryptedClassGeneratedAsset, objectID)
+	}
 }
 
-// A Library that becomes Encrypted keeps no plaintext managed subtitle, and a
-// conversion interrupted before the cleanup is finished by the sweep, which
-// never touches a sealed member it cannot list rows for.
-func TestEncryptedConversionRemovesPlaintextManagedSubtitles(t *testing.T) {
+// A Library that becomes Encrypted has its plaintext managed subtitles sealed
+// under its key, not deleted: the member reads back, no plaintext copy stays,
+// a rerun seals nothing twice, and a member whose seal fails stays plaintext
+// for the reconcile that follows to remove (CORE-4480).
+func TestSealManagedSubtitlesMovesPlaintextUnderLibraryKey(t *testing.T) {
+	h := &Handler{}
+	h.SetManagedSubtitles(filepath.Join(t.TempDir(), "managed"))
+	cipher := &fakeObjectCipher{}
+	h.SetEncryptedBytes(cipher)
+	h.SetEncryptedSubtitles(nil, cipher)
+	const lib = store.LibraryID("lib")
+	plain, err := h.writeManagedSubtitle(lib, false, []byte(sampleDownloadedSRT))
+	if err != nil {
+		t.Fatal(err)
+	}
+	already, err := h.writeManagedSubtitle(lib, true, []byte(sampleDownloadedSRT))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := h.ManagedSubtitleDir(lib)
+	writeCacheFile(t, filepath.Join(dir, "stray.tmp"), []byte("x"))
+	writes := cipher.writes.Load()
+
+	if err := h.SealManagedSubtitles(t.Context(), lib, fakeIsCiphertext, sealInPlace(cipher, lib)); err != nil {
+		t.Fatal(err)
+	}
+	if got := cipher.writes.Load() - writes; got != 1 {
+		t.Fatalf("seal calls = %d, want only the plaintext member", got)
+	}
+	onDisk, err := os.ReadFile(filepath.Join(dir, plain)) // #nosec G304 -- test temp-dir path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(onDisk, []byte("Downloaded")) || !bytes.HasPrefix(onDisk, []byte(fakeObjectMagic)) {
+		t.Fatalf("member on disk after seal = %q", onDisk)
+	}
+	if got, err := h.readManagedSubtitle(lib, true, plain, "srt"); err != nil || string(got) != sampleDownloadedSRT {
+		t.Fatalf("resealed read = %q, %v", got, err)
+	}
+	if err := h.SealManagedSubtitles(t.Context(), lib, fakeIsCiphertext, func(string, string) error {
+		t.Fatal("a rerun sealed an already sealed member")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ReconcileManagedSubtitles(lib, fakeIsCiphertext); err != nil {
+		t.Fatal(err)
+	}
+	if names := dirNames(t, dir); len(names) != 2 || !slices.Contains(names, plain) || !slices.Contains(names, already) {
+		t.Fatalf("after reconcile = %v, want both sealed members and no stray", names)
+	}
+
+	// A failed seal leaves the member plaintext and reports it; the reconcile
+	// then removes it, so nothing readable survives either way.
+	failing, err := h.writeManagedSubtitle(lib, false, []byte(sampleDownloadedSRT))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealErr := errors.New("key unavailable")
+	if err := h.SealManagedSubtitles(t.Context(), lib, fakeIsCiphertext, func(string, string) error { return sealErr }); !errors.Is(err, sealErr) {
+		t.Fatalf("err = %v, want the seal failure", err)
+	}
+	if err := h.ReconcileManagedSubtitles(lib, fakeIsCiphertext); err != nil {
+		t.Fatal(err)
+	}
+	if names := dirNames(t, dir); slices.Contains(names, failing) {
+		t.Fatalf("plaintext member survived a failed seal: %v", names)
+	}
+}
+
+// The sweep never deletes the plaintext member of a Library that became
+// Encrypted while its rows cannot be listed: it waits for the unseal to seal
+// it, and a sealed member stays too (CORE-4480).
+func TestSweepManagedSubtitlesKeepsEncryptedLibraryMembersAwaitingSeal(t *testing.T) {
 	ctx := context.Background()
-
-	f, _, managedRoot, _ := newManagedSubtitleFixture(t)
-	if err := f.store.SetLibraryBacking(ctx, "library-local", true, false); err != nil {
-		t.Fatal(err)
-	}
-	if rec, _ := downloadManaged(t, f); rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	f.store.SetEncryptedConversionCleaners(managedConversionCleaner{f.handler})
-	if err := f.store.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := managedFiles(t, managedRoot); len(got) != 0 {
-		t.Fatalf("plaintext survived the conversion: %v", got)
-	}
-
-	// Crash before the cleanup: no cleaner ran, so the plaintext member is
-	// still on disk beside a sealed one. The sweep removes only the plaintext.
-	g, _, root, _ := newManagedSubtitleFixture(t)
+	g, _, _, _ := newManagedSubtitleFixture(t)
 	cipher := &fakeObjectCipher{}
 	g.handler.SetEncryptedBytes(cipher)
 	g.handler.SetEncryptedSubtitles(nil, cipher)
@@ -473,11 +533,11 @@ func TestEncryptedConversionRemovesPlaintextManagedSubtitles(t *testing.T) {
 	if err := g.store.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+	if err := g.handler.SweepManagedSubtitles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	dir, _ := g.handler.ManagedSubtitleDir("library-local")
-	if names := dirNames(t, dir); len(names) != 1 || names[0] != sealed {
-		t.Fatalf("after sweep = %v, want only the sealed member (plaintext %s); store %v", names, plain, managedFiles(t, root))
+	if names := dirNames(t, dir); len(names) != 2 || !slices.Contains(names, plain) || !slices.Contains(names, sealed) {
+		t.Fatalf("after sweep = %v, want both members kept", names)
 	}
 }
