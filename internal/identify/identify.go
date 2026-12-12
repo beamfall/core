@@ -2157,6 +2157,12 @@ func candidateFromResult(result scrape.Result) Candidate {
 	candidate.Sequence = fieldInt(result.Fields, "sequence")
 	candidate.Index = fieldInt(result.Fields, "index")
 	candidate.Popularity = fieldFloat(result.Fields, "popularity")
+	// Origin countries and season count (CORE-4053) are the two signals a
+	// plugin scorer uses to tell national versions and short shows apart. A
+	// scraper that carries them under these shape-named keys fills them; an
+	// absent key leaves the non-signal (nil, 0).
+	candidate.OriginCountries = fieldStrings(result.Fields, "originCountries")
+	candidate.SeasonCount = fieldInt(result.Fields, "seasonCount")
 	if len(result.Artwork) > 0 {
 		candidate.Artwork = result.Artwork
 	}
@@ -2235,6 +2241,31 @@ func positiveYear(year int) (int, bool) {
 // fieldInt reads a scraper field as a non-negative integer, tolerating the
 // numeric and string JSON shapes fieldString already normalizes. 0 (the
 // scorer's non-signal) covers absent, non-numeric, and negative values.
+// fieldStrings reads a string list: a []string, a []any of strings, or a
+// comma-separated string. Blank entries are dropped; no entries returns nil.
+func fieldStrings(fields map[string]any, name string) []string {
+	var raw []string
+	switch value := fields[name].(type) {
+	case []string:
+		raw = value
+	case []any:
+		for _, item := range value {
+			if text, ok := item.(string); ok {
+				raw = append(raw, text)
+			}
+		}
+	case string:
+		raw = strings.Split(value, ",")
+	}
+	var out []string
+	for _, text := range raw {
+		if text = strings.TrimSpace(text); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
 func fieldInt(fields map[string]any, name string) int {
 	switch value := fields[name].(type) {
 	case int:
