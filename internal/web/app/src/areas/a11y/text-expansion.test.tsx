@@ -242,7 +242,10 @@ const CLIP_UTILITY =
 // audiobook credit and series titles, the KindEntityPicker item class and selected label, and
 // the Parts editor row title. Each sits in a `min-w-0` flex row; CSS ellipsis only, and the
 // full text stays in the DOM text node for AT.
-const CLIP_BASELINE = 70;
+// 2026-12-12 (stack 14, CORE-3133): +1 -> 71 for `truncate` on the track title in the Assign
+// From library panel (AssignLibraryPanel.tsx). It sits in a `min-w-0` flex row; CSS ellipsis
+// only, and the full title stays in the DOM text node for AT.
+const CLIP_BASELINE = 71;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
