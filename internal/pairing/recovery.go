@@ -127,11 +127,17 @@ func (s *Service) RenewSession(ctx context.Context, req RenewRequest) (RenewResp
 	}, nil
 }
 
-// AdminSignInRequest signs a browser in with the server admin password.
+// AdminSignInRequest signs a browser or native device in with the server
+// admin password.
 type AdminSignInRequest struct {
-	Password   string `json:"password"`
-	DeviceName string `json:"deviceName"`
-	RemoteAddr string `json:"-"`
+	Password          string `json:"password"`
+	DeviceName        string `json:"deviceName"`
+	DistributionClass string `json:"distributionClass,omitempty"`
+	RemoteAddr        string `json:"-"`
+	// IsLAN reports a local-network sign-in, which alone captures the
+	// server's SPKI pin, exactly as EnrollRequest.IsLAN. The web route leaves
+	// it false: browsers do not pin.
+	IsLAN bool `json:"-"`
 }
 
 // AdminSignIn enrolls a new Manager Device with a 30-day session on the owner
@@ -141,6 +147,10 @@ type AdminSignInRequest struct {
 func (s *Service) AdminSignIn(ctx context.Context, req AdminSignInRequest) (EnrollResponse, error) {
 	name := strings.TrimSpace(req.DeviceName)
 	if name == "" || req.Password == "" {
+		return EnrollResponse{}, ErrInvalidRequest
+	}
+	distributionClass, err := store.NormalizeDeviceDistributionClass(store.DeviceDistributionClass(req.DistributionClass))
+	if err != nil {
 		return EnrollResponse{}, ErrInvalidRequest
 	}
 	now := s.now()
@@ -193,10 +203,11 @@ func (s *Service) AdminSignIn(ctx context.Context, req AdminSignInRequest) (Enro
 		return EnrollResponse{}, err
 	}
 	device := store.Device{
-		ID:         store.DeviceID(deviceID),
-		Name:       name,
-		Role:       store.DeviceRoleManager,
-		SecretHash: store.HashDeviceSecret(deviceSecret),
+		ID:                store.DeviceID(deviceID),
+		Name:              name,
+		Role:              store.DeviceRoleManager,
+		DistributionClass: distributionClass,
+		SecretHash:        store.HashDeviceSecret(deviceSecret),
 	}
 	// The store reads the mode, the owner and the session/admin timeouts in
 	// the enrolling transaction, so a switch to Strict or a timeout change
@@ -238,6 +249,7 @@ func (s *Service) AdminSignIn(ctx context.Context, req AdminSignInRequest) (Enro
 		SessionExpiresAt: session.ExpiresAt.Format(time.RFC3339),
 		ProfileID:        string(session.ProfileID),
 		DeviceRole:       string(device.Role),
+		ServerKeyPin:     s.serverKeyPin(ctx, req.IsLAN),
 	}, nil
 }
 

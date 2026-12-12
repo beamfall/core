@@ -110,6 +110,7 @@ var exactRouteClasses = map[string]AccessClass{
 	"POST /api/beam/claims":             AccessPrivateUI,
 	"POST /api/pairing-codes":           AccessPrivateUI,
 	"POST /api/enroll":                  AccessPrivateUI,
+	"POST /api/admin-signin":            AccessPrivateUI,
 	"POST /api/party/join":              AccessPrivateUI,
 	"GET /api/party/guest":              AccessPrivateUI,
 	"GET /api/party/guest/search":       AccessPrivateUI,

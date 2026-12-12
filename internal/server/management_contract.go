@@ -129,6 +129,7 @@ var managementRouteContracts = []ManagementRouteContract{
 	{Method: http.MethodPost, Pattern: "/api/beam/claims", Note: "Claim a Beam offer (device pairing)"},
 	{Method: http.MethodPost, Pattern: "/api/pairing-codes", Note: "Generate a pairing code for device enrollment"},
 	{Method: http.MethodPost, Pattern: "/api/enroll", Note: "Enroll a native device"},
+	{Method: http.MethodPost, Pattern: "/api/admin-signin", Note: "Sign in a native device with the admin password"},
 	{Method: http.MethodPost, Pattern: "/api/party/join", Note: "Join a party session as a guest with its join code"},
 	{Method: http.MethodGet, Pattern: "/api/party/guest", Note: "Read the party session as its guest sees it"},
 	{Method: http.MethodGet, Pattern: "/api/party/guest/search", Note: "Search the party session's Media as a guest"},
