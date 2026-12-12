@@ -15,7 +15,7 @@ import { mediaPath } from "../lib/mediaAddress";
 import { rememberRenderFocus } from "../lib/renderFocus";
 import { isSpoilerCandidate, useSpoilerGuard } from "../lib/spoilerGuard";
 import { runtimeParts, serverDurationSummary } from "../lib/viewerFields";
-import { navTitleFor } from "../lib/watchQueue";
+import { navTitleFor, playerTitleFor } from "../lib/watchQueue";
 
 // Hero Section, ported from the vanilla buildHero (app.js): one prominent
 // featured item (the Source's first item) — a wide full-bleed frame with a
@@ -84,7 +84,7 @@ export function Hero({
       // (the playback-info wire does not report it).
       navigate(mediaPath("watch", item.id), {
         state: {
-          title: navTitleFor(identity, lead && lead !== heading ? `${heading} · ${lead}` : heading),
+          title: navTitleFor(identity, playerTitleFor(heading, lead, item.title)),
         },
       });
     } else {
