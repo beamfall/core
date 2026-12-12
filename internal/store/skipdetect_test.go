@@ -65,6 +65,9 @@ func TestSkipDetectionToggleDefaultOff(t *testing.T) {
 func TestSkipDetectionDefaultsOnForSeriesShapedLibrary(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
 	a := importVideo(t, st, "a")
 	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
 		t.Fatalf("library without ordered Media = %v, %v; want OFF", on, err)
@@ -87,6 +90,48 @@ func TestSkipDetectionDefaultsOnForSeriesShapedLibrary(t *testing.T) {
 	}
 }
 
+// CORE-3080: ordered person->media credits (NFO cast billing) are not an
+// ordered container. A film library whose only ordered relations are credits
+// reads OFF by default, and films sharing a credited actor are not siblings.
+func TestCastBillingIsNotAnOrderedContainer(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "season", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
+	a, b := importVideo(t, st, "film-a"), importVideo(t, st, "film-b")
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "actor", LibraryID: "library-local", Kind: "person", Title: "Actor"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range []store.MediaID{a, b} {
+		order := i
+		if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "actor", Name: "credited-in", ToMediaID: m, SortOrder: &order}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
+		t.Fatalf("film library with only cast billing = %v, %v; want OFF", on, err)
+	}
+	for name, fn := range map[string]func(context.Context, store.MediaID) ([]store.MediaID, error){
+		"OrderedSiblingMedia": st.OrderedSiblingMedia, "PriorOrderedSiblingMedia": st.PriorOrderedSiblingMedia,
+	} {
+		if sibs, err := fn(ctx, b); err != nil || len(sibs) != 0 {
+			t.Fatalf("%s for credit-sharing films = %v, %v; want none", name, sibs, err)
+		}
+	}
+	// A season container in the same library still makes it series-shaped.
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "season-1", LibraryID: "library-local", Kind: "season", Title: "S1"}); err != nil {
+		t.Fatal(err)
+	}
+	order := 1
+	if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "season-1", Name: "episode", ToMediaID: a, SortOrder: &order}); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || !on {
+		t.Fatalf("library with a season container = %v, %v; want ON", on, err)
+	}
+}
+
 // TestOrderedSiblingMedia verifies the generic sibling walk: members of one
 // ordered container see each other (self excluded), an unordered relation does
 // NOT make siblings, and a Media in no ordered container has none.
@@ -95,6 +140,9 @@ func TestOrderedSiblingMedia(t *testing.T) {
 	st := storetest.Open(t)
 	a, b, c := importVideo(t, st, "a"), importVideo(t, st, "b"), importVideo(t, st, "c")
 	standalone := importVideo(t, st, "standalone")
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := st.UpsertEntity(ctx, store.Entity{ID: "cont", LibraryID: "library-local", Kind: "container", Title: "C"}); err != nil {
 		t.Fatal(err)
@@ -138,6 +186,9 @@ func TestPriorOrderedSiblingMedia(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
 	a, b, c, d := importVideo(t, st, "prior-a"), importVideo(t, st, "prior-b"), importVideo(t, st, "prior-c"), importVideo(t, st, "prior-d")
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := st.UpsertEntity(ctx, store.Entity{ID: "ordered", LibraryID: "library-local", Kind: "container", Title: "C"}); err != nil {
 		t.Fatal(err)

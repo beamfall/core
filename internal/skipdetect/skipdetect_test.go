@@ -198,6 +198,9 @@ func seedVideo(t *testing.T, st *store.Store, libraryID store.LibraryID, title s
 func linkOrderedContainer(t *testing.T, st *store.Store, libraryID store.LibraryID, containerID store.EntityID, members ...store.MediaID) {
 	t.Helper()
 	ctx := context.Background()
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+		t.Fatalf("register container kind: %v", err)
+	}
 	if err := st.UpsertEntity(ctx, store.Entity{
 		ID: containerID, LibraryID: libraryID, Kind: "container", Title: "Ordered Container",
 	}); err != nil {

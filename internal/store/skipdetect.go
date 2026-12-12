@@ -63,8 +63,24 @@ func (s *Store) SkipDetectionEnabled(ctx context.Context, id LibraryID) (bool, e
 	return s.libraryHasOrderedMedia(ctx, id)
 }
 
+// orderedContainerJoinLocked returns the SQL fragment and args restricting an
+// entity_relation alias to rows whose source entity is of a registered
+// Container kind (EntityKindPolicy.Container, the archetype that holds ordered
+// children). Other ordered relations (a person's cast billing, a scraped list's
+// index) are never containers (CORE-2822), so they must not make Media
+// siblings or a Library series-shaped. With no Container kind registered no
+// relation qualifies. Callers hold s.mu (read or write).
+func (s *Store) orderedContainerJoinLocked(alias string) (string, []any) {
+	kinds := s.containerKindsLocked()
+	if len(kinds) == 0 {
+		return " AND 0", nil
+	}
+	placeholders, args := entityKindPlaceholders(kinds)
+	return " AND " + alias + ".from_entity_id IN (SELECT id FROM entity WHERE kind IN (" + placeholders + "))", args
+}
+
 // libraryHasOrderedMedia reports whether any Media of the Library sits in an
-// ordered container (an entity relation carrying a sort order).
+// ordered container (an entity relation carrying a sort order whose source is a Container kind).
 func (s *Store) libraryHasOrderedMedia(ctx context.Context, id LibraryID) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -72,13 +88,15 @@ func (s *Store) libraryHasOrderedMedia(ctx context.Context, id LibraryID) (bool,
 		return false, err
 	}
 	var one int
+	containerSQL, containerArgs := s.orderedContainerJoinLocked("r")
+	// #nosec G202 -- only generated placeholders are interpolated; IDs are bound args.
 	err := s.catalogR.QueryRowContext(ctx, `
 		SELECT 1
 		FROM media m
 		JOIN entity_relation r ON r.to_media_id = m.id
-		WHERE m.library_id = ? AND r.sort_order IS NOT NULL
+		WHERE m.library_id = ? AND r.sort_order IS NOT NULL`+containerSQL+`
 		LIMIT 1
-	`, id).Scan(&one)
+	`, append([]any{id}, containerArgs...)...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -145,6 +163,8 @@ func (s *Store) OrderedSiblingMedia(ctx context.Context, mediaID MediaID) ([]Med
 	// container marker). The self-join keeps both rows in the same ordered
 	// container; the sibling row need not itself be ordered, but in practice an
 	// ordered container orders all its children.
+	containerSQL, containerArgs := s.orderedContainerJoinLocked("self")
+	// #nosec G202 -- only generated placeholders are interpolated; IDs are bound args.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT DISTINCT sibling.to_media_id
 		FROM entity_relation self
@@ -154,8 +174,8 @@ func (s *Store) OrderedSiblingMedia(ctx context.Context, mediaID MediaID) ([]Med
 		WHERE self.to_media_id = ?
 		  AND self.sort_order IS NOT NULL
 		  AND sibling.to_media_id IS NOT NULL
-		  AND sibling.to_media_id <> ?
-	`, mediaID, mediaID)
+		  AND sibling.to_media_id <> ?`+containerSQL+`
+	`, append([]any{mediaID, mediaID}, containerArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +209,8 @@ func (s *Store) PriorOrderedSiblingMedia(ctx context.Context, mediaID MediaID) (
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
+	containerSQL, containerArgs := s.orderedContainerJoinLocked("self")
+	// #nosec G202 -- only generated placeholders are interpolated; IDs are bound args.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT sibling.to_media_id
 		FROM entity_relation self
@@ -199,9 +221,9 @@ func (s *Store) PriorOrderedSiblingMedia(ctx context.Context, mediaID MediaID) (
 		  AND self.sort_order IS NOT NULL
 		  AND sibling.to_media_id IS NOT NULL
 		  AND sibling.sort_order IS NOT NULL
-		  AND sibling.sort_order < self.sort_order
+		  AND sibling.sort_order < self.sort_order`+containerSQL+`
 		ORDER BY sibling.sort_order, sibling.to_media_id
-	`, mediaID)
+	`, append([]any{mediaID}, containerArgs...)...)
 	if err != nil {
 		return nil, err
 	}
