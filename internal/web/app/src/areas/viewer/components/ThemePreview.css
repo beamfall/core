@@ -1,0 +1,182 @@
+/* Theme Studio live preview (ADR-0231 D8, CORE-1185).
+ *
+ * Each preview pane carries one scheme of the draft's resolved palette as --tp-<role> custom
+ * properties (set inline by ThemePreview.tsx from the resolver's output) and its knob scales as
+ * --tp-radius, --tp-space and --tp-type. Everything here draws from those, never from the app's
+ * live roles, so the draft shows beside the app's own theme without touching it. No colour
+ * literals (scripts/check-colour-literals.mjs). */
+
+.theme-preview {
+  --tp-r: calc(8px * var(--tp-radius, 1));
+  --tp-s: calc(8px * var(--tp-space, 1));
+  display: grid;
+  gap: var(--tp-s);
+  padding: calc(var(--tp-s) * 1.5);
+  border: 1px solid var(--tp-line);
+  border-radius: calc(var(--tp-r) * 1.5);
+  background: var(--tp-bg-root);
+  color: var(--tp-text);
+  font-family: var(--tp-font, var(--font-ui));
+  font-size: calc(0.8125rem * var(--tp-type, 1));
+  line-height: 1.4;
+}
+
+.theme-preview[data-typeface="system"] {
+  --tp-font: var(--font-system);
+}
+
+.theme-preview__label {
+  color: var(--tp-text-muted);
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.theme-preview__page {
+  display: grid;
+  gap: var(--tp-s);
+  padding: var(--tp-s);
+  border: 1px solid var(--tp-line-soft);
+  border-radius: var(--tp-r);
+  background: var(--tp-bg-surface);
+}
+
+.theme-preview__heading {
+  font-size: 1.15em;
+  font-weight: 650;
+}
+
+.theme-preview__muted {
+  color: var(--tp-text-muted);
+}
+
+.theme-preview__shelf {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--tp-s);
+}
+
+.theme-preview__art {
+  aspect-ratio: 2 / 3;
+  border-radius: var(--tp-r);
+  background: linear-gradient(160deg, var(--tp-bg-raised), var(--tp-bg-overlay));
+}
+
+.theme-preview[data-artwork-tint="on"] .theme-preview__art {
+  background: linear-gradient(
+    160deg,
+    color-mix(in oklch, var(--tp-accent) 35%, var(--tp-bg-raised)),
+    var(--tp-bg-overlay)
+  );
+}
+
+.theme-preview__art--wide {
+  aspect-ratio: 16 / 7;
+}
+
+.theme-preview__progress {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--tp-line);
+}
+
+.theme-preview__progress > span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tp-accent);
+}
+
+.theme-preview__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tp-s);
+}
+
+.theme-preview__cta {
+  padding: calc(var(--tp-s) * 0.75) calc(var(--tp-s) * 1.5);
+  border-radius: var(--tp-r);
+  background: var(--tp-accent);
+  color: var(--tp-accent-ink);
+  font-weight: 600;
+}
+
+.theme-preview__secondary {
+  padding: calc(var(--tp-s) * 0.75) calc(var(--tp-s) * 1.5);
+  border: 1px solid var(--tp-border-strong);
+  border-radius: var(--tp-r);
+  color: var(--tp-text);
+}
+
+.theme-preview__focus {
+  outline: 2px solid var(--tp-focus-ring);
+  outline-offset: 2px;
+}
+
+.theme-preview__chrome {
+  display: grid;
+  gap: calc(var(--tp-s) * 0.75);
+  padding: var(--tp-s);
+  border: 1px solid var(--tp-line-soft);
+  border-radius: var(--tp-r);
+  background: var(--tp-bg-overlay);
+}
+
+.theme-preview[data-material="glass"] .theme-preview__chrome {
+  background: color-mix(in oklch, var(--tp-bg-overlay) 72%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.theme-preview__pill {
+  padding: 0 calc(var(--tp-s) * 0.75);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.85em;
+}
+
+.theme-preview__pill--direct {
+  color: var(--tp-state-direct);
+}
+
+.theme-preview__pill--warning {
+  color: var(--tp-state-warning);
+}
+
+.theme-preview__setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tp-s);
+  padding: calc(var(--tp-s) * 0.75) 0;
+  border-top: 1px solid var(--tp-line-soft);
+}
+
+.theme-preview__switch {
+  width: 2.25em;
+  height: 1.25em;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--tp-accent);
+}
+
+.theme-preview__switch > span {
+  display: block;
+  width: 1em;
+  height: 1em;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--tp-accent-ink);
+}
+
+/* Contrast report swatches: the colour itself is set inline from the resolver's output. */
+.theme-swatch {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  vertical-align: middle;
+}

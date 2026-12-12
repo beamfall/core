@@ -1,5 +1,6 @@
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { MetadataAttributionText } from "@/components/beamfall/MetadataAttributionText";
 import {
   AvatarChooser,
@@ -18,6 +19,7 @@ import {
   syncLocalLaunchExperience,
   useExperienceLens,
 } from "@/components/chrome/experienceLens";
+import { buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -334,6 +336,15 @@ export function ProfileSettingsPage() {
                 </Select>
               </div>
               <AccentPicker accent={accent} onPick={pickAccent} />
+              {/* Theme Studio (CORE-1185): author the Profile's own themes. */}
+              <div className="settings-row flex items-center justify-end gap-4">
+                <Link
+                  to="/settings/themes"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  {t("themeStudioOpen")}
+                </Link>
+              </div>
               {/* Interface language (CORE-2124): roams with the Profile through profile.language,
                   and Core renders its own text in it. */}
               <div className="settings-row flex items-center justify-between gap-4">

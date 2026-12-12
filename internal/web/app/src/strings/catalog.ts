@@ -79,6 +79,8 @@ import { sharedStateStrings } from "./shared-states";
 import { sidebarStrings } from "./sidebar";
 import { songbookStrings } from "./songbook";
 import { stagedRestoreStrings } from "./staged-restore";
+import { themeStudioStrings } from "./theme-studio";
+import { themeStudioKnobStrings } from "./theme-studio-knobs";
 import { viewerAccountStrings } from "./viewer-account";
 import { viewerAccountMyDataStrings } from "./viewer-account-mydata";
 import { viewerCollectionStrings } from "./viewer-collections";
@@ -176,6 +178,8 @@ export const en = {
   ...activityPluginStrings.en,
   ...workbenchPageStrings.en,
   ...appearanceStrings.en,
+  ...themeStudioStrings.en,
+  ...themeStudioKnobStrings.en,
   ...partyStrings.en,
   ...radioStrings.en,
 } as const;
@@ -268,6 +272,8 @@ export const fr = {
   ...activityPluginStrings.fr,
   ...workbenchPageStrings.fr,
   ...appearanceStrings.fr,
+  ...themeStudioStrings.fr,
+  ...themeStudioKnobStrings.fr,
   ...partyStrings.fr,
   ...radioStrings.fr,
 } as const;
@@ -360,6 +366,8 @@ export const de = {
   ...activityPluginStrings.de,
   ...workbenchPageStrings.de,
   ...appearanceStrings.de,
+  ...themeStudioStrings.de,
+  ...themeStudioKnobStrings.de,
   ...partyStrings.de,
   ...radioStrings.de,
 } as const;
@@ -452,6 +460,8 @@ export const es = {
   ...activityPluginStrings.es,
   ...workbenchPageStrings.es,
   ...appearanceStrings.es,
+  ...themeStudioStrings.es,
+  ...themeStudioKnobStrings.es,
   ...partyStrings.es,
   ...radioStrings.es,
 } as const;
@@ -544,6 +554,8 @@ export const pt = {
   ...activityPluginStrings.pt,
   ...workbenchPageStrings.pt,
   ...appearanceStrings.pt,
+  ...themeStudioStrings.pt,
+  ...themeStudioKnobStrings.pt,
   ...partyStrings.pt,
   ...radioStrings.pt,
 } as const;
