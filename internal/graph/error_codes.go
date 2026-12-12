@@ -119,6 +119,11 @@ const (
 	// the caller does not have (CORE-3620, C9). The answer is final for that
 	// pack.
 	ErrorReasonOfflinePackNotFound ErrorReason = "OFFLINE_PACK_NOT_FOUND"
+	// ErrorReasonQueueReplaceUnconfirmed: startStation or stationStart found
+	// items in the queue and the request did not pass confirmReplace (CORE-2179).
+	// Nothing changed; the client asks the person, then repeats the call with
+	// confirmReplace=true.
+	ErrorReasonQueueReplaceUnconfirmed ErrorReason = "QUEUE_REPLACE_UNCONFIRMED"
 )
 
 // ErrorReasons returns the closed reason vocabulary in its documented order.
@@ -136,6 +141,7 @@ func ErrorReasons() []ErrorReason {
 		ErrorReasonReportRejected,
 		ErrorReasonPackGenerationMismatch,
 		ErrorReasonOfflinePackNotFound,
+		ErrorReasonQueueReplaceUnconfirmed,
 	}
 }
 

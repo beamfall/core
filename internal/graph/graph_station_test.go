@@ -275,6 +275,7 @@ func TestStationMutationsWireUp(t *testing.T) {
 	if len(resp.Errors) == 0 {
 		t.Fatal("expected needs-confirmation error on second start without confirmReplace")
 	}
+	wantReason(t, "second start without confirmReplace", resp.Errors, ErrorCodeConflict, ErrorReasonQueueReplaceUnconfirmed)
 
 	// confirmReplace=true commits the replacement.
 	var replaced []SourceItem
