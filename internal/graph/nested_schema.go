@@ -536,6 +536,7 @@ var resultTypes = map[string]any{
 	"setsonicanalysisenabled":   SonicAnalysisInfo{},
 	"setpreplayclips":           PrePlayClipsInfo{},
 	"offlinepacks":              []OfflinePackInfo{},
+	"offlinepacklist":           OfflinePackListInfo{},
 	"offlinepackestimate":       OfflinePackEstimateInfo{},
 	"createofflinepack":         OfflinePackInfo{},
 	"revokeofflinepack":         OfflinePackInfo{},

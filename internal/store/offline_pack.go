@@ -297,7 +297,11 @@ func (s *Store) OfflinePacksForProfile(ctx context.Context, profileID ProfileID)
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
+	return queryOfflinePacksForProfile(ctx, s.catalogR, profileID)
+}
+
+func queryOfflinePacksForProfile(ctx context.Context, q rowQuerier, profileID ProfileID) ([]OfflinePack, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT p.id, p.profile_id, p.device_id, p.target_kind, p.target_ref, p.state,
 		       p.manifest_json, p.bytes_total, p.bytes_ready, p.created_at_ms, p.updated_at_ms,
 		       p.expires_at_ms, p.revoked_at_ms, COUNT(DISTINCT i.media_id),

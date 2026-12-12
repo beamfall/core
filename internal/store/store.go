@@ -1248,6 +1248,11 @@ type Store struct {
 	// Test-only, like convertStepHook: it lets a deterministic test purge the
 	// Media in that exact window. Never set in production wiring.
 	offlinePackSealHook func()
+	// offlinePackListHook, when non-nil, fires inside OfflinePackListForProfile
+	// after the pack generation is read and before the builds and packs are.
+	// Test-only: it lets a deterministic test start a deletion in that window.
+	// Never set in production wiring.
+	offlinePackListHook func()
 	// libraryWriteCommitHook pauses a field lock immediately before commit in tests.
 	libraryWriteCommitHook func()
 	// operatorRelationWriteHook, when non-nil, fires inside an operator

@@ -711,6 +711,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "unreadOnly", Kind: "boolean", Optional: true},
 	},
 	"offlinepackestimate": fieldArguments["offlinepackestimate"],
+	"offlinepacklist":     {},
 	"offlinepacks":        {},
 	"operationsgovernor":  {},
 	"governorstate":       {},

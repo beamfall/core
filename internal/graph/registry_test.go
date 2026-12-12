@@ -266,6 +266,7 @@ var originalScopedFields = []string{
 	"issueofflinepackdownloadgrant",
 	"offlinepacks",            // MUSIC-6 (ADR-0098 area 6): own Offline Packs + fetch tokens
 	"offlinepackestimate",     // CORE-4173: per-quality Offline Pack size estimate (read only)
+	"offlinepacklist",         // CORE-3620 C9: own Offline Packs with the pack generation, one snapshot
 	"createofflinepack",       // MUSIC-6 (ADR-0098 area 6): build a pack from an opaque target
 	"revokeofflinepack",       // MUSIC-6 (ADR-0098 area 6): revoke an owned pack
 	"retryofflinepack",        // CORE-1743: retry an owned failed background pack build

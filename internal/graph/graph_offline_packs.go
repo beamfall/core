@@ -136,6 +136,43 @@ func (h *Handler) offlinePacks_(ctx context.Context, scope auth.Scope) ([]Offlin
 	if err != nil {
 		return nil, err
 	}
+	return h.offlinePackEntries(ctx, scope, builds, packs), nil
+}
+
+// OfflinePackListInfo answers offlinePackList (CORE-3620, C9 and W3): the
+// offlinePacks entries and the owner's pack generation, read in one store
+// transaction. A deletion that removes the owner's packs replaces the
+// generation in its own transaction, so the generation always belongs to the
+// listed entries. A client that reconciles against the list stores this
+// generation and names it in createOfflinePack's expectedPackGeneration.
+type OfflinePackListInfo struct {
+	PackGeneration string            `json:"packGeneration"`
+	Items          []OfflinePackInfo `json:"items"`
+}
+
+// offlinePackList lists the caller's Offline Packs as offlinePacks does,
+// with the pack generation of the same snapshot.
+func (h *Handler) offlinePackList(ctx context.Context, scope auth.Scope) (OfflinePackListInfo, error) {
+	if h.offlinePacks == nil {
+		return OfflinePackListInfo{}, clientError("offline packs unavailable")
+	}
+	list, err := h.offlinePacks.PackList(ctx, scope.ProfileID)
+	if errors.Is(err, store.ErrPackGenerationMismatch) {
+		return OfflinePackListInfo{}, clientError("offline owner not found")
+	}
+	if err != nil {
+		return OfflinePackListInfo{}, err
+	}
+	return OfflinePackListInfo{
+		PackGeneration: string(list.PackGeneration),
+		Items:          h.offlinePackEntries(ctx, scope, list.Builds, list.Packs),
+	}, nil
+}
+
+// offlinePackEntries orders the wire entries: builds that have not sealed
+// first, then sealed packs with their grants. A build whose pack is also
+// listed is listed once, as its pack.
+func (h *Handler) offlinePackEntries(ctx context.Context, scope auth.Scope, builds []store.OfflinePackBuild, packs []store.OfflinePack) []OfflinePackInfo {
 	sealed := make(map[store.OfflinePackID]bool, len(packs))
 	for _, p := range packs {
 		sealed[p.ID] = true
@@ -153,7 +190,7 @@ func (h *Handler) offlinePacks_(ctx context.Context, scope auth.Scope) ([]Offlin
 	for _, p := range packs {
 		out = append(out, h.withPackTokens(ctx, scope, p, offlinePackInfo(p)))
 	}
-	return out, nil
+	return out
 }
 
 // createOfflinePack builds a pack from an opaque (targetKind, targetRef). The

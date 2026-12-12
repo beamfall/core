@@ -111,3 +111,77 @@ func TestOfflinePackGenerationReplacedByDeletion(t *testing.T) {
 		t.Fatalf("seal under the old generation error = %v, want a mismatch", err)
 	}
 }
+
+// The pack list and its generation are one snapshot (CORE-3620, C9 and W3).
+// A deletion started between the generation read and the row reads lands
+// after the whole list, so the list never pairs the old generation with rows
+// the deletion removed, nor the new generation with rows it kept.
+func TestOfflinePackListAndGenerationAreOneSnapshot(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	sealed, err := st.TrackOfflinePackBuild(ctx, testOfflinePackBuild("pack-build-sealed"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateOfflinePack(ctx, OfflinePack{
+		ID: sealed.PackID, ProfileID: "profile-default", DeviceID: "device-mac", TargetKind: "media",
+		TargetRef: "media-alpha", State: OfflinePackReady,
+	}, []OfflinePackItem{{MediaID: "media-alpha", SortOrder: 1}}, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.TrackOfflinePackBuild(ctx, testOfflinePackBuild("pack-build-pending"), now); err != nil {
+		t.Fatal(err)
+	}
+	old := sealed.PackGeneration
+
+	deleted := make(chan error, 1)
+	finishedInside := false
+	st.offlinePackListHook = func() {
+		go func() {
+			tx, err := st.catalogW.BeginTx(ctx, nil)
+			if err != nil {
+				deleted <- err
+				return
+			}
+			defer tx.Rollback()
+			if err := deleteMyCatalogFootprintTx(ctx, tx, "profile-default"); err != nil {
+				deleted <- err
+				return
+			}
+			deleted <- tx.Commit()
+		}()
+		// Give the deletion every chance to land between the reads.
+		select {
+		case err := <-deleted:
+			finishedInside = true
+			deleted <- err
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	list, err := st.OfflinePackListForProfile(ctx, "profile-default")
+	st.offlinePackListHook = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if finishedInside {
+		t.Fatal("the deletion committed between the generation read and the row reads")
+	}
+	if list.PackGeneration != old || len(list.Packs) != 1 || len(list.Builds) != 1 {
+		t.Fatalf("list = generation %q, %d packs, %d builds; want %q with 1 pack and 1 build", list.PackGeneration, len(list.Packs), len(list.Builds), old)
+	}
+
+	after, err := st.OfflinePackListForProfile(ctx, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.PackGeneration == "" || after.PackGeneration == old || len(after.Packs) != 0 || len(after.Builds) != 0 {
+		t.Fatalf("list after the deletion = %+v, want a new generation and no rows (old %q)", after, old)
+	}
+	if current, err := st.CurrentPackGeneration(ctx, "profile-default"); err != nil || current != after.PackGeneration {
+		t.Fatalf("current generation = %q, %v; want the listed %q", current, err, after.PackGeneration)
+	}
+}

@@ -69,6 +69,12 @@ func (s *Service) Packs(ctx context.Context, profileID store.ProfileID) ([]store
 	return s.store.OfflinePacksForProfile(ctx, profileID)
 }
 
+// PackList reads the caller's pending builds, packs and owner's pack
+// generation as one snapshot (CORE-3620, C9 and W3).
+func (s *Service) PackList(ctx context.Context, profileID store.ProfileID) (store.OfflinePackList, error) {
+	return s.store.OfflinePackListForProfile(ctx, profileID)
+}
+
 // IssuePackGrant creates or refreshes the distinct Offline Pack credential.
 // Sequence allocation is durable and monotonic; clients never mint, extend, or
 // re-scope this envelope.

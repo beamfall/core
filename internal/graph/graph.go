@@ -860,6 +860,9 @@ type OfflinePackService interface {
 	Revoke(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	Pack(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	Packs(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
+	// PackList reads the pending builds, packs and pack generation as one
+	// snapshot (CORE-3620, C9).
+	PackList(ctx context.Context, profileID store.ProfileID) (store.OfflinePackList, error)
 	SyncProgress(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, bytesReady, bytesTotal int64) (store.OfflinePack, error)
 	IssuePackGrant(ctx context.Context, scope auth.Scope, id store.OfflinePackID) (string, error)
 	IssueDownloadGrant(ctx context.Context, scope auth.Scope, target store.OfflinePackDownloadTarget) (string, time.Time, error)
@@ -8032,6 +8035,7 @@ var queryFields = map[string]bool{
 	"scrobblestatus":         true, // MUSIC-7 (ADR-0098 area 7): admin diagnostic (dead-letter/skip/adapters)
 	"offlinepacks":           true, // MUSIC-6 (ADR-0098 area 6): own Offline Packs + their fetch tokens
 	"offlinepackestimate":    true, // CORE-4173: per-quality size estimate for an Offline Pack target (read only)
+	"offlinepacklist":        true, // CORE-3620 C9: own Offline Packs with the owner's pack generation, one snapshot
 	"mutes":                  true, // ENR-4 (ADR-0054 §2.8): own self-authored mute list
 	"engagementcounter":      true, // ADULT-1 (ADR-0027 D1): own per-Profile engagement counter (count + history)
 	"profilesessions":        true,
