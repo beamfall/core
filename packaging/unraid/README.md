@@ -80,7 +80,7 @@ Support thread draft:
 > container, set Known Proxies.
 >
 > Source and issues: https://github.com/beamfall/core. When reporting a problem, include the
-> Beamfall version (shown in the Web UI and the first log lines), your Unraid version, and the
+> Beamfall version (the image tag or digest), your Unraid version, and the
 > container log with the setup token removed.
 
 ## Install from a local build (before a release digest exists)
