@@ -741,6 +741,7 @@ features:
     tickets:
       iphone: CORE-4366
       ipad: CORE-4388
+    graphql: [offlinePackList]
     release:
       ipad: "1.0"
   - id: beam-session-handoff
