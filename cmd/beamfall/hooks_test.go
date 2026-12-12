@@ -49,6 +49,9 @@ func TestFirstPartyHooksComposeProductionPluginBehavior(t *testing.T) {
 	if len(hooks.LocalExtractors[photos.PluginID]) == 0 {
 		t.Fatal("Photos local extractor hook missing")
 	}
+	if hooks.HydrationMappers[photos.PluginID] == nil {
+		t.Fatal("Photos hydration hook missing")
+	}
 	if hooks.EnrichmentProvider == nil {
 		t.Fatal("enrichment provider factory missing")
 	}
