@@ -351,7 +351,7 @@ func mediaFieldValueTx(ctx context.Context, tx *sql.Tx, id MediaID, name string)
 		case "media_field_date":
 			var millis int64
 			if err = row.Scan(&field.Type, &millis); err == nil {
-				field.Date = millisToTime(millis)
+				field.Date = millisToDate(millis)
 			}
 		}
 		if err == nil {
