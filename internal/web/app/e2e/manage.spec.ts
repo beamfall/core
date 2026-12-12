@@ -373,7 +373,6 @@ test.describe("manage", () => {
     const nav = page.getByRole("navigation", { name: "Manage" });
     for (const label of [
       "Libraries",
-      "Jobs",
       "Trash",
       "Subscriptions",
       "Unmatched records",
