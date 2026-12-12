@@ -301,6 +301,29 @@ describe("localized string assembly", () => {
   });
 });
 
+describe("apostrophes in typed-argument strings (CORE-1278)", () => {
+  // formatMessage treats an apostrophe as a quote once a message has a typed argument, so text
+  // after a bare apostrophe renders unformatted. Allowed: '' (literal), '{' and '}' (escaped brace).
+  const bareApostrophe = (message: string): boolean =>
+    /\{[^{}]*,/.test(message) && message.replace(/''|'\{'|'\}'/g, "").includes("'");
+
+  it("flags a bare apostrophe only in typed-argument messages", () => {
+    expect(bareApostrophe("{n, plural, one {it's} other {# items}}")).toBe(true);
+    expect(bareApostrophe("{n, number} items don't")).toBe(true);
+    expect(bareApostrophe("{n, plural, one {it''s} other {'{'#'}'}}")).toBe(false);
+    expect(bareApostrophe("It's {name}")).toBe(false);
+  });
+
+  it("has no bare apostrophe in any resolved catalog", () => {
+    for (const locale of LOCALES) {
+      const offenders = Object.entries(STRINGS[locale])
+        .filter(([, value]) => bareApostrophe(value))
+        .map(([key]) => key);
+      expect(offenders, `${locale} typed-argument strings with a bare apostrophe`).toEqual([]);
+    }
+  });
+});
+
 describe("placeholder guard (CORE-1237)", () => {
   const source = "{count, plural, one {# result for “{query}”} other {# results for “{query}”}}";
 
