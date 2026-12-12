@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1753,6 +1754,12 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 		var err error
 		if session.live != nil {
 			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.scratch.cutoff, readyFn)
+		} else if runtime.GOOS == "darwin" && run != nil && run.stage != nil && session.segMem == nil {
+			// A kqueue directory watch opens a descriptor for every file in
+			// the directory, and a staged run's rung directory gains one per
+			// published segment: wait on it with a bounded stat poll instead
+			// (CORE-2644).
+			err = pollForArtifact(ctx, path, run.exitedChan(), session.scratch.cutoff, readyFn)
 		} else {
 			var commits func() <-chan struct{}
 			if session.segMem != nil {
