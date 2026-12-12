@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "adr": "0161",
+  "note": "Tier-1 device compatibility matrix (ADR-0161 section 3). Blocking devices have an automatable smoke that joins make release-gate; checklist devices are physical-panel checks run inside release-gate discipline and may be waived with a recorded reason. Per-release results are supplied to script/compat-matrix-check.py via COMPAT_MATRIX_RESULTS.",
+  "smokeChecks": ["direct-play", "transcode-fallback", "seek", "subtitle", "hdr-path"],
+  "devices": [
+    {"id": "android-avd-mobile", "name": "Android AVD mobile image (ADR-0156 floor)", "tier": "blocking"},
+    {"id": "android-avd-tv", "name": "Android AVD TV image (ADR-0156 floor)", "tier": "blocking"},
+    {"id": "webos-emulator", "name": "webOS emulator (ADR-0156 floor)", "tier": "blocking"},
+    {"id": "tizen-emulator", "name": "Tizen emulator (ADR-0156 floor)", "tier": "blocking"},
+    {"id": "web-engines", "name": "Web engines (Chromium, Firefox, WebKit)", "tier": "blocking"},
+    {"id": "apple-tv-4k", "name": "Apple TV 4K", "tier": "checklist"},
+    {"id": "lg-panel", "name": "One recent LG panel", "tier": "checklist"},
+    {"id": "samsung-panel", "name": "One recent Samsung panel", "tier": "checklist"},
+    {"id": "roku-midrange", "name": "One mid-range Roku (operator-gated, ADR-0156/TVC-1)", "tier": "checklist"}
+  ]
+}

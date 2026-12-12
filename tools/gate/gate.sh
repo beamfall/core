@@ -1234,6 +1234,7 @@ run_support_orchestration_tests() {
     script/gate-affected_test.sh &&
     script/clean-checkout-canary_test.sh &&
     script/release-gate-evidence_test.sh &&
+    script/compat-matrix-check_test.sh &&
     script/release-workflow-test.sh &&
     script/nightly-freshness_test.sh &&
     script/crossrepo-conformance_pin_test.sh &&
