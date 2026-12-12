@@ -1501,6 +1501,21 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     expect(await screen.findByText(/^Added Podcasts/)).toBeInTheDocument();
   });
 
+  it("creates a feed library from feeds alone, leaving the folder to the server (CORE-4017)", async () => {
+    const user = userEvent.setup();
+    renderAddLibraries();
+    await chooseType(user, /^Podcasts/);
+    await user.type(screen.getByLabelText("Feeds"), "https://pod.example/rss{Enter}");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
+    expect(createInput().roots ?? []).toEqual([]);
+    expect(createInput()).toMatchObject({
+      pluginID: "podcasts",
+      setup: [{ name: "feeds", values: ["https://pod.example/rss"] }],
+    });
+  });
+
   it("refuses a non-web address before sending anything", async () => {
     const user = userEvent.setup();
     renderAddLibraries();
@@ -1567,5 +1582,157 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     await user.click(screen.getByRole("button", { name: "Finish" }));
     expect(await screen.findByText(/^Added Podcasts/)).toBeInTheDocument();
     expect(createTypedLibrary).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Focus on refusals, and which setup values a hidden field may send (CORE-4047).
+describe("Console Libraries add setup details (CORE-4047)", () => {
+  const SHOP = libraryType("shopfeed", "shop", "Shop", "remote", {
+    kind: "provider",
+    folders: { min: 0, max: 0 },
+    fields: [
+      setupField("mode", "select", "Mode", {
+        default: "plain",
+        options: [
+          { value: "plain", label: "Plain" },
+          { value: "keyed", label: "Keyed" },
+        ],
+      }),
+      setupField("plainnote", "text", "Plain note", {
+        visibleWhen: { field: "mode", equals: "plain" },
+      }),
+      setupField("keynote", "text", "Key note", {
+        visibleWhen: { field: "mode", equals: "keyed" },
+      }),
+      setupField("headers", "header-list", "Request headers", { advanced: true }),
+    ],
+  });
+  const TINY_FEEDS = libraryType("tinyfeeds", "tiny", "Tiny feeds", "remote", {
+    kind: "feed",
+    folders: { min: 0, max: 1 },
+    fields: [setupField("feeds", "url-list", "Feeds", { maxItems: 1 })],
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetRescansForTest();
+    setManifestRefresher(vi.fn());
+    vi.mocked(fetchLibraries).mockResolvedValue([]);
+    vi.mocked(fetchPlugins).mockResolvedValue([]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValue([SHOP, TINY_FEEDS]);
+    vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchJobs).mockResolvedValue([]);
+    vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
+    vi.mocked(createTypedLibrary).mockResolvedValue(createdLibrary("lib-shop", "Shop"));
+  });
+
+  afterEach(() => setManifestRefresher());
+
+  function refusal(message: string) {
+    return new ApiError(message, 200, { errors: [{ message }] });
+  }
+
+  it("shows the fields a blank select with a default controls, and sends them", async () => {
+    const user = userEvent.setup();
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    expect(screen.getByLabelText("Mode")).toHaveValue("plain");
+    expect(screen.getByLabelText("Plain note")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Key note")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Plain note"), "hello");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
+    expect(createInput().setup).toEqual(
+      expect.arrayContaining([{ name: "plainnote", value: "hello" }]),
+    );
+  });
+
+  it("leaves a hidden field's value out of the request", async () => {
+    const user = userEvent.setup();
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.selectOptions(screen.getByLabelText("Mode"), "keyed");
+    await user.type(screen.getByLabelText("Key note"), "secret-note");
+    await user.selectOptions(screen.getByLabelText("Mode"), "plain");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
+    expect(JSON.stringify(createInput().setup)).not.toContain("secret-note");
+  });
+
+  it("shows a refusal on a hidden field on the failure line", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: keynote: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    expect(await screen.findByText("Could not create the library.")).toBeInTheDocument();
+  });
+
+  it("creates only one library when Create is pressed twice at once", async () => {
+    const user = userEvent.setup();
+    let release: (value: ReturnType<typeof createdLibrary>) => void = () => {};
+    vi.mocked(createTypedLibrary).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    const create = screen.getByRole("button", { name: "Create Library" });
+    await user.click(create);
+    await user.click(create);
+    release(createdLibrary("lib-shop", "Shop"));
+
+    await screen.findByText(/^Added Shop/);
+    expect(createTypedLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves focus to the refused header row", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: headers[0]: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.click(screen.getByText("Advanced settings"));
+    await user.click(screen.getByRole("button", { name: "Add a header" }));
+    await user.type(screen.getByLabelText("Header 1 name"), "X-Token");
+    await user.type(screen.getByLabelText("Header 1 value"), "v");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Header 1 name")).toHaveFocus());
+  });
+
+  it("moves focus to a refused header list as a whole", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: headers: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "Request headers" })).toHaveFocus(),
+    );
+  });
+
+  it("moves focus to a full list when its box is disabled", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: feeds: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Tiny feeds/);
+    await user.type(screen.getByLabelText("Feeds"), "https://a.example/rss{Enter}");
+    expect(screen.getByLabelText("Feeds")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(screen.getByRole("group", { name: "Feeds" })).toHaveFocus());
   });
 });
