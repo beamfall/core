@@ -865,7 +865,16 @@ export function SetupWizard() {
                 {t("setupBack")}
               </SecondaryAction>
             )}
-            <PrimaryAction type="submit" disabled={busy} className="ml-auto min-w-[148px]">
+            {step === STEP_LIBRARY && (
+              <SecondaryAction onClick={finishSetup} disabled={busy} className="ml-auto">
+                {t("setupLibrarySkip")}
+              </SecondaryAction>
+            )}
+            <PrimaryAction
+              type="submit"
+              disabled={busy}
+              className={`min-w-[148px] ${step === STEP_LIBRARY ? "" : "ml-auto"}`}
+            >
               {busy && <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />}
               {busy ? t("setupWorking") : isLast ? t("setupBrowseReady") : t("setupContinue")}
             </PrimaryAction>

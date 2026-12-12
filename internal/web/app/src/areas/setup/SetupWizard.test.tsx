@@ -154,6 +154,33 @@ describe("SetupWizard folder picker", () => {
   });
 });
 
+describe("SetupWizard library skip (CORE-4048)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("finishes setup without creating a Library when the step is skipped", async () => {
+    mocks.bootstrapResume.mockResolvedValue({
+      alreadyBootstrapped: true,
+      state: { complete: false, pluginsActivated: true },
+    });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const user = userEvent.setup();
+    renderSetupWizard();
+
+    await screen.findByRole("heading", { name: "Create your first Library" });
+    await user.click(
+      screen.getByRole("button", { name: "Skip, add a Library later in the Console" }),
+    );
+
+    expect(mocks.createFirstLibrary).not.toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+});
+
 const FIRST_PARTY_PLUGINS = [
   { id: "filmtv", displayName: "Film & TV" },
   { id: "music", displayName: "Music" },

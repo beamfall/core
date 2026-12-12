@@ -1,5 +1,6 @@
 export const setupLibraryStrings = {
   en: {
+    setupLibrarySkip: "Skip, add a Library later in the Console",
     setupLibraryTitle: "Create your first Library",
     setupLibraryLead:
       "Pick a folder and say what's in it. Films and TV Shows use the Film & TV plugin.",
@@ -30,6 +31,7 @@ export const setupLibraryStrings = {
     setupPluginsEmpty: "No plugins are installed.",
   },
   fr: {
+    setupLibrarySkip: "Passer, ajouter une bibliothèque plus tard dans la Console",
     setupLibraryTitle: "Créer votre première bibliothèque",
     setupLibraryLead:
       "Choisissez un dossier et dites ce qu’il contient. Films et Séries TV utilisent le plugin Films et TV.",
@@ -62,6 +64,7 @@ export const setupLibraryStrings = {
     setupPluginsEmpty: "Aucun plugin n’est installé.",
   },
   de: {
+    setupLibrarySkip: "Überspringen, eine Bibliothek später in der Konsole hinzufügen",
     setupLibraryTitle: "Erste Bibliothek erstellen",
     setupLibraryLead:
       "Wähle einen Ordner und sag, was darin liegt. Filme und Serien nutzen das Film-&-TV-Plugin.",
@@ -93,6 +96,7 @@ export const setupLibraryStrings = {
     setupPluginsEmpty: "Es sind keine Plugins installiert.",
   },
   es: {
+    setupLibrarySkip: "Omitir, añadir una biblioteca más tarde en la Consola",
     setupLibraryTitle: "Crea tu primera biblioteca",
     setupLibraryLead:
       "Elige una carpeta e indica qué contiene. Películas y Series usan el plugin de Cine y TV.",
@@ -124,6 +128,7 @@ export const setupLibraryStrings = {
     setupPluginsEmpty: "No hay plugins instalados.",
   },
   pt: {
+    setupLibrarySkip: "Ignorar, adicionar uma biblioteca mais tarde no Console",
     setupLibraryTitle: "Crie sua primeira biblioteca",
     setupLibraryLead:
       "Escolha uma pasta e diga o que há nela. Filmes e Séries usam o plugin Cinema e TV.",
