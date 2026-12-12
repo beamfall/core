@@ -4736,7 +4736,7 @@ func (h *Handler) searchEntities(ctx context.Context, scope auth.Scope, req requ
 	if err != nil {
 		return nil, err
 	}
-	items, err := h.store.SearchEntities(ctx, scope.LibraryFilter(), text, 50)
+	items, err := h.store.SearchBrowsableEntities(ctx, scope.LibraryFilter(), text, 50, h.entityBrowseRules)
 	if err != nil {
 		return nil, err
 	}

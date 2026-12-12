@@ -1,6 +1,10 @@
 package store
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+)
 
 // EntityBrowseSource matches an incoming relation from an Entity of FromKind,
 // or, when FromKind is empty, an outgoing relation to Media. ExcludeMediaRelation
@@ -75,4 +79,33 @@ func entityBrowseSourceSQL(sources []EntityBrowseSource) (string, []any) {
 		clauses = append(clauses, clause+`)`)
 	}
 	return `(` + strings.Join(clauses, ` OR `) + `)`, args
+}
+
+// entitySearchBrowseSQL restricts Entity search over one plane's Libraries
+// by each Library plugin's browse rules, applied only to the Entity kinds a
+// rule names, so search hides what Library browse hides (CORE-4471).
+// Libraries without a plugin or a rule keep their existing eligibility.
+func entitySearchBrowseSQL(rules map[string]map[string][]EntityBrowseSource, pluginOf map[LibraryID]string, ids []LibraryID) (string, []any) {
+	byPlugin := map[string][]LibraryID{}
+	for _, id := range ids {
+		if pluginID := pluginOf[id]; len(rules[pluginID]) > 0 {
+			byPlugin[pluginID] = append(byPlugin[pluginID], id)
+		}
+	}
+	var clause strings.Builder
+	var args []any
+	for _, pluginID := range slices.Sorted(maps.Keys(byPlugin)) {
+		libraries, libraryArgs := libraryIDPlaceholders(byPlugin[pluginID])
+		for _, kind := range slices.Sorted(maps.Keys(rules[pluginID])) {
+			predicate, sourceArgs := entityBrowseSourceSQL(rules[pluginID][kind])
+			if predicate == "" {
+				continue
+			}
+			clause.WriteString(` AND (e.library_id NOT IN (` + libraries + `) OR e.kind IS NOT ? OR ` + predicate + `)`)
+			args = append(args, libraryArgs...)
+			args = append(args, kind)
+			args = append(args, sourceArgs...)
+		}
+	}
+	return clause.String(), args
 }

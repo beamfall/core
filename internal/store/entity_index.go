@@ -570,6 +570,15 @@ func (s *Store) entitySearchTextLocked(entity Entity) string {
 // matched as a prefix of each word so type-ahead search works. limit ≤ 0
 // means the default 50.
 func (s *Store) SearchEntities(ctx context.Context, filter LibraryFilter, query string, limit int) ([]SourceItem, error) {
+	return s.SearchBrowsableEntities(ctx, filter, query, limit, nil)
+}
+
+// SearchBrowsableEntities is SearchEntities restricted by each Library
+// plugin's browse rules, keyed by plugin ID and Entity kind as
+// SourceQuery.EntityBrowseRules: an Entity Library browse hides, such as an
+// artist whose only credit is a track-level combined credit, is not matched
+// either (CORE-4471).
+func (s *Store) SearchBrowsableEntities(ctx context.Context, filter LibraryFilter, query string, limit int, rules map[string]map[string][]EntityBrowseSource) ([]SourceItem, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return []SourceItem{}, nil
@@ -608,7 +617,17 @@ func (s *Store) SearchEntities(ctx context.Context, filter LibraryFilter, query 
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.fuzzySearchEntitiesLocked(ctx, visible, restricted, hidden, query, limit, "", nil)
+	var browse func([]LibraryID) (string, []any)
+	if len(rules) > 0 {
+		pluginOf := map[LibraryID]string{}
+		for _, library := range visibleLibraries {
+			if library.PluginID != nil {
+				pluginOf[library.ID] = *library.PluginID
+			}
+		}
+		browse = func(ids []LibraryID) (string, []any) { return entitySearchBrowseSQL(rules, pluginOf, ids) }
+	}
+	items, err := s.fuzzySearchEntitiesLocked(ctx, visible, restricted, hidden, browse, query, limit, "", nil)
 	if err != nil {
 		return nil, err
 	}
