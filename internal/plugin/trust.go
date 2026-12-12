@@ -52,6 +52,24 @@ type PluginTrustRoots struct {
 	FirstPartyAuthorKeyIDs map[string]struct{}
 }
 
+// ErrMultiVersionRegistryRoot is returned by PluginTrustRoots.Validate when a
+// registry root binds more than one checks version.
+var ErrMultiVersionRegistryRoot = errors.New("plugin trust registry root binds more than one checks version")
+
+// Validate rejects a root set AssessArtifactTrust would always refuse: a
+// registry root binds at most one checks version, because the v1 countersignature
+// does not cover checks_version. Loaders call it up front so the failure surfaces
+// at load rather than at the first assessment; the assess-path check remains as
+// defense in depth.
+func (r PluginTrustRoots) Validate() error {
+	for keyID, registry := range r.Registries {
+		if len(registry.ChecksVersions) > 1 {
+			return fmt.Errorf("%w: registry %q binds %d", ErrMultiVersionRegistryRoot, keyID, len(registry.ChecksVersions))
+		}
+	}
+	return nil
+}
+
 // RegistryTrustRoot binds a registry identity and its accepted checks
 // versions to one release-bundled verification key.
 type RegistryTrustRoot struct {
