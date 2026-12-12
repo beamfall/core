@@ -1173,7 +1173,7 @@ func TestRetentionSweepReconcilesSeenPathsAndKeepsNewestEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), discardLogger())
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, discardLogger())
 
 	ids, err := st.MediaIDsByExternalID(ctx, "feed-guid", "guid-old")
 	if err != nil {
@@ -1218,7 +1218,7 @@ func TestRetentionSweepDeleteAfterPlayedRequiresAllFollowersAndSkipsFavorites(t 
 		t.Fatal(err)
 	}
 
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), discardLogger())
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, discardLogger())
 
 	trashed, err := st.TrashedMediaList(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
 	if err != nil {
@@ -1256,7 +1256,7 @@ func TestRetentionSweepSkipsWhenTrashDisabled(t *testing.T) {
 
 	var logBuf strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), logger)
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, logger)
 
 	trashed, err := st.TrashedMediaList(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
 	if err != nil {
@@ -1301,7 +1301,7 @@ func TestRetentionSweepLogsManagedFileTrashFailure(t *testing.T) {
 
 	var logBuf strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-	runRetentionPurge(context.Background(), st, artwork.NewService(st, nil, t.TempDir()), logger)
+	runRetentionPurge(context.Background(), st, artwork.NewService(st, nil, t.TempDir()), nil, logger)
 
 	if got := strings.Count(logBuf.String(), "managed file trash purge failed"); got != 1 {
 		t.Fatalf("managed-file trash purge failure log lines = %d, want exactly 1; log:\n%s", got, logBuf.String())
@@ -1324,7 +1324,7 @@ func TestExpiredTrashPurgeSkipsWithTrashDisabled(t *testing.T) {
 	}
 	storetest.BackdateTrashedMedia(t, dataDir, older, time.Now().UTC().Add(-store.TrashRetention-time.Hour))
 
-	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), discardLogger())
+	runRetentionPurge(ctx, st, artwork.NewService(st, nil, t.TempDir()), nil, discardLogger())
 
 	trashed, err := st.TrashedMediaList(ctx, filter)
 	if err != nil {
@@ -1364,7 +1364,7 @@ func TestRetentionPurgeReconcilesCandidatePreviewCache(t *testing.T) {
 	}
 	storetest.BackdateTrashedMedia(t, dataDir, "media-alpha", time.Now().UTC().Add(-store.TrashRetention-time.Hour))
 
-	runRetentionPurge(ctx, st, art, discardLogger())
+	runRetentionPurge(ctx, st, art, nil, discardLogger())
 
 	if _, err := os.Stat(purgedPreview); !os.IsNotExist(err) {
 		t.Fatalf("purged candidate preview still on disk (%v): %s", err, purgedPreview)
@@ -1402,7 +1402,7 @@ func TestRetentionPurgeRemovesPurgedMediaArtwork(t *testing.T) {
 	}
 	storetest.BackdateTrashedMedia(t, dataDir, "media-alpha", time.Now().UTC().Add(-store.TrashRetention-time.Hour))
 
-	runRetentionPurge(ctx, st, art, discardLogger())
+	runRetentionPurge(ctx, st, art, nil, discardLogger())
 
 	if _, err := os.Stat(filepath.Dir(posters["media-alpha"])); !os.IsNotExist(err) {
 		t.Fatalf("purged Media artwork still on disk (%v): %s", err, posters["media-alpha"])

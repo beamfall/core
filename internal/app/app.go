@@ -822,7 +822,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return result, err
 	})
 	jobRegistry.Register(hydrationTagBackfillKind, governedSweep(resourceGovernor, logger, hydrationTagBackfillHandler(st, metadataHydrators, ffmpegRunner, logger)))
-	jobRegistry.Register(retentionSweepJobKind, retentionSweepHandler(st, artworkService, logger))
+	// The managed subtitle store exists once the media handler is built; the
+	// retention sweep and the Media purge observer reach it through this holder.
+	managedSubtitles := &managedSubtitleMaintenance{}
+	jobRegistry.Register(retentionSweepJobKind, retentionSweepHandler(st, artworkService, managedSubtitles, logger))
 	// Subtitle offset-nudge sweep. Nudge rows are keyed on a
 	// subtitle track's byte fingerprint, so a row whose track no longer exists can
 	// never match a lookup again; without this sweep they accumulate for the life
@@ -1076,6 +1079,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	managedSubtitles.handler.Store(mediaHTTP)
 	mediaHTTP.SetSelectors(partSelectors)
 	mediaHTTP.SetAssets(assetService)
 	mediaHTTP.SetSubtitles(ffmpegRunner, filepath.Join(cfg.DataDir, "subtitles"))
@@ -1288,6 +1292,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	st.SetEncryptedLibraryKeyEraser(libraryKeyEraser{manager: libEncryptManager})
 	// Its managed downloaded subtitles go too (CORE-3103); the rewrap keeps
 	// those, so that purger is installed here only.
+	st.SetEncryptedConversionCleaners(managedSubtitles)
 	st.SetEncryptedLibraryDerivativePurgers(mediaHTTP, managedSubtitlePurger{subtitles: mediaHTTP}, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}, encryptedAssetPurger{assets: assetService, libraries: st, logger: logger})
 	if err := st.CompletePendingLibraryPurges(ctx); err != nil {
 		logger.Warn("encrypted-library purge teardown incomplete; the retention sweep retries it", "error", err)
@@ -1631,7 +1636,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		ArtworkCandidateFetcher:      scrapeEngine,
 		ArtworkCandidateImporter:     artworkService,
 		ScanObserver:                 scanObserverAdapter{service: watcherService},
-		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders},
+		LibraryMutationObserver:      libraryMutationObserver{store: st, managedSubtitles: managedSubtitles, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders},
 		ScheduleUpdater:              scheduleService,
 		JobRunner:                    jobRegistry,
 		PlaybackCache:                graphPlaybackCache,
@@ -3356,7 +3361,7 @@ func trashDisabledConfirmationRequired(skipped bool, err error) bool {
 // trash entries past the window (hard invariant 6 — destruction stays
 // recoverable until then), then Entities orphaned by purged Media, plus their
 // artwork files. Failures are logged, never fatal.
-func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Service, logger *slog.Logger) {
+func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Service, managedSubtitles *managedSubtitleMaintenance, logger *slog.Logger) {
 	if resolved, skippedBlank, err := st.ReconcileSubscriptionSeenEntries(ctx); err != nil {
 		logger.Warn("subscription seen-entry reconciliation failed", "error", err)
 	} else {
@@ -3397,6 +3402,7 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 	// Purged Media take their generated artwork with them, a failure part-way
 	// included (CORE-1281).
 	removePurgedMediaArtwork(ctx, st, art, logger, purged)
+	managedSubtitles.sweep(ctx, logger)
 	if trashDisabledConfirmationRequired(skipped, err) {
 		trashPurgeSkipped = true
 		logger.Info("trash purge skipped: confirmation required", "reason", "trash disabled", "skips", st.TrashDisabledSweepSkips())
@@ -3464,9 +3470,9 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 	}
 }
 
-func retentionSweepHandler(st *store.Store, art *artwork.Service, logger *slog.Logger) jobs.Handler {
+func retentionSweepHandler(st *store.Store, art *artwork.Service, managedSubtitles *managedSubtitleMaintenance, logger *slog.Logger) jobs.Handler {
 	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
-		runRetentionPurge(ctx, st, art, logger)
+		runRetentionPurge(ctx, st, art, managedSubtitles, logger)
 		return jobs.Result{}, nil
 	}
 }
@@ -5498,14 +5504,15 @@ func envEnabled(name string) bool {
 }
 
 type libraryMutationObserver struct {
-	store      *store.Store
-	watcher    *watcher.Service
-	schedule   *schedulepkg.Service
-	precompute *libraryPrecomputeSchedules
-	artwork    *artwork.Service
-	wake       *jobWake
-	logger     *slog.Logger
-	liveGuide  liveGuideProviders
+	store            *store.Store
+	managedSubtitles *managedSubtitleMaintenance
+	watcher          *watcher.Service
+	schedule         *schedulepkg.Service
+	precompute       *libraryPrecomputeSchedules
+	artwork          *artwork.Service
+	wake             *jobWake
+	logger           *slog.Logger
+	liveGuide        liveGuideProviders
 }
 
 func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID store.LibraryID, roots []string) {
@@ -5603,6 +5610,7 @@ func (o libraryMutationObserver) LibraryPurged(ctx context.Context, purge store.
 // (CORE-1281).
 func (o libraryMutationObserver) MediaPurged(ctx context.Context, ids []store.MediaID) {
 	removePurgedMediaArtwork(ctx, o.store, o.artwork, o.logger, ids)
+	o.managedSubtitles.sweep(ctx, o.logger)
 }
 
 // removePurgedMediaArtwork deletes the server-generated artwork directory of
@@ -5676,6 +5684,42 @@ func transcodeCapSource(stored store.TranscodeConfig, envCap int) string {
 // directory (CORE-3103).
 func managedSubtitleDir(dataDir string) string {
 	return filepath.Join(dataDir, "managed-subtitles")
+}
+
+// managedSubtitleMaintenance keeps the managed subtitle store in step with the
+// catalog (CORE-4480): it sweeps members whose Media was deleted, and removes
+// the plaintext members of a Library that has just become Encrypted. The
+// handler is set once the media handler is built; until then, and on a nil
+// receiver, every method is a no-op.
+type managedSubtitleMaintenance struct {
+	handler atomic.Pointer[mediahttp.Handler]
+}
+
+// sweep logs a failed sweep; the next Media purge or retention sweep retries it.
+func (m *managedSubtitleMaintenance) sweep(ctx context.Context, logger *slog.Logger) {
+	if m == nil {
+		return
+	}
+	h := m.handler.Load()
+	if h == nil {
+		return
+	}
+	if err := h.SweepManagedSubtitles(ctx, libencrypt.HasObjectHeader); err != nil {
+		logger.Warn("managed subtitle sweep failed", "error", err)
+	}
+}
+
+// CleanEncryptedConversion removes the plaintext managed subtitles of a
+// Library that has just become Encrypted, so none survives the conversion.
+func (m *managedSubtitleMaintenance) CleanEncryptedConversion(_ context.Context, libraryID store.LibraryID) error {
+	if m == nil {
+		return nil
+	}
+	h := m.handler.Load()
+	if h == nil {
+		return nil
+	}
+	return h.RemovePlaintextManagedSubtitles(libraryID, libencrypt.HasObjectHeader)
 }
 
 // managedSubtitlePurger removes a purged Library's managed downloaded

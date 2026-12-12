@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/beamfall/core/internal/playback/subtitleingest"
@@ -271,6 +272,86 @@ func (h *Handler) removeManagedSubtitle(libraryID store.LibraryID, name string) 
 		return err
 	}
 	return nil
+}
+
+// RemovePlaintextManagedSubtitles removes every member of a Library that has
+// just become Encrypted and carries no libencrypt object header, so no
+// plaintext copy of a managed subtitle survives the conversion (CORE-4480).
+// It waits for an in-flight download, which may have written plaintext just
+// before the Library flipped. The sweep and the unseal reconcile repeat it
+// if the process dies before this runs.
+func (h *Handler) RemovePlaintextManagedSubtitles(libraryID store.LibraryID, isCiphertext func(io.Reader) (bool, error)) error {
+	h.managedSubtitleMu.Lock()
+	defer h.managedSubtitleMu.Unlock()
+	return h.ReconcileManagedSubtitles(libraryID, isCiphertext)
+}
+
+// SweepManagedSubtitles reconciles every Library's managed directory with the
+// rows that name its members (CORE-4480). Deleting Media cascades its rows
+// away but leaves the member files, so a member no row names is removed. An
+// Encrypted Library's plaintext member is removed whether or not the Library
+// is unsealed, which finishes a conversion a crash interrupted. A Library whose
+// rows cannot be listed (Sealed, or its plane disabled) keeps every member:
+// nothing is deleted without proof that it is orphaned.
+func (h *Handler) SweepManagedSubtitles(ctx context.Context, isCiphertext func(io.Reader) (bool, error)) error {
+	if h.managedSubtitleDir == "" || isCiphertext == nil {
+		return nil
+	}
+	libraries, err := h.store.Libraries(ctx, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil {
+		return err
+	}
+	h.managedSubtitleMu.Lock()
+	defer h.managedSubtitleMu.Unlock()
+	var joined error
+	for _, library := range libraries {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(joined, err)
+		}
+		if library.Encrypted {
+			joined = errors.Join(joined, h.ReconcileManagedSubtitles(library.ID, isCiphertext))
+		}
+		names, err := h.store.ManagedSidecarNames(ctx, library.ID)
+		if err != nil {
+			continue
+		}
+		joined = errors.Join(joined, h.removeUnnamedManagedSubtitles(library.ID, names))
+	}
+	return joined
+}
+
+// removeUnnamedManagedSubtitles removes the validly named regular members of
+// one Library's directory that keep is missing. Other entries are left to the
+// unseal reconcile.
+func (h *Handler) removeUnnamedManagedSubtitles(libraryID store.LibraryID, keep []string) error {
+	root, err := h.openManagedRoot()
+	if err != nil || root == nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := root.OpenRoot(managedSubtitleLibraryRel(libraryID))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	var joined error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !validManagedSubtitleName(name) || slices.Contains(keep, name) {
+			continue
+		}
+		if err := dir.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			joined = errors.Join(joined, err)
+		}
+	}
+	return joined
 }
 
 // ReconcileManagedSubtitles is the unseal-time sweep of an Encrypted Library's

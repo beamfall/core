@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -371,5 +372,112 @@ func TestPurgeManagedSubtitlesRemovesOnlyThatLibrary(t *testing.T) {
 	}
 	if err := h.PurgeManagedSubtitles(context.Background(), "lib"); err != nil {
 		t.Fatalf("second purge: %v", err)
+	}
+}
+
+// Deleting Media cascades its sidecar rows away but not the member files; the
+// sweep removes exactly the members no row names (CORE-4480).
+func TestSweepManagedSubtitlesRemovesMembersOfDeletedMedia(t *testing.T) {
+	f, _, managedRoot, _ := newManagedSubtitleFixture(t)
+	ctx := context.Background()
+	if err := f.store.SetLibraryBacking(ctx, "library-local", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec, body := downloadManaged(t, f); rec.Code != http.StatusOK || body["managed"] != true {
+		t.Fatalf("status = %d body = %s, want 200 managed", rec.Code, rec.Body)
+	}
+	kept := managedFiles(t, managedRoot)
+	if len(kept) != 1 {
+		t.Fatalf("managed store = %v, want the one download", kept)
+	}
+	if err := f.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+		t.Fatal(err)
+	}
+	if got := managedFiles(t, managedRoot); len(got) != 1 {
+		t.Fatalf("sweep removed a named member: %v", got)
+	}
+
+	// A member written without a row is an orphan, and so is one whose Media
+	// was purged.
+	if _, err := f.handler.writeManagedSubtitle("library-local", false, []byte(sampleDownloadedSRT)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+		t.Fatal(err)
+	}
+	if got := managedFiles(t, managedRoot); len(got) != 1 || got[0] != kept[0] {
+		t.Fatalf("after orphan sweep = %v, want only %v", got, kept)
+	}
+
+	if err := f.store.SetLibraryBacking(ctx, "library-local", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.TrashMedia(ctx, f.episodes[0], store.LibraryFilter{AllLibraries: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.PurgeTrashedMediaBefore(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := managedFiles(t, managedRoot); len(got) != 1 {
+		t.Fatalf("purge alone removed the member: %v", got)
+	}
+	if err := f.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+		t.Fatal(err)
+	}
+	if got := managedFiles(t, managedRoot); len(got) != 0 {
+		t.Fatalf("member of purged Media remains: %v", got)
+	}
+}
+
+type managedConversionCleaner struct{ h *Handler }
+
+func (c managedConversionCleaner) CleanEncryptedConversion(_ context.Context, id store.LibraryID) error {
+	return c.h.RemovePlaintextManagedSubtitles(id, fakeIsCiphertext)
+}
+
+// A Library that becomes Encrypted keeps no plaintext managed subtitle, and a
+// conversion interrupted before the cleanup is finished by the sweep, which
+// never touches a sealed member it cannot list rows for.
+func TestEncryptedConversionRemovesPlaintextManagedSubtitles(t *testing.T) {
+	ctx := context.Background()
+
+	f, _, managedRoot, _ := newManagedSubtitleFixture(t)
+	if err := f.store.SetLibraryBacking(ctx, "library-local", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := downloadManaged(t, f); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	f.store.SetEncryptedConversionCleaners(managedConversionCleaner{f.handler})
+	if err := f.store.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := managedFiles(t, managedRoot); len(got) != 0 {
+		t.Fatalf("plaintext survived the conversion: %v", got)
+	}
+
+	// Crash before the cleanup: no cleaner ran, so the plaintext member is
+	// still on disk beside a sealed one. The sweep removes only the plaintext.
+	g, _, root, _ := newManagedSubtitleFixture(t)
+	cipher := &fakeObjectCipher{}
+	g.handler.SetEncryptedBytes(cipher)
+	g.handler.SetEncryptedSubtitles(nil, cipher)
+	plain, err := g.handler.writeManagedSubtitle("library-local", false, []byte(sampleDownloadedSRT))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := g.handler.writeManagedSubtitle("library-local", true, []byte(sampleDownloadedSRT))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.store.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.handler.SweepManagedSubtitles(ctx, fakeIsCiphertext); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := g.handler.ManagedSubtitleDir("library-local")
+	if names := dirNames(t, dir); len(names) != 1 || names[0] != sealed {
+		t.Fatalf("after sweep = %v, want only the sealed member (plaintext %s); store %v", names, plain, managedFiles(t, root))
 	}
 }

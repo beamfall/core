@@ -41,20 +41,23 @@ type Handler struct {
 	subtitles             SubtitleConverter
 	subtitleDir           string
 	managedSubtitleDir    string
-	subtitleJobs          subtitleJobs
-	subtitleWait          time.Duration
-	encryptedSubtitles    EncryptedSubtitleExtractor
-	encryptedObjects      EncryptedObjectWriter
-	hotSegments           *hotSegmentCache
-	sealed                SealedPredicate
-	liveRevocation        func(store.LibraryID) <-chan struct{}
-	encryptedBytes        EncryptedByteDecryptor
-	mediaResolver         func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
-	subtitleSearch        SubtitleSearcher
-	selectors             *playback.SelectorService
-	proxyArchiveRoot      string
-	renditionUseMu        sync.Mutex
-	renditionUseAt        map[store.PlaybackRenditionID]time.Time
+	// managedSubtitleMu keeps a download's member write and row record atomic
+	// against the sweeps, which delete members that no row names.
+	managedSubtitleMu  sync.RWMutex
+	subtitleJobs       subtitleJobs
+	subtitleWait       time.Duration
+	encryptedSubtitles EncryptedSubtitleExtractor
+	encryptedObjects   EncryptedObjectWriter
+	hotSegments        *hotSegmentCache
+	sealed             SealedPredicate
+	liveRevocation     func(store.LibraryID) <-chan struct{}
+	encryptedBytes     EncryptedByteDecryptor
+	mediaResolver      func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
+	subtitleSearch     SubtitleSearcher
+	selectors          *playback.SelectorService
+	proxyArchiveRoot   string
+	renditionUseMu     sync.Mutex
+	renditionUseAt     map[store.PlaybackRenditionID]time.Time
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area

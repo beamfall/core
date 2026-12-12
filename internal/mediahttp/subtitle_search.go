@@ -285,6 +285,8 @@ func (h *Handler) downloadToManagedStore(r *http.Request, target subtitleSearchT
 	if !h.managedSubtitlesAvailable(library.Encrypted) {
 		return "", http.StatusConflict
 	}
+	h.managedSubtitleMu.RLock()
+	defer h.managedSubtitleMu.RUnlock()
 	name, err := h.writeManagedSubtitle(library.ID, library.Encrypted, body)
 	if err != nil {
 		slog.Error("managed subtitle write failed", "media", target.media.ID, "error", err)

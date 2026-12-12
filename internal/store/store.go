@@ -1323,6 +1323,10 @@ type Store struct {
 	// encrypted Library's regenerable derivative ciphertext (CORE-2057).
 	// Guarded by mu; called only with mu released.
 	encDerivativePurgers []EncryptedLibraryDerivativePurger
+	// encConversionCleaners remove plaintext a Library left outside its
+	// protected plane once it becomes Encrypted (CORE-4480). Guarded by mu;
+	// called only with mu released.
+	encConversionCleaners []EncryptedConversionCleaner
 	// liveRenditionGenerations names the playback rendition generations this
 	// process has started and not yet published or failed. The stale-generation
 	// sweep fails every other generating row: those runs died with an earlier
@@ -2812,14 +2816,34 @@ func (s *Store) SetLibraryAIIndexing(ctx context.Context, id LibraryID, enabled 
 // sealing here (those are ENC-2/ENC-3). Operator-only; the graph layer gates
 // the call.
 func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, encrypted bool) error {
+	committed, err := s.setLibraryBacking(ctx, id, custodial, encrypted)
+	if !committed || !encrypted {
+		return err
+	}
+	// The Library is Encrypted from here on, so a cleanup failure is
+	// reported without undoing it: a retry, the managed-subtitle sweep and
+	// the unseal reconcile finish the removal. Cleaners run with no store
+	// lock because they may wait on a download that is itself using the store.
+	s.mu.RLock()
+	cleaners := slices.Clone(s.encConversionCleaners)
+	s.mu.RUnlock()
+	for _, cleaner := range cleaners {
+		err = errors.Join(err, cleaner.CleanEncryptedConversion(context.WithoutCancel(ctx), id))
+	}
+	return err
+}
+
+// setLibraryBacking is SetLibraryBacking's write. committed reports whether
+// the Library row changed.
+func (s *Store) setLibraryBacking(ctx context.Context, id LibraryID, custodial, encrypted bool) (committed bool, err error) {
 	if id == "" {
-		return errors.New("library ID is required")
+		return false, errors.New("library ID is required")
 	}
 	s.artworkBackingMu.Lock()
 	defer s.artworkBackingMu.Unlock()
 	if encrypted {
 		if err := s.finishArtworkPublications(ctx, id); err != nil {
-			return fmt.Errorf("reconciling artwork publications: %w", err)
+			return false, fmt.Errorf("reconciling artwork publications: %w", err)
 		}
 	}
 	// The write lock also excludes uploaded candidate previews, which hold
@@ -2827,28 +2851,28 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
-		return err
+		return false, err
 	}
 	if !encrypted {
 		var wasEncrypted int
 		err := s.catalogR.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ?", id).Scan(&wasEncrypted)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ValidationError("library not found")
+			return false, ValidationError("library not found")
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		// A failed or interrupted purge must not become visible when an
 		// operator backs out of an encryption change.
 		if wasEncrypted != 0 {
 			if err := s.reconcileArtworkCandidatePreviewsLocked(ctx); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	if !encrypted {
@@ -2859,45 +2883,45 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 				refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
 			WHERE library_id = ? AND EXISTS (SELECT 1 FROM library WHERE id = ? AND encrypted = 1)
 		`, s.now().UnixMilli(), id, id); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if encrypted {
 		live, err := liveSourcesExistTx(ctx, tx, id)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if live {
-			return ErrEncryptedLiveLibrary
+			return false, ErrEncryptedLiveLibrary
 		}
 	}
 	result, err := tx.ExecContext(ctx,
 		"UPDATE library SET custodial = ?, encrypted = ? WHERE id = ?",
 		boolToInt(custodial), boolToInt(encrypted), id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if affected == 0 {
-		return ValidationError("library not found")
+		return false, ValidationError("library not found")
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return false, err
 	}
 	if encrypted {
 		// Backing is durable before disposable caches and plaintext upload
 		// and feed download staging are removed. A retry, startup or the
 		// periodic sweeps reconcile again if this process is interrupted here.
-		return errors.Join(
+		return true, errors.Join(
 			s.reconcileArtworkCandidatePreviewsLocked(context.WithoutCancel(ctx)),
 			s.discardEncryptedMediaUploadStagingLocked(context.WithoutCancel(ctx)),
 			s.discardEncryptedLibrarySubscriptionStagingLocked(context.WithoutCancel(ctx), id),
 		)
 	}
-	return nil
+	return true, nil
 }
 
 // UpdateLibraryRestricted toggles a Library's restriction flag. The

@@ -37,10 +37,11 @@ deletes the member once no row names it. A missing name answers 404. Every downl
 
 ## Known limits and follow-ups
 
-- A plain Library made Encrypted later keeps its plaintext managed members until the first unseal
-  reconcile removes them; their rows then point at nothing and read as missing tracks. Moving them
-  under the new key needs the conversion flow and is a follow-up.
-- Deleting a Media leaves its managed rows and members; the purge of the whole Library removes
-  them. An orphan sweep is a follow-up.
-- Backups do not copy `<data-dir>/managed-subtitles`.
+- A plain Library made Encrypted later has its plaintext managed members removed when the
+  conversion commits (CORE-4480); a sweep and the unseal reconcile finish it after a crash. Their
+  rows then point at nothing and read as missing tracks. Moving them under the new key is a
+  follow-up.
+- Deleting a Media cascades its managed rows away; the retention sweep and the Media purge remove
+  the members no row names (CORE-4480). A Sealed Library is skipped until it unseals.
+- Backups copy `<data-dir>/managed-subtitles` with its 0600 modes (CORE-4479).
 - Web: a remove action and the activity label for `subtitle.remove`.
