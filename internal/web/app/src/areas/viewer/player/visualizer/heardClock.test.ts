@@ -16,7 +16,9 @@ describe("HeardClock", () => {
       const heard = clock.update(quantised(1 + wall / 1000), wall, 1, false);
       if (i > 60) {
         expect(heard - previous).toBeGreaterThanOrEqual(0);
-        expect(Math.abs(heard - previous - frame / 1000)).toBeLessThan((frame / 1000) * 0.02 + 1e-9);
+        expect(Math.abs(heard - previous - frame / 1000)).toBeLessThan(
+          (frame / 1000) * 0.02 + 1e-9,
+        );
       }
       previous = heard;
     }
