@@ -136,7 +136,8 @@ export function useLongPauseSkip(
         const gained = video.currentTime - jumpFrom;
         // A listener scrub past the span while the automatic jump was pending
         // is theirs, not time saved.
-        const scrubbed = jumped !== null && video.currentTime > jumped.end + SCRUB_TOLERANCE_SECONDS;
+        const scrubbed =
+          jumped !== null && video.currentTime > jumped.end + SCRUB_TOLERANCE_SECONDS;
         if (scrubbed) jumped = null;
         else if (gained > 0) setSaved((total) => total + gained);
         jumpFrom = null;

@@ -111,7 +111,8 @@ export const settingsHelp2Strings = {
     sonicAnalysisLabel: "Musik auf ähnliche Titel analysieren",
     sonicAnalysisTip:
       "Analysiert die Musik dieser Mediathek auf diesem Server, damit Beamfall ähnliche Titel vorschlagen kann. Läuft nach einem Scan im Hintergrund und braucht CPU.",
-    sonicAnalysisUnavailable: "Auf diesem Server nicht verfügbar: Es ist kein Analysator installiert.",
+    sonicAnalysisUnavailable:
+      "Auf diesem Server nicht verfügbar: Es ist kein Analysator installiert.",
     stripPhotoMetadata: "Foto-Metadaten entfernen",
     stripPhotoMetadataHelp:
       "Entfernt Standort, Kamera und weitere Angaben aus Fotos, wenn sie angezeigt oder heruntergeladen werden. Dateien auf dem Datenträger bleiben unverändert.",

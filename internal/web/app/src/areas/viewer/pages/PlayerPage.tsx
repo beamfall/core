@@ -2171,20 +2171,20 @@ function FeaturePlayer({
   const queueFailureNotice = (queueReady || (docked && queueReadFailed)) &&
     !musicQueueOpen &&
     (retryAction || queueReadFailed) && (
-    <div
-      className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
-      role="alert"
-    >
-      <span>{t("musicQueueReadFailed")}</span>
-      <button
-        type="button"
-        className="rounded-sm underline underline-offset-2"
-        onClick={retryMusicQueue}
+      <div
+        className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
+        role="alert"
       >
-        {t("tryAgain")}
-      </button>
-    </div>
-  );
+        <span>{t("musicQueueReadFailed")}</span>
+        <button
+          type="button"
+          className="rounded-sm underline underline-offset-2"
+          onClick={retryMusicQueue}
+        >
+          {t("tryAgain")}
+        </button>
+      </div>
+    );
 
   // Docked, the full player stays mounted but hidden, so its media element
   // (and with it playback) outlives the watch route; only the mini player

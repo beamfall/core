@@ -485,7 +485,9 @@ const SONIC_ANALYSIS_ENABLED_QUERY =
   "query SonicAnalysisEnabled { sonicAnalysisEnabled { libraryID enabled available } }";
 
 /** SonicAnalysisEnabled — the per-Library sonic-analysis toggle (CORE-3073). */
-export async function fetchSonicAnalysisEnabled(signal?: AbortSignal): Promise<SonicAnalysisInfo[]> {
+export async function fetchSonicAnalysisEnabled(
+  signal?: AbortSignal,
+): Promise<SonicAnalysisInfo[]> {
   const data = await graphql<{ sonicAnalysisEnabled: SonicAnalysisInfo[] | null }>(
     SONIC_ANALYSIS_ENABLED_QUERY,
     {},

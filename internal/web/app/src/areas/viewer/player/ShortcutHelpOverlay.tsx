@@ -36,7 +36,9 @@ export function ShortcutHelpOverlay({
             </Dialog.Close>
           </div>
           <dl className="bf-shortcut-rows">
-            {SHORTCUT_SHEET.filter((row) => !(audioStage && row.label === "shortcutFullscreen")).map((row) => (
+            {SHORTCUT_SHEET.filter(
+              (row) => !(audioStage && row.label === "shortcutFullscreen"),
+            ).map((row) => (
               <Fragment key={row.label}>
                 <dt>
                   {row.keys.map((key, index) => (

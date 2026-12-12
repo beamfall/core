@@ -19,7 +19,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("useLongPauseSkip (CORE-3153)", () => {
   async function jumpedVideo(url: string) {
-    vi.stubGlobal("fetch", silenceMapResponse({ version: 1, spans: [{ startSeconds: 10, endSeconds: 12 }] }));
+    vi.stubGlobal(
+      "fetch",
+      silenceMapResponse({ version: 1, spans: [{ startSeconds: 10, endSeconds: 12 }] }),
+    );
     const video = makeVideo();
     const hook = renderHook(() => useLongPauseSkip({ current: video }, url, true));
     await waitFor(() => expect(hook.result.current.mapped).toBe(true));
@@ -50,12 +53,16 @@ describe("useLongPauseSkip (CORE-3153)", () => {
 
   it("counts a body that is not a version-1 envelope as not mapped, and a valid empty map as mapped", async () => {
     vi.stubGlobal("fetch", silenceMapResponse({}));
-    const bad = renderHook(() => useLongPauseSkip({ current: makeVideo() }, "/silence-bad.json", true));
+    const bad = renderHook(() =>
+      useLongPauseSkip({ current: makeVideo() }, "/silence-bad.json", true),
+    );
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     expect(bad.result.current.mapped).toBe(false);
 
     vi.stubGlobal("fetch", silenceMapResponse({ version: 1, spans: [] }));
-    const empty = renderHook(() => useLongPauseSkip({ current: makeVideo() }, "/silence-empty.json", true));
+    const empty = renderHook(() =>
+      useLongPauseSkip({ current: makeVideo() }, "/silence-empty.json", true),
+    );
     await waitFor(() => expect(empty.result.current.mapped).toBe(true));
   });
 });

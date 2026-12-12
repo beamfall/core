@@ -631,7 +631,9 @@ function LibraryCard({
                 />
                 <SettingRow
                   label={t("sonicAnalysisLabel")}
-                  help={t(sonicAnalysis.available ? "sonicAnalysisTip" : "sonicAnalysisUnavailable")}
+                  help={t(
+                    sonicAnalysis.available ? "sonicAnalysisTip" : "sonicAnalysisUnavailable",
+                  )}
                   setting="console.libraries.sonicAnalysis"
                   checked={sonicAnalysis.enabled}
                   disabled={!sonicAnalysis.available}
@@ -914,7 +916,9 @@ export function Libraries() {
                 library={library}
                 plugins={pluginList}
                 skipDetectionEnabled={skipDetectionByLibrary.get(library.id) ?? false}
-                sonicAnalysis={sonicByLibrary.get(library.id) ?? { enabled: false, available: false }}
+                sonicAnalysis={
+                  sonicByLibrary.get(library.id) ?? { enabled: false, available: false }
+                }
                 revealed={revealed}
                 watcher={watchers.data?.find((w) => w.libraryID === library.id)}
                 scanSchedule={schedules.data?.find((s) => s.id === `scan:${library.id}`)}
