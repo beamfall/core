@@ -529,7 +529,7 @@ func TestMyDataFullFootprint(t *testing.T) {
 	}
 
 	// The authored Collection row SURVIVES, now disowned.
-	if _, err := st.SmartCollectionByID(ctx, mine.ID); err != nil {
+	if _, err := st.SmartCollectionByID(ctx, mine.ID, false); err != nil {
 		t.Fatalf("authored collection was deleted, not disowned: %v", err)
 	}
 	if _, ok := collectionAuthor(t, st, mine.ID); ok {
@@ -683,7 +683,7 @@ func TestDeleteProfileFootprintOperatorTarget(t *testing.T) {
 		t.Fatalf("target access_grant rows survived operator delete: %d", got)
 	}
 	// Target's server-global Collection + Marker DISOWNED, not deleted.
-	if _, err := st.SmartCollectionByID(ctx, targetCol.ID); err != nil {
+	if _, err := st.SmartCollectionByID(ctx, targetCol.ID, false); err != nil {
 		t.Fatalf("target collection deleted, not disowned: %v", err)
 	}
 	if _, ok := collectionAuthor(t, st, targetCol.ID); ok {

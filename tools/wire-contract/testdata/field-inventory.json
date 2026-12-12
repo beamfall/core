@@ -1092,7 +1092,8 @@
         "libraryID",
         "name",
         "sortExpr",
-        "sourceExpr"
+        "sourceExpr",
+        "trashedAt"
       ]
     },
     {
@@ -1271,7 +1272,8 @@
         "libraryID",
         "name",
         "sortExpr",
-        "sourceExpr"
+        "sourceExpr",
+        "trashedAt"
       ]
     },
     {
@@ -4772,6 +4774,20 @@
       ]
     },
     {
+      "field": "restoresmartcollection",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "createdAt",
+        "id",
+        "libraryID",
+        "name",
+        "sortExpr",
+        "sourceExpr",
+        "trashedAt"
+      ]
+    },
+    {
       "field": "restoretag",
       "effect": "write",
       "tier": "session",
@@ -6495,7 +6511,8 @@
         "libraryID",
         "name",
         "sortExpr",
-        "sourceExpr"
+        "sourceExpr",
+        "trashedAt"
       ]
     },
     {
@@ -7238,7 +7255,8 @@
         "libraryID",
         "name",
         "sortExpr",
-        "sourceExpr"
+        "sourceExpr",
+        "trashedAt"
       ]
     },
     {

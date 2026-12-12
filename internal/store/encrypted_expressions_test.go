@@ -65,7 +65,7 @@ func assertExpressionFixtureReads(t *testing.T, st *Store, fx expressionFixture)
 	if got, err := st.SavedFilterByID(ctx, fx.filter.ID); err != nil || got.Name != fx.filter.Name || got.FilterJSON != fx.filter.FilterJSON || got.ProfileID != fx.filter.ProfileID {
 		t.Fatalf("SavedFilterByID = %+v, %v", got, err)
 	}
-	if got, err := st.SmartCollectionByID(ctx, fx.smart.ID); err != nil || got.Name != fx.smart.Name || got.SourceExpr != fx.smart.SourceExpr || got.SortExpr != fx.smart.SortExpr {
+	if got, err := st.SmartCollectionByID(ctx, fx.smart.ID, false); err != nil || got.Name != fx.smart.Name || got.SourceExpr != fx.smart.SourceExpr || got.SortExpr != fx.smart.SortExpr {
 		t.Fatalf("SmartCollectionByID = %+v, %v", got, err)
 	}
 	if got, err := st.SavedStationByID(ctx, fx.station.ID); err != nil || got.Name != fx.station.Name || got.SeedJSON != fx.station.SeedJSON || got.RulesJSON != fx.station.RulesJSON || got.TuningJSON != fx.station.TuningJSON {
@@ -78,7 +78,7 @@ func assertExpressionFixtureReads(t *testing.T, st *Store, fx expressionFixture)
 	if got, err := st.SavedFilters(ctx, "profile-default", libraryID); err != nil || len(got) != 1 || got[0].ID != fx.filter.ID {
 		t.Fatalf("SavedFilters = %+v, %v", got, err)
 	}
-	if got, err := st.SmartCollections(ctx, libraryID); err != nil || len(got) != 1 || got[0].ID != fx.smart.ID {
+	if got, err := st.SmartCollections(ctx, libraryID, false); err != nil || len(got) != 1 || got[0].ID != fx.smart.ID {
 		t.Fatalf("SmartCollections = %+v, %v", got, err)
 	}
 	if got, err := st.SavedStations(ctx, "profile-default", libraryID); err != nil || len(got) != 1 || got[0].ID != fx.station.ID {
@@ -95,7 +95,7 @@ func assertExpressionFixtureSealed(t *testing.T, st *Store, fx expressionFixture
 	if _, err := st.SavedFilterByID(ctx, fx.filter.ID); !errors.Is(err, ErrSavedFilterNotFound) {
 		t.Fatalf("sealed SavedFilterByID err = %v", err)
 	}
-	if _, err := st.SmartCollectionByID(ctx, fx.smart.ID); !errors.Is(err, ErrSmartCollectionNotFound) {
+	if _, err := st.SmartCollectionByID(ctx, fx.smart.ID, false); !errors.Is(err, ErrSmartCollectionNotFound) {
 		t.Fatalf("sealed SmartCollectionByID err = %v", err)
 	}
 	if _, err := st.SavedStationByID(ctx, fx.station.ID); !errors.Is(err, ErrSavedStationNotFound) {
@@ -108,7 +108,7 @@ func assertExpressionFixtureSealed(t *testing.T, st *Store, fx expressionFixture
 	if got, err := st.SavedFilters(ctx, "profile-default", libraryID); err != nil || len(got) != 0 {
 		t.Fatalf("sealed SavedFilters = %+v, %v", got, err)
 	}
-	if got, err := st.SmartCollections(ctx, libraryID); err != nil || len(got) != 0 {
+	if got, err := st.SmartCollections(ctx, libraryID, false); err != nil || len(got) != 0 {
 		t.Fatalf("sealed SmartCollections = %+v, %v", got, err)
 	}
 	if got, err := st.SavedStations(ctx, "profile-default", libraryID); err != nil || len(got) != 0 {
@@ -321,7 +321,7 @@ func TestEncryptedLibraryUnsealEvacuatesLegacyPlaintextExpressions(t *testing.T)
 	seedLegacyCatalogExpressions(t, st, libraryID, private)
 
 	// Legacy plaintext rows of a sealed Encrypted Library are not served.
-	if _, err := st.SmartCollectionByID(ctx, "smart-legacy"); !errors.Is(err, ErrSmartCollectionNotFound) {
+	if _, err := st.SmartCollectionByID(ctx, "smart-legacy", false); !errors.Is(err, ErrSmartCollectionNotFound) {
 		t.Fatalf("sealed legacy SmartCollectionByID err = %v", err)
 	}
 
@@ -365,7 +365,7 @@ func TestEncryptedLibraryUnsealEvacuatesLegacyPlaintextExpressions(t *testing.T)
 	if !byID["saved-filter-legacy-b"].Pinned || byID["saved-filter-legacy-a"].Pinned || byID["saved-filter-legacy-b"].CreatedAt.UnixMilli() != 20 {
 		t.Fatalf("evacuated filters lost fields: %+v", filters)
 	}
-	smart, err := st.SmartCollectionByID(ctx, "smart-legacy")
+	smart, err := st.SmartCollectionByID(ctx, "smart-legacy", false)
 	if err != nil || !strings.Contains(smart.SourceExpr, private) || !strings.Contains(smart.SortExpr, private) || smart.CreatedAt.UnixMilli() != 30 {
 		t.Fatalf("evacuated SmartCollection = %+v, %v", smart, err)
 	}

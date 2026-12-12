@@ -3,6 +3,7 @@ package graph
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,58 @@ func TestDeleteSmartCollectionRoundTrip(t *testing.T) {
 	_, errs = post(t, handler, deleteBody, authorizeManager)
 	if len(errs) == 0 || !strings.Contains(errs[0].Message, "unknown smart collection") {
 		t.Errorf("re-delete errors = %#v, want unknown smart collection", errs)
+	}
+
+	// CORE-3122: delete trashes; the row lists only with includeTrashed and
+	// restoreSmartCollection brings it back.
+	listIDs := func(includeTrashed bool) map[string]string {
+		t.Helper()
+		body := `{"query":"query L($libraryID:String!,$includeTrashed:Boolean){ smartCollections(libraryID:$libraryID, includeTrashed:$includeTrashed){ id trashedAt } }","variables":{"libraryID":"library-local","includeTrashed":` + strconv.FormatBool(includeTrashed) + `}}`
+		data, errs := post(t, handler, body, authorizeManager)
+		if len(errs) != 0 {
+			t.Fatalf("smartCollections errors = %#v", errs)
+		}
+		var rows []struct {
+			ID        string `json:"id"`
+			TrashedAt string `json:"trashedAt"`
+		}
+		if err := json.Unmarshal(data["smartCollections"], &rows); err != nil {
+			t.Fatalf("decode smartCollections: %v", err)
+		}
+		out := map[string]string{}
+		for _, row := range rows {
+			out[row.ID] = row.TrashedAt
+		}
+		return out
+	}
+	if _, ok := listIDs(false)[created.ID]; ok {
+		t.Fatal("trashed smart collection listed without includeTrashed")
+	}
+	if at, ok := listIDs(true)[created.ID]; !ok || at == "" {
+		t.Fatalf("includeTrashed listing trashedAt = %q (present %v), want stamped", at, ok)
+	}
+	restoreBody := `{"query":"mutation R($id:String!){ restoreSmartCollection(id:$id){ id name trashedAt } }","variables":{"id":"` + created.ID + `"}}`
+	data, errs = post(t, handler, restoreBody, authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("restoreSmartCollection errors = %#v", errs)
+	}
+	var restored struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		TrashedAt string `json:"trashedAt"`
+	}
+	if err := json.Unmarshal(data["restoreSmartCollection"], &restored); err != nil {
+		t.Fatalf("decode restoreSmartCollection: %v", err)
+	}
+	if restored.ID != created.ID || restored.Name != "Temp" || restored.TrashedAt != "" {
+		t.Fatalf("restoreSmartCollection = %+v, want live %q named Temp", restored, created.ID)
+	}
+	if _, ok := listIDs(false)[created.ID]; !ok {
+		t.Fatal("restored smart collection missing from live listing")
+	}
+	_, errs = post(t, handler, restoreBody, authorizeManager)
+	if len(errs) == 0 || !strings.Contains(errs[0].Message, "unknown smart collection") {
+		t.Errorf("re-restore errors = %#v, want unknown smart collection", errs)
 	}
 }
 

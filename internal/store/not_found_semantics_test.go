@@ -25,7 +25,7 @@ func TestSavedFilterReadsReportNotFoundOnlyForMissingRows(t *testing.T) {
 	if _, err := st.DeleteSavedFilter(ctx, "missing"); !errors.Is(err, ErrSavedFilterNotFound) {
 		t.Fatalf("missing saved filter delete = %v, want ErrSavedFilterNotFound", err)
 	}
-	if _, err := st.SmartCollectionByID(ctx, "missing"); !errors.Is(err, ErrSmartCollectionNotFound) {
+	if _, err := st.SmartCollectionByID(ctx, "missing", false); !errors.Is(err, ErrSmartCollectionNotFound) {
 		t.Fatalf("missing smart collection read = %v, want ErrSmartCollectionNotFound", err)
 	}
 	if _, err := st.DeleteSmartCollection(ctx, "missing"); !errors.Is(err, ErrSmartCollectionNotFound) {
@@ -47,7 +47,7 @@ func TestSavedFilterReadsReportNotFoundOnlyForMissingRows(t *testing.T) {
 	requireDatabaseError("saved filter read", err, ErrSavedFilterNotFound)
 	_, err = st.DeleteSavedFilter(ctx, "missing")
 	requireDatabaseError("saved filter delete", err, ErrSavedFilterNotFound)
-	_, err = st.SmartCollectionByID(ctx, "missing")
+	_, err = st.SmartCollectionByID(ctx, "missing", false)
 	requireDatabaseError("smart collection read", err, ErrSmartCollectionNotFound)
 	_, err = st.DeleteSmartCollection(ctx, "missing")
 	requireDatabaseError("smart collection delete", err, ErrSmartCollectionNotFound)

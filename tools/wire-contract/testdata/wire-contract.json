@@ -1648,6 +1648,11 @@
       "tier": "session"
     },
     {
+      "field": "restoresmartcollection",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "restoretag",
       "effect": "write",
       "tier": "session"
@@ -10791,6 +10796,11 @@
         {
           "name": "sourceExpr",
           "kind": "scalar"
+        },
+        {
+          "name": "trashedAt",
+          "kind": "scalar",
+          "optional": true
         }
       ]
     },
@@ -11355,6 +11365,11 @@
         {
           "name": "sourceExpr",
           "kind": "scalar"
+        },
+        {
+          "name": "trashedAt",
+          "kind": "scalar",
+          "optional": true
         }
       ]
     },
@@ -63515,6 +63530,42 @@
       ]
     },
     {
+      "field": "restoresmartcollection",
+      "kind": "object",
+      "children": [
+        {
+          "name": "createdAt",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "name",
+          "kind": "scalar"
+        },
+        {
+          "name": "sortExpr",
+          "kind": "scalar"
+        },
+        {
+          "name": "sourceExpr",
+          "kind": "scalar"
+        },
+        {
+          "name": "trashedAt",
+          "kind": "scalar",
+          "optional": true
+        }
+      ]
+    },
+    {
       "field": "restoretag",
       "kind": "object",
       "children": [
@@ -82079,6 +82130,11 @@
         {
           "name": "sourceExpr",
           "kind": "scalar"
+        },
+        {
+          "name": "trashedAt",
+          "kind": "scalar",
+          "optional": true
         }
       ]
     },
@@ -88056,6 +88112,11 @@
         {
           "name": "sourceExpr",
           "kind": "scalar"
+        },
+        {
+          "name": "trashedAt",
+          "kind": "scalar",
+          "optional": true
         }
       ]
     },

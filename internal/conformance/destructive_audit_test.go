@@ -55,7 +55,6 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"DeleteSavedFilter":                      graphAudit("ActivitySavedFilterDelete"),
 	"DeleteSavedStation":                     graphAudit("ActivitySavedStationDelete"),
 	"DeleteScrobbleLink":                     graphAudit("ActivityScrobbleUnlink"),
-	"DeleteSmartCollection":                  graphAudit("ActivitySmartCollectionDelete"),
 	"DeleteTag":                              graphAudit("ActivityTagDelete"),
 	"DeleteTheme":                            graphAudit("ActivityThemeDelete"),    // CORE-1178
 	"DeleteBookmark":                         graphAudit("ActivityBookmarkDelete"), // CORE-3671
@@ -75,6 +74,7 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"RestoreMedia":                           graphAudit("ActivityMediaRestore"),
 	"TrashCollection":                        graphAudit("ActivityCollectionTrash"),
 	"TrashMedia":                             graphAudit("ActivityMediaTrash"),
+	"TrashSmartCollection":                   graphAudit("ActivitySmartCollectionDelete"),
 }
 
 type destructiveAuditFinding struct {

@@ -628,7 +628,7 @@ func homeLayout() Layout {
 func (s *Service) smartCollectionHomeSections(ctx context.Context, libraries []store.Library) ([]Section, error) {
 	var sections []Section
 	for _, library := range libraries {
-		collections, err := s.store.SmartCollections(ctx, library.ID)
+		collections, err := s.store.SmartCollections(ctx, library.ID, false)
 		if err != nil {
 			return nil, err
 		}
