@@ -89,6 +89,11 @@ assert_prepare_fails() {
   ! grep -Fq -- "$raw_key" "$output"
 }
 
+# A rerun against the data directory the server just ran in must pass: the
+# server's own runtime entries are not unexpected (CORE-2348).
+script/cert-demo-server.sh --data-dir "$data_dir" --prepare-only > "$root/rerun.output" 2>&1 ||
+  { cat "$root/rerun.output" >&2; echo "rerun against used data directory failed" >&2; exit 1; }
+
 bad="$root/bad-inventory"
 mkdir -p "$bad"
 touch "$bad/plugin-state"
