@@ -84,6 +84,17 @@ func newSubscriptionDocuments(st documentStore, bundles interface {
 // documentFilter lets the poller write note chapters in hidden Libraries.
 var documentFilter = store.LibraryFilter{AllLibraries: true, Revealed: true}
 
+// DocumentsAvailable reports whether the Library's plugin is installed, so
+// PublishDocuments can repair and publish for it.
+func (p *subscriptionDocuments) DocumentsAvailable(ctx context.Context, subscription store.Subscription) bool {
+	pluginID, err := p.store.LibraryPluginID(ctx, subscription.LibraryID)
+	if err != nil || pluginID == "" {
+		return false
+	}
+	_, ok := p.bundles.Bundle(plugin.ID(pluginID))
+	return ok
+}
+
 func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscription store.Subscription, data []byte, document scrape.FeedDocument) error {
 	pluginID, err := p.store.LibraryPluginID(ctx, subscription.LibraryID)
 	if err != nil || pluginID == "" {

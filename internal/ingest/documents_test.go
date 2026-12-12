@@ -203,3 +203,81 @@ func TestPollAcrossLibraryEncryptionLeavesNoCatalogState(t *testing.T) {
 		t.Fatalf("plaintext poll did not run a fresh document pass, calls %d", publisher.calls)
 	}
 }
+
+type gatedDocumentPublisher struct {
+	fakeDocumentPublisher
+	available bool
+}
+
+func (g *gatedDocumentPublisher) DocumentsAvailable(context.Context, store.Subscription) bool {
+	return g.available
+}
+
+// TestPollStaysConditionalWhileDocumentPluginIsUnavailable pins that a pending
+// body no longer forces a full feed download every poll while the Library's
+// plugin cannot repair it, and that repair resumes once the plugin returns.
+func TestPollStaysConditionalWhileDocumentPluginIsUnavailable(t *testing.T) {
+	const etag = `"unchanged"`
+	requests := make(chan string, 8)
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/one.mp3" {
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write([]byte("first-payload"))
+			return
+		}
+		got := r.Header.Get("If-None-Match")
+		requests <- got
+		w.Header().Set("ETag", etag)
+		if got == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = w.Write([]byte(`<rss><channel><title>Feed</title><item><guid>one</guid><title>Entry</title><enclosure url="` + serverURL + `/one.mp3" length="13" type="audio/mpeg"/></item></channel></rss>`))
+	}))
+	t.Cleanup(server.Close)
+	serverURL = server.URL
+
+	ctx := context.Background()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	sub, err := addDownloadAllSubscription(ctx, st, store.Subscription{
+		LibraryID: "library-local", FeedURL: server.URL, Root: t.TempDir(),
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &gatedDocumentPublisher{available: true}
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	poller.SetDocumentPublisher(publisher)
+	poll := func(want string) {
+		t.Helper()
+		current := reloadSubscription(t, st, sub.ID)
+		now := time.Now().UTC()
+		if current.Health.NextPollAt.After(now) {
+			now = current.Health.NextPollAt
+		}
+		poller.now = func() time.Time { return now }
+		if _, err := poller.pollGuarded(ctx, sub.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-requests; got != want {
+			t.Fatalf("If-None-Match = %q, want %q", got, want)
+		}
+	}
+	poll("")
+	entries, err := st.SubscriptionDocumentEntries(ctx, sub.ID)
+	if err != nil || len(entries) != 1 || entries[0].MediaID == "" {
+		t.Fatalf("document entries = %+v, %v", entries, err)
+	}
+	storetest.SeedUnpublishedMediaDocument(t, dataDir, store.MediaDocument{
+		MediaID: entries[0].MediaID, Kind: "transcript", SourceURL: "https://example.test/t", MediaType: "text/plain",
+		Body: []byte("body"), FetchedAt: time.Now().UTC(),
+	})
+
+	publisher.available = false
+	poll(etag)
+	poll(etag)
+	publisher.available = true
+	poll("")
+}
