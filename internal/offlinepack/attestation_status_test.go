@@ -88,3 +88,39 @@ func TestAttestationStatusFetchSurvivesCanceledCaller(t *testing.T) {
 		t.Fatalf("a canceled caller blocked the shared fetch: %v", err)
 	}
 }
+
+func TestAttestationStatusSourceRefreshesAListFromTheFuture(t *testing.T) {
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"entries":{"2A":{"status":"REVOKED"}}}`))
+	}))
+	defer srv.Close()
+
+	now := testNow
+	src := &AttestationStatusSource{URL: srv.URL, Client: srv.Client(), Now: func() time.Time { return now }}
+	if _, err := src.Current(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// The wall clock steps back a day: the list's fetch time is in the future.
+	now = testNow.Add(-24 * time.Hour)
+	fail.Store(true)
+	list, err := src.Current(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("err = %v, want fail closed while the clock is behind the fetch time", err)
+	}
+	if _, listed := list.status(big.NewInt(0x2a)); !listed {
+		t.Fatal("known revocations dropped with the error")
+	}
+
+	// A successful refresh restores service.
+	fail.Store(false)
+	now = now.Add(attestationStatusRetryAfter + time.Second)
+	if _, err := src.Current(context.Background()); err != nil {
+		t.Fatalf("refresh after clock step: %v", err)
+	}
+}

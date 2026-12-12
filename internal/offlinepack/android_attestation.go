@@ -275,11 +275,6 @@ func (v *AndroidKeyAttestationVerifier) verifyChain(chain []*x509.Certificate) e
 			return fmt.Errorf("attestation certificate %d does not verify: %w", i, err)
 		}
 	}
-	if !trusted {
-		return nil // dev emulator chain: links checked, no root to path-validate against.
-	}
-	// Full path validation enforces what single links cannot: path length
-	// constraints, name constraints and unhandled critical extensions.
 	// ExtKeyUsageAny below skips Go's EKU checks, so refuse any certificate
 	// restricted to some other purpose. Attestation certificates carry none.
 	// An EKU extension, even an empty one, must permit any purpose.
@@ -288,6 +283,11 @@ func (v *AndroidKeyAttestationVerifier) verifyChain(chain []*x509.Certificate) e
 			return fmt.Errorf("attestation certificate %d is restricted to another extended key usage", i)
 		}
 	}
+	if !trusted {
+		return nil // dev emulator chain: links checked, no root to path-validate against.
+	}
+	// Full path validation enforces what single links cannot: path length
+	// constraints, name constraints and unhandled critical extensions.
 	pool := x509.NewCertPool()
 	for _, root := range v.roots {
 		pool.AddCert(root)
