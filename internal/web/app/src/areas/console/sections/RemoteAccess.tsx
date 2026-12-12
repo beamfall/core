@@ -57,6 +57,7 @@ import {
   isTerminalStatus,
   matchPercent,
   parseImportReport,
+  selectableCategories,
   toggleCategory,
   type WizardConfig,
 } from "@/lib/migrationReport";
@@ -1084,7 +1085,7 @@ function ImporterWizard({
         <div className="space-y-2">
           <p className="text-sm font-medium">{t("migrationWizardCategories")}</p>
           <p className="text-xs text-muted-foreground">{t("migrationWizardCategoryDesc")}</p>
-          {importer.categories.map((cat) => {
+          {selectableCategories(importer).map((cat) => {
             const labelKey = CATEGORY_LABELS[cat] ?? "migrationCategoryWatchState";
             return (
               <div key={cat} className="flex items-center gap-2">

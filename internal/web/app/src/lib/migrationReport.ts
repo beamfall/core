@@ -18,6 +18,13 @@ export interface WizardConfig {
   libraryID: string;
 }
 
+/** Categories the wizard offers. Ratings are declared by importers but Core
+ * does not apply them yet (the report says "not yet importable"), so they are
+ * not offered (CORE-4295). */
+export function selectableCategories(importer: ImporterInfo): string[] {
+  return importer.categories.filter((c) => c !== "ratings");
+}
+
 /** The configure-step starting state for an importer: all categories selected,
  * empty source path, default Profile/Library (server-resolved). A re-run resets
  * to exactly this so the same importer is immediately runnable again (additive
@@ -25,7 +32,7 @@ export interface WizardConfig {
 export function initialWizardConfig(importer: ImporterInfo): WizardConfig {
   return {
     sourcePath: "",
-    selectedCategories: [...importer.categories],
+    selectedCategories: selectableCategories(importer),
     profileID: "",
     libraryID: "",
   };
