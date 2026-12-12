@@ -116,9 +116,11 @@ describe("SearchPage mode exposure", () => {
     const user = userEvent.setup();
     renderPage("/search?q=zzz");
     const empty = await screen.findByText("No results for “zzz”");
-    const clear = within(empty.parentElement as HTMLElement).getByRole("button", {
+    const clear = within(empty.closest(".bf-empty") as HTMLElement).getByRole("button", {
       name: "Clear search",
     });
+    // The button is not part of the announced status text.
+    expect(within(screen.getByRole("status")).queryByRole("button")).toBeNull();
     await user.click(clear);
     expect(screen.getByLabelText("Search")).toHaveValue("");
   });
