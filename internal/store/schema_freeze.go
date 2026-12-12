@@ -210,7 +210,10 @@ package store
 // bookmark API and My Data, off the entity-query hot path.
 // Encrypted-library 0039 (CORE-3671) mirrors catalog 0193's subscription link
 // columns.
+// Events 0042 (CORE-3752) adds version_merge_undo_queue, the persisted queue
+// moves of a Version merge undo, settled by owner recovery. Ordinal 0041 is
+// held by CORE-4450 on another branch, so the count reads 41 until it lands.
 const (
-	schemaFreezeEventsMigrations           = 40
+	schemaFreezeEventsMigrations           = 41
 	schemaFreezeEncryptedLibraryMigrations = 39
 )
