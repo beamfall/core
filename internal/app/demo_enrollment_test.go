@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -106,6 +108,25 @@ func TestReviewDemoEnrollmentSecretFileMustBe0600(t *testing.T) {
 
 func bootTestApp(t *testing.T, cfg config.Config) string {
 	t.Helper()
+	// The kernel can hand out a port another process holds on a wildcard
+	// address (seen on macOS under load, CORE-1794), so a failed bind on a
+	// port-0 address is retried with a fresh app instead of failing the test.
+	const bindAttempts = 5
+	for attempt := 1; ; attempt++ {
+		addr, bindErr := bootTestAppOnce(t, cfg)
+		if bindErr == nil {
+			return addr
+		}
+		if attempt == bindAttempts || !errors.Is(bindErr, syscall.EADDRINUSE) {
+			t.Fatalf("server did not bind a listener (attempt %d): %v", attempt, bindErr)
+		}
+	}
+}
+
+// bootTestAppOnce starts one app. When Run fails before binding, it returns
+// Run's error and registers no cleanup.
+func bootTestAppOnce(t *testing.T, cfg config.Config) (string, error) {
+	t.Helper()
 	beamfall, err := New(context.Background(), cfg, discardLogger(), nil)
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
@@ -114,6 +135,22 @@ func bootTestApp(t *testing.T, cfg config.Config) string {
 	runCtx, cancel := context.WithCancel(context.Background())
 	runErr := make(chan error, 1)
 	go func() { runErr <- beamfall.Run(runCtx) }()
+
+	addrCtx, addrCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer addrCancel()
+	addr := beamfall.Addr(addrCtx)
+	if addr == "" {
+		cancel()
+		select {
+		case err := <-runErr:
+			if err != nil {
+				return "", err
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("Run did not stop within 10s")
+		}
+		return "", errors.New("no listener address")
+	}
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -125,14 +162,7 @@ func bootTestApp(t *testing.T, cfg config.Config) string {
 			t.Error("Run did not stop within 10s")
 		}
 	})
-
-	addrCtx, addrCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer addrCancel()
-	addr := beamfall.Addr(addrCtx)
-	if addr == "" {
-		t.Fatal("server did not bind a listener within 5s")
-	}
-	return addr
+	return addr, nil
 }
 
 func postEnroll(t *testing.T, addr string, code string, deviceName string) pairing.EnrollResponse {
