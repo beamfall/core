@@ -1630,7 +1630,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		ArtworkCandidateFetcher:      scrapeEngine,
 		ArtworkCandidateImporter:     artworkService,
 		ScanObserver:                 scanObserverAdapter{service: watcherService},
-		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders},
+		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders, skipDetection: skipDetection},
 		ScheduleUpdater:              scheduleService,
 		JobRunner:                    jobRegistry,
 		PlaybackCache:                graphPlaybackCache,
@@ -5504,6 +5504,18 @@ type libraryMutationObserver struct {
 	wake       *jobWake
 	logger     *slog.Logger
 	liveGuide  liveGuideProviders
+	// skipDetection queues the skip-detect sweep when detection is turned on.
+	skipDetection *skipDetectionJobs
+}
+
+// SkipDetectionEnabled queues the existing skip-detect sweep (and the audio-ad
+// arm when active) at once, so enabling detection on a scanned Library
+// produces markers without a rescan and the job shows in the Console.
+func (o libraryMutationObserver) SkipDetectionEnabled(ctx context.Context, libraryID store.LibraryID) {
+	if o.skipDetection == nil {
+		return
+	}
+	o.skipDetection.enqueue(ctx, "toggle:"+string(libraryID)+":"+strconv.FormatInt(time.Now().UTC().UnixNano(), 10))
 }
 
 func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID store.LibraryID, roots []string) {
