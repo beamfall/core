@@ -418,7 +418,16 @@ func (s *Store) AnnotateMuted(ctx context.Context, profileID ProfileID, filter L
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	return s.annotateMutedLocked(ctx, s.catalogR, profileID, items)
+	// Relations live on the plane that owns the Media: the shared catalog or an
+	// open Encrypted Library's own database. annotateMutedLocked only sets the
+	// badge, never clears it, so reading every open plane badges each item from
+	// the plane that holds it.
+	for _, reader := range s.relationReadersLocked() {
+		if err := s.annotateMutedLocked(ctx, reader, profileID, items); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SuppressMuted applies the passive-rail Mute suppression (§2.5) to items a

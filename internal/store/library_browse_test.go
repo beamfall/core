@@ -423,3 +423,47 @@ func TestTopEntityTitlesKeepsTheMostUsedInTitleOrder(t *testing.T) {
 		t.Fatalf("under the cap = %v, want every title in case-insensitive title order", got)
 	}
 }
+
+// TestAnnotateMutedBadgesAnOpenEncryptedLibraryItem: the public AnnotateMuted
+// (used by search, shelves and related rails) reads the Encrypted Library's own
+// relations, not only the shared catalog, so its items carry the Mute badge.
+func TestAnnotateMutedBadgesAnOpenEncryptedLibraryItem(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	library := LibraryID("library-local")
+	if err := st.SetLibraryBacking(ctx, library, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, library, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	imported, _, err := st.ImportMediaFile(ctx, encryptedImport(library, "sha256:annotate-encrypted", "/enc/annotate.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity := Entity{ID: "entity-annotate-encrypted", LibraryID: library, Kind: "category", Title: "Sealed"}
+	if err := st.UpsertEntity(ctx, entity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.encryptedDBs[library].writer.ExecContext(ctx, `
+		INSERT INTO entity_relation(from_entity_id, relation, to_media_id)
+		VALUES (?, 'linked', ?)
+	`, entity.ID, imported.ID); err != nil {
+		t.Fatal(err)
+	}
+	profile := ProfileID("profile-annotate-encrypted")
+	if err := st.SetMute(ctx, profile, MuteKindEntity, string(entity.ID), false, true); err != nil {
+		t.Fatal(err)
+	}
+	items := []SourceItem{{ID: imported.ID, Kind: "media"}}
+	if err := st.AnnotateMuted(ctx, profile, LibraryFilter{AllLibraries: true}, items); err != nil {
+		t.Fatal(err)
+	}
+	if !items[0].Muted {
+		t.Fatalf("encrypted Library item = %+v, want it badged muted", items[0])
+	}
+}
