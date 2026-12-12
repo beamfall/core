@@ -204,13 +204,17 @@ func TestUploadedPublishLimitBudgetRefusalFailsRun(t *testing.T) {
 	f.send(t, liveInitName, testInitSegment())
 	f.send(t, segmentName(0), testMediaSegment(0))
 	waitUntil(t, "seg00000 staged", func() bool { return f.staged(t, segmentName(0)) })
+	// The staged marker can be visible before the upload is charged, so wait
+	// for the charge instead of sampling it once.
+	want := int64(len(testInitSegment()) + len(testMediaSegment(0)))
+	waitUntil(t, "staged uploads charged", func() bool {
+		f.session.uploadMu.Lock()
+		defer f.session.uploadMu.Unlock()
+		return sink.uploadedBytes > want
+	})
 	f.session.uploadMu.Lock()
-	charged := sink.uploadedBytes
 	sink.uploadedBytes = liveRunUploadBytes - 1
 	f.session.uploadMu.Unlock()
-	if charged <= int64(len(testInitSegment())+len(testMediaSegment(0))) {
-		t.Fatalf("staged uploads charged %d bytes, want at least their size", charged)
-	}
 	f.sendRefused(t, segmentName(1), testMediaSegment(1))
 	if err := f.waitFailed(t); !errors.Is(err, errUploadBudget) {
 		t.Fatalf("run error = %v, want the upload budget", err)
