@@ -273,4 +273,14 @@ describe("CollectionsPage CORE-0060 recovery", () => {
     );
     expect(vi.mocked(fetchCollections).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("drops the earlier rows when a Show trashed reload fails (CORE-3568)", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Award winners");
+    vi.mocked(fetchCollections).mockRejectedValueOnce(new Error("down"));
+    await user.click(screen.getByLabelText("Show trashed"));
+    expect(await screen.findByText("Collections are unavailable right now.")).toBeVisible();
+    expect(screen.queryByText("Award winners")).not.toBeInTheDocument();
+  });
 });

@@ -150,12 +150,19 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
   // Load generation guard (as SubscriptionsPage): a slow response for a Library
   // the picker has since left must not overwrite the current Library's list.
   const loadGeneration = useRef(0);
+  const loadedLibrary = useRef(libraryID);
 
   const load = useCallback(
     async (id: string, trashed: boolean) => {
       const generation = ++loadGeneration.current;
       setLoadFailed(false);
       setError("");
+      // The rows belong to the Library that fetched them: a switch drops them at
+      // once, so another Library's trash never shows live Restore buttons.
+      if (loadedLibrary.current !== id) {
+        loadedLibrary.current = id;
+        setCollections([]);
+      }
       if (!id) {
         setCollections([]);
         setLoading(false);
@@ -166,7 +173,10 @@ function ManualCollections({ libraryID }: { libraryID: string }) {
         const next = await fetchCollections(id, trashed);
         if (loadGeneration.current === generation) setCollections(next);
       } catch {
-        if (loadGeneration.current === generation) setLoadFailed(true);
+        if (loadGeneration.current === generation) {
+          setCollections([]);
+          setLoadFailed(true);
+        }
       } finally {
         if (loadGeneration.current === generation) setLoading(false);
       }
