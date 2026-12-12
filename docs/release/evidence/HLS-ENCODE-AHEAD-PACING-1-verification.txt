@@ -1,0 +1,112 @@
+HLS-ENCODE-AHEAD-PACING-1 (CORE-0022) - manual macOS verification receipt (acceptance criterion 4)
+
+Date (UTC):       2026-12-12T04:17Z
+Core commit:      2243ac767e84f499c13f69727f68cc1fd0626d9d (origin/main, built clean in a throwaway worktree, GOWORK=off)
+macOS:            27.2.1 (build 26B131), arm64
+ffmpeg:           version 9.1 (/opt/homebrew/bin/ffmpeg); server picked h264_videotoolbox (hardware) for the encode
+Configured lead:  internal/playback/sessions.go: encodeAheadHighWater = 16 segments (pause when the produced frontier is
+                  >= 16 segments past the viewer's highest requested segment, no request waiting);
+                  encodeAheadLowWater = 6 (resume when the request comes within 6 segments of the frontier).
+                  Segments are 4 s, so the lead limit is 16 segments (64 s). The ticket text says 8; the code is 16/6.
+
+Media: synthetic, 300 s, 1920x1080 30 fps H.264 (libx264 veryfast, crf 23, GOP 60) + AAC stereo 48 kHz (anullsrc, silent).
+  ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=30:duration=300 -f lavfi -i anullsrc=r=48000:cl=stereo -t 300
+         -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -shortest -movflags +faststart ac4-1080p.mp4
+  Nothing played audio: the "player" is an HTTP-only script; no GUI player, no speakers.
+
+Setup (throwaway, localhost only, temp data dir, no real data):
+  GOWORK=off nice -n 15 go build -o beamfall ./cmd/beamfall
+  nice -n 15 beamfall serve -addr 127.0.0.1:18022 -data-dir <scratch>/data3 -allow-test-seed -seed-profile demo
+       -discovery-enabled=false -transcode-scratch-headroom-bytes 2147483648 -transcode-segment-store disk
+       -transcode-tmp <scratch>/data3/tc
+  (disk store so segments are countable on disk; the headroom override is only because the build host's data volume
+   is 98% full, which otherwise makes live HLS answer 503 "playback capacity reached". The demo seed manifest points
+   media-demo-bunny at the file above. The default segment store is memory, so on a stock config the on-disk count is
+   not observable.)
+  Forced transcode: POST /api/playback-info with a capability profile of containers [mpegts], directCodecs [hevc],
+  videoCodecs [hevc], audioCodecs [aac], foreground true -> decision=transcode reason=requires-transcode.
+  The server runs one ffmpeg that writes the 1080p and 720p rungs (split=2); the receipt follows the 1080p rung.
+
+Simulated player (python, real-time pace): fetch master.m3u8, 1080p/index.m3u8, init.mp4, then each tick request
+  segments from the playhead segment to playhead+3 (about 12 s of buffer). Playhead advances 1 s per wall second.
+  Every ~2 s: ps -axo pid,ppid,stat,etime,command filtered to ffmpeg children of the server pid, plus the count and
+  highest index of seg*.m4s in the 1080p rung directory.
+  Columns: playhead = playhead segment; maxRequested = highest segment the player has requested; highest = highest
+  segment on disk; lead_vs_playhead / lead_vs_maxRequested = highest - playhead segment / - maxRequested.
+  Seek +20 s = playhead jumps +20 s (5 segments) and the player requests the segment at the new playhead.
+
+===== RAW LOG (paths redacted: <scratch> = scratch dir) =====
+server pid=93246 (ffmpeg children listed via ppid)
+playback-info status=200 decision=transcode reason=requires-transcode renditions=['1080p', '720p', '480p']
+master status=200
+1080p variant status=200 segments=75 x 4.0s
+init status=200
+[play] t=   4.1s playhead=  2.8s (seg 0) maxRequested=seg3 onDisk=4 segs, highest=seg3 lead_vs_playhead=3 lead_vs_maxRequested=0 ffmpeg_n=1 pid=93354 stat=RN etime=00:04
+[play] t=   6.3s playhead=  5.0s (seg 1) maxRequested=seg4 onDisk=6 segs, highest=seg5 lead_vs_playhead=4 lead_vs_maxRequested=1 ffmpeg_n=1 pid=93354 stat=SN etime=00:06
+[play] t=   8.4s playhead=  7.1s (seg 1) maxRequested=seg4 onDisk=8 segs, highest=seg7 lead_vs_playhead=6 lead_vs_maxRequested=3 ffmpeg_n=1 pid=93354 stat=RN etime=00:08
+[play] t=  10.4s playhead=  9.1s (seg 2) maxRequested=seg5 onDisk=10 segs, highest=seg9 lead_vs_playhead=7 lead_vs_maxRequested=4 ffmpeg_n=1 pid=93354 stat=SN etime=00:10
+[play] t=  12.5s playhead= 11.2s (seg 2) maxRequested=seg5 onDisk=12 segs, highest=seg11 lead_vs_playhead=9 lead_vs_maxRequested=6 ffmpeg_n=1 pid=93354 stat=RN etime=00:12
+[play] t=  14.6s playhead= 13.3s (seg 3) maxRequested=seg6 onDisk=15 segs, highest=seg14 lead_vs_playhead=11 lead_vs_maxRequested=8 ffmpeg_n=1 pid=93354 stat=RN etime=00:15
+[play] t=  16.8s playhead= 15.5s (seg 3) maxRequested=seg6 onDisk=17 segs, highest=seg16 lead_vs_playhead=13 lead_vs_maxRequested=10 ffmpeg_n=1 pid=93354 stat=SN etime=00:17
+[play] t=  18.9s playhead= 17.6s (seg 4) maxRequested=seg7 onDisk=19 segs, highest=seg18 lead_vs_playhead=14 lead_vs_maxRequested=11 ffmpeg_n=1 pid=93354 stat=RN etime=00:19
+[play] t=  21.0s playhead= 19.7s (seg 4) maxRequested=seg7 onDisk=21 segs, highest=seg20 lead_vs_playhead=16 lead_vs_maxRequested=13 ffmpeg_n=1 pid=93354 stat=SN etime=00:21
+[play] t=  23.1s playhead= 21.8s (seg 5) maxRequested=seg8 onDisk=23 segs, highest=seg22 lead_vs_playhead=17 lead_vs_maxRequested=14 ffmpeg_n=1 pid=93354 stat=SN etime=00:23
+[play] t=  25.2s playhead= 23.9s (seg 5) maxRequested=seg8 onDisk=26 segs, highest=seg25 lead_vs_playhead=20 lead_vs_maxRequested=17 ffmpeg_n=1 pid=93354 stat=SN etime=00:25
+[play] t=  27.3s playhead= 26.0s (seg 6) maxRequested=seg9 onDisk=27 segs, highest=seg26 lead_vs_playhead=20 lead_vs_maxRequested=17 ffmpeg_n=1 pid=93354 stat=TN etime=00:27
+[play] t=  29.5s playhead= 28.2s (seg 7) maxRequested=seg10 onDisk=27 segs, highest=seg26 lead_vs_playhead=19 lead_vs_maxRequested=16 ffmpeg_n=1 pid=93354 stat=TN etime=00:29
+[play] t=  31.6s playhead= 30.3s (seg 7) maxRequested=seg10 onDisk=27 segs, highest=seg26 lead_vs_playhead=19 lead_vs_maxRequested=16 ffmpeg_n=1 pid=93354 stat=TN etime=00:32
+[play] t=  33.8s playhead= 32.4s (seg 8) maxRequested=seg11 onDisk=27 segs, highest=seg26 lead_vs_playhead=18 lead_vs_maxRequested=15 ffmpeg_n=1 pid=93354 stat=TN etime=00:34
+[play] t=  35.9s playhead= 34.6s (seg 8) maxRequested=seg11 onDisk=27 segs, highest=seg26 lead_vs_playhead=18 lead_vs_maxRequested=15 ffmpeg_n=1 pid=93354 stat=TN etime=00:36
+[play] t=  38.0s playhead= 36.7s (seg 9) maxRequested=seg12 onDisk=27 segs, highest=seg26 lead_vs_playhead=17 lead_vs_maxRequested=14 ffmpeg_n=1 pid=93354 stat=TN etime=00:38
+[play] t=  40.2s playhead= 38.8s (seg 9) maxRequested=seg12 onDisk=27 segs, highest=seg26 lead_vs_playhead=17 lead_vs_maxRequested=14 ffmpeg_n=1 pid=93354 stat=TN etime=00:40
+[play] t=  42.3s playhead= 41.0s (seg 10) maxRequested=seg13 onDisk=27 segs, highest=seg26 lead_vs_playhead=16 lead_vs_maxRequested=13 ffmpeg_n=1 pid=93354 stat=TN etime=00:42
+[play] t=  44.4s playhead= 43.1s (seg 10) maxRequested=seg13 onDisk=27 segs, highest=seg26 lead_vs_playhead=16 lead_vs_maxRequested=13 ffmpeg_n=1 pid=93354 stat=TN etime=00:44
+[play] t=  46.5s playhead= 45.2s (seg 11) maxRequested=seg14 onDisk=27 segs, highest=seg26 lead_vs_playhead=15 lead_vs_maxRequested=12 ffmpeg_n=1 pid=93354 stat=TN etime=00:46
+[play] t=  48.7s playhead= 47.3s (seg 11) maxRequested=seg14 onDisk=27 segs, highest=seg26 lead_vs_playhead=15 lead_vs_maxRequested=12 ffmpeg_n=1 pid=93354 stat=TN etime=00:49
+[play] t=  50.8s playhead= 49.5s (seg 12) maxRequested=seg15 onDisk=27 segs, highest=seg26 lead_vs_playhead=14 lead_vs_maxRequested=11 ffmpeg_n=1 pid=93354 stat=TN etime=00:51
+[play] t=  52.9s playhead= 51.6s (seg 12) maxRequested=seg15 onDisk=27 segs, highest=seg26 lead_vs_playhead=14 lead_vs_maxRequested=11 ffmpeg_n=1 pid=93354 stat=TN etime=00:53
+[play] t=  55.0s playhead= 53.7s (seg 13) maxRequested=seg16 onDisk=27 segs, highest=seg26 lead_vs_playhead=13 lead_vs_maxRequested=10 ffmpeg_n=1 pid=93354 stat=TN etime=00:55
+[play] t=  57.1s playhead= 55.8s (seg 13) maxRequested=seg16 onDisk=27 segs, highest=seg26 lead_vs_playhead=13 lead_vs_maxRequested=10 ffmpeg_n=1 pid=93354 stat=TN etime=00:57
+[play] t=  59.2s playhead= 57.9s (seg 14) maxRequested=seg17 onDisk=27 segs, highest=seg26 lead_vs_playhead=12 lead_vs_maxRequested=9 ffmpeg_n=1 pid=93354 stat=TN etime=00:59
+[play] t=  61.3s playhead= 60.0s (seg 14) maxRequested=seg17 onDisk=27 segs, highest=seg26 lead_vs_playhead=12 lead_vs_maxRequested=9 ffmpeg_n=1 pid=93354 stat=TN etime=01:01
+--- 60 s mark ---
+[T=60s] t=  61.6s playhead= 60.3s (seg 15) maxRequested=seg17 onDisk=27 segs, highest=seg26 lead_vs_playhead=11 lead_vs_maxRequested=9 ffmpeg_n=1 pid=93354 stat=TN etime=01:02
+ps -o pid,stat,etime,command (ffmpeg):
+  93354 TN 01:02 /opt/homebrew/bin/ffmpeg -v error -progress pipe:1 -ss 0 -protocol_whitelist file -i <scratch>/lib/ac4-1080p.mp4 -filter_complex [0:v:0]split=2[s0][s1];[s0]scale=-2:min(ih\,1080)[v0]
+--- SEEK +20s: playhead 60.4s -> 80.4s (seg 20) ---
+[pre-seek-instant] t=  61.7s playhead= 80.4s (seg 20) maxRequested=seg17 onDisk=27 segs, highest=seg26 lead_vs_playhead=6 lead_vs_maxRequested=9 ffmpeg_n=1 pid=93354 stat=TN etime=01:02
+[post-seek+0] t=  61.7s playhead= 80.4s (seg 20) maxRequested=seg23 onDisk=27 segs, highest=seg26 lead_vs_playhead=6 lead_vs_maxRequested=3 ffmpeg_n=1 pid=93354 stat=SN etime=01:02
+[post-seek+~1s] t=  62.8s playhead= 81.5s (seg 20) maxRequested=seg23 onDisk=28 segs, highest=seg27 lead_vs_playhead=7 lead_vs_maxRequested=4 ffmpeg_n=1 pid=93354 stat=SN etime=01:03
+[post-seek+~2s] t=  63.9s playhead= 82.5s (seg 20) maxRequested=seg23 onDisk=29 segs, highest=seg28 lead_vs_playhead=8 lead_vs_maxRequested=5 ffmpeg_n=1 pid=93354 stat=SN etime=01:04
+[post-seek+~4s] t=  65.9s playhead= 84.6s (seg 21) maxRequested=seg23 onDisk=31 segs, highest=seg30 lead_vs_playhead=9 lead_vs_maxRequested=7 ffmpeg_n=1 pid=93354 stat=RN etime=01:06
+[post-seek+~8s] t=  70.0s playhead= 88.7s (seg 22) maxRequested=seg23 onDisk=36 segs, highest=seg35 lead_vs_playhead=13 lead_vs_maxRequested=12 ffmpeg_n=1 pid=93354 stat=RN etime=01:10
+ps after seek:
+  93354 RN 01:10 /opt/homebrew/bin/ffmpeg -v error -progress pipe:1 -ss 0 -protocol_whitelist file -i <scratch>/lib/ac4-1080p.mp4 -filter_complex [0:v:0]split=2[s0][s1];[s0]scale=-2:min(ih\,1080)[v0]
+pid_before=93354 pid_after=93354
+[post-seek play] t=  70.0s playhead= 88.7s (seg 22) maxRequested=seg25 onDisk=36 segs, highest=seg35 lead_vs_playhead=13 lead_vs_maxRequested=10 ffmpeg_n=1 pid=93354 stat=SN etime=01:10
+[post-seek play] t=  72.1s playhead= 90.8s (seg 22) maxRequested=seg25 onDisk=38 segs, highest=seg37 lead_vs_playhead=15 lead_vs_maxRequested=12 ffmpeg_n=1 pid=93354 stat=RN etime=01:12
+[post-seek play] t=  74.2s playhead= 92.9s (seg 23) maxRequested=seg26 onDisk=40 segs, highest=seg39 lead_vs_playhead=16 lead_vs_maxRequested=13 ffmpeg_n=1 pid=93354 stat=RN etime=01:14
+[post-seek play] t=  76.3s playhead= 95.0s (seg 23) maxRequested=seg26 onDisk=42 segs, highest=seg41 lead_vs_playhead=18 lead_vs_maxRequested=15 ffmpeg_n=1 pid=93354 stat=SN etime=01:16
+[final] t=  77.9s playhead= 96.6s (seg 24) maxRequested=seg27 onDisk=44 segs, highest=seg43 lead_vs_playhead=19 lead_vs_maxRequested=16 ffmpeg_n=1 pid=93354 stat=RN etime=01:18
+server stopped rc=0
+
+===== RESULTS =====
+Check 1 - encoder stops itself when far ahead: PASS
+  ffmpeg pid 93354 ran at full speed (state R/S, about 1 segment per second, 4x realtime) until the frontier reached seg26 with the
+  highest request at seg9 (t=27 s), then sat in state T (SIGSTOP, "TN") on every sample from t=27.3 s to t=61.7 s.
+  On-disk segment count stayed at 27 (highest seg26) for that whole period.
+Check 2 - lead bound while paused: PASS, with a one-segment overshoot at the moment of pause
+  At the 60 s mark (t=61.6 s): state TN, highest on disk seg26, playhead seg15, maxRequested seg17 ->
+  lead 9 beyond the highest request (11 beyond the playhead segment), within the 16-segment limit.
+  At the pause instant the frontier was 17 past the highest request (seg26 vs seg9), 1 over the 16 threshold, which is
+  the segment in flight when the pause fired. Measured against my playhead segment (seg6, the player buffers 3 ahead)
+  it was 20. The limit in the code is defined against the highest requested segment, not the playhead.
+Check 3 - seek +20 s resumes the same process: PASS
+  Before the seek: pid 93354 state TN. After the seek (playhead 60.4 s -> 80.4 s, request at seg20..23, frontier seg26,
+  3 past the highest request, inside the low-water 6): same pid 93354, state SN within the same second, then RN;
+  new segments seg27 (+1 s), seg28 (+2 s) ... seg35 (+9 s) appeared. pid_before=93354 pid_after=93354.
+Check 4 - no new ffmpeg pid across the run: PASS (a single ffmpeg child, pid 93354, from first request to the final sample)
+Note on resume: the +20 s seek (5 segments) alone only resumes the encoder because the encoder was paused at a lead of
+  only 9 behind the highest request by 60 s. With the 16/6 hysteresis, a seek that leaves the request more than 6
+  segments behind the frontier would keep it paused until the playhead approaches (not exercised here).
+Cleanup: server stopped by pid (rc=0); scratch media and the worktree removed.
