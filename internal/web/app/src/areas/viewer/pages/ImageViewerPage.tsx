@@ -50,7 +50,7 @@ import { useCanonicalMediaAddress, useMediaAddress } from "../lib/useCanonicalMe
 import "./image-viewer.css";
 import { fieldDisplayValue, viewerFacingFields } from "../lib/viewerFields";
 import {
-  navTitleFor,
+  navTitleState,
   type PlayerNavState,
   type PlayQueueItem,
   readPlayerNavState,
@@ -213,7 +213,7 @@ export function ImageViewerPage() {
   const wrongClass = !!media && !viewable;
   const stateFor = useCallback(
     (title: string, base = navState.queue): PlayerNavState => {
-      const state: PlayerNavState = { title: navTitleFor(identity, title) };
+      const state: PlayerNavState = { ...navTitleState(identity, title) };
       if (base && navState.queueIdentity) {
         // Trashed items leave the carried queue too, so a reload does not bring them back.
         const gone = removedRef.current;

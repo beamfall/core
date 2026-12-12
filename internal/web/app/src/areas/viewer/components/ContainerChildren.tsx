@@ -19,7 +19,7 @@ import {
 } from "../lib/spoilerGuard";
 import { runtimeParts } from "../lib/viewerFields";
 import {
-  navTitleFor,
+  navTitleState,
   type PlayQueueItem,
   playQueueOf,
   queueWindow,
@@ -151,7 +151,7 @@ function ChildRow({
   }
   function play() {
     navigate(mediaPath("watch", item.id), {
-      state: { title: navTitleFor(identity, item.title), ...queueState() },
+      state: { ...navTitleState(identity, item.title), ...queueState() },
     });
   }
   const thumb = childThumbURL(item);

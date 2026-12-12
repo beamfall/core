@@ -20,7 +20,7 @@ import {
 } from "../lib/spoilerGuard";
 import { runtimeParts, serverDurationSummary } from "../lib/viewerFields";
 import {
-  navTitleFor,
+  navTitleState,
   type PlayerNavState,
   playQueueOf,
   queueWindow,
@@ -73,7 +73,7 @@ export function ContainerMediaRows({
   }
 
   function play(item: SourceItem) {
-    const state: PlayerNavState = { title: navTitleFor(identity, item.title) };
+    const state: PlayerNavState = { ...navTitleState(identity, item.title) };
     if (identity && queue.length > 0) {
       const { windowed, catalogKey } = windowedQueueFor(item.id);
       state.queue = windowed;

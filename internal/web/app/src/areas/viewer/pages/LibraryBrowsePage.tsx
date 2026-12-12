@@ -50,7 +50,7 @@ import { LIBRARY_VIEW_PARAM } from "../lib/libraryViews";
 import { mediaPath } from "../lib/mediaAddress";
 import { startPlayQueue } from "../lib/playQueue";
 import { useTimelineField } from "../lib/timeline";
-import { navTitleFor, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
+import { navTitleState, type PlayQueueItem, playQueueOf } from "../lib/watchQueue";
 import { LibraryViews } from "./LibraryViews";
 
 // A wide viewport shows more cards than the See All cap allows for.
@@ -373,7 +373,7 @@ function LibraryBrowse({
       // The player reads its heading from navigation state.
       if (first) {
         navigate(mediaPath("watch", first.id), {
-          state: { title: navTitleFor(identity, first.title) },
+          state: navTitleState(identity, first.title),
         });
       }
     } catch {

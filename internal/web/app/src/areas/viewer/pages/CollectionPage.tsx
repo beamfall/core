@@ -38,7 +38,7 @@ import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { fetchCollection, fetchCollectionItems, memberOrder, moveEntry } from "../lib/collections";
 import { mediaPath } from "../lib/mediaAddress";
 import {
-  navTitleFor,
+  navTitleState,
   type PlayerNavState,
   playQueueOf,
   queueWindow,
@@ -178,19 +178,19 @@ export function CollectionPage() {
   function playAll() {
     const first = queue[0];
     if (!first) return;
-    const title = navTitleFor(identity, first.title);
+    const titleState = navTitleState(identity, first.title);
     const windowed = identity ? queueWindow(queue, first.id) : undefined;
     const catalogKey =
       identity && windowed ? rememberFullCatalogQueue(identity, windowed, queue) : undefined;
     const state: PlayerNavState =
       identity && windowed
         ? {
-            title,
+            ...titleState,
             queue: windowed,
             queueIdentity: identity,
             ...(catalogKey ? { catalogKey } : {}),
           }
-        : { title };
+        : titleState;
     navigate(mediaPath("watch", first.id), { state });
   }
 

@@ -50,6 +50,8 @@ export interface StartTracks {
 /** The nav state the watch route reads. */
 export interface PlayerNavState {
   title?: string;
+  /** The viewer identity the title was written for; a title without it is ignored. */
+  titleIdentity?: string;
   queue?: PlayQueueItem[];
   /** The viewer identity the queue was listed for; a queue without it is ignored. */
   queueIdentity?: string;
@@ -69,10 +71,25 @@ export interface PlayerNavState {
  * The title a watch navigation may write into history state. A Revealed session
  * may be playing restricted Media, and a history entry outlives the session: it
  * carries no title then, and the player names the item from its media read.
+ * Without a viewer identity, no title is written either.
  * `identity` is the viewer identity the navigation is made under.
  */
 export function navTitleFor(identity: string | null, title: string): string | undefined {
-  return viewerIdentityRevealed(identity) ? undefined : title;
+  return !identity || viewerIdentityRevealed(identity) ? undefined : title;
+}
+
+/**
+ * The identity-bound title fields a watch navigation writes into history state
+ * (CORE-0975). Empty without a viewer identity, while Revealed, or when `title`
+ * is empty, so history state written under another identity is ignored.
+ */
+export function navTitleState(
+  identity: string | null | undefined,
+  title: string,
+): Pick<PlayerNavState, "title" | "titleIdentity"> {
+  if (!identity || !title) return {};
+  const safe = navTitleFor(identity, title);
+  return safe ? { title: safe, titleIdentity: identity } : {};
 }
 
 /** A new playback-start identity for {@link PlayerNavState.startID}. */
@@ -216,19 +233,23 @@ export function queueNeighbours(
 
 /**
  * Reads the watch route's nav state defensively (history state is untyped).
- * The queue is kept only when it was listed for the current viewer identity.
+ * Both the title and the queue are kept only when written for the current
+ * viewer identity.
  */
 export function readPlayerNavState(state: unknown, identity: string | null): PlayerNavState {
   if (!state || typeof state !== "object") return {};
   const raw = state as {
     title?: unknown;
+    titleIdentity?: unknown;
     queue?: unknown;
     queueIdentity?: unknown;
     catalogKey?: unknown;
     tracks?: unknown;
     startID?: unknown;
   };
-  const title = typeof raw.title === "string" ? raw.title : undefined;
+  const sameTitleViewer = !!identity && raw.titleIdentity === identity;
+  const title =
+    sameTitleViewer && typeof raw.title === "string" && raw.title ? raw.title : undefined;
   const sameViewer = !!identity && raw.queueIdentity === identity;
   const queue =
     sameViewer && Array.isArray(raw.queue)
@@ -250,6 +271,7 @@ export function readPlayerNavState(state: unknown, identity: string | null): Pla
   const tracks = readStartTracks(raw.tracks);
   return {
     title,
+    ...(title !== undefined ? { titleIdentity: identity as string } : {}),
     queue,
     ...(queue ? { queueIdentity: identity as string } : {}),
     ...(queue && typeof raw.catalogKey === "string" && raw.catalogKey

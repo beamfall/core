@@ -103,7 +103,10 @@ describe("Hero entity navigation", () => {
 
     fireEvent.click(screen.getByRole("button"));
     const state = JSON.parse(screen.getByTestId("state").textContent || "null");
-    expect(state).toEqual({ title: "The Graham Norton Show · S34 · E9 · Episode 9" });
+    expect(state).toEqual({
+      title: "The Graham Norton Show · S34 · E9 · Episode 9",
+      titleIdentity: "viewer-1",
+    });
   });
 
   it("shows a runtime once whatever the server's rounding, and a clip's seconds", () => {
