@@ -8,6 +8,7 @@ import { lagBounds, lagHistory, recordLag } from "./limiter";
 import { loadOscillux } from "./oscillux";
 import { MAX_SIDE, Renderer, sameFrame, TRACKED_BLACK } from "./renderer";
 import { canVisualize, setShownVisual, type VisualChoice } from "./visualChoice";
+import { rotateSeconds, rotatesPerTrack, switchStyleIndex, useVisualPrefs } from "./visualPrefs";
 import {
   chosenVisual,
   nextInRotation,
@@ -139,8 +140,8 @@ interface Decode {
   pcm: Promise<Float32Array | null>;
 }
 
-// A rotation: the drawn time on the current visual, when it moves on, and the visual it moves
-// to, picked and compiled ahead.
+// A rotation: the drawn time on the current visual, when it moves on (the viewer's setting,
+// CORE-2234), and the visual it moves to, picked and compiled ahead.
 export type Rotation = { rotating: boolean; played: number; at: number; upcoming: Visual | null };
 
 // The rotation's next visual: the one compiled ahead while it still fits, or a fresh pick.
@@ -217,6 +218,10 @@ export function Visualizer({
   });
   const trackRef = useRef(trackKey);
   trackRef.current = trackKey;
+  // When a rotation moves on and the switch transition it plays (CORE-2234).
+  const prefs = useVisualPrefs();
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const imageRef = useRef<ImageBitmap | null>(null);
   const decodes = useRef(new Map<string, Decode>());
   const enabled = !!url && !failed && canVisualize();
@@ -390,7 +395,7 @@ export function Visualizer({
       console.warn("visualizer: off", err);
       setFailed(true);
     };
-    // A rotation moves on after ROTATE_SECONDS of drawn time, at the next downbeat, or a little
+    // A rotation moves on after its interval of drawn time, at the next downbeat, or a little
     // later without one; under reduced motion it stays on the track's visual.
     const rotate = (renderer: Renderer, dt: number, downbeat: boolean, reducedMotion: boolean) => {
       const r = rotateRef.current;
@@ -398,7 +403,6 @@ export function Visualizer({
       r.played += dt;
       if (r.played < r.at || (!downbeat && r.played < r.at + ROTATE_GRACE_SECONDS)) return;
       r.played = 0;
-      r.at = ROTATE_SECONDS;
       const next = takeUpcoming(r, visualRef.current, reducedMotion);
       visualRef.current = next;
       setShownVisual(next.id);
@@ -564,6 +568,8 @@ export function Visualizer({
           if (!current()) return renderer.dispose();
           rendererRef.current = renderer;
           renderer.setImage(imageRef.current);
+          const { style, seconds } = prefsRef.current;
+          renderer.setSwitch(switchStyleIndex(style), seconds);
           const first = visualRef.current ?? visualFor(trackRef.current);
           visualRef.current = first;
           setShownVisual(first.id);
@@ -623,14 +629,28 @@ export function Visualizer({
   }, [enabled, videoRef]);
 
   // The visual for the choice, applied now or once the renderer is ready: a pinned visual, one
-  // per visualKey, or for a rotation a new one at each track and whenever the choice changes.
+  // per visualKey, or for a rotation a new one whenever the choice changes and, unless it is
+  // timed in minutes, at each track (CORE-2234).
   const reducedMotion = usePrefersReducedMotion();
+  const pickRef = useRef<{ choice: VisualChoice; reducedMotion: boolean } | null>(null);
   useEffect(() => {
     const rotating = choice === "rotate";
+    const prev = pickRef.current;
+    pickRef.current = { choice, reducedMotion };
+    const every = prefsRef.current.rotate;
+    // A timed rotation keeps its visual, and its count, across a track change.
+    if (
+      rotating &&
+      !rotatesPerTrack(every) &&
+      prev?.choice === choice &&
+      prev.reducedMotion === reducedMotion
+    ) {
+      return;
+    }
     const rotation: Rotation = {
       rotating,
       played: 0,
-      at: ROTATE_SECONDS,
+      at: rotateSeconds(every),
       upcoming: rotateRef.current.upcoming,
     };
     const visual = rotating
@@ -650,6 +670,16 @@ export function Visualizer({
         setFailed(true);
       });
   }, [choice, visualKey, trackKey, reducedMotion]);
+
+  // A change of rotation interval applies to the visual on screen, counting the time it has had.
+  useEffect(() => {
+    rotateRef.current.at = rotateSeconds(prefs.rotate);
+  }, [prefs.rotate]);
+
+  // The switch style and length apply from the next switch.
+  useEffect(() => {
+    rendererRef.current?.setSwitch(switchStyleIndex(prefs.style), prefs.seconds);
+  }, [prefs.style, prefs.seconds]);
 
   // The track's artwork as the visual's image input, applied now or once the renderer is ready.
   // The previous image stays until the next one has loaded, so a change never shows the neutral

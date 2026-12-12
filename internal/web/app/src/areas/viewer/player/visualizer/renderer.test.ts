@@ -1498,3 +1498,71 @@ describe("Renderer switch feedback (CORE-2724)", () => {
     ]);
   });
 });
+
+// CORE-2234: the viewer's switch style plays in the switch pass, and a new length takes a
+// scheduler of its own before the next switch, not during one.
+describe("Renderer switch style and length (CORE-2234)", () => {
+  it("plays the picked style and rebuilds the scheduler only for a new length", () => {
+    const { gl } = recordingGl();
+    const built: number[] = [];
+    class TransitionConfig {
+      easing = 0;
+      fallbackSeconds = 0;
+      preRollSeconds = 0;
+      autoAdvanceBars = 0;
+      free() {}
+    }
+    class Transition {
+      request = vi.fn(() => 0);
+      free = vi.fn();
+      constructor(config: TransitionConfig) {
+        built.push(config.fallbackSeconds);
+      }
+    }
+    const first = new Transition(new TransitionConfig());
+    built.length = 0;
+    const r = Object.create(Renderer.prototype) as Record<string, unknown>;
+    const feedback = [
+      { tex: { id: "a" }, fbo: { id: "fa" } },
+      { tex: { id: "b" }, fbo: { id: "fb" } },
+    ];
+    Object.assign(r, {
+      gl,
+      osc: { TransitionConfig, Transition },
+      size: { renderWidth: 64, renderHeight: 36, feedback, outgoing: null },
+      reducedMotion: false,
+      visual: { visual: { id: "aurora" }, program: {}, locations: new Map(), image: null },
+      outgoing: null,
+      image: null,
+      feedbackFormat: { internal: 0, type: 0, label: "float" },
+      transition: first,
+      switchStyle: 0,
+      switchSeconds: 1.2,
+      transitionSeconds: 1.2,
+      blendStyle: 0,
+      endSwitch: () => undefined,
+    });
+    const apply = (r.apply as (v: unknown, p: unknown) => void).bind(r);
+    const setSwitch = (r.setSwitch as (style: number, seconds: number) => void).bind(r);
+
+    setSwitch(2, 2);
+    // Picking does not touch a switch that may be running.
+    expect([r.blendStyle, r.transition]).toEqual([0, first]);
+    apply({ id: "nebula" }, {});
+    expect(built).toEqual([2]);
+    expect(first.free).toHaveBeenCalledOnce();
+    const second = r.transition as Transition;
+    expect(second).not.toBe(first);
+    expect(second.request).toHaveBeenCalledOnce();
+    expect(r.blendStyle).toBe(2);
+
+    // The same length keeps the scheduler; a new style still applies.
+    r.outgoing = null;
+    setSwitch(4, 2);
+    apply({ id: "aurora" }, {});
+    expect(built).toEqual([2]);
+    expect(r.transition).toBe(second);
+    expect(second.request).toHaveBeenCalledTimes(2);
+    expect(r.blendStyle).toBe(4);
+  });
+});
