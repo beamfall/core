@@ -170,10 +170,27 @@ func TestStripMovieUnchangedAndMalformed(t *testing.T) {
 		"bad moov child":   append(append([]byte{}, ftyp...), isoBox("moov", []byte{0, 0, 0, 99, 'u', 'd', 't', 'a'})...),
 		"bad trak child":   append(append([]byte{}, ftyp...), isoBox("moov", isoBox("trak", []byte{0, 0, 0, 99, 'u', 'd', 't', 'a'}))...),
 		"short uuid":       append(append([]byte{}, ftyp...), isoBox("uuid", []byte("short"))...),
+		"compressed moov":  append(append([]byte{}, ftyp...), isoBox("moov", isoBox("cmov", []byte("zlib udta +37.7749")))...),
+		"classic bad size": append(isoBox("wide", nil), 0, 0, 0x10, 0, 'm', 'o', 'o', 'v'),
 	}
 	for name, in := range cases {
 		if _, err := StripMovie(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: err = %v, want ErrMalformed", name, err)
 		}
+	}
+}
+
+// TestStripMovieClassicQuickTime: a QuickTime file that predates ftyp (it
+// opens with wide/moov/mdat) is still recognised, so its location box is
+// neutralised rather than served (CORE-4303).
+func TestStripMovieClassicQuickTime(t *testing.T) {
+	in := append(isoBox("wide", nil), isoBox("moov",
+		isoBox("mvhd", make([]byte, 20)),
+		isoBox("udta", isoBox("\xa9xyz", []byte("\x00\x12\x15\xc7+37.7749-122.4194/"))),
+	)...)
+	in = append(in, isoBox("mdat", []byte("frames"))...)
+	got := readMovieView(t, in)
+	if len(got) != len(in) || bytes.Contains(got, []byte("+37.7749")) || !bytes.HasSuffix(got, []byte("frames")) {
+		t.Fatalf("classic QuickTime = %q, want same length, location gone, frames intact", got)
 	}
 }
