@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -65,6 +66,9 @@ type scratchAllocation struct {
 	device  store.DeviceID
 	library store.LibraryID
 	revoked bool
+	// cancel stops the setup's own long work (styled subtitle and font
+	// extraction) when a drain, Close or device revocation detaches it.
+	cancel context.CancelFunc
 	// An encrypted setup's watcher follows the exact instance after publication.
 	published *hlsSession
 }

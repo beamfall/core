@@ -232,6 +232,11 @@ func (s *Sessions) libraryCancelsLocked(matches func(store.LibraryID) bool) []co
 			cancels = append(cancels, load.cancel)
 		}
 	}
+	for allocation := range s.allocations {
+		if allocation.cancel != nil && matches(allocation.library) {
+			cancels = append(cancels, allocation.cancel)
+		}
+	}
 	return cancels
 }
 

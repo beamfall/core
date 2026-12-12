@@ -1355,6 +1355,9 @@ func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSessi
 	for allocation := range s.allocations {
 		if matchAlloc(allocation) {
 			allocation.revoked = true
+			if allocation.cancel != nil {
+				allocation.cancel()
+			}
 		}
 	}
 	var joins []<-chan struct{}
@@ -2081,7 +2084,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		existing.scratch.users++
 		return existing, existing.scratch, nil
 	}
-	allocation := &scratchAllocation{key: key, device: binding.device, library: library}
+	setupCtx, cancelSetup := context.WithCancel(ctx)
+	defer cancelSetup()
+	allocation := &scratchAllocation{key: key, device: binding.device, library: library, cancel: cancelSetup}
 	if s.allocations == nil {
 		s.allocations = make(map[*scratchAllocation]struct{})
 	}
@@ -2149,7 +2154,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		err = writeSessionPlaylists(dir, requestedRungs, advertise, durationSeconds, timeline, primed, write)
 	}
 	if err == nil && burnText && burnSubtitleIndex >= 0 {
-		session.burnSubtitleFile, session.burnFontsDir, err = s.extractBurnSubtitle(ctx, src, dir, burnSubtitleIndex)
+		session.burnSubtitleFile, session.burnFontsDir, err = s.extractBurnSubtitle(setupCtx, src, dir, burnSubtitleIndex)
 	}
 	var preparedPicture *ffmpeg.ComposedPicture
 	if err == nil && picture != nil {
