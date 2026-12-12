@@ -194,3 +194,77 @@ func TestStartHLSSegmentsAudioOnlyAdjustedRealEncode(t *testing.T) {
 		})
 	}
 }
+
+// CORE-1976: night mode adds a compressor ahead of any gain and a limiter
+// after it, forces a stream copy to re-encode, and leaves the default alone.
+func TestAudioArgsNightModeFilterChain(t *testing.T) {
+	const compressor = "acompressor=threshold=0.063:ratio=4:attack=20:release=250:makeup=3"
+	const limiter = "alimiter=limit=0.89:level=disabled"
+	args := Rendition{AudioCodec: "aac", AudioChannels: 2, NightMode: true}.audioArgs()
+	if got, want := argAfter(args, "-af"), compressor+","+limiter; got != want {
+		t.Fatalf("night mode -af = %q, want %q", got, want)
+	}
+	gain := -3.5
+	args = Rendition{AudioCodec: "aac", AudioChannels: 2, AudioGainDB: &gain, NightMode: true}.WithAudioAdjust(AudioAdjust{Tempo: 1.1}).audioArgs()
+	if got, want := argAfter(args, "-af"), "atempo=1.1,"+compressor+",volume=-3.5dB,"+limiter; got != want {
+		t.Fatalf("night mode with adjust and gain -af = %q, want %q", got, want)
+	}
+	args = Rendition{AudioCodec: "copy", NightMode: true}.audioArgs()
+	if argAfter(args, "-c:a") != "aac" || argAfter(args, "-af") != compressor+","+limiter {
+		t.Fatalf("night-mode copy must re-encode with the chain: %q", args)
+	}
+	if args := (Rendition{AudioCodec: "aac", AudioChannels: 2}).audioArgs(); slices.Contains(args, "-af") {
+		t.Fatalf("night mode off must add no filter: %q", args)
+	}
+}
+
+// A synthetic clip, a loud tone then a quiet one, comes out with a smaller
+// loudness gap and a peak under -1 dBFS (CORE-1976). Needs the host ffmpeg.
+func TestNightModeFilterChainCompressesSyntheticClip(t *testing.T) {
+	bin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	// The sine source peaks at 0.125, so the gains below make a near-full-scale
+	// first half and a very quiet second half.
+	const clip = "sine=f=440:d=4,volume='if(lt(t,2),7,0.24)':eval=frame"
+	measure := func(chain, window string) (peak, rms float64) {
+		t.Helper()
+		af := "atrim=" + window + ",asetpts=PTS-STARTPTS,"
+		if chain != "" {
+			af += chain + ","
+		}
+		af += "astats=metadata=1:reset=0,ametadata=print:key=lavfi.astats.Overall.Peak_level,ametadata=print:key=lavfi.astats.Overall.RMS_level"
+		out, _ := exec.Command(bin, "-hide_banner", "-nostats", "-f", "lavfi", "-i", clip, "-af", af, "-f", "null", "-").CombinedOutput()
+		return lastMeta(t, string(out), "Peak_level"), lastMeta(t, string(out), "RMS_level")
+	}
+	chain := strings.Join([]string{nightModeCompressorFilter, nightModeLimiterFilter}, ",")
+	_, offLoud := measure("", "0.5:1.5")
+	_, offQuiet := measure("", "2.5:3.5")
+	onPeak, onLoud := measure(chain, "0.5:1.5")
+	_, onQuiet := measure(chain, "2.5:3.5")
+	if onPeak > -1 {
+		t.Fatalf("night-mode peak = %.1f dBFS, want at most -1", onPeak)
+	}
+	if gap, offGap := onLoud-onQuiet, offLoud-offQuiet; gap >= offGap-6 {
+		t.Fatalf("night mode did not narrow the loudness gap by 6 dB: on %.1f dB, off %.1f dB", gap, offGap)
+	}
+}
+
+func lastMeta(t *testing.T, out, name string) float64 {
+	t.Helper()
+	key := "lavfi.astats.Overall." + name + "="
+	i := strings.LastIndex(out, key)
+	if i < 0 {
+		t.Fatalf("no %s in ffmpeg output: %.300s", name, out)
+	}
+	rest := out[i+len(key):]
+	if j := strings.IndexAny(rest, "\r\n"); j >= 0 {
+		rest = rest[:j]
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(rest), 64)
+	if err != nil {
+		t.Fatalf("parse %s %q: %v", name, rest, err)
+	}
+	return v
+}

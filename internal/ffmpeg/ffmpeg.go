@@ -1710,13 +1710,17 @@ func bitmapSubtitleFamily(codec string) string {
 // when it is the zero value of a fresh Rendition; callers opt in explicitly by
 // setting it to a real subtitle index via WithBurnSubtitle.
 type Rendition struct {
-	Height            int
-	VideoCodec        string
-	VideoKbps         int
-	CopyVideo         bool
-	AudioCodec        string
-	AudioChannels     int
-	AudioGainDB       *float64
+	Height        int
+	VideoCodec    string
+	VideoKbps     int
+	CopyVideo     bool
+	AudioCodec    string
+	AudioChannels int
+	AudioGainDB   *float64
+	// NightMode compresses the audio's dynamic range and lifts quiet passages
+	// for late viewing (CORE-1976). It applies to transcoded audio only: a
+	// stream copy is re-encoded when it is set.
+	NightMode         bool
 	AudioStreamIndex  *int
 	ColorTransfer     string
 	ColorPrimaries    string
@@ -2322,10 +2326,10 @@ func (r Rendition) audioArgs() []string {
 		codec = "aac"
 	}
 	if codec == "copy" {
-		if r.adjust.IsZero() {
+		if r.adjust.IsZero() && !r.NightMode {
 			return []string{"-c:a", "copy"}
 		}
-		codec = "aac" // an adjusted stream is re-encoded
+		codec = "aac" // an adjusted or night-mode stream is re-encoded
 	}
 	if codec == "opus" {
 		codec = "libopus"
@@ -2350,14 +2354,28 @@ func (r Rendition) audioArgs() []string {
 		}
 	}
 	filters := r.adjust.FiltersWithRubberband(r.useRubberband)
+	if r.NightMode {
+		filters = append(filters, nightModeCompressorFilter)
+	}
 	if r.AudioGainDB != nil {
 		filters = append(filters, fmt.Sprintf("volume=%gdB", *r.AudioGainDB))
+	}
+	if r.NightMode {
+		filters = append(filters, nightModeLimiterFilter)
 	}
 	if len(filters) > 0 {
 		args = append(args, "-af", strings.Join(filters, ","))
 	}
 	return args
 }
+
+// The night-mode chain (CORE-1976): a 4:1 compressor from about -24 dB with
+// makeup gain lifts quiet dialogue and tames loud effects, and a limiter after
+// any other gain keeps peaks under -1 dBFS so the boost never clips.
+const (
+	nightModeCompressorFilter = "acompressor=threshold=0.063:ratio=4:attack=20:release=250:makeup=3"
+	nightModeLimiterFilter    = "alimiter=limit=0.89:level=disabled"
+)
 
 // AudioBitrateKbps selects the exact channel-scaled audio bitrate passed to
 // FFmpeg. Playback bandwidth accounting consumes the same function so the HLS
