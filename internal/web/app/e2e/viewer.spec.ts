@@ -455,7 +455,7 @@ test.describe("viewer", () => {
     const errors = collectFatalErrors(page);
     await page.goto("/web/notifications");
     await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
-    await expect(page.getByText("Inbox", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await expect(page.getByText("0 unread")).toBeVisible();
     await expect(page.getByText("No notifications.")).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
@@ -627,7 +627,7 @@ test.describe("viewer locale", () => {
     ).toBeVisible();
 
     await page.goto("/web/notifications");
-    await expect(page.getByText("Boîte de réception", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Boîte de réception" })).toBeVisible();
     await expect(page.getByText("0 non lues")).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
     coverUiStates(testInfo, "area:viewer@locale:fr-FR");

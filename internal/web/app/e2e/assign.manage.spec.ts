@@ -11,6 +11,7 @@ test("opens Assign on a matched item and previews a replacement", async ({ page 
           ...source,
           label: "Fixture catalog",
           supportsChildren: false,
+          childLevels: [],
           acceptsPastedID: true,
           isDefault: true,
         },
