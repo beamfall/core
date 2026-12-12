@@ -732,6 +732,7 @@ func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testin
 		"integrations/runtime.bin":           "regenerable-runtime",
 		"stream-token.key":                   "stream-token",
 		"integration-state.json":             `{"cursor":"1"}`,
+		"managed-subtitles/lib-hash/abc.srt": "1\n00:00:01,000 --> 00:00:02,000\nhello\n",
 		"cache/regenerable/index.db":         "regenerable-cache",
 		"non-backup/lan-origin/bindings.enc": "lan-origin-ciphertext",
 	}
@@ -771,6 +772,7 @@ func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testin
 	for _, rel := range []string{
 		"secrets/server.key", "tls/server.pem", "config/server.json",
 		"integrations/plugin.json", "stream-token.key", "integration-state.json",
+		"managed-subtitles/lib-hash/abc.srt",
 	} {
 		payload, ok := manifest.OperationalFiles[rel]
 		if !ok {
@@ -805,6 +807,7 @@ func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testin
 	for _, rel := range []string{
 		"secrets/server.key", "tls/server.pem", "config/server.json",
 		"integrations/plugin.json", "stream-token.key", "integration-state.json",
+		"managed-subtitles/lib-hash/abc.srt",
 	} {
 		//nolint:gosec // test fixture: rel selects known restored files under restoreDir.
 		got, err := os.ReadFile(filepath.Join(restoreDir, filepath.FromSlash(rel)))
@@ -813,6 +816,13 @@ func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testin
 		}
 		if string(got) != files[rel] {
 			t.Fatalf("restored %q = %q, want %q", rel, got, files[rel])
+		}
+		restoredInfo, err := os.Stat(filepath.Join(restoreDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if restoredInfo.Mode().Perm() != 0o600 {
+			t.Fatalf("restored %q mode = %v, want 0600", rel, restoredInfo.Mode().Perm())
 		}
 	}
 	movedDir := result.Directory + "-moved"
