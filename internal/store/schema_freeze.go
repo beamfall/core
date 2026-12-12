@@ -215,7 +215,9 @@ package store
 // same Smart Collection list and by-ID reads, off the entity-query hot path.
 // Encrypted-library 0041 (CORE-3103) mirrors catalog 0195's managed sidecar
 // owner column.
+// Events 0041 (CORE-4450) adds live_channel_pref, keyed by Profile and read
+// only by the Profile's own channel lineup, off the entity-query hot path.
 const (
-	schemaFreezeEventsMigrations           = 40
+	schemaFreezeEventsMigrations           = 41
 	schemaFreezeEncryptedLibraryMigrations = 41
 )
