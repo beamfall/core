@@ -734,7 +734,9 @@ func scanMarkers(job scanJob) (proven, shared map[string]map[string]bool) {
 			return nil
 		}
 		if d.IsDir() {
-			if path != job.dir && skipDirs[d.Name()] {
+			// A nested lane worktree (.wt-*) is a second checkout of the same
+			// repo; counting its stale tests false-greens the ratchet.
+			if path != job.dir && (skipDirs[d.Name()] || strings.HasPrefix(d.Name(), ".wt-")) {
 				return filepath.SkipDir
 			}
 			return nil
