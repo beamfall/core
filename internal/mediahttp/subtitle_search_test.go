@@ -16,6 +16,7 @@ import (
 
 type fakeSubtitleSearcher struct {
 	query    SubtitleSearchQuery
+	queries  []SubtitleSearchQuery
 	searched int
 	body     []byte
 	err      error
@@ -28,6 +29,7 @@ func (f *fakeSubtitleSearcher) Status(context.Context) []SubtitleSearchProvider 
 func (f *fakeSubtitleSearcher) Search(_ context.Context, q SubtitleSearchQuery) ([]SubtitleSearchResult, error) {
 	f.searched++
 	f.query = q
+	f.queries = append(f.queries, q)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -259,6 +261,13 @@ func TestSubtitleSearchAndDownloadCoverEveryVersion(t *testing.T) {
 	f.handler.SearchSubtitles(rec, f.post(t, "/api/media/subtitle-search", map[string]any{"mediaId": f.episodes[0]}))
 	if rec.Code != http.StatusOK || searcher.searched != 2 {
 		t.Fatalf("status = %d searched = %d, want 200 and one search per Version (%s)", rec.Code, searcher.searched, rec.Body)
+	}
+	sizes := map[int64]bool{}
+	for _, q := range searcher.queries {
+		sizes[q.ByteSize] = true
+	}
+	if !sizes[primary.SizeBytes] || !sizes[16] || len(sizes) != 2 {
+		t.Fatalf("query ByteSize values = %v, want the primary size %d and the alternate Version's 16", sizes, primary.SizeBytes)
 	}
 	var body struct {
 		Results []SubtitleSearchResult `json:"results"`
