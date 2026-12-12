@@ -559,7 +559,7 @@ func lockedHomeLayoutRows(resolved HomeLayoutResolved, locked map[string]bool) [
 // template, and the defaults plus the template for a Profile. Smart
 // Collections of Encrypted Libraries are outside the catalog and absent here.
 func homeLayoutUpstreamTx(ctx context.Context, tx *sql.Tx, scope string) (HomeLayoutResolved, error) {
-	smart, err := catalogHomeSmartCollectionsTx(ctx, tx)
+	smart, err := catalogHomeSmartCollectionsTx(ctx, tx, true)
 	if err != nil {
 		return HomeLayoutResolved{}, err
 	}
@@ -575,13 +575,19 @@ func homeLayoutUpstreamTx(ctx context.Context, tx *sql.Tx, scope string) (HomeLa
 }
 
 // catalogHomeSmartCollectionsTx lists the catalog's Smart Collections in the
-// order Home shows them by default: by Library, newest first.
-func catalogHomeSmartCollectionsTx(ctx context.Context, tx *sql.Tx) ([]SmartCollection, error) {
+// order Home shows them by default: by Library, newest first. skipTrashed
+// leaves out trashed Smart Collections (CORE-3122); catalog migration 0177
+// runs before 0194 adds smart_collection.trashed_at_ms and passes false.
+func catalogHomeSmartCollectionsTx(ctx context.Context, tx *sql.Tx, skipTrashed bool) ([]SmartCollection, error) {
+	trashed := ""
+	if skipTrashed {
+		trashed = " AND sc.trashed_at_ms IS NULL"
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT sc.id, sc.library_id, sc.name
 		FROM smart_collection sc
 		JOIN library l ON l.id = sc.library_id
-		WHERE l.trashed_at_ms IS NULL AND l.encrypted = 0
+		WHERE l.trashed_at_ms IS NULL AND l.encrypted = 0`+trashed+`
 		ORDER BY l.rowid, sc.created_at_ms DESC, sc.id
 	`)
 	if err != nil {
@@ -634,7 +640,7 @@ func ProjectHomeLayoutLegacyPref(cfg HomeConfig, pref SectionOverrideData) HomeC
 // v1 rules produced. Rows that do not decode are left to the v1 tables,
 // which stay readable for one release.
 func convertHomeLayoutsV1Tx(ctx context.Context, tx *sql.Tx, now time.Time) error {
-	smart, err := catalogHomeSmartCollectionsTx(ctx, tx)
+	smart, err := catalogHomeSmartCollectionsTx(ctx, tx, false)
 	if err != nil {
 		return err
 	}

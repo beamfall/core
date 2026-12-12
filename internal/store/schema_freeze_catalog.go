@@ -269,4 +269,8 @@ package store
 // CORE-3671 adds 0193_subscription_share_links, two defaulted link columns on
 // subscription and subscription_entry read by mediaShareLinks by Media ID, off
 // the entity-query hot path.
-const schemaFreezeCatalogMigrations = 184
+// CORE-3122 adds 0194_smart_collection_trash, a nullable smart_collection
+// column with no index: Smart Collection list and by-ID reads filter on it
+// beside their existing library and primary-key lookups, off the entity-query
+// hot path.
+const schemaFreezeCatalogMigrations = 185

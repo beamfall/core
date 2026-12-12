@@ -346,7 +346,7 @@ func exportSmartCollections(ctx context.Context, plane catalogPlane, inList stri
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT id, library_id, name, source_expr, created_at_ms
 		FROM smart_collection
-		WHERE library_id IN `+inList+` AND `+plane.planeFilterSQL()+`
+		WHERE library_id IN `+inList+` AND trashed_at_ms IS NULL AND `+plane.planeFilterSQL()+`
 		ORDER BY library_id, created_at_ms, id`, libArgs...)
 	if err != nil {
 		return nil, err
