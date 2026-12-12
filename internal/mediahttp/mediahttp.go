@@ -765,10 +765,37 @@ func parseSidecarName(name string) (index int, ext string, ok bool) {
 	return 0, "", false
 }
 
+// parseSidecarTrackName parses a sidecar request name: "<key>.<ext>" with the
+// path-derived playback.SidecarKey (key set, index -1), or the legacy
+// "<index>.<ext>" positional form (key empty).
+func parseSidecarTrackName(name string) (index int, key, ext string, ok bool) {
+	if i, e, ok := parseSidecarName(name); ok {
+		return i, "", e, true
+	}
+	for _, candidate := range []string{"vtt", "ass"} {
+		if base, cut := strings.CutSuffix(name, "."+candidate); cut && playback.IsSidecarKey(base) {
+			return -1, base, candidate, true
+		}
+	}
+	return 0, "", "", false
+}
+
+// sidecarIndexByKey returns the position of the sidecar whose SidecarKey is key,
+// or -1.
+func sidecarIndexByKey(captions []store.MediaFileSidecarCaption, key string) int {
+	for i, c := range captions {
+		if playback.SidecarKey(c.RelPath) == key {
+			return i
+		}
+	}
+	return -1
+}
+
 // Sidecars serves a sidecar caption track as WebVTT for a signed token URL.
-// The path is /api/media/sidecar/<token>/<index>.vtt
-// where index is the 0-based position of the sidecar in the media file's
-// recorded sidecar list (ordered by relative path). Unlike Subtitles — which
+// The path is /api/media/sidecar/<token>/<key>.vtt
+// where key is the sidecar's path-derived playback.SidecarKey, stable when other
+// sidecars are recorded (a legacy 0-based position in the media file's recorded
+// sidecar list, ordered by relative path, still resolves). Unlike Subtitles — which
 // extracts a MUXED stream by ffprobe index — this serves an external .srt/.vtt
 // file discovered next to the media file. The bytes join Reveal exactly like
 // the muxed subtitle: the token is re-verified against the live session scope
@@ -790,7 +817,7 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 	// "<index>.ass/fonts[/<n>]" is the selected media file's font manifest and
 	// attachments for a raw-ASS sidecar (CORE-2907).
 	trackName, resource, hasResource := strings.Cut(name, "/")
-	index, ext, ok := parseSidecarName(trackName)
+	index, key, ext, ok := parseSidecarTrackName(trackName)
 	if !ok || hasResource && (ext != "ass" || resource == "") {
 		http.Error(w, "unknown subtitle", http.StatusNotFound)
 		return
@@ -821,7 +848,10 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subtitle unavailable", http.StatusInternalServerError)
 		return
 	}
-	if index >= len(captions) {
+	if key != "" {
+		index = sidecarIndexByKey(captions, key)
+	}
+	if index < 0 || index >= len(captions) {
 		http.Error(w, "unknown subtitle", http.StatusNotFound)
 		return
 	}

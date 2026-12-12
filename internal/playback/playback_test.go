@@ -1002,13 +1002,18 @@ func TestInfoSurfacesSidecarCaptionTracks(t *testing.T) {
 	if sdh.Language != "es" || !sdh.SDH || sdh.Format != "vtt" {
 		t.Fatalf("track[1] = %+v, want es/sdh/vtt", sdh)
 	}
+	relPaths := []string{"movie.en.forced.srt", "movie.es.sdh.vtt"}
 	for i, track := range resp.CaptionTracks {
-		if !strings.HasPrefix(track.URL, "/api/media/sidecar/") || !strings.HasSuffix(track.URL, fmt.Sprintf("/%d.vtt", i)) {
-			t.Fatalf("track[%d].URL = %q, want token-bearing sidecar URL ending /%d.vtt", i, track.URL, i)
+		wantSuffix := "/" + SidecarKey(relPaths[i]) + ".vtt"
+		if !strings.HasPrefix(track.URL, "/api/media/sidecar/") || !strings.HasSuffix(track.URL, wantSuffix) {
+			t.Fatalf("track[%d].URL = %q, want token-bearing sidecar URL ending %s", i, track.URL, wantSuffix)
+		}
+		if want := "sidecar-main-" + SidecarKey(relPaths[i]); track.ID != want {
+			t.Fatalf("track[%d].ID = %q, want %q", i, track.ID, want)
 		}
 	}
 	// The embedded token is sidecar-target only.
-	token := strings.TrimSuffix(strings.TrimPrefix(resp.CaptionTracks[0].URL, "/api/media/sidecar/"), "/0.vtt")
+	token := strings.TrimSuffix(strings.TrimPrefix(resp.CaptionTracks[0].URL, "/api/media/sidecar/"), "/"+SidecarKey(relPaths[0])+".vtt")
 	if _, err := tokens.UnverifiedGrant(token, streamtoken.TargetMediaSidecar); err != nil {
 		t.Fatalf("sidecar token did not verify for the sidecar target: %v", err)
 	}
@@ -1061,8 +1066,8 @@ func TestInfoASSDeliveryByProfileCapability(t *testing.T) {
 		wantSuffix      string
 		wantRawASS      bool
 	}{
-		{"libass profile", []string{"srt", "webvtt", "ass"}, "/0.ass", true},
-		{"non-libass profile", []string{"srt", "webvtt"}, "/0.vtt", false},
+		{"libass profile", []string{"srt", "webvtt", "ass"}, "/" + SidecarKey("movie.en.ass") + ".ass", true},
+		{"non-libass profile", []string{"srt", "webvtt"}, "/" + SidecarKey("movie.en.ass") + ".vtt", false},
 	} {
 		profile := base
 		profile.SubtitleFormats = tc.subtitleFormats

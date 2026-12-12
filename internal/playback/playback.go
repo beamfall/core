@@ -2773,6 +2773,16 @@ func hlsAudioProfile(profile CapabilityProfile, streams []store.MediaFileStream,
 		audio.Codec = "eac3"
 		audio.Channels = 6
 	}
+	if audio.Codec == "aac" {
+		// AAC stays the target whenever the client lists it (or lists nothing);
+		// FLAC and Opus apply only when the client declares them (CORE-1628).
+		switch {
+		case hlsAudioSupportsFLAC(profile, source) && !ov.deniesAudioCodec("flac"):
+			audio.Codec = "flac"
+		case hlsAudioSupportsOpus(profile) && !ov.deniesAudioCodec("opus"):
+			audio.Codec = "opus"
+		}
+	}
 	if ov.MaxAudioChannels > 0 && audio.Channels > ov.MaxAudioChannels {
 		audio.Channels = ov.MaxAudioChannels
 	}
@@ -2853,6 +2863,37 @@ func hlsAudioSupportsEAC3(profile CapabilityProfile) bool {
 		}
 	}
 	return false
+}
+
+// hlsAudioSupportsFLAC reports whether a lossless source can be transcoded to
+// FLAC for a client that declares it: the client lists flac, and the source is
+// lossless with a known rate at or under 96 kHz, the bound AudioBitrateKbps
+// accounts for. The target stays at most stereo, as the AAC target does.
+func hlsAudioSupportsFLAC(profile CapabilityProfile, source *store.MediaFileStream) bool {
+	if source == nil || !losslessAudioStream(*source) || source.SampleRate <= 0 || source.SampleRate > 96000 {
+		return false
+	}
+	_, ok := hlsDeclaredAudioCap(profile, "flac")
+	return ok
+}
+
+// hlsAudioSupportsOpus reports whether the client declares Opus and does not
+// declare AAC, which stays the preferred stereo target.
+func hlsAudioSupportsOpus(profile CapabilityProfile) bool {
+	if _, aac := hlsDeclaredAudioCap(profile, "aac"); aac {
+		return false
+	}
+	_, ok := hlsDeclaredAudioCap(profile, "opus")
+	return ok
+}
+
+func hlsDeclaredAudioCap(profile CapabilityProfile, codec string) (AudioCodecCap, bool) {
+	for _, cap := range profile.AudioCodecs {
+		if audioCodecFamily(cap.Codec) == codec {
+			return cap, true
+		}
+	}
+	return AudioCodecCap{}, false
 }
 
 func hasAudioStream(streams []store.MediaFileStream) bool {
@@ -3006,10 +3047,12 @@ func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.
 // captionTracksInfo builds the sidecar caption track advertisement for one
 // decided item: one CaptionTrack per recorded CAPTION
 // sidecar, each with a Stream-Token'd WebVTT URL under the media-sidecar target
-// and the language / forced / SDH hints. The URL index is the sidecar's
-// position in the store's relative-path-ordered FULL list (captions and any
-// interactive sidecars alike), which the byte route resolves back to the same
-// row — so an interactive sidecar in the list does not shift a caption's index.
+// and the language / forced / SDH hints. The URL names the sidecar by its
+// path-derived SidecarKey, which the byte route resolves back to the same row
+// in the store's relative-path-ordered list, so recording another sidecar
+// (a downloaded subtitle sorting earlier) does not retarget a URL or track id
+// an open player already holds. Numeric-index URLs minted before keys existed
+// still resolve by position.
 // Interactive sidecars are intentionally NOT surfaced in this
 // caption menu: they are served behind the same Stream Token but their rich UI
 // is a sideload/Mac surface, not the generic caption track menu. Returns nil
@@ -3035,7 +3078,7 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 	var base string
 	var tracks []CaptionTrack
 	unrenderable := 0
-	for i, sc := range sidecars {
+	for _, sc := range sidecars {
 		if sc.Kind == store.SidecarKindInteractive {
 			continue
 		}
@@ -3051,8 +3094,8 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 			base = "/api/media/sidecar/" + token + "/"
 		}
 		tracks = append(tracks, CaptionTrack{
-			ID:       sidecarCaptionID(suffix, i),
-			URL:      fmt.Sprintf("%s%d.%s", base, i, sidecarDeliveryExt(sc.Format, grant.SidecarRawASS)),
+			ID:       sidecarCaptionID(suffix, sc.RelPath),
+			URL:      fmt.Sprintf("%s%s.%s", base, SidecarKey(sc.RelPath), sidecarDeliveryExt(sc.Format, grant.SidecarRawASS)),
 			Format:   sc.Format,
 			Language: sc.Language,
 			Forced:   sc.Forced,

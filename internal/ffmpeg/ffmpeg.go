@@ -2355,7 +2355,8 @@ func (r Rendition) audioArgs() []string {
 		channels = 2
 	}
 	args := []string{"-c:a", codec, "-ac", strconv.Itoa(channels)}
-	if kbps := AudioBitrateKbps(codec, channels); kbps > 0 {
+	// FLAC has no rate control: its AudioBitrateKbps is an accounting ceiling.
+	if kbps := AudioBitrateKbps(codec, channels); kbps > 0 && codec != "flac" {
 		rate := strconv.Itoa(kbps) + "k"
 		args = append(args, "-b:a", rate, "-maxrate:a", rate, "-bufsize:a", strconv.Itoa(kbps*4)+"k")
 		if codec == "libopus" || codec == "opus" {
@@ -2428,10 +2429,19 @@ func AudioBitrateKbps(codec string, channels int) int {
 		default:
 			return 192
 		}
+	case "flac":
+		// FLAC is variable-rate with no encoder bitrate control, so this is the
+		// accounting ceiling, not an encoder target: the 24-bit / 96 kHz PCM rate
+		// per channel (2304 kbit/s), which a FLAC stream never exceeds. The HLS
+		// target selection only picks FLAC for sources at or under 96 kHz.
+		return channels * flacCeilingKbpsPerChannel
 	default:
 		return 0
 	}
 }
+
+// flacCeilingKbpsPerChannel is the 24-bit / 96 kHz PCM rate of one channel.
+const flacCeilingKbpsPerChannel = 24 * 96
 
 // EncodedAudioChannels normalizes the omitted channel count to stereo and
 // constrains each codec to layouts its FFmpeg encoder can actually produce.
