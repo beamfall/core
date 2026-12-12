@@ -25,6 +25,7 @@ type reuseSession struct {
 	priority Priority
 	at       time.Time
 }
+type touchSession struct{ at time.Time }
 type setSessionResume struct{ seconds int }
 type deliverSessionRung struct{ id string }
 type recordSourceEnd struct {
@@ -175,6 +176,10 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 		delete(s.resumeHints, session.key)
 		session.lastAccess = change.at
 		session.priority = max(session.priority, change.priority)
+	case touchSession:
+		if change.at.After(session.lastAccess) {
+			session.lastAccess = change.at
+		}
 	case setSessionResume:
 		if session.started {
 			return transitionResult{}

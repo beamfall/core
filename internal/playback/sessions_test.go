@@ -1541,6 +1541,34 @@ func TestNormalPriorityNeverPreemptsActiveForeground(t *testing.T) {
 	}
 }
 
+func TestProgressReportKeepsBufferedClientFromPreemption(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1000, 0)
+	clock := func() time.Time { return now }
+	transcoder := &fakeTranscoder{holdChild: true}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), clock)
+	defer sessions.Close()
+	sessions.SetTranscodeCap(1)
+
+	buffered := SessionKey{SessionID: "session-buffered", MediaID: "media-alpha"}
+	newcomer := SessionKey{SessionID: "session-new", MediaID: "media-alpha"}
+	if _, err := filePath720Priority(sessions, buffered, PriorityNormal, "720p/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	// No fetch for longer than the idle window, but progress reports arrive.
+	now = now.Add(preemptIdleAfter - time.Second)
+	sessions.NotePlaybackActivity(buffered.SessionID, buffered.MediaID)
+	now = now.Add(preemptIdleAfter - time.Second)
+	if sessions.CanAdmitPriority(newcomer, PriorityNormal) {
+		t.Fatal("a client reporting progress was treated as idle")
+	}
+	// Reports stop: it becomes preemptable again.
+	now = now.Add(2 * time.Second)
+	if !sessions.CanAdmitPriority(newcomer, PriorityNormal) {
+		t.Fatal("a client with no fetch or report past the window was not preemptable")
+	}
+}
+
 func TestSessionPriorityRaisesNeverLowers(t *testing.T) {
 	t.Parallel()
 	transcoder := &fakeTranscoder{}

@@ -138,9 +138,10 @@ const (
 	// defaultTranscodeCap is the per-server concurrent-transcode cap
 	// (ADR-0010 §6 admission control), overridable via SetTranscodeCap.
 	defaultTranscodeCap = 4
-	// preemptIdleAfter is how long a session must sit without a fetch before
-	// admission control may preempt it for a new session. Keepalive is the
-	// segment/playlist fetch stream, so an actively-streaming
+	// preemptIdleAfter is how long a session must sit without a fetch or a
+	// playback progress report before admission control may preempt it for a
+	// new session. Keepalive is the segment/playlist fetch stream plus
+	// progress reports (a buffered client fetches rarely), so an actively-streaming
 	// client is never preempted — it never fails mid-stream — while a reaped
 	// paused client resumes transparently at position.
 	preemptIdleAfter = 30 * time.Second
@@ -2607,6 +2608,21 @@ func (s *Sessions) NoteResumePosition(key SessionKey, seconds int) {
 		return
 	}
 	s.resumeHints[key] = resumeHint{seconds: seconds, at: now}
+}
+
+// NotePlaybackActivity records that the viewer of one Session's playback of a
+// Media is still playing (a progress report arrived), so a client holding a
+// long buffer and fetching no segments is not idle to admission control. It
+// touches every running profile-capability variant of that pair.
+func (s *Sessions) NotePlaybackActivity(sessionID store.SessionID, mediaID store.MediaID) {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, session := range s.sessions {
+		if key.SessionID == sessionID && key.MediaID == mediaID {
+			s.transitionLocked(session, touchSession{at: now})
+		}
+	}
 }
 
 func (s *Sessions) encoderStallTimeout() time.Duration {
