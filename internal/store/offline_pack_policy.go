@@ -4,12 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
 // ErrOfflinePackAuthorizationChanged means the final policy or Media
 // visibility could no longer authorize publication at commit.
 var ErrOfflinePackAuthorizationChanged = errors.New("offline pack authorization changed")
+
+// errOfflinePackPolicyWritten is the one refusal CreateAuthorizedOfflinePack
+// retries: a catalog the snapshot read was written by another connection.
+var errOfflinePackPolicyWritten = fmt.Errorf("%w: a policy catalog was written", ErrOfflinePackAuthorizationChanged)
+
+// offlinePackAuthorizationAttempts bounds CreateAuthorizedOfflinePack's
+// authorizations, the first included.
+const offlinePackAuthorizationAttempts = 3
 
 // OfflinePackPublication binds the final policy reads to a commit-time clock
 // and to the encrypted Libraries' Seal state. Guard must invoke commit while
@@ -22,7 +31,15 @@ type OfflinePackPublication struct {
 
 // CreateAuthorizedOfflinePack runs the caller's final authorization and manifest
 // signing before publishing a pack. A write to any catalog read by the check
-// invalidates the result, including a write that restores an old value.
+// invalidates that authorization, including a write that restores an old value.
+//
+// data_version cannot tell another build's progress write from a policy
+// change (CORE-3735), so that one refusal is retried: each retry takes a fresh
+// snapshot, re-runs the caller's whole authorization against it and repeats
+// every commit-time check. A retry whose authorization fails, or that comes
+// back with a different Reveal expiry, refuses with
+// ErrOfflinePackAuthorizationChanged. Every other refusal (Reveal or schedule
+// expiry at commit, a Seal or plane change) is final.
 func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, publication OfflinePackPublication, authorize func() (string, time.Time, error)) (OfflinePack, error) {
 	if publication.Guard == nil {
 		return OfflinePack{}, ErrOfflinePackAuthorizationChanged
@@ -30,6 +47,32 @@ func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePac
 	if publication.Now == nil {
 		publication.Now = time.Now
 	}
+	var firstRevealUntil time.Time
+	var err error
+	for attempt := range offlinePackAuthorizationAttempts {
+		var created OfflinePack
+		created, err = s.createAuthorizedOfflinePackOnce(ctx, pack, items, now, publication, func() (string, time.Time, error) {
+			manifest, revealUntil, err := authorize()
+			if attempt == 0 {
+				firstRevealUntil = revealUntil
+				return manifest, revealUntil, err
+			}
+			if err != nil {
+				return "", time.Time{}, fmt.Errorf("%w: %w", ErrOfflinePackAuthorizationChanged, err)
+			}
+			if !revealUntil.Equal(firstRevealUntil) {
+				return "", time.Time{}, fmt.Errorf("%w: Reveal expiry moved", ErrOfflinePackAuthorizationChanged)
+			}
+			return manifest, revealUntil, nil
+		})
+		if !errors.Is(err, errOfflinePackPolicyWritten) {
+			return created, err
+		}
+	}
+	return OfflinePack{}, err
+}
+
+func (s *Store) createAuthorizedOfflinePackOnce(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, publication OfflinePackPublication, authorize func() (string, time.Time, error)) (OfflinePack, error) {
 	snapshot, err := s.offlinePackPolicySnapshot(ctx, pack.LibraryIDs)
 	for _, read := range snapshot {
 		defer read.db.Close()
@@ -156,7 +199,7 @@ func (s *Store) checkOfflinePackPolicyLocked(ctx context.Context, snapshot []off
 			return err
 		}
 		if version != read.version {
-			return ErrOfflinePackAuthorizationChanged
+			return errOfflinePackPolicyWritten
 		}
 	}
 	return nil
