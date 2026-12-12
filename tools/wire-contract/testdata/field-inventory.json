@@ -2907,6 +2907,15 @@
       ]
     },
     {
+      "field": "offlinepacklist",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "items",
+        "packGeneration"
+      ]
+    },
+    {
       "field": "offlinepacks",
       "effect": "read",
       "tier": "session",

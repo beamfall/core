@@ -1070,6 +1070,11 @@
     "tier": "session"
   },
   {
+    "field": "offlinepacklist",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "offlinepacks",
     "effect": "read",
     "tier": "session"

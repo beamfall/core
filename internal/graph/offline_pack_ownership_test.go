@@ -373,3 +373,53 @@ func TestOfflinePackOfAnotherDeviceIsNotRenewed(t *testing.T) {
 		t.Fatalf("pack after the other Device's read: seq %d updated %v, want seq %d updated %v", after.GrantSequence, after.UpdatedAt, before.GrantSequence, before.UpdatedAt)
 	}
 }
+
+// offlinePackList answers the offlinePacks entries with the pack generation of
+// the same snapshot (C9, W3): the generation is present on an empty list, it
+// is the one offlineOwner answers, and after a deletion the list is empty
+// under the new generation, which a create then accepts.
+func TestOfflinePackListCarriesPackGeneration(t *testing.T) {
+	handler, st := newOfflinePackHandler(t)
+	type listView struct {
+		PackGeneration string          `json:"packGeneration"`
+		Items          []ownedPackView `json:"items"`
+	}
+	list := func() listView {
+		t.Helper()
+		data, errs := post(t, handler, `{"query":"query { offlinePackList { packGeneration items { id state deviceID clientKey updatedAt } } }"}`, authorizeViewer)
+		if len(errs) != 0 {
+			t.Fatalf("offlinePackList errors = %#v", errs)
+		}
+		var view listView
+		mustUnmarshal(t, data["offlinePackList"], &view)
+		return view
+	}
+	empty := list()
+	owner := offlineOwnerFor(t, handler, authorizeViewer).PackGeneration
+	if empty.PackGeneration == "" || empty.PackGeneration != owner || len(empty.Items) != 0 {
+		t.Fatalf("empty offlinePackList = %+v, want no items under offlineOwner's generation %q", empty, owner)
+	}
+	created, errs := keyedCreate(t, handler, "key-list", empty.PackGeneration)
+	if len(errs) != 0 {
+		t.Fatalf("keyed create errors = %#v", errs)
+	}
+	withBuild := list()
+	if withBuild.PackGeneration != owner || len(withBuild.Items) != 1 || withBuild.Items[0] != created {
+		t.Fatalf("offlinePackList after create = %+v, want only %+v under %q", withBuild, created, owner)
+	}
+	if bare := listOwnedPacks(t, handler); len(bare) != 1 || bare[0] != created {
+		t.Fatalf("offlinePacks = %+v, want the same entries as offlinePackList", bare)
+	}
+	runOfflinePackBuildJob(t, handler)
+	if sealed := list(); len(sealed.Items) != 1 || sealed.Items[0].ID != created.ID || sealed.Items[0].State != "ready" {
+		t.Fatalf("offlinePackList after the build = %+v, want the sealed pack once", sealed)
+	}
+	deleteAllMyData(t, st)
+	after := list()
+	if after.PackGeneration == "" || after.PackGeneration == owner || len(after.Items) != 0 {
+		t.Fatalf("offlinePackList after the deletion = %+v, want no items under a new generation", after)
+	}
+	if _, errs := keyedCreate(t, handler, "key-after", after.PackGeneration); len(errs) != 0 {
+		t.Fatalf("create under the listed generation errors = %#v", errs)
+	}
+}

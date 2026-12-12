@@ -60,6 +60,25 @@ and building and failed builds SHALL be listed from the create that admitted the
 - **WHEN** a keyed create commits
 - **THEN** `offlinePacks` lists the building row with its `deviceID` and `clientKey`
 
+### Requirement: Pack list carries its pack generation
+
+`offlinePackList` SHALL answer the `offlinePacks` entries as `items` together with the owner's
+`packGeneration`, both read in one catalog transaction, so a deletion of the owner's packs never
+lands between the generation and the rows. The generation SHALL be present when `items` is empty.
+
+#### Scenario: The list answers the generation of its own snapshot
+
+- **WHEN** a deletion of the owner's packs is started after the list has read the generation and
+  before it has read the rows
+- **THEN** the list answers the old generation with the rows that belonged to it, and the deletion
+  commits after the list's transaction
+
+#### Scenario: An empty list after a deletion carries the new generation
+
+- **WHEN** a deletion has removed the owner's packs
+- **THEN** `offlinePackList` answers no items and the new `packGeneration`, and a create naming it
+  is accepted
+
 ### Requirement: Typed revoke answers
 
 Revoking an already revoked or expired pack SHALL change nothing. Revoking a pack or build the

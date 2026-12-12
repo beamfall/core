@@ -324,7 +324,11 @@ func (s *Store) OfflinePackBuildsForProfile(ctx context.Context, profileID Profi
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, offlinePackBuildSelect+`
+	return queryOfflinePackBuildsForProfile(ctx, s.catalogR, profileID)
+}
+
+func queryOfflinePackBuildsForProfile(ctx context.Context, q rowQuerier, profileID ProfileID) ([]OfflinePackBuild, error) {
+	rows, err := q.QueryContext(ctx, offlinePackBuildSelect+`
 		WHERE b.profile_id = ? AND NOT EXISTS (SELECT 1 FROM offline_pack p WHERE p.id = b.pack_id)
 		ORDER BY b.updated_at_ms DESC, b.pack_id
 	`, profileID)

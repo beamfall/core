@@ -5,5 +5,7 @@
 - [x] 1.5 `offlinePacks` `deviceID` and `clientKey`; `offlineOwner` and `deleteMyEngagement` `packGeneration`; idempotent revoke and `OFFLINE_PACK_NOT_FOUND`
 - [x] 1.6 `deviceSession.protocol` 3 and contract note; wire goldens regenerated
 - [x] Focused Go tests for every CORE-3620 acceptance item
-- [ ] Publish the wire contract version and land consumer repins
+- [x] 1.7 `offlinePackList { packGeneration, items }` read in one catalog transaction (C9, W3)
+- [x] Publish the wire contract version (3.46.0)
+- [ ] Land consumer repins to 3.46.0, then land this change, then rebind the workspace registry rows
 - [ ] Run `make gate` on the landing head and archive with `openspec archive core-3620-offline-ownership-c3`

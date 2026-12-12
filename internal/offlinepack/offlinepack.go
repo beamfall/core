@@ -158,6 +158,7 @@ type Store interface {
 	CreateAuthorizedOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time, publication store.OfflinePackPublication, authorize func() (string, time.Time, error)) (store.OfflinePack, error)
 	OfflinePackByID(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	OfflinePacksForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
+	OfflinePackListForProfile(ctx context.Context, profileID store.ProfileID) (store.OfflinePackList, error)
 	OfflinePackItems(ctx context.Context, id store.OfflinePackID) ([]store.OfflinePackItem, error)
 	RevokeOfflinePack(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, now time.Time) (store.OfflinePack, error)
 	ExpireOfflinePacks(ctx context.Context, now time.Time) (int, error)

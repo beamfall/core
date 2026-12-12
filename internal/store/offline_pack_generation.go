@@ -130,3 +130,54 @@ func sealablePackOwnerTx(ctx context.Context, tx *sql.Tx, pack *OfflinePack) (Pr
 	}
 	return owner, nil
 }
+
+// OfflinePackList is a Profile's Offline Pack list with its owner's pack
+// generation (CORE-3620, C9 and W3): the builds that have not sealed and the
+// sealed packs, newest-updated first.
+type OfflinePackList struct {
+	PackGeneration PackGeneration
+	Builds         []OfflinePackBuild
+	Packs          []OfflinePack
+}
+
+// OfflinePackListForProfile reads the Profile owner's pack generation, its
+// pending builds and its packs in one catalog transaction, minting the
+// generation on first use. A deletion that removes the owner's pack rows
+// replaces the generation in its own catalog transaction, so it lands wholly
+// before or wholly after this read: the list never pairs a generation with
+// rows from the other side of a deletion. A Profile that no longer exists
+// answers ErrPackGenerationMismatch.
+func (s *Store) OfflinePackListForProfile(ctx context.Context, profileID ProfileID) (OfflinePackList, error) {
+	if profileID == "" {
+		return OfflinePackList{}, ValidationError("profile ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return OfflinePackList{}, err
+	}
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return OfflinePackList{}, err
+	}
+	defer tx.Rollback()
+	_, generation, err := ensurePackGenerationTx(ctx, tx, profileID)
+	if err != nil {
+		return OfflinePackList{}, err
+	}
+	if s.offlinePackListHook != nil {
+		s.offlinePackListHook()
+	}
+	builds, err := queryOfflinePackBuildsForProfile(ctx, tx, profileID)
+	if err != nil {
+		return OfflinePackList{}, err
+	}
+	packs, err := queryOfflinePacksForProfile(ctx, tx, profileID)
+	if err != nil {
+		return OfflinePackList{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return OfflinePackList{}, err
+	}
+	return OfflinePackList{PackGeneration: generation, Builds: builds, Packs: packs}, nil
+}

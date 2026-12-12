@@ -774,6 +774,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"notifications":                      newFieldHandler("notifications", "notifications", fieldRead, roleSession, 88),
 	"offlinepacks":                       newFieldHandler("offlinePacks", "offlinePacks", fieldRead, roleSession, 117),
 	"offlinepackestimate":                newFieldHandler("offlinePackEstimate", "offlinePackEstimate", fieldRead, roleSession, 117),
+	"offlinepacklist":                    newFieldHandler("offlinePackList", "offlinePackList", fieldRead, roleSession, 117),
 	"operationsgovernor":                 newFieldHandler("operationsGovernor", "operationsGovernor", fieldRead, roleSession|roleAdmin, 63),
 	"governorstate":                      newFieldHandler("governorState", "governorState", fieldRead, roleSession|roleAdmin, 63),
 	"operatordeleteprofiledata":          newFieldHandler("operatorDeleteProfileData", "operatorDeleteProfileData", fieldMutation, roleSession|roleAdmin, 143),
@@ -4312,6 +4313,12 @@ func dispatchFieldBlock117(dispatch *fieldDispatchContext) response {
 	if fields["offlinepackestimate"] {
 		estimate, err := h.offlinePackEstimate(ctx, scope, dispatch.req)
 		if resp := resolveField(dispatch, "offlinepackestimate", estimate, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["offlinepacklist"] {
+		list, err := h.offlinePackList(ctx, scope)
+		if resp := resolveField(dispatch, "offlinepacklist", list, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

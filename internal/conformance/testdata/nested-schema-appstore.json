@@ -28975,6 +28975,172 @@
     ]
   },
   {
+    "field": "offlinepacklist",
+    "kind": "object",
+    "children": [
+      {
+        "name": "items",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "bytesReady",
+              "kind": "scalar"
+            },
+            {
+              "name": "bytesTotal",
+              "kind": "scalar"
+            },
+            {
+              "name": "clientKey",
+              "kind": "scalar"
+            },
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "deviceID",
+              "kind": "scalar"
+            },
+            {
+              "name": "expiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "failureReason",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "itemCount",
+              "kind": "scalar"
+            },
+            {
+              "name": "keyToken",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "manifestToken",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "progress",
+              "kind": "scalar"
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            },
+            {
+              "name": "targetKind",
+              "kind": "scalar"
+            },
+            {
+              "name": "targetRef",
+              "kind": "scalar"
+            },
+            {
+              "name": "transcodeSpeed",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "updatedAt",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "bytesReady",
+            "kind": "scalar"
+          },
+          {
+            "name": "bytesTotal",
+            "kind": "scalar"
+          },
+          {
+            "name": "clientKey",
+            "kind": "scalar"
+          },
+          {
+            "name": "createdAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "deviceID",
+            "kind": "scalar"
+          },
+          {
+            "name": "expiresAt",
+            "kind": "scalar"
+          },
+          {
+            "name": "failureReason",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "itemCount",
+            "kind": "scalar"
+          },
+          {
+            "name": "keyToken",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "manifestToken",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "progress",
+            "kind": "scalar"
+          },
+          {
+            "name": "state",
+            "kind": "scalar"
+          },
+          {
+            "name": "targetKind",
+            "kind": "scalar"
+          },
+          {
+            "name": "targetRef",
+            "kind": "scalar"
+          },
+          {
+            "name": "transcodeSpeed",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "updatedAt",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "packGeneration",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "offlinepacks",
     "kind": "list",
     "elem": {
