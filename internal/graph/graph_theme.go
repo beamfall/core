@@ -78,14 +78,8 @@ func (h *Handler) serverThemeLayers(ctx context.Context) ([]string, store.Server
 	}
 	accent := strings.TrimSpace(override.ThemeAccentColor)
 	var layers []string
-	if accent != "" {
-		seed, err := json.Marshal(map[string]any{
-			"schema_version": theme.SchemaVersion,
-			"seeds":          map[string]string{"accent": strings.ToLower(accent)},
-		})
-		if err == nil && validThemeDocument(string(seed)) {
-			layers = append(layers, string(seed))
-		}
+	if seed := accentSeedLayer(accent); seed != "" {
+		layers = append(layers, seed)
 	}
 	if def.Document != "" {
 		layers = append(layers, def.Document)
@@ -226,22 +220,77 @@ func (h *Handler) setServerDefaultTheme(ctx context.Context, _ auth.Scope, req r
 	return h.serverThemeInfo(ctx)
 }
 
+// Profile theme preferences in profile_client_prefs (ADR-0231 D6/D10): the
+// shipped preset and the accent seed are client-owned and roam with the
+// Profile; theme.selected (store.ThemeSelectedPrefKey) names a saved theme.
+const (
+	themePresetPrefKey = "theme.preset"
+	themeAccentPrefKey = "theme.accent"
+)
+
+// profileThemeLayers returns the Profile's own layers after the server-default
+// layer, in the web resolver's order: its selected theme, or its preset when
+// it has none, then its accent seed over either. A preset this build does not
+// ship and an accent that is not a valid seed are ignored, as the web client
+// ignores them. themeID is the selected theme's ID, or "".
+func (h *Handler) profileThemeLayers(ctx context.Context, scope auth.Scope) (layers []string, themeID string, err error) {
+	selected, ok, err := h.store.SelectedTheme(ctx, scope.ProfileID)
+	if err != nil {
+		return nil, "", err
+	}
+	if ok {
+		themeID = selected.ID
+		layers = append(layers, selected.Document)
+	} else {
+		preset, err := h.store.ClientPref(ctx, scope.ProfileID, themePresetPrefKey)
+		if err != nil {
+			return nil, "", err
+		}
+		if layer, known := theme.PresetLayer(preset); known {
+			layers = append(layers, layer)
+		}
+	}
+	accent, err := h.store.ClientPref(ctx, scope.ProfileID, themeAccentPrefKey)
+	if err != nil {
+		return nil, "", err
+	}
+	if seed := accentSeedLayer(accent); seed != "" {
+		layers = append(layers, seed)
+	}
+	return layers, themeID, nil
+}
+
+// accentSeedLayer is an accent seed (#rrggbb) as a theme document, or "" when
+// it is not a valid seed.
+func accentSeedLayer(accent string) string {
+	accent = strings.ToLower(strings.TrimSpace(accent))
+	if accent == "" {
+		return ""
+	}
+	seed, err := json.Marshal(map[string]any{
+		"schema_version": theme.SchemaVersion,
+		"seeds":          map[string]string{"accent": accent},
+	})
+	if err != nil || !validThemeDocument(string(seed)) {
+		return ""
+	}
+	return string(seed)
+}
+
 // resolvedTheme resolves the session Profile's theme: the server-default
-// layer, then its selected theme when it has one.
+// layer, then the Profile's selected theme or shipped preset, then its accent
+// seed.
 func (h *Handler) resolvedTheme(ctx context.Context, scope auth.Scope) (ResolvedThemeInfo, error) {
 	layers, _, _, err := h.serverThemeLayers(ctx)
 	if err != nil {
 		return ResolvedThemeInfo{}, err
 	}
-	selected, ok, err := h.store.SelectedTheme(ctx, scope.ProfileID)
+	own, themeID, err := h.profileThemeLayers(ctx, scope)
 	if err != nil {
 		return ResolvedThemeInfo{}, err
 	}
-	info := ResolvedThemeInfo{}
-	if ok {
-		info.ThemeID = selected.ID
-		layers = append(layers, selected.Document)
-	}
+	layers = append(layers, own...)
+	info := ResolvedThemeInfo{ThemeID: themeID}
 	result, err := resolveThemeLayers(layers)
 	if err != nil {
 		return ResolvedThemeInfo{}, err
