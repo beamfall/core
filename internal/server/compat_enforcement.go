@@ -51,6 +51,7 @@ var compatExemptRoutes = map[string]string{
 	"POST /api/web/session/renew":   "credential recovery",
 	"POST /api/device/session":      "credential recovery",
 	"POST /api/web/admin-signin":    "pre-subject web sign-in",
+	"POST /api/admin-signin":        "pre-subject native sign-in",
 	"GET /api/web/oidc/status":      "pre-subject OIDC discovery",
 	"POST /api/web/oidc/start":      "pre-subject OIDC sign-in",
 	"GET /api/web/oidc/callback":    "pre-subject OIDC sign-in",

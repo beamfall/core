@@ -24,6 +24,14 @@ type enrollDeviceRequest struct {
 	ClientContract *capabilities.ClientContract `json:"clientContract,omitempty"`
 }
 
+// nativeAdminSignInRequest is the native admin-password sign-in body. Like
+// enrollDeviceRequest, its optional ClientContract binds the signed-in
+// device to the build that verifies (CORE-4485).
+type nativeAdminSignInRequest struct {
+	pairing.AdminSignInRequest
+	ClientContract *capabilities.ClientContract `json:"clientContract,omitempty"`
+}
+
 // deviceBuildStore keeps the exact device-to-build mapping (ADR-0063).
 type deviceBuildStore interface {
 	BindDeviceBuild(context.Context, store.DeviceID, store.DeviceSurface, string, time.Time) error

@@ -93,6 +93,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/beam/claims", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/pairing-codes", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/enroll", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/admin-signin", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/pairing-requests", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/pairing-requests/poll", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/pairing-requests/regenerate", RevealClass: reveal.ContentJSON},

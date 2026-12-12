@@ -950,6 +950,11 @@
     },
     {
       "method": "POST",
+      "pattern": "/api/admin-signin",
+      "note": "Sign in a native device with the admin password"
+    },
+    {
+      "method": "POST",
       "pattern": "/api/party/join",
       "note": "Join a party session as a guest with its join code"
     },

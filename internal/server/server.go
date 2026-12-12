@@ -406,6 +406,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodPost, "/api/beam/claims", reveal.ContentJSON, s.claimBeamOffer)
 	s.handle(http.MethodPost, "/api/pairing-codes", reveal.ContentJSON, s.createPairingCode)
 	s.handle(http.MethodPost, "/api/enroll", reveal.ContentJSON, s.enrollDevice)
+	s.handle(http.MethodPost, "/api/admin-signin", reveal.ContentJSON, s.adminSignInNativeDevice)
 	s.handle(http.MethodPost, "/api/pairing-requests", reveal.ContentJSON, s.requestDevicePairing)
 	s.handle(http.MethodPost, "/api/pairing-requests/poll", reveal.ContentJSON, s.pollDevicePairing)
 	s.handle(http.MethodPost, "/api/pairing-requests/regenerate", reveal.ContentJSON, s.regenerateDevicePairing)
