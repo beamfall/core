@@ -252,4 +252,51 @@ describe("useAutoSkip", () => {
       vi.restoreAllMocks();
     }
   });
+  it("does not seek a playing member back when it already followed the skip before the reply", async () => {
+    const streams = new Set<Parameters<typeof api.subscribeEvents>[0]>();
+    vi.spyOn(api, "subscribeEvents").mockImplementation((listener) => {
+      streams.add(listener);
+      return () => streams.delete(listener);
+    });
+    vi.resetModules();
+    const follower = await import("./watchPartyStore");
+    const { useAutoSkip: useFollowerAutoSkip } = await import("./useAutoSkip");
+    const anchor = { partyID: "p1", item: "m1", positionMS: 0, presentAtMS: 0 };
+    const publish = (positionMS: number, signal = "transition") => {
+      const event = new MessageEvent("group.sync", {
+        data: JSON.stringify({
+          payload: { ...anchor, groupID: "p1", positionMS, paused: false, signal },
+        }),
+      });
+      for (const listener of streams) listener(event);
+      return { ...anchor, positionMS, paused: false };
+    };
+    vi.spyOn(graphql, "calibrateWatchPartyClock").mockResolvedValue({ offsetMS: 0, roundTripMS: 1 });
+    vi.spyOn(graphql, "createWatchParty").mockResolvedValue({
+      partyID: "p1",
+      content: "m1",
+      relaxed: true,
+      members: [],
+    });
+    vi.spyOn(graphql, "acceptWatchParty").mockImplementation(async () => publish(0, "roster"));
+    let member: ReturnType<typeof setup> | undefined;
+    vi.spyOn(graphql, "watchPartyAutoSkip").mockImplementation(async ({ positionMS }) => {
+      const reply = { ...publish(positionMS), applied: true };
+      // The playing member followed group.sync past the segment end first.
+      if (member) member.video.currentTime = 31;
+      return reply;
+    });
+    try {
+      expect(await host.startWatchParty("m1")).toBe(true);
+      expect(await follower.joinWatchParty("p1")).toBe("m1");
+      const markers = [{ title: "Intro", startSeconds: 5, endSeconds: 30, segmentKind: "intro" }];
+      member = setup({ markers }, useFollowerAutoSkip);
+      await act(async () => member?.video.emitTimeUpdate(10));
+      expect(member.video.currentTime).toBe(31);
+    } finally {
+      host.resetWatchPartyForTest();
+      follower.resetWatchPartyForTest();
+      vi.restoreAllMocks();
+    }
+  });
 });

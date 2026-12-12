@@ -1103,3 +1103,26 @@ describe("PlayerTransport audiobook chapters drawer and waveform ticks", () => {
     expect(screen.queryByRole("complementary", { name: STRINGS.en.chapters })).toBeNull();
   });
 });
+
+describe("PlayerTransport settings rows follow the media", () => {
+  it("leaves out Subtitles, Quality and skip rows for an audio session", () => {
+    render(
+      <Harness
+        extra={{ audioStage: true }}
+        playerState={{ ...state, info: { mediaClass: "audio", assets: {}, streams: [] } as never }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.playbackSettings }));
+    const dialog = screen.getByRole("dialog", { name: STRINGS.en.playbackSettings });
+    expect(within(dialog).queryByText(STRINGS.en.subtitles)).toBeNull();
+    expect(within(dialog).queryByText(STRINGS.en.quality)).toBeNull();
+  });
+
+  it("keeps Subtitles and Quality for a video session", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.playbackSettings }));
+    const dialog = screen.getByRole("dialog", { name: STRINGS.en.playbackSettings });
+    expect(within(dialog).getByText(STRINGS.en.subtitles)).toBeInTheDocument();
+    expect(within(dialog).getByText(STRINGS.en.quality)).toBeInTheDocument();
+  });
+});

@@ -11,6 +11,7 @@ import { WatchTogetherButton } from "./WatchTogetherButton";
 const party = vi.hoisted(() => ({ status: "idle", error: "" }));
 
 vi.mock("@/lib/graphql", () => ({ calibrateWatchPartyClock: vi.fn() }));
+vi.mock("@/lib/session", () => ({ useViewerIdentity: () => "viewer-1" }));
 vi.mock("../player/watchPartyStore", () => ({
   startWatchParty: vi.fn(),
   getWatchParty: vi.fn(() => party),
@@ -92,7 +93,11 @@ describe("WatchTogetherButton", () => {
     });
     expect(startWatchParty).toHaveBeenCalledWith("m1", 42_500);
     const state = JSON.parse(screen.getByRole("status", { name: "player" }).textContent ?? "null");
-    expect(state).toMatchObject({ title: "Lake Day", skipPrePlay: true });
+    expect(state).toMatchObject({
+      title: "Lake Day",
+      titleIdentity: "viewer-1",
+      skipPrePlay: true,
+    });
     expect(readWatchPartyIntent(state)).toBe(true);
   });
 

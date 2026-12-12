@@ -8,7 +8,7 @@ import type {
 } from "@/lib/graphql/types";
 import {
   applyStagedPlayNext,
-  navTitleFor,
+  navTitleState,
   type PlayerNavState,
   type PlayQueueItem,
   playQueueOf,
@@ -345,8 +345,8 @@ export function playState(
   item: { id: string; title: string },
   options?: { consumeStaged?: boolean },
 ): PlayerNavState {
-  const title = navTitleFor(identity ?? null, item.title);
-  if (!identity || queue.length === 0) return { title };
+  const titleState = navTitleState(identity, item.title);
+  if (!identity || queue.length === 0) return titleState;
   const merged = applyStagedPlayNext(identity, queue, item, options?.consumeStaged === true);
-  return { title, ...windowedQueueState(identity, merged, item.id) };
+  return { ...titleState, ...windowedQueueState(identity, merged, item.id) };
 }

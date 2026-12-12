@@ -5825,6 +5825,13 @@ func (h *Handler) reportPlaybackForScope(ctx context.Context, scope auth.Scope, 
 // dashboard is advisory, so a failed touch must not fail the report.
 func (h *Handler) notePlaybackActivity(ctx context.Context, scope auth.Scope, mediaID store.MediaID) {
 	_ = h.store.TouchStreamTokenActivity(ctx, scope.SessionID, scope.ProfileID, mediaID, time.Now().UTC())
+	// A client with a long buffer fetches no segments for a while; its progress
+	// reports keep its transcode from looking idle to admission control.
+	if t, ok := h.transcodeTerminator.(interface {
+		NotePlaybackActivity(store.SessionID, store.MediaID)
+	}); ok {
+		t.NotePlaybackActivity(scope.SessionID, mediaID)
+	}
 }
 
 // playedMSVar reads reportPlayback's playedMS as /v1 does: a whole number,

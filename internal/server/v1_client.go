@@ -88,11 +88,16 @@ func (s *Server) v1DeviceSession(w http.ResponseWriter, r *http.Request) (auth.S
 // oracle for Media the Profile cannot see. It returns false when it has
 // written a response.
 func (s *Server) v1MediaVisible(w http.ResponseWriter, r *http.Request, scope auth.Scope, mediaID store.MediaID) bool {
-	if _, err := s.v1.Media(r.Context(), mediaID, scope.PlaybackFilter()); err != nil {
+	_, err := s.v1.Media(r.Context(), mediaID, scope.PlaybackFilter())
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, store.ValidationError("media not found")):
 		writeError(w, r, http.StatusNotFound, "media not found")
-		return false
+	default:
+		writeErrorCause(w, r, http.StatusInternalServerError, "catalog read failed", err)
 	}
-	return true
+	return false
 }
 
 // v1CapabilityProfile is the playback capability a client declares. It is the

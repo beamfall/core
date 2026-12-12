@@ -770,6 +770,10 @@ func (s *Server) v1PlaybackControl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	session, err := s.v1.Session(r.Context(), sessionID)
+	if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+		writeErrorCause(w, r, http.StatusInternalServerError, "session read failed", err)
+		return
+	}
 	if err != nil || (scope.ProfileID != "" && session.ProfileID != scope.ProfileID) {
 		writeError(w, r, http.StatusNotFound, "session not found")
 		return
@@ -807,6 +811,10 @@ func (s *Server) v1PlaybackControl(w http.ResponseWriter, r *http.Request) {
 	// controllers (ADR-0240 D3, D4). This route has no controller identity or
 	// revision, so every player target answers exactly like a missing session.
 	targetProfile, err := s.v1.Profile(r.Context(), session.ProfileID)
+	if err != nil && !errors.Is(err, store.ValidationError("profile not found")) {
+		writeErrorCause(w, r, http.StatusInternalServerError, "profile read failed", err)
+		return
+	}
 	if err != nil || targetProfile.Kind == store.ProfilePlayer {
 		writeError(w, r, http.StatusNotFound, "session not found")
 		return

@@ -117,8 +117,8 @@ func TestPlayObservationFollowsTheRouteReadMostRecently(t *testing.T) {
 	}
 	start := time.Date(2026, 11, 12, 20, 0, 0, 0, time.UTC)
 	rungs := []Rung{{ID: "high", Bandwidth: 8_000_000}, {ID: "low", Bandwidth: 1_500_000}}
-	sender := &hlsSession{rungs: rungs, started: true, deliveredRung: "high", lastAccess: start}
-	receiver := &hlsSession{rungs: rungs, started: true, deliveredRung: "low", lastAccess: start.Add(time.Minute)}
+	sender := &hlsSession{rungs: rungs, started: true, deliveredRung: "high", deliveredAt: start, lastAccess: start}
+	receiver := &hlsSession{rungs: rungs, started: true, deliveredRung: "low", deliveredAt: start.Add(time.Minute), lastAccess: start.Add(time.Minute)}
 	service.sessions = newTestSessionsInDir(t, nil, t.TempDir(), time.Now)
 	service.sessions.sessions[SessionKey{SessionID: scope.SessionID, MediaID: "media-alpha", ProfileCapability: "sender"}] = sender
 	service.sessions.sessions[SessionKey{SessionID: scope.SessionID, MediaID: "media-alpha", ProfileCapability: "receiver"}] = receiver
@@ -130,6 +130,7 @@ func TestPlayObservationFollowsTheRouteReadMostRecently(t *testing.T) {
 		}
 	}
 	sender.lastAccess = start.Add(2 * time.Minute)
+	sender.deliveredAt = sender.lastAccess
 	if obs, _ := service.PlayObservation(scope.SessionID, "media-alpha"); obs.Bitrate != 8_000_000 {
 		t.Fatalf("bitrate back on the sender route = %d, want 8000000", obs.Bitrate)
 	}

@@ -317,6 +317,16 @@ func (s *Store) SplitMedia(ctx context.Context, mediaID MediaID, partIDs []strin
 	if err := setPartEditTimelineTx(ctx, tx, mediaID, keptDuration, 0); err != nil {
 		return BulkOpBatch{}, err
 	}
+	var etx *sql.Tx
+	if origin.Prior.ID != "" && origin.OffsetSeconds > 0 && origin.Prior.DurationSeconds > 0 {
+		if etx, err = s.eventsW.BeginTx(ctx, nil); err != nil {
+			return BulkOpBatch{}, err
+		}
+		defer etx.Rollback()
+		if err := mapCombinedResumeToSplitTx(ctx, etx, mediaID, splitID, origin.OffsetSeconds, origin.Prior.DurationSeconds); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
 	state := partEditState{Target: mediaID, Files: parts, Prior: prior, TargetPrior: m}
 	journal, err := json.Marshal(state)
 	if err != nil {
@@ -325,7 +335,7 @@ func (s *Store) SplitMedia(ctx context.Context, mediaID MediaID, partIDs []strin
 	if err := appendBatchItemTx(ctx, tx, batchID, 0, splitID, journal); err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := s.commitPartEdit(ctx, tx, nil, live, batchID, nil); err != nil {
+	if err := s.commitPartEdit(ctx, tx, etx, live, batchID, nil); err != nil {
 		return BulkOpBatch{}, err
 	}
 	s.emitPartEditEvent(ctx, MediaEventCreated, splitID, nil, now)
@@ -935,6 +945,58 @@ func foldCombinedEngagementTx(ctx context.Context, tx *sql.Tx, source, target Me
 		// The source's own runtime would sit behind the mapped position; the
 		// combined runtime is unknown (0) until every Part's runtime is.
 		event.DurationSeconds = total
+		if err := recordVersionMergeProgressTx(ctx, tx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mapCombinedResumeToSplitTx carries progress a Profile made on the combined
+// Media inside the returned source's Parts back to that source: a resume point
+// in [offset, offset+sourceDuration] that is newer than the source's own row
+// becomes position-offset there. A position outside that range, or a source row
+// that is as new, is left as it was. Watched state and play count stay the
+// source's own.
+func mapCombinedResumeToSplitTx(ctx context.Context, tx *sql.Tx, combined, split MediaID, offset, sourceDuration int) error {
+	if offset <= 0 || sourceDuration <= 0 {
+		return nil
+	}
+	events, err := versionMergeProgressEventsTx(ctx, tx, combined, split, true)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if event.PositionSeconds < offset || event.PositionSeconds > offset+sourceDuration {
+			continue
+		}
+		var own struct {
+			playCount  int
+			watched    bool
+			updated    int64
+			lastPlayed sql.NullInt64
+		}
+		err := tx.QueryRowContext(ctx, `
+			SELECT play_count, watched, updated_at_ms, last_played_at_ms
+			FROM playback_progress WHERE profile_id = ? AND media_id = ?
+		`, event.ProfileID, split).Scan(&own.playCount, &own.watched, &own.updated, &own.lastPlayed)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			event.PlayCount, event.Watched = 0, false
+		case err != nil:
+			return err
+		default:
+			if own.updated >= event.UpdatedAtMS {
+				continue
+			}
+			event.PlayCount, event.Watched = own.playCount, own.watched
+			event.LastPlayedAtMS = nullInt64Ptr(own.lastPlayed)
+		}
+		event.Operation = playbackProjectionOperationCombineParts
+		event.MergedFromMediaID = string(combined)
+		event.PositionSeconds -= offset
+		event.DurationSeconds = sourceDuration
+		event.ExplicitCount = event.PlayCount
 		if err := recordVersionMergeProgressTx(ctx, tx, event); err != nil {
 			return err
 		}

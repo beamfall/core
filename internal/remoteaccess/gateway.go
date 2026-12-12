@@ -14,9 +14,10 @@ import (
 
 // Gateway discovery: UPnP IGD first (it names its control URL), then NAT-PMP
 // at the likely default gateway. Go's standard library has no portable
-// default-route lookup, so the NAT-PMP candidates are the Linux routing
-// table's default gateway, else the first host address of each private IPv4
-// interface network (the usual home-router address).
+// default-route lookup, so the NAT-PMP candidates are the platform's default
+// gateway (Linux routing table, macOS routing socket, Windows adapter table),
+// else the first host address of each private IPv4 interface network (the
+// usual home-router address).
 
 const (
 	upnpDiscoverBudget   = 4 * time.Second
@@ -72,6 +73,9 @@ func natPMPCandidates() []netip.Addr {
 		if gw, ok := parseProcNetRoute(string(raw)); ok {
 			return []netip.Addr{gw}
 		}
+	}
+	if gw, ok := platformDefaultGateway(); ok {
+		return []netip.Addr{gw}
 	}
 	ifaces, err := net.Interfaces()
 	if err != nil {

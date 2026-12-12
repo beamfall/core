@@ -486,6 +486,17 @@ export function AddLibrary({
               );
             })
           )}
+          {typesReady && !types.failed && choices.length > 0 && (
+            <p className="m-0 text-xs text-muted-foreground">
+              {t("libraryKindsMore")}{" "}
+              <Link
+                to="/console/plugins"
+                className="text-primary underline-offset-2 hover:underline"
+              >
+                {t("openPlugins")}
+              </Link>
+            </p>
+          )}
           {typeError && (
             <p id={typeErrorID} className="m-0 text-xs text-destructive">
               {t("libraryKindRequired")}

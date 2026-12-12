@@ -183,6 +183,31 @@ func TestRestoreLibraryBringsBackMediaHistoryGrantsRootsAndSchedule(t *testing.T
 	}
 }
 
+func TestRestoreLibraryRefusesWhenALiveLibraryClaimedItsRoot(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	library, _, _ := trashFixtureLibrary(t, st, "Films")
+	roots, err := st.LibraryRoots(ctx, library.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteLibrary(ctx, library.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateLibraryWithRoots(ctx, "Newer", false, "", "profile-default", roots, ""); err != nil {
+		t.Fatalf("CreateLibraryWithRoots: %v", err)
+	}
+
+	err = st.RestoreLibrary(ctx, library.ID)
+	var refusal *LibraryRootError
+	if !errors.As(err, &refusal) || refusal.Reason != LibraryRootOverlaps {
+		t.Fatalf("RestoreLibrary = %v, want an overlapping-root refusal", err)
+	}
+	if got := trashedLibraryIDs(t, st, revealedAll); !slices.Contains(got, library.ID) {
+		t.Fatalf("refused restore left the library out of trash: %v", got)
+	}
+}
+
 func TestRestoreLibraryRefusesLiveAndUnknownLibraries(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

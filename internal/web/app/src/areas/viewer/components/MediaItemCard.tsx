@@ -24,7 +24,7 @@ import { type RenderFocusAnchor, rememberRenderFocus } from "../lib/renderFocus"
 import { isSpoilerCandidate, revealItem, useSpoilerGuard } from "../lib/spoilerGuard";
 import { formatDuration } from "../lib/trackList";
 import {
-  navTitleFor,
+  navTitleState,
   type PlayerNavState,
   type PlayQueueItem,
   queueWindow,
@@ -250,7 +250,7 @@ export function MediaItemCard({
   // Carry the title forward so the player's info overlay can name the Media
   // (the playback-info wire does not report it).
   function playState(): PlayerNavState {
-    return { title: navTitleFor(identity, item.title), ...queueState() };
+    return { ...navTitleState(identity, item.title), ...queueState() };
   }
 
   function play() {

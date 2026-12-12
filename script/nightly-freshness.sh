@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EVIDENCE_DIR="${RELEASE_NIGHTLY_EVIDENCE_DIR:-$ROOT/.agent-evidence/nightly-last-green}"
 SOURCE_REPO="${NIGHTLY_FRESHNESS_SOURCE_REPO:-$ROOT}"
+TASKS_DIR="${NIGHTLY_FRESHNESS_TASKS_DIR:-$SOURCE_REPO}"
+CORVINT_TASKS_BIN="${CORVINT_TASKS:-corvint-tasks}"
 MAX_AGE_HOURS="${NIGHTLY_FRESHNESS_MAX_HOURS:-24}"
 TIERS="${NIGHTLY_FRESHNESS_TIERS:-fuzz-nightly mutation-nightly race-nightly ui-catalog-nightly vuln-nightly web-compat-nightly}"
 WEB_UI_E2E_MANIFEST="$ROOT/internal/web/app/e2e/lib/required-visual-parity-states.mjs"
@@ -334,7 +336,7 @@ PY
 }
 
 red_contract() {
-  local tier="" repo="beamfall" ticket=""
+  local tier="" repo="beamfall" ticket="" created_ticket=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --tier) tier="$2"; shift 2 ;;
@@ -344,19 +346,127 @@ red_contract() {
     esac
   done
   [ -n "$tier" ] || { usage; exit 2; }
-  ticket="${ticket:-NIGHTLY-$(date -u +%Y%m%d%H%M%S)}"
-  mkdir -p "$ROOT/.roadmap/fanout-pauses"
-  printf 'tier=%s\nrepo=%s\nticket=%s\ncreated=%s\n' "$tier" "$repo" "$ticket" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$ROOT/.roadmap/fanout-pauses/$repo"
   record --tier "$tier" --status red --repo "$repo" >/dev/null
-  block="$(mktemp)"
-  cat > "$block" <<EOF
-- [ ] **$ticket — Triage red contract-bearing nightly $tier.** Auto-filed because the contract-bearing nightly tier is red; fanout merges for **Repo** $repo are paused until this is triaged. **Primary Repo** $repo · **Repo** $repo · **Size** S · **Review** auto · **Launch-blocking** yes · **Depends** none.
-  - **Do:** inspect the failed $tier run, fix or explicitly waive the contract regression, then remove .roadmap/fanout-pauses/$repo.
+  if [ "${NIGHTLY_AUTOTICKET:-0}" = "1" ]; then
+    if ! command -v "$CORVINT_TASKS_BIN" >/dev/null 2>&1; then
+      echo "FAIL red-contract corvint-tasks binary not found: $CORVINT_TASKS_BIN" >&2
+      exit 1
+    fi
+    created_ticket="$(python3 - "$CORVINT_TASKS_BIN" "$TASKS_DIR" "$tier" "$repo" "$ticket" <<'PY'
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+binary, tasks_dir, tier, repo, ref_ticket = sys.argv[1:]
+resolved_binary = os.path.abspath(shutil.which(binary) or binary)
+child_env = {
+    key: value
+    for key, value in os.environ.items()
+    if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+}
+
+
+def run_tasks(args, stdin_text=None, attempts=3):
+    for attempt in range(attempts):
+        proc = subprocess.run(
+            [resolved_binary, *args],
+            cwd=tasks_dir,
+            env=child_env,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+        )
+        try:
+            res = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            raise SystemExit(
+                f"FAIL red-contract corvint-tasks {' '.join(args[:2])} failed "
+                f"(exit {proc.returncode}): {detail or 'non-JSON output'}"
+            )
+        if res.get("retryable") and attempt < attempts - 1:
+            time.sleep(1)
+            continue
+        if proc.returncode != 0 or res.get("outcome") != "OK":
+            codes = ",".join(res.get("codes") or [])
+            warnings = "; ".join(res.get("warnings") or [])
+            raise SystemExit(
+                f"FAIL red-contract corvint-tasks {' '.join(args[:2])} "
+                f"outcome={res.get('outcome')} codes={codes or 'none'} "
+                f"warnings={warnings or 'none'}"
+            )
+        return res
+    raise SystemExit("FAIL red-contract corvint-tasks exhausted retries")
+
+
+skeleton_res = run_tasks(["ticket", "create", "--template", "--skeleton"])
+items = skeleton_res.get("items") or []
+if not items or not isinstance(items[0], dict):
+    raise SystemExit("FAIL red-contract corvint-tasks template skeleton missing payload")
+
+payload = dict(items[0])
+payload.pop("localToken", None)
+body_lines = [
+    f"Auto-filed because the contract-bearing nightly tier `{tier}` is red for repo `{repo}`.",
+]
+if ref_ticket:
+    body_lines.append(f"Reference: {ref_ticket}")
+body_lines.extend([
+    "",
+    f"- Do: inspect the failed `{tier}` run and fix or explicitly waive the contract regression.",
+    "- Files: failing tier evidence, affected contract paths.",
+    f"- Verify: `{tier}` publishes a fresh green last-green evidence record.",
+])
+payload["title"] = f"Triage red contract-bearing nightly {tier}"
+payload["body"] = "\n".join(body_lines)
+payload["acceptanceCriteria"] = [
+    f"The failing {tier} contract regression for {repo} is fixed or explicitly waived.",
+    f"{tier} publishes a fresh green last-green evidence record.",
+]
+payload["kind"] = "BUG"
+payload["priority"] = "P1"
+payload["executionClass"] = "AUTONOMOUS"
+payload["labels"] = ["bugs", "nightly", "red-contract"]
+
+stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+suffix = ref_ticket or f"{stamp}-{os.getpid()}"
+safe_tier = re.sub(r"[^A-Za-z0-9._-]+", "-", tier).strip("-") or "tier"
+safe_suffix = re.sub(r"[^A-Za-z0-9._-]+", "-", suffix).strip("-") or "run"
+request_id = f"nightly-{safe_tier}-{safe_suffix}"
+if len(request_id.encode("utf-8")) > 64:
+    digest = hashlib.sha256(request_id.encode("utf-8")).hexdigest()[:12]
+    prefix = f"nightly-{safe_tier}"[: 64 - 1 - len(digest)].rstrip("-")
+    request_id = f"{prefix}-{digest}"
+
+create_res = run_tasks(
+    ["ticket", "create", "--request-id", request_id, "--payload-stdin"],
+    stdin_text=json.dumps(payload, sort_keys=True, separators=(",", ":")),
+)
+created_items = create_res.get("items") or []
+ticket_id = ""
+if created_items and isinstance(created_items[0], dict):
+    ticket_id = str(created_items[0].get("ticketId") or "")
+if not ticket_id:
+    raise SystemExit("FAIL red-contract corvint-tasks ticket create returned no ticketId")
+print(ticket_id)
+PY
+)"
+    ticket="${created_ticket##*:}"
+  else
+    ticket="${ticket:-NIGHTLY-$(date -u +%Y%m%d%H%M%S)}"
+  fi
+  cat <<EOF
+- [ ] **$ticket — Triage red contract-bearing nightly $tier.** Auto-filed because the contract-bearing nightly tier is red for **Repo** $repo.
+  - **Do:** inspect the failed $tier run and fix or explicitly waive the contract regression.
   - **Files:** failing tier evidence, affected contract paths.
   - **Verify:** $tier publishes a fresh green last-green evidence record.
 EOF
-  cat "$block"
-  rm -f "$block"
 }
 
 # Least-privilege policy for the UI nightly workflow

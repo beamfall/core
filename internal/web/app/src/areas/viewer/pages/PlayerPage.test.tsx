@@ -4044,6 +4044,7 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
               state: {
                 skipPrePlay: true,
                 title: "Track One",
+                titleIdentity: "viewer-1",
                 queue,
                 queueIdentity: "viewer-1",
                 ...extraState,
@@ -6815,5 +6816,124 @@ describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
     expect(loc.pathname).toBe("/watch/dock-a");
     expect(loc.search).toBe("?playQueue=profile-a");
     expandView.unmount();
+  });
+});
+
+describe("PlayerPage identity-bound navState title (CORE-0975)", () => {
+  beforeEach(() => {
+    viewer.revealed = false;
+    viewer.profileID = "profile-b";
+    viewer.identity = "viewer-2";
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport).mockClear();
+    vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
+    vi.mocked(fetchClientPrefs).mockReset().mockResolvedValue([]);
+    vi.mocked(setClientPref).mockReset().mockResolvedValue({ key: "" });
+  });
+
+  afterEach(() => {
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.restoreAllMocks();
+  });
+
+  it("ignores a previous identity's location.state title after a profile switch", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Current Profile Title",
+      favorited: false,
+      credits: [],
+    });
+    renderPlayer(
+      playerState({ phase: "playing", info: { mediaClass: "audio" } as PlayerState["info"] }),
+      { title: "Previous Profile Title", titleIdentity: "viewer-1" },
+    );
+
+    await waitFor(() => expect(fetchMedia).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Current Profile Title"),
+    );
+    expect(document.body.textContent).not.toContain("Previous Profile Title");
+    expect(document.title).not.toContain("Previous Profile Title");
+  });
+
+  it("ignores an unbound location.state title written without a viewer identity", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Current Profile Title",
+      favorited: false,
+      credits: [],
+    });
+    renderPlayer(
+      playerState({ phase: "playing", info: { mediaClass: "audio" } as PlayerState["info"] }),
+      { title: "Unbound Stale Title" },
+    );
+
+    await waitFor(() => expect(fetchMedia).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Current Profile Title"),
+    );
+    expect(document.body.textContent).not.toContain("Unbound Stale Title");
+  });
+
+  it("drops a docked player's navState title immediately after relock before playback-info refuses", async () => {
+    vi.mocked(fetchMedia).mockReturnValue(new Promise(() => undefined));
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({
+        phase: "loading",
+        info: { mediaClass: "audio" } as PlayerState["info"],
+      }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/"]}>
+          <HostedPlayer
+            entry={{
+              mediaId: "media-alpha",
+              state: {
+                skipPrePlay: true,
+                title: "Previous Identity Title",
+                titleIdentity: "viewer-1",
+              },
+              search: "",
+            }}
+            docked={true}
+            onAudioChange={vi.fn()}
+            onAdvanceDocked={vi.fn()}
+            onStop={vi.fn()}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("region", { name: "Now playing" })).not.toHaveTextContent(
+      "Previous Identity Title",
+    );
+    expect(document.body.textContent).not.toContain("Previous Identity Title");
+  });
+
+  it("uses location.state title when written under the current viewer identity", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Bare Title",
+      favorited: false,
+      credits: [],
+    });
+    renderPlayer(
+      playerState({ phase: "playing", info: { mediaClass: "audio" } as PlayerState["info"] }),
+      { title: "Show · Episode 1", titleIdentity: "viewer-2" },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Show · Episode 1"),
+    );
   });
 });

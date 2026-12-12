@@ -132,15 +132,76 @@ stop_active_supervisor() {
   active_supervisor_owner_pid=""
 }
 
+# On macOS, orphaned processes always reparent to PID 1 (launchd). On Linux, a
+# child subreaper above this process (WSL's /init, systemd --user, or an outer
+# test-process-supervisor.py) adopts orphans instead, so their PPID is that
+# subreaper rather than 1. Probe the actual adopting PPID on Linux so orphaned
+# leftover servers are still distinguished from live sibling servers.
+orphan_reaper_pid() {
+  if [[ "$(uname -s)" != Linux ]]; then
+    printf '1\n'
+    return 0
+  fi
+  local reaper
+  reaper="$(python3 -c '
+import os, time
+r, w = os.pipe()
+pid = os.fork()
+if pid == 0:
+    try:
+        os.close(r)
+        parent = os.getpid()
+        grandchild = os.fork()
+        if grandchild == 0:
+            try:
+                deadline = time.monotonic() + 2.0
+                adopted = os.getppid()
+                while adopted == parent and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                    adopted = os.getppid()
+                if adopted != parent:
+                    os.write(w, f"{adopted}\n".encode())
+            finally:
+                os._exit(0)
+        os.close(w)
+    finally:
+        os._exit(0)
+os.close(w)
+os.waitpid(pid, 0)
+data = b""
+while True:
+    chunk = os.read(r, 64)
+    if not chunk:
+        break
+    data += chunk
+os.close(r)
+text = data.decode("ascii", errors="ignore").strip()
+print(text if text.isdigit() else "1")
+' 2>/dev/null || true)"
+  if [[ "${reaper}" =~ ^[0-9]+$ && "${reaper}" -gt 0 ]]; then
+    printf '%s\n' "${reaper}"
+  else
+    printf '1\n'
+  fi
+}
+
 # A timeout kills Playwright before its global teardown runs, and an e2e server that outlives its
-# supervisor is re-parented to launchd (CORE-0941). The binary path embeds this run's port, so
-# match it exactly: a sibling gate on another port is never touched. A process already running that
-# binary when this run began and still has a live parent (a pinned BEAMFALL_E2E_PORT shared with
-# another running gate) is not ours; only a launchd-orphaned one (ppid 1) is a dead run's leftover.
+# supervisor is re-parented to launchd on macOS or to PID 1 / the active Linux child subreaper
+# (CORE-0941, CORE-1024). The binary path embeds this run's port, so match it exactly: a sibling
+# gate on another port is never touched. A process already running that binary when this run began
+# and still has a live non-reaper parent (a pinned BEAMFALL_E2E_PORT shared with another running
+# gate) is not ours; only an orphaned one is a dead run's leftover.
 server_binary_pids() {
-  ps -axo pid=,ppid=,command= 2>/dev/null \
-    | awk -v bin="${server_binary}" -v only_live="${1:-}" \
-      '$3 == bin && (only_live != "live" || $2 != 1) { print $1 }' || true
+  local only_live="${1:-}" reaper="1" candidates
+  candidates="$(ps -ww -eo pid=,ppid=,command= 2>/dev/null \
+    | awk -v bin="${server_binary}" '$3 == bin { print $1, $2 }' || true)"
+  [[ -n "${candidates}" ]] || return 0
+  if [[ "${only_live}" == live && "$(uname -s)" == Linux ]]; then
+    reaper="$(orphan_reaper_pid)"
+  fi
+  printf '%s\n' "${candidates}" \
+    | awk -v only_live="${only_live}" -v reaper="${reaper}" \
+      'only_live != "live" || ($2 != 1 && $2 != reaper) { print $1 }' || true
 }
 
 reap_server_binary() {

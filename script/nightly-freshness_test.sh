@@ -445,6 +445,202 @@ YAML
 expect_policy_failure "$tmp/wp-artifact-cross.yml" \
   'publisher job file-red-ticket must not download artifacts'
 
+# --- red-contract (CORE-0817) ---
+# Must never write to .roadmap/ or invoke roadmap.sh, and with
+# NIGHTLY_AUTOTICKET=1 must create a CORE ticket via corvint-tasks.
+red_repo="$tmp/red-repo"
+trap_bin="$tmp/trap-bin"
+mkdir -p "$red_repo/script" "$trap_bin"
+cp "$ROOT/script/nightly-freshness.sh" "$red_repo/script/nightly-freshness.sh"
+chmod +x "$red_repo/script/nightly-freshness.sh"
+cat > "$red_repo/script/roadmap.sh" <<SH
+#!/usr/bin/env bash
+echo "called \$*" > "$tmp/roadmap-called"
+exit 99
+SH
+chmod +x "$red_repo/script/roadmap.sh"
+cp "$red_repo/script/roadmap.sh" "$trap_bin/roadmap.sh"
+git init -q -b main "$red_repo"
+git -C "$red_repo" config user.name "Nightly Freshness Test"
+git -C "$red_repo" config user.email "nightly-freshness@example.invalid"
+git -C "$red_repo" add script/nightly-freshness.sh
+git -C "$red_repo" commit -q -m init
+
+# Default (NIGHTLY_AUTOTICKET unset): records red evidence, prints triage note,
+# writes nothing under .roadmap/, never invokes roadmap.sh.
+env -u NIGHTLY_AUTOTICKET PATH="$trap_bin:$PATH" \
+  RELEASE_NIGHTLY_EVIDENCE_DIR="$tmp/red-evidence-default" \
+  NIGHTLY_FRESHNESS_SOURCE_REPO="$red_repo" \
+  "$red_repo/script/nightly-freshness.sh" red-contract --tier ui-catalog-nightly --repo beamfall \
+  > "$tmp/red-default.out"
+grep -Fq 'Triage red contract-bearing nightly ui-catalog-nightly' "$tmp/red-default.out"
+! grep -Fq '.roadmap' "$tmp/red-default.out" || {
+  echo "FAIL red-contract default output referenced .roadmap" >&2
+  exit 1
+}
+[ ! -e "$red_repo/.roadmap" ] || { echo "FAIL red-contract wrote $red_repo/.roadmap" >&2; exit 1; }
+[ ! -e "$tmp/roadmap-called" ] || { echo "FAIL red-contract invoked roadmap.sh" >&2; exit 1; }
+python3 - "$tmp/red-evidence-default/ui-catalog-nightly.json" <<'PY'
+import json
+import sys
+
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert data["status"] == "red", data
+assert data["tier"] == "ui-catalog-nightly", data
+assert data["repo"] == "beamfall", data
+PY
+
+# NIGHTLY_AUTOTICKET=1 against a stub corvint-tasks (runs everywhere, including
+# clean CI runners where corvint-tasks is absent).
+stub_store="$tmp/stub-store"
+mkdir -p "$stub_store"
+stub_tasks="$tmp/stub-corvint-tasks"
+cat > "$stub_tasks" <<'PY'
+#!/usr/bin/env python3
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+store_dir = os.environ["STUB_TASKS_STORE"]
+if args == ["ticket", "create", "--template", "--skeleton"]:
+    print(json.dumps({
+        "outcome": "OK",
+        "items": [{
+            "acceptanceCriteria": [],
+            "body": "",
+            "capabilities": [],
+            "dependencies": [],
+            "dueDate": None,
+            "effects": {"coverage": "INCOMPLETE", "externalUnbounded": False, "resources": [], "touchPaths": []},
+            "estimateMinutes": None,
+            "executionClass": "AUTONOMOUS",
+            "kind": "FEATURE",
+            "labels": [],
+            "milestone": None,
+            "order": "0",
+            "owner": None,
+            "priority": "P2",
+            "requiredGates": [],
+            "requirementRefs": [],
+            "source": {"kind": "NATIVE", "sourceItemId": None, "sourceQueueId": "queue:core:main", "sourceRevisionSha256": None},
+            "supersededBy": None,
+            "supersedes": None,
+            "title": "",
+        }],
+    }))
+    sys.exit(0)
+
+if args[:2] == ["ticket", "create"] and "--payload-stdin" in args:
+    req_idx = args.index("--request-id") + 1
+    req_id = args[req_idx]
+    assert req_id and len(req_id.encode("utf-8")) <= 64, f"bad request-id: {req_id!r}"
+    payload = json.loads(sys.stdin.read())
+    assert payload["kind"] == "BUG", payload
+    assert payload["priority"] == "P1", payload
+    assert payload["labels"] == ["bugs", "nightly", "red-contract"], payload
+    assert payload["executionClass"] == "AUTONOMOUS", payload
+    assert payload["acceptanceCriteria"], payload
+    assert "ui-catalog-nightly" in payload["title"], payload
+    assert "ui-catalog-nightly" in payload["body"], payload
+    assert ".roadmap" not in payload["body"], payload
+    with open(os.path.join(store_dir, "CORE-0001.json"), "w", encoding="utf-8") as fh:
+        json.dump({"requestId": req_id, "payload": payload}, fh)
+    print(json.dumps({
+        "outcome": "OK",
+        "items": [{"ticketId": "ticket:core:main:CORE-0001"}],
+    }))
+    sys.exit(0)
+
+print(json.dumps({"outcome": "ERROR", "codes": ["UNEXPECTED"], "warnings": [f"unexpected args: {args}"]}))
+sys.exit(1)
+PY
+chmod +x "$stub_tasks"
+
+env PATH="$trap_bin:$PATH" \
+  NIGHTLY_AUTOTICKET=1 \
+  CORVINT_TASKS="$stub_tasks" \
+  STUB_TASKS_STORE="$stub_store" \
+  RELEASE_NIGHTLY_EVIDENCE_DIR="$tmp/red-evidence-stub" \
+  NIGHTLY_FRESHNESS_SOURCE_REPO="$red_repo" \
+  "$red_repo/script/nightly-freshness.sh" red-contract --tier ui-catalog-nightly --repo beamfall \
+  > "$tmp/red-stub.out"
+grep -Fq 'CORE-0001' "$tmp/red-stub.out"
+[ -f "$stub_store/CORE-0001.json" ] || { echo "FAIL red-contract stub did not record ticket" >&2; exit 1; }
+[ ! -e "$red_repo/.roadmap" ] || { echo "FAIL red-contract stub wrote .roadmap" >&2; exit 1; }
+[ ! -e "$tmp/roadmap-called" ] || { echo "FAIL red-contract stub invoked roadmap.sh" >&2; exit 1; }
+
+# NIGHTLY_AUTOTICKET=1 fails closed when corvint-tasks is missing.
+if env PATH="$trap_bin:$PATH" \
+  NIGHTLY_AUTOTICKET=1 \
+  CORVINT_TASKS="$tmp/no-such-corvint-tasks" \
+  RELEASE_NIGHTLY_EVIDENCE_DIR="$tmp/red-evidence-fail" \
+  NIGHTLY_FRESHNESS_SOURCE_REPO="$red_repo" \
+  "$red_repo/script/nightly-freshness.sh" red-contract --tier ui-catalog-nightly --repo beamfall \
+  > "$tmp/red-fail.out" 2>&1; then
+  echo "FAIL red-contract passed with missing corvint-tasks" >&2
+  exit 1
+fi
+grep -Fq 'FAIL red-contract corvint-tasks binary not found:' "$tmp/red-fail.out"
+[ ! -e "$red_repo/.roadmap" ] || { echo "FAIL red-contract fail-closed wrote .roadmap" >&2; exit 1; }
+[ ! -e "$tmp/roadmap-called" ] || { echo "FAIL red-contract fail-closed invoked roadmap.sh" >&2; exit 1; }
+
+# NIGHTLY_AUTOTICKET=1 against a real temp corvint-tasks store when available.
+if command -v corvint-tasks >/dev/null 2>&1; then
+  tasks_repo="$tmp/tasks-repo"
+  git init -q -b main "$tasks_repo"
+  git -C "$tasks_repo" config user.name "Nightly Freshness Test"
+  git -C "$tasks_repo" config user.email "nightly-freshness@example.invalid"
+  mkdir -p "$tasks_repo/.taskman"
+  cat > "$tasks_repo/.taskman/queue.json" <<'JSON'
+{"canonicalWriter":"NATIVE","executionCutover":null,"fixture":true,"foreignAdapterId":null,"importMapSha256":null,"intentBranch":"main","nextSerial":"1","prefix":"CORE","profile":"taskman-queue/0","queueId":"queue:core:main","repositoryAuthorityId":"repo:core","schemaVersion":"0","writeBarrier":{"reason":"NONE","since":null}}
+JSON
+  cat > "$tasks_repo/.taskman/policy.json" <<'JSON'
+{"allowEmptyObligationsKinds":["CHORE"],"budgets":{"lane":{"cacheCreationTokens":"1000000","cacheReadTokens":"100000000","inputTokens":"2000000","outputTokens":"400000","turns":"400","wallClockMinutes":"90"},"requireEnforcedFields":[],"ticketMultiplier":"4"},"capacity":{"classes":[],"maxActiveAttempts":"24","maxWorkersTotal":"16"},"cemRequired":false,"docsLane":{"required":false},"environment":{"allowedEnvKeys":["GOCACHE","GOMODCACHE","GOPATH","GOTOOLCHAIN","HOME","PATH","TMPDIR"]},"externalReviews":[{"authorStages":["implement"],"gateId":"review","purpose":"ROUTING_ONLY","recorderRoles":["OPERATOR","REVIEWER"],"requireReviewerLease":false,"reviewStages":["review"]}],"gates":[{"argv":["true"],"cwd":"WORKTREE","env":["PATH"],"evidence":[],"expected":{"exitCode":"0","reducer":null},"gateId":"gate","inputs":[],"kind":"COMMAND","required":true,"reusable":true,"sharedResource":null,"timeoutSeconds":"60"}],"holderLiveness":{"heartbeatTTLSeconds":"4200"},"integrationRequiredKinds":[],"ocmRequired":false,"policyVersion":"1","profile":"taskman-policy/0","retention":{"evidenceDays":"90"},"retries":{"admissionsPerRevision":"3","gateRerunOnStale":"1","malformedReviewRetry":"1","reconcileAttempts":"3","repairRounds":"2"},"reviewLane":{"required":false},"roles":{},"runtimes":[],"serialFallback":"WHOLE_REPOSITORY"}
+JSON
+  git -C "$tasks_repo" add .taskman/queue.json .taskman/policy.json
+  git -C "$tasks_repo" commit -q -m "init taskman"
+  (cd "$tasks_repo" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE corvint-tasks init --request-id init-1 >/dev/null)
+
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+    PATH="$trap_bin:$PATH" \
+    NIGHTLY_AUTOTICKET=1 \
+    RELEASE_NIGHTLY_EVIDENCE_DIR="$tmp/red-evidence-real" \
+    NIGHTLY_FRESHNESS_SOURCE_REPO="$tasks_repo" \
+    "$red_repo/script/nightly-freshness.sh" red-contract --tier ui-catalog-nightly --repo beamfall \
+    > "$tmp/red-real.out"
+  grep -Fq 'CORE-0001' "$tmp/red-real.out"
+  [ ! -e "$red_repo/.roadmap" ] || { echo "FAIL red-contract real wrote $red_repo/.roadmap" >&2; exit 1; }
+  [ ! -e "$tasks_repo/.roadmap" ] || { echo "FAIL red-contract real wrote $tasks_repo/.roadmap" >&2; exit 1; }
+  [ ! -e "$tmp/roadmap-called" ] || { echo "FAIL red-contract real invoked roadmap.sh" >&2; exit 1; }
+
+  (cd "$tasks_repo" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE corvint-tasks ticket show CORE-0001) \
+    > "$tmp/red-real-ticket.json"
+  python3 - "$tmp/red-real-ticket.json" "$tmp/red-evidence-real/ui-catalog-nightly.json" <<'PY'
+import json
+import sys
+
+res = json.load(open(sys.argv[1], encoding="utf-8"))
+assert res["outcome"] == "OK", res
+item = res["items"][0]
+assert item["ticketId"] == "ticket:core:main:CORE-0001", item
+assert item["status"] == "OPEN", item
+rec = item["record"]
+assert rec["kind"] == "BUG", rec
+assert rec["priority"] == "P1", rec
+assert rec["labels"] == ["bugs", "nightly", "red-contract"], rec
+assert rec["executionClass"] == "AUTONOMOUS", rec
+assert "ui-catalog-nightly" in rec["title"], rec
+assert "ui-catalog-nightly" in rec["body"], rec
+assert ".roadmap" not in rec["body"], rec
+assert len(rec["acceptanceCriteria"]) >= 1, rec
+
+evidence = json.load(open(sys.argv[2], encoding="utf-8"))
+assert evidence["status"] == "red", evidence
+assert evidence["tier"] == "ui-catalog-nightly", evidence
+PY
+fi
+
 # The local producer of these records (CORE-0539), run with fake tiers.
 "$ROOT/script/release-nightlies-local_test.sh"
 

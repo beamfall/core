@@ -201,12 +201,11 @@ describe("track list rules", () => {
     ];
     expect(playState("viewer-1", queue, { id: "t2", title: "Track Two" })).toEqual({
       title: "Track Two",
+      titleIdentity: "viewer-1",
       queue,
       queueIdentity: "viewer-1",
     });
-    expect(playState(null, queue, { id: "t2", title: "Track Two" })).toEqual({
-      title: "Track Two",
-    });
+    expect(playState(null, queue, { id: "t2", title: "Track Two" })).toEqual({});
   });
 });
 
