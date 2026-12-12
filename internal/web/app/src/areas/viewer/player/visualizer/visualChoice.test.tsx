@@ -69,7 +69,7 @@ describe("visual choice and rotation (CORE-2368)", () => {
 
   it("shows a select with rotate, album, off and every visual by name", () => {
     vi.stubGlobal("WebGL2RenderingContext", class {});
-    vi.stubGlobal("OfflineAudioContext", class {});
+    vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
     render(
       <I18nProvider initialLocale="en">
@@ -169,7 +169,7 @@ describe("visualizer off and stepping (CORE-2814)", () => {
 
   it("names the visual on screen and steps and toggles from the transport control", () => {
     vi.stubGlobal("WebGL2RenderingContext", class {});
-    vi.stubGlobal("OfflineAudioContext", class {});
+    vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     setShownVisual(VISUALS[2].id);

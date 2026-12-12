@@ -154,13 +154,7 @@ import { type PartySeekAutoSkip, useAutoSkip } from "../player/useAutoSkip";
 import { useCaptionLoad } from "../player/useCaptionLoad";
 import { idleChromeClass, useChromeAutoHide } from "../player/useChromeAutoHide";
 import { useChromeReserve } from "../player/useChromeReserve";
-import {
-  decodableStream,
-  handBack,
-  rejoinSkip,
-  skipJoin,
-  useGaplessAudio,
-} from "../player/useGaplessAudio";
+import { handBack, rejoinSkip, skipJoin, useGaplessAudio } from "../player/useGaplessAudio";
 import {
   useContainerSkips,
   useLongPauseSkip,
@@ -2294,14 +2288,6 @@ function FeaturePlayer({
                 stream={multipart ? null : state.stream}
                 trackKey={stage.key}
                 reason={radioReason}
-                next={
-                  issuedNext
-                    ? {
-                        key: issuedNext.mediaID,
-                        stream: decodableStream(issuedNext),
-                      }
-                    : null
-                }
                 ambient={ambient}
                 ambientIdle={ambientIdle}
                 lyrics={
