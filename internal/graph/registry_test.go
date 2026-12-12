@@ -991,7 +991,12 @@ func TestConsoleFieldsRequireAdminSession(t *testing.T) {
 		if mutationFields[field] {
 			kind = "mutation"
 		}
-		body := `{"query":"` + kind + ` { ` + fieldHandlerRegistry[field].wireName + ` }"}`
+		entry, ok := fieldHandlerRegistry[field]
+		if !ok || entry.wireName == "" {
+			t.Errorf("Console field %q is in adminFields but has no fieldHandlerRegistry entry with a wire name", field)
+			continue
+		}
+		body := `{"query":"` + kind + ` { ` + entry.wireName + ` }"}`
 		_, errs := post(t, handler, body, authorizeManager)
 		if len(errs) == 0 || errs[0].Message != "admin session required" {
 			t.Errorf("Console field %q with a non-admin manager session returned %#v, want \"admin session required\" (missing roleAdmin in fieldHandler?)", field, errs)
