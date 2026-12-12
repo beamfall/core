@@ -41,12 +41,13 @@ junit() {  # junit <path> <testcase-count>
 complete() {
   local root="$1"
   rm -rf "$root"
-  mkdir -p "$root/release-gate-io-evidence" "$root/release-gate-web-e2e-evidence"
+  mkdir -p "$root/release-gate-io-evidence" "$root/release-gate-web-e2e-evidence" "$root/release-gate-backup-evidence"
   junit "$root/release-gate-io-evidence/io-journeys-junit.xml" 2
   record "$root/release-gate-io-evidence" io-smoke 0
   record "$root/release-gate-io-evidence" io-journeys-junit 0
   record "$root/release-gate-io-evidence" ioe2e-release-check 0
   record "$root/release-gate-web-e2e-evidence" web-e2e-full 0
+  record "$root/release-gate-backup-evidence" backup-restore-drill 0
   printf '{"commit": "%s", "result": "PASS"}\n' "$COMMIT" > "$root/aggregate-result.json"
 }
 
@@ -88,6 +89,14 @@ record "$work/release-gate-web-e2e-evidence" some-other-command 0
 refuses "a mislabeled web record" require-artifacts "$work"
 complete "$work"; record "$work/release-gate-web-e2e-evidence" web-e2e-full 1
 refuses "a failed web-e2e-full record" require-artifacts "$work"
+
+# 5b) The backup/restore drill tier (BKUP-RELEASE-GATE-WIRING-1) fails closed.
+complete "$work"; rm -rf "$work/release-gate-backup-evidence"
+refuses "a packet missing release-gate-backup-evidence" require-artifacts "$work"
+complete "$work"; rm -rf "$work"/release-gate-backup-evidence/*backup-restore-drill*
+refuses "an absent backup-restore-drill record" require-artifacts "$work"
+complete "$work"; record "$work/release-gate-backup-evidence" backup-restore-drill 1
+refuses "a failed backup-restore-drill record" require-artifacts "$work"
 
 # 6) The exact-SHA binding (RELGATE-NONVAC-1's content-level check).
 complete "$work"

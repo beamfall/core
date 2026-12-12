@@ -28,6 +28,12 @@ REQUIRED = {
         "junit": None,
         "labels": ("web-e2e-full",),
     },
+    # BKUP-RELEASE-GATE-WIRING-1: a release must carry a passing fixture-corpus
+    # backup/restore drill record (make backup-restore-drill).
+    "release-gate-backup-evidence": {
+        "junit": None,
+        "labels": ("backup-restore-drill",),
+    },
 }
 
 
