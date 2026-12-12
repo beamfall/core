@@ -291,3 +291,31 @@ func TestDuplicateCopiesCoverAnUnsealedEncryptedLibrary(t *testing.T) {
 		t.Fatalf("unrated encrypted sets under the ceiling = %+v, %v; want none", sets, err)
 	}
 }
+
+// TestMergeWithHiddenFoldedItemIsNotUndoable: a folded Media above the ceiling
+// makes the server refuse the whole undo, so trash redacts the merge batch
+// like a hidden survivor and offers no Undo (CORE-2932).
+func TestMergeWithHiddenFoldedItemIsNotUndoable(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	keep, drop, _, _ := splitTitle(t, st)
+	if _, err := st.MergeSplitVersions(ctx, "library-local", []MediaID{keep, drop}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	rateMedia(t, st, keep, "low")
+	rateMedia(t, st, drop, "high")
+	ceiling := LibraryFilter{Revealed: true, AllLibraries: true, Certification: []CertificationConstraint{{PluginID: "photos", Allowed: []string{"low"}}}}
+	entries, err := st.TrashedMediaList(ctx, ceiling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Merge != nil && entry.Merge.Survivor != "" {
+			t.Fatalf("entry %+v offers Undo although a folded item is above the ceiling", entry)
+		}
+	}
+	open := LibraryFilter{Revealed: true, AllLibraries: true, Certification: []CertificationConstraint{{PluginID: "photos", Allowed: []string{"low", "high"}}}}
+	if entries, err = st.TrashedMediaList(ctx, open); err != nil || len(entries) != 1 || entries[0].Merge == nil || entries[0].Merge.Survivor != keep {
+		t.Fatalf("trash with every item allowed = %+v, %v", entries, err)
+	}
+}
