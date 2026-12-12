@@ -169,20 +169,12 @@ describe("CollectionPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the change.");
   });
 
-  it("adds an entry found in the collection's own library only", async () => {
+  it("adds an entry found by a search scoped to the collection's own library", async () => {
     vi.mocked(searchResult).mockResolvedValue({
       mode: "keyword",
       restrictedResultsPresent: false,
       items: [
         { id: "m9", kind: "media", title: "Encore", mode: "keyword", score: 1, libraryID: "lib-a" },
-        {
-          id: "x1",
-          kind: "media",
-          title: "Elsewhere",
-          mode: "keyword",
-          score: 1,
-          libraryID: "lib-b",
-        },
         {
           id: "m1",
           kind: "media",
@@ -201,7 +193,7 @@ describe("CollectionPage", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search this library" }), "enc{Enter}");
 
     const add = await screen.findByRole("button", { name: "Add Encore" });
-    expect(screen.queryByRole("button", { name: "Add Elsewhere" })).toBeNull();
+    expect(searchResult).toHaveBeenCalledWith("enc", "keyword", undefined, undefined, ["lib-a"]);
     expect(screen.queryByRole("button", { name: "Add Opening" })).toBeNull();
     await user.click(add);
 
