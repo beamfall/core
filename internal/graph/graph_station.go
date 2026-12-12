@@ -898,7 +898,7 @@ func (h *Handler) stationStart(ctx context.Context, scope auth.Scope, req reques
 	}
 	committed, err := h.store.StartQueueStation(ctx, authorization, mediaIDs, boolVar(req, "confirmReplace"))
 	if errors.Is(err, store.ErrQueueReplaceNeedsConfirm) {
-		return nil, clientError("queue has items; pass confirmReplace to replace it")
+		return nil, reasonedClientError{message: clientError("queue has items; pass confirmReplace to replace it"), reason: ErrorReasonQueueReplaceUnconfirmed}
 	}
 	if err != nil {
 		return nil, queueWriteError(err)

@@ -93862,7 +93862,8 @@
       "HISTORY_MISMATCH",
       "REPORT_REJECTED",
       "PACK_GENERATION_MISMATCH",
-      "OFFLINE_PACK_NOT_FOUND"
+      "OFFLINE_PACK_NOT_FOUND",
+      "QUEUE_REPLACE_UNCONFIRMED"
     ],
     "notes": [
       "Every entry in a GraphQL response's errors array carries extensions.code from the closed vocabulary in codes. Clients branch on the code, never on the message text; growing the vocabulary is a deliberate wire-contract change.",
