@@ -92,8 +92,11 @@ func (s *AttestationStatusSource) Current(ctx context.Context) (*AttestationStat
 	defer s.mu.Unlock()
 	now := s.now()
 	var fetchErr error
-	if (s.list == nil || now.Sub(s.fetchedAt) > attestationStatusRefreshAfter) &&
-		(s.lastTry.IsZero() || now.Sub(s.lastTry) > attestationStatusRetryAfter) {
+	// A wall clock stepped back leaves fetchedAt in the future: the age is then
+	// unknowable, so the list is due for refresh and not trusted past max age.
+	clockBack := s.list != nil && now.Before(s.fetchedAt)
+	if (s.list == nil || clockBack || now.Sub(s.fetchedAt) > attestationStatusRefreshAfter) &&
+		(s.lastTry.IsZero() || now.Before(s.lastTry) || now.Sub(s.lastTry) > attestationStatusRetryAfter) {
 		s.lastTry = now
 		// Detached from the caller: one dropped request must not cost every
 		// other device the retry window. Bounded here whatever the client.
@@ -101,7 +104,7 @@ func (s *AttestationStatusSource) Current(ctx context.Context) (*AttestationStat
 		fetchErr = s.fetch(fetchCtx, now)
 		cancel()
 	}
-	if s.list == nil || now.Sub(s.fetchedAt) > attestationStatusMaxAge {
+	if s.list == nil || now.Before(s.fetchedAt) || now.Sub(s.fetchedAt) > attestationStatusMaxAge {
 		if fetchErr == nil {
 			fetchErr = errors.New("no recent fetch")
 		}

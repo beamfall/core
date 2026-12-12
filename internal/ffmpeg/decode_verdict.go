@@ -37,6 +37,7 @@ const decodeVerifyStderrTailBytes = 2048
 const (
 	exitInvalidData    = 183 // AVERROR_INVALIDDATA
 	exitEOF            = 187 // AVERROR_EOF: the container ends before its frames
+	exitInvalidArg     = 234 // AVERROR(EINVAL): a decoder's answer to corrupt data
 	exitLegacyFailure  = 1   // pre-6.1 "Conversion failed!"
 	exitLegacyErrorCap = 69  // pre-6.1 decode error rate exceeded
 )
@@ -48,6 +49,7 @@ const (
 //   - a signal death (SIGKILL from the OOM killer or the supervisor, SIGXCPU or
 //     SIGXFSZ from an rlimit, a SIGSEGV in a decoder),
 //   - the hardening shim failing before FFmpeg ran (ShimFailureExitCode),
+//   - a legacy exit 1 whose stderr names an open failure (ENOENT, EACCES),
 //   - an FFmpeg exit that names a system or resource failure (ENOENT, EACCES,
 //     ENOMEM, EIO, a missing decoder or protocol), and
 //   - a start failure, cancellation, timeout or surviving process group.
@@ -66,7 +68,14 @@ func decodeVerdict(runErr error, stderrTail string) (bool, error) {
 	}
 	code := exitErr.ExitCode()
 	switch code {
-	case exitInvalidData, exitEOF, exitLegacyFailure, exitLegacyErrorCap:
+	case exitInvalidData, exitEOF, exitInvalidArg, exitLegacyErrorCap:
+		return true, nil
+	case exitLegacyFailure:
+		// Older builds also exit 1 for ENOENT and EACCES on the input: a
+		// missing or unreadable file is a system failure, never a verdict.
+		if legacyOpenFailure(stderrTail) {
+			return false, fmt.Errorf("ffmpeg decode-verify: input could not be opened, not a decode verdict%s", lastLine(stderrTail))
+		}
 		return true, nil
 	}
 	detail := lastLine(stderrTail)
@@ -78,6 +87,13 @@ func decodeVerdict(runErr error, stderrTail string) (bool, error) {
 	default:
 		return false, fmt.Errorf("ffmpeg decode-verify: exit status %d is not a decoder data verdict%s", code, detail)
 	}
+}
+
+// legacyOpenFailure reports whether stderr names an open failure (ENOENT or
+// EACCES) that older FFmpeg reports as exit 1.
+func legacyOpenFailure(stderrTail string) bool {
+	return strings.Contains(stderrTail, "No such file or directory") ||
+		strings.Contains(stderrTail, "Permission denied")
 }
 
 // lastLine returns the last non-empty line of s as a ": <line>" suffix, or ""

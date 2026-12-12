@@ -548,10 +548,15 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 	}
 	sourceURL := UploadedSourceURL(data)
 	err = s.store.WithPlaintextMediaArtwork(ctx, id, libraryID, func() error {
+		dst := s.uploadedCandidatePath(id, sourceURL)
 		if _, err := s.UploadedCandidate(id, sourceURL); err == nil {
+			// A copy that no row names yet (a rolled-back upload of the same
+			// bytes) is refreshed so the orphan sweep's grace covers this
+			// upload's own candidate write.
+			now := time.Now()
+			_ = os.Chtimes(dst, now, now)
 			return nil
 		}
-		dst := s.uploadedCandidatePath(id, sourceURL)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
 		}
@@ -620,6 +625,68 @@ func (s *Service) SweepCandidatePreviewCache(liveIDs []string) (int, error) {
 			return removed, err
 		}
 		removed++
+	}
+	return removed, nil
+}
+
+// UploadedOriginalSweepGrace is how old a kept upload original must be before
+// SweepUploadedOriginals may remove it: the keep lands before the candidate row
+// commits, so a younger file may belong to a write still in flight.
+const UploadedOriginalSweepGrace = time.Hour
+
+// SweepUploadedOriginals removes kept upload originals
+// (<dir>/<mediaID>/uploads/<sha256>.bin) that no uploaded candidate row names,
+// the leftovers of rolled-back uploads (CORE-2941). refs is read before the
+// sweep lists files, and a file younger than grace is kept, so a concurrent
+// KeepUploadedCandidate of the same bytes is never raced. Only a plaintext
+// original that hashes to its name is removed: sealed originals stay. Returns
+// the number of files removed.
+func (s *Service) SweepUploadedOriginals(refs []store.ArtworkUploadRef, grace time.Duration, now time.Time) (int, error) {
+	live := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		if path := s.uploadedCandidatePath(ref.MediaID, ref.SourceURL); path != "" {
+			live[path] = struct{}{}
+		}
+	}
+	dirs, err := os.ReadDir(s.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for _, dir := range dirs {
+		if !dir.IsDir() || strings.HasPrefix(dir.Name(), candidatePrefix) {
+			continue
+		}
+		uploads := filepath.Join(s.dir, dir.Name(), uploadedCandidateDir)
+		files, err := os.ReadDir(uploads)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return removed, err
+		}
+		for _, file := range files {
+			digest, ok := strings.CutSuffix(file.Name(), ".bin")
+			path := filepath.Join(uploads, file.Name())
+			if _, isLive := live[path]; !ok || isLive || !file.Type().IsRegular() {
+				continue
+			}
+			info, err := file.Info()
+			if err != nil || now.Sub(info.ModTime()) < grace {
+				continue
+			}
+			data, err := os.ReadFile(path) // #nosec G304 -- path is built from a directory listing under the artwork dir
+			if err != nil || UploadedSourceURL(data) != UploadedSourcePrefix+digest {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return removed, err
+			}
+			removed++
+		}
 	}
 	return removed, nil
 }

@@ -1511,8 +1511,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	}
 	// A source no full transcode can re-encode (Dolby Vision profile 5, an
 	// unproven tone-map) could never receive a burn, so its styled track keeps
-	// the sidecar and the source keeps any direct-play or remux rung.
-	if ov.styledSubtitleBurnIn && VideoSignalFromStreams(streams).fullTranscodeRefusal(ctx) != "" {
+	// the sidecar and the source keeps any direct-play or remux rung. A
+	// transient refusal (capacity, stream limit) keeps the sidecar too: the
+	// burn could not start now, and direct play with the flattened track beats
+	// an unavailable decision.
+	if ov.styledSubtitleBurnIn &&
+		(VideoSignalFromStreams(streams).fullTranscodeRefusal(ctx) != "" ||
+			s.transcodeRefusal(ctx, scope, media.ID, profile, policy, priority) != "") {
 		ov.styledSubtitleBurnIn = false
 	}
 	// The catalog runtime belongs to the primary Version, and for a multi-Part

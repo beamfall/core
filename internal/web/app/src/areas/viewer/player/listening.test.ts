@@ -27,6 +27,7 @@ import {
   sleepFadeSeconds,
   sleepRemaining,
   speedValue,
+  storedSpeedValue,
 } from "./listening";
 
 // feature:audiobooks-playback (per-book speed)
@@ -36,6 +37,9 @@ describe("speed", () => {
     expect(clampSpeed(9)).toBe(3);
     expect(speedValue(1.234)).toBe("1.25");
     expect(speedValue(2)).toBe("2");
+    // The collection override stores an inherited speed at its stored precision (CORE-3153).
+    expect(storedSpeedValue(1.23)).toBe("1.23");
+    expect(storedSpeedValue(9)).toBe("3");
   });
 
   it("prefers the container's speed, then the Profile default, then 1x", () => {
@@ -118,12 +122,15 @@ describe("long pauses", () => {
       { start: 12, end: 15 },
       { start: 30, end: 31.5 },
     ]);
-    expect(parseSilenceMap({ version: 2, spans: map.spans })).toEqual([]);
-    expect(parseSilenceMap(null)).toEqual([]);
+    expect(parseSilenceMap({ version: 2, spans: map.spans })).toBeNull();
+    expect(parseSilenceMap(null)).toBeNull();
+    expect(parseSilenceMap({})).toBeNull();
+    // A valid envelope with nothing long enough is mapped, with no spans.
+    expect(parseSilenceMap({ version: 1, spans: [] })).toEqual([]);
   });
 
   it("jumps from inside a pause to its end and finds the next one", () => {
-    const spans = parseSilenceMap(map);
+    const spans = parseSilenceMap(map) ?? [];
     expect(pauseSkipTarget(spans, 12.2)).toBe(15);
     expect(pauseSkipTarget(spans, 14.97)).toBeUndefined();
     expect(pauseSkipTarget(spans, 20)).toBeUndefined();

@@ -14,12 +14,15 @@ export function ShortcutHelpOverlay({
   container,
   skipBack,
   skipForward,
+  audioStage = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   container: React.RefObject<HTMLElement | null>;
   skipBack: number;
   skipForward: number;
+  /** The audio stage has no fullscreen or picture in picture to toggle. */
+  audioStage?: boolean;
 }) {
   const t = useT();
   return (
@@ -33,7 +36,7 @@ export function ShortcutHelpOverlay({
             </Dialog.Close>
           </div>
           <dl className="bf-shortcut-rows">
-            {SHORTCUT_SHEET.map((row) => (
+            {SHORTCUT_SHEET.filter((row) => !(audioStage && row.label === "shortcutFullscreen")).map((row) => (
               <Fragment key={row.label}>
                 <dt>
                   {row.keys.map((key, index) => (

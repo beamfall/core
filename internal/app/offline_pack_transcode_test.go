@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"path/filepath"
@@ -340,5 +341,30 @@ func TestOfflinePackQualityKbpsReadsThePackPresets(t *testing.T) {
 	}
 	if _, ok := offlinePackQualityKbps(offlinepack.QualityOriginal); ok {
 		t.Error("original quality has a preset rate, want none")
+	}
+}
+
+// TestOfflinePackOptionalDurationProbeFailureModes pins CORE-3560: an ordinary
+// failure of the optional duration probe stays best-effort and the conversion
+// runs, but a surviving ffprobe process group is fatal and no conversion starts.
+func TestOfflinePackOptionalDurationProbeFailureModes(t *testing.T) {
+	streams := []store.MediaFileStream{{Index: 0, Type: "video", Codec: "h264"}}
+	progress := func(offlinepack.TranscodeProgress) {}
+
+	ordinary := &recordingConverter{probeErr: errors.New("ffprobe exited 1")}
+	if err := offlinePackTranscoder(ordinary)(t.Context(), "/src", "/dst", offlinepack.QualityMedium, streams, progress); err != nil {
+		t.Fatalf("ordinary probe failure: %v, want best-effort success", err)
+	}
+	if len(ordinary.probed) != 1 || len(ordinary.profiles) != 1 {
+		t.Fatalf("ordinary: probes = %d, converts = %d; want 1 and 1", len(ordinary.probed), len(ordinary.profiles))
+	}
+
+	fatal := &recordingConverter{probeErr: fmt.Errorf("probe: %w", ffmpeg.ErrGroupSurvived)}
+	err := offlinePackTranscoder(fatal)(t.Context(), "/src", "/dst", offlinepack.QualityMedium, streams, progress)
+	if !errors.Is(err, ffmpeg.ErrGroupSurvived) {
+		t.Fatalf("surviving group: err = %v, want ErrGroupSurvived", err)
+	}
+	if len(fatal.probed) != 1 || len(fatal.profiles) != 0 {
+		t.Fatalf("surviving group: probes = %d, converts = %d; want 1 and 0", len(fatal.probed), len(fatal.profiles))
 	}
 }

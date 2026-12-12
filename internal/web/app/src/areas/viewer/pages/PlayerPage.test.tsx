@@ -1904,6 +1904,24 @@ describe("PlayerPage server Play Queue", () => {
     expect(document.querySelector(".bf-audio-stage")).toBe(stage);
   });
 
+  it("does not announce the queue's next title under repeat one (CORE-3240)", async () => {
+    const { DEFAULT_PLAY_MODES, writePlayModes } = await import("../player/nowPlaying");
+    writePlayModes({ ...DEFAULT_PLAY_MODES, repeat: "one" });
+    try {
+      renderQueue();
+      await screen.findByRole("heading", { name: "B" });
+      playAudibly(stageVideo());
+      // The item replays, so no card names the queue's next item; with repeat
+      // off the tests around this one show it.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+      expect(screen.queryByRole("region", { name: /Playing next/ })).toBeNull();
+    } finally {
+      writePlayModes(DEFAULT_PLAY_MODES);
+    }
+  });
+
   it("drops a Play now still fading out when the identity relocks under it", async () => {
     graphql.mockImplementation(async (query, variables) => {
       if (!query.startsWith("query MusicQueueMedia")) return readQueue();
@@ -2065,6 +2083,16 @@ describe("PlayerPage server Play Queue", () => {
     expect(playingID()).toBe("");
     fireEvent.click(screen.getByRole("button", { name: STRINGS.en.tryAgain }));
     await waitFor(() => expect(playingID()).toBe(b.id));
+  });
+
+  it("shows the initial queue read failure and retry while docked (CORE-2852)", async () => {
+    readQueue.mockRejectedValueOnce(new Error("network"));
+    renderQueue(b.id, c.id, "?playQueue=profile-a", true);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(STRINGS.en.musicQueueReadFailed);
+    fireEvent.click(within(alert).getByRole("button", { name: STRINGS.en.tryAgain }));
+    await waitFor(() => expect(playingID()).toBe(b.id));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("reloads at B using only the route and moves Next to C", async () => {

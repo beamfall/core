@@ -118,6 +118,25 @@ describe("PartyScreens player displays", () => {
     expect(partyScreenAddDisplay).toHaveBeenCalledWith("h-den");
   });
 
+  it("says an unjoined display that is already playing is playing (CORE-3411)", () => {
+    renderScreens(
+      session({
+        availableDisplays: [
+          {
+            handle: "h-kitchen",
+            displayName: "Kitchen TV",
+            presence: "playing",
+            joined: false,
+            coversLibraries: true,
+            missingLibraryIDs: [],
+          },
+        ],
+      }),
+    );
+    expect(screen.getByText("Playing now")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Kitchen TV as a screen" })).toBeEnabled();
+  });
+
   it("hides the list when no display is available", () => {
     renderScreens(session({ availableDisplays: [] }));
     expect(screen.queryByText("Player displays")).not.toBeInTheDocument();

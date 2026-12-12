@@ -261,7 +261,7 @@ func (s *Store) upsertEntityTx(ctx context.Context, tx *sql.Tx, entity Entity, k
 		case EntityFieldFlag:
 			table, value = "entity_field_int", boolToInt(field.Flag)
 		case EntityFieldDate:
-			table, value = "entity_field_date", timeToMillis(field.Date.UTC())
+			table, value = "entity_field_date", dateToMillis(field.Date)
 		}
 		column := "value"
 		if table == "entity_field_date" {
@@ -1509,7 +1509,7 @@ func (s *Store) loadEntityFieldsFrom(ctx context.Context, db *sql.DB, ids []Enti
 				case "entity_field_date":
 					var millis int64
 					if err = rows.Scan(&id, &field.Name, &field.Type, &millis); err == nil {
-						field.Date = millisToTime(millis)
+						field.Date = millisToDate(millis)
 					}
 				}
 				if err != nil {
@@ -1595,7 +1595,7 @@ func (s *Store) entityFieldsSQLFrom(ctx context.Context, db *sql.DB, id EntityID
 			case "entity_field_date":
 				var millis int64
 				if err = rows.Scan(&field.Name, &field.Type, &millis); err == nil {
-					field.Date = millisToTime(millis)
+					field.Date = millisToDate(millis)
 				}
 			}
 			if err != nil {

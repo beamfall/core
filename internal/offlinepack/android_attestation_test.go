@@ -62,6 +62,7 @@ type leafSpec struct {
 	trailing       bool
 	extraField     bool // a ninth element inside the KeyDescription SEQUENCE
 	emptyWrapper   bool // an explicit tag wrapping no value
+	hwEmptyWrapper bool // the same, in the hardware-enforced list only, whatever the level
 	notAfter       time.Time
 }
 
@@ -153,6 +154,13 @@ func keyDescriptionDER(t *testing.T, spec leafSpec) []byte {
 	}
 	if spec.attestLevel == attestationSecuritySoftware {
 		desc.SoftwareEnforced, desc.HardwareEnforced = list(hw), list(nil)
+	}
+	if spec.hwEmptyWrapper {
+		empty, err := asn1.Marshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 2, IsCompound: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		desc.HardwareEnforced = list(append(slices.Clone(desc.HardwareEnforced.Bytes), empty...))
 	}
 	der, err := asn1.Marshal(desc)
 	if err != nil {
@@ -451,10 +459,24 @@ func TestAndroidAttestationRefusesEmptyEKUExtension(t *testing.T) {
 	}
 }
 
+func TestAndroidAttestationDevModeRefusesEmptyEKUExtension(t *testing.T) {
+	f := newAttestationFixture(t)
+	f.inter = signTestCert(t, &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "empty-eku intermediate"},
+		NotBefore: testNow.Add(-time.Hour), NotAfter: testNow.Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+		ExtraExtensions: []pkix.Extension{{Id: extKeyUsageOID, Value: []byte{0x30, 0x00}}},
+	}, f.root, &f.interKey.PublicKey, f.rootKey)
+	err := f.verifier(t, true).VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, defaultLeaf()))
+	if err == nil || !strings.Contains(err.Error(), "extended key usage") {
+		t.Fatalf("err = %v, want EKU refusal in dev mode", err)
+	}
+}
+
 func TestAndroidAttestationDevModeParsesHardwareList(t *testing.T) {
 	f := newAttestationFixture(t)
 	spec := defaultLeaf()
-	spec.attestLevel, spec.keymasterLevel, spec.emptyWrapper = 0, 0, true
+	spec.attestLevel, spec.keymasterLevel, spec.hwEmptyWrapper = 0, 0, true
 	err := f.verifier(t, true).VerifyDeviceKey(context.Background(), testEnrollmentID, f.devicePublicKey(t), f.chain(t, spec))
 	if err == nil || !strings.Contains(err.Error(), "malformed") {
 		t.Fatalf("err = %v, want malformed hardware list refused in dev mode", err)

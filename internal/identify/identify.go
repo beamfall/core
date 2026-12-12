@@ -1212,10 +1212,8 @@ func mediaFieldFromValue(name, fieldType, raw string) (store.MediaField, bool) {
 	case store.EntityFieldDate:
 		for _, layout := range []string{"2006-01-02", time.RFC3339, time.RFC3339Nano} {
 			if when, err := time.Parse(layout, value); err == nil {
-				if when.IsZero() || when.UnixMilli() == 0 {
-					// The store keeps dates as Unix milliseconds with 0 for
-					// no value, so neither Go's zero time nor the epoch
-					// round-trips; a write it would refuse later is absent.
+				if when.IsZero() {
+					// Go's zero time is absent; the epoch is a real date.
 					return store.MediaField{}, false
 				}
 				return store.MediaField{Name: name, Type: store.EntityFieldDate, Date: when.UTC()}, true

@@ -299,3 +299,63 @@ func TestStyledBurnSkipsSourceThatCannotTranscode(t *testing.T) {
 	}
 	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
 }
+
+// TestStyledBurnKeepsSidecarWhenTranscodeIsRefused (CORE-3471): a transient
+// transcode refusal (the Profile's stream cap) must not turn a direct-playable
+// file into "unavailable" for want of a burn it could not start: the ASS track
+// keeps its flattened WebVTT URL.
+func TestStyledBurnKeepsSidecarWhenTranscodeIsRefused(t *testing.T) {
+	withTextSubtitleBurnIn(t, true)
+	assIndex := 2
+	service, st, scope := capabilityTestService(t)
+	limit := 1
+	setProfileSettings(t, st, scope.ProfileID, store.ProfileSettings{MaxConcurrentStreams: &limit})
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	service.SetSessions(sessions)
+	mediaID := importProbedMedia(t, st, "fp-ass-capacity", "mp4", "h264", 1920, 1080, []store.MediaFileStream{
+		videoStream("h264", "High", 0, ""),
+		audioStream(1, "aac", 2),
+		{Index: assIndex, Type: "subtitle", Codec: "ass", Language: "jpn"},
+	})
+	// Another session of the same Profile holds its one transcode slot.
+	startTranscode(t, sessions, SessionKey{SessionID: "session-other", MediaID: "other-media", ProfileCapability: CapabilityFingerprint(appleOverlayProfile)}, scope.ProfileID)
+
+	resp, err := service.Info(context.Background(), scope, InfoRequest{
+		MediaID: string(mediaID), CapabilityProfile: appleOverlayProfile, SelectedSubtitleIndex: &assIndex,
+	})
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if resp.Decision == "unavailable" || resp.Decision == "transcode" {
+		t.Fatalf("Decision = %q (%q); want direct play with the sidecar", resp.Decision, resp.Reason)
+	}
+	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+}
+
+// TestStyledBurnKeepsSidecarWhenToneMapIsRefused (CORE-3471): an HDR source on
+// a build whose tone-map is unverified could never receive a burn, so the ASS
+// track keeps its sidecar.
+func TestStyledBurnKeepsSidecarWhenToneMapIsRefused(t *testing.T) {
+	withTextSubtitleBurnIn(t, true)
+	withToneMapSupport(t, false)
+	assIndex := 2
+	service, st, scope := capabilityTestService(t)
+	mediaID := importProbedMedia(t, st, "fp-ass-tonemap", "mp4", "hevc", 3840, 2160, []store.MediaFileStream{
+		videoStream("hevc", "Main 10", 0, "smpte2084"),
+		audioStream(1, "aac", 2),
+		{Index: assIndex, Type: "subtitle", Codec: "ass", Language: "jpn"},
+	})
+	profile := appleOverlayProfile
+	profile.HDRFormats = []string{"hdr10"}
+	resp, err := service.Info(context.Background(), scope, InfoRequest{
+		MediaID: string(mediaID), CapabilityProfile: profile, SelectedSubtitleIndex: &assIndex,
+	})
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if resp.Decision == "unavailable" || resp.Decision == "transcode" {
+		t.Fatalf("Decision = %q (%q); want the source to play without a burn", resp.Decision, resp.Reason)
+	}
+	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+}

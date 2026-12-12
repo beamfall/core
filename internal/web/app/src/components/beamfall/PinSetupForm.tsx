@@ -239,6 +239,9 @@ function DirectionField({
           .map((digit) => directions.find((entry) => entry.digit === digit)?.symbol)
           .join("")}
       </p>
+      <p aria-live="polite" className="sr-only">
+        {value && t("pinSetupStepCount", { count: value.length })}
+      </p>
       <div className="flex flex-wrap gap-1">
         {directions.map(({ key, label, digit, symbol }, index) => (
           <Button

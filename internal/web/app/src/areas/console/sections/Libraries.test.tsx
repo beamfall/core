@@ -21,6 +21,7 @@ import {
   fetchPlugins,
   fetchSchedules,
   fetchSkipDetectionEnabled,
+  fetchSonicAnalysisEnabled,
   fetchWatcherStatus,
   followFeed,
   refreshLibraryMetadata,
@@ -88,6 +89,7 @@ vi.mock("@/lib/graphql", async () => ({
   fetchPlugins: vi.fn(),
   fetchSchedules: vi.fn().mockResolvedValue([]),
   fetchSkipDetectionEnabled: vi.fn(),
+  fetchSonicAnalysisEnabled: vi.fn(async () => []),
   followFeed: vi.fn(),
   // The refusal parser is pure: the real one reads the mocked errors.
   librarySetupRefusals: (
@@ -109,6 +111,7 @@ vi.mock("@/lib/graphql", async () => ({
   setScheduleTrigger: vi.fn(),
   setScraperCredential: vi.fn(),
   setSkipDetectionEnabled: vi.fn(),
+  setSonicAnalysisEnabled: vi.fn(),
   validateScraperCredential: vi.fn(),
 }));
 
@@ -174,6 +177,7 @@ describe("Console Libraries scan", () => {
     ]);
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(fetchFolderTree).mockResolvedValue({
       name: "roots",
       path: "",
@@ -675,6 +679,45 @@ describe("Console Libraries scan", () => {
     expect(within(card).getByRole("switch", { name: /Show on Home/ })).not.toBeChecked();
   });
 
+  it("turns sonic analysis on per Library and reloads the toggle (CORE-3113)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([
+      { libraryID: "library-1", enabled: false, available: true },
+    ]);
+    vi.mocked(setSonicAnalysisEnabled).mockResolvedValue({
+      libraryID: "library-1",
+      enabled: true,
+      available: true,
+    });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = await within(card).findByRole("switch", { name: /Analyze music/ });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    const loads = vi.mocked(fetchSonicAnalysisEnabled).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setSonicAnalysisEnabled).toHaveBeenCalledWith("library-1", true));
+    await waitFor(() =>
+      expect(vi.mocked(fetchSonicAnalysisEnabled).mock.calls.length).toBeGreaterThan(loads),
+    );
+  });
+
+  it("disables sonic analysis with an explanation while no analyser is available (CORE-3113)", async () => {
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([
+      { libraryID: "library-1", enabled: false, available: false },
+    ]);
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = await within(card).findByRole("switch", { name: /Analyze music/ });
+    expect(toggle).toBeDisabled();
+    expect(within(card).getByText(/no analyzer is installed/)).toBeInTheDocument();
+  });
+
   describe("scan timer (CORE-1134)", () => {
     function scanSchedule(overrides: Partial<ScheduleInfo> = {}): ScheduleInfo {
       return {
@@ -943,6 +986,7 @@ describe("Console Libraries add (CORE-1156, CORE-4028)", () => {
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, SHOWS, MUSIC, KARAOKE, PODCASTS]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
     vi.mocked(fetchJobs).mockResolvedValue([]);
   });
@@ -1163,6 +1207,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     ]);
     vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, LIVE_TV]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(fetchJobs).mockResolvedValue([]);
     vi.mocked(createTypedLibrary).mockResolvedValue(createdLibrary("lib-live", "Live TV"));
     vi.mocked(setLiveSourceConfig).mockResolvedValue({ libraryID: "lib-live", configured: true });
@@ -1359,6 +1404,7 @@ describe("Console Libraries provider keys (CORE-1534)", () => {
     ]);
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
   });
 
   function renderPage() {
@@ -1458,6 +1504,7 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, PODCASTS]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(fetchJobs).mockResolvedValue([]);
     vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
     vi.mocked(createTypedLibrary).mockResolvedValue(

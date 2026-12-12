@@ -470,7 +470,9 @@ function AvailableDisplays({ session, run }: PanelProps) {
                       ? t("playerDisplayOpenOn", { name: d.displayName })
                       : d.presence === "ready"
                         ? t("playerDisplayReady")
-                        : t("partyDisplayMarker")}
+                        : d.presence === "playing"
+                          ? t("partyDisplayPlaying")
+                          : t("partyDisplayMarker")}
                   {!d.coversLibraries &&
                     ` · ${t("partyDisplayMissingLibraries", { count: d.missingLibraryIDs.length })}`}
                 </span>

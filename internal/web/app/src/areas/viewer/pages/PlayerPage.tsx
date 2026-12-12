@@ -123,6 +123,7 @@ import {
   resolveContainerSkips,
   resolveSpeed,
   speedValue,
+  storedSpeedValue,
 } from "../player/listening";
 import { MiniPlayer } from "../player/MiniPlayer";
 import { NextInSequenceCard } from "../player/NextInSequenceCard";
@@ -1622,10 +1623,13 @@ function FeaturePlayer({
     ? previousInQueue?.title || playAllPrevious?.title || undefined
     : undefined;
   const nextTitle = playNext ? nextInQueue?.title || issuedNext?.title || undefined : undefined;
+  // Repeat one replays this item and an end-of-item sleep timer stops here, so
+  // neither is followed by the queue's next title (CORE-3240).
+  const announcesNext = !!nextTitle && !sleepEndsItem && playModes.repeat !== "one";
   const playingNext = usePlayingNext({
     videoRef,
     itemKey: stage.key,
-    enabled: isAudio && playing && !!nextTitle,
+    enabled: isAudio && playing && announcesNext,
     multipart,
   });
   // The card shows the next item's picture and artist from its own media read,
@@ -1639,7 +1643,7 @@ function FeaturePlayer({
   // Each appearance reads afresh, for the viewer it shows to: a card that hides
   // and comes back never shows an earlier read's picture (CORE-3353).
   const nextReadKey = JSON.stringify([queueRoute, nextID, stageOwner]);
-  const cardShown = showAudioStage && !docked && playingNext.visible;
+  const cardShown = showAudioStage && !docked && playingNext.visible && announcesNext;
   useEffect(() => {
     if (!cardShown) setNextRead(null);
     if (!nextID || !cardShown || !queueTitlesAllowed) return;
@@ -2069,7 +2073,7 @@ function FeaturePlayer({
   const setSpeedForContainer = useCallback(
     (on: boolean) => {
       if (!speedKey) return;
-      const value = speedValue(speed);
+      const value = storedSpeedValue(speed);
       const writes = [{ key: speedKey, value: on ? value : "" }];
       if (mediaSpeed) writes.push({ key: mediaSpeed, value: on ? "" : value });
       storePrefs(writes);
@@ -2162,7 +2166,11 @@ function FeaturePlayer({
     navigate(mediaId ? mediaPath("media", mediaId) : "/", { replace: true });
   }
 
-  const queueFailureNotice = queueReady && !musicQueueOpen && (retryAction || queueReadFailed) && (
+  // A failed initial read leaves queueReady false; docked, the full player's own
+  // error and retry are hidden, so the notice shows over the mini player.
+  const queueFailureNotice = (queueReady || (docked && queueReadFailed)) &&
+    !musicQueueOpen &&
+    (retryAction || queueReadFailed) && (
     <div
       className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
       role="alert"
@@ -2327,10 +2335,11 @@ function FeaturePlayer({
                   quality={infoIsCurrent ? activeQuality(state.info, state.stream) : null}
                   upNext={upNextItems}
                   onPlay={partyLeads ? undefined : playUpNext}
+                  onSeeAll={drawerQueue ? () => setUpNextOpen(true) : undefined}
                 />
               </AudioStage>
             )}
-            {showAudioStage && playingNext.visible && nextTitle && (
+            {showAudioStage && playingNext.visible && announcesNext && nextTitle && (
               <PlayingNextCard
                 title={nextTitle}
                 artist={nextArtist}

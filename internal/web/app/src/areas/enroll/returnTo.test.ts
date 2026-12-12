@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { afterEnrollURL, enrollPathFor, enrollReturnPath } from "./returnTo";
+import { afterEnrollURL, enrollLinkAt, enrollPathFor, enrollReturnPath } from "./returnTo";
 
 // The QR route survives enrollment; nothing else, and never another origin.
 
@@ -41,4 +41,12 @@ it("carries the TV sign-in QR route and nothing near it", () => {
   expect(afterEnrollURL("?next=%2Fconsole%2Faccess%3Fcode%3DABCD2345%23x")).toBe(
     import.meta.env.BASE_URL,
   );
+});
+
+it("carries a validated next onto the LAN address's /enroll, and nothing else (CORE-3404)", () => {
+  const lan = "http://192.168.1.10:8800/web/";
+  const next = encodeURIComponent("/play-on?display=h1");
+  expect(enrollLinkAt(lan, `?next=${next}`)).toBe(`${lan}enroll?next=${next}`);
+  expect(enrollLinkAt(lan, "")).toBe(lan);
+  expect(enrollLinkAt(lan, `?next=${encodeURIComponent("https://evil.example/")}`)).toBe(lan);
 });

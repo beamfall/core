@@ -8,6 +8,10 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Detect intros and credits",
     skipDetectionTip:
       "Finds intros and end credits so players can offer Skip buttons. Runs in the background after a scan.",
+    sonicAnalysisLabel: "Analyze music for similar tracks",
+    sonicAnalysisTip:
+      "Analyzes this Library's music on this server so Beamfall can suggest similar tracks. Runs in the background and uses CPU after a scan.",
+    sonicAnalysisUnavailable: "Not available on this server: no analyzer is installed.",
     stripPhotoMetadata: "Strip photo metadata",
     stripPhotoMetadataHelp:
       "Removes location, camera and other details from photos when they are viewed or downloaded. Files on disk are not changed.",
@@ -55,6 +59,10 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Détecter les génériques",
     skipDetectionTip:
       "Repère les génériques de début et de fin pour que les lecteurs proposent un bouton Passer. S’exécute en arrière-plan après une analyse.",
+    sonicAnalysisLabel: "Analyser la musique pour les titres similaires",
+    sonicAnalysisTip:
+      "Analyse la musique de cette bibliothèque sur ce serveur pour suggérer des titres similaires. S’exécute en arrière-plan et utilise le processeur après une analyse.",
+    sonicAnalysisUnavailable: "Indisponible sur ce serveur : aucun analyseur n’est installé.",
     stripPhotoMetadata: "Supprimer les métadonnées des photos",
     stripPhotoMetadataHelp:
       "Retire la position, l’appareil et d’autres détails des photos lorsqu’elles sont affichées ou téléchargées. Les fichiers sur le disque ne sont pas modifiés.",
@@ -100,6 +108,10 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Intros und Abspann erkennen",
     skipDetectionTip:
       "Findet Intros und Abspann, damit Player eine Überspringen-Taste anbieten können. Läuft nach einem Scan im Hintergrund.",
+    sonicAnalysisLabel: "Musik auf ähnliche Titel analysieren",
+    sonicAnalysisTip:
+      "Analysiert die Musik dieser Mediathek auf diesem Server, damit Beamfall ähnliche Titel vorschlagen kann. Läuft nach einem Scan im Hintergrund und braucht CPU.",
+    sonicAnalysisUnavailable: "Auf diesem Server nicht verfügbar: Es ist kein Analysator installiert.",
     stripPhotoMetadata: "Foto-Metadaten entfernen",
     stripPhotoMetadataHelp:
       "Entfernt Standort, Kamera und weitere Angaben aus Fotos, wenn sie angezeigt oder heruntergeladen werden. Dateien auf dem Datenträger bleiben unverändert.",
@@ -145,6 +157,10 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Detectar intros y créditos",
     skipDetectionTip:
       "Encuentra las intros y los créditos finales para que los reproductores ofrezcan un botón Saltar. Se ejecuta en segundo plano tras un escaneo.",
+    sonicAnalysisLabel: "Analizar la música para temas similares",
+    sonicAnalysisTip:
+      "Analiza la música de esta biblioteca en este servidor para que Beamfall sugiera temas similares. Se ejecuta en segundo plano y usa CPU tras un escaneo.",
+    sonicAnalysisUnavailable: "No disponible en este servidor: no hay ningún analizador instalado.",
     stripPhotoMetadata: "Quitar metadatos de las fotos",
     stripPhotoMetadataHelp:
       "Quita la ubicación, la cámara y otros datos de las fotos al verlas o descargarlas. Los archivos del disco no se modifican.",
@@ -189,6 +205,10 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Detectar aberturas e créditos",
     skipDetectionTip:
       "Encontra aberturas e créditos finais para que os players ofereçam um botão Pular. Roda em segundo plano após uma varredura.",
+    sonicAnalysisLabel: "Analisar a música para faixas semelhantes",
+    sonicAnalysisTip:
+      "Analisa a música desta biblioteca neste servidor para que o Beamfall sugira faixas semelhantes. Roda em segundo plano e usa CPU após uma varredura.",
+    sonicAnalysisUnavailable: "Indisponível neste servidor: nenhum analisador está instalado.",
     stripPhotoMetadata: "Remover metadados das fotos",
     stripPhotoMetadataHelp:
       "Remove a localização, a câmera e outros detalhes das fotos quando são vistas ou baixadas. Os arquivos no disco não são alterados.",

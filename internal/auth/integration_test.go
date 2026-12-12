@@ -494,3 +494,35 @@ func TestIntegrationDerivesArgon2idForRealAndDecoyChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestIntegrationKeyUseRecordedOnlyWhenAuthorized(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	now := time.Unix(100, 0).UTC()
+	svc := NewServiceWithClock(st, func() time.Time { return now })
+	enableIntegrationSignIn(t, st, "profile-default")
+	key, token, err := st.CreateCompatIntegrationKey(ctx, "profile-default", "scoped", []store.IntegrationScope{store.IntegrationScopeRead}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastUse := func() time.Time {
+		t.Helper()
+		got, err := st.CompatIntegrationKeyByToken(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.LastUsedAt
+	}
+	if _, err := svc.IntegrationScope(ctx, token, store.IntegrationScopeRefresh); err == nil {
+		t.Fatal("key accepted a scope it lacks")
+	}
+	if !lastUse().IsZero() {
+		t.Fatal("a denied scope recorded the key's use")
+	}
+	if _, err := svc.IntegrationScope(ctx, token, store.IntegrationScopeRead); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastUse(); !got.Equal(now) {
+		t.Fatalf("authorized request last use = %v; want %v (key %s)", got, now, key.ID)
+	}
+}

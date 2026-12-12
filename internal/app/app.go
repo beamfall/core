@@ -3432,6 +3432,15 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 	} else if removed > 0 {
 		logger.Info("candidate preview cache reconciled", "directories", removed)
 	}
+	// Kept upload originals no candidate row names are the leftovers of
+	// rolled-back uploads (CORE-2941).
+	if refs, err := st.AllArtworkUploadRefs(ctx); err != nil {
+		logger.Warn("uploaded artwork original sweep failed", "error", err)
+	} else if removed, err := art.SweepUploadedOriginals(refs, artwork.UploadedOriginalSweepGrace, time.Now()); err != nil {
+		logger.Warn("uploaded artwork original sweep failed", "error", err)
+	} else if removed > 0 {
+		logger.Info("uploaded artwork originals swept", "files", removed)
+	}
 	if !trashPurgeSkipped {
 		orphans, err := st.PurgeOrphanEntities(ctx)
 		if err != nil {
@@ -5420,14 +5429,20 @@ func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifie
 	if err != nil {
 		return nil, err
 	}
-	apple, err := offlinepack.NewAppleAppAttestVerifier(offlinepack.AppleAppAttestOptions{
-		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
-		AllowedAppIDs:    appleAllowedAppIDs(),
-	})
+	apple, err := offlinepack.NewAppleAppAttestVerifier(appleAppAttestOptions(logger))
 	if err != nil {
 		return nil, err
 	}
 	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
+}
+
+// appleAppAttestOptions is the verifier configuration the server builds from
+// its environment: no default allowlist, so an unconfigured server fails closed.
+func appleAppAttestOptions(logger *slog.Logger) offlinepack.AppleAppAttestOptions {
+	return offlinepack.AppleAppAttestOptions{
+		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
+		AllowedAppIDs:    appleAllowedAppIDs(),
+	}
 }
 
 func emulatorAttestationAllowed(releaseVersion string, logger *slog.Logger) bool {

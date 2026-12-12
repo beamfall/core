@@ -1560,7 +1560,7 @@ func insertSeedEntity(ctx context.Context, tx *sql.Tx, entity Entity) error {
 		case EntityFieldFlag:
 			table, value = "entity_field_int", boolInt(field.Flag)
 		case EntityFieldDate:
-			table, value = "entity_field_date", timeToMillis(field.Date.UTC())
+			table, value = "entity_field_date", dateToMillis(field.Date)
 		default:
 			return errors.New("unknown entity field type " + string(field.Type))
 		}
