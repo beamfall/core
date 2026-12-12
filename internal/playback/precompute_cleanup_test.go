@@ -362,3 +362,46 @@ func TestCleanPrecomputeCacheRemovesUntrackedPublishedBytes(t *testing.T) {
 		}
 	}
 }
+
+// Two Libraries of unequal budget share the global budget (CORE-3526): each
+// is held to its own cap, a Library at its cap leaves the other's room alone,
+// a zero budget refuses everything, and the global budget stays the ceiling.
+func TestPrecomputeGovernorReserveForLibraryHoldsEachLibraryToItsBudget(t *testing.T) {
+	g := NewPrecomputeResourceGovernor(1000)
+	global := func() (int64, error) { return 0, nil }
+	ready := func(n int64) func() (int64, error) { return func() (int64, error) { return n, nil } }
+	small, large, off := int64(100), int64(700), int64(0)
+
+	a1, err := g.ReserveForLibrary("small", &small, 100, global, ready(0))
+	if err != nil {
+		t.Fatalf("small first reserve: %v", err)
+	}
+	if _, err := g.ReserveForLibrary("small", &small, 1, global, ready(0)); !errors.Is(err, ErrPrecomputeAdmission) {
+		t.Fatalf("small over its budget = %v, want admission refusal", err)
+	}
+	if _, err := g.ReserveForLibrary("small", &small, 60, global, ready(50)); !errors.Is(err, ErrPrecomputeAdmission) {
+		t.Fatalf("ready bytes not counted against the Library budget: %v", err)
+	}
+	b1, err := g.ReserveForLibrary("large", &large, 700, global, ready(0))
+	if err != nil {
+		t.Fatalf("large reserve while small is full: %v", err)
+	}
+	if _, err := g.ReserveForLibrary("off", &off, 1, global, ready(0)); !errors.Is(err, ErrPrecomputeAdmission) {
+		t.Fatalf("zero budget admitted: %v", err)
+	}
+	// An unset Library inherits the global budget alone: 1000-800 left.
+	if _, err := g.ReserveForLibrary("inherit", nil, 300, global, ready(0)); !errors.Is(err, ErrPrecomputeAdmission) {
+		t.Fatalf("global ceiling not enforced: %v", err)
+	}
+	inherit, err := g.ReserveForLibrary("inherit", nil, 200, global, ready(0))
+	if err != nil {
+		t.Fatalf("inherit within global room: %v", err)
+	}
+	a1.Release()
+	a1.Release()
+	if _, err := g.ReserveForLibrary("small", &small, 100, global, ready(0)); err != nil {
+		t.Fatalf("small after release: %v", err)
+	}
+	b1.Release()
+	inherit.Release()
+}

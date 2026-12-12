@@ -122,12 +122,16 @@ type PrecomputeResourceGovernor struct {
 	mu       sync.Mutex
 	budget   int64
 	reserved int64
+	// libraryReserved is the reservation total per Library, for the
+	// per-Library budgets of ReserveForLibrary (CORE-3526).
+	libraryReserved map[store.LibraryID]int64
 }
 
 type PrecomputeReservation struct {
-	governor *PrecomputeResourceGovernor
-	bytes    int64
-	release  sync.Once
+	governor  *PrecomputeResourceGovernor
+	bytes     int64
+	libraryID store.LibraryID
+	release   sync.Once
 }
 
 func NewPrecomputeResourceGovernor(budget int64) *PrecomputeResourceGovernor {
@@ -140,6 +144,10 @@ func (g *PrecomputeResourceGovernor) Reserve(estimateBytes int64, readyBytes fun
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.reserveLocked(estimateBytes, readyBytes)
+}
+
+func (g *PrecomputeResourceGovernor) reserveLocked(estimateBytes int64, readyBytes func() (int64, error)) (*PrecomputeReservation, error) {
 	if g.budget <= 0 {
 		return nil, ErrPrecomputeAdmission
 	}
@@ -157,6 +165,40 @@ func (g *PrecomputeResourceGovernor) Reserve(estimateBytes int64, readyBytes fun
 	return &PrecomputeReservation{governor: g, bytes: estimateBytes}, nil
 }
 
+// ReserveForLibrary admits estimateBytes like Reserve and also holds the
+// Library to its own budget (CORE-3526): libraryBudget is the Library's cap in
+// bytes, nil to inherit the global budget alone, and 0 to refuse every
+// admission. libraryReadyBytes reports the Library's ready bytes. The global
+// budget stays the hard ceiling, so a Library at its budget never takes space
+// another Library's budget still has, and no Library budget can exceed it.
+func (g *PrecomputeResourceGovernor) ReserveForLibrary(libraryID store.LibraryID, libraryBudget *int64, estimateBytes int64, readyBytes, libraryReadyBytes func() (int64, error)) (*PrecomputeReservation, error) {
+	if g == nil || estimateBytes <= 0 || readyBytes == nil || libraryReadyBytes == nil {
+		return nil, ErrPrecomputeAdmission
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if libraryBudget != nil {
+		ready, err := libraryReadyBytes()
+		if err != nil {
+			return nil, err
+		}
+		if *libraryBudget <= 0 || ready < 0 || ready > *libraryBudget-g.libraryReserved[libraryID] ||
+			estimateBytes > *libraryBudget-g.libraryReserved[libraryID]-ready {
+			return nil, ErrPrecomputeAdmission
+		}
+	}
+	reservation, err := g.reserveLocked(estimateBytes, readyBytes)
+	if err != nil {
+		return nil, err
+	}
+	if g.libraryReserved == nil {
+		g.libraryReserved = map[store.LibraryID]int64{}
+	}
+	g.libraryReserved[libraryID] += estimateBytes
+	reservation.libraryID = libraryID
+	return reservation, nil
+}
+
 func (r *PrecomputeReservation) Release() {
 	if r == nil || r.governor == nil {
 		return
@@ -164,6 +206,13 @@ func (r *PrecomputeReservation) Release() {
 	r.release.Do(func() {
 		r.governor.mu.Lock()
 		r.governor.reserved -= r.bytes
+		if r.libraryID != "" {
+			if left := r.governor.libraryReserved[r.libraryID] - r.bytes; left > 0 {
+				r.governor.libraryReserved[r.libraryID] = left
+			} else {
+				delete(r.governor.libraryReserved, r.libraryID)
+			}
+		}
 		r.governor.mu.Unlock()
 	})
 }
@@ -674,9 +723,19 @@ func (h PrecomputeJobHandler) generate(ctx context.Context, job store.Job, req P
 	if err != nil {
 		return err
 	}
-	reservation, err := h.Admission.Reserve(estimateBytes, func() (int64, error) {
+	budgets, err := h.Store.PlaybackCacheLibraryBudgets(ctx)
+	if err != nil {
+		return err
+	}
+	var libraryBudget *int64
+	if budget, ok := budgets[media.LibraryID]; ok {
+		libraryBudget = &budget
+	}
+	reservation, err := h.Admission.ReserveForLibrary(media.LibraryID, libraryBudget, estimateBytes, func() (int64, error) {
 		health, err := h.Store.PlaybackRenditionCacheHealth(ctx)
 		return health.ReadyBytes, err
+	}, func() (int64, error) {
+		return h.Store.PlaybackRenditionReadyBytesForLibrary(ctx, media.LibraryID)
 	})
 	if err != nil {
 		return err
