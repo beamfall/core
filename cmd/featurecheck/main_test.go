@@ -1191,10 +1191,10 @@ func TestScanMarkersSkipsNestedLaneWorktrees(t *testing.T) {
 	root := t.TempDir()
 	write := func(rel string) {
 		path := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte("// feature:live-feature\n"), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte("// feature:live-feature\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
