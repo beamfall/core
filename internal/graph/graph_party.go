@@ -15,6 +15,7 @@ import (
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -479,6 +480,9 @@ func (h *Handler) partyStartWrite(ctx context.Context, scope auth.Scope, req req
 		if len(ids) == 0 {
 			return clientError("libraryIDs is required")
 		}
+		if err := h.requirePartyEligibleLibraries(ctx, filter, ids); err != nil {
+			return err
+		}
 		hostName := ""
 		if profile, err := h.store.Profile(ctx, host); err == nil {
 			hostName = profile.Name
@@ -488,6 +492,37 @@ func (h *Handler) partyStartWrite(ctx context.Context, scope auth.Scope, req req
 		})
 		return err
 	})
+}
+
+// requirePartyEligibleLibraries refuses a party over any Library whose plugin
+// does not declare the party feature (ADR-0237): core's party engine is
+// plugin-neutral, so eligibility comes from the plugin's FeatureEligibility.
+// Only Libraries the host can see are judged, so the refusal is no existence
+// oracle: an invisible ID keeps the store's own refusal.
+func (h *Handler) requirePartyEligibleLibraries(ctx context.Context, filter store.LibraryFilter, ids []store.LibraryID) error {
+	eligible := map[string]bool{}
+	for _, id := range h.plugins.FeatureEligiblePluginIDs(plugin.FeatureParty) {
+		eligible[string(id)] = true
+	}
+	libraries, err := h.store.Libraries(ctx, filter)
+	if err != nil {
+		return err
+	}
+	byID := make(map[store.LibraryID]store.Library, len(libraries))
+	for _, lib := range libraries {
+		byID[lib.ID] = lib
+	}
+	for _, id := range ids {
+		lib, ok := byID[id]
+		if ok && lib.PluginID != nil && eligible[*lib.PluginID] {
+			continue
+		}
+		if !ok {
+			continue // unknown Library IDs keep the store's own refusal
+		}
+		return clientError("party is not available for this Library")
+	}
+	return nil
 }
 
 // partyUpdateWrite resolves partyUpdate.

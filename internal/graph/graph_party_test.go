@@ -17,7 +17,8 @@ const partySelection = `{ id joinCode joinPath fairness autoAdd joinOpen library
 	screens { id name kind carrier lead ticker qrCorner muted offsetMS rttMS reportedAt } }`
 
 func TestPartySessionGraphOperations(t *testing.T) {
-	h := newTestHandlerWithStore(storetest.Open(t))
+	dataDir := storetest.MigratedDataDir(t)
+	h := newPartyEligibleHandler(t, storetest.OpenAt(t, dataDir), dataDir)
 	write := func(field, operation string) PartySessionInfo {
 		t.Helper()
 		var out PartySessionInfo
