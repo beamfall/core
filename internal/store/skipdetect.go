@@ -35,9 +35,9 @@ func skipDetectionLibraryKey(id LibraryID) string {
 }
 
 // SkipDetectionEnabled reports whether the Library has opted into skip-segment
-// detection. Default OFF: an absent row, or any value
-// other than "1", means the operator has not enabled detection for this
-// Library, so the detector skips every Media in it.
+// detection. An absent row, or any value other than "1", means detection is off
+// for this Library, so the detector skips every Media in it. A Library created
+// after CORE-3080 gets a "1" row at creation; older Libraries keep what they stored.
 func (s *Store) SkipDetectionEnabled(ctx context.Context, id LibraryID) (bool, error) {
 	if id == "" {
 		return false, ValidationError("library ID is required")

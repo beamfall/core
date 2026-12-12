@@ -73,5 +73,9 @@ func (h *Handler) setSkipDetectionEnabled(ctx context.Context, scope auth.Scope,
 	if err := h.store.SetSkipDetectionEnabled(ctx, store.LibraryID(libraryID), enabled, time.Now().UTC()); err != nil {
 		return SkipDetectionInfo{}, err
 	}
+	if enabled && h.skipDetectionSweep != nil {
+		// Queue the sweep now so markers appear without waiting for a rescan.
+		h.skipDetectionSweep(ctx)
+	}
 	return SkipDetectionInfo{LibraryID: libraryID, Enabled: enabled}, nil
 }
