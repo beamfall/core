@@ -76,6 +76,10 @@ type encoderStage struct {
 	// limit is the demand limit Publish runs under (L7a wires demand; until
 	// then noDemandLimit, or a test hook).
 	limit func() int
+	// demand is the segment demand of the requests this generation serves
+	// (CORE-2641). Its limit becomes the publication limit when L7a
+	// activates pacing.
+	demand *stageDemand
 
 	proc   atomic.Pointer[ffmpeg.HLSProcess]
 	failed atomic.Bool
@@ -167,6 +171,7 @@ func (s *Sessions) openEncoderStage(rungDir string, base int, rendition ffmpeg.R
 		beforeCommit: s.stageBeforeCommit,
 		base:         base,
 		limit:        noDemandLimit,
+		demand:       newStageDemand(base),
 		stop:         make(chan struct{}),
 		done:         make(chan struct{}),
 		kick:         make(chan chan struct{}),
