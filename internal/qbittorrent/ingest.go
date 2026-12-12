@@ -267,6 +267,17 @@ func (i *Ingestor) Run(ctx context.Context) (RunResult, error) {
 		if item.ID == "" || i.ledger.Processed(item.ID) {
 			continue
 		}
+		if item.loadFiles != nil {
+			files, err := item.loadFiles(runCtx)
+			if err != nil {
+				if runCtx.Err() != nil {
+					return result, err
+				}
+				item.FileListErr = err
+			} else {
+				item.Files = files
+			}
+		}
 		if item.FileListErr != nil {
 			// Retryable and local to this torrent: nothing is recorded, so a
 			// later pass lists its files again.
