@@ -105,6 +105,21 @@ describe("PlayOnDisplayPage", () => {
     expect(screen.queryByRole("button", { name: /Pause/ })).not.toBeInTheDocument();
   });
 
+  it("offers only Stop while playing in a party or a private item (CORE-3410)", async () => {
+    for (const display of [
+      { ...LOUNGE, inParty: true },
+      { ...LOUNGE, currentItem: { ...LOUNGE.currentItem!, privateItem: true } },
+    ]) {
+      vi.mocked(fetchPlayerDisplays).mockResolvedValue([display]);
+      const view = renderAt("?display=h-lounge");
+      expect(await screen.findByRole("button", { name: /Stop/ })).toBeInTheDocument();
+      for (const name of [/Pause/, /Resume/, /^Mute/, /Unmute/]) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      }
+      view.unmount();
+    }
+  });
+
   it("drops to not available when a command finds the controller revoked", async () => {
     vi.mocked(commandPlayerDisplay).mockRejectedValueOnce(new Error("unknown session"));
     vi.mocked(fetchPlayerDisplays).mockResolvedValueOnce([LOUNGE]).mockResolvedValue([]);
