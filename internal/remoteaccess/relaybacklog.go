@@ -14,10 +14,10 @@ import "net"
 const relayCarrierUnsentLowat = 16 << 10
 
 // boundCarrierUnsentBacklog bounds the unsent send backlog of a TCP carrier
-// connection to relayCarrierUnsentLowat where the platform can (Linux and
-// macOS) and returns the connection to use in its place. Connections that are
-// not TCP, and platforms without the control, are returned unchanged. Call it
-// on the raw connection, below TLS.
+// connection to relayCarrierUnsentLowat where the platform can (Linux, macOS
+// and Windows) and returns the connection to use in its place. Connections
+// that are not TCP, and platforms without the control, are returned unchanged.
+// Call it on the raw connection, below TLS.
 func boundCarrierUnsentBacklog(conn net.Conn) net.Conn {
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {
