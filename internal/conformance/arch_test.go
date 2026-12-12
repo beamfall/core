@@ -38,6 +38,7 @@ var archWhitelist = map[string][]string{
 	"discovery":         {},
 	"hostmetrics":       {},                                                              // leaf; in-memory one-hour ring of host CPU, memory and this server's own network traffic for the console (CORE-1195), stdlib only, never persisted or sent off the server
 	"stalldiag":         {},                                                              // leaf; bounded in-memory playback stall timeline, incident detection and cause analysis for the Manage page (CORE-3842), stdlib only, never persisted or sent off the server
+	"playbacklayers":    {"store"},                                                       // two-layer picture and sound playback session model (CORE-2233); store's Media ID, repeat-mode and volume types only, no I/O
 	"redact":            {},                                                              // leaf; log-text redaction shared by jobs and logtail (CORE-1716), stdlib only
 	"chapters":          {},                                                              // leaf; chapter lists from fetched chapters documents and from timestamps in item descriptions (CORE-2965), stdlib only
 	"lanorigin":         {},                                                              // leaf; dormant host-enrolled LAN stream bindings (CORE-250), stdlib only, no internal deps
