@@ -60,6 +60,33 @@ func TestSkipDetectionToggleDefaultOff(t *testing.T) {
 	}
 }
 
+// CORE-3080: with no stored choice, a series-shaped Library (Media in an
+// ordered container) defaults ON, while an explicit stored choice always wins.
+func TestSkipDetectionDefaultsOnForSeriesShapedLibrary(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	a := importVideo(t, st, "a")
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
+		t.Fatalf("library without ordered Media = %v, %v; want OFF", on, err)
+	}
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "season", LibraryID: "library-local", Kind: "container", Title: "S"}); err != nil {
+		t.Fatal(err)
+	}
+	order := 1
+	if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "season", Name: "child", ToMediaID: a, SortOrder: &order}); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || !on {
+		t.Fatalf("series-shaped library with no stored choice = %v, %v; want ON", on, err)
+	}
+	if err := st.SetSkipDetectionEnabled(ctx, "library-local", false, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
+		t.Fatalf("explicit OFF = %v, %v; must not be flipped by the default", on, err)
+	}
+}
+
 // TestOrderedSiblingMedia verifies the generic sibling walk: members of one
 // ordered container see each other (self excluded), an unordered relation does
 // NOT make siblings, and a Media in no ordered container has none.

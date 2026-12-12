@@ -423,6 +423,13 @@ type LibraryMutationObserver interface {
 	MediaPurged(context.Context, []store.MediaID)
 }
 
+// SkipDetectionObserver is an optional extension of LibraryMutationObserver:
+// the composition root queues the skip-detect sweep when an operator turns
+// detection on, so markers appear without a rescan (CORE-3080).
+type SkipDetectionObserver interface {
+	SkipDetectionEnabled(context.Context, store.LibraryID)
+}
+
 type ScheduleUpdater interface {
 	Update(context.Context, store.ScheduleID, *store.ScheduleTrigger, *bool) (store.Schedule, error)
 }
