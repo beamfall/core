@@ -54,9 +54,15 @@ into a process that never exits and never releases its port:
   deadline, so waiting for one to finish is unbounded by construction; a
   connection still live at the bound is closed outright. The forced close is an
   ordinary outcome, logged, not an error.
-- `workerJoinBound` caps the worker join. Past it, `errWorkerJoinTimedOut` is
+- `workerJoinBound` (a package const of 30s in `shutdown.go`, not an `App` field)
+  caps the worker join. Past it, `errWorkerJoinTimedOut` is
   reported and phases 5 and 6 still run — the durable checkpoint and the store
   close are what an operator loses when shutdown stalls.
+- `checkpointBound` (15s) caps the runtime checkpoint the same way, reporting
+  `errCheckpointTimedOut`; `App.Close` uses `closeCheckpointBound` (10s).
+- `closeStore` has no bound and no dedicated timeout error: a wedged store close
+  blocks `Run`'s return. This is the open gap tracked as LCRES-9; there is no
+  `errStoreRetireTimedOut`.
 - `discovery.stopBound` caps mDNS deregistration. `brutella/dnssd` holds its
   responder lock across a multicast probe write that ignores cancellation, so
   an unbounded wait cost ~30s per stop on a wildcard bind (CORE-2160). Past the
@@ -64,6 +70,10 @@ into a process that never exits and never releases its port:
 - `nodehostd.handshakeTimeout` caps a single node connection exchange, and
   `nodehostd.Server.Shutdown` does not wait it out: it closes every live
   connection first, then joins.
+
+There is no composed overall `Run` deadline. `Run` applies `httpDrainBound`, the
+job drain grace period, `workerJoinBound` and `checkpointBound` independently, in
+sequence, so the worst case is their sum plus the unbounded `closeStore`.
 
 No bound is implemented with a sleep. Each is a deadline or a timer race against
 the real completion signal.
