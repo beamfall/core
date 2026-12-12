@@ -330,3 +330,32 @@ func TestSSRFRejectsPlainHTTP(t *testing.T) {
 		t.Fatal("plain-http base URL was accepted, want https-only refusal")
 	}
 }
+
+// TestAuditPrereleaseUpdateOrdering pins semver pre-release precedence for the
+// update banner (CORE-0761): newer betas and stables beat older ones, equal or
+// older never do, and malformed versions never assert an update.
+func TestAuditPrereleaseUpdateOrdering(t *testing.T) {
+	cases := []struct {
+		latest, current string
+		want            bool
+	}{
+		{"1.6.0-beta.2", "1.6.0-beta.1", true},
+		{"1.6.0-beta.1", "1.6.0-beta.2", false},
+		{"1.6.0-beta.2", "1.6.0-beta.2", false},
+		{"1.6.0", "1.6.0-beta.2", true},
+		{"1.6.0-beta.2", "1.6.0", false},
+		{"v1.6.1-beta.1", "1.6.0", true},
+		{"1.6.0-beta.10", "1.6.0-beta.9", true},
+		{"1.6.0-rc.1", "1.6.0-beta.9", true},
+		{"1.6.0-beta.1+abc", "1.6.0-beta.1", false},
+		{"1.6.0-beta", "1.6.0-beta.1", false},
+		{"1.6.0-", "1.5.0", false},
+		{"1.6.0", "development", false},
+		{"nonsense", "1.5.0", false},
+	}
+	for _, c := range cases {
+		if got := isNewer(c.latest, c.current); got != c.want {
+			t.Errorf("isNewer(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
+		}
+	}
+}
