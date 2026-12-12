@@ -513,10 +513,17 @@ func (s *Server) adminSignInWebDevice(w http.ResponseWriter, r *http.Request) {
 // refusal, activity records and plain-HTTP refusal apply, but with no CSRF
 // header or cookies. The new Manager Device's credentials come back in the
 // body exactly as POST /api/enroll returns them, including the SPKI pin on a
-// LAN sign-in, since a native client has no cookie jar to hold them.
+// LAN sign-in, since a native client has no cookie jar to hold them. A browser
+// is refused before the password is checked: it signs in through
+// /api/web/admin-signin, whose HttpOnly cookies keep the device secret away
+// from page script, as sentByWebApp does for device pairing.
 func (s *Server) adminSignInNativeDevice(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
+	if sentByWebApp(r) {
+		writeError(w, r, http.StatusForbidden, "browsers sign in with /api/web/admin-signin")
+		return
+	}
 	if rejectRebindablePlainHTTPSignIn(w, r) {
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/pairing"
 	"github.com/beamfall/core/internal/store"
 )
@@ -162,5 +163,33 @@ func TestWebAdminSignInStillWithholdsDeviceSecret(t *testing.T) {
 	}
 	if body := rec.Body.String(); strings.Contains(body, "deviceSecret") || strings.Contains(body, "serverKeyPin") || strings.Contains(body, "sessionID") {
 		t.Fatalf("web sign-in body leaks credentials: %s", body)
+	}
+}
+
+// TestNativeAdminSignInRefusesBrowsers keeps the device secret out of reach of
+// page script: a call carrying the CSRF header, an Origin or a Sec-Fetch-Site
+// header is a browser's, and is refused before the password is checked, so it
+// neither returns credentials nor spends a sign-in attempt.
+func TestNativeAdminSignInRefusesBrowsers(t *testing.T) {
+	for _, header := range []struct{ name, value string }{
+		{auth.CSRFHeader, "1"},
+		{"Origin", "http://" + lanHost},
+		{"Sec-Fetch-Site", "same-origin"},
+	} {
+		t.Run(header.name, func(t *testing.T) {
+			srv, st := newAdminSignInServer(t, "correct horse")
+			req := newJSONRequest(http.MethodPost, "/api/admin-signin", strings.NewReader(`{"password":"correct horse","deviceName":"TV"}`))
+			req.RemoteAddr = "192.168.4.20:51000"
+			req.Host = lanHost
+			req.Header.Set(header.name, header.value)
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "deviceSecret") {
+				t.Fatalf("browser native sign-in = %d %s, want 403 without credentials", rec.Code, rec.Body.String())
+			}
+			if got := activityCount(t, st, store.ActivityAdminLogin); got != 0 {
+				t.Fatalf("admin.login activity entries = %d, want 0", got)
+			}
+		})
 	}
 }
