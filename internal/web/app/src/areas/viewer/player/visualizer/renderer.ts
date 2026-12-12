@@ -146,9 +146,10 @@ const OVERLAY_FLOAT = 4;
 const OVERLAY_BYTES = 320;
 const POST_FLOAT = 84;
 
-// The switch between visuals (CORE-2219): Oscillux's Luma Key at full motion, focus halfway,
-// over 1.2 s with smoothstep easing, timed by the wasm core's transition scheduler
+// The switch between visuals (CORE-2219): by default Oscillux's Luma Key at full motion, focus
+// halfway, over 1.2 s with smoothstep easing, timed by the wasm core's transition scheduler
 // (shaders/switch/README.md at the pinned rev). The incoming visual starts at once: no pre-roll.
+// The viewer may pick another of Oscillux's styles and length (setSwitch, CORE-2234).
 const SWITCH_STYLE = 0;
 const SWITCH_SECONDS = 1.2;
 const SWITCH_EASING_SMOOTHSTEP = 1;
@@ -181,6 +182,20 @@ export function renderQuality(
     height: Math.max(1, Math.round(H * step.scale)),
     reduce: step.reduce,
   };
+}
+
+// Oscillux's transition scheduler for blends of `seconds` without a confident beat.
+function makeTransition(osc: Oscillux, seconds: number): InstanceType<Oscillux["Transition"]> {
+  const config = new osc.TransitionConfig();
+  try {
+    config.easing = SWITCH_EASING_SMOOTHSTEP;
+    config.fallbackSeconds = seconds;
+    config.preRollSeconds = 0;
+    config.autoAdvanceBars = 0;
+    return new osc.Transition(config);
+  } finally {
+    config.free();
+  }
 }
 
 /**
@@ -279,7 +294,13 @@ export class Renderer {
   private readonly quad: WebGLBuffer;
   // The current visual's image input; during a switch the outgoing visual keeps the one it had.
   private image: WebGLTexture;
-  private readonly transition: InstanceType<Oscillux["Transition"]>;
+  private transition: InstanceType<Oscillux["Transition"]>;
+  // The switch style and length the viewer picked (CORE-2234), the length the scheduler was built
+  // with, and the style of the switch in progress.
+  private switchStyle = SWITCH_STYLE;
+  private switchSeconds = SWITCH_SECONDS;
+  private transitionSeconds = SWITCH_SECONDS;
+  private blendStyle = SWITCH_STYLE;
   // Oscillux's quality governor and the level the targets are built for (CORE-2215).
   private readonly governor: InstanceType<Oscillux["Governor"]>;
   private readonly cadence = new CadenceGate();
@@ -414,16 +435,7 @@ export class Renderer {
       this.overlay.contrastRatio = 4.5;
       this.overlay.premultipliedAlpha = false;
       this.regions = new osc.OverlayRegions();
-      const config = new osc.TransitionConfig();
-      try {
-        config.easing = SWITCH_EASING_SMOOTHSTEP;
-        config.fallbackSeconds = SWITCH_SECONDS;
-        config.preRollSeconds = 0;
-        config.autoAdvanceBars = 0;
-        this.transition = new osc.Transition(config);
-      } finally {
-        config.free();
-      }
+      this.transition = makeTransition(osc, SWITCH_SECONDS);
       // The reference defaults, timed by the frame interval as the reference host does without
       // a GPU timer query, starting at full quality.
       const quality = new osc.GovernorConfig();
@@ -501,8 +513,9 @@ export class Renderer {
   /**
    * Compiles a visual (once) and switches to it. The incoming visual starts from black feedback,
    * so nothing of the outgoing one lingers in its trails (CORE-2724), and the clock runs on;
-   * Oscillux's switch pass blends the two over 1.2 s (CORE-2219). A request during a switch waits
-   * for it to end; under reduced motion the visual changes at once.
+   * Oscillux's switch pass blends the two in the style and length setSwitch picked (CORE-2219,
+   * CORE-2234). A request during a switch waits for it to end; under reduced motion the visual
+   * changes at once.
    */
   async use(visual: Visual): Promise<void> {
     this.wanted = visual;
@@ -541,11 +554,28 @@ export class Renderer {
     s.feedback = feedback;
     this.outgoing = this.visual;
     this.visual = { visual, program, locations: new Map(), image: this.image };
+    // No switch is in progress here, so a new length takes a scheduler of its own now.
+    if (this.transitionSeconds !== this.switchSeconds) {
+      const transition = makeTransition(this.osc, this.switchSeconds);
+      this.transition.free();
+      this.transition = transition;
+      this.transitionSeconds = this.switchSeconds;
+    }
+    this.blendStyle = this.switchStyle;
     const status = this.transition.request(this.time, 0, 0, 0, 0, 0, 0);
     if (status !== 0) {
       console.warn("visualizer: switch", this.osc.statusString(status));
       this.endSwitch();
     }
+  }
+
+  /**
+   * Sets the Oscillux switch style (its OSC_SWITCH_* index) and blend length in seconds for the
+   * switches that start from now on (CORE-2234); a switch in progress keeps its own.
+   */
+  setSwitch(style: number, seconds: number): void {
+    this.switchStyle = style;
+    this.switchSeconds = seconds;
   }
 
   // Drops the outgoing visual, its feedback, its image (when not shared) and the blend target.
@@ -1038,7 +1068,7 @@ export class Renderer {
       SWITCH_FOCUS,
       1,
       W / H,
-      SWITCH_STYLE,
+      this.blendStyle,
       0,
       W,
       H,
