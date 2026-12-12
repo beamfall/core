@@ -830,7 +830,7 @@ func (s *Store) ReorderCollectionMedia(ctx context.Context, collectionID Collect
 // Encrypted Library is Sealed is not found, the same answer as an unknown ID.
 func (s *Store) collectionPlaneLocked(ctx context.Context, id CollectionID) (catalogPlane, error) {
 	var libraryID LibraryID
-	err := s.catalogR.QueryRowContext(ctx, `SELECT library_id FROM collection WHERE id = ?`, id).Scan(&libraryID)
+	err := s.catalogR.QueryRowContext(ctx, `SELECT library_id FROM collection WHERE id = ? AND `+plaintextLibrarySQL, id).Scan(&libraryID)
 	if err == nil {
 		return catalogPlane{libraryID: libraryID, writer: s.catalogW, reader: s.catalogR}, nil
 	}

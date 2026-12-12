@@ -227,6 +227,30 @@ func TestEncryptedUnsealEvacuatesStrandedArtworkState(t *testing.T) {
 	assertEvacuated()
 }
 
+// CORE-3508: a stranded artwork slot-lock with no candidate row still moves.
+func TestEncryptedUnsealEvacuatesStrandedSlotLockWithoutCandidate(t *testing.T) {
+	ctx := context.Background()
+	st, media := seededEncryptedMedia(t, "encrypted-stranded-lock")
+	defer st.Close()
+	if err := st.SealEncryptedLibraryDB(ctx, media.LibraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_field_provenance(media_id, field, source) VALUES (?, ?, 'manual')`,
+		media.ID, ArtworkLockField("poster")); err != nil {
+		t.Fatalf("strand lock: %v", err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, media.LibraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatalf("Unseal: %v", err)
+	}
+	if n := identificationRowCount(t, st.catalogR, `SELECT COUNT(*) FROM media_field_provenance WHERE media_id = ?`, media.ID); n != 0 {
+		t.Fatalf("shared lock rows left = %d", n)
+	}
+	if manual, err := st.ArtworkSlotManual(ctx, media.ID, "poster"); err != nil || !manual {
+		t.Fatalf("ArtworkSlotManual = %v, %v", manual, err)
+	}
+}
+
 func identificationRowCount(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var n int

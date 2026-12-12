@@ -205,6 +205,11 @@ func TestEncryptedLibraryUnsealEvacuatesLegacyPlaintextCollections(t *testing.T)
 	}
 	const legacyName = "Legacy Plaintext Shelf 0768"
 	seedLegacyCatalogCollection(t, st, libraryID, legacyName, media.ID)
+	// CORE-3508: while Sealed, a legacy row left in catalog.db is hidden from
+	// by-ID reads, the same answer Collections() gives.
+	if _, err := st.CollectionByID(ctx, "collection-legacy-0768", false); !errors.Is(err, ErrCollectionNotFound) {
+		t.Fatalf("sealed CollectionByID of legacy row = %v, want ErrCollectionNotFound", err)
+	}
 	// CORE-2992: a private child's owner and cover travel with it, so an
 	// evacuation never turns a private Collection into a household one.
 	if _, err := st.catalogW.ExecContext(ctx, `
@@ -407,7 +412,9 @@ func TestEncryptedLibraryUnsealKeepsLegacyCollectionsNamingCatalogMedia(t *testi
 	if members != 2 || protected != 0 {
 		t.Fatalf("catalog members = %d (want 2), protected collections = %d (want 0)", members, protected)
 	}
-	if coll, err := st.CollectionByID(ctx, "collection-legacy-0768", false); err != nil || coll.Name != "Legacy Mixed Shelf" {
-		t.Fatalf("kept Collection = %+v, %v", coll, err)
+	// CORE-3508: the kept row is hidden from by-ID reads, as Collections()
+	// already hides it, until its Media moves and a later unseal evacuates it.
+	if coll, err := st.CollectionByID(ctx, "collection-legacy-0768", false); !errors.Is(err, ErrCollectionNotFound) {
+		t.Fatalf("kept Collection = %+v, %v; want ErrCollectionNotFound", coll, err)
 	}
 }

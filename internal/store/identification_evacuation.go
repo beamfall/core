@@ -50,12 +50,16 @@ func (s *Store) copyIdentificationStateLocked(ctx context.Context, plane catalog
 }
 
 // strandedIdentificationMediaIDs lists Media IDs that own artwork candidates
-// in the shared catalog without a shared Media row.
+// or artwork slot-locks in the shared catalog without a shared Media row. A
+// slot-lock can outlive its candidate (CORE-3508), so both tables are read.
 func strandedIdentificationMediaIDs(ctx context.Context, reader *sql.DB) ([]MediaID, error) {
 	return scanMediaIDs(ctx, reader, `
-		SELECT DISTINCT media_id FROM artwork_candidate
-		WHERE media_id NOT IN (SELECT id FROM media)
-		ORDER BY media_id`)
+		SELECT media_id FROM (
+			SELECT media_id FROM artwork_candidate
+			UNION
+			SELECT media_id FROM media_field_provenance WHERE field GLOB ?
+		) WHERE media_id NOT IN (SELECT id FROM media)
+		ORDER BY media_id`, artworkLockFieldGlob)
 }
 
 func scanMediaIDs(ctx context.Context, reader *sql.DB, query string, args ...any) ([]MediaID, error) {
