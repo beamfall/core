@@ -2777,7 +2777,10 @@ func hlsAudioProfile(profile CapabilityProfile, streams []store.MediaFileStream,
 		audio.Channels = ov.MaxAudioChannels
 	}
 	if loudnessOK {
-		gain := loudness.GainDB
+		// A positive gain is bounded by the measured true peak so the
+		// normalized stream stays at or under -1 dBTP (CORE-1629). A tag
+		// measurement without a peak reports 0 dBTP, which is the safe side.
+		gain := ffmpeg.PeakSafeGainDB(loudness.GainDB, loudness.TruePeakDBTP)
 		audio.GainDB = &gain
 	}
 	return audio
