@@ -259,4 +259,20 @@ describe("LibrarySetupFields (CORE-4028)", () => {
     renderFields([field("future", "colour", { label: "Colour" })]);
     expect(screen.getByLabelText("Colour")).toHaveAttribute("type", "text");
   });
+
+  it("gives a header list and a full list a focusable box for a refusal to land on (CORE-4047)", async () => {
+    const user = userEvent.setup();
+    renderFields([
+      field("headers", "header-list", { label: "Headers" }),
+      field("feeds", "url-list", { label: "Feeds", maxItems: 1 }),
+    ]);
+    const headerBox = document.getElementById("t-field-headers-box");
+    expect(headerBox).toHaveAttribute("tabindex", "-1");
+    // A full list disables its own input, so the box is what takes focus.
+    await user.type(screen.getByLabelText("Feeds"), "https://example.com/feed.xml{Enter}");
+    expect(screen.getByLabelText("Feeds")).toBeDisabled();
+    const feedBox = document.getElementById("t-field-feeds-box");
+    feedBox?.focus();
+    expect(feedBox).toHaveFocus();
+  });
 });

@@ -216,10 +216,15 @@ export function AddLibrary({
       for (const field of fields) {
         const first = found[field.name]?.[0];
         if (!first) continue;
-        const target =
-          document.getElementById(setupFieldID(fieldPrefix, field.name, first.index)) ??
-          document.getElementById(setupFieldID(fieldPrefix, field.name));
-        target?.focus();
+        // A row, then the field's own control, then its box: a full list
+        // disables its input and a header list has none, so only the box takes focus.
+        const base = setupFieldID(fieldPrefix, field.name);
+        const candidates = [
+          document.getElementById(setupFieldID(fieldPrefix, field.name, first.index)),
+          document.getElementById(base),
+          document.getElementById(`${base}-box`),
+        ];
+        candidates.find((el) => el && !(el as HTMLInputElement).disabled)?.focus();
         return;
       }
     };

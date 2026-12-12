@@ -398,7 +398,12 @@ function ListField({ idPrefix, field, entry, problems, disabled, onChange }: Fie
   }
 
   return (
-    <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" disabled={disabled}>
+    <fieldset
+      id={`${id}-box`}
+      tabIndex={-1}
+      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0 outline-none"
+      disabled={disabled}
+    >
       <legend className="mb-1 p-0 text-sm font-medium">{label}</legend>
       <Label htmlFor={id} className="sr-only">
         {label}
@@ -631,7 +636,9 @@ function HeaderListField({ idPrefix, field, entry, problems, disabled, onChange 
 
   return (
     <fieldset
-      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
+      id={`${id}-box`}
+      tabIndex={-1}
+      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0 outline-none"
       disabled={disabled}
       aria-describedby={describedBy(description, hintID, problem, errorID)}
     >
