@@ -393,6 +393,23 @@ describe("PathPickerField", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps Use this folder disabled while a failed load error is shown", async () => {
+    const user = userEvent.setup();
+    renderField();
+
+    await user.click(screen.getByRole("button", { name: "Browse" }));
+    await user.click(await row("/mnt"));
+    expect(
+      await within(browser()).findByRole("button", { name: "Use this folder" }),
+    ).toBeEnabled();
+
+    vi.mocked(fetchPathPicker).mockRejectedValueOnce(new Error("network down"));
+    await user.click(await row("user"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("network down");
+    expect(within(browser()).getByRole("button", { name: "Use this folder" })).toBeDisabled();
+  });
+
   it("suppresses download destinations in an App Store host before querying", () => {
     window.beamfallHost = {
       kind: "apple-manager",
