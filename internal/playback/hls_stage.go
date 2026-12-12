@@ -89,6 +89,9 @@ type encoderStage struct {
 	failed atomic.Bool
 	// discard tells the watcher to skip its final drain.
 	discard atomic.Bool
+	// restore asks the watcher to republish the initialization segment
+	// from the generation's copy on its next step (restoreInit).
+	restore atomic.Bool
 
 	stop       chan struct{}
 	done       chan struct{}
@@ -132,6 +135,11 @@ type stageView struct {
 	lastMedia int
 	// pending counts playable commits not yet public.
 	pending int
+	// published is the highest segment n with every segment base..n
+	// committed with media and made public, base-1 before the first. A
+	// public segment missing from the rung directory was deleted behind the
+	// run, which never writes it again.
+	published int
 }
 
 // stagesOutput reports whether session's next VOD launch writes through a
@@ -312,6 +320,11 @@ func (st *encoderStage) drainNow() {
 // initialization segment fails the generation; any other error is retried on
 // the next poll.
 func (st *encoderStage) step() {
+	if st.restore.Swap(false) && st.initPublished {
+		if err := st.pub.RestoreInit(); err != nil {
+			slog.Debug("could not restore a staged initialization segment", "dir", st.dir, "err", err)
+		}
+	}
 	st.stepOnce()
 	view := st.summarize()
 	if st.tail.Load() && (view.pending == 0 || st.failed.Load()) {
@@ -378,7 +391,7 @@ func (st *encoderStage) drain() error {
 // summarize refreshes view from the validated-commit set. Only the watcher
 // calls it while it runs.
 func (st *encoderStage) summarize() stageView {
-	view := stageView{frontier: st.base - 1, last: st.base - 1, lastMedia: st.base - 1}
+	view := stageView{frontier: st.base - 1, last: st.base - 1, lastMedia: st.base - 1, published: st.base - 1}
 	for n, c := range st.pub.commits {
 		view.last = max(view.last, n)
 		if !c.empty {
@@ -389,10 +402,14 @@ func (st *encoderStage) summarize() stageView {
 		}
 	}
 	for {
-		if _, ok := st.pub.commits[view.frontier+1]; !ok {
+		c, ok := st.pub.commits[view.frontier+1]
+		if !ok {
 			break
 		}
 		view.frontier++
+		if c.public && view.published == view.frontier-1 {
+			view.published = view.frontier
+		}
 	}
 	st.mu.Lock()
 	st.view = view
@@ -412,6 +429,18 @@ func (st *encoderStage) snapshot() stageView {
 func (st *encoderStage) covers(segment int) bool {
 	view := st.snapshot()
 	return segment >= st.base && segment <= view.last
+}
+
+// published reports whether the generation already made segment public.
+func (st *encoderStage) published(segment int) bool {
+	return segment >= st.base && segment <= st.snapshot().published
+}
+
+// restoreInit asks the watcher to republish the generation's initialization
+// segment and waits for it.
+func (st *encoderStage) restoreInit() {
+	st.restore.Store(true)
+	st.drainNow()
 }
 
 // abandon discards a tail: a replacement or teardown no longer wants its

@@ -69,8 +69,9 @@ func TestSessionsPacingFastProducerBlockedWatcher(t *testing.T) {
 		}
 	})
 
-	// The watcher publishes after committing every laid fragment, so the
-	// held commit also holds back seg0: request it beside the hold.
+	// A watcher step publishes only after committing every fragment it
+	// found, so the hold can also hold back seg0: request it beside the
+	// hold.
 	first := make(chan error, 1)
 	go func() {
 		_, err := filePath720(sessions, key, segment720(0))
@@ -90,10 +91,10 @@ func TestSessionsPacingFastProducerBlockedWatcher(t *testing.T) {
 	if run.demand == nil || len(pids) != 1 {
 		t.Fatalf("staged run %v, children %v: want one demand-paced run", run, pids)
 	}
-	// A stall-watch tick passes with the watcher blocked at seg3: nothing is
+	// A stall-watch tick passes with the watcher blocked at seg3: seg3 is not
 	// public and the run is not paused.
 	time.Sleep(300 * time.Millisecond)
-	assertNoEntry(t, filepath.Join(rungDir, "seg00000.m4s"))
+	assertNoEntry(t, filepath.Join(rungDir, "seg00003.m4s"))
 	if run.paused.Load() {
 		t.Fatal("a run whose commits are behind its limit paused")
 	}

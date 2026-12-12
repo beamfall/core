@@ -3,9 +3,11 @@
 package playback
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -137,6 +139,58 @@ func TestCachedRungHitMovesLivePlayhead(t *testing.T) {
 	waitUntil(t, "the live run resumed past its commits", func() bool {
 		return !run.paused.Load() && !processStopped(t, pid)
 	})
+	if starts := transcoder.launchStarts(); len(starts) != 1 {
+		t.Fatalf("launches = %v, want the one paced run", starts)
+	}
+}
+
+// TestStagedDeletedSegmentBehindRunRestartsAtIt proves a segment a live staged
+// run already published, then deleted from the rung directory, is produced
+// again by one launch at that segment at once, rather than leaving the fetch
+// waiting on a run that never writes it again until the stall timeout
+// (CORE-2646).
+func TestStagedDeletedSegmentBehindRunRestartsAtIt(t *testing.T) {
+	t.Parallel()
+	sessions, transcoder, key, rungDir := stagedPacingSessions(t, leadSegments+4)
+	// A stall timeout past the fetch deadline: only a fetch that does not
+	// wait on the passed run completes in time.
+	sessions.stallTimeout = 2 * time.Second
+	pauseStaged(t, sessions, transcoder, key)
+
+	deleted := filepath.Join(rungDir, "seg00004.m4s")
+	if err := os.Remove(deleted); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	got, err := sessions.FilePath(ctx, key, fakeSourcePath, 120, 1280, 720, false, segment720(4))
+	if err != nil || got != deleted || !fileReady(got) {
+		t.Fatalf("deleted segment = %q, %v; want it produced again at %s", got, err, deleted)
+	}
+	if starts := transcoder.launchStarts(); !slices.Equal(starts, []int{0, 4}) {
+		t.Fatalf("launches = %v, want the paced run and one at the deleted segment", starts)
+	}
+}
+
+// TestStagedPausedRunServesDeletedInitWithoutResuming proves an init.mp4
+// deleted behind a paused staged run is republished from the generation's
+// copy without resuming or restarting the encoder.
+func TestStagedPausedRunServesDeletedInitWithoutResuming(t *testing.T) {
+	t.Parallel()
+	sessions, transcoder, key, rungDir := stagedPacingSessions(t, leadSegments+4)
+	run, pid := pauseStaged(t, sessions, transcoder, key)
+
+	if err := os.Remove(filepath.Join(rungDir, initSegmentName)); err != nil {
+		t.Fatal(err)
+	}
+	path, err := filePath720(sessions, key, "720p/"+initSegmentName)
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	assertFileBytes(t, path, testInitSegment())
+	if !run.paused.Load() || !processStopped(t, pid) {
+		t.Fatal("serving the restored init resumed the paused run")
+	}
 	if starts := transcoder.launchStarts(); len(starts) != 1 {
 		t.Fatalf("launches = %v, want the one paced run", starts)
 	}

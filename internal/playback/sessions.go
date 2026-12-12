@@ -1612,7 +1612,10 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 			s.mu.Lock()
 			run = leader.run
 			s.mu.Unlock()
-		} else if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
+			break
+		}
+		s.restoreStagedInit(session, rung, path)
+		if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
 			return artifactObservation{}, err
 		}
 	default:
@@ -2475,8 +2478,27 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			if requested >= 0 && requested > session.requestedFrontier {
 				session.requestedFrontier = requested
 			}
-			if requested == initRequest || session.durationSeconds == 0 ||
-				session.withinSeekLookaheadLocked(rung, session.baseSegment, segment) {
+			// A segment the staged run already published and that is now
+			// missing was deleted behind it: the run never writes it again,
+			// so waiting on it only ends at the stall timeout (CORE-2646).
+			passed := requested >= 0 && old != nil && old.stage != nil && old.stage.published(segment)
+			if passed {
+				s.mu.Unlock()
+				if s.rungArtifactReady(session, path) {
+					return nil, nil
+				}
+				s.mu.Lock()
+				if session.state != sessionRunning {
+					s.mu.Unlock()
+					return nil, ErrSessionEvicted
+				}
+				if session.start != nil || session.run != old {
+					s.mu.Unlock()
+					continue
+				}
+			}
+			if !passed && (requested == initRequest || session.durationSeconds == 0 ||
+				session.withinSeekLookaheadLocked(rung, session.baseSegment, segment)) {
 				shouldResume := old != nil && old.paused.Load() &&
 					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
 				s.mu.Unlock()
@@ -2504,7 +2526,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 				s.mu.Unlock()
 				continue
 			}
-			if scanned && s.advanceFrontierLocked(session, old, rung.ID, base, frontier) &&
+			if !passed && scanned && s.advanceFrontierLocked(session, old, rung.ID, base, frontier) &&
 				session.withinSeekLookaheadLocked(rung, base, segment) {
 				shouldResume := old != nil && old.paused.Load() &&
 					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
@@ -2546,6 +2568,24 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		launched, err := s.startEncoder(ctx, key, start, old, stopOld, rung, segment, requested != initRequest)
 		s.finishEncoderStart(start, err)
 		return launched, err
+	}
+}
+
+// restoreStagedInit republishes rung's init.mp4 at path from the live staged
+// generation's copy when it went missing, so the request is served without
+// resuming or restarting the encoder.
+func (s *Sessions) restoreStagedInit(session *hlsSession, rung Rung, path string) {
+	s.mu.Lock()
+	var stage *encoderStage
+	if session.proc != nil && session.run != nil && session.currentRung == rung.ID {
+		stage = session.run.stage
+	}
+	s.mu.Unlock()
+	if stage == nil {
+		return
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		stage.restoreInit()
 	}
 }
 
