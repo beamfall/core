@@ -91,7 +91,7 @@ func (a *LiveArtifact) validateVersion(version uint64, delivered bool) error {
 		return ErrArtifactChanged
 	}
 	if delivered && a.delivery != "" {
-		a.manager.transitionLocked(a.session, deliverSessionRung{id: a.delivery})
+		a.manager.transitionLocked(a.session, deliverSessionRung{id: a.delivery, at: a.manager.now()})
 	}
 	return nil
 }

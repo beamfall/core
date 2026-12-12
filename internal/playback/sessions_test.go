@@ -2852,3 +2852,24 @@ func TestTerminatePlaybackStopsOnlyThatMediasTranscode(t *testing.T) {
 		t.Fatalf("second TerminatePlayback = %d, want 0", got)
 	}
 }
+
+// A request that fails on an older capability's session still advances its
+// lastAccess; the reported delivered rung follows the last successful delivery
+// (CORE-2729).
+func TestDeliveredBandwidthFollowsDeliveryNotLastAccess(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+	defer sessions.Close()
+	base := time.Unix(1_700_000_000, 0)
+	rungs := []Rung{{ID: "old", Bandwidth: 1000}, {ID: "new", Bandwidth: 2000}}
+	older := &hlsSession{rungs: rungs, deliveredRung: "old", deliveredAt: base, lastAccess: base.Add(time.Minute)}
+	newer := &hlsSession{rungs: rungs, deliveredRung: "new", deliveredAt: base.Add(10 * time.Second), lastAccess: base.Add(10 * time.Second)}
+	sessions.mu.Lock()
+	sessions.sessions[SessionKey{SessionID: "s", MediaID: "m", ProfileCapability: "a"}] = older
+	sessions.sessions[SessionKey{SessionID: "s", MediaID: "m", ProfileCapability: "b"}] = newer
+	sessions.mu.Unlock()
+	got, _, transcoded := sessions.deliveredBandwidth("s", "m")
+	if !transcoded || got != 2000 {
+		t.Fatalf("deliveredBandwidth = %d (transcoded %v), want the last delivered rung's 2000", got, transcoded)
+	}
+}

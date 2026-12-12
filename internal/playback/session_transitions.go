@@ -27,7 +27,10 @@ type reuseSession struct {
 }
 type touchSession struct{ at time.Time }
 type setSessionResume struct{ seconds int }
-type deliverSessionRung struct{ id string }
+type deliverSessionRung struct {
+	id string
+	at time.Time
+}
 type recordSourceEnd struct {
 	rung    Rung
 	segment int
@@ -187,6 +190,7 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 		session.resumeSeconds = max(change.seconds, 0)
 	case deliverSessionRung:
 		session.deliveredRung = change.id
+		session.deliveredAt = change.at
 	case recordSourceEnd:
 		return transitionResult{accepted: true, lowered: session.noteSourceEndLocked(session.segmentStart(change.rung, change.segment))}
 	case advanceFrontier:

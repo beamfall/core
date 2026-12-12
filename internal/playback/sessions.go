@@ -579,7 +579,10 @@ type hlsSession struct {
 	// currentRung it outlives the encoder: a finished encode is still what the
 	// viewer is being served until the session ends.
 	deliveredRung string
-	proc          *ffmpeg.HLSProcess
+	// deliveredAt is when deliveredRung was last served, at the validated
+	// artifact open. lastAccess also moves on setup reuse and failed requests.
+	deliveredAt time.Time
+	proc        *ffmpeg.HLSProcess
 	// start is held while ensureRung stops a replaced process and spawns
 	// the next one with mu released. The session keeps its transcode slot and
 	// lease meanwhile.
