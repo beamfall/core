@@ -20,7 +20,7 @@ test.describe("stale tab after a cross-tab Profile switch", () => {
     try {
       const errors = collectFatalErrors(stale);
       await stale.goto("/web/");
-      await expect(stale.getByRole("button", { name: "Account menu for Default" })).toBeVisible();
+      await expect(stale.getByRole("button", { name: "Profile menu for Default" })).toBeVisible();
 
       // Wait from before the switch: any request the tab makes next is refused.
       const refused = stale.waitForResponse(
@@ -37,7 +37,7 @@ test.describe("stale tab after a cross-tab Profile switch", () => {
       const refusal = await refused;
       expect(refusal.request().headers()["x-beamfall-profile"]).toBe("profile-default");
       // The reload aborts the refused request, so its body is the Go tests' to check.
-      await expect(stale.getByRole("button", { name: "Account menu for Managed" })).toBeVisible();
+      await expect(stale.getByRole("button", { name: "Profile menu for Managed" })).toBeVisible();
       // Every request the tab had in flight for the old Profile is refused once.
       const unexpected = errors.filter((text) => !/Failed to load resource.*\b409\b/.test(text));
       expect(unexpected, unexpected.join("\n")).toEqual([]);

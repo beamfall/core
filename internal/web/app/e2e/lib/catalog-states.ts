@@ -65,7 +65,7 @@ function routed(
 // A phone hides the page navigation behind the header's Navigation button.
 async function openProfileSwitcher(page: Page): Promise<void> {
   await home(page);
-  await page.getByRole("button", { name: /^Account menu for/ }).click();
+  await page.getByRole("button", { name: /^Profile menu for/ }).click();
   await expect(page.getByRole("link", { name: "Switch profile" })).toBeVisible();
 }
 
@@ -150,7 +150,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
       await patchSession(page, { deviceRole: "MANAGER", profile: "Junior", revealPinSet: false });
       await home(page);
       await expect(page.getByRole("button", { name: "Restrictions", exact: true })).toHaveCount(0);
-      await page.getByRole("button", { name: /^Account menu for/ }).click();
+      await page.getByRole("button", { name: /^Profile menu for/ }).click();
       await expect(page.getByRole("link", { name: "Switch profile" })).toBeVisible();
       await expect(page.getByRole("button", { name: /Restrictions|Reveal/ })).toHaveCount(0);
     },
