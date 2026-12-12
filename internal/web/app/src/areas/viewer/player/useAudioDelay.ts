@@ -9,7 +9,9 @@ import { engineFor } from "./usePlayer";
 // later) apply, and the control says plainly that the browser cannot play audio
 // early. The graph is built only once a non-zero delay is wanted and the
 // AudioContext is running, because createMediaElementSource is permanent for
-// the element and a suspended context would silence it.
+// the element and a suspended context would silence it. The visualizer's
+// analysis (CORE-2209) asks for the same graph at zero delay, to hear the
+// element's sound.
 
 interface DelayGraph {
   context: AudioContext;
@@ -24,7 +26,8 @@ function flushDelay(graph: DelayGraph) {
   if (!source || !delay) return;
   const fresh = context.createDelay(AUDIO_DELAY_LIMIT);
   fresh.delayTime.setValueAtTime(delay.delayTime.value, context.currentTime);
-  source.disconnect();
+  // Only the old line is cut: the source also feeds the visualizer's tap.
+  source.disconnect(delay);
   delay.disconnect();
   source.connect(fresh);
   fresh.connect(context.destination);
@@ -33,6 +36,29 @@ function flushDelay(graph: DelayGraph) {
 
 // One graph per element: createMediaElementSource may only be called once.
 const graphs = new WeakMap<HTMLMediaElement, DelayGraph>();
+// Elements whose sound the visualizer analyses: their graph is built at zero delay too.
+const tapped = new WeakSet<HTMLMediaElement>();
+// Each mounted player's apply, so a tap can ask for the graph.
+const appliers = new WeakMap<HTMLMediaElement, () => void>();
+
+// Whether the element needs its graph at this delay.
+function wanted(video: HTMLMediaElement, seconds: number): boolean {
+  return seconds > 0 || tapped.has(video);
+}
+
+/**
+ * The element's sound as a Web Audio node, for the visualizer's analysis
+ * (CORE-2209), or null while there is none. Asking routes the element through
+ * its graph at zero delay where audioDelayRoutable allows, built as a delay's
+ * is: once the context runs. Until then it plays as before.
+ */
+export function elementSound(video: HTMLMediaElement): AudioNode | null {
+  if (!tapped.has(video)) {
+    tapped.add(video);
+    appliers.get(video)?.();
+  }
+  return graphs.get(video)?.source ?? null;
+}
 
 /** True while an audio delay holds the element's sound back. */
 export function audioDelayHolds(video: HTMLMediaElement): boolean {
@@ -110,7 +136,7 @@ export function useAudioDelay({
     const seconds = Math.max(0, delayRef.current);
     let graph = graphs.get(video);
     if (!graph) {
-      if (seconds === 0 || !audioDelayRoutable(video, nativeHlsRef.current)) return;
+      if (!wanted(video, seconds) || !audioDelayRoutable(video, nativeHlsRef.current)) return;
       const Ctor = audioContextCtor();
       if (!Ctor) return;
       graph = { context: new Ctor(), source: null, delay: null };
@@ -135,7 +161,7 @@ export function useAudioDelay({
       return;
     }
     if (!graph.delay) {
-      if (seconds === 0) return;
+      if (!wanted(video, seconds)) return;
       const source = context.createMediaElementSource(video);
       const delay = context.createDelay(AUDIO_DELAY_LIMIT);
       source.connect(delay);
@@ -161,7 +187,7 @@ export function useAudioDelay({
     // An existing graph carries the element's sound even at zero delay, so it
     // must be resumed after an interruption however the delay is set.
     const retry = () => {
-      if (delayRef.current > 0 || graphs.has(video)) apply();
+      if (wanted(video, delayRef.current) || graphs.has(video)) apply();
     };
     const hold = () => {
       // The element also pauses when it reaches the end; let the delayed tail
@@ -182,8 +208,10 @@ export function useAudioDelay({
     video.addEventListener("seeking", flush);
     document.addEventListener("pointerdown", retry);
     document.addEventListener("keydown", retry);
+    appliers.set(video, apply);
     retry();
     return () => {
+      if (appliers.get(video) === apply) appliers.delete(video);
       video.removeEventListener("play", retry);
       video.removeEventListener("loadedmetadata", retry);
       video.removeEventListener("pause", hold);
