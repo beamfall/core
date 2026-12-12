@@ -131,22 +131,15 @@ func TestEntityMediaEditionGroups(t *testing.T) {
 			if len(items) != 3 {
 				t.Fatalf("playback children = %v, want both editions plus other", items)
 			}
-			// LibraryBrowse reads the selected plane; the all-items Source is
-			// catalog-only. Neither discovery fix changes those browse paths.
+			// Browse folds the same groups to the same representative (CORE-2475).
 			result, err := f.st.LibraryBrowse(ctx, filter, LibraryBrowseQuery{LibraryID: "library-local"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			browse := result.Items
-			if !encrypted {
-				browse, err = f.st.SourceItems(ctx, filter, SourceQuery{Kind: "all-items", LibraryID: "library-local"})
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, id := range f.ids {
-				if !slices.ContainsFunc(browse, func(item SourceItem) bool { return item.ID == id }) {
-					t.Fatalf("browse lost %s", id)
+			for name, id := range f.ids {
+				folded := name == "A edition" || name == "B sibling"
+				if slices.ContainsFunc(result.Items, func(item SourceItem) bool { return item.ID == id }) == folded {
+					t.Fatalf("browse %s listed = %v", name, !folded)
 				}
 			}
 		})
@@ -163,6 +156,9 @@ func TestEntityMediaSourcePreservesEditionChildren(t *testing.T) {
 			f := newEditionRailFixture(t, encrypted)
 			ctx := context.Background()
 			filter := LibraryFilter{AllLibraries: true}
+			if err := f.st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+				t.Fatal(err)
+			}
 			if err := f.st.UpsertEntity(ctx, Entity{ID: "container", LibraryID: "library-local", Kind: "container", Title: "Container"}); err != nil {
 				t.Fatal(err)
 			}
@@ -183,6 +179,14 @@ func TestEntityMediaSourcePreservesEditionChildren(t *testing.T) {
 			}
 			if !reflect.DeepEqual(items, children) {
 				t.Fatalf("plain Source = %v, want playback children %v", items, children)
+			}
+			// The container's page lists every member too (CORE-2475).
+			page, err := f.st.MediaForEntityPage(ctx, "container", filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(page, children) {
+				t.Fatalf("container page = %v, want playback children %v", page, children)
 			}
 		})
 	}

@@ -54,8 +54,9 @@ func libraryBrowseDatesSQLEligible(query LibraryBrowseQuery) bool {
 // path's exactly; ties on one instant are ordered by the same title-then-id
 // comparator over the tied rows only. ok is false when the browse needs the
 // Go path: an ineligible query, a hidden or sealed Library, a Profile with
-// any Mute, or a date within a day of the int64 range, where the day
-// arithmetic would overflow. Like the Go path, its reads are separate
+// any Mute, a date within a day of the int64 range, where the day
+// arithmetic would overflow, or a plane holding edition-of relations, which
+// the Go path folds. Like the Go path, its reads are separate
 // statements, not one snapshot. The caller holds s.mu.
 func (s *Store) libraryBrowseDatesSQLLocked(ctx context.Context, filter LibraryFilter, query LibraryBrowseQuery, limit, offset int) (LibraryBrowseResult, bool, error) {
 	if !libraryBrowseDatesSQLEligible(query) {
@@ -70,6 +71,11 @@ func (s *Store) libraryBrowseDatesSQLLocked(ctx context.Context, filter LibraryF
 		if err != nil || len(mutes) > 0 {
 			return LibraryBrowseResult{}, false, err
 		}
+	}
+	// The Go path folds edition groups (CORE-2475); a plane with editions
+	// browses there.
+	if editions, err := planeHasEditions(ctx, set.reader); err != nil || editions {
+		return LibraryBrowseResult{}, false, err
 	}
 	var low, high, firstRow, lastRow sql.NullInt64
 	if err := set.reader.QueryRowContext(ctx, `

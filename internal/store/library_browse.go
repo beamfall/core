@@ -292,11 +292,22 @@ func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		}
 	}
 
-	set, err := s.libraryVisibleSetLocked(ctx, filter, query.ProfileID)
+	// Mute applies after the edition fold (CORE-2475), as on the rails: a
+	// muted representative hides its group instead of surfacing another cut.
+	set, err := s.libraryVisibleSetLocked(ctx, filter, "")
 	if err != nil || len(set.visible) == 0 {
 		return empty, err
 	}
-	reader, visible, certify, candidates := set.reader, set.visible, set.certify, set.candidates
+	reader, visible, certify := set.reader, set.visible, set.certify
+	candidates, err := foldLibraryBrowseEditions(ctx, reader, visible, certify, set.candidates)
+	if err != nil {
+		return empty, err
+	}
+	if query.ProfileID != "" {
+		if candidates, err = s.libraryBrowseUnmutedLocked(ctx, reader, query.ProfileID, filter, candidates); err != nil {
+			return empty, err
+		}
+	}
 	result := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}, Dates: []LibraryBrowseDate{}}
 	result.Facets = libraryBrowseFacets(candidates)
 	for _, kind := range query.FacetEntityKinds {
