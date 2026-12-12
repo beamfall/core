@@ -8,6 +8,7 @@ import (
 
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
+	"github.com/beamfall/core/internal/theme"
 )
 
 func themeGraphBody(t *testing.T, query string, variables map[string]any) string {
@@ -157,5 +158,88 @@ func TestServerDefaultThemeIsOwnerSetAndResolvedForProfilesWithoutATheme(t *test
 	}
 	if err := json.Unmarshal([]byte(resolved.Resolution), &result); err != nil || result.Dark["accent"] != "#4f8cff" {
 		t.Fatalf("resolution = %s, %v", resolved.Resolution, err)
+	}
+}
+
+func setClientPrefWire(t *testing.T, handler *Handler, authorize func(*http.Request), key, value string) {
+	t.Helper()
+	body := themeGraphBody(t, `mutation P($key: String!, $value: String) { setClientPref(key: $key, value: $value) { key } }`,
+		map[string]any{"key": key, "value": value})
+	if _, errs := post(t, handler, body, authorize); len(errs) != 0 {
+		t.Fatalf("setClientPref %s errors = %#v", key, errs)
+	}
+}
+
+func resolvedRoles(t *testing.T, info ResolvedThemeInfo, scheme string) map[string]string {
+	t.Helper()
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(info.Resolution), &result); err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]string{}
+	if err := json.Unmarshal(result[scheme], &roles); err != nil {
+		t.Fatal(err)
+	}
+	return roles
+}
+
+// TestResolvedThemeAppliesPresetAndAccent covers CORE-4483: resolvedTheme
+// honours theme.preset when no saved theme is selected, layers theme.accent
+// over the preset or the selected theme, and ignores values it cannot use.
+func TestResolvedThemeAppliesPresetAndAccent(t *testing.T) {
+	handler := newTestHandlerWithStore(storetest.Open(t))
+
+	// An unknown preset and a malformed accent change nothing.
+	setClientPrefWire(t, handler, authorizeViewer, "theme.preset", "retired")
+	setClientPrefWire(t, handler, authorizeViewer, "theme.accent", "orange")
+	if resolved := resolvedThemeWire(t, handler, authorizeViewer); len(resolved.Layers) != 0 {
+		t.Fatalf("unusable preferences produced layers = %v", resolved.Layers)
+	}
+
+	// A preset applies when no theme is selected.
+	setClientPrefWire(t, handler, authorizeViewer, "theme.preset", "moss")
+	preset := resolvedThemeWire(t, handler, authorizeViewer)
+	if preset.ThemeID != "" || len(preset.Layers) != 1 {
+		t.Fatalf("preset resolved = %+v", preset)
+	}
+	want, _ := theme.PresetLayer("moss")
+	if preset.Layers[0] != want {
+		t.Fatalf("preset layer = %s", preset.Layers[0])
+	}
+	moss := resolvedRoles(t, preset, "dark")["accent"]
+	if moss == "" || moss == "#e6be68" {
+		t.Fatalf("moss dark accent = %q, want the preset's own accent", moss)
+	}
+
+	// The accent seed goes on top of the preset.
+	setClientPrefWire(t, handler, authorizeViewer, "theme.accent", "#FF7A3D")
+	withAccent := resolvedThemeWire(t, handler, authorizeViewer)
+	if len(withAccent.Layers) != 2 || !strings.Contains(withAccent.Layers[1], `"#ff7a3d"`) {
+		t.Fatalf("preset+accent layers = %v", withAccent.Layers)
+	}
+	if got := resolvedRoles(t, withAccent, "dark")["accent"]; got != "#ff7a3d" {
+		t.Fatalf("dark accent = %q, want the seed", got)
+	}
+
+	// A selected theme replaces the preset, and the accent still goes on top.
+	authored := `{"schema_version":3,"seeds":{"accent":"#4f8cff"}}`
+	created, errs := saveThemeWire(t, handler, authorizeViewer, "", authored)
+	if len(errs) != 0 {
+		t.Fatalf("saveTheme errors = %#v", errs)
+	}
+	setClientPrefWire(t, handler, authorizeViewer, store.ThemeSelectedPrefKey, created.ThemeID)
+	selected := resolvedThemeWire(t, handler, authorizeViewer)
+	if selected.ThemeID != created.ThemeID || len(selected.Layers) != 2 || selected.Layers[0] != authored || !strings.Contains(selected.Layers[1], `"#ff7a3d"`) {
+		t.Fatalf("selected+accent resolved = %+v", selected)
+	}
+	if got := resolvedRoles(t, selected, "dark")["accent"]; got != "#ff7a3d" {
+		t.Fatalf("dark accent = %q, want the seed over the selected theme", got)
+	}
+
+	// Without the accent the selected theme speaks alone.
+	setClientPrefWire(t, handler, authorizeViewer, "theme.accent", "")
+	alone := resolvedThemeWire(t, handler, authorizeViewer)
+	if len(alone.Layers) != 1 || alone.Layers[0] != authored {
+		t.Fatalf("selected resolved = %+v", alone)
 	}
 }
