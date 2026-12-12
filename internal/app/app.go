@@ -362,6 +362,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if st.Corruption() != nil {
 		return newDegradedApp(cfg, logger, st), nil
 	}
+	if err := designateDevelopmentSeedOwner(ctx, st, cfg); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	st.SetSnapshotSealer(backupcore.NewDirectorySealer(cfg.DataDir))
 	if err := ensureBackupBootstrap(cfg.DataDir, time.Now().UTC()); err != nil {
 		_ = st.Close()
@@ -5655,4 +5659,22 @@ func transcodeCapSource(stored store.TranscodeConfig, envCap int) string {
 	default:
 		return "automatic"
 	}
+}
+
+// designateDevelopmentSeedOwner makes the development seed's adult Profile the
+// owner when serve seeds the development world and no owner exists yet, so the
+// admin password and pairing codes work out of the box (CORE-1244). The shared
+// seed stays owner-less for tests; an existing owner is never replaced.
+func designateDevelopmentSeedOwner(ctx context.Context, st *store.Store, cfg config.Config) error {
+	if cfg.SeedProfile != string(store.SeedProfileDevelopment) && (cfg.SeedProfile != "" || !cfg.SeedDevelopmentData) {
+		return nil
+	}
+	designated, err := st.OwnerDesignated(ctx)
+	if err != nil || designated {
+		return err
+	}
+	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
+		return fmt.Errorf("designate development seed owner: %w", err)
+	}
+	return nil
 }
