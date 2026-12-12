@@ -47,6 +47,10 @@ type Item struct {
 	// Item is offered without a payload listing and must be retried on a later
 	// pass, never imported from a partial list; it affects no other Item.
 	FileListErr error
+	// loadFiles fetches the member-file list on demand. Ingest calls it only
+	// for an Item it will actually process, so already-processed torrents cost
+	// no per-poll request. Nil means Files and FileListErr are already set.
+	loadFiles func(context.Context) ([]ItemFile, error)
 }
 
 // ItemFile is one member file of a multi-file Item.
@@ -105,22 +109,23 @@ func (s *qbtSource) CompletedItems(ctx context.Context) ([]Item, error) {
 		if item.ID == "" || item.ContentPath == "" || item.ContentPath == "." {
 			continue
 		}
-		// Member files only matter for multi-file (directory) payloads; fetch
-		// them lazily so single-file imports avoid an extra request.
-		files, err := s.client.TorrentFiles(ctx, torrent.Hash)
-		if err != nil {
-			if ctx.Err() != nil {
+		// Member files only matter for multi-file (directory) payloads. Defer
+		// the request: ingest loads them after the ledger check, so a torrent
+		// that is already processed is never listed.
+		hash := torrent.Hash
+		item.loadFiles = func(ctx context.Context) ([]ItemFile, error) {
+			files, err := s.client.TorrentFiles(ctx, hash)
+			if err != nil {
 				return nil, err
 			}
-			// One torrent's failed file list must not starve the others.
-			item.FileListErr = err
-			items = append(items, item)
-			continue
-		}
-		if len(files) > 1 {
-			for _, file := range files {
-				item.Files = append(item.Files, ItemFile{RelPath: file.Name, Size: file.Size})
+			if len(files) <= 1 {
+				return nil, nil
 			}
+			out := make([]ItemFile, 0, len(files))
+			for _, file := range files {
+				out = append(out, ItemFile{RelPath: file.Name, Size: file.Size})
+			}
+			return out, nil
 		}
 		items = append(items, item)
 	}

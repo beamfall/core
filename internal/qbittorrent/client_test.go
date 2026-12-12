@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -217,7 +218,9 @@ func TestAuditFileAPIErrorStarvesUnrelatedTorrent(t *testing.T) {
 	mux.HandleFunc("/api/v2/torrents/info", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"hash":"aaa","name":"a","progress":1,"content_path":"/dl/a"},{"hash":"bbb","name":"b","progress":1,"content_path":"/dl/b"}]`))
 	})
+	var fileRequests atomic.Int32
 	mux.HandleFunc("/api/v2/torrents/files", func(w http.ResponseWriter, r *http.Request) {
+		fileRequests.Add(1)
 		if r.URL.Query().Get("hash") == "aaa" {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -236,6 +239,14 @@ func TestAuditFileAPIErrorStarvesUnrelatedTorrent(t *testing.T) {
 	}
 	if len(items) != 2 {
 		t.Fatalf("items = %d, want 2", len(items))
+	}
+	if n := fileRequests.Load(); n != 0 {
+		t.Fatalf("CompletedItems issued %d file-list requests, want 0 (lazy)", n)
+	}
+	// The file list is deferred until ingest processes the item.
+	for i := range items {
+		files, loadErr := items[i].loadFiles(context.Background())
+		items[i].Files, items[i].FileListErr = files, loadErr
 	}
 	if items[0].ID != "aaa" || items[0].FileListErr == nil || len(items[0].Files) != 0 {
 		t.Fatalf("failing item = %+v, want FileListErr and no files", items[0])
