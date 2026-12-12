@@ -790,7 +790,37 @@ func (a *hydrationAdapter) upsertEntity(ctx context.Context, libraryID store.Lib
 		return id, ensurer.EnsureEntity(ctx, entity)
 	}
 	entity.Fields = mapped.Fields
+	if reader, ok := a.store.(hydrationEntityReader); ok {
+		// UpsertEntity replaces the whole field set. Keep the stored fields
+		// this plan does not carry (CORE-1250); the plan wins on a clash.
+		if existing, err := reader.Entity(ctx, id, metadataLibraryFilter); err == nil {
+			entity.Fields = mergeEntityFields(existing.Fields, mapped.Fields)
+		} else if !errors.Is(err, store.ErrEntityNotFound) {
+			return "", err
+		}
+	}
 	return id, a.store.UpsertEntity(ctx, entity)
+}
+
+// hydrationEntityReader reads a stored Entity so hydration can merge into it.
+type hydrationEntityReader interface {
+	Entity(ctx context.Context, id store.EntityID, filter store.LibraryFilter) (store.Entity, error)
+}
+
+// mergeEntityFields returns the plan's fields plus every stored field the
+// plan does not name.
+func mergeEntityFields(stored, plan []store.EntityField) []store.EntityField {
+	named := make(map[string]bool, len(plan))
+	for _, field := range plan {
+		named[field.Name] = true
+	}
+	merged := append([]store.EntityField(nil), plan...)
+	for _, field := range stored {
+		if !named[field.Name] {
+			merged = append(merged, field)
+		}
+	}
+	return merged
 }
 
 // entityID resolves the id a mapped Entity is written under. A scoped Entity
