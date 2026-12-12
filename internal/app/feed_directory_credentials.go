@@ -1,5 +1,7 @@
 package app
 
+import "github.com/beamfall/core/internal/plugin"
+
 // podcastIndexCredentialPairs names the Podcast Index key and secret refs.
 var podcastIndexCredentialPairs = map[string]string{ // #nosec G101 -- secret-store ref names, not credentials.
 	"podcast-index-key":    "podcast-index-secret",
@@ -22,10 +24,21 @@ func newFeedDirectoryCredentials(source bundledSecrets) feedDirectoryCredentials
 	return feedDirectoryCredentials{source: source, pairs: podcastIndexCredentialPairs}
 }
 
-// Secret implements SecretSource.
+// Secret implements SecretSource. The searcher hook reads its refs scoped to
+// its plugin (CORE-4277), so a Podcast Index ref is recognised by the name
+// the plugin declared, scoped or not, and never falls back to a bundled pair.
 func (c feedDirectoryCredentials) Secret(ref string) (string, error) {
-	if _, podcastIndex := c.pairs[ref]; podcastIndex {
+	if _, podcastIndex := c.pairs[declaredCredentialRef(ref)]; podcastIndex {
 		return c.source.secretFiles.Secret(ref)
 	}
 	return c.source.Secret(ref)
+}
+
+// declaredCredentialRef is the ref a plugin declared, before the registry
+// scoped it to the plugin; an unscoped ref is returned as is.
+func declaredCredentialRef(ref string) string {
+	if _, declared, err := plugin.ParseScopedCredentialRef(ref); err == nil {
+		return declared
+	}
+	return ref
 }

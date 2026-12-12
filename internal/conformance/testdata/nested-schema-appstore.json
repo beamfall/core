@@ -4766,6 +4766,65 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "clientAuth",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "authRef",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "authStyle",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialConfigured",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialHelp",
+                        "kind": "object",
+                        "optional": true,
+                        "nullable": true,
+                        "children": [
+                          {
+                            "name": "helpLabel",
+                            "kind": "map",
+                            "optional": true,
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "helpURL",
+                            "kind": "scalar",
+                            "optional": true
+                          },
+                          {
+                            "name": "label",
+                            "kind": "map",
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "signupURL",
+                            "kind": "scalar",
+                            "optional": true
+                          }
+                        ]
+                      },
+                      {
+                        "name": "credentialStatus",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "credentialConfigured",
                     "kind": "scalar"
                   },
@@ -4801,6 +4860,11 @@
                         "elem": {
                           "kind": "scalar"
                         }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
                       }
                     ]
                   },
@@ -4873,6 +4937,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -4908,6 +5031,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -6174,6 +6302,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -6209,6 +6396,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -6281,6 +6473,65 @@
                 "kind": "scalar"
               },
               {
+                "name": "clientAuth",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "authRef",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "authStyle",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialConfigured",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialHelp",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "helpLabel",
+                        "kind": "map",
+                        "optional": true,
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "helpURL",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
+                      }
+                    ]
+                  },
+                  {
+                    "name": "credentialStatus",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
                 "name": "credentialConfigured",
                 "kind": "scalar"
               },
@@ -6316,6 +6567,11 @@
                     "elem": {
                       "kind": "scalar"
                     }
+                  },
+                  {
+                    "name": "signupURL",
+                    "kind": "scalar",
+                    "optional": true
                   }
                 ]
               },
@@ -17703,6 +17959,58 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "credential",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "configured",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "degraded",
+                        "kind": "map",
+                        "optional": true,
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "error",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "ref",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "scope",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "signupLabel",
+                        "kind": "map",
+                        "optional": true,
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "status",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "default",
                     "kind": "scalar",
                     "optional": true
@@ -17819,6 +18127,58 @@
                 {
                   "name": "advanced",
                   "kind": "scalar"
+                },
+                {
+                  "name": "credential",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "configured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "degraded",
+                      "kind": "map",
+                      "optional": true,
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "error",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "ref",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "scope",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "signupLabel",
+                      "kind": "map",
+                      "optional": true,
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "status",
+                      "kind": "scalar"
+                    }
+                  ]
                 },
                 {
                   "name": "default",
@@ -18030,6 +18390,58 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "credential",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "configured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "degraded",
+                      "kind": "map",
+                      "optional": true,
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "error",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "ref",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "scope",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "signupLabel",
+                      "kind": "map",
+                      "optional": true,
+                      "nullable": true,
+                      "elem": {
+                        "kind": "scalar"
+                      }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "status",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "default",
                   "kind": "scalar",
                   "optional": true
@@ -18146,6 +18558,58 @@
               {
                 "name": "advanced",
                 "kind": "scalar"
+              },
+              {
+                "name": "credential",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "configured",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "degraded",
+                    "kind": "map",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "error",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "ref",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "scope",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "signupLabel",
+                    "kind": "map",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
+                    "name": "signupURL",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "status",
+                    "kind": "scalar"
+                  }
+                ]
               },
               {
                 "name": "default",
@@ -65517,6 +65981,65 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "clientAuth",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "authRef",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "authStyle",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialConfigured",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialHelp",
+                        "kind": "object",
+                        "optional": true,
+                        "nullable": true,
+                        "children": [
+                          {
+                            "name": "helpLabel",
+                            "kind": "map",
+                            "optional": true,
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "helpURL",
+                            "kind": "scalar",
+                            "optional": true
+                          },
+                          {
+                            "name": "label",
+                            "kind": "map",
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "signupURL",
+                            "kind": "scalar",
+                            "optional": true
+                          }
+                        ]
+                      },
+                      {
+                        "name": "credentialStatus",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "credentialConfigured",
                     "kind": "scalar"
                   },
@@ -65552,6 +66075,11 @@
                         "elem": {
                           "kind": "scalar"
                         }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
                       }
                     ]
                   },
@@ -65624,6 +66152,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -65659,6 +66246,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -66925,6 +67517,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -66960,6 +67611,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -67032,6 +67688,65 @@
                 "kind": "scalar"
               },
               {
+                "name": "clientAuth",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "authRef",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "authStyle",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialConfigured",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialHelp",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "helpLabel",
+                        "kind": "map",
+                        "optional": true,
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "helpURL",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
+                      }
+                    ]
+                  },
+                  {
+                    "name": "credentialStatus",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
                 "name": "credentialConfigured",
                 "kind": "scalar"
               },
@@ -67067,6 +67782,11 @@
                     "elem": {
                       "kind": "scalar"
                     }
+                  },
+                  {
+                    "name": "signupURL",
+                    "kind": "scalar",
+                    "optional": true
                   }
                 ]
               },
@@ -70513,6 +71233,65 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "clientAuth",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "authRef",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "authStyle",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialConfigured",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialHelp",
+                        "kind": "object",
+                        "optional": true,
+                        "nullable": true,
+                        "children": [
+                          {
+                            "name": "helpLabel",
+                            "kind": "map",
+                            "optional": true,
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "helpURL",
+                            "kind": "scalar",
+                            "optional": true
+                          },
+                          {
+                            "name": "label",
+                            "kind": "map",
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "signupURL",
+                            "kind": "scalar",
+                            "optional": true
+                          }
+                        ]
+                      },
+                      {
+                        "name": "credentialStatus",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "credentialConfigured",
                     "kind": "scalar"
                   },
@@ -70548,6 +71327,11 @@
                         "elem": {
                           "kind": "scalar"
                         }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
                       }
                     ]
                   },
@@ -70620,6 +71404,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -70655,6 +71498,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -71921,6 +72769,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -71956,6 +72863,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -72028,6 +72940,65 @@
                 "kind": "scalar"
               },
               {
+                "name": "clientAuth",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "authRef",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "authStyle",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialConfigured",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialHelp",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "helpLabel",
+                        "kind": "map",
+                        "optional": true,
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "helpURL",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
+                      }
+                    ]
+                  },
+                  {
+                    "name": "credentialStatus",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
                 "name": "credentialConfigured",
                 "kind": "scalar"
               },
@@ -72063,6 +73034,11 @@
                     "elem": {
                       "kind": "scalar"
                     }
+                  },
+                  {
+                    "name": "signupURL",
+                    "kind": "scalar",
+                    "optional": true
                   }
                 ]
               },
@@ -73385,6 +74361,65 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "clientAuth",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "authRef",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "authStyle",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialConfigured",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialHelp",
+                        "kind": "object",
+                        "optional": true,
+                        "nullable": true,
+                        "children": [
+                          {
+                            "name": "helpLabel",
+                            "kind": "map",
+                            "optional": true,
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "helpURL",
+                            "kind": "scalar",
+                            "optional": true
+                          },
+                          {
+                            "name": "label",
+                            "kind": "map",
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "signupURL",
+                            "kind": "scalar",
+                            "optional": true
+                          }
+                        ]
+                      },
+                      {
+                        "name": "credentialStatus",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "credentialConfigured",
                     "kind": "scalar"
                   },
@@ -73420,6 +74455,11 @@
                         "elem": {
                           "kind": "scalar"
                         }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
                       }
                     ]
                   },
@@ -73492,6 +74532,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -73527,6 +74626,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -74793,6 +75897,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -74828,6 +75991,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -74900,6 +76068,65 @@
                 "kind": "scalar"
               },
               {
+                "name": "clientAuth",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "authRef",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "authStyle",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialConfigured",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialHelp",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "helpLabel",
+                        "kind": "map",
+                        "optional": true,
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "helpURL",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
+                      }
+                    ]
+                  },
+                  {
+                    "name": "credentialStatus",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
                 "name": "credentialConfigured",
                 "kind": "scalar"
               },
@@ -74935,6 +76162,11 @@
                     "elem": {
                       "kind": "scalar"
                     }
+                  },
+                  {
+                    "name": "signupURL",
+                    "kind": "scalar",
+                    "optional": true
                   }
                 ]
               },
@@ -80069,6 +81301,65 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "clientAuth",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "authRef",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "authStyle",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialConfigured",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "credentialHelp",
+                        "kind": "object",
+                        "optional": true,
+                        "nullable": true,
+                        "children": [
+                          {
+                            "name": "helpLabel",
+                            "kind": "map",
+                            "optional": true,
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "helpURL",
+                            "kind": "scalar",
+                            "optional": true
+                          },
+                          {
+                            "name": "label",
+                            "kind": "map",
+                            "nullable": true,
+                            "elem": {
+                              "kind": "scalar"
+                            }
+                          },
+                          {
+                            "name": "signupURL",
+                            "kind": "scalar",
+                            "optional": true
+                          }
+                        ]
+                      },
+                      {
+                        "name": "credentialStatus",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "credentialConfigured",
                     "kind": "scalar"
                   },
@@ -80104,6 +81395,11 @@
                         "elem": {
                           "kind": "scalar"
                         }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
                       }
                     ]
                   },
@@ -80176,6 +81472,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -80211,6 +81566,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -81477,6 +82837,65 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "clientAuth",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "authRef",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "authStyle",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialConfigured",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "credentialHelp",
+                      "kind": "object",
+                      "optional": true,
+                      "nullable": true,
+                      "children": [
+                        {
+                          "name": "helpLabel",
+                          "kind": "map",
+                          "optional": true,
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "helpURL",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "label",
+                          "kind": "map",
+                          "nullable": true,
+                          "elem": {
+                            "kind": "scalar"
+                          }
+                        },
+                        {
+                          "name": "signupURL",
+                          "kind": "scalar",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "credentialStatus",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "credentialConfigured",
                   "kind": "scalar"
                 },
@@ -81512,6 +82931,11 @@
                       "elem": {
                         "kind": "scalar"
                       }
+                    },
+                    {
+                      "name": "signupURL",
+                      "kind": "scalar",
+                      "optional": true
                     }
                   ]
                 },
@@ -81584,6 +83008,65 @@
                 "kind": "scalar"
               },
               {
+                "name": "clientAuth",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "authRef",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "authStyle",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialConfigured",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "credentialHelp",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "helpLabel",
+                        "kind": "map",
+                        "optional": true,
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "helpURL",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "label",
+                        "kind": "map",
+                        "nullable": true,
+                        "elem": {
+                          "kind": "scalar"
+                        }
+                      },
+                      {
+                        "name": "signupURL",
+                        "kind": "scalar",
+                        "optional": true
+                      }
+                    ]
+                  },
+                  {
+                    "name": "credentialStatus",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
                 "name": "credentialConfigured",
                 "kind": "scalar"
               },
@@ -81619,6 +83102,11 @@
                     "elem": {
                       "kind": "scalar"
                     }
+                  },
+                  {
+                    "name": "signupURL",
+                    "kind": "scalar",
+                    "optional": true
                   }
                 ]
               },

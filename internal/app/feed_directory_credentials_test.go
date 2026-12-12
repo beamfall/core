@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io/fs"
 	"testing"
+
+	"github.com/beamfall/core/internal/plugin"
 )
 
 const testPIPairs = "podcast-index-key=bundled-key,podcast-index-secret=bundled-secret"
@@ -50,6 +52,33 @@ func TestFeedDirectoryCredentialsIgnoreBundledPair(t *testing.T) {
 		}
 	}
 	assertNoPair(t, creds)
+}
+
+// TestFeedDirectoryCredentialsIgnoreBundledScopedPair: the searcher hook reads
+// its refs scoped to its plugin (CORE-4277). A pair bundled under the scoped
+// refs never resolves either (CORE-4266); the operator's scoped files do.
+func TestFeedDirectoryCredentialsIgnoreBundledScopedPair(t *testing.T) {
+	files := secretFiles{dir: t.TempDir()}
+	key := plugin.ScopedCredentialRef("podcasts", "podcast-index-key")
+	secret := plugin.ScopedCredentialRef("podcasts", "podcast-index-secret")
+	creds := pluginSecrets{pluginID: "podcasts", source: newFeedDirectoryCredentials(withBundledCredentials(files, key+"=bundled-key,"+secret+"=bundled-secret"))}
+	for _, ref := range []string{"podcast-index-key", "podcast-index-secret"} {
+		if got, err := creds.Secret(ref); !errors.Is(err, fs.ErrNotExist) || got != "" {
+			t.Fatalf("Secret(%s) = %q, %v; want not-exist: no bundled Podcast Index key", ref, got, err)
+		}
+	}
+	if err := files.SetSecret(key, "operator-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.SetSecret(secret, "operator-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := creds.Secret("podcast-index-key"); err != nil || got != "operator-key" {
+		t.Fatalf("key = %q, %v; want operator-key", got, err)
+	}
+	if got, err := creds.Secret("podcast-index-secret"); err != nil || got != "operator-secret" {
+		t.Fatalf("secret = %q, %v; want operator-secret", got, err)
+	}
 }
 
 func assertNoPair(t *testing.T, creds feedDirectoryCredentials) {

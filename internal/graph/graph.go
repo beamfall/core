@@ -653,6 +653,9 @@ type Handler struct {
 	// may implement sdk.LibrarySetupValidator or sdk.LibrarySetupApplier
 	// (ADR-0248 D3); nil means no plugin adds setup checks or steps.
 	librarySetupHooks map[string]any
+	// setupCredentialPairs maps a server setup credential's declared ref to
+	// the partner ref it must be set with (CORE-4277); nil means none pair.
+	setupCredentialPairs map[string]string
 	// jellyfinCompat stores and applies the compatibility settings
 	// (CORE-2683); nil means the build cannot edit them.
 	jellyfinCompat JellyfinCompatController
@@ -3619,6 +3622,11 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	}
 	if err := h.store.CheckLibraryRootsOverlap(ctx, "", nil, roots); err != nil {
 		return CreatedLibraryInfo{}, localizeLibraryRootError(err)
+	}
+	if setup != nil {
+		if err := h.storeSetupCredentials(ctx, scope, setup.serverCredentials); err != nil {
+			return CreatedLibraryInfo{}, err
+		}
 	}
 	var library store.Library
 	var err error
