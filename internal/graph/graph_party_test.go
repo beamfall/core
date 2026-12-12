@@ -107,9 +107,11 @@ func TestPartySessionGraphOperations(t *testing.T) {
 		t.Fatalf("partySkip = current %+v skipped %+v", session.Current, session.Skipped)
 	}
 	session = write("partyRestore", fmt.Sprintf(`mutation { partyRestore(entryID: %q)`, second))
-	if session.Current.ID != first || len(session.Skipped) != 0 || len(session.Entries) != 1 || session.Entries[0].ID != second {
+	// Bringing a skipped turn back mints a fresh entry ID (CORE-3383).
+	if session.Current.ID != first || len(session.Skipped) != 0 || len(session.Entries) != 1 || session.Entries[0].ID == second || session.Entries[0].ID == "" {
 		t.Fatalf("partyRestore of a skipped entry = %+v", session)
 	}
+	second = session.Entries[0].ID
 
 	session = write("partyScreenDrop", fmt.Sprintf(`mutation { partyScreenDrop(screenID: %q)`, screen.ID))
 	if len(session.Screens) != 0 {
