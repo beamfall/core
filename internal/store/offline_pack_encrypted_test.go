@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -140,5 +141,119 @@ func TestOfflinePackItemsNeedReadableMedia(t *testing.T) {
 	}
 	if len(items) != 0 {
 		t.Fatalf("pack items after catalog Media delete = %+v, want none", items)
+	}
+}
+
+// otherBuildProgress tracks another pack's build and returns a write of its
+// progress: a catalog write that touches no fact a pack is authorized by.
+func otherBuildProgress(t *testing.T, st *Store) func() {
+	t.Helper()
+	ctx := context.Background()
+	other := testOfflinePackBuild("pack-other-build")
+	if _, err := st.TrackOfflinePackBuild(ctx, other, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	progress := 0.0
+	return func() {
+		progress += 0.1
+		if err := st.SetOfflinePackBuildProgress(ctx, other.PackID, progress, time.Now()); err != nil {
+			t.Errorf("other build progress: %v", err)
+		}
+	}
+}
+
+// TestAuthorizedOfflinePackSurvivesAnUnrelatedBuildProgressWrite pins
+// CORE-3735: another build's progress write between authorization and commit
+// re-runs the authorization on a fresh snapshot instead of discarding the pack.
+func TestAuthorizedOfflinePackSurvivesAnUnrelatedBuildProgressWrite(t *testing.T) {
+	st, library, _, _, media := openEncryptedPackLibrary(t)
+	ctx := context.Background()
+	write := otherBuildProgress(t, st)
+	revealUntil := time.Now().Add(time.Hour)
+	publication := OfflinePackPublication{Guard: func(commit func() error) error { return commit() }}
+	calls := 0
+	pack, err := st.CreateAuthorizedOfflinePack(ctx, OfflinePack{
+		ProfileID: "profile-default", TargetKind: "media", TargetRef: string(media), State: OfflinePackReady,
+		LibraryIDs: []LibraryID{library},
+	}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC(), publication, func() (string, time.Time, error) {
+		calls++
+		if calls == 1 {
+			write()
+		}
+		return "test manifest", revealUntil, nil
+	})
+	if err != nil {
+		t.Fatalf("CreateAuthorizedOfflinePack after an unrelated write: %v", err)
+	}
+	if calls != 2 || pack.ID == "" {
+		t.Fatalf("authorize calls = %d, pack = %+v; want one retry and a published pack", calls, pack)
+	}
+}
+
+// TestAuthorizedOfflinePackRetryFailsClosed pins that a retry after an
+// unrelated write repeats the whole final check: a Reveal that expires, moves
+// or is withdrawn in the retry window refuses with
+// ErrOfflinePackAuthorizationChanged and publishes nothing, as does a catalog
+// that never settles.
+func TestAuthorizedOfflinePackRetryFailsClosed(t *testing.T) {
+	withdrawn := errors.New("media is no longer visible")
+	for _, test := range []struct {
+		name string
+		// retry is the second authorization; at is the commit clock's offset
+		// from the first Reveal expiry once the retry ran.
+		retry     func(revealUntil time.Time) (time.Time, error)
+		at        time.Duration
+		alwaysErr bool
+		wantCalls int
+	}{
+		{"Reveal expires before the retried commit", func(until time.Time) (time.Time, error) { return until, nil }, 0, false, 2},
+		{"Reveal is withdrawn", func(time.Time) (time.Time, error) { return time.Time{}, nil }, -time.Minute, false, 2},
+		{"Reveal expiry moves", func(until time.Time) (time.Time, error) { return until.Add(time.Hour), nil }, -time.Minute, false, 2},
+		{"authorization is revoked", func(time.Time) (time.Time, error) { return time.Time{}, withdrawn }, -time.Minute, false, 2},
+		{"catalog never settles", func(until time.Time) (time.Time, error) { return until, nil }, -time.Minute, true, offlinePackAuthorizationAttempts},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			st, library, _, _, media := openEncryptedPackLibrary(t)
+			ctx := context.Background()
+			write := otherBuildProgress(t, st)
+			revealUntil := time.Now().Add(time.Hour)
+			at := revealUntil.Add(-2 * time.Minute)
+			publication := OfflinePackPublication{
+				Now:   func() time.Time { return at },
+				Guard: func(commit func() error) error { return commit() },
+			}
+			calls := 0
+			_, err := st.CreateAuthorizedOfflinePack(ctx, OfflinePack{
+				ProfileID: "profile-default", TargetKind: "media", TargetRef: string(media), State: OfflinePackReady,
+				LibraryIDs: []LibraryID{library},
+			}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC(), publication, func() (string, time.Time, error) {
+				calls++
+				if calls == 1 || test.alwaysErr {
+					write()
+				}
+				if calls == 1 {
+					return "test manifest", revealUntil, nil
+				}
+				at = revealUntil.Add(test.at)
+				until, err := test.retry(revealUntil)
+				return "test manifest", until, err
+			})
+			if !errors.Is(err, ErrOfflinePackAuthorizationChanged) {
+				t.Fatalf("CreateAuthorizedOfflinePack err = %v, want authorization changed", err)
+			}
+			if test.name == "authorization is revoked" && !errors.Is(err, withdrawn) {
+				t.Fatalf("CreateAuthorizedOfflinePack err = %v, want the retry's refusal kept", err)
+			}
+			if calls != test.wantCalls {
+				t.Fatalf("authorize calls = %d, want %d", calls, test.wantCalls)
+			}
+			packs, err := st.OfflinePacksForProfile(ctx, "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(packs) != 0 {
+				t.Fatalf("published packs = %+v, want none", packs)
+			}
+		})
 	}
 }
