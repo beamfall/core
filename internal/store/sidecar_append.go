@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"slices"
 	"strings"
 
 	"github.com/beamfall/core/internal/serverrole"
@@ -138,7 +140,10 @@ func (s *Store) RemoveManagedSidecarCaption(ctx context.Context, libraryID Libra
 }
 
 // ManagedSidecarNames lists the member names of every managed sidecar row of
-// libraryID on its plane, so the managed store can drop files no row names.
+// libraryID, so the managed store can drop files no row names. An Encrypted
+// Library's rows live on its plane, but a Library that became Encrypted keeps
+// the rows it recorded while plaintext in catalog.db, and those still name
+// members that are sealed in place (CORE-4480); both count.
 func (s *Store) ManagedSidecarNames(ctx context.Context, libraryID LibraryID) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -149,7 +154,24 @@ func (s *Store) ManagedSidecarNames(ctx context.Context, libraryID LibraryID) ([
 	if err != nil {
 		return nil, err
 	}
-	rows, err := plane.reader.QueryContext(ctx, `
+	names, err := managedSidecarNamesOn(ctx, plane.reader, libraryID)
+	if err != nil || !plane.encrypted {
+		return names, err
+	}
+	legacy, err := managedSidecarNamesOn(ctx, s.catalogR, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range legacy {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+func managedSidecarNamesOn(ctx context.Context, db *sql.DB, libraryID LibraryID) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT DISTINCT rel_path FROM media_file_sidecar_caption
 		WHERE managed_library_id = ? ORDER BY rel_path
 	`, libraryID)

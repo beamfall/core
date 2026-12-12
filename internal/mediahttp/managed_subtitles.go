@@ -274,27 +274,69 @@ func (h *Handler) removeManagedSubtitle(libraryID store.LibraryID, name string) 
 	return nil
 }
 
-// RemovePlaintextManagedSubtitles removes every member of a Library that has
-// just become Encrypted and carries no libencrypt object header, so no
-// plaintext copy of a managed subtitle survives the conversion (CORE-4480).
-// It waits for an in-flight download, which may have written plaintext just
-// before the Library flipped. The sweep and the unseal reconcile repeat it
-// if the process dies before this runs.
-func (h *Handler) RemovePlaintextManagedSubtitles(libraryID store.LibraryID, isCiphertext func(io.Reader) (bool, error)) error {
-	h.managedSubtitleMu.Lock()
-	defer h.managedSubtitleMu.Unlock()
-	return h.ReconcileManagedSubtitles(libraryID, isCiphertext)
+// SealManagedSubtitles seals, in place under the Library key, every member of
+// a Library that has become Encrypted and still carries no libencrypt object
+// header (CORE-4480): a subtitle downloaded while the Library was plaintext.
+// seal must replace the file atomically, so a crash leaves each member whole
+// plaintext or whole ciphertext, never both; members already sealed are
+// skipped, so the next unseal finishes an interrupted run. The row naming a
+// member is untouched, so the track plays again once sealed. It runs at
+// unseal, while the store holds its lock, and so never calls into the store;
+// it is followed by ReconcileManagedSubtitles, which removes whatever a failed
+// or unavailable seal left in plaintext.
+func (h *Handler) SealManagedSubtitles(ctx context.Context, libraryID store.LibraryID, isCiphertext func(io.Reader) (bool, error), seal func(path, immutableObjectID string) error) error {
+	if libraryID == "" || isCiphertext == nil || seal == nil {
+		return errors.New("mediahttp: seal needs a library, a ciphertext check and a seal func")
+	}
+	root, err := h.openManagedRoot()
+	if err != nil || root == nil {
+		return err
+	}
+	defer root.Close()
+	rel := managedSubtitleLibraryRel(libraryID)
+	dir, err := root.OpenRoot(rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	base := filepath.Join(h.managedSubtitleDir, rel)
+	var joined error
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(joined, err)
+		}
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !validManagedSubtitleName(name) {
+			continue
+		}
+		sealed, err := rootedFileIsCiphertext(dir, name, isCiphertext)
+		if err != nil {
+			joined = errors.Join(joined, err)
+			continue
+		}
+		if sealed {
+			continue
+		}
+		joined = errors.Join(joined, seal(filepath.Join(base, name), managedSubtitleObjectID(name)))
+	}
+	return joined
 }
 
 // SweepManagedSubtitles reconciles every Library's managed directory with the
 // rows that name its members (CORE-4480). Deleting Media cascades its rows
-// away but leaves the member files, so a member no row names is removed. An
-// Encrypted Library's plaintext member is removed whether or not the Library
-// is unsealed, which finishes a conversion a crash interrupted. A Library whose
-// rows cannot be listed (Sealed, or its plane disabled) keeps every member:
-// nothing is deleted without proof that it is orphaned.
-func (h *Handler) SweepManagedSubtitles(ctx context.Context, isCiphertext func(io.Reader) (bool, error)) error {
-	if h.managedSubtitleDir == "" || isCiphertext == nil {
+// away but leaves the member files, so a member no row names is removed. A
+// Library whose rows cannot be listed (Sealed, or its plane disabled) keeps
+// every member, a plaintext one awaiting its seal included: nothing is deleted
+// without proof that it is orphaned.
+func (h *Handler) SweepManagedSubtitles(ctx context.Context) error {
+	if h.managedSubtitleDir == "" {
 		return nil
 	}
 	libraries, err := h.store.Libraries(ctx, store.LibraryFilter{AllLibraries: true, Revealed: true})
@@ -307,9 +349,6 @@ func (h *Handler) SweepManagedSubtitles(ctx context.Context, isCiphertext func(i
 	for _, library := range libraries {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(joined, err)
-		}
-		if library.Encrypted {
-			joined = errors.Join(joined, h.ReconcileManagedSubtitles(library.ID, isCiphertext))
 		}
 		names, err := h.store.ManagedSidecarNames(ctx, library.ID)
 		if err != nil {
