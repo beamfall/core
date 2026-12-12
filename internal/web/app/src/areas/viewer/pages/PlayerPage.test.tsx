@@ -2067,6 +2067,16 @@ describe("PlayerPage server Play Queue", () => {
     await waitFor(() => expect(playingID()).toBe(b.id));
   });
 
+  it("shows the initial queue read failure and retry while docked (CORE-2852)", async () => {
+    readQueue.mockRejectedValueOnce(new Error("network"));
+    renderQueue(b.id, c.id, "?playQueue=profile-a", true);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(STRINGS.en.musicQueueReadFailed);
+    fireEvent.click(within(alert).getByRole("button", { name: STRINGS.en.tryAgain }));
+    await waitFor(() => expect(playingID()).toBe(b.id));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("reloads at B using only the route and moves Next to C", async () => {
     renderQueue();
     await waitFor(() => expect(controls()?.onNextInQueue).toBeTypeOf("function"));

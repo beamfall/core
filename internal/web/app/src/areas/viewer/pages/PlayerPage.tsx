@@ -2154,7 +2154,11 @@ function FeaturePlayer({
     navigate(mediaId ? mediaPath("media", mediaId) : "/", { replace: true });
   }
 
-  const queueFailureNotice = queueReady && !musicQueueOpen && (retryAction || queueReadFailed) && (
+  // A failed initial read leaves queueReady false; docked, the full player's own
+  // error and retry are hidden, so the notice shows over the mini player.
+  const queueFailureNotice = (queueReady || (docked && queueReadFailed)) &&
+    !musicQueueOpen &&
+    (retryAction || queueReadFailed) && (
     <div
       className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
       role="alert"
