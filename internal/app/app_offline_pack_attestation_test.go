@@ -56,6 +56,21 @@ func TestOfflinePackAttestationVerifierApplePolicy(t *testing.T) {
 		}
 	})
 
+	t.Run("no default allowlist reaches the verifier options", func(t *testing.T) {
+		// CORE-3585: the case above stops at the empty fmt before identity
+		// binding runs, so it cannot see a wired-in default allowlist. Assert
+		// the options the app builds instead.
+		capabilities.ReleaseVersion = "development"
+		t.Setenv(appleAttestAllowedAppIDsEnv, "")
+		if got := appleAppAttestOptions(slog.Default()).AllowedAppIDs; len(got) != 0 {
+			t.Fatalf("AllowedAppIDs = %#v with the env unset, want none", got)
+		}
+		t.Setenv(appleAttestAllowedAppIDsEnv, "TEAM1.com.beamfall.mobile")
+		if got := appleAppAttestOptions(slog.Default()).AllowedAppIDs; len(got) != 1 || got[0] != "TEAM1.com.beamfall.mobile" {
+			t.Fatalf("AllowedAppIDs = %#v, want exactly the configured ID", got)
+		}
+	})
+
 	t.Run("configured app IDs parse comma separated values", func(t *testing.T) {
 		t.Setenv(appleAttestAllowedAppIDsEnv, " T3Y5YFTYRN.com.beamfall.mobile , , TEAM2.com.beamfall.tv ")
 		got := appleAllowedAppIDs()

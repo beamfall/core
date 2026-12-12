@@ -5429,14 +5429,20 @@ func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifie
 	if err != nil {
 		return nil, err
 	}
-	apple, err := offlinepack.NewAppleAppAttestVerifier(offlinepack.AppleAppAttestOptions{
-		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
-		AllowedAppIDs:    appleAllowedAppIDs(),
-	})
+	apple, err := offlinepack.NewAppleAppAttestVerifier(appleAppAttestOptions(logger))
 	if err != nil {
 		return nil, err
 	}
 	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
+}
+
+// appleAppAttestOptions is the verifier configuration the server builds from
+// its environment: no default allowlist, so an unconfigured server fails closed.
+func appleAppAttestOptions(logger *slog.Logger) offlinepack.AppleAppAttestOptions {
+	return offlinepack.AppleAppAttestOptions{
+		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
+		AllowedAppIDs:    appleAllowedAppIDs(),
+	}
 }
 
 func emulatorAttestationAllowed(releaseVersion string, logger *slog.Logger) bool {
