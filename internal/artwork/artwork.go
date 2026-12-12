@@ -534,7 +534,9 @@ func (s *Service) uploadedCandidatePath(id store.MediaID, sourceURL string) stri
 // (CORE-2937). Media in a Sealed or encrypted Library keeps nothing, so no
 // plaintext copy lands on disk there. Originals are never removed one by one:
 // a kept file is content-addressed and harmless if its upload was rolled back,
-// and it goes with the Media's artwork directory (PurgeMediaArtwork).
+// and it goes with the Media's artwork directory (PurgeMediaArtwork). An
+// interrupted keep leaves an undo record that RecoverUploadUndo settles at
+// startup, removing the original only if no candidate row names it.
 func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("artwork data is empty")
@@ -555,7 +557,17 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
 		}
-		return writeAtomicFile(dst, data)
+		// The original is new: record it first so a crash before the
+		// record settles can still undo an orphan (CORE-3751).
+		undo, err := writePinUndo(filepath.Dir(filepath.Dir(dst)), sourceURL)
+		if err != nil {
+			return err
+		}
+		if err := writeAtomicFile(dst, data); err != nil {
+			_ = settlePinUndo(undo)
+			return err
+		}
+		return settlePinUndo(undo)
 	})
 	if errors.Is(err, store.ErrArtworkProtected) {
 		return nil
