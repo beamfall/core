@@ -341,8 +341,9 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 // kind=="" with no filters (SearchEntities's only current caller) is an
 // unfiltered scan across every kind, unchanged from before filters existed.
 // hidden Entities (the browse ceiling's, CORE-3832) are left out in the same
-// scan, ahead of its LIMIT.
-func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []LibraryID, restricted map[LibraryID]bool, hidden map[EntityID]bool, query string, limit int, kind string, filters []EntityField) ([]SourceItem, error) {
+// scan, ahead of its LIMIT. browse, when set, returns the plugin browse-rule
+// clause for one plane's Libraries, applied in the same scan (CORE-4471).
+func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []LibraryID, restricted map[LibraryID]bool, hidden map[EntityID]bool, browse func([]LibraryID) (string, []any), query string, limit int, kind string, filters []EntityField) ([]SourceItem, error) {
 	filterJoins, filterArgs, err := s.entityFilterJoins(kind, filters)
 	if err != nil {
 		return nil, err
@@ -399,11 +400,16 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 		queries := make([]searchPlaneQuery[rankedSourceItem], 0, len(planes))
 		for _, plane := range planes {
 			reader, ids := plane.reader, plane.ids
+			clause, clauseArgs := hiddenClause, hiddenArgs
+			if browse != nil {
+				browseClause, browseArgs := browse(ids)
+				clause, clauseArgs = clause+browseClause, slices.Concat(hiddenArgs, browseArgs)
+			}
 			queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[rankedSourceItem], error) {
 				if indexed {
 					window = min(window, max(0, requestedWindow-offset))
 				}
-				return queryRankedEntities(queryCtx, reader, ids, kind, hiddenClause, hiddenArgs, filterJoins, filterArgs, restricted, matcher, match, indexed, offset, window)
+				return queryRankedEntities(queryCtx, reader, ids, kind, clause, clauseArgs, filterJoins, filterArgs, restricted, matcher, match, indexed, offset, window)
 			})
 		}
 		budget := fuzzySearchScanLimit

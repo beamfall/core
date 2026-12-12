@@ -615,6 +615,28 @@ func TestEntityItemsSourceBrowseRules(t *testing.T) {
 	if got := sourceItemIDs(mustSourceItems(t, st, filter, query)); !slices.Equal(got, []MediaID{"group-maker"}) {
 		t.Fatalf("field-filtered shelf = %v, want group-maker", got)
 	}
+	// Search applies the same rules (CORE-4471): the track-only combined
+	// credit browse hides is not matched, while unruled kinds and other
+	// plugins' Libraries still are.
+	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{
+		{Kind: "maker", FullTextSearchable: true}, {Kind: "box", FullTextSearchable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := st.SearchEntities(ctx, filter, "Alpha", 0); err != nil || !slices.Equal(sourceItemIDs(items), []MediaID{"combined-credit"}) {
+		t.Fatalf("search without rules = %v, %v; want combined-credit", sourceItemIDs(items), err)
+	}
+	for text, want := range map[string][]MediaID{
+		"Alpha": {}, "Bravo": {"group-maker"}, "Charlie": {"loose-credit"}, "Echo": {"other-maker"}, "Box": {"box"},
+	} {
+		items, err := st.SearchBrowsableEntities(ctx, filter, text, 0, query.EntityBrowseRules)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sourceItemIDs(items); !slices.Equal(got, want) {
+			t.Fatalf("search %q with browse rules = %v, want %v", text, got, want)
+		}
+	}
 }
 
 // TestEntityItemsSourceBrowseRuleAttributeValue pins the audiobook Authors
