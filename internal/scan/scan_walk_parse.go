@@ -377,7 +377,7 @@ func (s *scanWalkState) flushPendingParts() error {
 		if errors.As(err, &conflict) {
 			rejected := make(map[string]bool, len(conflict.Paths))
 			for _, path := range conflict.Paths {
-				if skipErr := s.skipOrPropagate(path, err); skipErr != nil {
+				if skipErr := s.skipOrPropagate(path, conflict.ForPath(path)); skipErr != nil {
 					return skipErr
 				}
 				s.dropTallies(path)

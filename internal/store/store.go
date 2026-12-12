@@ -4616,6 +4616,19 @@ type FingerprintOwnedByOtherLibraryError struct {
 	Paths        []string
 	retained     bool
 	pathConflict bool
+	// occupiedPaths names the Paths refused for an occupied target path, when a
+	// group mixes those with fingerprint conflicts.
+	occupiedPaths map[string]bool
+}
+
+// ForPath is the refusal for one rejected path alone, carrying that path's own
+// reason (target path occupied, or content owned by another Library).
+func (e *FingerprintOwnedByOtherLibraryError) ForPath(path string) *FingerprintOwnedByOtherLibraryError {
+	occupied := e.pathConflict
+	if e.occupiedPaths != nil {
+		occupied = e.occupiedPaths[path]
+	}
+	return &FingerprintOwnedByOtherLibraryError{Paths: []string{path}, retained: e.retained, pathConflict: occupied}
 }
 
 func (e *FingerprintOwnedByOtherLibraryError) Error() string { return e.Unwrap().Error() }
