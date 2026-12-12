@@ -58,3 +58,29 @@ func TestMatchPinSetAndRead(t *testing.T) {
 		t.Fatalf("SetMatchPinned(unknown): ok=%v err=%v, want ok=false", ok, err)
 	}
 }
+
+// TestMatchPinReadsEncryptedLibraryPlane: Fix Match pins a Media's rows in its
+// own plane, so MatchPinned must read that plane for an unlocked Encrypted
+// Library (CORE-3879).
+func TestMatchPinReadsEncryptedLibraryPlane(t *testing.T) {
+	ctx := t.Context()
+	st, media := seededEncryptedMedia(t, "match-pin-private")
+	defer st.Close()
+	const fingerprint = "sha256:match-pin-private"
+	title := "Pinned Private"
+	_, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:  "pin-plane-request",
+			Metadata:   MediaMetadata{Title: &title},
+			Provenance: MediaMetadataProvenance{PluginID: "fixture", ScraperID: "scraper", CandidateID: "c1"},
+		},
+		Filter: LibraryFilter{AllLibraries: true},
+	})
+	if err != nil {
+		t.Fatalf("CommitFixMatch: %v", err)
+	}
+	pinned, found, err := st.MatchPinned(ctx, fingerprint)
+	if err != nil || !found || !pinned {
+		t.Fatalf("MatchPinned after Fix Match = pinned %v found %v err %v, want pinned", pinned, found, err)
+	}
+}

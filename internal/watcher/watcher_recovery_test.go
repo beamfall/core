@@ -583,3 +583,27 @@ func TestOverflowRearmsDirectoryRecreatedWhileEventsWereLost(t *testing.T) {
 		t.Fatal("recreated directory was not re-armed after overflow")
 	}
 }
+
+func TestRepeatedOverflowWalksAreSpacedByRearmGap(t *testing.T) {
+	root := t.TempDir()
+	factory := newBackendFactory()
+	enqueue, scans := scanRecorder()
+	service := NewService(Options{Debounce: time.Millisecond, NewWatcher: factory.newWatcher, EnqueueScan: enqueue})
+	t.Cleanup(func() { _ = service.Close() })
+
+	service.Observe("library-local", root)
+	waitBackend(t, factory.madeCh)
+	state := rootStateFor(t, service, "library-local", root)
+
+	const gap = 300 * time.Millisecond
+	state.mu.Lock()
+	state.rearmGap = gap
+	state.rearmAgain = true // an overflow already waits behind the first walk
+	state.mu.Unlock()
+	start := time.Now()
+	state.recoverOverflow()
+	waitScan(t, scans, "recovery rescan")
+	if elapsed := time.Since(start); elapsed < gap {
+		t.Fatalf("repeat walk ran after %v, want at least %v after the first", elapsed, gap)
+	}
+}

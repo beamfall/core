@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"os"
 	"testing"
 )
 
@@ -63,5 +64,10 @@ func TestEncryptedUnsealEvacuationsDeleteTogetherOrNotAtAll(t *testing.T) {
 	}
 	if n := identificationRowCount(t, st.encryptedDBs[libraryID].reader, `SELECT COUNT(*) FROM artwork_candidate WHERE media_id = ?`, media.ID); n != 1 {
 		t.Fatalf("private candidates after retry = %d, want 1", n)
+	}
+	// The evacuation checkpointed and truncated the WAL, so the deleted
+	// plaintext rows are not recoverable from older frames (CORE-3510).
+	if info, err := os.Stat(st.catalogPath + "-wal"); err == nil && info.Size() != 0 {
+		t.Fatalf("catalog WAL holds %d bytes after evacuation, want 0", info.Size())
 	}
 }

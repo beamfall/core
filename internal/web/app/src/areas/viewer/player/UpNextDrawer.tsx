@@ -11,11 +11,14 @@ const UPCOMING_ROWS = 20;
 // that item; the queue itself is edited elsewhere (the server-queue popover).
 export function UpNextDrawer({
   items,
+  upcoming: playOrder,
   currentID,
   onPick,
   onClose,
 }: {
   items: readonly PlayQueueItem[];
+  /** The items in the order they will play, wrapped under repeat all; the queue order when absent. */
+  upcoming?: readonly PlayQueueItem[];
   currentID: string;
   onPick: (item: PlayQueueItem) => void;
   onClose: () => void;
@@ -24,7 +27,7 @@ export function UpNextDrawer({
   const at = items.findIndex((item) => item.id === currentID);
   const before = at > 0 ? items[at - 1] : undefined;
   const now = at >= 0 ? items[at] : undefined;
-  const upcoming = items.slice(at + 1, at + 1 + UPCOMING_ROWS);
+  const upcoming = (playOrder ?? items.slice(at + 1)).slice(0, UPCOMING_ROWS);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {

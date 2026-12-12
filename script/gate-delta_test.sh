@@ -87,6 +87,20 @@ assert_eq \
   "$(expected_explain "$mixed_repo" full 2 'exec canonical full gate (make gate)')" \
   "mixed diff fails closed"
 
+# CORE-1327: a local main behind origin/main must not widen the delta.
+stale_repo="$(new_repo stale)"
+git -C "$stale_repo" switch -q main
+commit_changes "$stale_repo" docs/landed-by-pr.md
+git -C "$stale_repo" update-ref refs/remotes/origin/main HEAD
+git -C "$stale_repo" reset -q --hard HEAD~1
+git -C "$stale_repo" switch -q lane
+git -C "$stale_repo" reset -q --hard refs/remotes/origin/main
+commit_changes "$stale_repo" docs/operator-guide.md
+assert_eq \
+  "$(explain "$stale_repo" 2>/dev/null)" \
+  "$(printf 'gate-delta: class=docs files=1 base=%s\nplan: make adr-lint' "$(git -C "$stale_repo" rev-parse --short=9 refs/remotes/origin/main)")" \
+  "stale local main does not widen the delta"
+
 fake_bin="$TMP/fake-bin"
 calls="$TMP/calls"
 mkdir -p "$fake_bin"

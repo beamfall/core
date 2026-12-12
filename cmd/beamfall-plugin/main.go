@@ -369,6 +369,9 @@ func cmdPack(args []string, stdout io.Writer) error {
 		if err := decodeStrictJSON(mRaw, &m); err != nil {
 			return fmt.Errorf("parse manifest.json: %w", err)
 		}
+		if v := strings.TrimSpace(m.Version); v != "" && v != bundle.Version {
+			return fmt.Errorf("manifest.json version %q differs from bundle.json version %q; the pack takes its version from bundle.json, so make them match", v, bundle.Version)
+		}
 		caps = m.Capabilities
 		opts = plugin.BFPBuildOptions{
 			ScorerThreshold:    m.ScorerThreshold,

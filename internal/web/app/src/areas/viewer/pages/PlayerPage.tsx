@@ -1717,6 +1717,14 @@ function FeaturePlayer({
   );
   // The Up next drawer lists a card queue; a server queue keeps its own panel.
   const drawerQueue = !serverQueueRun && queue && queue.length > 1 ? queue : undefined;
+  // The rows the drawer lists follow the play order: shuffled, and wrapped under repeat all.
+  const drawerUpcoming = useMemo(
+    () =>
+      drawerQueue
+        ? upcomingItems(drawerQueue, mediaId, reorder ? playModes : DEFAULT_PLAY_MODES, 20)
+        : undefined,
+    [drawerQueue, mediaId, reorder, playModes],
+  );
   // When playing a client-side catalog list (e.g. an album page) and the server
   // Play Queue has no playable audio, the Play Queue panel falls back to this list (CORE-3601).
   const musicQueueFallback = useMemo<MusicQueueRow[] | undefined>(() => {
@@ -2335,6 +2343,7 @@ function FeaturePlayer({
             {showAudioStage && upNextOpen && drawerQueue && (
               <UpNextDrawer
                 items={drawerQueue}
+                upcoming={drawerUpcoming}
                 currentID={mediaId || ""}
                 onPick={goToQueueItem}
                 onClose={() => setUpNextOpen(false)}

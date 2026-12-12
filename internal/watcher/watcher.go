@@ -46,6 +46,10 @@ const (
 	// defaultWarnInterval is the least time between two degrade warnings for
 	// one root; failures in between are counted and reported on the next one.
 	defaultWarnInterval = 5 * time.Minute
+	// defaultRearmGap is the least time between the starts of two overflow
+	// recovery walks on one root, so sustained overflow does not re-walk the
+	// tree back to back.
+	defaultRearmGap = 2 * time.Second
 )
 
 // Status reports the current watcher state for a Library or root.
@@ -102,6 +106,7 @@ type Service struct {
 	retryMax    time.Duration
 	stableAfter time.Duration
 	warnEvery   time.Duration
+	rearmGap    time.Duration
 	ctx         context.Context
 	cancel      context.CancelFunc
 	closed      bool
@@ -132,6 +137,7 @@ type rootState struct {
 	// stableAfter and warnEvery bound a flapping root: see the defaults.
 	stableAfter time.Duration
 	warnEvery   time.Duration
+	rearmGap    time.Duration
 	ctx         context.Context
 	cancel      context.CancelFunc
 	mu          sync.Mutex
@@ -217,6 +223,7 @@ func NewService(opts Options) *Service {
 		retryMax:    defaultRetryMax,
 		stableAfter: defaultStableAfter,
 		warnEvery:   defaultWarnInterval,
+		rearmGap:    defaultRearmGap,
 		disabled:    opts.Disabled,
 		ctx:         ctx,
 		cancel:      cancel,
@@ -268,6 +275,7 @@ func (s *Service) Observe(libraryID store.LibraryID, root string) Status {
 		retryMax:    s.retryMax,
 		stableAfter: s.stableAfter,
 		warnEvery:   s.warnEvery,
+		rearmGap:    s.rearmGap,
 		ctx:         s.ctx,
 		watched:     map[string]string{},
 		watchedReal: map[string]struct{}{},
@@ -588,6 +596,7 @@ func (s *rootState) recoverOverflow() {
 	go func() {
 		defer s.work.Done()
 		for {
+			walkStart := time.Now()
 			// A directory removed and recreated while events were lost keeps
 			// its old path in watched although the kernel released its
 			// watch, so forget the set and re-arm the whole tree. Adding an
@@ -607,6 +616,14 @@ func (s *rootState) recoverOverflow() {
 			s.mu.Unlock()
 			if !again {
 				break
+			}
+			// Coalesce back-to-back overflows: the repeat walk waits out the
+			// gap since this walk started.
+			if wait := s.rearmGap - time.Since(walkStart); wait > 0 {
+				select {
+				case <-time.After(wait):
+				case <-s.ctx.Done():
+				}
 			}
 		}
 		s.trigger()

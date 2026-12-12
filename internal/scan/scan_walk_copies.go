@@ -117,6 +117,22 @@ func (s *scanWalkState) mergeVerifiedCopies() (unverifiedCopies, error) {
 			file := &s.result.Files[i]
 			file.MediaID = currentOwner(file.MediaID)
 		}
+		// The folded Media are trashed: count the survivor once instead.
+		for loser := range mergedInto {
+			if s.result.seenMedia[loser] {
+				delete(s.result.seenMedia, loser)
+				s.result.MediaImported--
+				if owner := currentOwner(loser); !s.result.seenMedia[owner] {
+					s.result.seenMedia[owner] = true
+					s.result.MediaImported++
+				}
+			}
+			delete(s.result.versionMedia, loser)
+			if s.result.countedVersionMedia[loser] {
+				delete(s.result.countedVersionMedia, loser)
+				s.result.MediaUnmatched--
+			}
+		}
 	}
 	return unverified, s.ctx.Err()
 }

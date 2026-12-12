@@ -120,6 +120,13 @@ type DocumentPublisher interface {
 	PublishDocuments(ctx context.Context, subscription store.Subscription, data []byte, document scrape.FeedDocument) error
 }
 
+// documentAvailability is an optional DocumentPublisher capability: false means
+// the publisher cannot repair this Subscription now (its Library's plugin is
+// unavailable), so a pending body must not force a full feed download.
+type documentAvailability interface {
+	DocumentsAvailable(ctx context.Context, subscription store.Subscription) bool
+}
+
 // SetDocumentPublisher wires the document publisher. Call before polling starts.
 func (p *Poller) SetDocumentPublisher(documents DocumentPublisher) { p.documents = documents }
 
@@ -332,9 +339,13 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	}
 	if documents != nil && (requestETag != "" || requestLastModified != "") {
 		// Older passes could report success while leaving off-feed bodies unpublished.
-		pending, err := p.store.HasUnpublishedSubscriptionDocuments(ctx, subscription.ID)
-		if err != nil {
-			return published, err
+		pending := false
+		if gate, ok := documents.(documentAvailability); !ok || gate.DocumentsAvailable(ctx, subscription) {
+			var err error
+			pending, err = p.store.HasUnpublishedSubscriptionDocuments(ctx, subscription.ID)
+			if err != nil {
+				return published, err
+			}
 		}
 		if pending {
 			requestETag, requestLastModified = "", ""

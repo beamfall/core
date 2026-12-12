@@ -4130,6 +4130,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	var mediaID MediaID
 	var foreignPaths []string
 	var pathConflict bool
+	occupiedPaths := map[string]bool{}
 	for _, part := range ordered {
 		owner, foreign, err := importFingerprintOwnerTx(ctx, tx, part.File)
 		if err != nil {
@@ -4145,13 +4146,14 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 		if occupied {
 			pathConflict = true
+			occupiedPaths[part.File.Path] = true
 			foreignPaths = append(foreignPaths, part.File.Path)
 		} else if mediaID == "" {
 			mediaID = owner
 		}
 	}
 	if len(foreignPaths) > 0 {
-		return Media{}, nil, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
+		return Media{}, nil, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict, occupiedPaths: occupiedPaths}
 	}
 	// A Part edited in place keeps its Media like a single file does
 	// (CORE-0369): the first Part, in order, whose path holds a live file
