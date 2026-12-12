@@ -3940,6 +3940,10 @@
         "kind": "scalar"
       },
       {
+        "name": "lanViewerAutoJoin",
+        "kind": "scalar"
+      },
+      {
         "name": "observabilityEnabled",
         "kind": "scalar"
       },
@@ -66941,6 +66945,10 @@
         "kind": "scalar"
       },
       {
+        "name": "lanViewerAutoJoin",
+        "kind": "scalar"
+      },
+      {
         "name": "observabilityEnabled",
         "kind": "scalar"
       },
@@ -72305,6 +72313,10 @@
         "kind": "scalar"
       },
       {
+        "name": "lanViewerAutoJoin",
+        "kind": "scalar"
+      },
+      {
         "name": "observabilityEnabled",
         "kind": "scalar"
       },
@@ -75430,6 +75442,10 @@
       },
       {
         "name": "eventsRetentionDays",
+        "kind": "scalar"
+      },
+      {
+        "name": "lanViewerAutoJoin",
         "kind": "scalar"
       },
       {
@@ -83250,6 +83266,10 @@
       },
       {
         "name": "eventsRetentionDays",
+        "kind": "scalar"
+      },
+      {
+        "name": "lanViewerAutoJoin",
         "kind": "scalar"
       },
       {

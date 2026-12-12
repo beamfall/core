@@ -228,6 +228,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
     "activityNounItem",
     "media",
   ),
+  "subtitle.remove": label("library", "activityEventSubtitleRemove", "activityNounItem", "media"),
   "channel.delete": label("library", "activityEventChannelDelete"),
   "saved_filter.delete": label("library", "activityEventSavedFilterDelete"),
   "smart_collection.delete": label("library", "activityEventSmartCollectionDelete"),
