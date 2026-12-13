@@ -653,6 +653,44 @@ func readArtworkSlotReservation(ctx context.Context, tx *sql.Tx, plane catalogPl
 	return r, nil
 }
 
+// ArtworkFence is the catalog state an artwork file operation started against:
+// the Media's insert sequence, which a deleted and recreated Media never
+// reuses, and one revision per slot. An undo journal records it so recovery
+// can tell that the Media or a slot moved on (CORE-3751).
+type ArtworkFence struct {
+	MediaSeq      int64             `json:"mediaSeq"`
+	SlotRevisions map[string]string `json:"slotRevisions"`
+}
+
+// ReadArtworkFence reads the fence for a Media across slots. found is false
+// when the Media is in no open catalog (deleted, or in a Sealed Library).
+func (s *Store) ReadArtworkFence(ctx context.Context, mediaID MediaID, slots []string) (fence ArtworkFence, found bool, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return ArtworkFence{}, false, err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
+	if err != nil {
+		return ArtworkFence{}, false, nil
+	}
+	tx, err := plane.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ArtworkFence{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	fence.SlotRevisions = make(map[string]string, len(slots))
+	for _, slot := range slots {
+		r, err := readArtworkSlotReservation(ctx, tx, plane, mediaID, slot)
+		if err != nil {
+			return ArtworkFence{}, false, err
+		}
+		fence.MediaSeq = r.mediaSeq
+		fence.SlotRevisions[slot] = r.revision
+	}
+	return fence, fence.MediaSeq != 0, nil
+}
+
 func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply, publication ArtworkFilePublication, reservation artworkSlotReservation) error {
 	finish, repairFile, publicationID := publication.Finish, publication.NeedsWrite, publication.ID
 	mediaID := apply.MediaID
@@ -1035,6 +1073,47 @@ func (s *Store) AllArtworkCandidateIDs(ctx context.Context) ([]string, error) {
 		ids = append(ids, found...)
 	}
 	return ids, nil
+}
+
+// ArtworkUploadRef names an uploaded artwork candidate by its Media and source.
+type ArtworkUploadRef struct {
+	MediaID   MediaID
+	SourceURL string
+}
+
+// AllArtworkUploadRefs lists every uploaded candidate row, so the artwork
+// service can tell kept upload originals that no row names from live ones
+// (server-internal callers only; sealed Libraries' rows are unreadable here).
+func (s *Store) AllArtworkUploadRefs(ctx context.Context) ([]ArtworkUploadRef, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	var refs []ArtworkUploadRef
+	for _, plane := range s.allCatalogPlanesLocked() {
+		// The prefix holds no LIKE wildcard.
+		rows, err := plane.reader.QueryContext(ctx,
+			`SELECT media_id, source_url FROM artwork_candidate WHERE source_url LIKE ?`,
+			UploadedArtworkSourcePrefix+"%")
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var ref ArtworkUploadRef
+			if err := rows.Scan(&ref.MediaID, &ref.SourceURL); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			refs = append(refs, ref)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return refs, nil
 }
 
 func artworkCandidateIDsFrom(ctx context.Context, reader *sql.DB) ([]string, error) {

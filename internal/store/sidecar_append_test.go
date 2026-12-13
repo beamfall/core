@@ -28,7 +28,7 @@ func TestAddMediaFileSidecarCaptionUpsertsByPath(t *testing.T) {
 	if err := st.AddMediaFileSidecarCaption(ctx, fp, caption); err != nil {
 		t.Fatalf("re-add: %v", err)
 	}
-	got, err := st.MediaFileSidecarCaptions(ctx, fp)
+	got, err := st.MediaFileSidecarCaptions(ctx, "", fp)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}

@@ -568,6 +568,10 @@ func TestRenditionRefusesDolbyVisionProfile5(t *testing.T) {
 	if (Rendition{DoViProfile: 8}).ToneMapUnavailable() {
 		t.Fatal("Dolby Vision profile 8 should tone-map the HDR-compatible base layer")
 	}
+	withDoViP5ToneMapSupport(t, true)
+	if (Rendition{DoViProfile: 5}).ToneMapUnavailable() {
+		t.Fatal("Dolby Vision profile 5 must transcode once the build's own P5 probe passes")
+	}
 }
 
 // TestRenditionAudioCopyArgs asserts the audio-only-transcode rendition copies
@@ -663,6 +667,9 @@ func TestEncodedAudioCodecChannelDomains(t *testing.T) {
 		{"opus", 6, 6, 256, true}, {"opus", 7, 7, 384, true},
 		{"opus", 8, 8, 384, true}, {"opus", 9, 0, 0, false},
 		{"opus", math.MaxInt, 0, 0, false},
+		{"flac", 0, 2, 4608, true}, {"flac", 1, 1, 2304, true},
+		{"flac", 2, 2, 4608, true}, {"flac", 6, 6, 13824, true},
+		{"flac", 9, 0, 0, false},
 	}
 	for _, tc := range tests {
 		name := fmt.Sprintf("%s/%d", tc.codec, tc.channels)

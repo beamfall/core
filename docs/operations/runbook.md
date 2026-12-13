@@ -91,6 +91,16 @@ naming the value that restores it. New agent tokens need `--expires` (at most 90
 profiles in `diagnosticsBundle` stay off unless `BEAMFALL_AGENT_ALLOW_PROFILES=true`. Details:
 [`../api/agents.md`](../api/agents.md).
 
+## Devices joining from the local network
+
+A Viewer device that asks to join from the server's own local network is enrolled at once, with
+no approval, unless you turn **Let devices on this network join as Viewers** off in Console
+settings (CORE-2067; on by default since 2026-12-12). Each such join appears in Activity as a
+device on the local network joining as a Viewer, with its address. Manager requests, remote or
+relayed requests, and requests through an undeclared reverse proxy always wait in the pending
+list. Disabling Viewer pairing codes stops auto-join too. Turn it off on a network you do not
+control, such as a shared building network. Details: [`../api/lan-pairing.md`](../api/lan-pairing.md).
+
 ## Push for followed Subscriptions
 
 Set `BEAMFALL_PUSH_REGISTRATION_ENABLED=true` and restart Core after adding the

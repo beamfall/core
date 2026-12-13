@@ -491,6 +491,17 @@ export function AddLibrary({
               );
             })
           )}
+          {typesReady && !types.failed && choices.length > 0 && (
+            <p className="m-0 text-xs text-muted-foreground">
+              {t("libraryKindsMore")}{" "}
+              <Link
+                to="/console/plugins"
+                className="text-primary underline-offset-2 hover:underline"
+              >
+                {t("openPlugins")}
+              </Link>
+            </p>
+          )}
           {typeError && (
             <p id={typeErrorID} className="m-0 text-xs text-destructive">
               {t("libraryKindRequired")}
@@ -591,6 +602,7 @@ export function AddLibrary({
               draft={draft}
               problems={problems}
               disabled={busy}
+              typeName={displayString(selected.info.displayName, locale)}
               onChange={(fieldName, entry, fieldProblems = []) => {
                 setDraft((current) => ({ ...current, [fieldName]: entry }));
                 setProblems(({ [fieldName]: _cleared, ...rest }) =>

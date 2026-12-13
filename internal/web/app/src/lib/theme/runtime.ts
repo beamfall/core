@@ -4,9 +4,10 @@
 // inline on <html>, so the whole app re-skins without a reload. src/styles/theme.css maps them
 // onto the role names the styles use.
 //
-// Device-local: the light/dark/system choice (and a cached copy of the preset, so the first paint
-// is already themed). The preset itself roams through profile_client_prefs (theme.preset); see
-// src/lib/theme/ThemePrefsSync.tsx.
+// Device-local: the light/dark/system choice, and a cached copy of the Profile's choice (preset,
+// accent and selected saved theme) so the first paint is already themed and an offline device keeps
+// the last resolved theme. The choice itself roams through profile_client_prefs (theme.preset,
+// theme.accent, theme.selected); see src/lib/theme/ThemePrefsSync.tsx.
 
 import {
   basePalettesFromHex,
@@ -22,16 +23,30 @@ import { THEME_BASE_HEX, THEME_DEFAULT_PRESET, THEME_PRESETS } from "./theme.gen
 
 export type SchemePreference = "dark" | "light" | "system";
 
+/** One of the Profile's saved themes (core's themes field): its ID and the document as authored. */
+export interface SavedTheme {
+  id: string;
+  document: string;
+}
+
 export interface Appearance {
   scheme: SchemePreference;
   preset: string;
+  /** An accent seed (#rrggbb) layered over the theme; absent means the theme's own accent. */
+  accent?: string;
+  /** A saved theme shown in place of the preset; absent means the preset. */
+  saved?: SavedTheme;
 }
 
 /**
- * Per-Profile theme keys in profile_client_prefs (ADR-0231 D10). theme.accent is reserved for
- * the accent layer that roams with CORE-1184; this build reads and writes theme.preset only.
+ * Per-Profile theme keys in profile_client_prefs (ADR-0231 D6/D10). theme.preset and theme.accent
+ * are client-owned; theme.selected names one of the Profile's saved themes and core validates it.
  */
-export const THEME_PREF_KEYS = { preset: "theme.preset", accent: "theme.accent" } as const;
+export const THEME_PREF_KEYS = {
+  preset: "theme.preset",
+  accent: "theme.accent",
+  selected: "theme.selected",
+} as const;
 
 export const APPEARANCE_STORAGE_KEY = "beamfall.web.appearance.v1";
 export const SCHEME_PREFERENCES: readonly SchemePreference[] = ["dark", "light", "system"];
@@ -46,6 +61,29 @@ export function isPresetId(value: unknown): value is string {
 const isSchemePreference = (value: unknown): value is SchemePreference =>
   typeof value === "string" && (SCHEME_PREFERENCES as readonly string[]).includes(value);
 
+const ACCENT_PATTERN = /^#[0-9a-f]{6}$/;
+
+/** Whether `value` is an accent seed as stored: a lower-case, opaque #rrggbb. */
+export function isAccent(value: unknown): value is string {
+  return typeof value === "string" && ACCENT_PATTERN.test(value);
+}
+
+function isSavedTheme(value: unknown): value is SavedTheme {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.id === "string" && record.id !== "" && typeof record.document === "string";
+}
+
+/** The `name` a saved theme's document carries, or "" when it has none. */
+export function savedThemeName(document: string): string {
+  try {
+    const name = (JSON.parse(document) as Record<string, unknown> | null)?.name;
+    return typeof name === "string" ? name.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 /** The stored device appearance; unknown or corrupt values fall back field by field. */
 export function loadAppearance(storage: Storage | undefined = safeStorage()): Appearance {
   let raw: unknown = null;
@@ -59,6 +97,10 @@ export function loadAppearance(storage: Storage | undefined = safeStorage()): Ap
   return {
     scheme: isSchemePreference(record.scheme) ? record.scheme : DEFAULT_APPEARANCE.scheme,
     preset: isPresetId(record.preset) ? record.preset : DEFAULT_APPEARANCE.preset,
+    ...(isAccent(record.accent) ? { accent: record.accent } : {}),
+    ...(isSavedTheme(record.saved)
+      ? { saved: { id: record.saved.id, document: record.saved.document } }
+      : {}),
   };
 }
 
@@ -101,23 +143,50 @@ export function presetLayer(id: string): unknown {
   return { schema_version: 3, color_overrides: { dark: preset.dark, light: preset.light } };
 }
 
+/** An accent seed as a theme layer: it claims the accent family of the layers under it. */
+export function accentLayer(accent: string): unknown {
+  return { schema_version: 3, seeds: { accent } };
+}
+
 /**
- * Resolves a preset, or a theme document in its place, with the device's accessibility settings
- * (more contrast, reduced transparency) applied by the resolver.
+ * Resolves a preset, or a theme document in its place, then the accent seed over it, with the
+ * device's accessibility settings (more contrast, reduced transparency) applied by the resolver.
  */
 export function resolveAppearance(source: {
   preset: string;
   document?: unknown;
+  accent?: string;
 }): ResolvedTheme | ThemeRejection {
   const layer = source.document === undefined ? presetLayer(source.preset) : source.document;
+  const layers = isAccent(source.accent) ? [layer, accentLayer(source.accent)] : [layer];
   return resolveTheme(
-    [layer],
+    layers,
     {
       highContrast: matches("(prefers-contrast: more)"),
       reduceTransparency: matches("(prefers-reduced-transparency: reduce)"),
     },
     BASE,
   );
+}
+
+/**
+ * The Profile's theme: its saved theme when one is selected, else its preset, with the accent seed
+ * over either. A saved theme this build cannot read or that the resolver rejects falls back to the
+ * preset, so the screen is never left unthemed.
+ */
+export function resolveProfileTheme(
+  appearance: Omit<Appearance, "scheme">,
+): ResolvedTheme | ThemeRejection {
+  const { preset, accent, saved } = appearance;
+  if (saved) {
+    try {
+      const resolved = resolveAppearance({ preset, accent, document: JSON.parse(saved.document) });
+      if (!isThemeRejection(resolved)) return resolved;
+    } catch {
+      // Not JSON: fall through to the preset.
+    }
+  }
+  return resolveAppearance({ preset, accent });
 }
 
 /** Writes both schemes' resolved roles onto `root` as the --theme-<scheme>-<role> properties. */

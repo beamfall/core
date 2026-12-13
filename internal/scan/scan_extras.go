@@ -23,7 +23,13 @@ var extraFolderNames = map[string]bool{
 	"trailers":    true,
 	"interviews":  true,
 	"shorts":      true,
+	// theme-music holds a title's theme tune (CORE-0398).
+	"theme-music": true,
 }
+
+// themeFileExtensions are the audio extensions a bare "theme" file may carry
+// to be a title's theme music (CORE-0398).
+var themeFileExtensions = map[string]bool{"mp3": true, "m4a": true, "flac": true}
 
 // extraNameSuffixes are the established filename-stem suffixes that mark a
 // single file as an Extra: e.g. "Title-trailer.mkv" or
@@ -74,11 +80,12 @@ type extraMatch struct {
 	suffix     string // the matched filename-stem suffix, if any
 	container  string // the nearest Extras folder holding the file, if any
 	discStream bool   // a disc stream file beside a titled main file
+	theme      bool   // a theme.mp3-style file beside a titled video file
 }
 
 // isExtra reports whether any Extra convention matched.
 func (m extraMatch) isExtra() bool {
-	return m.suffix != "" || m.container != "" || m.discStream
+	return m.suffix != "" || m.container != "" || m.discStream || m.theme
 }
 
 // matchExtraPath is the single classifier behind isExtraPath and
@@ -96,6 +103,7 @@ func matchExtraPath(root, path string) extraMatch {
 	match.container = extraContainerDir(root, path)
 	if !match.isExtra() {
 		match.discStream = strayDiscStream(root, path)
+		match.theme = strayThemeFile(root, path)
 	}
 	return match
 }
@@ -128,6 +136,39 @@ func strayDiscStream(root, path string) bool {
 			continue
 		}
 		if matchExtraPath(root, filepath.Join(dir, name)).suffix == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// strayThemeFile reports whether path is a bare "theme" audio file (theme.mp3,
+// theme.m4a, theme.flac) in a folder strictly below root that also holds a
+// titled video file: a title's theme tune (CORE-0398). A folder with no video
+// keeps it as ordinary Media, so a music Library's "Theme" track is untouched.
+func strayThemeFile(root, path string) bool {
+	if root == "" || !strings.EqualFold(titleFromPath(path), "theme") {
+		return false
+	}
+	if !themeFileExtensions[strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")] {
+		return false
+	}
+	root = filepath.Clean(root)
+	dir := filepath.Clean(filepath.Dir(path))
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || titleFromPath(name) == "" {
+			continue
+		}
+		if videoExtensions[strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")] {
 			return true
 		}
 	}

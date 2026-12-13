@@ -1374,6 +1374,17 @@ func timeMillisString(value time.Time) string {
 	return strconv.FormatInt(timeToMillis(value), 10)
 }
 
+// dateToMillis and millisToDate encode a date field. Unlike timeToMillis, 0 is
+// the epoch, not "no value": a date field is always present (the writers reject
+// a zero time), so 1970-01-01 round-trips.
+func dateToMillis(value time.Time) int64 {
+	return value.UTC().UnixMilli()
+}
+
+func millisToDate(value int64) time.Time {
+	return time.UnixMilli(value).UTC()
+}
+
 func millisToTime(value int64) time.Time {
 	if value == 0 {
 		return time.Time{}

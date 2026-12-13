@@ -18,7 +18,7 @@ export const migrationUnmatchedStrings = {
     unmatchedSelectedMatch: "Selected match",
     unmatchedCreateMedia: "Create Media",
     unmatchedCreateUnavailable: "Create is reserved for no-Media import records.",
-    unmatchedClearQueue: "Clear queue",
+    unmatchedClearQueue: "Hide all records",
     // CORE-2910 — grouped, plain-language Unmatched fix flows.
     unmatchedGroupItems: "{count, plural, one {# item} other {# items}}",
     unmatchedWhyAmbiguous:
@@ -52,10 +52,13 @@ export const migrationUnmatchedStrings = {
       "This source has no catalog to search, so these items cannot be matched here. Rename them so a catalog source finds them, or hide them.",
     unmatchedTruncated: "Showing the first {count} items. Fix or hide some to see the rest.",
     unmatchedHide: "Hide",
-    unmatchedHideAll: "Hide all {count}",
-    unmatchedHideTitle: "Hide these items?",
     unmatchedHideBody:
       "They leave this list but nothing is deleted. The next scan may queue them again.",
+    // CORE-4051 — exits, simpler panel, batch progress, list controls, bulk and keyboard.
+    unmatchedNothingDeleted: "Nothing is deleted",
+    unmatchedListSearch: "Search groups",
+    unmatchedSortLabel: "Sort",
+    unmatchedSortItems: "Most items",
   },
   fr: {
     unmatchedHeading: "Enregistrements non appariés",
@@ -78,7 +81,7 @@ export const migrationUnmatchedStrings = {
     unmatchedSelectedMatch: "Correspondance sélectionnée",
     unmatchedCreateMedia: "Créer un média",
     unmatchedCreateUnavailable: "La création est réservée aux enregistrements d’import sans média.",
-    unmatchedClearQueue: "Vider la file d’attente",
+    unmatchedClearQueue: "Masquer tous les enregistrements",
     unmatchedGroupItems: "{count, plural, one {# élément} other {# éléments}}",
     unmatchedWhyAmbiguous:
       "Plusieurs entrées du catalogue correspondent aussi bien à ce nom, Beamfall n’a donc pas choisi.",
@@ -114,10 +117,13 @@ export const migrationUnmatchedStrings = {
     unmatchedTruncated:
       "Affichage des {count} premiers éléments. Corrigez-en ou masquez-en pour voir la suite.",
     unmatchedHide: "Masquer",
-    unmatchedHideAll: "Tout masquer ({count})",
-    unmatchedHideTitle: "Masquer ces éléments ?",
     unmatchedHideBody:
       "Ils quittent cette liste, mais rien n’est supprimé. La prochaine analyse peut les remettre en file.",
+    // CORE-4051 — exits, simpler panel, batch progress, list controls, bulk and keyboard.
+    unmatchedNothingDeleted: "Rien n’est supprimé",
+    unmatchedListSearch: "Rechercher des groupes",
+    unmatchedSortLabel: "Trier",
+    unmatchedSortItems: "Le plus d’éléments",
   },
   de: {
     unmatchedHeading: "Nicht zugeordnete Datensätze",
@@ -140,7 +146,7 @@ export const migrationUnmatchedStrings = {
     unmatchedSelectedMatch: "Ausgewählte Zuordnung",
     unmatchedCreateMedia: "Medium erstellen",
     unmatchedCreateUnavailable: "Das Erstellen ist Import-Datensätzen ohne Medium vorbehalten.",
-    unmatchedClearQueue: "Warteschlange leeren",
+    unmatchedClearQueue: "Alle Einträge ausblenden",
     unmatchedGroupItems: "{count, plural, one {# Element} other {# Elemente}}",
     unmatchedWhyAmbiguous:
       "Mehrere Katalogeinträge passen gleich gut zu diesem Namen, daher hat Beamfall nicht geraten.",
@@ -175,10 +181,13 @@ export const migrationUnmatchedStrings = {
     unmatchedTruncated:
       "Die ersten {count} Elemente werden angezeigt. Korrigiere oder blende einige aus, um den Rest zu sehen.",
     unmatchedHide: "Ausblenden",
-    unmatchedHideAll: "Alle {count} ausblenden",
-    unmatchedHideTitle: "Diese Elemente ausblenden?",
     unmatchedHideBody:
       "Sie verschwinden aus dieser Liste, gelöscht wird nichts. Der nächste Scan kann sie wieder einreihen.",
+    // CORE-4051 — exits, simpler panel, batch progress, list controls, bulk and keyboard.
+    unmatchedNothingDeleted: "Es wird nichts gelöscht",
+    unmatchedListSearch: "Gruppen durchsuchen",
+    unmatchedSortLabel: "Sortieren",
+    unmatchedSortItems: "Meiste Einträge",
   },
   es: {
     unmatchedHeading: "Registros no coincidentes",
@@ -200,7 +209,7 @@ export const migrationUnmatchedStrings = {
     unmatchedSelectedMatch: "Coincidencia seleccionada",
     unmatchedCreateMedia: "Crear medio",
     unmatchedCreateUnavailable: "Crear está reservado para registros de importación sin medio.",
-    unmatchedClearQueue: "Vaciar la cola",
+    unmatchedClearQueue: "Ocultar todos los registros",
     unmatchedGroupItems: "{count, plural, one {# elemento} other {# elementos}}",
     unmatchedWhyAmbiguous:
       "Varias entradas del catálogo encajan igual de bien con este nombre, así que Beamfall no eligió.",
@@ -235,10 +244,13 @@ export const migrationUnmatchedStrings = {
     unmatchedTruncated:
       "Se muestran los primeros {count} elementos. Corrige u oculta algunos para ver el resto.",
     unmatchedHide: "Ocultar",
-    unmatchedHideAll: "Ocultar los {count}",
-    unmatchedHideTitle: "¿Ocultar estos elementos?",
     unmatchedHideBody:
       "Salen de esta lista, pero no se borra nada. El próximo análisis puede volver a ponerlos en cola.",
+    // CORE-4051 — exits, simpler panel, batch progress, list controls, bulk and keyboard.
+    unmatchedNothingDeleted: "No se elimina nada",
+    unmatchedListSearch: "Buscar grupos",
+    unmatchedSortLabel: "Ordenar",
+    unmatchedSortItems: "Más elementos",
   },
   pt: {
     unmatchedHeading: "Registros não correspondidos",
@@ -260,7 +272,7 @@ export const migrationUnmatchedStrings = {
     unmatchedSelectedMatch: "Correspondência selecionada",
     unmatchedCreateMedia: "Criar mídia",
     unmatchedCreateUnavailable: "Criar é reservado a registros de importação sem mídia.",
-    unmatchedClearQueue: "Limpar a fila",
+    unmatchedClearQueue: "Ocultar todos os registros",
     unmatchedGroupItems: "{count, plural, one {# item} other {# itens}}",
     unmatchedWhyAmbiguous:
       "Várias entradas do catálogo combinam igualmente com este nome, então o Beamfall não escolheu.",
@@ -295,9 +307,12 @@ export const migrationUnmatchedStrings = {
     unmatchedTruncated:
       "Mostrando os primeiros {count} itens. Corrija ou oculte alguns para ver o restante.",
     unmatchedHide: "Ocultar",
-    unmatchedHideAll: "Ocultar todos os {count}",
-    unmatchedHideTitle: "Ocultar estes itens?",
     unmatchedHideBody:
       "Eles saem desta lista, mas nada é excluído. A próxima varredura pode colocá-los na fila de novo.",
+    // CORE-4051 — exits, simpler panel, batch progress, list controls, bulk and keyboard.
+    unmatchedNothingDeleted: "Nada é excluído",
+    unmatchedListSearch: "Pesquisar grupos",
+    unmatchedSortLabel: "Ordenar",
+    unmatchedSortItems: "Mais itens",
   },
 } as const;

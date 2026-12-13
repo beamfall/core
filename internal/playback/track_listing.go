@@ -2,7 +2,10 @@ package playback
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -17,16 +20,35 @@ func muxedCaptionID(suffix string, streamIndex int) string {
 	return fmt.Sprintf("muxed-%s-%d", suffix, streamIndex)
 }
 
+// SidecarKey is the stable identity of a sidecar caption file, derived from its
+// recorded relative path. Unlike the sidecar's position in the path-ordered
+// list, it does not change when another sidecar (for example a downloaded
+// subtitle) is recorded beside it, so a track id or URL an open player holds
+// keeps naming the same file. The leading "k" keeps a key from reading as a
+// legacy numeric index.
+func SidecarKey(relPath string) string {
+	sum := sha256.Sum256([]byte(relPath))
+	return "k" + hex.EncodeToString(sum[:6])
+}
+
+// IsSidecarKey reports whether s has the shape SidecarKey returns.
+func IsSidecarKey(s string) bool {
+	if len(s) != 13 || s[0] != 'k' {
+		return false
+	}
+	return strings.Trim(s[1:], "0123456789abcdef") == ""
+}
+
 // sidecarCaptionID is the caption track id of a sidecar caption file, by its
-// position in the store's full sidecar list for the file.
-func sidecarCaptionID(suffix string, position int) string {
-	return fmt.Sprintf("sidecar-%s-%d", suffix, position)
+// stable key.
+func sidecarCaptionID(suffix, relPath string) string {
+	return fmt.Sprintf("sidecar-%s-%s", suffix, SidecarKey(relPath))
 }
 
 // TrackInventory is the stored stream and sidecar inventory ListTracks reads.
 type TrackInventory interface {
 	MediaFileStreams(ctx context.Context, fingerprint string) ([]store.MediaFileStream, error)
-	MediaFileSidecarCaptions(ctx context.Context, fingerprint string) ([]store.MediaFileSidecarCaption, error)
+	MediaFileSidecarCaptions(ctx context.Context, mediaID store.MediaID, fingerprint string) ([]store.MediaFileSidecarCaption, error)
 	MediaFactsFingerprint(ctx context.Context, id store.MediaID) (fingerprint string, versioned bool, err error)
 }
 
@@ -107,16 +129,16 @@ func ListTracks(ctx context.Context, inv TrackInventory, media store.Media, file
 			})
 		}
 		if primary.ContentFingerprint != "" {
-			sidecars, err := inv.MediaFileSidecarCaptions(ctx, primary.ContentFingerprint)
+			sidecars, err := inv.MediaFileSidecarCaptions(ctx, mediaID, primary.ContentFingerprint)
 			if err != nil {
 				return nil, err
 			}
-			for i, sc := range sidecars {
+			for _, sc := range sidecars {
 				if sc.Kind == store.SidecarKindInteractive {
 					continue
 				}
 				listed.CaptionTracks = append(listed.CaptionTracks, CaptionTrack{
-					ID:       sidecarCaptionID(mainSuffix, i),
+					ID:       sidecarCaptionID(mainSuffix, sc.RelPath),
 					Format:   sc.Format,
 					Language: sc.Language,
 					Forced:   sc.Forced,

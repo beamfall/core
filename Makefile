@@ -1,4 +1,4 @@
-.PHONY: gate gate-linux gate-preflight gate-affected gate-race consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test live-tv-store-policy live-tv-store-policy-blocking image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run dev-plugin-registry orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet release-progress release-feature-gate release-ratchet-record scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-text-expansion-gate web-e2e-responsive web-e2e-rerecord-goldens web-ui-e2e-smoke web-ui-e2e-runner-test ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check compat-matrix-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
+.PHONY: gate gate-linux gate-preflight gate-affected gate-race consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test live-tv-store-policy live-tv-store-policy-blocking image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run dev-plugin-registry orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet release-progress release-feature-gate release-ratchet-record scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-text-expansion-gate web-e2e-responsive web-e2e-rerecord-goldens web-strings-rerecord web-ui-e2e-smoke web-ui-e2e-runner-test ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check compat-matrix-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
 
 # GATE-WEB-E2E-DEDUP-1 / CORE-0977: gate.sh runs web-ui-e2e-smoke exactly once,
 # first, so browser failures fail fast while every check remains under the same
@@ -185,9 +185,17 @@ web-e2e-responsive:
 web-e2e-rerecord-goldens:
 	@script/web-ui-e2e-rerecord-goldens.sh $(ARGS)
 
+# Re-pin the catalog baselines in internal/web/app/src/strings.test.ts after a
+# string change. On a merge conflict in that file, take either side, merge, then
+# run this once instead of hand-editing hashes (CORE-2141).
+web-strings-rerecord:
+	@cd internal/web/app && npm run strings:rerecord
+
 web-ui-e2e-runner-test:
 	@script/web-ui-e2e-runner_test.sh
 	@node script/web-ui-state-coverage_test.mjs
+	@node script/web-ui-e2e-smoke-reporter_test.mjs
+	@script/web-ui-e2e-smoke_test.sh
 
 web-build:
 	@npm --prefix internal/web/app run verify:build
@@ -345,13 +353,16 @@ include tools/gate/targets.mk
 # Deliberately NOT part of default `make gate` (Playwright + a browser download
 # is heavy for the default suite); CI runs it as a separate job. First run with
 # no baselines: `make ui-catalog-record`. See ui-catalog/README.md for CI wiring.
+# The Core Web half is the production-router Playwright catalog, which keeps every
+# ui-catalog/manifest.json Web entry `captured`; the legacy capture.mjs path
+# rewrote the manifest and marked those states `listed` (CORE-4107).
 ui-catalog:
-	@script/ui-catalog.sh capture
+	@script/ui-catalog.sh catalog
 
 # Re-bless the committed baselines from the current renders. The ONLY way a
 # baseline changes — review the new images before committing.
 ui-catalog-record:
-	@script/ui-catalog.sh record
+	@script/ui-catalog.sh catalog-record
 
 APPLE_CATALOG_REPO ?= ../beamfall-apple/ui-catalog
 ANDROID_CATALOG_REPO ?= ../beamfall-android/ui-catalog

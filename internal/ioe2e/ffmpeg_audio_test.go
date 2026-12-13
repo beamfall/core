@@ -252,7 +252,7 @@ func TestExtractSubtitlesToWebVTTJourney(t *testing.T) {
 	}
 	requireNonEmptyFile(t, dst)
 
-	data, err := os.ReadFile(dst)
+	data, err := os.ReadFile(dst) //nolint:gosec // G304: dst is a t.TempDir path the test built
 	if err != nil {
 		t.Fatalf("read sidecar: %v", err)
 	}
@@ -332,6 +332,7 @@ func TestProbeMetadataTagsJourney(t *testing.T) {
 	}
 	r := newRunner(t)
 	dst := filepath.Join(t.TempDir(), "tagged.mp4")
+	// #nosec G204 -- resolved FFmpeg path, fixture input and t.TempDir output.
 	cmd := exec.Command(ffmpegPath, "-v", "error", "-i", fixtures(t).Path("av_basic"),
 		"-map", "0", "-c", "copy", "-metadata", "title=Journey Title", "-y", dst)
 	if out, err := cmd.CombinedOutput(); err != nil {

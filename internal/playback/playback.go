@@ -476,6 +476,11 @@ type CaptionTrack struct {
 	SDH            bool   `json:"sdh,omitempty"`
 	VisualImpaired bool   `json:"visualImpaired,omitempty"`
 	Commentary     bool   `json:"commentary,omitempty"`
+	// Managed marks a subtitle the server downloaded into its managed subtitle
+	// store (CORE-3103) rather than a file beside the media. ManagedName is the
+	// "file" POST /api/media/subtitle-remove takes to remove it (CORE-4481).
+	Managed     bool   `json:"managed,omitempty"`
+	ManagedName string `json:"managedName,omitempty"`
 }
 
 // AudioTrack is one audio stream of the negotiated file as surfaced in
@@ -1511,8 +1516,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	}
 	// A source no full transcode can re-encode (Dolby Vision profile 5, an
 	// unproven tone-map) could never receive a burn, so its styled track keeps
-	// the sidecar and the source keeps any direct-play or remux rung.
-	if ov.styledSubtitleBurnIn && VideoSignalFromStreams(streams).fullTranscodeRefusal(ctx) != "" {
+	// the sidecar and the source keeps any direct-play or remux rung. A
+	// transient refusal (capacity, stream limit) keeps the sidecar too: the
+	// burn could not start now, and direct play with the flattened track beats
+	// an unavailable decision.
+	if ov.styledSubtitleBurnIn &&
+		(VideoSignalFromStreams(streams).fullTranscodeRefusal(ctx) != "" ||
+			s.transcodeRefusal(ctx, scope, media.ID, profile, policy, priority) != "") {
 		ov.styledSubtitleBurnIn = false
 	}
 	// The catalog runtime belongs to the primary Version, and for a multi-Part
@@ -2773,11 +2783,24 @@ func hlsAudioProfile(profile CapabilityProfile, streams []store.MediaFileStream,
 		audio.Codec = "eac3"
 		audio.Channels = 6
 	}
+	if audio.Codec == "aac" {
+		// AAC stays the target whenever the client lists it (or lists nothing);
+		// FLAC and Opus apply only when the client declares them (CORE-1628).
+		switch {
+		case hlsAudioSupportsFLAC(profile, source) && !ov.deniesAudioCodec("flac"):
+			audio.Codec = "flac"
+		case hlsAudioSupportsOpus(profile) && !ov.deniesAudioCodec("opus"):
+			audio.Codec = "opus"
+		}
+	}
 	if ov.MaxAudioChannels > 0 && audio.Channels > ov.MaxAudioChannels {
 		audio.Channels = ov.MaxAudioChannels
 	}
 	if loudnessOK {
-		gain := loudness.GainDB
+		// A positive gain is bounded by the measured true peak so the
+		// normalized stream stays at or under -1 dBTP (CORE-1629). A tag
+		// measurement without a peak reports 0 dBTP, which is the safe side.
+		gain := ffmpeg.PeakSafeGainDB(loudness.GainDB, loudness.TruePeakDBTP)
 		audio.GainDB = &gain
 	}
 	return audio
@@ -2850,6 +2873,37 @@ func hlsAudioSupportsEAC3(profile CapabilityProfile) bool {
 		}
 	}
 	return false
+}
+
+// hlsAudioSupportsFLAC reports whether a lossless source can be transcoded to
+// FLAC for a client that declares it: the client lists flac, and the source is
+// lossless with a known rate at or under 96 kHz, the bound AudioBitrateKbps
+// accounts for. The target stays at most stereo, as the AAC target does.
+func hlsAudioSupportsFLAC(profile CapabilityProfile, source *store.MediaFileStream) bool {
+	if source == nil || !losslessAudioStream(*source) || source.SampleRate <= 0 || source.SampleRate > 96000 {
+		return false
+	}
+	_, ok := hlsDeclaredAudioCap(profile, "flac")
+	return ok
+}
+
+// hlsAudioSupportsOpus reports whether the client declares Opus and does not
+// declare AAC, which stays the preferred stereo target.
+func hlsAudioSupportsOpus(profile CapabilityProfile) bool {
+	if _, aac := hlsDeclaredAudioCap(profile, "aac"); aac {
+		return false
+	}
+	_, ok := hlsDeclaredAudioCap(profile, "opus")
+	return ok
+}
+
+func hlsDeclaredAudioCap(profile CapabilityProfile, codec string) (AudioCodecCap, bool) {
+	for _, cap := range profile.AudioCodecs {
+		if audioCodecFamily(cap.Codec) == codec {
+			return cap, true
+		}
+	}
+	return AudioCodecCap{}, false
 }
 
 func hasAudioStream(streams []store.MediaFileStream) bool {
@@ -3003,10 +3057,12 @@ func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.
 // captionTracksInfo builds the sidecar caption track advertisement for one
 // decided item: one CaptionTrack per recorded CAPTION
 // sidecar, each with a Stream-Token'd WebVTT URL under the media-sidecar target
-// and the language / forced / SDH hints. The URL index is the sidecar's
-// position in the store's relative-path-ordered FULL list (captions and any
-// interactive sidecars alike), which the byte route resolves back to the same
-// row — so an interactive sidecar in the list does not shift a caption's index.
+// and the language / forced / SDH hints. The URL names the sidecar by its
+// path-derived SidecarKey, which the byte route resolves back to the same row
+// in the store's relative-path-ordered list, so recording another sidecar
+// (a downloaded subtitle sorting earlier) does not retarget a URL or track id
+// an open player already holds. Numeric-index URLs minted before keys existed
+// still resolve by position.
 // Interactive sidecars are intentionally NOT surfaced in this
 // caption menu: they are served behind the same Stream Token but their rich UI
 // is a sideload/Mac surface, not the generic caption track menu. Returns nil
@@ -3020,7 +3076,7 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 	if fingerprint == "" {
 		return nil, 0, nil
 	}
-	sidecars, err := s.store.MediaFileSidecarCaptions(ctx, fingerprint)
+	sidecars, err := s.store.MediaFileSidecarCaptions(ctx, grant.MediaID, fingerprint)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -3032,7 +3088,7 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 	var base string
 	var tracks []CaptionTrack
 	unrenderable := 0
-	for i, sc := range sidecars {
+	for _, sc := range sidecars {
 		if sc.Kind == store.SidecarKindInteractive {
 			continue
 		}
@@ -3047,14 +3103,19 @@ func (s *Service) captionTracksInfo(ctx context.Context, grant streamtoken.Grant
 			}
 			base = "/api/media/sidecar/" + token + "/"
 		}
-		tracks = append(tracks, CaptionTrack{
-			ID:       sidecarCaptionID(suffix, i),
-			URL:      fmt.Sprintf("%s%d.%s", base, i, sidecarDeliveryExt(sc.Format, grant.SidecarRawASS)),
+		track := CaptionTrack{
+			ID:       sidecarCaptionID(suffix, sc.RelPath),
+			URL:      fmt.Sprintf("%s%s.%s", base, SidecarKey(sc.RelPath), sidecarDeliveryExt(sc.Format, grant.SidecarRawASS)),
 			Format:   sc.Format,
 			Language: sc.Language,
 			Forced:   sc.Forced,
 			SDH:      sc.SDH,
-		})
+		}
+		if sc.Managed() {
+			track.Managed = true
+			track.ManagedName = sc.RelPath
+		}
+		tracks = append(tracks, track)
 	}
 	return tracks, unrenderable, nil
 }
@@ -3186,8 +3247,9 @@ var aacSampleRates = map[int]bool{
 // all at the source's rate. Restarts seek to a whole AAC frame (CORE-1856),
 // so resumed and seek-restarted encodes carry the same priming and end
 // padding. That holds only for a measured content length, an AAC target, and
-// a rate the encoder takes without resampling. Any other transcode carries no
-// trim rather than a wrong one.
+// a rate the encoder takes without resampling. A stream-copied AAC track
+// carries the source's own trim. Any other transcode carries no trim rather
+// than a wrong one.
 func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAudio ffmpeg.AudioProfile) {
 	source, ok := firstAudioStream(streams)
 	if !ok || source.SampleRate <= 0 {
@@ -3203,6 +3265,15 @@ func stampGapless(choices []StreamChoice, streams []store.MediaFileStream, hlsAu
 			}
 		case choice.Kind == "hls" && strings.HasPrefix(choice.ID, "hls-"):
 			codec := normalizedAudioCodec(hlsAudio.Codec)
+			if codec == "copy" {
+				// A stream-copied AAC track decodes to the source's own packets,
+				// priming and padding included, so the source's trim holds
+				// (CORE-1856). Other copied codecs carry no trim.
+				if !hasVideo && audioCodecFamily(source.Codec) == "aac" && (source.EncoderDelaySamples > 0 || source.EncoderPaddingSamples > 0) {
+					choice.Gapless = &GaplessInfo{SampleRate: source.SampleRate, EncoderDelaySamples: source.EncoderDelaySamples, EncoderPaddingSamples: source.EncoderPaddingSamples}
+				}
+				continue
+			}
 			if hasVideo || source.DecodedSamples <= 0 || (codec != "aac" && codec != "") || !aacSampleRates[source.SampleRate] {
 				continue
 			}
@@ -3663,7 +3734,7 @@ func VideoSignalFromStreams(streams []store.MediaFileStream) VideoSignal {
 
 func (v VideoSignal) NeedsToneMap() bool {
 	switch {
-	case v.DoViProfile == 7 || v.DoViProfile == 8:
+	case v.DoViProfile == 5 || v.DoViProfile == 7 || v.DoViProfile == 8:
 		return true
 	case v.ColorTransfer == "smpte2084" || v.ColorTransfer == "arib-std-b67":
 		return true
@@ -3677,12 +3748,17 @@ func (v VideoSignal) NeedsToneMap() bool {
 // of inheriting whatever FFmpeg happens to sit on the developer's PATH.
 var toneMapSupported = ffmpeg.ToneMapSupportedContext
 
+// toneMapDoViP5Supported gates Dolby Vision profile 5 on the transcoder's own
+// P5 verdict, a variable for the same reason as toneMapSupported.
+var toneMapDoViP5Supported = ffmpeg.ToneMapDoViP5SupportedContext
+
 // FullTranscodeRefusal names why this source cannot be re-encoded at all, or ""
 // when it can. The reason reaches the wire as playbackInfo's `reason`, so a
 // client is told up front instead of discovering it as an opaque mid-playback
 // FFmpeg failure.
 //
-// Dolby Vision profile 5 has no base layer to tone-map. An HDR source on a
+// Dolby Vision profile 5 is refused until the build's own P5 probe passes, as
+// the transcoder refuses it (Rendition.ToneMapRefusal). An HDR source on a
 // build that has not proven it can run Beamfall's tone-map chain is refused for
 // the same reason: the honest outcome of a missing capability is fewer
 // renditions offered, never a rendition with the wrong colors.
@@ -3691,7 +3767,7 @@ func (v VideoSignal) FullTranscodeRefusal() string {
 }
 
 func (v VideoSignal) fullTranscodeRefusal(ctx context.Context) string {
-	if v.DoViProfile == 5 {
+	if v.DoViProfile == 5 && !toneMapDoViP5Supported(ctx) {
 		return ffmpeg.ToneMapRefusalDoViP5
 	}
 	if v.NeedsToneMap() {

@@ -38,9 +38,9 @@ function job(progress: Partial<JobInfo["progress"]>, status = "done"): JobInfo {
 }
 
 describe("initialWizardConfig", () => {
-  it("pre-selects every category and clears inputs", () => {
+  it("pre-selects every offered category (not ratings) and clears inputs", () => {
     const cfg = initialWizardConfig(importer());
-    expect(cfg.selectedCategories).toEqual(["watch-state", "ratings"]);
+    expect(cfg.selectedCategories).toEqual(["watch-state"]);
     expect(cfg.sourcePath).toBe("");
     expect(cfg.profileID).toBe("");
     expect(cfg.libraryID).toBe("");
@@ -49,7 +49,7 @@ describe("initialWizardConfig", () => {
   it("copies the category list (re-run reset is independent of the importer)", () => {
     const imp = importer();
     const cfg = initialWizardConfig(imp);
-    cfg.selectedCategories.pop();
+    cfg.selectedCategories.push("x");
     expect(imp.categories).toEqual(["watch-state", "ratings"]); // unmutated
   });
 });

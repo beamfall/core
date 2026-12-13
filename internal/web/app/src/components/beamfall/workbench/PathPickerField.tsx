@@ -312,7 +312,7 @@ export function PathPickerField({
       : t("pathPickerFoldersStatus", { count: rows.length, path: view.path });
   }
 
-  const canUse = !!node && node.selectable && !blocked && !busy;
+  const canUse = !!node && node.selectable && !blocked && !busy && !failed;
   let footNote = "";
   if (atLocations) footNote = t("pathPickerPickLocation");
   else if (node && !node.selectable && !blocked && node.reasonCode)

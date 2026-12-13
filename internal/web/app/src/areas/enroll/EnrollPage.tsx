@@ -25,7 +25,7 @@ import { AskToJoinPanel, useAskToJoin } from "./AskToJoin";
 import { FormFeedback, normalizePairingCode, PAIRING_CODE_INPUT } from "./AuthShell";
 import { defaultDeviceName } from "./deviceName";
 import { PairingCodeHelp } from "./PairingCodeHelp";
-import { afterEnrollURL } from "./returnTo";
+import { afterEnrollURL, enrollLinkAt } from "./returnTo";
 
 const OIDC_ERROR_KEYS = {
   not_linked: "oidcErrorNotLinked",
@@ -352,7 +352,7 @@ function AdminSignInForm({ deviceName }: { deviceName: string }) {
           <FormFeedback status={status} error={error} errorID={errorID} errorRef={errorRef} />
           {lanUrl && (
             <p className="m-0 text-sm">
-              <a href={lanUrl} className="font-medium underline underline-offset-2">
+              <a href={enrollLinkAt(lanUrl)} className="font-medium underline underline-offset-2">
                 {t("adminSignInOpenAddress", { url: lanUrl })}
               </a>
             </p>

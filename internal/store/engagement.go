@@ -1832,7 +1832,7 @@ func (s *Store) listeningStatsForLocked(ctx context.Context, profileID ProfileID
 	if limit > 50 {
 		limit = 50
 	}
-	startMS, label := listeningPeriodStart(period)
+	startMS, label := listeningPeriodStart(period, s.serverNow())
 
 	plays, err := s.visibleListeningPlaysLocked(ctx, profileID, filter, startMS)
 	if err != nil {
@@ -1935,8 +1935,9 @@ func listeningStatsSourceItemsFrom(stats []ListeningStatsItem, sourceKind string
 	return items
 }
 
-func listeningPeriodStart(period string) (int64, string) {
-	now := time.Now().UTC()
+// listeningPeriodStart resolves "year" against now, the store clock (CORE-0582).
+func listeningPeriodStart(period string, now time.Time) (int64, string) {
+	now = now.UTC()
 	if period == "" || period == "all" {
 		return 0, "all"
 	}

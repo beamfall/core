@@ -574,7 +574,16 @@ func TestOfflinePacksExposesLiveTranscodeProgressAndSpeed(t *testing.T) {
 		done <- err
 	}()
 
-	<-entered
+	// A run that ends before the transcoder is entered reports its own error
+	// instead of burning the package timeout waiting on entered.
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("RunOne returned before entering the transcoder: %v", err)
+	case <-time.After(30 * time.Second):
+		close(release)
+		t.Fatal("transcoder was not entered within 30s")
+	}
 	packs := listOfflinePackBuilds(t, handler)
 	if len(packs) != 1 || packs[0].ID != created.ID || packs[0].State != "building" {
 		close(release)

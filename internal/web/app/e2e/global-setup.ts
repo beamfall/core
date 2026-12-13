@@ -185,10 +185,13 @@ function buildServer(): void {
 // Boot a fresh server with a known admin password and dev seed. Returns the pid
 // and data dir for teardown. Throws if it never binds.
 async function bootServer(baseURL: string): Promise<{ pid: number; dataDir: string }> {
-  if (smokeGate && (await waitForServer(baseURL, 500))) {
+  // Full runs too (CORE-0855): readiness accepts any HTTP response, so a peer
+  // worktree's server on this port would otherwise be tested as ours. Never stop
+  // the other process; set BEAMFALL_E2E_URL to test an external server on purpose.
+  if (await waitForServer(baseURL, 500)) {
     throw new Error(
-      `[e2e] smoke gate refuses to reuse an existing server at ${baseURL}; ` +
-        "stop that process or choose a free E2E_PORT before running make web-e2e",
+      `[e2e] refusing to self-boot over an existing server at ${baseURL}; ` +
+        "stop that process or choose a free E2E_PORT, or set BEAMFALL_E2E_URL to use it deliberately",
     );
   }
   buildServer();

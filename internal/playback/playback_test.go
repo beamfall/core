@@ -1002,18 +1002,84 @@ func TestInfoSurfacesSidecarCaptionTracks(t *testing.T) {
 	if sdh.Language != "es" || !sdh.SDH || sdh.Format != "vtt" {
 		t.Fatalf("track[1] = %+v, want es/sdh/vtt", sdh)
 	}
+	relPaths := []string{"movie.en.forced.srt", "movie.es.sdh.vtt"}
 	for i, track := range resp.CaptionTracks {
-		if !strings.HasPrefix(track.URL, "/api/media/sidecar/") || !strings.HasSuffix(track.URL, fmt.Sprintf("/%d.vtt", i)) {
-			t.Fatalf("track[%d].URL = %q, want token-bearing sidecar URL ending /%d.vtt", i, track.URL, i)
+		wantSuffix := "/" + SidecarKey(relPaths[i]) + ".vtt"
+		if !strings.HasPrefix(track.URL, "/api/media/sidecar/") || !strings.HasSuffix(track.URL, wantSuffix) {
+			t.Fatalf("track[%d].URL = %q, want token-bearing sidecar URL ending %s", i, track.URL, wantSuffix)
+		}
+		if want := "sidecar-main-" + SidecarKey(relPaths[i]); track.ID != want {
+			t.Fatalf("track[%d].ID = %q, want %q", i, track.ID, want)
 		}
 	}
 	// The embedded token is sidecar-target only.
-	token := strings.TrimSuffix(strings.TrimPrefix(resp.CaptionTracks[0].URL, "/api/media/sidecar/"), "/0.vtt")
+	token := strings.TrimSuffix(strings.TrimPrefix(resp.CaptionTracks[0].URL, "/api/media/sidecar/"), "/"+SidecarKey(relPaths[0])+".vtt")
 	if _, err := tokens.UnverifiedGrant(token, streamtoken.TargetMediaSidecar); err != nil {
 		t.Fatalf("sidecar token did not verify for the sidecar target: %v", err)
 	}
 	if _, err := tokens.UnverifiedGrant(token, streamtoken.TargetMediaDirect); err == nil {
 		t.Fatal("sidecar token verified for the direct target")
+	}
+}
+
+// TestInfoMarksManagedCaptionTracks asserts a subtitle downloaded into the
+// managed subtitle store is advertised as managed, with the name
+// POST /api/media/subtitle-remove takes, and a scanned sidecar is not
+// (CORE-4481).
+func TestInfoMarksManagedCaptionTracks(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "movie.mkv")
+	if err := os.WriteFile(path, []byte("movie bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := "sha256:managedcaptiontest"
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:          "library-local",
+		Path:               path,
+		Title:              "movie",
+		Container:          "mkv",
+		Codec:              "h264",
+		ContentFingerprint: fingerprint,
+		Sidecars:           []store.MediaFileSidecarCaption{{RelPath: "movie.en.srt", Format: "srt", Language: "en"}},
+	})
+	if err != nil {
+		t.Fatalf("ImportMediaFile: %v", err)
+	}
+	const managedName = "managed/0123456789abcdef0123456789abcdef.srt"
+	if err := st.AddManagedSidecarCaption(ctx, "library-local", fingerprint, store.MediaFileSidecarCaption{
+		RelPath: managedName, Format: "srt", Language: "fr",
+	}); err != nil {
+		t.Fatalf("AddManagedSidecarCaption: %v", err)
+	}
+	scope, err := auth.NewService(st).Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(100, 0).UTC()
+	tokens := streamtoken.NewService([]byte("test-token-key"), func() time.Time { return now })
+	resp, err := NewService(st, tokens, func() time.Time { return now }).Info(ctx, scope, InfoRequest{
+		MediaID: string(media.ID),
+		CapabilityProfile: CapabilityProfile{
+			Client:          "beamfall-web",
+			Containers:      []string{"mkv", "mp4"},
+			DirectCodecs:    []string{"h264"},
+			SubtitleFormats: []string{"srt", "webvtt"},
+			DownstreamAudio: "stereo",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Info returned error: %v", err)
+	}
+	byLanguage := map[string]CaptionTrack{}
+	for _, track := range resp.CaptionTracks {
+		byLanguage[track.Language] = track
+	}
+	if got := byLanguage["fr"]; !got.Managed || got.ManagedName != managedName {
+		t.Fatalf("managed track = %+v, want managed with name %q", got, managedName)
+	}
+	if got := byLanguage["en"]; got.Managed || got.ManagedName != "" || got.Format != "srt" {
+		t.Fatalf("scanned track = %+v, want an unmanaged srt", got)
 	}
 }
 
@@ -1061,8 +1127,8 @@ func TestInfoASSDeliveryByProfileCapability(t *testing.T) {
 		wantSuffix      string
 		wantRawASS      bool
 	}{
-		{"libass profile", []string{"srt", "webvtt", "ass"}, "/0.ass", true},
-		{"non-libass profile", []string{"srt", "webvtt"}, "/0.vtt", false},
+		{"libass profile", []string{"srt", "webvtt", "ass"}, "/" + SidecarKey("movie.en.ass") + ".ass", true},
+		{"non-libass profile", []string{"srt", "webvtt"}, "/" + SidecarKey("movie.en.ass") + ".vtt", false},
 	} {
 		profile := base
 		profile.SubtitleFormats = tc.subtitleFormats

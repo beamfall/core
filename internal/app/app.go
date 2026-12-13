@@ -379,7 +379,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	jobWake := newJobWake()
 	st.SetJobEnqueueObserver(jobWake.notify)
-	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles)
+	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles,
+		ScrobbleCredentialRefOption(hooks.ScrobbleAdapters))
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -595,6 +596,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		// stored cap still wins below.
 		cfg.TranscodeCap = ffmpeg.DefaultTranscodeCap(selected)
 		softwareTranscodeCap = ffmpeg.DefaultTranscodeCap("")
+		if reason := ffmpeg.NVENCUnavailableReason(probe); reason != "" {
+			logger.Warn("hardware acceleration probe: NVENC unavailable", "reason", reason)
+		}
 		if cfg.HardwareAcceleration.SoftwareOnly() {
 			logger.Info("hardware acceleration probe: none verified, using software transcode")
 		} else {
@@ -826,13 +830,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return result, err
 	})
 	jobRegistry.Register(hydrationTagBackfillKind, governedSweep(resourceGovernor, logger, hydrationTagBackfillHandler(st, metadataHydrators, ffmpegRunner, logger)))
-	jobRegistry.Register(retentionSweepJobKind, retentionSweepHandler(st, artworkService, logger))
+	// The managed subtitle store exists once the media handler is built; the
+	// retention sweep and the Media purge observer reach it through this holder.
+	managedSubtitles := &managedSubtitleMaintenance{}
+	jobRegistry.Register(retentionSweepJobKind, retentionSweepHandler(st, artworkService, managedSubtitles, logger))
 	// Subtitle offset-nudge sweep. Nudge rows are keyed on a
 	// subtitle track's byte fingerprint, so a row whose track no longer exists can
 	// never match a lookup again; without this sweep they accumulate for the life
 	// of the install. The sweep hashes the live sidecar inventory and deletes only
 	// old rows whose fingerprint is no longer reachable.
-	jobRegistry.Register(jobs.SubtitleOffsetPruneJobKind, jobs.SubtitleOffsetPruneHandler(st, subtitleSidecarGuard{}, time.Now))
+	jobRegistry.Register(jobs.SubtitleOffsetPruneJobKind, jobs.SubtitleOffsetPruneHandler(st, subtitleSidecarGuard{}, mediahttp.ManagedSubtitleRoot(managedSubtitleDir(cfg.DataDir)), time.Now))
 	jobRegistry.Register(eventsCompactionJobKind, eventsCompactionHandler(st, logger))
 	jobRegistry.Register(databaseBackupJobKind, databaseBackupHandler(st, cfg.DataDir, filepath.Join(cfg.DataDir, "backups"), func() store.EncryptedLibraryDBCipher {
 		if encryptedBackupCipher == nil {
@@ -1080,9 +1087,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	managedSubtitles.handler.Store(mediaHTTP)
 	mediaHTTP.SetSelectors(partSelectors)
 	mediaHTTP.SetAssets(assetService)
 	mediaHTTP.SetSubtitles(ffmpegRunner, filepath.Join(cfg.DataDir, "subtitles"))
+	// Downloaded subtitles that cannot sit beside the media (a read-only share,
+	// a Custodial or Encrypted Library) live here (CORE-3103).
+	mediaHTTP.SetManagedSubtitles(managedSubtitleDir(cfg.DataDir))
 	// Bounded RAM hot-segment fan-out cache: only enabled when the
 	// operator sets a positive budget; otherwise every precomputed segment stays
 	// disk-served. Playlists are never RAM-cached; Stream Token + Reveal checks
@@ -1287,7 +1298,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// references (CORE-2193). A purge that committed before a crash or a failed
 	// teardown is finished now, before its keys are reported as orphans.
 	st.SetEncryptedLibraryKeyEraser(libraryKeyEraser{manager: libEncryptManager})
-	st.SetEncryptedLibraryDerivativePurgers(mediaHTTP, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}, encryptedAssetPurger{assets: assetService, libraries: st, logger: logger})
+	// Its managed downloaded subtitles go too (CORE-3103); the rewrap keeps
+	// those, so that purger is installed here only.
+	// Members whose Media was deleted before a crash are removed before
+	// serving instead of waiting for the first retention sweep. Failure is
+	// logged and never fatal.
+	managedSubtitles.sweep(ctx, logger)
+	st.SetEncryptedLibraryDerivativePurgers(mediaHTTP, managedSubtitlePurger{subtitles: mediaHTTP}, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}, encryptedAssetPurger{assets: assetService, libraries: st, logger: logger})
 	if err := st.CompletePendingLibraryPurges(ctx); err != nil {
 		logger.Warn("encrypted-library purge teardown incomplete; the retention sweep retries it", "error", err)
 	}
@@ -1398,6 +1415,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := artworkService.RecoverArtworkPublications(ctx); err != nil {
 		return nil, fmt.Errorf("recovering artwork publications: %w", err)
 	}
+	// An interrupted upload keep leaves an undo record; settle it before
+	// serving, removing an original no candidate row names (CORE-3751).
+	if liveCandidates, err := st.AllArtworkCandidateIDs(ctx); err != nil {
+		return nil, fmt.Errorf("listing artwork candidates for upload undo: %w", err)
+	} else if removed, err := artworkService.RecoverUploadUndo(ctx, liveCandidates); err != nil {
+		slog.Warn("upload undo recovery incomplete", "removed", removed, "error", err)
+	}
 	// Auto-unseal at boot: each auto-mode encrypted Library is
 	// unsealed via its KEK; passphrase-mode Libraries stay Sealed until the
 	// operator unseals them (absent from search/Sources, like Reveal-filtering).
@@ -1439,7 +1463,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
 	}
 	graphPushRegistrar := pushRegistrarAdapter{
-		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
+		registrar: newPushRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled, pushDispatcher),
 		webPush:   webPush,
 	}
 	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
@@ -1630,7 +1654,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		ArtworkCandidateFetcher:      scrapeEngine,
 		ArtworkCandidateImporter:     artworkService,
 		ScanObserver:                 scanObserverAdapter{service: watcherService},
-		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders, skipDetection: skipDetection},
+		LibraryMutationObserver:      libraryMutationObserver{store: st, managedSubtitles: managedSubtitles, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders, skipDetection: skipDetection},
 		ScheduleUpdater:              scheduleService,
 		JobRunner:                    jobRegistry,
 		PlaybackCache:                graphPlaybackCache,
@@ -1664,6 +1688,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		EncryptedLibraryDBLifecycle:  hydrationBackfillOnUnseal{encryptedLibraryDBLifecycle: st, backfill: backfillHydration},
 		EncryptedGeneratedAssets:     assetService,
 		EncryptedArtwork:             artworkService,
+		EncryptedManagedSubtitles:    mediaHTTP,
 		EncryptedDerivativePurgers:   []graph.EncryptedDerivativePurger{mediaHTTP, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}},
 		ExtensionPusher:              extensionPusher,
 		AccessRequestPusher:          accessRequestPusher,
@@ -1704,9 +1729,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		// (CORE-4017).
 		graphHandler.SetLibraryMediaDir(filepath.Join(cfg.DataDir, "library-media"))
 	}
-	// Setup credential fields keep the feed directory's key pair rule: both
-	// halves are entered together (CORE-4277).
-	graphHandler.SetSetupCredentialPairs(podcastIndexCredentialPairs)
+	// Setup credential fields keep the feed directory's and each scrobble
+	// adapter's key pair rule: both halves are entered together (CORE-4277,
+	// CORE-4278).
+	graphHandler.SetSetupCredentialPairs(setupCredentialPairs(hooks.ScrobbleAdapters))
 	graphHandler.SetAgentAccess(agentAccess, cfg.AgentAllowProfiles)
 	if lh := activeLibrarySetupHooks(executablePlugins, hooks.LibrarySetupHooks); len(lh) > 0 {
 		graphHandler.SetLibrarySetupHooks(lh)
@@ -1757,10 +1783,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// operator's persisted Workflow toggle overrides so a flipped capability is
 	// reflected. A read error degrades to the compiled-in default rather than
 	// failing boot.
-	capabilityOverrides, _ := st.CapabilityStates(ctx)
-	capabilityReport := capabilities.CurrentWithOverrides(capabilityOverrides)
-	srv.SetCapabilities(capabilityReport.Capabilities)
-	srv.SetSourceOfferURL(capabilityReport.CorrespondingSourceOfferURL)
+	publishCapabilities(ctx, st, srv)
+	graphHandler.SetCapabilityRepublisher(func(ctx context.Context) {
+		publishCapabilities(ctx, st, srv)
+	})
 	srv.SetPublicMetrics(cfg.PublicMetrics)
 	// GCR-012-H: /metrics admission cannot rest on the peer address, because the
 	// default bind is loopback and a same-host reverse proxy presents a loopback
@@ -3354,7 +3380,7 @@ func trashDisabledConfirmationRequired(skipped bool, err error) bool {
 // trash entries past the window (hard invariant 6 — destruction stays
 // recoverable until then), then Entities orphaned by purged Media, plus their
 // artwork files. Failures are logged, never fatal.
-func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Service, logger *slog.Logger) {
+func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Service, managedSubtitles *managedSubtitleMaintenance, logger *slog.Logger) {
 	if resolved, skippedBlank, err := st.ReconcileSubscriptionSeenEntries(ctx); err != nil {
 		logger.Warn("subscription seen-entry reconciliation failed", "error", err)
 	} else {
@@ -3395,6 +3421,7 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 	// Purged Media take their generated artwork with them, a failure part-way
 	// included (CORE-1281).
 	removePurgedMediaArtwork(ctx, st, art, logger, purged)
+	managedSubtitles.sweep(ctx, logger)
 	if trashDisabledConfirmationRequired(skipped, err) {
 		trashPurgeSkipped = true
 		logger.Info("trash purge skipped: confirmation required", "reason", "trash disabled", "skips", st.TrashDisabledSweepSkips())
@@ -3445,6 +3472,15 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 	} else if removed > 0 {
 		logger.Info("candidate preview cache reconciled", "directories", removed)
 	}
+	// Kept upload originals no candidate row names are the leftovers of
+	// rolled-back uploads (CORE-2941).
+	if refs, err := st.AllArtworkUploadRefs(ctx); err != nil {
+		logger.Warn("uploaded artwork original sweep failed", "error", err)
+	} else if removed, err := art.SweepUploadedOriginals(refs, artwork.UploadedOriginalSweepGrace, time.Now()); err != nil {
+		logger.Warn("uploaded artwork original sweep failed", "error", err)
+	} else if removed > 0 {
+		logger.Info("uploaded artwork originals swept", "files", removed)
+	}
 	if !trashPurgeSkipped {
 		orphans, err := st.PurgeOrphanEntities(ctx)
 		if err != nil {
@@ -3462,9 +3498,9 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 	}
 }
 
-func retentionSweepHandler(st *store.Store, art *artwork.Service, logger *slog.Logger) jobs.Handler {
+func retentionSweepHandler(st *store.Store, art *artwork.Service, managedSubtitles *managedSubtitleMaintenance, logger *slog.Logger) jobs.Handler {
 	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
-		runRetentionPurge(ctx, st, art, logger)
+		runRetentionPurge(ctx, st, art, managedSubtitles, logger)
 		return jobs.Result{}, nil
 	}
 }
@@ -3531,10 +3567,14 @@ func enqueueArtworkSweep(ctx context.Context, st *store.Store, logger *slog.Logg
 // — no core schema for the volatile delivery state (invariant #3). Outbound
 // requests use a timeout-bounded client that refuses origin-changing redirects,
 // wrapped by scrobble.LoadAdapters with each adapter's declared-endpoint
-// allowlist so an adapter cannot dispatch outside its declared origins.
+// allowlist so an adapter cannot dispatch outside its declared origins. An
+// active plugin's hook whose service the file does not list activates from the
+// operator app credentials saved as that plugin's server setup credentials
+// instead (CORE-4278), through the same origin allowlist.
 func buildScrobbleDispatcher(cfg config.Config, st *store.Store, logger *slog.Logger, plugins *plugin.Registry, hooks []ScrobbleAdapterHook) (*scrobble.Dispatcher, error) {
 	registry := map[scrobble.Service]scrobble.AdapterFactory{}
 	inactive := map[scrobble.Service]bool{}
+	var setup []scrobbleSetupAdapter
 	for _, hook := range hooks {
 		if hook.Service == "" || hook.Factory == nil {
 			continue
@@ -3544,6 +3584,9 @@ func buildScrobbleDispatcher(cfg config.Config, st *store.Store, logger *slog.Lo
 		}
 		if _, ok := activeBundle(plugins, hook.PluginID); ok {
 			registry[hook.Service] = hook.Factory
+			refs := hook.SetupRefs
+			refs.Service, refs.BaseURL = hook.Service, ""
+			setup = append(setup, scrobbleSetupAdapter{pluginID: plugin.ID(hook.PluginID), refs: refs, factory: hook.Factory})
 			continue
 		}
 		service := hook.Service
@@ -3552,7 +3595,7 @@ func buildScrobbleDispatcher(cfg config.Config, st *store.Store, logger *slog.Lo
 		}
 		inactive[service] = true
 	}
-	return buildScrobbleDispatcherWithRegistryAndInactive(cfg, st, logger, newScrobbleHTTPClient(), registry, inactive)
+	return buildScrobbleDispatcherWithSetupAdapters(cfg, st, logger, newScrobbleHTTPClient(), registry, inactive, setup)
 }
 
 func newScrobbleHTTPClient() *http.Client {
@@ -3578,19 +3621,28 @@ func buildScrobbleDispatcherWithRegistry(cfg config.Config, st *store.Store, log
 }
 
 func buildScrobbleDispatcherWithRegistryAndInactive(cfg config.Config, st *store.Store, logger *slog.Logger, client scrobble.Doer, registry map[scrobble.Service]scrobble.AdapterFactory, inactive map[scrobble.Service]bool) (*scrobble.Dispatcher, error) {
+	return buildScrobbleDispatcherWithSetupAdapters(cfg, st, logger, client, registry, inactive, nil)
+}
+
+func buildScrobbleDispatcherWithSetupAdapters(cfg config.Config, st *store.Store, logger *slog.Logger, client scrobble.Doer, registry map[scrobble.Service]scrobble.AdapterFactory, inactive map[scrobble.Service]bool, setup []scrobbleSetupAdapter) (*scrobble.Dispatcher, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	secrets := secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}
 	adapters, scrobbleCfg, err := scrobble.LoadAdapters(
 		filepath.Join(cfg.DataDir, "scrobble-adapters.json"), secrets, client, registry)
 	if err != nil {
 		return nil, fmt.Errorf("scrobble dispatcher: %w", err)
 	}
+	listed := make(map[scrobble.Service]bool, len(adapters))
 	active := adapters[:0]
 	for _, adapter := range adapters {
+		listed[adapter.Service()] = true
 		if !inactive[adapter.Service()] {
 			active = append(active, adapter)
 		}
 	}
-	adapters = active
+	adapters = append(active, buildScrobbleSetupAdapters(secrets, client, listed, setup, logger)...)
 	if len(adapters) == 0 {
 		return nil, nil // dormant: no adapters activated
 	}
@@ -5433,14 +5485,20 @@ func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifie
 	if err != nil {
 		return nil, err
 	}
-	apple, err := offlinepack.NewAppleAppAttestVerifier(offlinepack.AppleAppAttestOptions{
-		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
-		AllowedAppIDs:    appleAllowedAppIDs(),
-	})
+	apple, err := offlinepack.NewAppleAppAttestVerifier(appleAppAttestOptions(logger))
 	if err != nil {
 		return nil, err
 	}
 	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
+}
+
+// appleAppAttestOptions is the verifier configuration the server builds from
+// its environment: no default allowlist, so an unconfigured server fails closed.
+func appleAppAttestOptions(logger *slog.Logger) offlinepack.AppleAppAttestOptions {
+	return offlinepack.AppleAppAttestOptions{
+		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
+		AllowedAppIDs:    appleAllowedAppIDs(),
+	}
 }
 
 func emulatorAttestationAllowed(releaseVersion string, logger *slog.Logger) bool {
@@ -5496,14 +5554,15 @@ func envEnabled(name string) bool {
 }
 
 type libraryMutationObserver struct {
-	store      *store.Store
-	watcher    *watcher.Service
-	schedule   *schedulepkg.Service
-	precompute *libraryPrecomputeSchedules
-	artwork    *artwork.Service
-	wake       *jobWake
-	logger     *slog.Logger
-	liveGuide  liveGuideProviders
+	store            *store.Store
+	managedSubtitles *managedSubtitleMaintenance
+	watcher          *watcher.Service
+	schedule         *schedulepkg.Service
+	precompute       *libraryPrecomputeSchedules
+	artwork          *artwork.Service
+	wake             *jobWake
+	logger           *slog.Logger
+	liveGuide        liveGuideProviders
 	// skipDetection queues the skip-detect sweep when detection is turned on.
 	skipDetection *skipDetectionJobs
 }
@@ -5613,6 +5672,7 @@ func (o libraryMutationObserver) LibraryPurged(ctx context.Context, purge store.
 // (CORE-1281).
 func (o libraryMutationObserver) MediaPurged(ctx context.Context, ids []store.MediaID) {
 	removePurgedMediaArtwork(ctx, o.store, o.artwork, o.logger, ids)
+	o.managedSubtitles.sweep(ctx, o.logger)
 }
 
 // removePurgedMediaArtwork deletes the server-generated artwork directory of
@@ -5680,6 +5740,58 @@ func transcodeCapSource(stored store.TranscodeConfig, envCap int) string {
 	default:
 		return "automatic"
 	}
+}
+
+// managedSubtitleDir is the managed subtitle store root under the data
+// directory (CORE-3103).
+func managedSubtitleDir(dataDir string) string {
+	return filepath.Join(dataDir, "managed-subtitles")
+}
+
+// managedSubtitleMaintenance keeps the managed subtitle store in step with the
+// catalog (CORE-4480): it sweeps members whose Media was deleted. A plaintext
+// member of a Library that became Encrypted is sealed at its next unseal, not
+// here (SealEncryptedArtwork). The handler is set once the media handler is
+// built; until then, and on a nil receiver, the sweep is a no-op.
+type managedSubtitleMaintenance struct {
+	handler atomic.Pointer[mediahttp.Handler]
+}
+
+// sweep logs a failed sweep; the next Media purge or retention sweep retries it.
+func (m *managedSubtitleMaintenance) sweep(ctx context.Context, logger *slog.Logger) {
+	if m == nil {
+		return
+	}
+	h := m.handler.Load()
+	if h == nil {
+		return
+	}
+	if err := h.SweepManagedSubtitles(ctx); err != nil {
+		logger.Warn("managed subtitle sweep failed", "error", err)
+	}
+}
+
+// managedSubtitlePurger removes a purged Library's managed downloaded
+// subtitles (CORE-3103). It is a Library-purge seam only: the DEK rewrap
+// rewraps those members instead of dropping them.
+type managedSubtitlePurger struct {
+	subtitles *mediahttp.Handler
+}
+
+func (p managedSubtitlePurger) PurgeEncryptedDerivatives(ctx context.Context, libraryID store.LibraryID) error {
+	return p.subtitles.PurgeManagedSubtitles(ctx, libraryID)
+}
+
+// publishCapabilities derives the advertised capabilities from the operator's
+// persisted Workflow toggles and publishes them into srv: /health, the
+// corresponding-source offer and the client-compat policy. Boot and every
+// operator flip use it, so one derivation feeds both. A read error degrades to
+// the compiled-in default rather than failing.
+func publishCapabilities(ctx context.Context, st *store.Store, srv *server.Server) {
+	overrides, _ := st.CapabilityStates(ctx)
+	report := capabilities.CurrentWithOverrides(overrides)
+	srv.SetCapabilities(report.Capabilities)
+	srv.SetSourceOfferURL(report.CorrespondingSourceOfferURL)
 }
 
 // designateDevelopmentSeedOwner makes the development seed's adult Profile the

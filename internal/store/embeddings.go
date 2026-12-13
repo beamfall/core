@@ -504,15 +504,26 @@ func (s *Store) RecommendFromEngagement(ctx context.Context, profileID ProfileID
 	if len(seedVectors) == 0 {
 		return []SemanticResult{}, nil // no embeddings yet (pre-ENR-1) → graceful empty
 	}
+	// Seeds of mixed dimensionality cannot combine: keep the dimensionality
+	// with the most seed weight (ties go to the smaller one), and sum in ID
+	// order so the result never depends on map iteration order.
+	slices.Sort(seedIDs)
+	dimWeight := map[int]float64{}
+	for id, v := range seedVectors {
+		dimWeight[len(v)] += float64(seedWeights[id])
+	}
 	var dims int
-	for _, v := range seedVectors {
-		dims = len(v)
-		break
+	var bestWeight float64
+	for d, w := range dimWeight {
+		if w > bestWeight || w == bestWeight && d < dims {
+			dims, bestWeight = d, w
+		}
 	}
 	centroid := make([]float64, dims)
 	var combined bool
-	for id, vec := range seedVectors {
-		if len(vec) != dims {
+	for _, id := range seedIDs {
+		vec, ok := seedVectors[id]
+		if !ok || len(vec) != dims {
 			continue // mixed-dimension seeds are not combinable; skip the odd one
 		}
 		w := float64(seedWeights[id])

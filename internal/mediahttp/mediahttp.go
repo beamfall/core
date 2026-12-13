@@ -40,20 +40,24 @@ type Handler struct {
 	providerSubtitles     *ProviderSubtitleFetcher
 	subtitles             SubtitleConverter
 	subtitleDir           string
-	subtitleJobs          subtitleJobs
-	subtitleWait          time.Duration
-	encryptedSubtitles    EncryptedSubtitleExtractor
-	encryptedObjects      EncryptedObjectWriter
-	hotSegments           *hotSegmentCache
-	sealed                SealedPredicate
-	liveRevocation        func(store.LibraryID) <-chan struct{}
-	encryptedBytes        EncryptedByteDecryptor
-	mediaResolver         func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
-	subtitleSearch        SubtitleSearcher
-	selectors             *playback.SelectorService
-	proxyArchiveRoot      string
-	renditionUseMu        sync.Mutex
-	renditionUseAt        map[store.PlaybackRenditionID]time.Time
+	managedSubtitleDir    string
+	// managedSubtitleMu keeps a download's member write and row record atomic
+	// against the sweeps, which delete members that no row names.
+	managedSubtitleMu  sync.RWMutex
+	subtitleJobs       subtitleJobs
+	subtitleWait       time.Duration
+	encryptedSubtitles EncryptedSubtitleExtractor
+	encryptedObjects   EncryptedObjectWriter
+	hotSegments        *hotSegmentCache
+	sealed             SealedPredicate
+	liveRevocation     func(store.LibraryID) <-chan struct{}
+	encryptedBytes     EncryptedByteDecryptor
+	mediaResolver      func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
+	subtitleSearch     SubtitleSearcher
+	selectors          *playback.SelectorService
+	proxyArchiveRoot   string
+	renditionUseMu     sync.Mutex
+	renditionUseAt     map[store.PlaybackRenditionID]time.Time
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -761,10 +765,37 @@ func parseSidecarName(name string) (index int, ext string, ok bool) {
 	return 0, "", false
 }
 
+// parseSidecarTrackName parses a sidecar request name: "<key>.<ext>" with the
+// path-derived playback.SidecarKey (key set, index -1), or the legacy
+// "<index>.<ext>" positional form (key empty).
+func parseSidecarTrackName(name string) (index int, key, ext string, ok bool) {
+	if i, e, ok := parseSidecarName(name); ok {
+		return i, "", e, true
+	}
+	for _, candidate := range []string{"vtt", "ass"} {
+		if base, cut := strings.CutSuffix(name, "."+candidate); cut && playback.IsSidecarKey(base) {
+			return -1, base, candidate, true
+		}
+	}
+	return 0, "", "", false
+}
+
+// sidecarIndexByKey returns the position of the sidecar whose SidecarKey is key,
+// or -1.
+func sidecarIndexByKey(captions []store.MediaFileSidecarCaption, key string) int {
+	for i, c := range captions {
+		if playback.SidecarKey(c.RelPath) == key {
+			return i
+		}
+	}
+	return -1
+}
+
 // Sidecars serves a sidecar caption track as WebVTT for a signed token URL.
-// The path is /api/media/sidecar/<token>/<index>.vtt
-// where index is the 0-based position of the sidecar in the media file's
-// recorded sidecar list (ordered by relative path). Unlike Subtitles — which
+// The path is /api/media/sidecar/<token>/<key>.vtt
+// where key is the sidecar's path-derived playback.SidecarKey, stable when other
+// sidecars are recorded (a legacy 0-based position in the media file's recorded
+// sidecar list, ordered by relative path, still resolves). Unlike Subtitles — which
 // extracts a MUXED stream by ffprobe index — this serves an external .srt/.vtt
 // file discovered next to the media file. The bytes join Reveal exactly like
 // the muxed subtitle: the token is re-verified against the live session scope
@@ -786,7 +817,7 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 	// "<index>.ass/fonts[/<n>]" is the selected media file's font manifest and
 	// attachments for a raw-ASS sidecar (CORE-2907).
 	trackName, resource, hasResource := strings.Cut(name, "/")
-	index, ext, ok := parseSidecarName(trackName)
+	index, key, ext, ok := parseSidecarTrackName(trackName)
 	if !ok || hasResource && (ext != "ass" || resource == "") {
 		http.Error(w, "unknown subtitle", http.StatusNotFound)
 		return
@@ -812,12 +843,15 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown subtitle", http.StatusNotFound)
 		return
 	}
-	captions, err := h.store.MediaFileSidecarCaptions(r.Context(), file.ContentFingerprint)
+	captions, err := h.store.MediaFileSidecarCaptions(r.Context(), grant.MediaID, file.ContentFingerprint)
 	if err != nil {
 		http.Error(w, "subtitle unavailable", http.StatusInternalServerError)
 		return
 	}
-	if index >= len(captions) {
+	if key != "" {
+		index = sidecarIndexByKey(captions, key)
+	}
+	if index < 0 || index >= len(captions) {
 		http.Error(w, "unknown subtitle", http.StatusNotFound)
 		return
 	}
@@ -828,6 +862,10 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.serveSidecarFont(w, r, grant, scope, token, file, resource)
+		return
+	}
+	if caption.Managed() {
+		h.serveManagedSidecar(w, r, name, ext, scope, file, caption)
 		return
 	}
 	path, ok := sidecarFilePath(file.Path, caption.RelPath)
@@ -896,6 +934,32 @@ func (h *Handler) Sidecars(w http.ResponseWriter, r *http.Request) {
 	// Apply the viewer's persisted offset nudge server-side:
 	// re-issuing the VTT with shifted cue timings carries the correction to every
 	// client, including a cast receiver with no sub-delay control of its own.
+	body = h.applySubtitleOffset(r.Context(), scope.ProfileID, fingerprint, body)
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	http.ServeContent(w, r, name, time.Time{}, strings.NewReader(body))
+}
+
+// serveManagedSidecar serves a managed sidecar (CORE-3103) from its Library's
+// managed store: always a text caption, so only the WebVTT projection applies
+// and the raw-ASS, bitmap and interactive rungs never do. An Encrypted
+// Library's member is decrypted in memory and never touches the disk in
+// plaintext.
+func (h *Handler) serveManagedSidecar(w http.ResponseWriter, r *http.Request, name, ext string, scope auth.Scope, file store.MediaFile, caption store.MediaFileSidecarCaption) {
+	if ext != "vtt" || caption.Kind == store.SidecarKindInteractive || isBitmapSubtitleFormat(caption.Format) {
+		http.Error(w, "unknown subtitle", http.StatusNotFound)
+		return
+	}
+	raw, fingerprint, err := h.readFingerprintedCaption(r.Context(), file, caption, scope.PlaybackFilter())
+	if err != nil {
+		writeSidecarReadError(w, err)
+		return
+	}
+	body, err := guardedSidecarAsWebVTT(raw, caption.Format)
+	clear(raw)
+	if err != nil {
+		writeSidecarReadError(w, err)
+		return
+	}
 	body = h.applySubtitleOffset(r.Context(), scope.ProfileID, fingerprint, body)
 	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 	http.ServeContent(w, r, name, time.Time{}, strings.NewReader(body))
@@ -986,6 +1050,41 @@ func readFingerprintedSidecar(p rootedPath, format string) (raw []byte, fingerpr
 	return raw, fingerprint, nil
 }
 
+// readFingerprintedCaption is readFingerprintedSidecar for any recorded caption:
+// a managed sidecar (CORE-3103) is read from its Library's managed store, any
+// other from beside the media file. Both take the same ingest boundary and the
+// same fingerprint, so a nudge keys the same way wherever the bytes live.
+func (h *Handler) readFingerprintedCaption(ctx context.Context, file store.MediaFile, caption store.MediaFileSidecarCaption, filter store.LibraryFilter) ([]byte, string, error) {
+	name, managed := store.ManagedSidecarName(caption.RelPath)
+	if !caption.Managed() {
+		if managed {
+			return nil, "", errRootScope
+		}
+		path, ok := sidecarFilePath(file.Path, caption.RelPath)
+		if !ok {
+			return nil, "", errRootScope
+		}
+		return readFingerprintedSidecar(path, caption.Format)
+	}
+	if !managed {
+		return nil, "", errRootScope
+	}
+	library, err := h.mediaLibrary(ctx, caption.ManagedLibraryID, filter)
+	if err != nil {
+		return nil, "", os.ErrNotExist
+	}
+	raw, err := h.readManagedSubtitle(library.ID, library.Encrypted, name, caption.Format)
+	if err != nil {
+		return nil, "", err
+	}
+	fingerprint, err := store.SubtitleTrackFingerprint(bytes.NewReader(raw))
+	if err != nil {
+		clear(raw)
+		return nil, "", err
+	}
+	return raw, fingerprint, nil
+}
+
 // serveRawSidecarFile streams a sidecar's bytes straight off the open file. It
 // never buffers the payload, so a large file costs no server memory and range
 // requests are served from disk.
@@ -1031,15 +1130,22 @@ func readSidecarAsWebVTT(p rootedPath, format string) (body string, fingerprint 
 	if err != nil {
 		return "", "", err
 	}
+	body, err = guardedSidecarAsWebVTT(raw, format)
+	return body, fingerprint, err
+}
+
+// guardedSidecarAsWebVTT projects sidecar bytes that already passed the ingest
+// boundary into sanitised WebVTT.
+func guardedSidecarAsWebVTT(raw []byte, format string) (string, error) {
 	// Legacy sidecars are routinely CP1252/Latin-1; normalise to UTF-8 before
 	// the WebVTT transform so accented text does not render as mojibake.
 	//
 	text := subtitleingest.DecodeText(raw)
 	vtt, err := sidecarTextToWebVTT(text, format)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	return subtitleingest.SanitizeWebVTT(vtt), fingerprint, nil
+	return subtitleingest.SanitizeWebVTT(vtt), nil
 }
 
 // sidecarTextToWebVTT projects a decoded text sidecar into WebVTT by format:

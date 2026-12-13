@@ -335,9 +335,12 @@ export function SearchPage() {
 // no-matches states read as intentional rather than a floating box over black.
 function SearchEmpty({ title, lead, action }: { title: string; lead: string; action?: ReactNode }) {
   return (
-    <div className="bf-empty flex flex-col gap-2" role="status">
-      <p className="text-lg font-semibold text-[var(--text-primary)]">{title}</p>
-      <p className="text-sm text-[var(--text-secondary)]">{lead}</p>
+    <div className="bf-empty flex flex-col gap-2">
+      {/* The action stays outside the live region so its label is not announced as status text. */}
+      <div className="flex flex-col gap-2" role="status">
+        <p className="text-lg font-semibold text-[var(--text-primary)]">{title}</p>
+        <p className="text-sm text-[var(--text-secondary)]">{lead}</p>
+      </div>
       {action}
     </div>
   );

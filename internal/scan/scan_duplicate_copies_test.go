@@ -135,7 +135,7 @@ func TestScanKeepsSidecarsPerCopy(t *testing.T) {
 				wantRecorded, wantOther = wantOther, wantRecorded
 			}
 
-			gotRecorded, err := st.MediaFileSidecarCaptions(ctx, fingerprint)
+			gotRecorded, err := st.MediaFileSidecarCaptions(ctx, "", fingerprint)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -157,7 +157,7 @@ func TestScanKeepsSidecarsPerCopy(t *testing.T) {
 			if got := liveMediaAt(t, st, libraryID, other); got != mediaID {
 				t.Fatalf("remaining copy %s backs %q, want Media %s", other, got, mediaID)
 			}
-			gotAfter, err := st.MediaFileSidecarCaptions(ctx, fingerprint)
+			gotAfter, err := st.MediaFileSidecarCaptions(ctx, "", fingerprint)
 			if err != nil {
 				t.Fatal(err)
 			}

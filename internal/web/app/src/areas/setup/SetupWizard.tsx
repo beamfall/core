@@ -117,6 +117,8 @@ export function SetupWizard() {
   const [profileName, setProfileName] = useState(t("setupProfileDefault"));
   // The installed plugins, which the Library types come from.
   const [plugins, setPlugins] = useState<PluginSummary[]>([]);
+  // The empty-state message waits for the first plugin list, so it does not flash.
+  const [pluginsLoaded, setPluginsLoaded] = useState(false);
 
   // True once POST /api/setup has succeeded — drives the "unlocked" banner and
   // guards against re-bootstrapping when navigating back/forward.
@@ -223,9 +225,14 @@ export function SetupWizard() {
     let cancelled = false;
     void fetchPlugins()
       .then((list) => {
-        if (!cancelled) setPlugins(list);
+        if (!cancelled) {
+          setPlugins(list);
+          setPluginsLoaded(true);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setPluginsLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -717,7 +724,7 @@ export function SetupWizard() {
               />
               <fieldset className="m-0 mb-5 border-0 p-0">
                 <FieldLegend>{t("setupLibraryType")}</FieldLegend>
-                {libraryTypes.length === 0 && (
+                {pluginsLoaded && libraryTypes.length === 0 && (
                   <p className="m-0 text-sm text-muted-foreground">{t("setupPluginsEmpty")}</p>
                 )}
                 {/* One column of full-width rows at phone width, two from sm up (CORE-0256). */}

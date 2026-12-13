@@ -632,3 +632,35 @@ func sweepSubscriptionRetention(t *testing.T, st *Store, want int) {
 		t.Fatalf("retention sweep = %d, %v, %v, want %d, false, nil", trashed, skipped, err, want)
 	}
 }
+
+func TestSubscriptionStaleReplayPreservesPendingPlayedAndProgress(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	keep := 1
+	sub, _ := subscriptionRetentionFixture(t, st, RetentionKeepLastN, &keep, 2)
+	state := ItemStateImport{
+		ProfileID: "profile-default", SubscriptionID: sub.ID, Source: "fixture", ItemGUID: "item-0",
+	}
+	for _, change := range []func(*ItemStateImport){
+		func(s *ItemStateImport) { s.Played = true },
+		func(s *ItemStateImport) { s.HasProgress, s.Progress = true, 0.4 },
+	} {
+		if err := st.RecordItemStateImport(ctx, state, sub.AddedAt); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := st.pendingItemStateImports(ctx)
+		if err != nil || len(pending) != 1 {
+			t.Fatalf("pending before re-import = %v, %v", pending, err)
+		}
+		change(&state)
+		if err := st.RecordItemStateImport(ctx, state, sub.AddedAt); err != nil {
+			t.Fatal(err)
+		}
+		if marked, err := st.markItemStateImportApplied(ctx, pending[0], sub.AddedAt.Add(time.Minute)); err != nil || marked {
+			t.Fatalf("stale replay marked = %t, %v", marked, err)
+		}
+		if pending, err = st.pendingItemStateImports(ctx); err != nil || len(pending) != 1 {
+			t.Fatalf("newer import not left pending = %v, %v", pending, err)
+		}
+	}
+}

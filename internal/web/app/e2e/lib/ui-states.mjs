@@ -58,6 +58,7 @@ export const VIEWER_ROUTES = Object.freeze([
   "/play-on",
   "/profiles",
   "/settings",
+  "/settings/themes",
   "/view/*",
   "/slideshow",
   "/ambient-remote",

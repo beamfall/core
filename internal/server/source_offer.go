@@ -7,7 +7,10 @@ import (
 )
 
 func (s *Server) sourceOffer(w http.ResponseWriter, r *http.Request) {
-	target, err := url.Parse(strings.TrimSpace(s.sourceOfferURL))
+	s.capsMu.RLock()
+	offer := s.sourceOfferURL
+	s.capsMu.RUnlock()
+	target, err := url.Parse(strings.TrimSpace(offer))
 	if err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil {
 		http.NotFound(w, r)
 		return

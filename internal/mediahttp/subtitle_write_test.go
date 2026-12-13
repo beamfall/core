@@ -604,3 +604,45 @@ func TestSubtitleWriteNamingAnotherProfileIsAProfileMismatch(t *testing.T) {
 		t.Fatalf("stale subtitle write = %d %s, want 409 PROFILE_MISMATCH", rec.Code, rec.Body.String())
 	}
 }
+
+// A sidecar recorded after a player fetched its track list (a downloaded
+// subtitle sorting before the existing ones) must not retarget the URL the
+// player already holds (CORE-3107): the URL names the file by its path-derived
+// key, and a positional URL minted before keys existed still resolves.
+func TestSidecarURLSurvivesEarlierSortingInsert(t *testing.T) {
+	f := newSubtitleWriteFixture(t)
+	ctx := context.Background()
+	frKey := playback.SidecarKey("episode-one.fr.srt")
+	before := f.serveSidecar(t, f.episodes[0], frKey)
+	if !strings.Contains(before, "Bonjour") {
+		t.Fatalf("French track = %q, want the French cue", before)
+	}
+
+	file, err := f.store.PrimaryMediaFile(ctx, f.episodes[0], store.LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSidecar(t, filepath.Dir(file.Path), "episode-one.aa.srt", "Aardvark")
+	if err := f.store.AddMediaFileSidecarCaption(ctx, file.ContentFingerprint, store.MediaFileSidecarCaption{
+		RelPath: "episode-one.aa.srt", Kind: store.SidecarKindCaption, Format: "srt", Language: "aa",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if after := f.serveSidecar(t, f.episodes[0], frKey); after != before {
+		t.Fatalf("keyed URL after insert = %q, want the same track as before (%q)", after, before)
+	}
+	if first := f.serveSidecar(t, f.episodes[0], playback.SidecarKey("episode-one.aa.srt")); !strings.Contains(first, "Aardvark") {
+		t.Fatalf("new track by key = %q, want the inserted cue", first)
+	}
+	if legacy := f.serveSidecar(t, f.episodes[0], "0"); !strings.Contains(legacy, "Aardvark") {
+		t.Fatalf("legacy positional index 0 = %q, want the first sorted sidecar", legacy)
+	}
+
+	rec := httptest.NewRecorder()
+	token := f.sidecarToken(t, f.episodes[0])
+	f.handler.Sidecars(rec, httptest.NewRequest(http.MethodGet, "/api/media/sidecar/"+token+"/"+playback.SidecarKey("missing.srt")+".vtt", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown key status = %d, want 404", rec.Code)
+	}
+}

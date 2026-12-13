@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -536,6 +537,32 @@ func init() {
 func devDRIPresent() bool {
 	info, err := os.Stat("/dev/dri")
 	return err == nil && info.IsDir()
+}
+
+// nvidiaDevDir holds the NVIDIA driver's device nodes; a test points it at a
+// fixture.
+var nvidiaDevDir = "/dev"
+
+// NVENCUnavailableReason names the cause of a failed NVENC probe when the host
+// shows one the server can diagnose, and is "" otherwise (CORE-2186). The
+// driver is loaded (/dev/nvidiactl exists) but /dev/nvidia-uvm does not: CUDA
+// creates that node on first use through the setuid nvidia-modprobe, which a
+// confined job, running with no_new_privs, cannot do, so the first confined
+// NVENC job on a fresh boot fails. The server does not create the node itself;
+// the reason tells the operator to load it before the server starts. The text
+// names only fixed device paths, never host data.
+func NVENCUnavailableReason(result HWAccelResult) string {
+	if result.Supports(HWAccelNVENC) {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(nvidiaDevDir, "nvidiactl")); err != nil {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(nvidiaDevDir, "nvidia-uvm")); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	return "/dev/nvidia-uvm does not exist and a confined job cannot create it; " +
+		"run nvidia-modprobe -u -c=0 (or load nvidia-uvm and create its node) before the server starts"
 }
 
 // DefaultHWAccelRunner is the production HWAccelRunner: it runs a trivial

@@ -71,6 +71,11 @@ const (
 	// pairing codes and refuses to redeem Viewer codes minted earlier. Manager
 	// pairing and the demo Viewer enrollment are unaffected.
 	configViewerPairingCodesDisabled = "enrollment.viewer_pairing_codes_disabled"
+	// LAN Viewer auto-join (CORE-2067). Default ON (no override → on, for new
+	// and existing servers alike; owner decision 2026-12-12): a device-initiated
+	// pairing request that asks for Viewer from the local network enrolls
+	// without an admin's Approve. "0" restores the approval flow.
+	configLANViewerAutoJoin = "enrollment.lan_viewer_auto_join"
 	// Server-wide remote playback bitrate cap (CORE-1717), in bits per
 	// second. Absent or 0 means no server-wide cap. It applies only to
 	// playback requests that do not come from the LAN.
@@ -139,6 +144,12 @@ type ConsoleConfig struct {
 	// minted and any already minted is refused at redemption. Default OFF.
 	// Manager pairing and the demo Viewer enrollment stay enabled.
 	ViewerPairingCodesDisabled bool
+	// LANViewerAutoJoin lets a device-initiated pairing request that asks for
+	// the Viewer role from the local network enroll on the owner Profile
+	// without an admin's Approve (CORE-2067). Default ON. It never applies to
+	// the manager role, to relay or off-LAN origins, or while
+	// ViewerPairingCodesDisabled is on.
+	LANViewerAutoJoin bool
 	// EventsRetentionDays is the age cutoff for events.db compaction. Defaults to
 	// the server bootstrap value, falling back to DefaultEventsRetention.
 	EventsRetentionDays int
@@ -219,6 +230,7 @@ type ConsoleConfigPatch struct {
 	UpdateCheckChannel         *string
 	RemoteEnrollmentEnabled    *bool
 	ViewerPairingCodesDisabled *bool
+	LANViewerAutoJoin          *bool
 	EventsRetentionDays        *int
 	ObservabilityEnabled       *bool
 	RemoteMaxBitrate           *int
@@ -303,6 +315,7 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		UpdateCheckChannel:      defaultUpdateCheckChannel,
 		RemoteEnrollmentEnabled: false,
 		StripPhotoMetadata:      true,
+		LANViewerAutoJoin:       true,
 		EventsRetentionDays:     defaults.EventsRetentionDays,
 		SessionLifetimeDays:     DefaultSessionLifetimeDays,
 		AdminSessionMinutes:     DefaultAdminSessionMinutes,
@@ -344,6 +357,9 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 	}
 	if raw, ok := values[configViewerPairingCodesDisabled]; ok {
 		cfg.ViewerPairingCodesDisabled = raw == "1"
+	}
+	if raw, ok := values[configLANViewerAutoJoin]; ok {
+		cfg.LANViewerAutoJoin = raw != "0"
 	}
 	if raw, ok := values[configObservabilityEnabled]; ok {
 		cfg.ObservabilityEnabled = raw == "1"
@@ -450,6 +466,9 @@ func (s *Store) SetConsoleConfig(ctx context.Context, patch ConsoleConfigPatch, 
 	}
 	if patch.ViewerPairingCodesDisabled != nil {
 		writes[configViewerPairingCodesDisabled] = boolToConfig(*patch.ViewerPairingCodesDisabled)
+	}
+	if patch.LANViewerAutoJoin != nil {
+		writes[configLANViewerAutoJoin] = boolToConfig(*patch.LANViewerAutoJoin)
 	}
 	if patch.ObservabilityEnabled != nil {
 		writes[configObservabilityEnabled] = boolToConfig(*patch.ObservabilityEnabled)

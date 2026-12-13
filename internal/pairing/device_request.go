@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -47,7 +48,23 @@ const (
 	deviceRequestTarget            = "pairing_request"
 	viewerCodeDeviceRequestRefused = "viewer_pairing_codes_disabled:device_request"
 	viewerCodeApproveRefused       = "viewer_pairing_codes_disabled:approve"
+
+	// maxLANAutoJoinsPerSource bounds how many requests one source address
+	// can have auto-approved per deviceRequestTTL window. Past it, a request
+	// waits for an admin like any other, so one LAN host cannot fill the
+	// device list.
+	maxLANAutoJoinsPerSource = 3
+	// maxLANAutoJoinsTotal bounds auto-approvals server-wide per window, so
+	// a LAN host rotating addresses (IPv6 privacy addresses, say) cannot
+	// enroll without limit either.
+	maxLANAutoJoinsTotal    = 12
+	lanAutoJoinOriginTarget = "origin"
 )
+
+// errLANAutoJoinWithdrawn means an auto-approved request no longer qualifies
+// at collection (the setting went off, or the poll is not from the LAN). The
+// request goes back to pending for an admin to decide; nothing is enrolled.
+var errLANAutoJoinWithdrawn = errors.New("lan auto-join no longer applies")
 
 // DeviceRequest is an unauthenticated device asking to pair. DeviceName and
 // Platform are untrusted display text. RequestedRole is only a request: the
@@ -59,6 +76,10 @@ type DeviceRequest struct {
 	DistributionClass string `json:"distributionClass,omitempty"`
 	RemoteAddr        string `json:"-"`
 	IsLAN             bool   `json:"-"`
+	// LANAutoJoinOrigin is set by the server, never decoded from the body:
+	// the request passed the strict local-network origin test LAN Viewer
+	// auto-join requires (CORE-2067), which is narrower than IsLAN.
+	LANAutoJoinOrigin bool `json:"-"`
 	// Browser marks a request made by the web app. The binding is fixed here,
 	// at creation, and decides how the enrollment is delivered: a browser's
 	// goes into HttpOnly cookies and never into page-readable JSON.
@@ -85,6 +106,9 @@ type DevicePollRequest struct {
 	RequestSecret string `json:"requestSecret"`
 	RemoteAddr    string `json:"-"`
 	IsLAN         bool   `json:"-"`
+	// LANAutoJoinOrigin is DeviceRequest.LANAutoJoinOrigin for this call. An
+	// auto-approved request is collected only by a poll that also passes it.
+	LANAutoJoinOrigin bool `json:"-"`
 }
 
 // DevicePollResponse is the state of a request. Enrollment is set only on the
@@ -151,6 +175,10 @@ type deviceRequestEntry struct {
 	approvedProfile           store.ProfileID
 	approvedRole              store.DeviceRole
 	approvedPlayerDisplayName string
+	// lanAutoJoin marks an approval made by the LAN Viewer auto-join setting
+	// rather than by an admin; lanAutoJoinOrigin is the address it came from.
+	lanAutoJoin       bool
+	lanAutoJoinOrigin string
 }
 
 // deviceRequests is the in-memory pending table, indexed by display code and
@@ -159,12 +187,17 @@ type deviceRequests struct {
 	mu       sync.Mutex
 	byCode   map[string]*deviceRequestEntry
 	bySecret map[[sha256.Size]byte]*deviceRequestEntry
+	// autoJoins holds, per source, when its recent auto-approvals were made.
+	autoJoins map[string][]time.Time
 }
 
 func (t *deviceRequests) init() {
 	if t.byCode == nil {
 		t.byCode = map[string]*deviceRequestEntry{}
 		t.bySecret = map[[sha256.Size]byte]*deviceRequestEntry{}
+	}
+	if t.autoJoins == nil {
+		t.autoJoins = map[string][]time.Time{}
 	}
 }
 
@@ -173,6 +206,19 @@ func (t *deviceRequests) sweepLocked(now time.Time) {
 	for _, entry := range t.byCode {
 		if !now.Before(entry.expiresAt) {
 			t.removeLocked(entry)
+		}
+	}
+	for source, times := range t.autoJoins {
+		kept := times[:0]
+		for _, at := range times {
+			if now.Sub(at) < deviceRequestTTL {
+				kept = append(kept, at)
+			}
+		}
+		if len(kept) == 0 {
+			delete(t.autoJoins, source)
+		} else {
+			t.autoJoins[source] = kept
 		}
 	}
 }
@@ -204,7 +250,9 @@ func deviceRequestSource(remoteAddr string) string {
 }
 
 // RequestDevicePairing records a pending request and returns its code and
-// secret. Nothing is enrolled until an admin approves the code.
+// secret. Nothing is enrolled until an admin approves the code, except that
+// a Viewer request from a strict local-network origin is approved at once
+// while LAN Viewer auto-join is on (CORE-2067).
 func (s *Service) RequestDevicePairing(ctx context.Context, req DeviceRequest) (DeviceRequestResponse, error) {
 	name, err := untrustedLabel(req.DeviceName, maxDeviceNameRunes)
 	if err != nil {
@@ -264,6 +312,19 @@ func (s *Service) RequestDevicePairing(ctx context.Context, req DeviceRequest) (
 		source:            source,
 		requestedAt:       now.UTC(),
 		status:            DeviceRequestPending,
+	}
+	if role == store.DeviceRoleViewer && req.IsLAN && req.LANAutoJoinOrigin {
+		owner, ok, err := s.lanAutoJoinProfile(ctx)
+		if err != nil {
+			return DeviceRequestResponse{}, err
+		}
+		if ok {
+			entry.status = DeviceRequestApproved
+			entry.approvedProfile = owner
+			entry.approvedRole = store.DeviceRoleViewer
+			entry.lanAutoJoin = true
+			entry.lanAutoJoinOrigin = lanAutoJoinOriginAddr(req.RemoteAddr)
+		}
 	}
 	// A full table or source answers ErrThrottled without spending an attempt:
 	// the cap is not a failed guess, and counting it would throttle the
@@ -425,6 +486,13 @@ func (s *Service) insertDeviceRequest(entry *deviceRequestEntry, now time.Time) 
 	if err != nil {
 		return DeviceRequestResponse{}, err
 	}
+	if entry.lanAutoJoin {
+		if len(t.autoJoins[entry.source]) >= maxLANAutoJoinsPerSource || t.autoJoinCountLocked() >= maxLANAutoJoinsTotal {
+			entry.withdrawLANAutoJoin()
+		} else {
+			t.autoJoins[entry.source] = append(t.autoJoins[entry.source], now)
+		}
+	}
 	entry.code = code
 	t.byCode[code] = entry
 	t.bySecret[entry.secretHash] = entry
@@ -477,6 +545,19 @@ func (s *Service) PollDevicePairing(ctx context.Context, req DevicePollRequest) 
 
 	enrollment, err := s.enrollApprovedRequest(ctx, collected, req, source, now)
 	t.mu.Lock()
+	if errors.Is(err, errLANAutoJoinWithdrawn) {
+		// The auto-approval lapsed: the request waits for an admin instead,
+		// and this poll reads as pending.
+		entry.withdrawLANAutoJoin()
+		pending := DevicePollResponse{
+			Status:           DeviceRequestPending,
+			ExpiresAt:        entry.expiresAt.Format(time.RFC3339),
+			ExpiresInSeconds: secondsLeft(entry.expiresAt, now),
+			Browser:          entry.browser,
+		}
+		t.mu.Unlock()
+		return pending, nil
+	}
 	if err == nil || errors.Is(err, ErrInvalidCode) {
 		t.removeLocked(entry)
 	} else {
@@ -492,6 +573,20 @@ func (s *Service) PollDevicePairing(ctx context.Context, req DevicePollRequest) 
 }
 
 func (s *Service) enrollApprovedRequest(ctx context.Context, entry deviceRequestEntry, req DevicePollRequest, source string, now time.Time) (EnrollResponse, error) {
+	// An auto-approval is re-checked at collection: the setting must still be
+	// on and this poll must come from a strict local-network origin too, so
+	// a request made on the LAN cannot be collected from elsewhere and the
+	// owner switching the setting off withdraws approvals not yet collected.
+	if entry.lanAutoJoin {
+		if entry.approvedRole != store.DeviceRoleViewer || !req.IsLAN || !req.LANAutoJoinOrigin {
+			return EnrollResponse{}, errLANAutoJoinWithdrawn
+		}
+		if _, ok, err := s.lanAutoJoinProfile(ctx); err != nil {
+			return EnrollResponse{}, err
+		} else if !ok {
+			return EnrollResponse{}, errLANAutoJoinWithdrawn
+		}
+	}
 	// The enrollment rules of /api/enroll apply at collection too: the
 	// remote-enrollment gate, and the Viewer switch flipped after approval.
 	if !req.IsLAN {
@@ -573,6 +668,17 @@ func (s *Service) enrollApprovedRequest(ctx context.Context, entry deviceRequest
 		TargetType: "device",
 		TargetID:   string(device.ID),
 	})
+	if entry.lanAutoJoin {
+		_ = s.store.AppendActivity(ctx, store.ActivityEntry{
+			OccurredAt: now.UTC(),
+			Action:     store.ActivityLANAutoJoin,
+			SessionID:  session.ID,
+			DeviceID:   device.ID,
+			ProfileID:  entry.approvedProfile,
+			TargetType: lanAutoJoinOriginTarget,
+			TargetID:   entry.lanAutoJoinOrigin,
+		})
+	}
 	return EnrollResponse{
 		DeviceID:         string(device.ID),
 		DeviceSecret:     deviceSecret,
@@ -804,4 +910,62 @@ func untrustedLabel(value string, maxRunes int) (string, error) {
 		}
 	}
 	return value, nil
+}
+
+// lanAutoJoinProfile reports whether LAN Viewer auto-join applies now and, if
+// so, the Profile an auto-approved device lands on: the owner Profile, as a
+// one-tap admin Approve would choose by default. It does not apply while the
+// setting is off, while Viewer pairing codes are disabled, or when there is no
+// enabled owner Profile.
+func (s *Service) lanAutoJoinProfile(ctx context.Context) (store.ProfileID, bool, error) {
+	cfg, err := s.store.ConsoleConfig(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if !cfg.LANViewerAutoJoin || cfg.ViewerPairingCodesDisabled {
+		return "", false, nil
+	}
+	owner, err := s.store.OwnerProfile(ctx)
+	if errors.Is(err, store.ErrNoOwnerProfile) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if owner.Disabled || owner.Kind == store.ProfilePlayer {
+		return "", false, nil
+	}
+	return owner.ID, true, nil
+}
+
+// withdrawLANAutoJoin turns an auto-approved entry back into an ordinary
+// pending request that only an admin can approve.
+func (e *deviceRequestEntry) withdrawLANAutoJoin() {
+	e.status = DeviceRequestPending
+	e.approvedProfile = ""
+	e.approvedRole = ""
+	e.approvedPlayerDisplayName = ""
+	e.lanAutoJoin = false
+	e.lanAutoJoinOrigin = ""
+}
+
+// lanAutoJoinOriginAddr is the bare address recorded in the audit entry.
+func lanAutoJoinOriginAddr(remoteAddr string) string {
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	if len(host) > 64 {
+		host = host[:64]
+	}
+	return host
+}
+
+// autoJoinCountLocked counts auto-approvals in the current window.
+func (t *deviceRequests) autoJoinCountLocked() int {
+	total := 0
+	for _, times := range t.autoJoins {
+		total += len(times)
+	}
+	return total
 }

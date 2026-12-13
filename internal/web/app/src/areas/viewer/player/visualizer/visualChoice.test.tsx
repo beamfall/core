@@ -13,7 +13,17 @@ import {
   toggleVisualizer,
   useVisualChoice,
 } from "./visualChoice";
-import { nextInRotation, steppedVisual, VISUALS, visualById } from "./visuals";
+import {
+  getVisualPrefs,
+  ROTATE_EVERY,
+  resetVisualPrefsForTest,
+  rotateSeconds,
+  rotatesPerTrack,
+  SWITCH_STYLES,
+  setVisualPrefs,
+  switchStyleIndex,
+} from "./visualPrefs";
+import { nextInRotation, ROTATE_SECONDS, steppedVisual, VISUALS, visualById } from "./visuals";
 
 const KEY = "beamfall.visualChoice";
 
@@ -69,14 +79,14 @@ describe("visual choice and rotation (CORE-2368)", () => {
 
   it("shows a select with rotate, album, off and every visual by name", () => {
     vi.stubGlobal("WebGL2RenderingContext", class {});
-    vi.stubGlobal("OfflineAudioContext", class {});
+    vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
     render(
       <I18nProvider initialLocale="en">
         <VisualSettings />
       </I18nProvider>,
     );
-    const select = screen.getByRole("combobox");
+    const select = screen.getByRole("combobox", { name: "Visualizer" });
     const options = Array.from(select.querySelectorAll("option"));
     expect(options).toHaveLength(VISUALS.length + 3);
     expect(options.map((o) => o.value).slice(0, 3)).toEqual(["rotate", "album", "off"]);
@@ -169,7 +179,7 @@ describe("visualizer off and stepping (CORE-2814)", () => {
 
   it("names the visual on screen and steps and toggles from the transport control", () => {
     vi.stubGlobal("WebGL2RenderingContext", class {});
-    vi.stubGlobal("OfflineAudioContext", class {});
+    vi.stubGlobal("AudioContext", class {});
     vi.stubGlobal("ResizeObserver", class {});
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     setShownVisual(VISUALS[2].id);
@@ -205,5 +215,79 @@ describe("visualizer off and stepping (CORE-2814)", () => {
       </I18nProvider>,
     );
     expect(container.firstChild).toBeNull();
+  });
+});
+
+describe("visual rotation and switch settings (CORE-2234)", () => {
+  const PREFS_KEY = "beamfall.visualPrefs";
+  const DEFAULTS = { rotate: "auto", style: "lumaKey", seconds: 1.2 };
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetVisualChoiceForTest();
+    resetVisualPrefsForTest();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("defaults to the rotation and Luma Key switch from before, and keeps a change", () => {
+    expect(getVisualPrefs()).toEqual(DEFAULTS);
+    setVisualPrefs({ rotate: "5", style: "melt", seconds: 2 });
+    resetVisualPrefsForTest();
+    expect(getVisualPrefs()).toEqual({ rotate: "5", style: "melt", seconds: 2 });
+    setVisualPrefs(DEFAULTS as Parameters<typeof setVisualPrefs>[0]);
+    expect(window.localStorage.getItem(PREFS_KEY)).toBeNull();
+  });
+
+  it("reads an invalid field, or an unreadable store, as the default", () => {
+    window.localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({ rotate: "7", style: "beatIris", seconds: 9 }),
+    );
+    expect(getVisualPrefs()).toEqual({ ...DEFAULTS, style: "beatIris" });
+    resetVisualPrefsForTest();
+    window.localStorage.setItem(PREFS_KEY, "{");
+    expect(getVisualPrefs()).toEqual(DEFAULTS);
+  });
+
+  it("times a rotation and maps each style to its Oscillux index", () => {
+    expect(rotateSeconds("auto")).toBe(ROTATE_SECONDS);
+    expect(rotateSeconds("track")).toBe(Number.POSITIVE_INFINITY);
+    expect(rotateSeconds("5")).toBe(300);
+    expect(ROTATE_EVERY.filter(rotatesPerTrack)).toEqual(["auto", "track"]);
+    expect(SWITCH_STYLES.map(switchStyleIndex)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("offers the rotation row for a rotation and the transition rows while a visual shows", () => {
+    vi.stubGlobal("WebGL2RenderingContext", class {});
+    vi.stubGlobal("AudioContext", class {});
+    vi.stubGlobal("ResizeObserver", class {});
+    render(
+      <I18nProvider initialLocale="en">
+        <VisualSettings />
+      </I18nProvider>,
+    );
+    const rotate = screen.getByRole("combobox", { name: "Change visual" });
+    expect(Array.from(rotate.querySelectorAll("option"), (o) => o.textContent)).toEqual([
+      "Every track and 40 s",
+      "Every track",
+      "Every 2 minutes",
+      "Every 5 minutes",
+      "Every 10 minutes",
+    ]);
+    fireEvent.change(rotate, { target: { value: "10" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Transition" }), {
+      target: { value: "photoKey" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Transition length" }), {
+      target: { value: "2.5" },
+    });
+    expect(getVisualPrefs()).toEqual({ rotate: "10", style: "photoKey", seconds: 2.5 });
+
+    act(() => setVisualChoice("album"));
+    expect(screen.queryByRole("combobox", { name: "Change visual" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Transition" })).toBeTruthy();
+    act(() => setVisualChoice("off"));
+    expect(screen.queryByRole("combobox", { name: "Transition" })).toBeNull();
   });
 });

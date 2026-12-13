@@ -407,14 +407,62 @@ func (s *Store) hideUnseenMergeSurvivors(ctx context.Context, entries []TrashedM
 			return err
 		}
 	}
+	// A batch is undoable only whole: a folded item above the ceiling makes the
+	// server refuse the undo, so it is redacted like a hidden survivor.
+	hiddenBatch, err := s.batchesWithHiddenItems(ctx, entries, certClause, certArgs)
+	if err != nil {
+		return err
+	}
 	for i := range entries {
-		if merge := entries[i].Merge; merge != nil && !seen[merge.Survivor] {
+		if merge := entries[i].Merge; merge != nil && (!seen[merge.Survivor] || hiddenBatch[merge.BatchID]) {
 			redacted := *merge
 			redacted.Survivor, redacted.SurvivorTitle = "", ""
 			entries[i].Merge = &redacted
 		}
 	}
 	return nil
+}
+
+// batchesWithHiddenItems reports the merge batches of entries that include a
+// Media the certification clause hides from the caller.
+func (s *Store) batchesWithHiddenItems(ctx context.Context, entries []TrashedMedia, certClause string, certArgs []any) (map[string]bool, error) {
+	batchIDs := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Merge != nil {
+			batchIDs[entry.Merge.BatchID] = true
+		}
+	}
+	hidden := map[string]bool{}
+	ids := make([]any, 0, len(batchIDs))
+	for id := range batchIDs {
+		ids = append(ids, id)
+	}
+	for start := 0; start < len(ids); start += survivorLookupChunk {
+		chunk := ids[start:min(start+survivorLookupChunk, len(ids))]
+		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(chunk)), ", ")
+		args := append(append([]any{}, chunk...), certArgs...)
+		// #nosec G202 -- only generated placeholders and the closed certification clause are interpolated.
+		rows, err := s.catalogR.QueryContext(ctx,
+			`SELECT DISTINCT i.batch_id FROM op_batch_item i JOIN media m ON m.id = i.media_id
+			 WHERE i.batch_id IN (`+placeholders+`) AND NOT (1=1`+certClause+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			hidden[id] = true
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return hidden, nil
 }
 
 // survivorLookupChunk bounds the survivor ids bound in one query, well under

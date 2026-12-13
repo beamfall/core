@@ -382,7 +382,7 @@ func TestValidSlot(t *testing.T) {
 		}
 	}
 	// portrait is an SDK slot Core does not serve yet.
-	for _, name := range []string{"", "portrait", "Poster", "Logo", "w320"} {
+	for _, name := range []string{"", "hologram", "Poster", "Logo", "w320"} {
 		if ValidSlot(name) {
 			t.Errorf("ValidSlot(%q) = true, want false", name)
 		}
@@ -922,10 +922,10 @@ func TestWidenedSlotsResolveDeriveAndFallBack(t *testing.T) {
 	}
 
 	// A slot outside the vocabulary is not importable or addressable.
-	if err := svc.ImportArtwork(ctx, "media-alpha", "portrait", []byte("x")); err == nil {
+	if err := svc.ImportArtwork(ctx, "media-alpha", "hologram", []byte("x")); err == nil {
 		t.Fatal("ImportArtwork(portrait) succeeded, want unknown-slot error")
 	}
-	if _, err := svc.ArtworkDerivative(ctx, "media-alpha", "portrait", "w640"); err == nil {
+	if _, err := svc.ArtworkDerivative(ctx, "media-alpha", "hologram", "w640"); err == nil {
 		t.Fatal("ArtworkDerivative(portrait) succeeded, want unknown-slot error")
 	}
 }
@@ -1649,5 +1649,50 @@ func TestRotateThenRescanKeepsOverrideAndOriginalHash(t *testing.T) {
 	}
 	if hash() != original {
 		t.Fatal("rescan changed the original file bytes")
+	}
+}
+
+// TestSweepUploadedOriginalsRemovesOnlyUnreferencedAgedOriginals covers
+// CORE-2941: a rolled-back upload's kept original goes once it is old enough
+// and no candidate row names it; a referenced original, a young one and a
+// sealed (non-hashing) one all stay.
+func TestSweepUploadedOriginalsRemovesOnlyUnreferencedAgedOriginals(t *testing.T) {
+	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
+	ctx := context.Background()
+	orphan, kept, young := []byte("rolled back upload"), []byte("referenced upload"), []byte("in-flight upload")
+	for _, data := range [][]byte{orphan, kept, young} {
+		if err := svc.KeepUploadedCandidate(ctx, "media-alpha", data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sealed := svc.uploadedCandidatePath("media-alpha", UploadedSourceURL([]byte("sealed plaintext")))
+	if err := os.WriteFile(sealed, []byte("ciphertext"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * UploadedOriginalSweepGrace)
+	for _, path := range []string{
+		svc.uploadedCandidatePath("media-alpha", UploadedSourceURL(orphan)),
+		svc.uploadedCandidatePath("media-alpha", UploadedSourceURL(kept)),
+		sealed,
+	} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := []store.ArtworkUploadRef{{MediaID: "media-alpha", SourceURL: UploadedSourceURL(kept)}}
+	removed, err := svc.SweepUploadedOriginals(refs, UploadedOriginalSweepGrace, time.Now())
+	if err != nil || removed != 1 {
+		t.Fatalf("sweep = %d, %v; want exactly the orphan removed", removed, err)
+	}
+	if _, err := svc.UploadedCandidate("media-alpha", UploadedSourceURL(orphan)); !errors.Is(err, ErrUploadedCandidateMissing) {
+		t.Fatalf("orphan after sweep = %v; want it gone", err)
+	}
+	for name, data := range map[string][]byte{"referenced": kept, "young": young} {
+		if _, err := svc.UploadedCandidate("media-alpha", UploadedSourceURL(data)); err != nil {
+			t.Fatalf("%s original after sweep: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(sealed); err != nil {
+		t.Fatalf("sealed original after sweep: %v", err)
 	}
 }

@@ -1,11 +1,13 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Visualizer } from "./Visualizer";
+import { resetVisualPrefsForTest, setVisualPrefs } from "./visualPrefs";
 
 // A mocked renderer factory: each create hands out a fresh renderer, as a restored context does.
 const made = vi.hoisted(() => ({
   renderers: [] as {
     setImage: ReturnType<typeof vi.fn>;
+    setSwitch: ReturnType<typeof vi.fn>;
     use: ReturnType<typeof vi.fn>;
     prepare: ReturnType<typeof vi.fn>;
     draw: ReturnType<typeof vi.fn>;
@@ -50,6 +52,7 @@ vi.mock("./renderer", async (importOriginal) => {
         if (made.fail) return null;
         const r = {
           setImage: vi.fn(),
+          setSwitch: vi.fn(),
           use: vi.fn(() => Promise.resolve()),
           prepare: vi.fn(() => Promise.resolve()),
           draw: vi.fn(),
@@ -82,7 +85,7 @@ beforeEach(() => {
   callbacks = new Map();
   nextFrame = 0;
   vi.stubGlobal("WebGL2RenderingContext", class {});
-  vi.stubGlobal("OfflineAudioContext", class {});
+  vi.stubGlobal("AudioContext", class {});
   // An observer that never reports: the loop measures the slot.
   vi.stubGlobal(
     "ResizeObserver",
@@ -913,5 +916,42 @@ describe("Visualizer resize before paint", () => {
     expect(renderer.draw.mock.lastCall?.[7]).toBe(100);
     expect(renderer.draw.mock.lastCall?.[10]).toBe(102);
     clock.mockRestore();
+  });
+});
+
+describe("Visualizer switch and rotation settings (CORE-2234)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetVisualPrefsForTest();
+  });
+  afterEach(() => {
+    window.localStorage.clear();
+    resetVisualPrefsForTest();
+  });
+
+  it("hands the renderer the picked switch style and length, and a later change", async () => {
+    setVisualPrefs({ style: "melt", seconds: 2 });
+    mount();
+    await waitFor(() => expect(pending.size).toBe(1));
+    const r = made.renderers[0];
+    expect(r.setSwitch).toHaveBeenLastCalledWith(2, 2);
+    act(() => setVisualPrefs({ style: "beatIris", seconds: 0.8 }));
+    expect(r.setSwitch).toHaveBeenLastCalledWith(4, 0.8);
+  });
+
+  it("keeps a timed rotation's visual across a track change; a per-track one moves on", async () => {
+    const videoRef = { current: document.createElement("video") };
+    const props = { videoRef, stream: direct, choice: "rotate" as const };
+    setVisualPrefs({ rotate: "5" });
+    const view = render(<Visualizer {...props} trackKey="m1" />);
+    await waitFor(() => expect(pending.size).toBe(1));
+    const r = made.renderers[0];
+    const uses = r.use.mock.calls.length;
+    view.rerender(<Visualizer {...props} trackKey="m2" />);
+    expect(r.use).toHaveBeenCalledTimes(uses);
+    act(() => setVisualPrefs({ rotate: "track" }));
+    expect(r.use).toHaveBeenCalledTimes(uses);
+    view.rerender(<Visualizer {...props} trackKey="m3" />);
+    expect(r.use).toHaveBeenCalledTimes(uses + 1);
   });
 });

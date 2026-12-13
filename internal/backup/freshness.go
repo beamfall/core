@@ -304,6 +304,7 @@ func (s *Service) AdoptCurrent(ctx context.Context, key BackupKey, backupID stri
 	if s.fresh == nil {
 		return errors.New("backup: freshness receipts are not configured")
 	}
+	defer s.ids.lock(backupID)()
 	spool, digest, version, cleanup, err := s.spoolEnvelope(ctx, backupID)
 	if err != nil {
 		return err

@@ -9,6 +9,7 @@ import {
   navTitleState,
   newStartID,
   pinActiveCatalogQueue,
+  playerTitleFor,
   playQueueOf,
   queueForPlaying,
   queueNeighbours,
@@ -388,5 +389,25 @@ describe("CORE-2845 untruncated catalog memory and queue placement dispatch", ()
     expect(navB.catalogKey).toBeTruthy();
     expect(navB.catalogKey).not.toBe(navA.catalogKey);
     expect(fullCatalogQueueFor("viewer-1", navA.queue, navA.catalogKey)).toEqual(navA.queue);
+  });
+});
+
+describe("player title (CORE-2876)", () => {
+  it("names show, code and episode title once each for a code-only lead", () => {
+    expect(playerTitleFor("Show", "S34 · E9", "The Long Night")).toBe(
+      "Show · S34 · E9 · The Long Night",
+    );
+  });
+
+  it("does not repeat a code the item's title already carries", () => {
+    expect(playerTitleFor("Show", "S34 · E9", "S34E09 · Episode 9")).toBe(
+      "Show · S34E09 · Episode 9",
+    );
+  });
+
+  it("keeps the heading and lead for other items", () => {
+    expect(playerTitleFor("Album", "Artist", "Track")).toBe("Album · Artist");
+    expect(playerTitleFor("Movie", "", "Movie")).toBe("Movie");
+    expect(playerTitleFor("Show", "S1 · E2", "Show")).toBe("Show · S1 · E2");
   });
 });

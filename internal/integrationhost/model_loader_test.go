@@ -301,3 +301,13 @@ func signedModelTrust(
 		ChecksVersions: map[string]struct{}{"1": {}},
 	}, trust
 }
+
+func TestNewModelLoaderRejectsMultiVersionRegistryRootAtLoad(t *testing.T) {
+	roots := plugin.PluginTrustRoots{Registries: map[string]plugin.RegistryTrustRoot{
+		"registry": {ChecksVersions: map[string]struct{}{"v1": {}, "v2": {}}},
+	}}
+	_, err := NewModelLoader(ModelRuntime{Version: "1.2.0", FeatureSetVersion: "audio-ad-audio-features-v1"}, roots, nil)
+	if !errors.Is(err, plugin.ErrMultiVersionRegistryRoot) {
+		t.Fatalf("NewModelLoader error = %v, want ErrMultiVersionRegistryRoot", err)
+	}
+}

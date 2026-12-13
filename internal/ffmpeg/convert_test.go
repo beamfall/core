@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -316,5 +317,22 @@ func TestConvertWithProgressRealBinary(t *testing.T) {
 	}
 	if info, err := os.Stat(dst); err != nil || info.Size() == 0 {
 		t.Fatalf("converted output missing or empty: info=%v err=%v", info, err)
+	}
+}
+
+func TestRunDetailWithProgressKeepsExitReasonWhenStderrEmpty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "echo frame=3; echo speed=2x; kill -9 $$") // #nosec G204 -- fixed test script
+	detail, err := New().runDetailWithProgress(t.Context(), cmd, func(ConvertProgress) {})
+	if err == nil {
+		t.Fatal("killed encoder returned no error")
+	}
+	if !strings.Contains(detail, "killed") {
+		t.Fatalf("detail %q lacks the exit reason", detail)
+	}
+	if !strings.Contains(detail, "frame=3") {
+		t.Fatalf("detail %q lacks the progress tail as context", detail)
 	}
 }

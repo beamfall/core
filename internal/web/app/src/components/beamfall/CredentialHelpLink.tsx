@@ -25,18 +25,37 @@ export function useProviderKeyName(): (key: ProviderKey) => string {
 // the credential. The text is plugin data rendered as text (ADR-0012 §5); only
 // an https link renders, opening without an opener or referrer.
 export function CredentialHelpLink({ providerKey }: { providerKey: ProviderKey }) {
+  const t = useT();
   const locale = useDisplayLocale();
   const help = providerKey.credentialHelp;
   const label = displayString(help?.helpLabel, locale);
-  if (!help?.helpURL || !label || !isHttpsURL(help.helpURL)) return null;
+  const showHelp = Boolean(help?.helpURL && label && isHttpsURL(help.helpURL));
+  const showSignup = Boolean(
+    help?.signupURL && isHttpsURL(help.signupURL) && help.signupURL !== help.helpURL,
+  );
+  if (!showHelp && !showSignup) return null;
   return (
-    <a
-      className="block text-xs underline underline-offset-2"
-      href={help.helpURL}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      {label}
-    </a>
+    <>
+      {showHelp && help?.helpURL && (
+        <a
+          className="block text-xs underline underline-offset-2"
+          href={help.helpURL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {label}
+        </a>
+      )}
+      {showSignup && help?.signupURL && (
+        <a
+          className="block text-xs underline underline-offset-2"
+          href={help.signupURL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("pluginKeySignup")}
+        </a>
+      )}
+    </>
   );
 }

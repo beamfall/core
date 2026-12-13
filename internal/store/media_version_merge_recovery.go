@@ -156,3 +156,87 @@ func clearVersionCopyEngagement(ctx context.Context, db sqlExecer, batchID strin
 	`, batchID)
 	return err
 }
+
+// stageVersionMergeUndoMoveTx records one queue move of a Version merge undo
+// in the events transaction that makes it: the entry leaves from for to.
+func stageVersionMergeUndoMoveTx(ctx context.Context, tx *sql.Tx, batchID string, m queueMove, from, to MediaID) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO version_merge_undo_queue (batch_id, profile_id, entry_id, added_at_ms, from_media_id, to_media_id)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, batchID, m.Profile, m.EntryID, m.AddedAtMS, from, to)
+	return err
+}
+
+// recoverVersionMergeUndoQueue settles the queue moves of an undo that exited
+// between its events commit and its catalog commit. The catalog batch decides:
+// undone means the restore committed and the moves stand; still pending means
+// it never did, so the moves are reversed and the journal stays retryable.
+func (s *Store) recoverVersionMergeUndoQueue(ctx context.Context) error {
+	rows, err := s.eventsW.QueryContext(ctx, `SELECT DISTINCT batch_id FROM version_merge_undo_queue ORDER BY batch_id`)
+	if err != nil {
+		return err
+	}
+	var batches []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		batches = append(batches, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, batchID := range batches {
+		var undoneAtMS int64
+		err := s.catalogR.QueryRowContext(ctx, `SELECT undone_at_ms FROM op_batch WHERE id = ?`, batchID).Scan(&undoneAtMS)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := s.settleVersionMergeUndoQueue(ctx, batchID, undoneAtMS == 0); err != nil {
+			return fmt.Errorf("recover Version merge %s undo: %w", batchID, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) settleVersionMergeUndoQueue(ctx context.Context, batchID string, rollBack bool) error {
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if rollBack {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT profile_id, entry_id, added_at_ms, from_media_id, to_media_id
+			FROM version_merge_undo_queue WHERE batch_id = ? ORDER BY rowid
+		`, batchID)
+		if err != nil {
+			return err
+		}
+		type plannedMove struct {
+			move     queueMove
+			from, to MediaID
+		}
+		var moves []plannedMove
+		for rows.Next() {
+			var p plannedMove
+			if err := rows.Scan(&p.move.Profile, &p.move.EntryID, &p.move.AddedAtMS, &p.from, &p.to); err != nil {
+				return errors.Join(err, rows.Close())
+			}
+			moves = append(moves, p)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, p := range moves {
+			if err := repointQueueEntryTx(ctx, tx, p.move, p.to, p.from); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM version_merge_undo_queue WHERE batch_id = ?`, batchID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

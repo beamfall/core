@@ -17,7 +17,8 @@ const partySelection = `{ id joinCode joinPath fairness autoAdd joinOpen library
 	screens { id name kind carrier lead ticker qrCorner muted offsetMS rttMS reportedAt } }`
 
 func TestPartySessionGraphOperations(t *testing.T) {
-	h := newTestHandlerWithStore(storetest.Open(t))
+	dataDir := storetest.MigratedDataDir(t)
+	h := newPartyEligibleHandler(t, storetest.OpenAt(t, dataDir), dataDir)
 	write := func(field, operation string) PartySessionInfo {
 		t.Helper()
 		var out PartySessionInfo
@@ -106,7 +107,8 @@ func TestPartySessionGraphOperations(t *testing.T) {
 		t.Fatalf("partySkip = current %+v skipped %+v", session.Current, session.Skipped)
 	}
 	session = write("partyRestore", fmt.Sprintf(`mutation { partyRestore(entryID: %q)`, second))
-	if session.Current.ID != first || len(session.Skipped) != 0 || len(session.Entries) != 1 || session.Entries[0].ID != second {
+	// Bringing a skipped turn back mints a fresh entry ID (CORE-3383).
+	if session.Current.ID != first || len(session.Skipped) != 0 || len(session.Entries) != 1 || session.Entries[0].ID == second || session.Entries[0].ID == "" {
 		t.Fatalf("partyRestore of a skipped entry = %+v", session)
 	}
 

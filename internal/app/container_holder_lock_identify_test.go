@@ -147,13 +147,12 @@ func TestFixMatchOrdinalFailureKeepsHolderLink(t *testing.T) {
 
 // TestFixMatchUnstorableEntityValuesAreAbsent (CORE-3128): hydration follows
 // the metadata commit, so a scraped Entity value the store cannot keep would
-// leave a committed ordinal that no retry can hydrate. Go's zero time and the
-// epoch both map to the store's "no date", and NaN binds as NULL; each is
-// dropped as absent instead.
+// leave a committed ordinal that no retry can hydrate. Go's zero time maps to
+// the store's "no date" and NaN binds as NULL; each is dropped as absent
+// instead. The epoch is a real date and is kept (CORE-3180).
 func TestFixMatchUnstorableEntityValuesAreAbsent(t *testing.T) {
 	for _, tc := range []struct{ name, first, score string }{
 		{"zero time", `"0001-01-01"`, `"7.5"`},
-		{"epoch", `"1970-01-01"`, `"7.5"`},
 		{"NaN", `"2000-01-01"`, `"NaN"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -190,4 +189,38 @@ func TestFixMatchUnstorableEntityValuesAreAbsent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestFixMatchKeepsEpochEntityDate pins CORE-3180: a scraped 1970-01-01 is a
+// real date, so Fix Match stores it on the replacement Entity.
+func TestFixMatchKeepsEpochEntityDate(t *testing.T) {
+	ctx := context.Background()
+	st, library, media, endpoint := holderLockFixture(t, map[string]string{
+		"/item/1": `{"title":"Origin","release_date":"1999-03-31","group":{"id":77,"name":"Original Set","first":"2000-01-01"}}`,
+		"/item/2": `{"title":"Replacement","release_date":"1999-03-31","group":{"id":88,"name":"New Set","first":"1970-01-01"}}`,
+	})
+	bundle := scraperHolderBundle(endpoint, "group")
+	bundle.EntityKinds[0].Fields = append(bundle.EntityKinds[0].Fields, plugin.FieldSpec{Name: "first", Type: "date"})
+	bundle.Scrapers[0].EntityMaps[0].FieldMap["first"] = "first"
+	service := identify.NewService(scrape.New(scrape.WithInsecureLoopback()), bundle, st)
+	service.SetEntities(st)
+	if err := service.Apply(ctx, media, "demo", "item", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ApplyFixMatch(ctx, media, "demo", "item", "2", nil, &store.MediaOrdinal{Index: 3}, "profile-default"); err != nil {
+		t.Fatalf("fix match: %v", err)
+	}
+	entity, err := st.Entity(ctx, identify.EntityIDForName(library, "set", "88"), metadataLibraryFilter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range entity.Fields {
+		if field.Name == "first" {
+			if !field.Date.Equal(time.Unix(0, 0).UTC()) {
+				t.Fatalf("first = %v, want the epoch", field.Date)
+			}
+			return
+		}
+	}
+	t.Fatal("epoch date first is absent, want it stored")
 }

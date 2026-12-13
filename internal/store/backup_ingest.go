@@ -337,11 +337,10 @@ func backupIngestLibraryBytes(ctx context.Context, db *sql.DB) (int64, error) {
 }
 
 func (s *Store) backupIngestHasHeadroom(sizeBytes int64) error {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(s.dataDir, &stat); err != nil {
+	free, err := freeDiskBytes(s.dataDir)
+	if err != nil {
 		return err
 	}
-	free := int64(stat.Bavail) * int64(stat.Bsize)
 	if free-sizeBytes < backupIngestMinFreeBytes {
 		return ErrBackupIngestHeadroom
 	}
@@ -514,7 +513,7 @@ func wipeAndRemove(path string) error {
 	}
 	info, err := os.Lstat(path)
 	if err == nil && info.Mode().IsRegular() {
-		if f, openErr := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW, 0); openErr == nil {
+		if f, openErr := os.OpenFile(path, os.O_WRONLY|oNoFollow, 0); openErr == nil { // #nosec G304 -- path is a store-owned spool file, opened no-follow
 			_, _ = io.CopyN(f, zeroReader{}, info.Size())
 			_ = f.Close()
 		}

@@ -24,7 +24,7 @@ func TestFsManagedRenameJourney(t *testing.T) {
 	h, _, root := scanRealMediaRoot(t)
 	client := devManagerHeaders(h.Client)
 
-	want, err := os.ReadFile(filepath.Join(root, "clip.mp4"))
+	want, err := os.ReadFile(filepath.Join(root, "clip.mp4")) //nolint:gosec // G304: path under t.TempDir
 	if err != nil {
 		t.Fatalf("read scanned file: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestFsManagedRenameJourney(t *testing.T) {
 	if _, err := os.Lstat(oldPath); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("old path %s still present after rename (err=%v)", oldPath, err)
 	}
-	got, err := os.ReadFile(newPath)
+	got, err := os.ReadFile(newPath) //nolint:gosec // G304: path under t.TempDir
 	if err != nil {
 		t.Fatalf("renamed file missing at %s: %v", newPath, err)
 	}

@@ -1,5 +1,6 @@
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { MetadataAttributionText } from "@/components/beamfall/MetadataAttributionText";
 import {
   AvatarChooser,
@@ -18,6 +19,7 @@ import {
   syncLocalLaunchExperience,
   useExperienceLens,
 } from "@/components/chrome/experienceLens";
+import { buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -32,14 +34,22 @@ import { Advanced, AdvancedSettingsSwitch } from "@/lib/advancedSettings";
 import {
   fetchClientPrefs,
   fetchMetadataCredits,
+  fetchThemes,
   type MetadataAttribution,
+  type ProfileTheme,
   setClientPref,
 } from "@/lib/graphql";
 import { offeredLocale, useI18n, useT } from "@/lib/i18n";
 import { useRegister } from "@/lib/register";
 import { useSession, useViewerIdentity } from "@/lib/session";
-import { SCHEME_PREFERENCES, type SchemePreference } from "@/lib/theme/runtime";
-import { THEME_PRESETS } from "@/lib/theme/theme.generated";
+import {
+  isAccent,
+  type SavedTheme,
+  SCHEME_PREFERENCES,
+  type SchemePreference,
+  savedThemeName,
+} from "@/lib/theme/runtime";
+import { THEME_DEFAULT_ACCENT, THEME_PRESETS } from "@/lib/theme/theme.generated";
 import type { StringKey } from "@/strings";
 import { notifyEngagementChanged, useHiddenItems } from "../actions";
 import { HomeFocusEditor } from "../components/HomeFocusEditor";
@@ -92,7 +102,16 @@ export function ProfileSettingsPage() {
   const profileID = session?.profileID || "";
   const profile = profiles.find((p) => p.id === profileID);
   const managed = session?.profile === "managed";
-  const { schemePreference, setSchemePreference, preset, setPreset } = useRegister();
+  const {
+    schemePreference,
+    setSchemePreference,
+    preset,
+    setPreset,
+    accent,
+    setAccent,
+    savedTheme,
+    setSavedTheme,
+  } = useRegister();
   const { chosenLocale, setLocale } = useI18n();
 
   const [prefs, setPrefs] = useState<ViewerPreferences | null>(null);
@@ -102,22 +121,8 @@ export function ProfileSettingsPage() {
   const [saveError, setSaveError] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const [credits, setCredits] = useState<MetadataAttribution[]>([]);
+  const [savedThemes, setSavedThemes] = useState<ProfileTheme[]>([]);
   const loadToken = useRef(0);
-  // Theme saves can overlap (pick Moss, then Tide before Moss resolves). Only the newest pick may
-  // roll back, and it rolls back to the newest pick the server confirmed, never over a later success.
-  // Once the newest pick has failed, a later-arriving success for an older pick is what the server
-  // holds, so it is shown.
-  const themeSave = useRef({
-    latest: 0,
-    confirmed: 0,
-    pending: 0,
-    latestFailed: false,
-    confirmedPreset: preset,
-  });
-  useEffect(() => {
-    // With no save in flight the shown preset is the settled one (it may arrive from the server).
-    if (themeSave.current.pending === 0) themeSave.current.confirmedPreset = preset;
-  }, [preset]);
 
   const load = useCallback(async () => {
     const token = ++loadToken.current;
@@ -145,6 +150,20 @@ export function ProfileSettingsPage() {
     void load();
   }, [load]);
 
+  // The Profile's saved themes (CORE-1184). A failed read lists the presets alone.
+  useEffect(() => {
+    if (!profileID || managed) return;
+    let cancelled = false;
+    fetchThemes()
+      .then((list) => {
+        if (!cancelled) setSavedThemes(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [profileID, managed]);
+
   // Credits are server-wide and optional: a failed read just omits the section.
   useEffect(() => {
     const controller = new AbortController();
@@ -171,6 +190,27 @@ export function ProfileSettingsPage() {
       }
     },
     [load],
+  );
+
+  // The theme is a preset (theme.preset) or one of the Profile's saved themes (theme.selected,
+  // which wins over the preset while set); the choice is the preset id or SAVED_PREFIX + its ID.
+  const themeChoice = savedTheme ? SAVED_PREFIX + savedTheme.id : preset;
+  const showTheme = (choice: string) => {
+    const theme = savedThemeFor(choice, savedThemes, savedTheme);
+    if (theme) setSavedTheme(theme);
+    else setPreset(choice);
+  };
+  // A preset clears theme.selected only when it replaces a saved theme, so it stays one write.
+  const writeTheme = async (choice: string, previous: string): Promise<boolean> => {
+    if (choice.startsWith(SAVED_PREFIX)) {
+      return persist(PREF_KEYS.themeSelected, choice.slice(SAVED_PREFIX.length), {});
+    }
+    if (!(await persist(PREF_KEYS.themePreset, choice, {}))) return false;
+    return previous.startsWith(SAVED_PREFIX) ? persist(PREF_KEYS.themeSelected, "", {}) : true;
+  };
+  const pickTheme = useOrderedSave(themeChoice, showTheme, writeTheme);
+  const pickAccent = useOrderedSave(accent, setAccent, (value) =>
+    persist(PREF_KEYS.themeAccent, value, {}),
   );
 
   // The avatar is a per-Profile pref like the rest, but it is shown from the
@@ -245,8 +285,9 @@ export function ProfileSettingsPage() {
 
         {profileID && <HomeFocusEditor key={viewerIdentity ?? profileID} />}
 
-        {/* Appearance (CORE-1179): the scheme is this device's choice; the theme preset roams
-            with the Profile through theme.preset and re-skins the app as soon as it is picked. */}
+        {/* Appearance (CORE-1179, CORE-1184): the scheme is this device's choice; the theme (a
+            preset or a saved theme) and the accent roam with the Profile through theme.preset,
+            theme.selected and theme.accent, and re-skin the app as soon as they are picked. */}
         {!managed && (
           <section aria-label={t("settingsAppearanceHeading")}>
             <CollapsibleCard
@@ -274,35 +315,11 @@ export function ProfileSettingsPage() {
               </div>
               <div className="settings-row flex items-center justify-between gap-4">
                 <Label htmlFor="settings-theme">{t("settingsThemeLabel")}</Label>
-                <Select
-                  value={preset}
-                  onValueChange={(v) => {
-                    const save = themeSave.current;
-                    const seq = ++save.latest;
-                    save.pending += 1;
-                    save.latestFailed = false;
-                    setPreset(v as string);
-                    void persist(PREF_KEYS.themePreset, v as string, {}).then((saved) => {
-                      save.pending -= 1;
-                      if (saved && seq < save.confirmed) {
-                        // This older pick reached the server after a newer one was saved, so
-                        // the server now holds it: write the newest saved pick again (CORE-2153).
-                        void setClientPref(PREF_KEYS.themePreset, save.confirmedPreset).catch(() =>
-                          setSaveError(true),
-                        );
-                      } else if (saved && seq > save.confirmed) {
-                        save.confirmed = seq;
-                        save.confirmedPreset = v as string;
-                        if (save.latestFailed) setPreset(v as string);
-                      } else if (!saved && seq === save.latest) {
-                        save.latestFailed = true;
-                        setPreset(save.confirmedPreset);
-                      }
-                    });
-                  }}
-                >
+                <Select value={themeChoice} onValueChange={(v) => pickTheme(v as string)}>
                   <SelectTrigger id="settings-theme" className="w-44">
-                    <SelectValue>{(v: string) => t(presetLabel(v))}</SelectValue>
+                    <SelectValue>
+                      {(v: string) => themeLabel(v, savedThemes, savedTheme, t)}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {THEME_PRESETS.map((p) => (
@@ -310,8 +327,23 @@ export function ProfileSettingsPage() {
                         {t(p.nameKey as StringKey)}
                       </SelectItem>
                     ))}
+                    {savedThemeChoices(savedThemes, savedTheme).map((choice) => (
+                      <SelectItem key={choice} value={choice}>
+                        {themeLabel(choice, savedThemes, savedTheme, t)}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
+              </div>
+              <AccentPicker accent={accent} onPick={pickAccent} />
+              {/* Theme Studio (CORE-1185): author the Profile's own themes. */}
+              <div className="settings-row flex items-center justify-end gap-4">
+                <Link
+                  to="/settings/themes"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  {t("themeStudioOpen")}
+                </Link>
               </div>
               {/* Interface language (CORE-2124): roams with the Profile through profile.language,
                   and Core renders its own text in it. */}
@@ -849,6 +881,156 @@ const SCHEME_LABELS = {
 
 function presetLabel(id: string): StringKey {
   return (THEME_PRESETS.find((p) => p.id === id) ?? THEME_PRESETS[0]).nameKey as StringKey;
+}
+
+const SAVED_PREFIX = "saved:";
+
+/** The saved theme a theme choice names: from the Profile's list, else the one on screen. */
+function savedThemeFor(choice: string, list: ProfileTheme[], shown: SavedTheme | null) {
+  if (!choice.startsWith(SAVED_PREFIX)) return null;
+  const id = choice.slice(SAVED_PREFIX.length);
+  const listed = list.find((theme) => theme.themeID === id);
+  if (listed) return { id, document: listed.document };
+  return shown?.id === id ? shown : null;
+}
+
+/** The saved-theme choices: the Profile's list, plus the one on screen if the list lacks it. */
+function savedThemeChoices(list: ProfileTheme[], shown: SavedTheme | null): string[] {
+  const choices = list.map((theme) => SAVED_PREFIX + theme.themeID);
+  if (shown && !list.some((theme) => theme.themeID === shown.id)) {
+    choices.push(SAVED_PREFIX + shown.id);
+  }
+  return choices;
+}
+
+/** A theme choice's name: the preset's, or the saved theme's own name, else its place in line. */
+function themeLabel(
+  choice: string,
+  list: ProfileTheme[],
+  shown: SavedTheme | null,
+  t: ReturnType<typeof useT>,
+): string {
+  const theme = savedThemeFor(choice, list, shown);
+  if (!theme) return t(presetLabel(choice));
+  const position = savedThemeChoices(list, shown).indexOf(choice) + 1;
+  return (
+    savedThemeName(theme.document) || t("settingsThemeSavedUnnamed", { number: String(position) })
+  );
+}
+
+/**
+ * Saves a choice that is shown before the server confirms it. Saves can overlap (pick Moss, then
+ * Tide before Moss resolves). Only the newest pick may roll back, and it rolls back to the newest
+ * pick the server confirmed, never over a later success. Once the newest pick has failed, a
+ * later-arriving success for an older pick is what the server holds, so it is shown. An older pick
+ * that reaches the server after a newer one was saved is overwritten with the newer one again
+ * (CORE-2153). `write` gets the choice and the one it replaces on screen (or, re-saving, the older
+ * pick that overwrote it), and reports a failure itself.
+ */
+function useOrderedSave(
+  shown: string,
+  show: (value: string) => void,
+  write: (value: string, previous: string) => Promise<boolean>,
+): (value: string) => void {
+  const state = useRef({ latest: 0, confirmed: 0, pending: 0, latestFailed: false, value: shown });
+  useEffect(() => {
+    // With no save in flight the shown value is the settled one (it may arrive from the server).
+    if (state.current.pending === 0) state.current.value = shown;
+  }, [shown]);
+  return (value: string) => {
+    const save = state.current;
+    const seq = ++save.latest;
+    save.pending += 1;
+    save.latestFailed = false;
+    show(value);
+    void write(value, shown).then((saved) => {
+      save.pending -= 1;
+      if (saved && seq < save.confirmed) {
+        void write(save.value, value);
+      } else if (saved && seq > save.confirmed) {
+        save.confirmed = seq;
+        save.value = value;
+        if (save.latestFailed) show(value);
+      } else if (!saved && seq === save.latest) {
+        save.latestFailed = true;
+        show(save.value);
+      }
+    });
+  };
+}
+
+/** The accents each preset carries, once each; high contrast keeps its own and is left out. */
+const PRESET_ACCENTS = THEME_PRESETS.filter((p) => p.id !== "high-contrast").reduce<
+  { accent: string; nameKey: StringKey }[]
+>((out, p) => {
+  const value = p.dark.accent.toLowerCase();
+  if (!out.some((a) => a.accent === value))
+    out.push({ accent: value, nameKey: p.nameKey as StringKey });
+  return out;
+}, []);
+
+const SWATCH_CLASS =
+  "flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-strong)] px-2 text-xs text-[var(--text-secondary)] peer-checked:ring-2 peer-checked:ring-[var(--focus-ring)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--focus-ring)]";
+
+/**
+ * The accent picker (ADR-0231 D8): the theme's own accent, each preset's accent, or any colour.
+ * The pick is an accent seed layered over the theme; the resolver keeps its text readable.
+ */
+function AccentPicker({ accent, onPick }: { accent: string; onPick: (value: string) => void }) {
+  const t = useT();
+  const custom = useRef<HTMLInputElement>(null);
+  // A colour input reports every step of a drag as input; save only the committed pick.
+  useEffect(() => {
+    const input = custom.current;
+    if (!input) return;
+    const commit = () => {
+      if (isAccent(input.value.toLowerCase())) onPick(input.value.toLowerCase());
+    };
+    input.addEventListener("change", commit);
+    return () => input.removeEventListener("change", commit);
+  }, [onPick]);
+  const option = (value: string, name: string, swatch: boolean) => (
+    <label key={value || "default"} className="relative">
+      <input
+        type="radio"
+        name="settings-accent"
+        value={value}
+        checked={accent === value}
+        onChange={() => onPick(value)}
+        className="peer sr-only"
+      />
+      {swatch ? (
+        <span className={SWATCH_CLASS} style={{ backgroundColor: value }}>
+          <span className="sr-only">{name}</span>
+        </span>
+      ) : (
+        <span className={SWATCH_CLASS}>{name}</span>
+      )}
+    </label>
+  );
+  return (
+    <div className="settings-row flex flex-wrap items-center justify-between gap-4">
+      <span id="settings-accent-label" className="text-sm leading-none font-medium">
+        {t("settingsAccentLabel")}
+      </span>
+      <div
+        role="radiogroup"
+        aria-labelledby="settings-accent-label"
+        className="flex flex-wrap items-center gap-2"
+      >
+        {option("", t("settingsAccentDefault"), false)}
+        {PRESET_ACCENTS.map((p) => option(p.accent, t(p.nameKey), true))}
+        <input
+          ref={custom}
+          key={accent}
+          type="color"
+          aria-label={t("settingsAccentCustom")}
+          defaultValue={accent || THEME_DEFAULT_ACCENT}
+          className="h-8 w-10 cursor-pointer rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-transparent"
+        />
+      </div>
+    </div>
+  );
 }
 
 function stillWatchingValue(after: number): string {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -192,4 +193,20 @@ func FuzzOpenReceipt(f *testing.F) {
 			t.Fatalf("opened a receipt that does not match its binding: %+v", got)
 		}
 	})
+}
+
+func TestFreshnessConcurrentBackupsOfOneIDKeepReceiptAndObjectConsistent(t *testing.T) {
+	f := newFreshFixture(t)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f.backup(t, "lib/snap", "payload")
+		}()
+	}
+	wg.Wait()
+	if got, err := f.restore("lib/snap"); err != nil || got != "payload" {
+		t.Fatalf("checked restore after concurrent backups = %q, %v", got, err)
+	}
 }

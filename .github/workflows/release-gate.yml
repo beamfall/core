@@ -358,6 +358,33 @@ jobs:
           path: .agent-evidence/web-e2e-full/**
           if-no-files-found: error
 
+  backup-restore-drill:
+    name: Release backup/restore drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      AGENT_EVIDENCE_DIR: .agent-evidence/backup-restore
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Fixture-corpus backup/restore drill
+        run: script/run-with-evidence.sh --label backup-restore-drill -- make backup-restore-drill
+
+      - name: Upload backup/restore evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-gate-backup-evidence
+          path: .agent-evidence/backup-restore/**
+          if-no-files-found: error
+
   release-gate:
     name: Core release gate (slow E2E journeys + full web suite)
     runs-on: ubuntu-latest
@@ -370,6 +397,7 @@ jobs:
       - race-full
       - io-release
       - web-e2e-full
+      - backup-restore-drill
     steps:
       # Checkout FIRST: its default workspace cleanup would delete the downloaded
       # evidence tree if it ran afterwards.

@@ -213,7 +213,13 @@ package store
 // Encrypted-library 0040 (CORE-3122) mirrors catalog 0194's
 // smart_collection.trashed_at_ms in the owning Library plane, read by the
 // same Smart Collection list and by-ID reads, off the entity-query hot path.
+// Encrypted-library 0041 (CORE-3103) mirrors catalog 0195's managed sidecar
+// owner column.
+// Events 0041 (CORE-4450) adds live_channel_pref, keyed by Profile and read
+// only by the Profile's own channel lineup, off the entity-query hot path.
+// Events 0042 (CORE-3752) adds version_merge_undo_queue, the persisted queue
+// moves of a Version merge undo, settled by owner recovery.
 const (
-	schemaFreezeEventsMigrations           = 40
-	schemaFreezeEncryptedLibraryMigrations = 40
+	schemaFreezeEventsMigrations           = 42
+	schemaFreezeEncryptedLibraryMigrations = 41
 )

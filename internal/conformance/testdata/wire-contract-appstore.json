@@ -5969,6 +5969,10 @@
           "kind": "scalar"
         },
         {
+          "name": "lanViewerAutoJoin",
+          "kind": "scalar"
+        },
+        {
           "name": "observabilityEnabled",
           "kind": "scalar"
         },
@@ -26277,6 +26281,16 @@
                       "optional": true
                     },
                     {
+                      "name": "managed",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "managedName",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
                       "name": "sdh",
                       "kind": "scalar",
                       "optional": true
@@ -26320,6 +26334,16 @@
                   },
                   {
                     "name": "language",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "managed",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "managedName",
                     "kind": "scalar",
                     "optional": true
                   },
@@ -26491,6 +26515,16 @@
                     "optional": true
                   },
                   {
+                    "name": "managed",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "managedName",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "sdh",
                     "kind": "scalar",
                     "optional": true
@@ -26534,6 +26568,16 @@
                 },
                 {
                   "name": "language",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "managed",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "managedName",
                   "kind": "scalar",
                   "optional": true
                 },
@@ -62259,6 +62303,12 @@
     {
       "field": "retryofflinepack",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "id",
+          "kind": "string"
+        }
+      ],
       "children": [
         {
           "name": "bytesReady",
@@ -62507,6 +62557,12 @@
     {
       "field": "revokeofflinepack",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "id",
+          "kind": "string"
+        }
+      ],
       "children": [
         {
           "name": "bytesReady",
@@ -67227,6 +67283,10 @@
         },
         {
           "name": "eventsRetentionDays",
+          "kind": "scalar"
+        },
+        {
+          "name": "lanViewerAutoJoin",
           "kind": "scalar"
         },
         {
@@ -72482,6 +72542,10 @@
           "kind": "scalar"
         },
         {
+          "name": "lanViewerAutoJoin",
+          "kind": "scalar"
+        },
+        {
           "name": "observabilityEnabled",
           "kind": "scalar"
         },
@@ -75607,6 +75671,10 @@
         },
         {
           "name": "eventsRetentionDays",
+          "kind": "scalar"
+        },
+        {
+          "name": "lanViewerAutoJoin",
           "kind": "scalar"
         },
         {
@@ -81785,6 +81853,22 @@
     {
       "field": "syncofflinepackprogress",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "bytesReady",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "bytesTotal",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "kind": "string"
+        }
+      ],
       "children": [
         {
           "name": "bytesReady",
@@ -82552,6 +82636,10 @@
         },
         {
           "name": "eventsRetentionDays",
+          "kind": "scalar"
+        },
+        {
+          "name": "lanViewerAutoJoin",
           "kind": "scalar"
         },
         {
@@ -89563,6 +89651,11 @@
       },
       {
         "method": "POST",
+        "pattern": "/api/admin-signin",
+        "note": "Sign in a native device with the admin password"
+      },
+      {
+        "method": "POST",
         "pattern": "/api/party/join",
         "note": "Join a party session as a guest with its join code"
       },
@@ -92079,6 +92172,20 @@
                           "type": "boolean",
                           "optional": true
                         }
+                      },
+                      {
+                        "name": "managed",
+                        "shape": {
+                          "type": "boolean",
+                          "optional": true
+                        }
+                      },
+                      {
+                        "name": "managedName",
+                        "shape": {
+                          "type": "string",
+                          "optional": true
+                        }
                       }
                     ]
                   },
@@ -92786,6 +92893,20 @@
                   "name": "commentary",
                   "shape": {
                     "type": "boolean",
+                    "optional": true
+                  }
+                },
+                {
+                  "name": "managed",
+                  "shape": {
+                    "type": "boolean",
+                    "optional": true
+                  }
+                },
+                {
+                  "name": "managedName",
+                  "shape": {
+                    "type": "string",
                     "optional": true
                   }
                 }
@@ -93862,7 +93983,8 @@
       "HISTORY_MISMATCH",
       "REPORT_REJECTED",
       "PACK_GENERATION_MISMATCH",
-      "OFFLINE_PACK_NOT_FOUND"
+      "OFFLINE_PACK_NOT_FOUND",
+      "QUEUE_REPLACE_UNCONFIRMED"
     ],
     "notes": [
       "Every entry in a GraphQL response's errors array carries extensions.code from the closed vocabulary in codes. Clients branch on the code, never on the message text; growing the vocabulary is a deliberate wire-contract change.",

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -120,5 +121,38 @@ func TestReadEventOutboxFilteredDropsDeviceAggregates(t *testing.T) {
 		if e.AggregateType == OutboxAggregateSession {
 			t.Fatal("a worker must never receive a session-control device aggregate")
 		}
+	}
+}
+
+// TestSetIntegrationWorkerStateKeepsWorkerStatus proves a host lifecycle write
+// is column-scoped and a concurrent worker status never loses either update
+// (CORE-0740).
+func TestSetIntegrationWorkerStateKeepsWorkerStatus(t *testing.T) {
+	st, ctx := openIWStore(t)
+	now := time.Now()
+	if err := st.SetIntegrationWorker(ctx, IntegrationWorkerRow{PluginID: "p", Version: "1.0", State: "enabled"}, now); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := st.SetIntegrationWorkerStatus(ctx, "p", "healthy: ok", now); err != nil {
+			t.Error(err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if err := st.SetIntegrationWorkerState(ctx, "p", "disabled", now); err != nil {
+			t.Error(err)
+		}
+	}()
+	wg.Wait()
+	w, ok, err := st.IntegrationWorker(ctx, "p")
+	if err != nil || !ok {
+		t.Fatalf("read worker: ok=%v err=%v", ok, err)
+	}
+	if w.State != "disabled" || w.LastError != "healthy: ok" || w.Version != "1.0" {
+		t.Fatalf("worker = %+v, want state disabled, status kept, version kept", w)
 	}
 }

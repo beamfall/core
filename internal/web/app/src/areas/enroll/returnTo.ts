@@ -22,6 +22,17 @@ export function enrollPathFor(pathname: string, search: string): string {
   return next ? `/enroll?next=${encodeURIComponent(next)}` : "/enroll";
 }
 
+/**
+ * The same server's /enroll at another address, carrying the validated `next`
+ * so enrolling there still lands on the QR route; `address` itself when
+ * `next` is absent or not one afterEnrollURL accepts.
+ */
+export function enrollLinkAt(address: string, search: string = window.location.search): string {
+  const next = new URLSearchParams(search).get("next");
+  if (!next || !RETURNABLE.test(next)) return address;
+  return new URL(`enroll?next=${encodeURIComponent(next)}`, address).href;
+}
+
 /** The URL to load once enrollment succeeds: BASE_URL, or BASE_URL + `next`. */
 export function afterEnrollURL(search: string = window.location.search): string {
   const base = import.meta.env.BASE_URL;

@@ -261,7 +261,7 @@ func (s *Store) upsertEntityTx(ctx context.Context, tx *sql.Tx, entity Entity, k
 		case EntityFieldFlag:
 			table, value = "entity_field_int", boolToInt(field.Flag)
 		case EntityFieldDate:
-			table, value = "entity_field_date", timeToMillis(field.Date.UTC())
+			table, value = "entity_field_date", dateToMillis(field.Date)
 		}
 		column := "value"
 		if table == "entity_field_date" {
@@ -1079,14 +1079,27 @@ type MediaMembership struct {
 
 // MediaForEntity returns the Media items a visible Entity relates to, in the
 // shape Source queries use. Trashed Media and Media in Libraries not visible
-// under the filter are omitted.
+// under the filter are omitted. Every related Media is listed, editions
+// included: this is the play-through and next-up read.
 func (s *Store) MediaForEntity(ctx context.Context, entityID EntityID, filter LibraryFilter) ([]SourceItem, error) {
+	return s.mediaForEntityList(ctx, entityID, filter, nil)
+}
+
+// MediaForEntityPage is MediaForEntity as an Entity page lists it: a
+// non-container Entity (a person or category) lists one card per edition
+// group, as its entity-media Source does; a container lists every member
+// (CORE-2475).
+func (s *Store) MediaForEntityPage(ctx context.Context, entityID EntityID, filter LibraryFilter) ([]SourceItem, error) {
+	return s.mediaForEntityList(ctx, entityID, filter, &SourceQuery{Kind: "entity-media", EntityID: entityID})
+}
+
+func (s *Store) mediaForEntityList(ctx context.Context, entityID EntityID, filter LibraryFilter, source *SourceQuery) ([]SourceItem, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	items, err := s.mediaForEntitySQL(ctx, entityID, filter, -1, 0, nil)
+	items, err := s.mediaForEntitySQL(ctx, entityID, filter, -1, 0, source)
 	if err != nil {
 		return nil, err
 	}
@@ -1114,7 +1127,8 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.visibleEntitySQLFrom(ctx, plane.reader, entityID, filter); err != nil {
+	entity, err := s.visibleEntitySQLFrom(ctx, plane.reader, entityID, filter)
+	if err != nil {
 		return nil, err
 	}
 	libraries, err := loadLibraries(ctx, s.catalogR)
@@ -1170,14 +1184,31 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 			AND m.library_id IN (` + strings.Join(placeholders, ", ") + `)` + certClause + extrasClause + `
 		ORDER BY (r.sort_order IS NULL), r.sort_order, m.title, m.id
 		LIMIT ? OFFSET ?`
-	if source != nil && source.ExcludeEditionGroupOf != "" {
-		if _, err := s.visibleMediaSQL(ctx, source.ExcludeEditionGroupOf, filter); err != nil {
-			return nil, err
+	// A Source read of a non-container Entity (a person or category page)
+	// folds edition groups (CORE-2475); a container's ordered Media stay
+	// whole, as MediaForEntity and next-up read them. The rails fold any
+	// Entity they exclude an edition group from (CORE-2467).
+	exclude := MediaID("")
+	if source != nil {
+		exclude = source.ExcludeEditionGroupOf
+	}
+	if source != nil && (exclude != "" || !s.entityKindPolicies[entity.Kind].Container) {
+		excludeClause := ""
+		if exclude != "" {
+			if _, err := s.visibleMediaSQL(ctx, exclude, filter); err != nil {
+				return nil, err
+			}
+			excludeClause = `
+			WHERE NOT EXISTS (SELECT 1 FROM edition_group excluded
+			                  WHERE excluded.seed = k.seed AND excluded.id = ?)`
 		}
 		// Eligibility starts with visible credits. Representatives use the same
 		// visible set, independent of the credit, so Related cannot pick different
 		// siblings for different signals. Mute still applies after Source selection.
 		// UNION terminates chains and cycles; relations stay in this reader's plane.
+		// Each credited Media walks its own group, so a read costs credits times
+		// group size: one Entity crediting every cut of an n-cut group walks it
+		// n times, and groups are a handful of cuts.
 		// #nosec G202 -- fragments are generated placeholders and closed certification SQL.
 		statement = `
 		WITH RECURSIVE visible_media AS (
@@ -1202,9 +1233,7 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 			       EXISTS (SELECT 1 FROM media_relation r WHERE r.from_media_id = m.id
 			               AND r.relation = 'edition-of') AS is_edition
 			FROM group_keys k JOIN credited c ON c.id = k.seed
-			JOIN edition_group g ON g.seed = k.seed JOIN visible_media m ON m.id = g.id
-			WHERE NOT EXISTS (SELECT 1 FROM edition_group excluded
-			                  WHERE excluded.seed = k.seed AND excluded.id = ?)
+			JOIN edition_group g ON g.seed = k.seed JOIN visible_media m ON m.id = g.id` + excludeClause + `
 			GROUP BY k.group_id, m.id
 		), ranked AS (
 			SELECT *, ROW_NUMBER() OVER (PARTITION BY group_id ORDER BY is_edition, id) AS position
@@ -1213,7 +1242,10 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 		SELECT id, title, duration_seconds, library_id, year FROM ranked WHERE position = 1
 		ORDER BY (sort_order IS NULL), sort_order, title, id LIMIT ? OFFSET ?`
 		// The folded query binds visibility before the credited Entity.
-		args = append(args[1:], entityID, source.ExcludeEditionGroupOf)
+		args = append(args[1:], entityID)
+		if exclude != "" {
+			args = append(args, exclude)
+		}
 	}
 	args = append(args, limit, offset)
 	// #nosec G202 -- statement contains only closed SQL and generated placeholders.
@@ -1509,7 +1541,7 @@ func (s *Store) loadEntityFieldsFrom(ctx context.Context, db *sql.DB, ids []Enti
 				case "entity_field_date":
 					var millis int64
 					if err = rows.Scan(&id, &field.Name, &field.Type, &millis); err == nil {
-						field.Date = millisToTime(millis)
+						field.Date = millisToDate(millis)
 					}
 				}
 				if err != nil {
@@ -1595,7 +1627,7 @@ func (s *Store) entityFieldsSQLFrom(ctx context.Context, db *sql.DB, id EntityID
 			case "entity_field_date":
 				var millis int64
 				if err = rows.Scan(&field.Name, &field.Type, &millis); err == nil {
-					field.Date = millisToTime(millis)
+					field.Date = millisToDate(millis)
 				}
 			}
 			if err != nil {

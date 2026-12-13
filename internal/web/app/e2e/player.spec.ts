@@ -152,12 +152,18 @@ test("visual parity covers every migrated player widget state", async ({
   await expect(page.locator(".bf-slider-buffered")).toHaveAttribute("style", "width: 100%;");
   await setSettingsOpen(page, true);
   const skipInterval = page.getByRole("combobox", { name: "Skip buttons for Demo Show" });
-  await openSharedSelectState(page, skipInterval, "30s");
-  await expectVisualParity(page, testInfo, "player-skip-interval-select-open-focused-selected");
-  await page.keyboard.press("Escape");
-  await setSettingsOpen(page, true);
-  await skipInterval.selectOption({ label: "Skip buttons" });
-  await setSettingsOpen(page, false);
+  try {
+    await openSharedSelectState(page, skipInterval, "30s");
+    await expectVisualParity(page, testInfo, "player-skip-interval-select-open-focused-selected");
+    await page.keyboard.press("Escape");
+  } finally {
+    // The 30s choice is a stored per-collection preference: restore the default
+    // even when the parity check above fails, so a red here cannot make the
+    // mobile gesture test seek 60s (CORE-1377).
+    await setSettingsOpen(page, true);
+    await skipInterval.selectOption({ label: "Skip buttons" });
+    await setSettingsOpen(page, false);
+  }
 
   const scrubber = page.getByRole("slider", { name: "Playback position" });
   await scrubber.focus();

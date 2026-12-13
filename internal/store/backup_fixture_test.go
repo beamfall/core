@@ -64,6 +64,9 @@ const fixtureMediaTable = "media"
 // pending batches, while the backup fixture covers the empty table's shape.
 const fixtureVersionMergePlaybackTable = "version_merge_playback"
 
+// Recovery settles pending undo plans, so the fixture covers the empty table.
+const fixtureVersionMergeUndoQueueTable = "version_merge_undo_queue"
+
 func TestBackupFixtureSeedCoversEveryDurableTable(t *testing.T) {
 	ctx := context.Background()
 	output := os.Getenv("BEAMFALL_BACKUP_FIXTURE_DIR")
@@ -470,6 +473,7 @@ func verifyMigratedFixture(ctx context.Context, databases map[string]*sql.DB, ex
 // catalog table of the same name is now empty and the plane rows, hashed over
 // the catalog table's historical columns, match its historical checksum
 // exactly. The plane table then stands in for the catalog table in the diff.
+// It returns the catalog tables it relocated.
 func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) (map[string]bool, error) {
 	relocated := map[string]bool{}
 	for key, got := range actual {
@@ -499,8 +503,8 @@ func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql
 			return nil, fmt.Errorf("%s does not hold %s's historical rows: got %+v, want %+v", key, source, moved, want)
 		}
 		actual[source] = want
-		relocated[source] = true
 		delete(actual, key)
+		relocated[source] = true
 	}
 	return relocated, nil
 }
@@ -509,7 +513,9 @@ func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql
 // table that gained columns is hashed over the columns it had before, once every
 // added column is shown to hold its declared default; a table the migration
 // created must be empty or match its declared backfill query. Any other schema
-// change still fails the checksum diff.
+// change still fails the checksum diff. A catalog table whose rows unseal
+// relocated keeps its schema checks, but its checksum stays the relocated one:
+// re-hashing the now empty catalog table would discard the moved rows.
 func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation, relocated map[string]bool) error {
 	for key, got := range actual {
 		if _, existed := before[key]; existed {
@@ -534,10 +540,7 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 		delete(actual, key)
 	}
 	for key, old := range before {
-		if _, ok := unchanged[key]; !ok || relocated[key] {
-			// A relocated table's historical rows now live in the plane; the
-			// relocation already hashed them over the historical columns, so the
-			// emptied catalog table must not overwrite that checksum.
+		if _, ok := unchanged[key]; !ok {
 			continue
 		}
 		cut := strings.LastIndex(key, ".")
@@ -599,6 +602,9 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 		oldNames := make([]string, len(old))
 		for index, column := range old {
 			oldNames[index] = column.name
+		}
+		if relocated[key] {
+			continue
 		}
 		narrowed, err := fixtureTableChecksum(ctx, db, table, quoteFixtureIdentifiers(oldNames), oldNames)
 		if err != nil {
@@ -765,7 +771,7 @@ func seedEveryDurableFixtureTable(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	for _, table := range tables {
-		if table == fixtureVersionMergePlaybackTable {
+		if table == fixtureVersionMergePlaybackTable || table == fixtureVersionMergeUndoQueueTable {
 			continue
 		}
 		var count int
@@ -1179,7 +1185,7 @@ func assertFixtureDatabase(ctx context.Context, db *sql.DB) error {
 		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+quoteFixtureIdentifier(table)).Scan(&count); err != nil {
 			return err
 		}
-		if count == 0 && table != fixtureVersionMergePlaybackTable {
+		if count == 0 && table != fixtureVersionMergePlaybackTable && table != fixtureVersionMergeUndoQueueTable {
 			return fmt.Errorf("durable table %s is empty", table)
 		}
 	}

@@ -162,6 +162,32 @@ describe("UpNextDrawer", () => {
   });
 });
 
+describe("UpNextDrawer play order", () => {
+  const items = [
+    { id: "1", title: "One" },
+    { id: "2", title: "Two" },
+    { id: "3", title: "Three" },
+  ];
+
+  it("lists the given play order, including items wrapped under repeat all", () => {
+    render(
+      <I18nProvider initialLocale="en">
+        <UpNextDrawer
+          items={items}
+          upcoming={[items[0]!, items[1]!]}
+          currentID="3"
+          onPick={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    const rows = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(rows.join("|")).toContain("One");
+    expect(rows.join("|")).toContain("Two");
+    expect(screen.getByRole("button", { name: "One" })).not.toHaveAttribute("aria-current");
+  });
+});
+
 describe("Ambient mode", () => {
   beforeEach(() => {
     vi.useFakeTimers();

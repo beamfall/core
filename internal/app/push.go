@@ -141,3 +141,9 @@ func sendSubscriptionNotifications(ctx context.Context, st *store.Store, dispatc
 		}
 	}
 }
+
+// newPushRegistrar advertises registration only when a delivery backend exists:
+// a token with nowhere to send it would otherwise report push as on.
+func newPushRegistrar(tokens push.TokenStore, enabled bool, dispatcher *push.Dispatcher) *push.Registrar {
+	return push.NewRegistrar(tokens, enabled && dispatcher.Configured())
+}

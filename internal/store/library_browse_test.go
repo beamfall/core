@@ -423,3 +423,112 @@ func TestTopEntityTitlesKeepsTheMostUsedInTitleOrder(t *testing.T) {
 		t.Fatalf("under the cap = %v, want every title in case-insensitive title order", got)
 	}
 }
+
+// TestLibraryBrowseMultiValueFilters pins CORE-1219's store half: several
+// quality tiers or year ranges match as a union of the single-value results,
+// compose with the other filters by AND, and oversize or unknown values are
+// refused.
+func TestLibraryBrowseMultiValueFilters(t *testing.T) {
+	st := openDemo(t)
+	ids := func(result LibraryBrowseResult) []MediaID {
+		out := make([]MediaID, len(result.Items))
+		for i, item := range result.Items {
+			out[i] = item.ID
+		}
+		slices.Sort(out)
+		return out
+	}
+	union := func(parts ...LibraryBrowseResult) []MediaID {
+		var out []MediaID
+		for _, part := range parts {
+			for _, id := range ids(part) {
+				if !slices.Contains(out, id) {
+					out = append(out, id)
+				}
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	uhd := mustLibraryBrowse(t, st, LibraryBrowseQuery{Quality: QualityTierUHD})
+	hd := mustLibraryBrowse(t, st, LibraryBrowseQuery{Quality: QualityTierHD1080})
+	tiers := mustLibraryBrowse(t, st, LibraryBrowseQuery{Qualities: []string{QualityTierUHD, QualityTierHD1080}})
+	if got, want := ids(tiers), union(uhd, hd); len(want) < 2 || !slices.Equal(got, want) || tiers.Total != len(want) {
+		t.Fatalf("uhd+1080p = %v (total %d), want %v", got, tiers.Total, want)
+	}
+
+	tens := mustLibraryBrowse(t, st, LibraryBrowseQuery{YearFrom: 2010, YearTo: 2019})
+	twenties := mustLibraryBrowse(t, st, LibraryBrowseQuery{YearFrom: 2020, YearTo: 2029})
+	decades := mustLibraryBrowse(t, st, LibraryBrowseQuery{YearRanges: []LibraryBrowseYearRange{{From: 2010, To: 2019}, {From: 2020, To: 2029}}})
+	if got, want := ids(decades), union(tens, twenties); len(ids(twenties)) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("2010s+2020s = %v, want %v", got, want)
+	}
+
+	both := mustLibraryBrowse(t, st, LibraryBrowseQuery{
+		Qualities:  []string{QualityTierUHD, QualityTierHD1080},
+		YearRanges: []LibraryBrowseYearRange{{From: 2010, To: 2019}},
+	})
+	for _, id := range ids(both) {
+		if !slices.Contains(ids(tiers), id) || !slices.Contains(ids(tens), id) {
+			t.Fatalf("combined filter returned %s outside the quality or decade set", id)
+		}
+	}
+
+	tooMany := make([]LibraryBrowseYearRange, LibraryBrowseMaxMulti+1)
+	for name, query := range map[string]LibraryBrowseQuery{
+		"too many ranges": {YearRanges: tooMany},
+		"unknown tier":    {Qualities: []string{"8k"}},
+		"empty tier":      {Qualities: []string{""}},
+		"inverted range":  {YearRanges: []LibraryBrowseYearRange{{From: 2020, To: 2010}}},
+	} {
+		query.LibraryID = "library-demo-open"
+		if _, err := st.LibraryBrowse(context.Background(), LibraryFilter{AllowedIDs: []LibraryID{"library-demo-open"}}, query); err == nil {
+			t.Errorf("%s: LibraryBrowse accepted it", name)
+		}
+	}
+}
+
+// TestAnnotateMutedBadgesAnOpenEncryptedLibraryItem: the public AnnotateMuted
+// (used by search, shelves and related rails) reads the Encrypted Library's own
+// relations, not only the shared catalog, so its items carry the Mute badge.
+func TestAnnotateMutedBadgesAnOpenEncryptedLibraryItem(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	library := LibraryID("library-local")
+	if err := st.SetLibraryBacking(ctx, library, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, library, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	imported, _, err := st.ImportMediaFile(ctx, encryptedImport(library, "sha256:annotate-encrypted", "/enc/annotate.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity := Entity{ID: "entity-annotate-encrypted", LibraryID: library, Kind: "category", Title: "Sealed"}
+	if err := st.UpsertEntity(ctx, entity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.encryptedDBs[library].writer.ExecContext(ctx, `
+		INSERT INTO entity_relation(from_entity_id, relation, to_media_id)
+		VALUES (?, 'linked', ?)
+	`, entity.ID, imported.ID); err != nil {
+		t.Fatal(err)
+	}
+	profile := ProfileID("profile-annotate-encrypted")
+	if err := st.SetMute(ctx, profile, MuteKindEntity, string(entity.ID), false, true); err != nil {
+		t.Fatal(err)
+	}
+	items := []SourceItem{{ID: imported.ID, Kind: "media"}}
+	if err := st.AnnotateMuted(ctx, profile, LibraryFilter{AllLibraries: true}, items); err != nil {
+		t.Fatal(err)
+	}
+	if !items[0].Muted {
+		t.Fatalf("encrypted Library item = %+v, want it badged muted", items[0])
+	}
+}

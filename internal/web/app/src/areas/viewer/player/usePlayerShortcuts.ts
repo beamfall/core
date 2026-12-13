@@ -84,9 +84,20 @@ export function usePlayerShortcuts(handlers: PlayerShortcutHandlers) {
 
 // Frame timing from the frames the browser presents (requestVideoFrameCallback):
 // the media-time step between consecutive frames while playing steadily at 1x,
-// the smallest seen since the source last changed, and the timestamp of the
+// the lower median of the last few such steps (so it follows a cadence change
+// yet ignores one dropped frame), and the timestamp of the
 // frame on screen, cleared by a seek until the seek presents its frame.
 // Browsers without frame callbacks fall back to 1/30 s.
+const FRAME_STEP_WINDOW = 5;
+const FRAME_STEP_MIN = 1 / 240;
+// Slow sources (under 1 fps) still step one frame; longer gaps are not cadence.
+const FRAME_STEP_MAX = 10;
+
+function lowerMedian(steps: number[]): number {
+  const sorted = [...steps].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
 function useFrameClock(videoRef: React.RefObject<HTMLVideoElement | null>) {
   const clock = useRef<FrameClock>({ frame: null, mediaTime: null });
   useEffect(() => {
@@ -94,9 +105,11 @@ function useFrameClock(videoRef: React.RefObject<HTMLVideoElement | null>) {
     if (!video || typeof video.requestVideoFrameCallback !== "function") return;
     let last: VideoFrameCallbackMetadata | null = null;
     let handle = 0;
+    let steps: number[] = [];
     const reset = () => {
       clock.current = { frame: null, mediaTime: null };
       last = null;
+      steps = [];
     };
     const seeking = () => {
       clock.current.mediaTime = null;
@@ -105,8 +118,9 @@ function useFrameClock(videoRef: React.RefObject<HTMLVideoElement | null>) {
       const steady = !video.paused && !video.seeking && video.playbackRate === 1;
       if (steady && last && meta.presentedFrames === last.presentedFrames + 1) {
         const step = meta.mediaTime - last.mediaTime;
-        if (step > 1 / 240 && step <= 1 && step < (clock.current.frame ?? Infinity)) {
-          clock.current.frame = step;
+        if (step > FRAME_STEP_MIN && step <= FRAME_STEP_MAX) {
+          steps = [...steps, step].slice(-FRAME_STEP_WINDOW);
+          clock.current.frame = lowerMedian(steps);
         }
       }
       last = meta;

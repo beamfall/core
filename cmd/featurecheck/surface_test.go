@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -164,5 +165,53 @@ func TestScanMarkersFollowsSymlinkedRoot(t *testing.T) {
 	proven, _ := scanMarkers(scanJob{dir: link, ext: ".swift", targets: []string{"ios"}})
 	if !proven["ios"]["play-video"] {
 		t.Fatalf("symlinked root: proven = %v, want ios/play-video", proven)
+	}
+}
+
+// TestSiblingWebRootCreditsWebMarkers checks the real scanJobs: a feature marker in a
+// beamfall-web test credits web, a non-test source and node_modules credit nothing, and
+// an absent sibling credits nothing (CORE-4316).
+func TestSiblingWebRootCreditsWebMarkers(t *testing.T) {
+	root := t.TempDir()
+	core := filepath.Join(root, "beamfall")
+	web := filepath.Join(root, "beamfall-web")
+	files := map[string]string{
+		filepath.Join(web, "test", "a.test.ts"):              "// feature:web-proof@web",
+		filepath.Join(web, "src", "b.test.tsx"):              "// feature:web-tsx",
+		filepath.Join(web, "src", "c.ts"):                    "// feature:not-a-test",
+		filepath.Join(web, "node_modules", "x", "d.test.ts"): "// feature:dependency",
+	}
+	for path, body := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(core, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(core)
+	covered, _, assessable := scanRoots(scanJobs, io.Discard)
+	if !assessable["web"] {
+		t.Fatalf("web unassessable with beamfall-web present")
+	}
+	for _, id := range []string{"web-proof", "web-tsx"} {
+		if !covered["web"][id] {
+			t.Errorf("web marker %q not credited: %v", id, covered["web"])
+		}
+	}
+	for _, id := range []string{"not-a-test", "dependency"} {
+		if covered["web"][id] {
+			t.Errorf("%q credited to web", id)
+		}
+	}
+	if err := os.RemoveAll(web); err != nil {
+		t.Fatal(err)
+	}
+	covered, _, _ = scanRoots(scanJobs, io.Discard)
+	if len(covered["web"]) != 0 {
+		t.Errorf("absent beamfall-web credited web: %v", covered["web"])
 	}
 }

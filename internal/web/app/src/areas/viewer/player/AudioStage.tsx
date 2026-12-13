@@ -19,7 +19,7 @@ import {
 } from "./trackChangeMotion";
 import { useAmbientMotion } from "./useAmbient";
 import { useLayers } from "./useLayers";
-import { type NextTrack, Visualizer } from "./visualizer/Visualizer";
+import { Visualizer } from "./visualizer/Visualizer";
 import { useVisualChoice } from "./visualizer/visualChoice";
 
 // The audio surface (CORE-1143): an audio item has no picture, so the stage
@@ -40,7 +40,6 @@ export function AudioStage({
   videoRef,
   stream = null,
   trackKey = "",
-  next = null,
   ambient = false,
   ambientIdle = false,
   lyrics = null,
@@ -58,8 +57,6 @@ export function AudioStage({
   stream?: PlaybackStream | null;
   /** Stable per item: picks the visual. */
   trackKey?: string;
-  /** The item played next, which the visualizer prepares ahead. */
-  next?: NextTrack | null;
   /** Ambient (OLED-safe) mode: black stage, no visual (CORE-3216). */
   ambient?: boolean;
   /** Ambient and idle: the card dims and drifts. */
@@ -130,7 +127,6 @@ export function AudioStage({
             visualKey={artKey || trackKey || title}
             choice={visualChoice}
             artworkURL={visualArtURL}
-            next={next}
           />
         )}
       </div>
@@ -158,7 +154,12 @@ export function AudioStage({
                   beat={0}
                   className="bf-audio-title"
                   spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
-                  to={linked && !leaving && m.mediaID ? mediaPath("media", m.mediaID) : undefined}
+                  // A held title never links to the next item, and an empty one is no link.
+                  to={
+                    linked && !leaving && m.mediaID && m.title
+                      ? mediaPath("media", m.mediaID)
+                      : undefined
+                  }
                 >
                   {leaving ? m.title : <Letters text={m.title} motion={motion} />}
                 </Line>

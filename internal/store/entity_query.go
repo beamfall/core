@@ -52,7 +52,7 @@ func entityFieldValue(field EntityField) (any, error) {
 		if field.Date.IsZero() {
 			return nil, errors.New("entity date filter requires a value")
 		}
-		return timeToMillis(field.Date.UTC()), nil
+		return dateToMillis(field.Date), nil
 	}
 	return nil, errors.New("unknown entity field type " + string(field.Type))
 }

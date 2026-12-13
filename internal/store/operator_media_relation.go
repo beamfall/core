@@ -272,25 +272,40 @@ func (s *Store) flushMediaRelationActivityLocked(ctx context.Context) error {
 }
 
 func (s *Store) flushMediaRelationPlaneLocked(ctx context.Context, reader rowsQueryer, writer *sql.DB) error {
-	rows, err := reader.QueryContext(ctx, `SELECT pending_activity FROM media_relation_activity WHERE pending_activity IS NOT NULL ORDER BY id`)
+	rows, err := reader.QueryContext(ctx, `SELECT operation_id, pending_activity FROM media_relation_activity WHERE pending_activity IS NOT NULL AND pending_activity NOT LIKE 'poisoned:%' ORDER BY id`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	var entries []ActivityEntry
+	type poisoned struct{ operationID, raw string }
+	var bad []poisoned
 	for rows.Next() {
-		var raw string
+		var operationID, raw string
 		var entry ActivityEntry
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&operationID, &raw); err != nil {
 			return err
 		}
-		if err := json.Unmarshal([]byte(raw), &entry); err != nil {
-			return err
+		invalid := json.Unmarshal([]byte(raw), &entry)
+		if invalid == nil {
+			check := entry
+			invalid = validateActivityEntry(&check)
+		}
+		if invalid != nil {
+			slog.Warn("media relation activity row quarantined", "operation_id", operationID, "error", invalid)
+			bad = append(bad, poisoned{operationID, raw})
+			continue
 		}
 		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	_ = rows.Close()
+	for _, row := range bad {
+		if _, err := writer.ExecContext(ctx, `UPDATE media_relation_activity SET pending_activity = ? WHERE operation_id = ?`, poisonedActivityPrefix+row.raw, row.operationID); err != nil {
+			return err
+		}
 	}
 	for _, entry := range entries {
 		if err := s.publishMediaRelationActivityLocked(ctx, writer, entry); err != nil {

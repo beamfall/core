@@ -1,6 +1,7 @@
 import { listeningStrings } from "./listening";
 import { playbackStrings } from "./playback";
 import { playbackChapterStrings } from "./playback-chapters";
+import { playbackMoreStrings } from "./playback-more";
 import { playerShortcutStrings } from "./player-shortcuts";
 import { subtitleAppearanceStrings } from "./subtitle-appearance";
 import { subtitleSearchStrings } from "./subtitle-search";
@@ -28,6 +29,7 @@ export const playerSurfaceStrings = {
     extensionRespondError: "Could not answer the request.",
     extensionGrantLabel: "Extra time",
     ...playbackStrings.en,
+    ...playbackMoreStrings.en,
     ...playbackChapterStrings.en,
     ...playerShortcutStrings.en,
     ...subtitleAppearanceStrings.en,
@@ -53,6 +55,7 @@ export const playerSurfaceStrings = {
     extensionRespondError: "Impossible de répondre à la demande.",
     extensionGrantLabel: "Temps supplémentaire",
     ...playbackStrings.fr,
+    ...playbackMoreStrings.fr,
     ...playbackChapterStrings.fr,
     ...playerShortcutStrings.fr,
     ...subtitleAppearanceStrings.fr,
@@ -78,6 +81,7 @@ export const playerSurfaceStrings = {
     extensionRespondError: "Die Anfrage konnte nicht beantwortet werden.",
     extensionGrantLabel: "Zusätzliche Zeit",
     ...playbackStrings.de,
+    ...playbackMoreStrings.de,
     ...playbackChapterStrings.de,
     ...playerShortcutStrings.de,
     ...subtitleAppearanceStrings.de,
@@ -103,6 +107,7 @@ export const playerSurfaceStrings = {
     extensionRespondError: "No se pudo responder a la solicitud.",
     extensionGrantLabel: "Tiempo adicional",
     ...playbackStrings.es,
+    ...playbackMoreStrings.es,
     ...playbackChapterStrings.es,
     ...playerShortcutStrings.es,
     ...subtitleAppearanceStrings.es,
@@ -128,6 +133,7 @@ export const playerSurfaceStrings = {
     extensionRespondError: "Não foi possível responder ao pedido.",
     extensionGrantLabel: "Tempo extra",
     ...playbackStrings.pt,
+    ...playbackMoreStrings.pt,
     ...playbackChapterStrings.pt,
     ...playerShortcutStrings.pt,
     ...subtitleAppearanceStrings.pt,

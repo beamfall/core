@@ -1733,3 +1733,33 @@ func TestEncryptedLibraryQuarantineRepairCheckpointsUnclosedWAL(t *testing.T) {
 		t.Fatalf("recovered marker = %q, want from-wal", marker)
 	}
 }
+
+// TestUpdateMediaMetadataWritesEncryptedLibraryPlane edits the title of an
+// item whose Library is encrypted: the write lands in that Library's catalog
+// plane instead of failing as "media not found" against the shared one. The
+// plane has no sort-title table, so a sort title is refused explicitly.
+func TestUpdateMediaMetadataWritesEncryptedLibraryPlane(t *testing.T) {
+	st, media := seededEncryptedMedia(t, "metadata-edit-secret")
+	defer st.Close()
+	ctx := context.Background()
+	title := "Edited title"
+	if err := st.UpdateMediaMetadata(ctx, media.ID, MediaMetadata{Title: &title, Source: MutationSourceManual}); err != nil {
+		t.Fatalf("UpdateMediaMetadata: %v", err)
+	}
+	got, err := st.Media(ctx, media.ID, LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != title {
+		t.Fatalf("title = %q, want %q", got.Title, title)
+	}
+	sortTitle := "Edited, sort"
+	if err := st.UpdateMediaMetadata(ctx, media.ID, MediaMetadata{SortTitle: &sortTitle, Source: MutationSourceManual}); err == nil {
+		t.Fatal("sort title on an encrypted Library item was accepted")
+	}
+	// The AI variant gap-fills through the same plane and does not error.
+	summary := "Filled summary"
+	if err := st.UpdateMediaMetadata(ctx, media.ID, MediaMetadata{Summary: &summary, Source: MutationSourceAI}); err != nil {
+		t.Fatalf("AI UpdateMediaMetadata: %v", err)
+	}
+}

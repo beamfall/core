@@ -1710,13 +1710,17 @@ func bitmapSubtitleFamily(codec string) string {
 // when it is the zero value of a fresh Rendition; callers opt in explicitly by
 // setting it to a real subtitle index via WithBurnSubtitle.
 type Rendition struct {
-	Height            int
-	VideoCodec        string
-	VideoKbps         int
-	CopyVideo         bool
-	AudioCodec        string
-	AudioChannels     int
-	AudioGainDB       *float64
+	Height        int
+	VideoCodec    string
+	VideoKbps     int
+	CopyVideo     bool
+	AudioCodec    string
+	AudioChannels int
+	AudioGainDB   *float64
+	// AudioTruePeakDBTP, when set with AudioGainDB, is the source's true peak:
+	// the volume filter's gain is then bounded so the peak stays at or under
+	// PeakCeilingDBTP (CORE-1629). Nil leaves the gain as given.
+	AudioTruePeakDBTP *float64
 	AudioStreamIndex  *int
 	ColorTransfer     string
 	ColorPrimaries    string
@@ -1736,6 +1740,11 @@ type Rendition struct {
 	// AudioOnly drops the video: the encode writes only the selected audio
 	// stream (an audio-only HLS rendition).
 	AudioOnly bool
+	// LiveWindow is the live HLS timeshift window (CORE-4449): how much of the
+	// stream a live session keeps behind the live edge for pause and rewind.
+	// Zero keeps the default sliding window; StartLiveHLS clamps it to
+	// MaxLiveWindow. It has no effect on on-demand encodes.
+	LiveWindow time.Duration
 	// KeepPriming marks an audio-only source: a segmenting encode that starts
 	// at position zero then omits its input seek. An input seek, even to
 	// zero, drops the source's pre-roll packet, so the decoder starts cold
@@ -2256,11 +2265,16 @@ func pick(cond bool, a, b string) string {
 	return b
 }
 
-// ToneMapUnavailable reports source HDR shapes this FFmpeg recipe refuses
-// rather than producing a known-wrong SDR encode. It is a source-shape
-// predicate only; for the full spawn-time decision use ToneMapRefusal.
+// ToneMapUnavailable reports a video re-encode of a Dolby Vision profile 5
+// source on a build whose tone-map chain has not been proven on that class
+// (ToneMapDoViP5SupportedContext), which Beamfall refuses rather than produce a
+// known-wrong SDR encode. For the full spawn-time decision use ToneMapRefusal.
 func (r Rendition) ToneMapUnavailable() bool {
-	return !r.CopyVideo && r.DoViProfile == 5
+	return r.toneMapUnavailable(context.Background())
+}
+
+func (r Rendition) toneMapUnavailable(ctx context.Context) bool {
+	return !r.CopyVideo && r.DoViProfile == 5 && !toneMapDoViP5Supported(ctx)
 }
 
 // ToneMapRefusal names why this rendition's video re-encode must not be
@@ -2268,8 +2282,9 @@ func (r Rendition) ToneMapUnavailable() bool {
 // entry points consult, and it returns the same wire reasons playbackInfo
 // reports, so the transcoder and the negotiated response can never disagree.
 //
-// Two refusals: Dolby Vision profile 5 has no base layer to tone-map, and an
-// HDR source on a build whose tone-map chain has not been PROVEN runnable
+// Two refusals: Dolby Vision profile 5 on a build that has not proven its own
+// P5 probe (ToneMapUnavailable), and an HDR source on a build whose tone-map
+// chain has not been PROVEN runnable
 // (ToneMapSupported). The alternative to the second refusal is spawning a
 // filter graph the binary rejects at parse time — the FFMPEG-TONEMAP-BT2390
 // failure — or, worse, quietly emitting an untone-mapped washed-out encode. A
@@ -2280,7 +2295,7 @@ func (r Rendition) ToneMapRefusal() string {
 }
 
 func (r Rendition) toneMapRefusal(ctx context.Context) string {
-	if r.ToneMapUnavailable() {
+	if r.toneMapUnavailable(ctx) {
 		return ToneMapRefusalDoViP5
 	}
 	if !r.CopyVideo && r.needsToneMap() {
@@ -2340,7 +2355,8 @@ func (r Rendition) audioArgs() []string {
 		channels = 2
 	}
 	args := []string{"-c:a", codec, "-ac", strconv.Itoa(channels)}
-	if kbps := AudioBitrateKbps(codec, channels); kbps > 0 {
+	// FLAC has no rate control: its AudioBitrateKbps is an accounting ceiling.
+	if kbps := AudioBitrateKbps(codec, channels); kbps > 0 && codec != "flac" {
 		rate := strconv.Itoa(kbps) + "k"
 		args = append(args, "-b:a", rate, "-maxrate:a", rate, "-bufsize:a", strconv.Itoa(kbps*4)+"k")
 		if codec == "libopus" || codec == "opus" {
@@ -2351,12 +2367,29 @@ func (r Rendition) audioArgs() []string {
 	}
 	filters := r.adjust.FiltersWithRubberband(r.useRubberband)
 	if r.AudioGainDB != nil {
-		filters = append(filters, fmt.Sprintf("volume=%gdB", *r.AudioGainDB))
+		gain := *r.AudioGainDB
+		if r.AudioTruePeakDBTP != nil {
+			gain = PeakSafeGainDB(gain, *r.AudioTruePeakDBTP)
+		}
+		filters = append(filters, fmt.Sprintf("volume=%gdB", gain))
 	}
 	if len(filters) > 0 {
 		args = append(args, "-af", strings.Join(filters, ","))
 	}
 	return args
+}
+
+// PeakCeilingDBTP is the true peak a gain-adjusted stream must not exceed.
+const PeakCeilingDBTP = -1.0
+
+// PeakSafeGainDB bounds a positive gain so a source peaking at truePeakDBTP
+// ends at or under PeakCeilingDBTP. Attenuation is never raised, and a
+// non-finite peak leaves the gain unchanged.
+func PeakSafeGainDB(gainDB, truePeakDBTP float64) float64 {
+	if gainDB <= 0 || math.IsNaN(truePeakDBTP) || math.IsInf(truePeakDBTP, 0) {
+		return gainDB
+	}
+	return math.Min(gainDB, math.Max(0, PeakCeilingDBTP-truePeakDBTP))
 }
 
 // AudioBitrateKbps selects the exact channel-scaled audio bitrate passed to
@@ -2396,10 +2429,19 @@ func AudioBitrateKbps(codec string, channels int) int {
 		default:
 			return 192
 		}
+	case "flac":
+		// FLAC is variable-rate with no encoder bitrate control, so this is the
+		// accounting ceiling, not an encoder target: the 24-bit / 96 kHz PCM rate
+		// per channel (2304 kbit/s), which a FLAC stream never exceeds. The HLS
+		// target selection only picks FLAC for sources at or under 96 kHz.
+		return channels * flacCeilingKbpsPerChannel
 	default:
 		return 0
 	}
 }
+
+// flacCeilingKbpsPerChannel is the 24-bit / 96 kHz PCM rate of one channel.
+const flacCeilingKbpsPerChannel = 24 * 96
 
 // EncodedAudioChannels normalizes the omitted channel count to stereo and
 // constrains each codec to layouts its FFmpeg encoder can actually produce.
@@ -2494,7 +2536,7 @@ func (r Rendition) hwUploadFilters() []string {
 // build can actually do about it is ToneMapRefusal's business.
 func (r Rendition) needsToneMap() bool {
 	switch {
-	case r.DoViProfile == 7 || r.DoViProfile == 8:
+	case r.DoViProfile == 5 || r.DoViProfile == 7 || r.DoViProfile == 8:
 		return true
 	case r.ColorTransfer == "smpte2084" || r.ColorTransfer == "arib-std-b67":
 		return true
@@ -2517,6 +2559,12 @@ func (r Rendition) toneMapChain() ToneMapChain {
 	// only in args().
 	if r.CopyVideo || r.ToneMapUnavailable() || !r.needsToneMap() {
 		return ToneMapChain{}
+	}
+	if r.DoViProfile == 5 {
+		// Profile 5 is proven on the software chain only
+		// (ToneMapDoViP5SupportedContext), whatever backend this rendition
+		// would otherwise tone-map on.
+		return BuildToneMapChain(ToneMapChainRequest{})
 	}
 	if r.usesDeviceDecode() {
 		return BuildToneMapChain(ToneMapChainRequest{Backend: r.hwAccel, DeviceDecode: true, Height: r.Height})

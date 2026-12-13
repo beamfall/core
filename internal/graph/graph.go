@@ -521,6 +521,7 @@ type Options struct {
 	EncryptedLibraryDBLifecycle EncryptedLibraryDBLifecycle
 	EncryptedGeneratedAssets    EncryptedGeneratedAssetRewrapper
 	EncryptedArtwork            EncryptedArtworkRewrapper
+	EncryptedManagedSubtitles   EncryptedManagedSubtitleRewrapper
 	EncryptedDerivativePurgers  []EncryptedDerivativePurger
 	ExtensionPusher             ExtensionPusher
 	AccessRequestPusher         AccessRequestPusher
@@ -541,6 +542,10 @@ type Handler struct {
 	// deletion rotates in between cannot fail a delete after its PIN attempt
 	// was counted.
 	historyDeleteLocks sync.Map
+
+	// capabilityRepublish re-publishes the advertised capabilities after a
+	// flip (SetCapabilityRepublisher); nil leaves the boot snapshot.
+	capabilityRepublish func(context.Context)
 
 	manifest        *manifest.Service
 	auth            *auth.Service
@@ -778,6 +783,9 @@ type Handler struct {
 	// encryptedArtwork rewrites sealed Media artwork originals during
 	// encrypted-Library DEK rewrap (CORE-3761).
 	encryptedArtwork EncryptedArtworkRewrapper
+	// encryptedManagedSubtitles rewrites downloaded managed subtitles during
+	// encrypted-Library DEK rewrap (CORE-3103).
+	encryptedManagedSubtitles EncryptedManagedSubtitleRewrapper
 	// encryptedDerivativePurgers remove regenerable ciphertext derivative
 	// caches during encrypted-Library DEK rewrap.
 	encryptedDerivativePurgers []EncryptedDerivativePurger
@@ -1176,6 +1184,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.encryptedLibraryDBLifecycle = o.EncryptedLibraryDBLifecycle
 	h.encryptedGeneratedAssets = o.EncryptedGeneratedAssets
 	h.encryptedArtwork = o.EncryptedArtwork
+	h.encryptedManagedSubtitles = o.EncryptedManagedSubtitles
 	h.encryptedDerivativePurgers = o.EncryptedDerivativePurgers
 	h.extensionPusher = o.ExtensionPusher
 	h.accessRequestPusher = o.AccessRequestPusher
@@ -3578,6 +3587,11 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 		if !hasBundle {
 			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
+		// A store-sensitive plugin is never offered on a store surface, so a
+		// bound create is refused with or without a libraryType (CORE-4043).
+		if isAppStoreSurfaceScope(scope) && h.pluginStoreSensitive(plugin.ID(pluginID), bundle) {
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
+		}
 		if bundle.LibraryDefaults.Restricted {
 			restricted = true
 		}
@@ -4738,7 +4752,7 @@ func (h *Handler) searchEntities(ctx context.Context, scope auth.Scope, req requ
 	if err != nil {
 		return nil, err
 	}
-	items, err := h.store.SearchEntities(ctx, scope.LibraryFilter(), text, 50)
+	items, err := h.store.SearchBrowsableEntities(ctx, scope.LibraryFilter(), text, 50, h.entityBrowseRules)
 	if err != nil {
 		return nil, err
 	}
@@ -5840,6 +5854,13 @@ func (h *Handler) reportPlaybackForScope(ctx context.Context, scope auth.Scope, 
 // dashboard is advisory, so a failed touch must not fail the report.
 func (h *Handler) notePlaybackActivity(ctx context.Context, scope auth.Scope, mediaID store.MediaID) {
 	_ = h.store.TouchStreamTokenActivity(ctx, scope.SessionID, scope.ProfileID, mediaID, time.Now().UTC())
+	// A client with a long buffer fetches no segments for a while; its progress
+	// reports keep its transcode from looking idle to admission control.
+	if t, ok := h.transcodeTerminator.(interface {
+		NotePlaybackActivity(store.SessionID, store.MediaID)
+	}); ok {
+		t.NotePlaybackActivity(scope.SessionID, mediaID)
+	}
 }
 
 // playedMSVar reads reportPlayback's playedMS as /v1 does: a whole number,
@@ -7586,7 +7607,7 @@ func entityInfo(entity store.Entity, kind plugin.EntityKind) EntityInfo {
 }
 
 // mediaForEntity resolves the Media items related to one Entity — the
-// detail-page item list. Reveal-filtered twice over: the Entity must be
+// detail-page item list, one card per edition group outside containers. Reveal-filtered twice over: the Entity must be
 // visible to the session, and each related item's Library is filtered again.
 // With rollUp, held Media are listed as their outermost containers
 // (rollUpContainers, CORE-3058).
@@ -7595,7 +7616,9 @@ func (h *Handler) mediaForEntity(ctx context.Context, scope auth.Scope, req requ
 	if entityID == "" {
 		return nil, clientError("entityID is required")
 	}
-	items, err := h.store.MediaForEntity(ctx, store.EntityID(entityID), scope.LibraryFilter())
+	// A person or category page folds edition groups to one card; a
+	// container lists every member (CORE-2475).
+	items, err := h.store.MediaForEntityPage(ctx, store.EntityID(entityID), scope.LibraryFilter())
 	if err != nil {
 		return nil, clientError("unknown entity")
 	}

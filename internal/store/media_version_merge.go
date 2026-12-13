@@ -263,7 +263,7 @@ func (s *Store) MergeSplitVersions(ctx context.Context, libraryID LibraryID, med
 			moved[i] = versionMergeRestored{result.Merged[i], state}
 		}
 		return VersionMerge{}, errors.Join(fmt.Errorf("version merge %s: catalog commit failed: %w", batchID, err),
-			s.revertQueueMovesLocked(ctx, moved, true))
+			s.revertQueueMovesLocked(ctx, moved, true, ""))
 	}
 
 	// Emit after the catalog commit (appendMediaEventLocked): each merged
@@ -725,6 +725,11 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 			r.state.Queue = nil
 		}
 		for _, m := range r.state.Queue {
+			// The plan row commits with the move and before the catalog
+			// restore, so a restart between the two finds what to settle.
+			if err := stageVersionMergeUndoMoveTx(ctx, etx, batchID, m, r.state.Survivor, r.loser); err != nil {
+				return BulkOpBatch{}, err
+			}
 			if err := repointQueueEntryTx(ctx, etx, m, r.state.Survivor, r.loser); err != nil {
 				return BulkOpBatch{}, err
 			}
@@ -732,20 +737,29 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 	}
 	// Refuse an expired session before the queue repoints commit, so a policy
 	// refusal never needs the best-effort queue revert below.
+	// One instant covers this check and the catalog commit below.
+	deadlineNow := s.serverNow()
 	if live.writeScope.session != "" {
-		if err := live.writeScope.checkDeadline(s.serverNow()); err != nil {
+		if err := live.writeScope.checkDeadline(deadlineNow); err != nil {
 			return BulkOpBatch{}, err
 		}
 	}
 	if err := etx.Commit(); err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := s.commitLibraryWrite(tx, live); err != nil {
+	if hook := s.libraryWriteCommitHook; hook != nil {
+		hook()
+	}
+	if err := s.commitLibraryWriteAt(tx, live, deadlineNow); err != nil {
 		return BulkOpBatch{}, errors.Join(fmt.Errorf("version merge %s undo: catalog commit failed: %w", batchID, err),
-			s.revertQueueMovesLocked(ctx, done, false))
+			s.revertQueueMovesLocked(ctx, done, false, batchID))
 	}
 	if _, err := s.eventsW.ExecContext(ctx, `DELETE FROM version_merge_playback WHERE batch_id = ?`, batchID); err != nil {
 		slog.Warn("could not clear undone Version merge engagement", "batch", batchID, "error", err)
+	}
+	// Recovery drops the plan too, so a failure here only delays that.
+	if _, err := s.eventsW.ExecContext(ctx, `DELETE FROM version_merge_undo_queue WHERE batch_id = ?`, batchID); err != nil {
+		slog.Warn("could not clear settled Version merge undo plan", "batch", batchID, "error", err)
 	}
 
 	updated := map[MediaID]bool{}
@@ -766,8 +780,9 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 // revertQueueMovesLocked reverses the queue moves an events commit carried
 // when the catalog commit that should have followed it failed: toLoser undoes
 // a merge's moves, otherwise an undo's. It runs in its own events transaction,
-// outside the caller's possibly cancelled context.
-func (s *Store) revertQueueMovesLocked(ctx context.Context, items []versionMergeRestored, toLoser bool) error {
+// outside the caller's possibly cancelled context. A non-empty undoBatchID
+// also drops that undo's persisted plan in the same transaction.
+func (s *Store) revertQueueMovesLocked(ctx context.Context, items []versionMergeRestored, toLoser bool, undoBatchID string) error {
 	ctx = context.WithoutCancel(ctx)
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
@@ -783,6 +798,11 @@ func (s *Store) revertQueueMovesLocked(ctx context.Context, items []versionMerge
 			if err := repointQueueEntryTx(ctx, tx, m, from, to); err != nil {
 				return err
 			}
+		}
+	}
+	if undoBatchID != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM version_merge_undo_queue WHERE batch_id = ?`, undoBatchID); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()

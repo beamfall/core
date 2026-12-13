@@ -159,7 +159,7 @@ func TestSubtitleDownloadAddsANumberedSidecarWithoutOverwriting(t *testing.T) {
 	if err != nil || string(written) != sampleDownloadedSRT {
 		t.Fatalf("downloaded sidecar = %q (%v)", written, err)
 	}
-	sidecars, err := f.store.MediaFileSidecarCaptions(ctx, file.ContentFingerprint)
+	sidecars, err := f.store.MediaFileSidecarCaptions(ctx, "", file.ContentFingerprint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestSubtitleSearchAndDownloadCoverEveryVersion(t *testing.T) {
 			t.Fatalf("%s = %q (%v)", name, got, err)
 		}
 	}
-	sidecars, err := f.store.MediaFileSidecarCaptions(ctx, "sha256:episode-one-alt")
+	sidecars, err := f.store.MediaFileSidecarCaptions(ctx, "", "sha256:episode-one-alt")
 	if err != nil || len(sidecars) != 1 || sidecars[0].RelPath != "episode-one-alt.de.srt" {
 		t.Fatalf("alternate Version sidecars = %+v (%v)", sidecars, err)
 	}

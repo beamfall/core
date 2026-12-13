@@ -210,6 +210,52 @@ func TestScanSkipsOccupiedPathsOwnedByAnotherLibrary(t *testing.T) {
 	}
 }
 
+func TestScanNamesEachRejectedPartsOwnConflictReason(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	root := t.TempDir()
+	occupied := writeScanFile(t, root, "Group/2 - Changed.mp3", []byte("original file contents"))
+	owned := writeScanFile(t, root, "Group/3 - Owned.mp3", []byte("content another library owns"))
+	req := Request{LibraryID: "library-local", Root: root}
+	if _, err := Scan(ctx, st, nil, nil, nil, nil, nil, req); err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, root, "Group/2 - Changed.mp3", []byte("changed contents at the same path"))
+	writeScanFile(t, root, "Group/1 - Unique.mp3", []byte("a new file in the destination"))
+
+	const pluginID = "test-parser"
+	dest, err := st.CreateLibrary(ctx, "Destination", false, pluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.LibraryID = dest.ID
+	parsers := map[string]FilenameParser{pluginID: ordinalParser{}}
+	logs := captureJSONLogs(t)
+	if _, err := Scan(ctx, st, nil, nil, parsers, nil, nil, req); err != nil {
+		t.Fatal(err)
+	}
+	reasons := map[string]string{}
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var entry struct {
+			Message string `json:"msg"`
+			Path    string `json:"path"`
+			Error   string `json:"error"`
+		}
+		if line == "" || json.Unmarshal([]byte(line), &entry) != nil {
+			continue
+		}
+		if entry.Message == "scan: skipping unreadable or invalid file" {
+			reasons[entry.Path] = entry.Error
+		}
+	}
+	if got := reasons[occupied]; got != "import target already exists" {
+		t.Errorf("occupied path reason = %q; logs: %s", got, logs.String())
+	}
+	if got := reasons[owned]; got != "a file with the same content is already in a library" {
+		t.Errorf("fingerprint-owned path reason = %q; logs: %s", got, logs.String())
+	}
+}
+
 func TestScanSkipsDotfilesAndDoesNotAbort(t *testing.T) {
 	// feature:scan-pipeline
 	// Regression: a real directory carries junk the scan must survive. A
@@ -1169,7 +1215,7 @@ func TestScanDiscoversSidecarCaptionTracks(t *testing.T) {
 	if movieFP == "" {
 		t.Fatalf("movie.mkv not imported: %#v", result.Files)
 	}
-	captions, err := st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	captions, err := st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1200,7 +1246,7 @@ func TestScanDiscoversSidecarCaptionTracks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("re-scan returned error: %v", err)
 	}
-	captions, err = st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	captions, err = st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1255,7 +1301,7 @@ func TestScanDiscoversTieredSidecarFormats(t *testing.T) {
 	if movieFP == "" {
 		t.Fatalf("movie.mkv not imported: %#v", result.Files)
 	}
-	captions, err := st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	captions, err := st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1327,7 +1373,7 @@ func TestScanDiscoversInteractiveSidecarTracks(t *testing.T) {
 	if movieFP == "" {
 		t.Fatalf("movie.mkv not imported: %#v", result.Files)
 	}
-	sidecars, err := st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	sidecars, err := st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1354,7 +1400,7 @@ func TestScanDiscoversInteractiveSidecarTracks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("re-scan returned error: %v", err)
 	}
-	sidecars, err = st.MediaFileSidecarCaptions(context.Background(), movieFP)
+	sidecars, err = st.MediaFileSidecarCaptions(context.Background(), "", movieFP)
 	if err != nil {
 		t.Fatal(err)
 	}

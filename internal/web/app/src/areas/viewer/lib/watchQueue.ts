@@ -92,6 +92,26 @@ export function navTitleState(
   return safe ? { title: safe, titleIdentity: identity } : {};
 }
 
+const EPISODE_CODE_TITLE = /^S\d+E\d+\b/i;
+const EPISODE_CODE_LEAD = /^S\d+ · E\d+$/i;
+
+/**
+ * The title a Hero or card Play hands the player: the container heading, the
+ * lead that follows it, and the item's own title, each once (CORE-2876). A lead
+ * that is only an episode code ("S34 · E9") keeps the episode's own title after
+ * it; an item titled by its code ("S34E09 · Episode 9") already carries the
+ * code, so the lead is dropped for it.
+ */
+export function playerTitleFor(heading: string, lead: string, itemTitle: string): string {
+  const title = itemTitle.trim();
+  if (lead && EPISODE_CODE_LEAD.test(lead.trim())) {
+    if (!title || title === heading || title === lead) return `${heading} · ${lead}`;
+    if (EPISODE_CODE_TITLE.test(title)) return `${heading} · ${title}`;
+    return `${heading} · ${lead} · ${title}`;
+  }
+  return lead && lead !== heading ? `${heading} · ${lead}` : heading;
+}
+
 /** A new playback-start identity for {@link PlayerNavState.startID}. */
 export function newStartID(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 // LivePlaylistName is the sliding-window playlist StartLiveHLS writes in its
@@ -24,6 +25,22 @@ const (
 	liveSegmentSeconds = 4
 	liveWindowSegments = 6
 )
+
+// MaxLiveWindow bounds the timeshift window of one live session (CORE-4449):
+// segments older than the window are deleted as the encode runs, so a session's
+// disk use is at most the window times the rendition's bitrate.
+const MaxLiveWindow = 2 * time.Hour
+
+// liveWindowSegmentCount is the playlist length for a timeshift window: the
+// default six segments, or as many four-second segments as the window holds,
+// never past MaxLiveWindow.
+func liveWindowSegmentCount(window time.Duration) int {
+	window = min(window, MaxLiveWindow)
+	if window <= liveWindowSegments*liveSegmentSeconds*time.Second {
+		return liveWindowSegments
+	}
+	return int(window / (liveSegmentSeconds * time.Second))
+}
 
 // liveInputProtocols admits only the stdin pipe. A live origin reaches FFmpeg
 // already opened by Core through the egress SSRF gate (ADR-0244 D4): FFmpeg
@@ -94,7 +111,7 @@ func liveHLSArgs(dir string, rendition Rendition) []string {
 	return append(args,
 		"-f", "hls",
 		"-hls_time", strconv.Itoa(liveSegmentSeconds),
-		"-hls_list_size", strconv.Itoa(liveWindowSegments),
+		"-hls_list_size", strconv.Itoa(liveWindowSegmentCount(rendition.LiveWindow)),
 		"-hls_delete_threshold", "1",
 		"-hls_segment_type", "fmp4",
 		"-hls_fmp4_init_filename", LiveInitName,

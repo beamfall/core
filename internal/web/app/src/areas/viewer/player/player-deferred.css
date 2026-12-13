@@ -1662,6 +1662,23 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   color: color-mix(in oklab, var(--on-scrim) 60%, var(--on-scrim-muted));
 }
 
+/* The heading opens the full queue drawer: it reads as the heading with a chevron. */
+.bf-audio-upnext h3 .bf-audio-upnext-all {
+  display: inline;
+  width: auto;
+  max-width: none;
+  padding: 2px 8px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  white-space: normal;
+}
+
+.bf-audio-upnext h3 .bf-audio-upnext-all::after {
+  content: " ›";
+}
+
 .bf-audio-upnext ol {
   display: flex;
   flex-direction: column;
@@ -1921,6 +1938,22 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 .bf-transport .bf-control[data-repeat="all"],
 .bf-transport .bf-control[data-repeat="one"] {
   color: var(--accent);
+}
+
+/* A dot under the icon marks shuffle and repeat as on without relying on colour. */
+.bf-transport .bf-control:has(> .bf-control-dot) {
+  position: relative;
+}
+
+.bf-transport .bf-control-dot {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 /* Over a live visual the words, the listening controls, the quality badge and

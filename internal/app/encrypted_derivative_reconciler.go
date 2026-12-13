@@ -125,6 +125,10 @@ func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx contex
 	}
 	if r.subtitles != nil {
 		joined = errors.Join(joined, r.subtitles.ReconcileEncryptedSubtitles(libraryID, libencrypt.HasObjectHeader))
+		// A managed subtitle stored while the Library was still plaintext
+		// (CORE-3103) is removed here, so no plaintext survives beside
+		// the sealed members.
+		joined = errors.Join(joined, r.subtitles.ReconcileManagedSubtitles(libraryID, libencrypt.HasObjectHeader))
 	}
 	joined = errors.Join(joined, playback.ReconcileEncryptedPrecomputedRenditions(r.precomputeCache, libraryID, libencrypt.HasObjectHeader))
 	// Every live fingerprint is now attributed, so the Library's generated-asset
@@ -141,20 +145,29 @@ func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx contex
 var _ store.EncryptedArtworkSealer = (*encryptedDerivativeReconciler)(nil)
 
 // SealEncryptedArtwork seals each Media's active slot originals and kept
-// upload originals in place under the Library key before
+// upload originals, and the Library's plaintext managed subtitles (CORE-4480),
+// in place under the Library key before
 // ReconcileEncryptedDerivatives purges the rest, so encrypting a Library keeps
 // manager-chosen artwork with no plaintext copy at rest (CORE-3761). Members
 // already sealed are skipped, so a retried unseal finishes a crashed one.
 func (r *encryptedDerivativeReconciler) SealEncryptedArtwork(ctx context.Context, libraryID store.LibraryID, keys []store.MediaDerivativeKey, sealer store.EncryptedObjectSealer) error {
-	if r.artwork == nil {
-		return nil
-	}
 	var joined error
-	for _, key := range keys {
-		if err := ctx.Err(); err != nil {
-			return err
+	if r.artwork != nil {
+		for _, key := range keys {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			joined = errors.Join(joined, r.artwork.SealMediaArtwork(key.MediaID, libencrypt.HasObjectHeader, func(path, objectID string) error {
+				return sealer.SealObjectFile(ctx, libraryID, path, path, string(libencrypt.ObjectClassGeneratedAsset), objectID)
+			}))
 		}
-		joined = errors.Join(joined, r.artwork.SealMediaArtwork(key.MediaID, libencrypt.HasObjectHeader, func(path, objectID string) error {
+	}
+	if r.subtitles != nil {
+		// A subtitle downloaded while the Library was still plaintext moves
+		// under the Library key (CORE-4480); the reconcile that follows removes
+		// whatever stays plaintext. The same seal func encrypts in place, so a
+		// crash leaves each member whole plaintext or whole ciphertext.
+		joined = errors.Join(joined, r.subtitles.SealManagedSubtitles(ctx, libraryID, libencrypt.HasObjectHeader, func(path, objectID string) error {
 			return sealer.SealObjectFile(ctx, libraryID, path, path, string(libencrypt.ObjectClassGeneratedAsset), objectID)
 		}))
 	}

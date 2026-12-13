@@ -394,3 +394,22 @@ func TestNestedSchemaPublishesTheHistoryGuardArguments(t *testing.T) {
 		}
 	}
 }
+
+// TestNestedSchemaOfflinePackMutationArguments asserts every offline pack
+// mutation publishes, in the wire snapshot, each argument its
+// fieldArgumentRegistry entry declares, so a consumer never needs an
+// unrecorded-argument workaround for one (CORE-4478).
+func TestNestedSchemaOfflinePackMutationArguments(t *testing.T) {
+	for _, field := range []string{
+		"createofflinepack", "issueofflinepackdownloadgrant", "retryofflinepack",
+		"revokeofflinepack", "syncofflinepackprogress",
+	} {
+		declared := fieldArgumentRegistry[field]
+		if len(declared) == 0 {
+			t.Fatalf("fieldArgumentRegistry[%q] declares no arguments", field)
+		}
+		if got := topLevel(t, field).Arguments; !reflect.DeepEqual(got, declared) {
+			t.Errorf("%s wire arguments = %v, want declared %v", field, argumentNames(got), argumentNames(declared))
+		}
+	}
+}

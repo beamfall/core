@@ -55,7 +55,7 @@ type (
 	Scrobble        = sdk.ScrobbleRecord
 	WatchState      = sdk.WatchState
 	SmartCollection = sdk.SmartCollection
-	Source          = sdk.Source
+	Source          = sdk.Source //nolint:staticcheck // deliberate SDK 0.x compatibility path for pre-streaming consumers
 )
 
 // SourceResolver maps an enqueued run's (pluginID, importerID, sourcePath) to

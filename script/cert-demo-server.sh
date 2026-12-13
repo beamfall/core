@@ -25,15 +25,18 @@ validate_inventory() {
   while IFS= read -r entry; do
     [[ -n "$entry" ]] || continue
     case "${entry##*/}" in
+      # seed-media and secrets are the script's own; the rest is state the
+      # server creates in its data directory, so a rerun accepts it (CORE-2348).
       seed-media|secrets) ;;
-      *) fail inventory "unexpected top-level entry" ;;
+      db|artwork|backups|plugins|subtitles|playback-cache|transcode|original|models|stream-token.key|.pre-migration|.backup-staging|generated|backup-wrap-public.key|backup-wrap-hybrid-public.key|offline-pack|proxy-archive|server.lock|tls) ;;
+      *) fail inventory "unexpected top-level entry: ${entry##*/}" ;;
     esac
   done < <(find "$data_dir" -mindepth 1 -maxdepth 1 -print)
   if [[ -d "$data_dir/secrets" ]]; then
     while IFS= read -r entry; do
       [[ -n "$entry" ]] || continue
       rel="${entry#"$data_dir/secrets/"}"
-      [[ "$rel" == "review-demo-enrollment-key" ]] || fail inventory "unexpected secrets entry"
+      case "$rel" in review-demo-enrollment-key|backup-key-bootstrap-escrow.json|metrics-scrape-token) ;; *) false ;; esac || fail inventory "unexpected secrets entry"
     done < <(find "$data_dir/secrets" -mindepth 1 -print)
   fi
 }

@@ -20,6 +20,22 @@
       "availability": "shipped"
     },
     {
+      "id": "viewer.themeSelected",
+      "surface": "core-web",
+      "category": "appearance",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
+      "id": "viewer.themeAccent",
+      "surface": "core-web",
+      "category": "appearance",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
       "id": "viewer.interfaceLanguage",
       "surface": "core-web",
       "category": "appearance",

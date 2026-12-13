@@ -89,6 +89,12 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         opener: "console.libraries.list",
       },
       {
+        id: "console.libraries.sonicAnalysis",
+        label: "sonicAnalysisLabel",
+        help: "sonicAnalysisTip",
+        opener: "console.libraries.list",
+      },
+      {
         id: "console.libraries.restricted",
         label: "libraryRestrictedLabel",
         help: "libraryRestrictedTip",
@@ -399,6 +405,11 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         id: "console.config.pairingCodes",
         label: "viewerPairingCodesDisabled",
         help: "viewerPairingCodesDisabledHelp",
+      },
+      {
+        id: "console.config.lanViewerAutoJoin",
+        label: "lanViewerAutoJoin",
+        help: "lanViewerAutoJoinHelp",
       },
       {
         id: "console.config.sessionLifetime",

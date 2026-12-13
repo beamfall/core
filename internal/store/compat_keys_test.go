@@ -45,21 +45,29 @@ func TestCompatIntegrationKeyLifecycle(t *testing.T) {
 		t.Fatal("key secret is not stored as its digest")
 	}
 
-	got, err := st.CompatIntegrationKeyByToken(ctx, token, now.Add(time.Second))
-	if err != nil || got.ID != key.ID || got.ProfileID != "profile-default" || !got.LastUsedAt.Equal(now.Add(time.Second)) {
-		t.Fatalf("lookup = %+v, %v", got, err)
+	got, err := st.CompatIntegrationKeyByToken(ctx, token)
+	if err != nil || got.ID != key.ID || got.ProfileID != "profile-default" || !got.LastUsedAt.IsZero() {
+		t.Fatalf("lookup = %+v, %v; want no recorded use", got, err)
+	}
+	if err := st.TouchCompatIntegrationKey(ctx, key.ID, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
 	}
 	// Use inside the throttle window does not move last use.
-	got, err = st.CompatIntegrationKeyByToken(ctx, token, now.Add(30*time.Second))
-	if err != nil || !got.LastUsedAt.Equal(now.Add(time.Second)) {
+	if err := st.TouchCompatIntegrationKey(ctx, key.ID, now.Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = st.CompatIntegrationKeyByToken(ctx, token); err != nil || !got.LastUsedAt.Equal(now.Add(time.Second)) {
 		t.Fatalf("throttled lookup = %+v, %v", got, err)
 	}
 	later := now.Add(25 * time.Hour)
-	if got, err = st.CompatIntegrationKeyByToken(ctx, token, later); err != nil || !got.LastUsedAt.Equal(later) {
+	if err := st.TouchCompatIntegrationKey(ctx, key.ID, later); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = st.CompatIntegrationKeyByToken(ctx, token); err != nil || !got.LastUsedAt.Equal(later) {
 		t.Fatalf("lookup past 24h = %+v, %v", got, err)
 	}
 	for _, bad := range []string{"", token + "0", strings.ToUpper(token), CompatKeyPrefix + strings.Repeat("0", 64)} {
-		if _, err := st.CompatIntegrationKeyByToken(ctx, bad, later); !errors.Is(err, ErrCompatKeyInvalid) {
+		if _, err := st.CompatIntegrationKeyByToken(ctx, bad); !errors.Is(err, ErrCompatKeyInvalid) {
 			t.Fatalf("lookup %q: %v; want ErrCompatKeyInvalid", bad, err)
 		}
 	}
@@ -75,8 +83,11 @@ func TestCompatIntegrationKeyLifecycle(t *testing.T) {
 	if again, err := st.RevokeCompatIntegrationKey(ctx, key.ID, later.Add(time.Hour)); err != nil || !again.RevokedAt.Equal(revoked.RevokedAt) {
 		t.Fatalf("second revoke = %+v, %v; want the first revocation time kept", again, err)
 	}
-	if _, err := st.CompatIntegrationKeyByToken(ctx, token, later.Add(2*time.Minute)); !errors.Is(err, ErrCompatKeyInvalid) {
+	if _, err := st.CompatIntegrationKeyByToken(ctx, token); !errors.Is(err, ErrCompatKeyInvalid) {
 		t.Fatalf("revoked lookup: %v; want ErrCompatKeyInvalid", err)
+	}
+	if err := st.TouchCompatIntegrationKey(ctx, key.ID, later.Add(2*time.Minute)); !errors.Is(err, ErrCompatKeyInvalid) {
+		t.Fatalf("revoked touch: %v; want ErrCompatKeyInvalid", err)
 	}
 	if _, err := st.RevokeCompatIntegrationKey(ctx, "missing", later); !errors.As(err, &validation) {
 		t.Fatalf("revoke missing: %v; want a validation error", err)
@@ -125,7 +136,7 @@ func TestCompatIntegrationKeyRefusesIneligibleProfilesAndCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range tokens {
-		if _, err := st.CompatIntegrationKeyByToken(ctx, token, now); !errors.Is(err, ErrCompatKeyInvalid) {
+		if _, err := st.CompatIntegrationKeyByToken(ctx, token); !errors.Is(err, ErrCompatKeyInvalid) {
 			t.Fatalf("key after opt-out: %v; want ErrCompatKeyInvalid", err)
 		}
 	}
@@ -154,7 +165,7 @@ func TestCompatIntegrationKeyRevokedByProfileSettingsOptOut(t *testing.T) {
 	if _, err := st.UpdateProfileSettings(ctx, "profile-default", ProfileSettings{IntegrationSignIn: &on}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CompatIntegrationKeyByToken(ctx, token, now); !errors.Is(err, ErrCompatKeyInvalid) {
+	if _, err := st.CompatIntegrationKeyByToken(ctx, token); !errors.Is(err, ErrCompatKeyInvalid) {
 		t.Fatalf("key after settings opt-out: %v; want ErrCompatKeyInvalid", err)
 	}
 }
@@ -203,7 +214,7 @@ func TestProfileSettingsOptOutRollsBackWhenKeyRevocationFails(t *testing.T) {
 	if !profile.IntegrationSignIn {
 		t.Fatal("profile left opted out after a failed opt-out")
 	}
-	if _, err := st.CompatIntegrationKeyByToken(ctx, token, now); err != nil {
+	if _, err := st.CompatIntegrationKeyByToken(ctx, token); err != nil {
 		t.Fatalf("key after rolled-back opt-out: %v; want it still valid", err)
 	}
 	if _, err := st.Session(ctx, session.ID); err != nil {
@@ -252,8 +263,12 @@ func TestCompatIntegrationKeyLastUseRaceOutcomes(t *testing.T) {
 			UPDATE compat_integration_key SET last_used_at_ms = %d WHERE id = OLD.id;
 			SELECT RAISE(IGNORE);
 		END`, competing.UnixMilli(), competing.UnixMilli()))
-	if _, err := st.CompatIntegrationKeyByToken(ctx, refreshed, later); err != nil {
-		t.Fatalf("lookup after a competing refresh: %v; want it authorized", err)
+	refreshedKey, err := st.CompatIntegrationKeyByToken(ctx, refreshed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.TouchCompatIntegrationKey(ctx, refreshedKey.ID, later); err != nil {
+		t.Fatalf("touch after a competing refresh: %v; want it authorized", err)
 	}
 	exec(`DROP TRIGGER competing_last_use`)
 	keys, err := st.CompatIntegrationKeys(ctx)
@@ -280,11 +295,15 @@ func TestCompatIntegrationKeyLastUseRaceOutcomes(t *testing.T) {
 			UPDATE compat_integration_key SET revoked_at_ms = 1 WHERE id = OLD.id;
 			SELECT RAISE(IGNORE);
 		END`)
-	if _, err := st.CompatIntegrationKeyByToken(ctx, revoked, later); !errors.Is(err, ErrCompatKeyInvalid) {
-		t.Fatalf("lookup revoked mid-flight: %v; want ErrCompatKeyInvalid", err)
+	revokedKey, err := st.CompatIntegrationKeyByToken(ctx, revoked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.TouchCompatIntegrationKey(ctx, revokedKey.ID, later); !errors.Is(err, ErrCompatKeyInvalid) {
+		t.Fatalf("touch revoked mid-flight: %v; want ErrCompatKeyInvalid", err)
 	}
 	exec(`DROP TRIGGER revoke_mid_lookup`)
-	if _, err := st.CompatIntegrationKeyByToken(ctx, revoked, later); !errors.Is(err, ErrCompatKeyInvalid) {
+	if _, err := st.CompatIntegrationKeyByToken(ctx, revoked); !errors.Is(err, ErrCompatKeyInvalid) {
 		t.Fatalf("revoked key resolves afterwards: %v", err)
 	}
 }

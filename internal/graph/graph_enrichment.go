@@ -451,7 +451,7 @@ func (h *Handler) searchResultRows(ctx context.Context, scope auth.Scope, req re
 	if err != nil {
 		return SearchResultResponse{}, err
 	}
-	entities, err := h.store.SearchEntities(ctx, filter, text, keywordCandidateLimit)
+	entities, err := h.store.SearchBrowsableEntities(ctx, filter, text, keywordCandidateLimit, h.entityBrowseRules)
 	if err != nil {
 		return SearchResultResponse{}, err
 	}

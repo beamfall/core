@@ -56,8 +56,17 @@ func (scope libraryWriteScope) checkDeadline(now time.Time) error {
 // commitLibraryWrite checks time-based policy while the catalog writer still
 // excludes concurrent credential and policy changes.
 func (s *Store) commitLibraryWrite(tx *sql.Tx, live LibraryFilter) error {
-	if err := s.checkLibraryWriteDeadline(live); err != nil {
-		return err
+	return s.commitLibraryWriteAt(tx, live, s.serverNow())
+}
+
+// commitLibraryWriteAt is commitLibraryWrite against an instant the caller
+// already checked, so a write that committed another plane on that check
+// cannot be refused by a later clock read (CORE-3767).
+func (s *Store) commitLibraryWriteAt(tx *sql.Tx, live LibraryFilter, now time.Time) error {
+	if live.writeScope.session != "" {
+		if err := live.writeScope.checkDeadline(now); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

@@ -193,6 +193,39 @@ describe("usePlayerShortcuts (CORE-1682)", () => {
       expect(video.currentTime).toBeCloseTo(0.5);
     });
 
+    it("follows a cadence change from 30 fps to 5 fps", () => {
+      const { video } = setup({}, { currentTime: 0, paused: false });
+      let frames = 0;
+      let t = 0;
+      present(t, ++frames);
+      for (let i = 0; i < 5; i++) present((t += 1 / 30), ++frames);
+      for (let i = 0; i < 5; i++) present((t += 1 / 5), ++frames);
+      pauseAt(video, t);
+      press(".");
+      expect(video.currentTime).toBeCloseTo(t + 1.5 / 5);
+    });
+
+    it("ignores a single dropped frame among steady frames", () => {
+      const { video } = setup({}, { currentTime: 0, paused: false });
+      present(0, 1);
+      present(1 / 24, 2);
+      present(2 / 24, 3);
+      present(4 / 24, 4);
+      present(5 / 24, 5);
+      pauseAt(video, 5 / 24);
+      press(".");
+      expect(video.currentTime).toBeCloseTo(6.5 / 24);
+    });
+
+    it("steps one frame of video under 1 fps", () => {
+      const { video } = setup({}, { currentTime: 0, paused: false });
+      present(0, 1);
+      present(2, 2);
+      pauseAt(video, 2);
+      press(".");
+      expect(video.currentTime).toBeCloseTo(5);
+    });
+
     it("steps forward from a shown frame ahead of the playhead", () => {
       const { video } = setup({}, { currentTime: 0, paused: false });
       present(0.7, 1);

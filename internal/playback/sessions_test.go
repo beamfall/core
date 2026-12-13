@@ -1541,6 +1541,34 @@ func TestNormalPriorityNeverPreemptsActiveForeground(t *testing.T) {
 	}
 }
 
+func TestProgressReportKeepsBufferedClientFromPreemption(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1000, 0)
+	clock := func() time.Time { return now }
+	transcoder := &fakeTranscoder{holdChild: true}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), clock)
+	defer sessions.Close()
+	sessions.SetTranscodeCap(1)
+
+	buffered := SessionKey{SessionID: "session-buffered", MediaID: "media-alpha"}
+	newcomer := SessionKey{SessionID: "session-new", MediaID: "media-alpha"}
+	if _, err := filePath720Priority(sessions, buffered, PriorityNormal, "720p/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	// No fetch for longer than the idle window, but progress reports arrive.
+	now = now.Add(preemptIdleAfter - time.Second)
+	sessions.NotePlaybackActivity(buffered.SessionID, buffered.MediaID)
+	now = now.Add(preemptIdleAfter - time.Second)
+	if sessions.CanAdmitPriority(newcomer, PriorityNormal) {
+		t.Fatal("a client reporting progress was treated as idle")
+	}
+	// Reports stop: it becomes preemptable again.
+	now = now.Add(2 * time.Second)
+	if !sessions.CanAdmitPriority(newcomer, PriorityNormal) {
+		t.Fatal("a client with no fetch or report past the window was not preemptable")
+	}
+}
+
 func TestSessionPriorityRaisesNeverLowers(t *testing.T) {
 	t.Parallel()
 	transcoder := &fakeTranscoder{}
@@ -2822,5 +2850,26 @@ func TestTerminatePlaybackStopsOnlyThatMediasTranscode(t *testing.T) {
 	}
 	if got := sessions.TerminatePlayback(ended.SessionID, ended.MediaID); got != 0 {
 		t.Fatalf("second TerminatePlayback = %d, want 0", got)
+	}
+}
+
+// A request that fails on an older capability's session still advances its
+// lastAccess; the reported delivered rung follows the last successful delivery
+// (CORE-2729).
+func TestDeliveredBandwidthFollowsDeliveryNotLastAccess(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+	defer sessions.Close()
+	base := time.Unix(1_700_000_000, 0)
+	rungs := []Rung{{ID: "old", Bandwidth: 1000}, {ID: "new", Bandwidth: 2000}}
+	older := &hlsSession{rungs: rungs, deliveredRung: "old", deliveredAt: base, lastAccess: base.Add(time.Minute)}
+	newer := &hlsSession{rungs: rungs, deliveredRung: "new", deliveredAt: base.Add(10 * time.Second), lastAccess: base.Add(10 * time.Second)}
+	sessions.mu.Lock()
+	sessions.sessions[SessionKey{SessionID: "s", MediaID: "m", ProfileCapability: "a"}] = older
+	sessions.sessions[SessionKey{SessionID: "s", MediaID: "m", ProfileCapability: "b"}] = newer
+	sessions.mu.Unlock()
+	got, _, transcoded := sessions.deliveredBandwidth("s", "m")
+	if !transcoded || got != 2000 {
+		t.Fatalf("deliveredBandwidth = %d (transcoded %v), want the last delivered rung's 2000", got, transcoded)
 	}
 }

@@ -860,7 +860,15 @@ type MediaFileSidecarCaption struct {
 	Language string
 	Forced   bool
 	SDH      bool
+	// ManagedLibraryID is set on a managed sidecar (CORE-3103): a subtitle the
+	// server stored under its own data directory for this Library, not beside
+	// the media file. RelPath is then "managed/<name>" and names a member of
+	// that Library's managed subtitle store. Empty for a scanned sidecar.
+	ManagedLibraryID LibraryID
 }
+
+// Managed reports whether the caption is a server-managed sidecar.
+func (c MediaFileSidecarCaption) Managed() bool { return c.ManagedLibraryID != "" }
 
 // Sidecar kind values — the closed GENERIC discriminator on
 // MediaFileSidecarCaption.Kind (invariant #1). Empty (the 0059 zero value /
@@ -3255,18 +3263,24 @@ func (s *Store) SetMatchPinned(ctx context.Context, fingerprint string, pinned b
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	result, err := s.catalogW.ExecContext(ctx,
-		"UPDATE media_file SET match_pinned = ? WHERE content_fingerprint = ?",
-		boolToInt(pinned), fingerprint,
-	)
-	if err != nil {
-		return false, err
+	// Fix Match pins rows in the Media's own plane, so a fingerprint can live
+	// in the shared catalog or in an unlocked Encrypted Library's plane.
+	updated := false
+	for _, plane := range s.allCatalogPlanesLocked() {
+		result, err := plane.writer.ExecContext(ctx,
+			"UPDATE media_file SET match_pinned = ? WHERE content_fingerprint = ?",
+			boolToInt(pinned), fingerprint,
+		)
+		if err != nil {
+			return false, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		updated = updated || affected > 0
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return affected > 0, nil
+	return updated, nil
 }
 
 // PinMediaMatch pins the fingerprint of every file on a visible Media item,
@@ -3370,18 +3384,27 @@ func (s *Store) MatchPinned(ctx context.Context, fingerprint string) (bool, bool
 	if err := s.guardLocked(); err != nil {
 		return false, false, err
 	}
-	var pinned int
-	err := s.catalogR.QueryRowContext(ctx,
-		"SELECT match_pinned FROM media_file WHERE content_fingerprint = ?",
-		fingerprint,
-	).Scan(&pinned)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
+	// Read the plane Fix Match writes: the shared catalog or an unlocked
+	// Encrypted Library's own DB. Any pinned row for the fingerprint wins.
+	found := false
+	for _, plane := range s.allCatalogPlanesLocked() {
+		var pinned int
+		err := plane.reader.QueryRowContext(ctx,
+			"SELECT COALESCE(MAX(match_pinned), 0) FROM media_file WHERE content_fingerprint = ? HAVING COUNT(*) > 0",
+			fingerprint,
+		).Scan(&pinned)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return false, false, err
+		}
+		if pinned != 0 {
+			return true, true, nil
+		}
+		found = true
 	}
-	if err != nil {
-		return false, false, err
-	}
-	return pinned != 0, true, nil
+	return false, found, nil
 }
 
 // AllMediaIDs returns every Media ID, unfiltered. Server-internal callers only
@@ -4388,7 +4411,7 @@ func promoteMediaFileCopiesTx(ctx context.Context, tx *sql.Tx, libraryID Library
 		return err
 	}
 	for _, p := range promotions {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ?`, p.fingerprint); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ? AND managed_library_id = ''`, p.fingerprint); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -4561,12 +4584,14 @@ func (s *Store) MediaFileStreams(ctx context.Context, fingerprint string) ([]Med
 }
 
 // MediaFileSidecarCaptions returns the sidecar caption tracks recorded for one
-// content fingerprint, ordered by relative path so the
+// content fingerprint of mediaID, ordered by relative path so the
 // track list is stable across reads. Like MediaFileStreams, the sidecars are a
 // property of the bytes keyed by fingerprint, so this is a server-internal read
-// — visibility gating belongs to the caller. An empty fingerprint, or one with
-// no recorded sidecars, returns an empty slice.
-func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string) ([]MediaFileSidecarCaption, error) {
+// — visibility gating belongs to the caller. mediaID picks the plane and the
+// Library whose managed sidecars (CORE-3103) join the list; see
+// mediaFileSidecarCaptionsSQL. An empty fingerprint, or one with no recorded
+// sidecars, returns an empty slice.
+func (s *Store) MediaFileSidecarCaptions(ctx context.Context, mediaID MediaID, fingerprint string) ([]MediaFileSidecarCaption, error) {
 	if fingerprint == "" {
 		return nil, nil
 	}
@@ -4575,7 +4600,7 @@ func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	return s.mediaFileSidecarCaptionsSQL(ctx, fingerprint)
+	return s.mediaFileSidecarCaptionsSQL(ctx, mediaID, fingerprint)
 }
 
 // MediaFileCopySidecars returns the sidecar tracks recorded for one copy path
@@ -4601,6 +4626,19 @@ type FingerprintOwnedByOtherLibraryError struct {
 	Paths        []string
 	retained     bool
 	pathConflict bool
+	// occupiedPaths names the Paths refused for an occupied target path, when a
+	// group mixes those with fingerprint conflicts.
+	occupiedPaths map[string]bool
+}
+
+// ForPath is the refusal for one rejected path alone, carrying that path's own
+// reason (target path occupied, or content owned by another Library).
+func (e *FingerprintOwnedByOtherLibraryError) ForPath(path string) *FingerprintOwnedByOtherLibraryError {
+	occupied := e.pathConflict
+	if e.occupiedPaths != nil {
+		occupied = e.occupiedPaths[path]
+	}
+	return &FingerprintOwnedByOtherLibraryError{Paths: []string{path}, retained: e.retained, pathConflict: occupied}
 }
 
 func (e *FingerprintOwnedByOtherLibraryError) Error() string { return e.Unwrap().Error() }

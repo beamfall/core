@@ -633,7 +633,7 @@ func (c *RelayClient) handleStream(ctx context.Context, stream net.Conn, backend
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = stream.Close()
+			abortConn(stream)
 			_ = local.Close()
 		case <-stop:
 		}
@@ -655,10 +655,18 @@ func (c *RelayClient) handleStream(ctx context.Context, stream net.Conn, backend
 	if cerr := <-finished; cerr != nil {
 		// One side ended abruptly. Force-close both so the other copy's blocking
 		// read unwinds instead of parking on a quiet-but-open peer.
-		_ = stream.Close()
+		abortConn(stream)
 		_ = local.Close()
 	}
 	<-finished
+}
+
+// abortConn force-releases a conn whose peer is gone. A yamux stream's Close
+// only sends a local FIN and does not wake a Read parked on a quiet peer, so a
+// read deadline in the past is set first to unblock the surviving copy.
+func abortConn(c net.Conn) {
+	_ = c.SetReadDeadline(time.Now())
+	_ = c.Close()
 }
 
 // halfCloseWrite signals "no more writes" to dst while leaving its read side

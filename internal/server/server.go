@@ -64,6 +64,9 @@ type Server struct {
 	handler       http.Handler
 	routes        []Route
 	accessClasses map[string]AccessClass
+	// lanAutoJoinEnv overrides the host lookups of the LAN Viewer auto-join
+	// origin test (lan_auto_join.go); nil reads the real host. Tests only.
+	lanAutoJoinEnv *lanAutoJoinEnv
 	// audit records privileged route operations (route_audit.go); nil uses
 	// the default logger.
 	audit             observability.AuditRecorder
@@ -109,36 +112,39 @@ type Server struct {
 	buildSHA            string
 	seedProfile         string
 	seedVersion         string
-	capabilities        []string
-	sourceOfferURL      string
-	ffmpegSourceDir     string
-	proxyTee            http.HandlerFunc
-	liveTune            http.HandlerFunc
-	liveRead            bool
-	remoteArtwork       RemoteArtworkServer
-	packAuthority       http.HandlerFunc
-	packManifest        http.HandlerFunc
-	packContent         http.HandlerFunc
-	packKey             http.HandlerFunc
-	packStatus          http.HandlerFunc
-	moderation          *moderation.Service
-	observability       ObservabilityController
-	baseURL             *url.URL
-	knownProxies        *KnownProxies
-	artworkImport       ArtworkImporter
-	artworkApply        artworkApplyStore
-	mediaUploadPlanner  MediaUploadPlanner
-	mediaUploads        mediaUploadStore
-	subscriptionExport  subscriptionExportStore
-	subscriptionSealed  func(store.LibraryID) bool
-	profilePictures     profilePictureStore
-	oidc                *OIDCController
-	compat              *compatState
-	devBuilds           *devBuildsFile
-	compatRefusalDir    string
-	deviceSurfaces      deviceSurfaceStore
-	deviceBuilds        deviceBuildStore
-	playerCommanded     playerCommandedMediaStore
+	// capsMu guards capabilities and sourceOfferURL, which an operator flip
+	// re-publishes while /health and /source read them.
+	capsMu             sync.RWMutex
+	capabilities       []string
+	sourceOfferURL     string
+	ffmpegSourceDir    string
+	proxyTee           http.HandlerFunc
+	liveTune           http.HandlerFunc
+	liveRead           bool
+	remoteArtwork      RemoteArtworkServer
+	packAuthority      http.HandlerFunc
+	packManifest       http.HandlerFunc
+	packContent        http.HandlerFunc
+	packKey            http.HandlerFunc
+	packStatus         http.HandlerFunc
+	moderation         *moderation.Service
+	observability      ObservabilityController
+	baseURL            *url.URL
+	knownProxies       *KnownProxies
+	artworkImport      ArtworkImporter
+	artworkApply       artworkApplyStore
+	mediaUploadPlanner MediaUploadPlanner
+	mediaUploads       mediaUploadStore
+	subscriptionExport subscriptionExportStore
+	subscriptionSealed func(store.LibraryID) bool
+	profilePictures    profilePictureStore
+	oidc               *OIDCController
+	compat             *compatState
+	devBuilds          *devBuildsFile
+	compatRefusalDir   string
+	deviceSurfaces     deviceSurfaceStore
+	deviceBuilds       deviceBuildStore
+	playerCommanded    playerCommandedMediaStore
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
 	eventStreams eventStreamState
@@ -406,6 +412,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodPost, "/api/beam/claims", reveal.ContentJSON, s.claimBeamOffer)
 	s.handle(http.MethodPost, "/api/pairing-codes", reveal.ContentJSON, s.createPairingCode)
 	s.handle(http.MethodPost, "/api/enroll", reveal.ContentJSON, s.enrollDevice)
+	s.handle(http.MethodPost, "/api/admin-signin", reveal.ContentJSON, s.adminSignInNativeDevice)
 	s.handle(http.MethodPost, "/api/pairing-requests", reveal.ContentJSON, s.requestDevicePairing)
 	s.handle(http.MethodPost, "/api/pairing-requests/poll", reveal.ContentJSON, s.pollDevicePairing)
 	s.handle(http.MethodPost, "/api/pairing-requests/regenerate", reveal.ContentJSON, s.regenerateDevicePairing)
@@ -473,6 +480,8 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, "/api/media/subtitle-search", reveal.ContentJSON, s.media.SubtitleSearchStatus)
 	s.handle(http.MethodPost, "/api/media/subtitle-search", reveal.ContentJSON, s.media.SearchSubtitles)
 	s.handle(http.MethodPost, "/api/media/subtitle-download", reveal.ContentJSON, s.media.DownloadSubtitle)
+	// Removal of a downloaded subtitle kept in the managed store (CORE-3103).
+	s.handle(http.MethodPost, "/api/media/subtitle-remove", reveal.ContentJSON, s.media.RemoveSubtitle)
 	// Proxy-tee stream of a provisional Media: the server ranges
 	// the origin enclosure to the client through this Stream-Token'd endpoint and
 	// tees the bytes to disk, then promotes the copy in place on completion. It
@@ -1187,15 +1196,29 @@ func (s *Server) SetBuildMetadata(buildSHA, seedProfile, seedVersion string) {
 	s.refreshCompatPolicy()
 }
 
+// SetCapabilities publishes the advertised capability list and re-resolves the
+// client-compat policy against it. It is safe to call while the server runs, so
+// an operator flip re-publishes through the same path boot uses.
 func (s *Server) SetCapabilities(capabilities []string) {
+	s.capsMu.Lock()
 	s.capabilities = append([]string{}, capabilities...)
+	s.capsMu.Unlock()
 	s.refreshCompatPolicy()
+}
+
+// advertisedCapabilities returns a copy of the published capability list.
+func (s *Server) advertisedCapabilities() []string {
+	s.capsMu.RLock()
+	defer s.capsMu.RUnlock()
+	return append([]string{}, s.capabilities...)
 }
 
 // SetSourceOfferURL wires the release-injected, version-specific
 // corresponding-source offer into the public /source redirect.
 func (s *Server) SetSourceOfferURL(offerURL string) {
+	s.capsMu.Lock()
 	s.sourceOfferURL = strings.TrimSpace(offerURL)
+	s.capsMu.Unlock()
 }
 
 // SetPublicMetrics allows /metrics to be scraped from non-loopback clients.
@@ -1284,7 +1307,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		"buildSHA":     s.buildSHA,
 		"seedProfile":  s.seedProfile,
 		"seedVersion":  s.seedVersion,
-		"capabilities": s.capabilities,
+		"capabilities": s.advertisedCapabilities(),
 		"features":     s.healthFeatures(ffmpegErr == nil),
 		"version":      s.buildIdentity.Version,
 		"commit":       s.buildIdentity.Commit,

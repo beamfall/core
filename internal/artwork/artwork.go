@@ -40,6 +40,10 @@ const (
 	SlotBanner   = "banner"
 	SlotClearart = "clearart"
 	SlotDisc     = "disc"
+	// SlotPortrait and SlotSquare are the plugin SDK's portrait and square
+	// art slots (CORE-0469); both are JPEG.
+	SlotPortrait = "portrait"
+	SlotSquare   = "square"
 	// SlotContainerPoster is the poster of an ordered child container. The
 	// token is fixed by the plugin SDK's artwork slot vocabulary.
 	SlotContainerPoster = "season-poster"
@@ -48,9 +52,9 @@ const (
 const PreviewUnavailableField = "preview-unavailable"
 
 // KnownSlots is the fixed Core artwork slot vocabulary. Plugins may emit
-// other SDK slot names (portrait); Core ignores them until clients and
+// other SDK slot names; Core ignores them until clients and
 // serving paths know how to handle the shape. Backdrop stays one scalar slot.
-var KnownSlots = []string{SlotPoster, SlotBackdrop, SlotThumb, SlotLogo, SlotBanner, SlotClearart, SlotDisc, SlotContainerPoster}
+var KnownSlots = []string{SlotPoster, SlotBackdrop, SlotThumb, SlotLogo, SlotBanner, SlotClearart, SlotDisc, SlotContainerPoster, SlotPortrait, SlotSquare}
 
 // posterWidth gives frame-grabbed posters enough resolution that the full
 // bucket family (w320/w640/w1280) has real headroom.
@@ -534,7 +538,9 @@ func (s *Service) uploadedCandidatePath(id store.MediaID, sourceURL string) stri
 // (CORE-2937). Media in a Sealed or encrypted Library keeps nothing, so no
 // plaintext copy lands on disk there. Originals are never removed one by one:
 // a kept file is content-addressed and harmless if its upload was rolled back,
-// and it goes with the Media's artwork directory (PurgeMediaArtwork).
+// and it goes with the Media's artwork directory (PurgeMediaArtwork). An
+// interrupted keep leaves an undo record that RecoverUploadUndo settles at
+// startup, removing the original only if no candidate row names it.
 func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("artwork data is empty")
@@ -547,15 +553,36 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 		return err
 	}
 	sourceURL := UploadedSourceURL(data)
+	// The fence is read before the artwork lock is held: if the Media moves on
+	// meanwhile, recovery sees a mismatch and keeps the files.
+	fence, _, err := s.store.ReadArtworkFence(ctx, id, KnownSlots)
+	if err != nil {
+		return err
+	}
 	err = s.store.WithPlaintextMediaArtwork(ctx, id, libraryID, func() error {
+		dst := s.uploadedCandidatePath(id, sourceURL)
 		if _, err := s.UploadedCandidate(id, sourceURL); err == nil {
+			// A copy that no row names yet (a rolled-back upload of the same
+			// bytes) is refreshed so the orphan sweep's grace covers this
+			// upload's own candidate write.
+			now := time.Now()
+			_ = os.Chtimes(dst, now, now)
 			return nil
 		}
-		dst := s.uploadedCandidatePath(id, sourceURL)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
 		}
-		return writeAtomicFile(dst, data)
+		// The original is new: record it first so a crash before the
+		// record settles can still undo an orphan (CORE-3751).
+		undo, err := writePinUndo(filepath.Dir(filepath.Dir(dst)), sourceURL, fence)
+		if err != nil {
+			return err
+		}
+		if err := writeAtomicFile(dst, data); err != nil {
+			_ = settlePinUndo(undo)
+			return err
+		}
+		return settlePinUndo(undo)
 	})
 	if errors.Is(err, store.ErrArtworkProtected) {
 		return nil
@@ -620,6 +647,68 @@ func (s *Service) SweepCandidatePreviewCache(liveIDs []string) (int, error) {
 			return removed, err
 		}
 		removed++
+	}
+	return removed, nil
+}
+
+// UploadedOriginalSweepGrace is how old a kept upload original must be before
+// SweepUploadedOriginals may remove it: the keep lands before the candidate row
+// commits, so a younger file may belong to a write still in flight.
+const UploadedOriginalSweepGrace = time.Hour
+
+// SweepUploadedOriginals removes kept upload originals
+// (<dir>/<mediaID>/uploads/<sha256>.bin) that no uploaded candidate row names,
+// the leftovers of rolled-back uploads (CORE-2941). refs is read before the
+// sweep lists files, and a file younger than grace is kept, so a concurrent
+// KeepUploadedCandidate of the same bytes is never raced. Only a plaintext
+// original that hashes to its name is removed: sealed originals stay. Returns
+// the number of files removed.
+func (s *Service) SweepUploadedOriginals(refs []store.ArtworkUploadRef, grace time.Duration, now time.Time) (int, error) {
+	live := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		if path := s.uploadedCandidatePath(ref.MediaID, ref.SourceURL); path != "" {
+			live[path] = struct{}{}
+		}
+	}
+	dirs, err := os.ReadDir(s.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for _, dir := range dirs {
+		if !dir.IsDir() || strings.HasPrefix(dir.Name(), candidatePrefix) {
+			continue
+		}
+		uploads := filepath.Join(s.dir, dir.Name(), uploadedCandidateDir)
+		files, err := os.ReadDir(uploads)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return removed, err
+		}
+		for _, file := range files {
+			digest, ok := strings.CutSuffix(file.Name(), ".bin")
+			path := filepath.Join(uploads, file.Name())
+			if _, isLive := live[path]; !ok || isLive || !file.Type().IsRegular() {
+				continue
+			}
+			info, err := file.Info()
+			if err != nil || now.Sub(info.ModTime()) < grace {
+				continue
+			}
+			data, err := os.ReadFile(path) // #nosec G304 -- path is built from a directory listing under the artwork dir
+			if err != nil || UploadedSourceURL(data) != UploadedSourcePrefix+digest {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return removed, err
+			}
+			removed++
+		}
 	}
 	return removed, nil
 }

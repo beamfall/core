@@ -219,3 +219,38 @@ func stageSetupCredentialBundle(t *testing.T, inventory *Inventory, bundle Bundl
 		t.Fatalf("Stage(%s) = %v, want the credential-ref-conflict code", bundle.ID, err)
 	}
 }
+
+// A compiled hook's scrobble adapter refs are claims of the executable plugin
+// that owns the hook: another plugin's server setup ref may not name one, and
+// a last-good inventory holding such a clash does not open (CORE-4278).
+func TestInventoryRefusesSetupCredentialRefClaimedByExecutableHook(t *testing.T) {
+	const ref = "trakt-client-id"
+	hookRefs := WithExecutableCredentialRefs(map[ID][]string{"compiled": {ref}})
+	inventory, err := OpenInventory(t.TempDir(), []Bundle{inventoryBundle("compiled")}, hookRefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageSetupCredentialBundle(t, inventory, setupCredentialBundle("candidate", serverSetupField("api-key", ref)), ErrCredentialRefConflict)
+
+	dir := t.TempDir()
+	staged, err := OpenInventory(dir, []Bundle{inventoryBundle("compiled")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageSetupCredentialBundle(t, staged, setupCredentialBundle("candidate", serverSetupField("api-key", ref)), nil)
+	if _, _, err := staged.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenInventory(dir, []Bundle{inventoryBundle("compiled")}, hookRefs); !errors.Is(err, ErrCredentialRefConflict) {
+		t.Fatalf("OpenInventory over a clashing last-good error = %v, want %v", err, ErrCredentialRefConflict)
+	}
+
+	t.Run("the owning plugin and unclaimed refs install", func(t *testing.T) {
+		owner := setupCredentialBundle("compiled", serverSetupField("api-key", ref))
+		inventory, err := OpenInventory(t.TempDir(), []Bundle{owner}, hookRefs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stageSetupCredentialBundle(t, inventory, setupCredentialBundle("candidate", serverSetupField("api-key", "other-client-id")), nil)
+	})
+}

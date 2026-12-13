@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,5 +193,32 @@ func TestStartHLSSegmentsAudioOnlyAdjustedRealEncode(t *testing.T) {
 				t.Fatalf("output lasts %.2fs, want about %.0fs (6s at tempo %v)", duration, want, adjust.tempo())
 			}
 		})
+	}
+}
+
+func TestPeakSafeGainDBBoundsPositiveGain(t *testing.T) {
+	for name, tc := range map[string]struct{ gain, peak, want float64 }{
+		"headroom allows the gain": {gain: 3, peak: -8, want: 3},
+		"gain capped at headroom":  {gain: 6, peak: -4, want: 3},
+		"no headroom":              {gain: 4, peak: -0.5, want: 0},
+		"over ceiling never boost": {gain: 4, peak: 2, want: 0},
+		"attenuation untouched":    {gain: -5, peak: 2, want: -5},
+		"nan peak ignored":         {gain: 4, peak: math.NaN(), want: 4},
+	} {
+		if got := PeakSafeGainDB(tc.gain, tc.peak); got != tc.want {
+			t.Errorf("%s: PeakSafeGainDB(%v, %v) = %v, want %v", name, tc.gain, tc.peak, got, tc.want)
+		}
+	}
+}
+
+func TestAudioArgsPeakSafeGainIsOptIn(t *testing.T) {
+	gain, peak := 6.0, -4.0
+	plain := Rendition{AudioCodec: "aac", AudioChannels: 2, AudioGainDB: &gain}.audioArgs()
+	if got := argAfter(plain, "-af"); got != "volume=6dB" {
+		t.Fatalf("without a peak the gain is unchanged: -af = %q", got)
+	}
+	safe := Rendition{AudioCodec: "aac", AudioChannels: 2, AudioGainDB: &gain, AudioTruePeakDBTP: &peak}.audioArgs()
+	if got := argAfter(safe, "-af"); got != "volume=3dB" {
+		t.Fatalf("with a -4 dBTP peak the 6 dB gain is bounded: -af = %q", got)
 	}
 }

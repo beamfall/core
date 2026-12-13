@@ -25,6 +25,7 @@ var adminAuditedRoutes = map[string]bool{
 	"POST /api/setup":                    true,
 	"POST /api/web/promote":              true,
 	"POST /api/web/admin-signin":         true,
+	"POST /api/admin-signin":             true,
 	"POST /api/web/signin-security":      true,
 	"POST /api/web/oidc/links":           true,
 	"DELETE /api/web/oidc/links":         true,

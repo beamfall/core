@@ -39,7 +39,8 @@ func libraryEntityCandidates(ctx context.Context, reader *sql.DB, query LibraryE
 // libraryEntityBrowseFilters reports whether a browse narrows the listed set.
 func libraryEntityBrowseFilters(query LibraryBrowseQuery) bool {
 	return query.Watch != "" || len(query.EntityFilters) > 0 || query.YearFrom > 0 ||
-		query.YearTo > 0 || query.Quality != "" || query.MinRating > 0
+		query.YearTo > 0 || query.Quality != "" || len(query.Qualities) > 0 ||
+		len(query.YearRanges) > 0 || query.MinRating > 0
 }
 
 // libraryEntityBrowseReadsMedia reports whether a browse needs the Media each
@@ -121,8 +122,12 @@ func (s *Store) libraryEntityBrowseFilterLocked(ctx context.Context, reader *sql
 	// the tier set, not on the one height a candidate carries.
 	rest := browse
 	rest.Quality = ""
+	rest.Qualities = nil
 	return slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool {
 		if browse.Quality != "" && !keys[EntityID(c.item.ID)].tiers[browse.Quality] {
+			return true
+		}
+		if len(browse.Qualities) > 0 && !slices.ContainsFunc(browse.Qualities, func(tier string) bool { return keys[EntityID(c.item.ID)].tiers[tier] }) {
 			return true
 		}
 		return !libraryBrowseMatches(c, rest)

@@ -615,6 +615,28 @@ func TestEntityItemsSourceBrowseRules(t *testing.T) {
 	if got := sourceItemIDs(mustSourceItems(t, st, filter, query)); !slices.Equal(got, []MediaID{"group-maker"}) {
 		t.Fatalf("field-filtered shelf = %v, want group-maker", got)
 	}
+	// Search applies the same rules (CORE-4471): the track-only combined
+	// credit browse hides is not matched, while unruled kinds and other
+	// plugins' Libraries still are.
+	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{
+		{Kind: "maker", FullTextSearchable: true}, {Kind: "box", FullTextSearchable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := st.SearchEntities(ctx, filter, "Alpha", 0); err != nil || !slices.Equal(sourceItemIDs(items), []MediaID{"combined-credit"}) {
+		t.Fatalf("search without rules = %v, %v; want combined-credit", sourceItemIDs(items), err)
+	}
+	for text, want := range map[string][]MediaID{
+		"Alpha": {}, "Bravo": {"group-maker"}, "Charlie": {"loose-credit"}, "Echo": {"other-maker"}, "Box": {"box"},
+	} {
+		items, err := st.SearchBrowsableEntities(ctx, filter, text, 0, query.EntityBrowseRules)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sourceItemIDs(items); !slices.Equal(got, want) {
+			t.Fatalf("search %q with browse rules = %v, want %v", text, got, want)
+		}
+	}
 }
 
 // TestEntityItemsSourceBrowseRuleAttributeValue pins the audiobook Authors
@@ -1779,5 +1801,27 @@ func TestAutomatedRelationWritesKeepLocalSidecarRows(t *testing.T) {
 		if !kept {
 			t.Errorf("%s rows = %#v, want the local sidecar row kept", name, related)
 		}
+	}
+}
+
+// CORE-3180: 1970-01-01 is a real date, not the store's "no value".
+func TestEntityDateFieldHoldsTheEpoch(t *testing.T) {
+	st := openSeeded(t)
+	epoch := time.Unix(0, 0).UTC()
+	entity := widgetEntity("entity-epoch", "library-local")
+	entity.Fields = []EntityField{{Name: "born", Type: EntityFieldDate, Date: epoch}}
+	for i := 0; i < 2; i++ {
+		if err := st.UpsertEntity(context.Background(), entity); err != nil {
+			t.Fatalf("upsert %d: %v", i, err)
+		}
+		got, err := st.Entity(context.Background(), "entity-epoch", LibraryFilter{AllLibraries: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Fields) != 1 || !got.Fields[0].Date.Equal(epoch) {
+			t.Fatalf("read %d: fields = %#v, want the epoch", i, got.Fields)
+		}
+		// Re-upserting what was read back must succeed unchanged.
+		entity.Fields = got.Fields
 	}
 }

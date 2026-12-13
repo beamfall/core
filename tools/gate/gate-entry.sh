@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
+# The executable lines below are an exact list: tools/gate/secret-scan_test.sh rejects any
+# added, removed or reordered command. Change the list and that test together.
+
 if [ "${BEAMFALL_GATE_FIXTURE_GUARDED:-0}" != 1 ]; then
   exec python3 script/gate-fixture-guard.py -- "$0" "$@"
 fi

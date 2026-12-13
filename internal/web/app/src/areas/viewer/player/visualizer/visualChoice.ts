@@ -118,12 +118,13 @@ export function resetVisualChoiceForTest(): void {
 /**
  * True where this browser can draw an Oscillux visual. A ResizeObserver is required: it withdraws
  * a frame drawn at a size the slot left before the paint, which the flash limiter relies on
- * (Codex round 19). Every browser with WebGL2 has one.
+ * (Codex round 19). Every browser with WebGL2 has one. The analysis hears the playing sound
+ * through Web Audio (CORE-2209).
  */
 export function canVisualize(): boolean {
   return (
     typeof WebGL2RenderingContext !== "undefined" &&
-    typeof OfflineAudioContext !== "undefined" &&
+    typeof AudioContext !== "undefined" &&
     typeof ResizeObserver !== "undefined"
   );
 }

@@ -13,10 +13,13 @@ import {
   type Appearance,
   applyPalettes,
   applyScheme,
+  isAccent,
   isPresetId,
   isThemeRejection,
   loadAppearance,
   resolveAppearance,
+  resolveProfileTheme,
+  type SavedTheme,
   type SchemePreference,
   SYSTEM_LIGHT_QUERY,
   saveAppearance,
@@ -29,8 +32,9 @@ import {
 // attributes and the --theme-* custom properties on <html> that theme.css keys off.
 //
 // Theme (ADR-0231 D7, CORE-1179): the device chooses light, dark or system (stored on this
-// device only); the Profile chooses a shipped preset (theme.preset in profile_client_prefs,
-// synced by ThemePrefsSync). A theme document can be applied at run time in place of the
+// device only); the Profile chooses a shipped preset or one of its saved themes, and an accent
+// seed over it (theme.preset, theme.selected and theme.accent in profile_client_prefs, synced by
+// ThemePrefsSync, CORE-1184). A theme document can be applied at run time in place of the
 // preset; the app re-skins without a reload.
 
 export type Register = "viewer" | "manage";
@@ -46,8 +50,19 @@ interface RegisterValue {
   schemePreference: SchemePreference;
   setSchemePreference: (preference: SchemePreference) => void;
   preset: string;
-  /** Applies a shipped preset (clearing any applied theme document). Unknown ids are ignored. */
+  /**
+   * Applies a shipped preset, clearing any saved theme or applied theme document. Unknown ids are
+   * ignored.
+   */
   setPreset: (preset: string) => void;
+  /** The accent seed over the theme (#rrggbb), or "" for the theme's own accent. */
+  accent: string;
+  /** Sets the accent seed; "" clears it and anything that is not a #rrggbb colour is ignored. */
+  setAccent: (accent: string) => void;
+  /** The saved theme shown in place of the preset, or null when the preset is shown. */
+  savedTheme: SavedTheme | null;
+  /** Shows a saved theme in place of the preset (clearing any applied document); null clears it. */
+  setSavedTheme: (theme: SavedTheme | null) => void;
   /**
    * Resolves `document` and applies it in place of the preset. A rejected document leaves the
    * current theme on screen and returns the rejection.
@@ -83,7 +98,7 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   const update = useCallback((next: Partial<Appearance>) => {
     setAppearance((current) => {
       const merged = { ...current, ...next };
-      if (merged.scheme === current.scheme && merged.preset === current.preset) return current;
+      if (sameAppearance(merged, current)) return current;
       saveAppearance(merged);
       return merged;
     });
@@ -98,7 +113,22 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
     (preset: string) => {
       if (!isPresetId(preset)) return;
       setDocument(null);
-      update({ preset });
+      update({ preset, saved: undefined });
+    },
+    [update],
+  );
+  const setAccent = useCallback(
+    (accent: string) => {
+      const value = accent.toLowerCase();
+      if (value === "") update({ accent: undefined });
+      else if (isAccent(value)) update({ accent: value });
+    },
+    [update],
+  );
+  const setSavedTheme = useCallback(
+    (saved: SavedTheme | null) => {
+      setDocument(null);
+      update({ saved: saved ?? undefined });
     },
     [update],
   );
@@ -117,9 +147,9 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   useLayoutEffect(() => {
-    const resolved = resolveAppearance(
-      document_ ? { preset: appearance.preset, document: document_.value } : appearance,
-    );
+    const resolved = document_
+      ? resolveAppearance({ preset: appearance.preset, document: document_.value })
+      : resolveProfileTheme(appearance);
     // A stored document was accepted when applied; presets always resolve.
     if (!isThemeRejection(resolved)) applyPalettes(resolved);
   }, [appearance, document_]);
@@ -134,12 +164,36 @@ export function RegisterProvider({ children }: { children: ReactNode }) {
       setSchemePreference,
       preset: appearance.preset,
       setPreset,
+      accent: appearance.accent ?? "",
+      setAccent,
+      savedTheme: appearance.saved ?? null,
+      setSavedTheme,
       applyThemeDocument,
     }),
-    [register, theme, appearance, setTheme, setSchemePreference, setPreset, applyThemeDocument],
+    [
+      register,
+      theme,
+      appearance,
+      setTheme,
+      setSchemePreference,
+      setPreset,
+      setAccent,
+      setSavedTheme,
+      applyThemeDocument,
+    ],
   );
 
   return <RegisterContext.Provider value={value}>{children}</RegisterContext.Provider>;
+}
+
+function sameAppearance(a: Appearance, b: Appearance): boolean {
+  return (
+    a.scheme === b.scheme &&
+    a.preset === b.preset &&
+    a.accent === b.accent &&
+    a.saved?.id === b.saved?.id &&
+    a.saved?.document === b.saved?.document
+  );
 }
 
 export function useRegister(): RegisterValue {

@@ -367,6 +367,9 @@ func (s *Store) RecoverStartup(ctx context.Context) error {
 	if err := s.recoverVersionCopyEngagement(ctx); err != nil {
 		return fmt.Errorf("recover Version merge engagement: %w", err)
 	}
+	if err := s.recoverVersionMergeUndoQueue(ctx); err != nil {
+		return fmt.Errorf("recover Version merge undo queue moves: %w", err)
+	}
 	if err := s.importIntegrationAuthAttempts(ctx); err != nil {
 		return fmt.Errorf("import integration auth attempts: %w", err)
 	}
@@ -1560,7 +1563,7 @@ func insertSeedEntity(ctx context.Context, tx *sql.Tx, entity Entity) error {
 		case EntityFieldFlag:
 			table, value = "entity_field_int", boolInt(field.Flag)
 		case EntityFieldDate:
-			table, value = "entity_field_date", timeToMillis(field.Date.UTC())
+			table, value = "entity_field_date", dateToMillis(field.Date)
 		default:
 			return errors.New("unknown entity field type " + string(field.Type))
 		}
@@ -3348,8 +3351,25 @@ func mediaFileStreamsFromPlane(ctx context.Context, db *sql.DB, fingerprint stri
 	return streams, rows.Err()
 }
 
-func (s *Store) mediaFileSidecarCaptionsSQL(ctx context.Context, fingerprint string) ([]MediaFileSidecarCaption, error) {
-	return mediaFileSidecarCaptionsFromPlane(ctx, s.catalogR, fingerprint)
+// mediaFileSidecarCaptionsSQL reads the sidecars of one of mediaID's files
+// from the plane holding that Media. A plaintext Library lists its scanned
+// sidecars plus its own managed ones; a managed sidecar another Library stored
+// for the same bytes stays with that Library. An Encrypted Library lists only
+// its managed sidecars, as before CORE-3103 it listed none. A Media no plane
+// holds (an unknown ID, or a Sealed Library) lists the scanned sidecars of the
+// global catalog, the pre-CORE-3103 fingerprint-keyed read.
+func (s *Store) mediaFileSidecarCaptionsSQL(ctx context.Context, mediaID MediaID, fingerprint string) ([]MediaFileSidecarCaption, error) {
+	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
+	switch {
+	case errors.Is(err, errPlaneMediaNotFound):
+		return mediaFileSidecarCaptionsWhere(ctx, s.catalogR, fingerprint, `managed_library_id = ''`)
+	case err != nil:
+		return nil, err
+	case plane.encrypted:
+		return mediaFileSidecarCaptionsWhere(ctx, plane.reader, fingerprint, `managed_library_id = ?`, plane.libraryID)
+	default:
+		return mediaFileSidecarCaptionsWhere(ctx, plane.reader, fingerprint, `managed_library_id IN ('', ?)`, plane.libraryID)
+	}
 }
 
 // mediaFileSidecarCaptionsFromPlane reads a file's sidecar caption tracks from a
@@ -3358,12 +3378,19 @@ func (s *Store) mediaFileSidecarCaptionsSQL(ctx context.Context, fingerprint str
 // through this seam; the fingerprint-keyed public read stays on the global
 // catalog for the existing serve paths.
 func mediaFileSidecarCaptionsFromPlane(ctx context.Context, db *sql.DB, fingerprint string) ([]MediaFileSidecarCaption, error) {
+	return mediaFileSidecarCaptionsWhere(ctx, db, fingerprint, `1 = 1`)
+}
+
+// mediaFileSidecarCaptionsWhere reads a fingerprint's sidecars on one plane,
+// narrowed by a closed literal filter from the callers above.
+func mediaFileSidecarCaptionsWhere(ctx context.Context, db *sql.DB, fingerprint, filter string, args ...any) ([]MediaFileSidecarCaption, error) {
+	// #nosec G202 -- filter is a closed literal from this file's callers.
 	rows, err := db.QueryContext(ctx, `
-		SELECT rel_path, kind, format, language, is_forced, is_sdh
+		SELECT rel_path, kind, format, language, is_forced, is_sdh, managed_library_id
 		FROM media_file_sidecar_caption
-		WHERE content_fingerprint = ?
+		WHERE content_fingerprint = ? AND `+filter+`
 		ORDER BY rel_path
-	`, fingerprint)
+	`, append([]any{fingerprint}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -3372,7 +3399,7 @@ func mediaFileSidecarCaptionsFromPlane(ctx context.Context, db *sql.DB, fingerpr
 	for rows.Next() {
 		var c MediaFileSidecarCaption
 		var isForced, isSDH int
-		if err := rows.Scan(&c.RelPath, &c.Kind, &c.Format, &c.Language, &isForced, &isSDH); err != nil {
+		if err := rows.Scan(&c.RelPath, &c.Kind, &c.Format, &c.Language, &isForced, &isSDH, &c.ManagedLibraryID); err != nil {
 			return nil, err
 		}
 		c.Forced = isForced != 0
@@ -3475,7 +3502,9 @@ func replaceMediaFileInventoryTx(ctx context.Context, tx *sql.Tx, encrypted bool
 // ffprobe, so they carry on ImportMediaFile independently of the probe-derived
 // stream inventory — a probe-less re-scan still leaves them nil (untouched).
 func replaceMediaFileSidecarsTx(ctx context.Context, tx *sql.Tx, fingerprint string, sidecars []MediaFileSidecarCaption) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ?", fingerprint); err != nil {
+	// A managed sidecar (CORE-3103) is not on disk beside the media, so the walk
+	// never rediscovers it: the replace keeps it.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM media_file_sidecar_caption WHERE content_fingerprint = ? AND managed_library_id = ''", fingerprint); err != nil {
 		return err
 	}
 	for _, sc := range sidecars {
@@ -4130,6 +4159,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	var mediaID MediaID
 	var foreignPaths []string
 	var pathConflict bool
+	occupiedPaths := map[string]bool{}
 	for _, part := range ordered {
 		owner, foreign, err := importFingerprintOwnerTx(ctx, tx, part.File)
 		if err != nil {
@@ -4145,13 +4175,14 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 		if occupied {
 			pathConflict = true
+			occupiedPaths[part.File.Path] = true
 			foreignPaths = append(foreignPaths, part.File.Path)
 		} else if mediaID == "" {
 			mediaID = owner
 		}
 	}
 	if len(foreignPaths) > 0 {
-		return Media{}, nil, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
+		return Media{}, nil, false, nil, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict, occupiedPaths: occupiedPaths}
 	}
 	// A Part edited in place keeps its Media like a single file does
 	// (CORE-0369): the first Part, in order, whose path holds a live file
@@ -4567,7 +4598,17 @@ func (s *Store) updateMediaMetadataSQL(ctx context.Context, id MediaID, metadata
 	if metadata.Source == MutationSourceAI {
 		return s.updateAIMediaMetadataSQL(ctx, id, metadata)
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	// An Encrypted Library's Media lives in that Library's own catalog plane.
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	// The encrypted plane has no media_sort_title table, so refuse the sort
+	// title rather than fail the whole edit mid-transaction or drop it silently.
+	if plane.encrypted && metadata.SortTitle != nil {
+		return ValidationError("sort title is not supported for encrypted libraries")
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -4669,7 +4710,11 @@ func derefInt(p *int) any {
 }
 
 func (s *Store) updateAIMediaMetadataSQL(ctx context.Context, id MediaID, metadata MediaMetadata) error {
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -4803,8 +4848,9 @@ func allItemsSelection(visible []LibraryID, source SourceQuery, certClause strin
 }
 
 // allItemsLibrarySelection is allItemsSelection over the Media of libraries,
-// a subset of visible. Entity filters and roll-ups still read every visible
-// Library, so a split selection is only valid where no roll-up applies.
+// a subset of visible. Entity filters, the edition fold and roll-ups still
+// read every visible Library, so a split selection is only valid where no
+// roll-up applies.
 func allItemsLibrarySelection(libraries, visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
 	placeholders := make([]string, len(libraries))
 	args := make([]any, 0, len(libraries))
@@ -4820,11 +4866,24 @@ func allItemsLibrarySelection(libraries, visible []LibraryID, source SourceQuery
 	entityClause, entityArgs := entityRelationFilterSQL(source.EntityFilter, visible, false)
 	args = append(args, entityArgs...)
 	args = append(args, certArgs...)
+	// One card per edition group (CORE-2475). Filters run before the fold:
+	// the representative is chosen among the matching Media of every listed
+	// Library, so a group shows when any cut matches and one-Library arms
+	// agree. The unary + keeps the fold's Media lookups on the primary key,
+	// off the title index the selection streams.
+	for _, id := range visible {
+		args = append(args, id)
+	}
+	args = append(args, filterArgs...)
+	args = append(args, entityArgs...)
+	args = append(args, certArgs...)
+	editionFold := ` AND m.id NOT IN (` + editionFoldHiddenSQL(`+m.library_id IN (`+sqlPlaceholders(len(visible))+`)
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+filterClause+entityClause+certClause) + `)`
 	matched := `
 		SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds
 		FROM media m
 		WHERE m.library_id IN (` + strings.Join(placeholders, ", ") + `)
-		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause
+		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause + editionFold
 	if rollUp := source.RollUp; rollUpApplies(rollUp) {
 		statement, rollUpArgs := containerRollUpSQL(matched, rollUp, placeholders, visible)
 		return statement, append(args, rollUpArgs...), nil

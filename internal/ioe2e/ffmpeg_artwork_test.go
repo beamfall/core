@@ -83,6 +83,7 @@ func TestEmbeddedArtworkJourney(t *testing.T) {
 	}
 	audio := fixtures(t).Path("audio_sine")
 	withCover := filepath.Join(dir, "with_cover.m4a")
+	// #nosec G204 -- resolved FFmpeg path, fixture inputs and t.TempDir output.
 	cmd := exec.CommandContext(ctx(t), ffmpegPath, "-v", "error", "-i", audio, "-i", cover,
 		"-map", "0:a", "-map", "1:v", "-c:a", "aac", "-c:v", "png",
 		"-disposition:v:0", "attached_pic", "-y", withCover)

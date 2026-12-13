@@ -1,7 +1,10 @@
+import Hls from "hls.js";
 import { useEffect, useRef, useState } from "react";
 import type { PrePlayItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { endPlayback } from "../lib/playback";
 import { fetchPrePlayStream } from "../lib/prePlay";
+import { hlsConfig } from "./hlsConfig";
 
 // The pre-play stage (CORE-1701): plays the server's pre-play queue (the
 // Owner's intro clips, then any items an extension suggested) before the
@@ -9,11 +12,12 @@ import { fetchPrePlayStream } from "../lib/prePlay";
 // starts the title. Pre-play items report no progress, and an item that
 // cannot play is passed over rather than blocking the title.
 //
-// Only direct-play streams play here. An HLS stream would start a server
-// transcode keyed to this session and the clip, and the web client has no way
-// to stop it on Skip: it would hold one of the Profile's concurrent streams
-// until the idle reaper ran, so the title itself could hit
-// stream-limit-reached. An item that would need a transcode is passed over.
+// An item that needs a transcode plays through hls.js (or native HLS). The
+// server keys that transcode to this session and the clip, so leaving the item
+// by any route (it ends, Skip, Skip all, or the stage unmounting) ends the
+// clip's playback at once through the one effect cleanup below; otherwise it
+// would hold one of the Profile's concurrent streams until the idle reaper ran
+// and the title itself could hit stream-limit-reached (CORE-1800).
 //
 // When the browser refuses autoplay, the native controls appear so the
 // viewer can start the item, instead of the stage waiting on nothing. The
@@ -33,6 +37,8 @@ export function PrePlayStage({ items, onDone }: { items: PrePlayItem[]; onDone: 
     const video = videoRef.current;
     if (!item || !video) return;
     let cancelled = false;
+    let hls: Hls | null = null;
+    let transcoding = false;
     setNeedsGesture(false);
     const advance = () => {
       if (!cancelled) setIndex((current) => current + 1);
@@ -40,19 +46,45 @@ export function PrePlayStage({ items, onDone }: { items: PrePlayItem[]; onDone: 
     fetchPrePlayStream(item.mediaID)
       .then((stream) => {
         if (cancelled) return;
-        if (!stream?.url || stream.kind !== "direct-play") {
+        if (!stream?.url) {
+          advance();
+          return;
+        }
+        const play = () => {
+          video.play()?.catch(() => {
+            if (!cancelled) setNeedsGesture(true);
+          });
+        };
+        if (stream.kind === "hls") {
+          // The server starts a transcode on the first playlist request.
+          if (Hls.isSupported()) {
+            transcoding = true;
+            hls = new Hls(hlsConfig(0));
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+              if (data.fatal) advance();
+            });
+            hls.on(Hls.Events.MANIFEST_PARSED, play);
+            hls.loadSource(stream.url);
+            hls.attachMedia(video);
+            return;
+          }
+          if (!video.canPlayType("application/vnd.apple.mpegurl")) {
+            advance();
+            return;
+          }
+          transcoding = true;
+        } else if (stream.kind !== "direct-play") {
           advance();
           return;
         }
         video.src = stream.url;
-        const started = video.play();
-        started?.catch(() => {
-          if (!cancelled) setNeedsGesture(true);
-        });
+        play();
       })
       .catch(advance);
     return () => {
       cancelled = true;
+      hls?.destroy();
+      if (transcoding) endPlayback(item.mediaID);
       video.removeAttribute("src");
       video.load?.();
     };

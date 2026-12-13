@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -495,17 +496,7 @@ func (s *Server) adminSignInWebDevice(w http.ResponseWriter, r *http.Request) {
 	req.RemoteAddr = r.RemoteAddr
 	resp, err := s.pairing.AdminSignIn(r.Context(), req)
 	if err != nil {
-		notePairingRefusal(r, refusalOperationAdminSignIn, err)
-		switch {
-		case errors.Is(err, pairing.ErrThrottled):
-			writeError(w, r, http.StatusTooManyRequests, "sign-in attempts throttled")
-		case errors.Is(err, pairing.ErrSignInFailed):
-			writeError(w, r, http.StatusUnauthorized, "sign-in failed")
-		case errors.Is(err, pairing.ErrInvalidRequest):
-			writeError(w, r, http.StatusBadRequest, "invalid sign-in request")
-		default:
-			writeErrorCause(w, r, http.StatusInternalServerError, "sign-in failed", err)
-		}
+		writeAdminSignInRefusal(w, r, err)
 		return
 	}
 	setWebSignInCookies(w, r, resp.SessionID, resp.SessionExpiresAt, resp.DeviceID, resp.DeviceSecret)
@@ -515,6 +506,67 @@ func (s *Server) adminSignInWebDevice(w http.ResponseWriter, r *http.Request) {
 		"profileID":        resp.ProfileID,
 		"deviceRole":       resp.DeviceRole,
 	})
+}
+
+// adminSignInNativeDevice is the device-facing admin-password sign-in for
+// native clients (CORE-2540): the same pairing.AdminSignIn as
+// /api/web/admin-signin, so the same throttle lanes, lockout, Strict-mode
+// refusal, activity records and plain-HTTP refusal apply, but with no CSRF
+// header or cookies. The new Manager Device's credentials come back in the
+// body exactly as POST /api/enroll returns them, including the SPKI pin on a
+// LAN sign-in, since a native client has no cookie jar to hold them. A browser
+// is refused before the password is checked: it signs in through
+// /api/web/admin-signin, whose HttpOnly cookies keep the device secret away
+// from page script, as sentByWebApp does for device pairing.
+func (s *Server) adminSignInNativeDevice(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
+	if sentByWebApp(r) {
+		writeError(w, r, http.StatusForbidden, "browsers sign in with /api/web/admin-signin")
+		return
+	}
+	if rejectRebindablePlainHTTPSignIn(w, r) {
+		return
+	}
+	var body nativeAdminSignInRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeDecodeError(w, r, err)
+		return
+	}
+	req := body.AdminSignInRequest
+	req.RemoteAddr = r.RemoteAddr
+	req.IsLAN = requestIsLAN(r)
+	resp, err := s.pairing.AdminSignIn(r.Context(), req)
+	if err != nil {
+		writeAdminSignInRefusal(w, r, err)
+		return
+	}
+	if body.ClientContract != nil {
+		// As on /api/enroll: the device and session already exist, so a failed
+		// mapping leaves the device signed in without a mapped build.
+		if err := s.bindEnrolledBuild(r.Context(), resp, *body.ClientContract); err != nil {
+			slog.WarnContext(r.Context(), "admin sign-in build mapping failed", "device", resp.DeviceID, "surface", body.ClientContract.Surface, "build", body.ClientContract.BuildID, "err", err)
+		}
+	}
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+// writeAdminSignInRefusal answers a refused admin-password sign-in. Every
+// refusal other than a throttle or a malformed request is the same 401, so a
+// caller learns nothing about whether a password or an owner exists, or
+// whether Strict mode is on.
+func writeAdminSignInRefusal(w http.ResponseWriter, r *http.Request, err error) {
+	notePairingRefusal(r, refusalOperationAdminSignIn, err)
+	switch {
+	case errors.Is(err, pairing.ErrThrottled):
+		writeError(w, r, http.StatusTooManyRequests, "sign-in attempts throttled")
+	case errors.Is(err, pairing.ErrSignInFailed):
+		writeError(w, r, http.StatusUnauthorized, "sign-in failed")
+	case errors.Is(err, pairing.ErrInvalidRequest):
+		writeError(w, r, http.StatusBadRequest, "invalid sign-in request")
+	default:
+		writeErrorCause(w, r, http.StatusInternalServerError, "sign-in failed", err)
+	}
 }
 
 // signInSecurityRequest is the body of POST /api/web/signin-security.

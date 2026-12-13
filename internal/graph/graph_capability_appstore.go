@@ -2,6 +2,8 @@
 
 package graph
 
+import "context"
+
 // Capability runtime-gating control surface — the App Store half.
 // On an App Store binary the capability-control surface is suppressed BOTH UI and
 // API (invariant 8): because Workflow Plugins are compiled INTO the binary
@@ -23,4 +25,11 @@ func registerCapabilityControlFields() {}
 // this stub exists only to satisfy the call site that is compiled in.)
 func (h *Handler) dispatchCapabilityControl(_ *fieldDispatchContext) (response, bool) {
 	return response{}, false
+}
+
+// SetCapabilityRepublisher keeps the app wiring identical across builds. On an
+// App Store binary the capability-control API is unreachable, so the hook is
+// stored but never invoked.
+func (h *Handler) SetCapabilityRepublisher(republish func(context.Context)) {
+	h.capabilityRepublish = republish
 }

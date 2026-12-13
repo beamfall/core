@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/experimental"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -145,7 +146,7 @@ func Render(ctx context.Context, stream io.Reader, out io.Writer, o Options) err
 		WithStdin(readerOnly{ctx, stream}).
 		WithStdout(writerOnly{ctx, out}).
 		WithStderr(&diag)
-	mod, err := rt.InstantiateModule(ctx, cm, cfg)
+	mod, err := rt.InstantiateModule(experimental.WithMemoryAllocator(ctx, guestMemory), cm, cfg)
 	if mod != nil {
 		_ = mod.Close(context.Background())
 	}

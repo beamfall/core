@@ -399,7 +399,7 @@ func (s *Store) loadExportMediaFields(ctx context.Context, ids []MediaID, assign
 				case "media_field_date":
 					var millis int64
 					if err = rows.Scan(&id, &field.Name, &field.Type, &millis); err == nil {
-						field.Date = millisToTime(millis)
+						field.Date = millisToDate(millis)
 					}
 				}
 				if err != nil {

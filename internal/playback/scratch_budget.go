@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"math"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -53,26 +51,6 @@ func (s *Sessions) SetScratchBudget(maxBytes, headroomBytes uint64) {
 	defer s.mu.Unlock()
 	s.scratchMaxBytes = maxBytes
 	s.scratchHeadroomBytes = headroomBytes
-}
-
-func statScratchSpace(path string) (scratchSpace, error) {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil {
-		return scratchSpace{}, err
-	}
-	if stat.Bsize <= 0 {
-		return scratchSpace{}, fmt.Errorf("scratch filesystem reported invalid block size %d", stat.Bsize)
-	}
-	blockSize := uint64(stat.Bsize)
-	total, ok := saturatingUint64Mul(uint64(stat.Blocks), blockSize)
-	if !ok {
-		return scratchSpace{}, fmt.Errorf("scratch filesystem capacity overflows byte accounting")
-	}
-	available, ok := saturatingUint64Mul(uint64(stat.Bavail), blockSize)
-	if !ok || available > total {
-		return scratchSpace{}, fmt.Errorf("scratch filesystem reported invalid available capacity")
-	}
-	return scratchSpace{total: total, available: available}, nil
 }
 
 func (s *Sessions) probeScratchSpace() (scratchSpace, error) {

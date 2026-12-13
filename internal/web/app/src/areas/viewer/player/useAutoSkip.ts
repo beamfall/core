@@ -16,6 +16,10 @@ import {
   sendPartyAutoSkip,
 } from "./watchPartyStore";
 
+// A playing member within this much of the skip target counts as already
+// followed (CORE-2785).
+const PLAYING_FOLLOW_SLACK_SECONDS = 0.25;
+
 export type PartySeekAutoSkip = (
   video: HTMLVideoElement,
   expiresAt: number,
@@ -163,8 +167,14 @@ export function useAutoSkip({
             if (!party.lead) {
               const anchor = latest.timeline;
               if (anchor?.item !== mediaID || anchor.positionMS !== target) return "unconfirmed";
+              // A paused member lands on the anchor exactly. A playing member
+              // that already followed group.sync past the anchor is not seeked
+              // back to it; drift correction owns the projected position.
               const streamSeconds = anchor.positionMS / (1000 * songScaleRef.current);
-              if (video.currentTime !== streamSeconds) {
+              const alreadyThere = anchor.paused
+                ? video.currentTime === streamSeconds
+                : video.currentTime >= streamSeconds - PLAYING_FOLLOW_SLACK_SECONDS;
+              if (!alreadyThere) {
                 ignoreNextTickRef.current = true;
                 if (seekToPartySkip) seekToPartySkip(video, streamSeconds);
                 else video.currentTime = streamSeconds;

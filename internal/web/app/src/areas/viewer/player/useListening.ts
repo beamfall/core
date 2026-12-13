@@ -49,6 +49,10 @@ export function usePlaybackSpeed(videoRef: VideoRef, speed: number, enabled: boo
   }, [videoRef, speed, enabled]);
 }
 
+// How far past a span's end a finished jump may land before it counts as the
+// listener's own scrub (an element rounds a seek to a keyframe or sample).
+const SCRUB_TOLERANCE_SECONDS = 0.5;
+
 // null: the map could not be read, so the item counts as not mapped.
 const silenceMaps = new Map<string, Promise<SilentSpan[] | null>>();
 
@@ -130,7 +134,12 @@ export function useLongPauseSkip(
         jumped = null; // The listener's own seek: every pause applies again.
       } else {
         const gained = video.currentTime - jumpFrom;
-        if (gained > 0) setSaved((total) => total + gained);
+        // A listener scrub past the span while the automatic jump was pending
+        // is theirs, not time saved.
+        const scrubbed =
+          jumped !== null && video.currentTime > jumped.end + SCRUB_TOLERANCE_SECONDS;
+        if (scrubbed) jumped = null;
+        else if (gained > 0) setSaved((total) => total + gained);
         jumpFrom = null;
       }
       check();

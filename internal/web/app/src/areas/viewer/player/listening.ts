@@ -25,6 +25,13 @@ export function clampSpeed(value: number): number {
   return Math.round(clamped / SPEED_STEP) * SPEED_STEP;
 }
 
+/** A speed kept at its stored precision (two decimals), not snapped to the slider step. */
+export function storedSpeedValue(value: number): string {
+  if (!Number.isFinite(value)) return "1";
+  const clamped = Math.min(PLAYBACK_SPEED_MAX, Math.max(PLAYBACK_SPEED_MIN, value));
+  return String(Math.round(clamped * 100) / 100);
+}
+
 /** The stored form of a speed: "1.25", "2". */
 export function speedValue(value: number): string {
   return String(Math.round(clampSpeed(value) * 100) / 100);
@@ -119,12 +126,13 @@ const SPAN_LENGTH_TOLERANCE = 1e-6;
 
 /**
  * The long pauses of a silence map (`{version: 1, spans: [{startSeconds,
- * endSeconds}]}`), sorted and merged; [] for anything malformed.
+ * endSeconds}]}`), sorted and merged. A valid envelope with no qualifying
+ * span is [] (mapped); anything that is not a version-1 envelope is null.
  */
-export function parseSilenceMap(body: unknown): SilentSpan[] {
-  if (!body || typeof body !== "object") return [];
+export function parseSilenceMap(body: unknown): SilentSpan[] | null {
+  if (!body || typeof body !== "object") return null;
   const { version, spans } = body as { version?: unknown; spans?: unknown };
-  if (version !== 1 || !Array.isArray(spans)) return [];
+  if (version !== 1 || !Array.isArray(spans)) return null;
   const parsed: SilentSpan[] = [];
   for (const span of spans) {
     const start = (span as { startSeconds?: unknown })?.startSeconds;

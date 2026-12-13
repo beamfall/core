@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -228,5 +229,34 @@ func TestSetLibraryIcon(t *testing.T) {
 	}
 	if stored := storedIcon(); stored != "" {
 		t.Fatalf("stored icon after clearing = %q, want empty", stored)
+	}
+}
+
+// The preview and estimate image rule resolves a Plugin through the same
+// active-bundle lookup the scan uses: a Plugin that is shipped but inactive
+// declares no Media classes and keeps the default rule (CORE-2366).
+func TestPluginImageRuleIgnoresInactivePlugin(t *testing.T) {
+	registry, err := newTestPluginRegistry([]plugin.Bundle{{
+		ID:           "video-test",
+		Version:      "0.0.1",
+		DisplayName:  plugin.LocaleString{"en": "Video Test"},
+		MediaLabel:   plugin.LocaleString{"en": "Item"},
+		MediaClasses: []string{"video"},
+		Layouts: []plugin.LayoutSpec{{ID: "home", Role: "browse", Sections: []plugin.SectionSpec{
+			{ID: "all", Kind: "grid", Title: plugin.LocaleString{"en": "All"},
+				ArtworkSlot: "thumb", Source: plugin.SourceSpec{Kind: "all-items"}},
+		}}},
+	}})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	active := newTestHandlerWithPlugins(storetest.Open(t), registry)
+	if got := active.pluginImageRule("video-test"); got != scan.ImagesAsArtwork {
+		t.Fatalf("active rule = %v, want ImagesAsArtwork", got)
+	}
+	inactive := newTestHandlerWithStore(storetest.Open(t))
+	inactive.shippedPlugins = registry
+	if got := inactive.pluginImageRule("video-test"); got != scan.ImagesBesideMedia {
+		t.Fatalf("inactive rule = %v, want ImagesBesideMedia", got)
 	}
 }

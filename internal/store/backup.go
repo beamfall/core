@@ -1862,7 +1862,7 @@ func verifyBackupSnapshotFile(snapshot BackupDatabaseSnapshot, path string) erro
 
 func snapshotOperationalFiles(dataDir, partialDir, finalDir string) (map[string]BackupOperationalFile, error) {
 	files := map[string]BackupOperationalFile{}
-	for _, root := range []string{"config", "integration-state", "integrations", "secrets", "tls"} {
+	for _, root := range []string{"config", "integration-state", "integrations", "managed-subtitles", "secrets", "tls"} {
 		sourceRoot := filepath.Join(dataDir, root)
 		err := filepath.WalkDir(sourceRoot, func(path string, entry os.DirEntry, walkErr error) error {
 			if os.IsNotExist(walkErr) {
@@ -1963,6 +1963,8 @@ func operationalFileKind(rel string) string {
 	switch top {
 	case "secrets", "tls":
 		return "identity"
+	case "managed-subtitles":
+		return "managed-subtitles"
 	case "config":
 		return "configuration"
 	case "stream-token.key":
@@ -1983,7 +1985,7 @@ func cleanOperationalRelativePath(path string) (string, error) {
 	}
 	top := strings.Split(cleaned, string(filepath.Separator))[0]
 	switch top {
-	case "secrets", "tls", "config", "integrations", "integration-state", "stream-token.key", "integration-state.json":
+	case "secrets", "tls", "config", "integrations", "integration-state", "managed-subtitles", "stream-token.key", "integration-state.json":
 	default:
 		return "", fmt.Errorf("unsupported operational backup path %q", filepath.ToSlash(cleaned))
 	}

@@ -675,6 +675,11 @@ func (s *Store) LiveSourceTuning(ctx context.Context, filter LibraryFilter, medi
 	if err := s.guardLocked(); err != nil {
 		return LiveTuning{}, err
 	}
+	return s.liveTuningLocked(ctx, filter, mediaID)
+}
+
+// liveTuningLocked is LiveSourceTuning for a caller that holds s.mu.
+func (s *Store) liveTuningLocked(ctx context.Context, filter LibraryFilter, mediaID MediaID) (LiveTuning, error) {
 	certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
 	args := append([]any{mediaID}, certArgs...)
 	tuning := LiveTuning{MediaID: mediaID}

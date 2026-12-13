@@ -407,9 +407,9 @@ function TranscodeConfig() {
   );
 }
 
-// The Viewer pairing-code switch (CORE-0393), a Normal control saved on toggle.
-// The section heading already names the group, so the legend is for assistive
-// tech only.
+// The Viewer pairing-code switch (CORE-0393) and the LAN Viewer auto-join
+// switch (CORE-2067), Normal controls saved on toggle. The section heading
+// already names the group, so the legend is for assistive tech only.
 function ViewerAccessConfig() {
   const t = useT();
   const { data, failed, setData } = useAsync(fetchConsoleConfig);
@@ -417,6 +417,10 @@ function ViewerAccessConfig() {
   async function onToggle(disabled: boolean) {
     const next = await setConsoleConfig({ viewerPairingCodesDisabled: disabled });
     setData(next);
+  }
+
+  async function onAutoJoinToggle(on: boolean) {
+    setData(await setConsoleConfig({ lanViewerAutoJoin: on }));
   }
 
   if (failed) return <ErrorState message="consoleConfigUnavailable" />;
@@ -433,6 +437,19 @@ function ViewerAccessConfig() {
             checked={data?.viewerPairingCodesDisabled ?? false}
             disabled={!data}
             onCheckedChange={(v) => void onToggle(v)}
+          />
+        }
+      />
+      <ControlRow
+        label="lanViewerAutoJoin"
+        setting="console.config.lanViewerAutoJoin"
+        help="lanViewerAutoJoinHelp"
+        control={
+          <Switch
+            aria-label={t("lanViewerAutoJoin")}
+            checked={data?.lanViewerAutoJoin ?? true}
+            disabled={!data}
+            onCheckedChange={(v) => void onAutoJoinToggle(v)}
           />
         }
       />

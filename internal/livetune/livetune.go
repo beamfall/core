@@ -136,8 +136,13 @@ type Options struct {
 	Governor *governor.Governor
 	// Root is a directory owned by the Manager; anything already in it is a
 	// crashed run's leftover and is removed.
-	Root         string
-	Grace        time.Duration
+	Root  string
+	Grace time.Duration
+	// Timeshift is how much of each live stream a session keeps behind the
+	// live edge for pause and rewind (CORE-4449). Zero keeps the short
+	// default window; the encoder bounds it at ffmpeg.MaxLiveWindow, so a
+	// session's disk use stays bounded and its segments still go with it.
+	Timeshift    time.Duration
 	ReadyTimeout time.Duration
 	Now          func() time.Time
 	Logger       *slog.Logger
@@ -346,7 +351,9 @@ func (m *Manager) start(ctx context.Context, s *session, tuning store.LiveTuning
 	if m.opts.Governor != nil {
 		lease = m.opts.Governor.BeginTranscode()
 	}
-	proc, err := m.opts.Encoder.StartLive(sessionCtx, body, dir, s.key.Rendition.ffmpeg())
+	rendition := s.key.Rendition.ffmpeg()
+	rendition.LiveWindow = m.opts.Timeshift
+	proc, err := m.opts.Encoder.StartLive(sessionCtx, body, dir, rendition)
 	if err != nil {
 		if lease != nil {
 			lease.Release()

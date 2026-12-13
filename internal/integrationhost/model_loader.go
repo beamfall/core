@@ -53,6 +53,9 @@ func NewModelLoader(runtime ModelRuntime, roots plugin.PluginTrustRoots, revoked
 	if runtime.FeatureSetVersion == "" {
 		return nil, fmt.Errorf("%w: running feature-set version required", ErrModelArtifactIncompatible)
 	}
+	if err := roots.Validate(); err != nil {
+		return nil, fmt.Errorf("model loader trust roots: %w", err)
+	}
 	return &ModelLoader{
 		runtime: runtime,
 		roots:   roots,
