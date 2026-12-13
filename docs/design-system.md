@@ -302,8 +302,8 @@ Type should feel precise, not branded for its own sake. Let artwork carry emotio
 | Title 2 | 22/30, 620 | 30/38, 620 | Section title, panel title |
 | Body | 15/22, 450 | 24/32, 450 | Descriptions, settings copy |
 | Body compact | 13/18, 450 | Not used | Tables, metadata rows |
-| Label | 12/16, 600 | 23 pt minimum (see TV minimum sizes); 20/26 retired | Buttons, chips, badges |
-| Mono / numeric | 13/18 tabular | 23 pt minimum, tabular (see TV minimum sizes) | Bitrate, duration, job progress, versions |
+| Label | 12/16, 600 | 23 pt (TV minimum; 20/26 retired) | Buttons, chips, badges |
+| Mono / numeric | 13/18 tabular | 23 pt tabular (TV minimum) | Bitrate, duration, job progress, versions |
 
 Rules:
 
@@ -316,7 +316,7 @@ Rules:
 #### TV minimum sizes and units
 
 - No text on Apple TV is below 23 pt. The previous 20/26 TV Label and Mono roles broke this and are
-  retired; TV Label and Mono take a size of at least 23 pt. Text required for the main task is at
+  retired; TV Label and Mono are 23 pt. Text required for the main task is at
   least 29 pt.
 - No text on Android TV is below 14 sp; secondary text is at least 14 sp.
 - The px values in the role table are CSS px on web and design-canvas px on a 1920x1080 TV canvas.
@@ -1102,4 +1102,3 @@ ADR-0106 and the operational owner-doc is
 - Full player transport visual treatment after the libmpv and ExoPlayer spikes.
 - Exact Workbench Light `accent.focus` and `accent.brand` values that reach 3:1 (computed bound in Light-theme focus and contrast rules).
 - Apple TV left and right safe-area margin (80 pt is unverified).
-- Final TV Label and Mono sizes at or above the 23 pt minimum.
