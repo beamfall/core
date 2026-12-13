@@ -278,14 +278,20 @@ Type should feel precise, not branded for its own sake. Let artwork carry emotio
 | Title 2 | 22/30, 620 | 30/38, 620 | Section title, panel title |
 | Body | 15/22, 450 | 24/32, 450 | Descriptions, settings copy |
 | Body compact | 13/18, 450 | Not used | Tables, metadata rows |
-| Label | 12/16, 600 | 20/26, 600 | Buttons, chips, badges |
-| Mono / numeric | 13/18 tabular | 20/26 tabular | Bitrate, duration, job progress, versions |
+| Label | 12/16, 600 | 24/30, 600 | Buttons, chips, badges |
+| Mono / numeric | 13/18 tabular | 24/30 tabular | Bitrate, duration, job progress, versions |
 
 Rules:
 
 - Use tabular numerals for runtimes, counts, percentages, progress, and bitrates.
 - Keep body copy to 65-75 characters per line.
 - Do not scale type directly with viewport width.
+- TV text is never below 23 pt (tvOS) or 14 sp (Android TV).
+- Web type and spacing around text are authored in `rem`, not `px`. The root font size is never
+  set in `px`, so text follows the browser's default font size and zoom. The px values above are
+  at a 16 px root.
+- Web layouts work at 200% browser zoom and 200% text-only zoom with no clipped or overlapping
+  text and no two-axis scroll, and reflow at 320 CSS px wide (WCAG 1.4.4, 1.4.10).
 - Do not use negative letter spacing.
 - Use weight and size before color for hierarchy.
 
@@ -909,13 +915,30 @@ Baseline requirements:
 - Reduce-motion support removes scale and long fades.
 - Captions are user-customizable and honor platform preferences where possible.
 - Tables expose row/column semantics and row actions to assistive tech.
+- Web pointer targets are at least 24 by 24 CSS px, or have 24 px of clear space around them
+  (WCAG 2.5.8). Icon-only controls aim for 44 px.
+- Any carousel or hero that advances on its own has a visible pause control that is keyboard and
+  screen-reader operable, and stops advancing while it holds keyboard focus or pointer hover. It
+  does not restart after the user pauses it. Auto-advance never runs for more than 5 s without
+  this control (WCAG 2.2.2); with reduce-motion on, it does not advance at all.
+- Focus indicators are at least 2 CSS px (3 on TV) and at least 3:1 against adjacent colors, and
+  are never fully hidden by sticky headers or overlays (WCAG 1.4.11, 2.4.11).
 
 TV-specific targets:
 
 - Minimum focused touch/focus target equivalent: 64px visual height.
 - Section headings readable at 10 feet.
 - Metadata secondary text must not be required to complete the main task.
-- Safe-area aware on overscanned displays.
+- Safe-area aware on overscanned displays. Keep all text, focus and controls inside the title-safe
+  area, 5% of the screen on every edge; only backdrops and artwork bleed. Platform values:
+  tvOS 80 pt left and right, 60 pt top and bottom (1920x1080 pt); Android TV 48 dp on every edge
+  (960x540 dp); web TV mode `calc(5vw + 8px)` inline, `calc(5vh + 8px)` block. These differ in
+  rounding only and none is below 4.2%.
+
+Focus ring contrast (Workbench light, token release 1.3.0): `workbench.focus-ring` is `#806118` at
+82% alpha. Composited over `bg-root` (`#f3f7f9`) it is 3.72:1, over `bg-surface` (`#f8fbfc`)
+3.82:1 and over `bg-raised` (`#fcfeff`) 3.90:1. All pass the 3:1 minimum. Workbench light is the
+tightest case; a token change that drops any of these below 3:1 fails review.
 
 ## Brand and assets
 
