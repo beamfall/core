@@ -4,6 +4,7 @@ import { usePrefersReducedMotion } from "../trackChangeMotion";
 import { decodable, heardTime } from "../useGaplessAudio";
 import { decodeTrack, easeFrame, silentFrame, TrackAnalysis } from "./analysis";
 import { loadArtwork } from "./artwork";
+import { createHeardClock } from "./heardClock";
 import { lagBounds, lagHistory, recordLag } from "./limiter";
 import { loadOscillux } from "./oscillux";
 import { MAX_SIDE, Renderer, sameFrame, TRACKED_BLACK } from "./renderer";
@@ -243,6 +244,8 @@ export function Visualizer({
     let frame = 0;
     let lastDrawn: number | null = null;
     let lastWall: number | null = null;
+    const heardClock = createHeardClock({ now: () => performance.now() });
+    let heardTrack = trackRef.current;
     // The step clock: the last tick's timestamp and the time owed to the next step.
     let lastTick: number | null = null;
     let due = 0;
@@ -503,8 +506,18 @@ export function Visualizer({
         const [lagMs, recentLagMs] = lagBounds(lags, now);
         const current = analysisRef.current;
         // The time heard, not the element's: a decoded track sounds while the element shadows it.
-        const heard = heardTime(video, trackRef.current);
-        const target = current?.analysis.sample(heard * 1000) ?? silent;
+        // The decoder's clock steps in render quanta; present a smooth heard time (CORE-3278).
+        if (heardTrack !== trackRef.current) {
+          heardTrack = trackRef.current;
+          heardClock.snap();
+        }
+        const heard = heardClock.update({
+          audioMs: heardTime(video, trackRef.current) * 1000,
+          latencyMs: 0, // heardTime already subtracts the output latency
+          rate: video.playbackRate,
+          playing: !video.paused && !video.seeking,
+        });
+        const target = current?.analysis.sample(heard) ?? silent;
         let tau = 0;
         if (target === silent) tau = SETTLE_TAU;
         else if (current && now - current.since < ARRIVE_SECONDS * 1000) tau = ARRIVE_TAU;
