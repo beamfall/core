@@ -79,6 +79,12 @@
   --text-primary: var(--text);
   --text-secondary: color-mix(in oklab, var(--text) 72%, var(--text-muted));
   --border-subtle: var(--line);
+  /* The boundary of an interactive control (inputs, outline buttons, checkboxes). `--line` is a
+   * decorative divider at 1.7-1.9:1 on dark surfaces, under the 3:1 WCAG 1.4.11 floor, so a
+   * control drawn only in it was invisible (CORE-4500). Leaning border-strong toward text-muted
+   * keeps it at 3:1 or more on every surface step in both schemes, raised included. */
+  --border-control: color-mix(in oklab, var(--border-strong) 80%, var(--text-muted));
+  --border-control-hover: var(--text-muted);
   --control-bg: color-mix(in oklab, var(--bg-raised) 60%, transparent);
   --control-bg-hover: var(--bg-raised);
 }

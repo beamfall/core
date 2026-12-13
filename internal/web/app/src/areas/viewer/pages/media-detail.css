@@ -718,7 +718,7 @@
 [data-register="viewer"] .bf-detail-item-actions .bf-item-action {
   min-height: 36px;
   padding: 0 12px;
-  border-color: var(--border-subtle);
+  border-color: var(--border-control);
 }
 
 @media (max-width: 640px) {
