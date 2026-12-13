@@ -1325,6 +1325,7 @@ features:
       ipad: CORE-4384
       macos: CORE-4413
       windows: CORE-4430
+    graphql: [smartCollections, createSmartCollection, updateSmartCollection, deleteSmartCollection, restoreSmartCollection]
     release:
       web: "1.0"
       ipad: "1.0"
