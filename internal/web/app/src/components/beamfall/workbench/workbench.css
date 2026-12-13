@@ -204,7 +204,7 @@ button.path-browser-crumb:hover {
   justify-content: center;
   width: 24px;
   height: 24px;
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .path-browser-tile svg {

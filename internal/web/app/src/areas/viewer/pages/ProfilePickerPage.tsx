@@ -191,7 +191,9 @@ export function ProfilePickerPage() {
                         </span>
                         <span className="flex min-h-[18px] flex-wrap items-center justify-center gap-x-2 text-xs text-muted-foreground">
                           {current && (
-                            <span className="text-[var(--accent)]">{t("whosWatchingCurrent")}</span>
+                            <span className="text-[var(--accent-fg)]">
+                              {t("whosWatchingCurrent")}
+                            </span>
                           )}
                           {profile.kind === "managed" && <span>{t("managed")}</span>}
                           {needsPin && (

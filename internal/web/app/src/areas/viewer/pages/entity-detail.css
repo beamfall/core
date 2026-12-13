@@ -202,7 +202,7 @@
 [data-register="viewer"] .bf-child-progress > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 @media (prefers-reduced-motion: reduce) {

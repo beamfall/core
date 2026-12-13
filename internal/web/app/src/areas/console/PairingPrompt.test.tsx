@@ -19,6 +19,9 @@ import { PAIRING_POLL_MS, PairingRequestsProvider } from "./lib/pairingRequests"
 import { PairingPrompt } from "./PairingPrompt";
 import { Devices } from "./sections/Devices";
 
+vi.mock("./sections/DeviceUploadGrants", () => ({
+  DeviceUploadGrants: () => null,
+}));
 vi.mock("@/lib/graphql", () => ({
   fetchPairingRequests: vi.fn(),
   decidePairingRequest: vi.fn(),

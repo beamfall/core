@@ -255,7 +255,7 @@ export function SignInSecurity() {
                   <span className="flex items-center gap-2 font-medium text-foreground">
                     {t(label)}
                     {mode === "home" && (
-                      <span className="text-xs font-normal text-[var(--accent)]">
+                      <span className="text-xs font-normal text-[var(--accent-fg)]">
                         {t("setupSecurityRecommended")}
                       </span>
                     )}

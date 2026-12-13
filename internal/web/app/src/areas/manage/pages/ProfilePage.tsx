@@ -81,7 +81,7 @@ export function ProfilePage({
                     {profile.kind === "managed" && (
                       <StatusBadge state="restricted">{t("managed")}</StatusBadge>
                     )}
-                    {current && <span className="ml-auto text-xs text-[var(--accent)]">●</span>}
+                    {current && <span className="ml-auto text-xs text-[var(--accent-fg)]">●</span>}
                   </Button>
                 </li>
               );

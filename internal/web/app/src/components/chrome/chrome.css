@@ -944,7 +944,7 @@
   padding: 0 5px;
   border: 2px solid var(--bg-surface);
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-ink);
   font-size: 10px;
   font-weight: 600;
@@ -1906,7 +1906,7 @@
 [data-register="viewer"] .bf-card-progress > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 [data-register="viewer"] .bf-card-badge {
@@ -2874,7 +2874,7 @@
 }
 
 [data-register="viewer"] .bf-folder-icon {
-  color: color-mix(in oklab, var(--library-accent, var(--accent)) 72%, var(--text-secondary));
+  color: color-mix(in oklab, var(--library-accent, var(--accent-fg)) 72%, var(--text-secondary));
   transition: color var(--duration-fast) var(--ease-standard);
 }
 
@@ -2892,7 +2892,7 @@
   }
 
   [data-register="viewer"] .bf-folder:hover .bf-folder-icon {
-    color: var(--library-accent, var(--accent));
+    color: var(--library-accent, var(--accent-fg));
   }
 
   [data-register="viewer"] .bf-folder:hover .bf-folder-chevron {
@@ -3049,7 +3049,7 @@
 }
 
 [data-register="viewer"] .bf-letter-rail button[aria-current="true"] {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-ink);
 }
 
@@ -3069,7 +3069,7 @@
   width: 64px;
   height: 64px;
   border-radius: 16px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-ink);
   font-size: 34px;
   font-weight: 650;
@@ -3190,7 +3190,7 @@
   inset-inline-start: 0;
   inset-inline-end: 0;
   height: 2px;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 [data-register="viewer"] .bf-date-bubble {
@@ -3200,7 +3200,7 @@
   gap: 2px;
   padding: 8px 12px;
   border-radius: 12px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-ink);
   font-size: 15px;
   font-weight: 650;
@@ -5070,7 +5070,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .bf-lens-segment.is-active {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-ink);
   font-weight: 600;
 }

@@ -38,6 +38,7 @@ import {
   devicePlayerBoundText,
   type PlayerProfileChoice,
 } from "./DevicePlayerBinding";
+import { DeviceUploadGrants } from "./DeviceUploadGrants";
 import { enrollQrTarget, isLoopbackHost } from "./enrollQr";
 import { onPlayerProfilesChanged } from "./playerProfilesEvents";
 
@@ -470,6 +471,8 @@ export function Devices() {
           </>
         )}
       </Section>
+
+      <DeviceUploadGrants />
 
       <Section heading="deviceAddHeading" lead="deviceAddLead">
         {minted && <PairingCodeBanner key={minted.code} code={minted} />}

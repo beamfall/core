@@ -106,7 +106,7 @@
 }
 
 .console-nav-link.is-active .console-nav-icon {
-  color: var(--accent);
+  color: var(--accent-fg);
   opacity: 1;
 }
 
@@ -280,7 +280,7 @@ a.console-task:focus-visible {
 }
 
 a.console-task:hover .console-task-icon {
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .console-task-text {
@@ -780,7 +780,7 @@ a.console-step:hover {
 .console-jbar i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fill);
   transition: width 0.4s ease;
 }
 .console-jbar i.warn {
@@ -981,7 +981,7 @@ a.console-step:hover {
 .console-meter-track i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fill);
   transition: width 0.4s ease;
 }
 .console-meter-track i.warn {
@@ -1195,7 +1195,7 @@ a.console-step:hover {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 /* A device asking to join (CORE-2064): pinned above every Console screen. It floats over the

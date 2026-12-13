@@ -308,7 +308,7 @@ function PickedLinks({
       {openPath && (
         <Link
           to={openPath}
-          className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
+          className="inline-flex items-center gap-1 text-xs text-[var(--accent-fg)] hover:underline"
         >
           <ExternalLink aria-hidden="true" className="size-3" />
           {t("entityPickerOpen")}
@@ -317,7 +317,7 @@ function PickedLinks({
       {isMedia && (
         <Link
           to={entityEditPath(id)}
-          className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
+          className="inline-flex items-center gap-1 text-xs text-[var(--accent-fg)] hover:underline"
         >
           <Pencil aria-hidden="true" className="size-3" />
           {t("entityPickerEdit")}

@@ -15,6 +15,9 @@ import { I18nProvider } from "@/lib/i18n";
 import { PairingRequestsProvider } from "../lib/pairingRequests";
 import { Devices } from "./Devices";
 
+vi.mock("./DeviceUploadGrants", () => ({
+  DeviceUploadGrants: () => null,
+}));
 vi.mock("@/lib/graphql", () => ({
   fetchPairingRequests: vi.fn(),
   decidePairingRequest: vi.fn(),
