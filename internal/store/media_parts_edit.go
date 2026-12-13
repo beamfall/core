@@ -42,6 +42,7 @@ type partSlot struct {
 	Version     string  `json:"version"`
 	Ordinal     int     `json:"ordinal"`
 	Pinned      bool    `json:"pinned,omitempty"`
+	Role        string  `json:"role,omitempty"`
 }
 
 // partEditMedia is a Media row's state before a Part edit.
@@ -705,9 +706,9 @@ func placePartsTx(ctx context.Context, tx *sql.Tx, slots []partSlot) error {
 	}
 	for _, slot := range slots {
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE media_file SET media_id = ?, version_label = ?, part_ordinal = ?, part_pinned = ?, part_role = ''
+			UPDATE media_file SET media_id = ?, version_label = ?, part_ordinal = ?, part_pinned = ?, part_role = ?
 			WHERE content_fingerprint = ?
-		`, slot.MediaID, slot.Version, slot.Ordinal, boolInt(slot.Pinned), slot.Fingerprint); err != nil {
+		`, slot.MediaID, slot.Version, slot.Ordinal, boolInt(slot.Pinned), slot.Role, slot.Fingerprint); err != nil {
 			if isUniqueConstraint(err) {
 				return ValidationError(errPartEditSlotTakenText)
 			}

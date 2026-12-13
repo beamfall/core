@@ -22,6 +22,16 @@ const PartRoleMotion = "motion"
 // equality within one directory and never reads meaning into them.
 const PairingKeyField = "pairing-key"
 
+// CaptureTimeField is the Media field an extractor fills with the embedded
+// capture time as RFC 3339 with its UTC offset (ADR-0045 amendment A.2.1.3).
+// A value without an offset, or from file mtime or a filename, must not be
+// written; one that does not parse is ignored.
+const CaptureTimeField = "capture-time"
+
+// MotionCaptureWindow is how far apart two embedded capture times may be for
+// the stem fallback to pair them.
+const MotionCaptureWindow = 3 * time.Second
+
 // MaxMotionStemSeconds bounds the same-directory stem fallback: only a clip
 // this short (and known to be) pairs by filename alone.
 const MaxMotionStemSeconds = 10
@@ -50,6 +60,8 @@ type motionCandidate struct {
 	duration    int
 	key         string
 	still       bool
+	captured    time.Time
+	hasCapture  bool
 }
 
 // PairMotionParts pairs each standalone short clip in library with the still
@@ -57,7 +69,9 @@ type motionCandidate struct {
 // part_role 'motion' on the still's Media, and the clip's emptied Media moves
 // to Trash. A pairing key from PairingKeyField matches first; a clip with no
 // key match pairs with the same-directory still of the same case-folded stem
-// when it is a .mov or .mp4 of known duration up to MaxMotionStemSeconds.
+// when it is a .mov or .mp4 of known duration up to MaxMotionStemSeconds and,
+// if both files carry a CaptureTimeField, the times agree within
+// MotionCaptureWindow. Pinned files (an unpaired pair) never pair again.
 // Files whose keys differ never pair, and a key or stem more than one still
 // or clip claims pairs nothing (fail closed). A clip with user-authored state
 // (favourites, ratings, watchlist entries, Collection membership or locked
@@ -164,16 +178,17 @@ func (s *Store) PairMotionParts(ctx context.Context, library LibraryID, now time
 func motionCandidatesSQL(ctx context.Context, db *sql.DB, library LibraryID) ([]motionCandidate, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT m.id, m.media_class, m.duration_seconds, f.path, f.content_fingerprint, f.version_label,
+		       COALESCE((SELECT value FROM media_field_text t WHERE t.media_id = m.id AND t.field = ?), ''),
 		       COALESCE((SELECT value FROM media_field_text t WHERE t.media_id = m.id AND t.field = ?), '')
 		FROM media m
 		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
 		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL AND m.media_class IN (?, ?)
-		  AND f.part_ordinal = 0 AND f.part_role = '' AND (m.media_class = ? OR f.version_label = '')
+		  AND f.part_ordinal = 0 AND f.part_role = '' AND f.part_pinned = 0 AND (m.media_class = ? OR f.version_label = '')
 		  AND NOT EXISTS (SELECT 1 FROM media_file o WHERE o.media_id = m.id AND o.id <> f.id
 		                  AND (m.media_class = ? OR o.version_label = f.version_label))
 		  AND NOT EXISTS (SELECT 1 FROM media_relation r WHERE r.from_media_id = m.id OR r.to_media_id = m.id)
 		ORDER BY f.path, m.id
-	`, PairingKeyField, library, MediaClassImage, MediaClassVideo, MediaClassVideo, MediaClassVideo)
+	`, PairingKeyField, CaptureTimeField, library, MediaClassImage, MediaClassVideo, MediaClassVideo, MediaClassVideo)
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +197,12 @@ func motionCandidatesSQL(ctx context.Context, db *sql.DB, library LibraryID) ([]
 	for rows.Next() {
 		var c motionCandidate
 		var class MediaClass
-		if err := rows.Scan(&c.media, &class, &c.duration, &c.path, &c.fingerprint, &c.version, &c.key); err != nil {
+		var captured string
+		if err := rows.Scan(&c.media, &class, &c.duration, &c.path, &c.fingerprint, &c.version, &c.key, &captured); err != nil {
 			return nil, err
+		}
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(captured)); err == nil {
+			c.captured, c.hasCapture = t, true
 		}
 		c.still = class == MediaClassImage
 		c.key = strings.ToLower(strings.TrimSpace(c.key))
@@ -245,9 +264,21 @@ func matchMotionCandidates(candidates []motionCandidate) [][2]motionCandidate {
 	take(keyed, func(motionCandidate, motionCandidate) bool { return true })
 	stemmed := group(motionStemKey, func(i int) bool { return !used[i] })
 	take(stemmed, func(still, clip motionCandidate) bool {
-		return still.key == "" || clip.key == "" || still.key == clip.key
+		if still.key != "" && clip.key != "" && still.key != clip.key {
+			return false
+		}
+		return capturesAgree(still, clip)
 	})
 	return pairs
+}
+
+// capturesAgree reports whether two files' embedded capture times are within
+// MotionCaptureWindow. Files that do not both carry one are not checked.
+func capturesAgree(a, b motionCandidate) bool {
+	if !a.hasCapture || !b.hasCapture {
+		return true
+	}
+	return a.captured.Sub(b.captured).Abs() <= MotionCaptureWindow
 }
 
 // motionStemKey is a candidate's case-folded filename stem, or "" for a clip

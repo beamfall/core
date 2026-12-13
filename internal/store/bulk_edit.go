@@ -313,7 +313,8 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 	// A Part edit (combine, split, reorder) replays its file slots and Media
 	// rows from its own journal (CORE-3137).
-	if kind == opKindCombineMedia || kind == opKindSplitMedia || kind == opKindReorderParts {
+	if kind == opKindCombineMedia || kind == opKindSplitMedia || kind == opKindReorderParts ||
+		kind == opKindUnpairMotionPart {
 		return s.undoPartEditBatch(ctx, batchID, kind, filter, now)
 	}
 	// A scan's motion pairing (CORE-4203) is undone by splitting the motion
