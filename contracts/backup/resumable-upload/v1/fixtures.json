@@ -1,0 +1,197 @@
+{
+  "contractVersion": "1.0.0",
+  "fixtures": [
+    {
+      "name": "resumable-live-photo-still-first-anchors",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "image/heic",
+        "size": 2621440
+      },
+      "finalize": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "fileName": "IMG_0001.HEIC",
+        "pairingKey": "8F3C2A10-5D4B-4E7A-9C61-2B0F7D9E4A11/L0/001",
+        "partRole": ""
+      },
+      "serverResult": {
+        "status": 200,
+        "complete": true,
+        "deduplicated": false,
+        "mediaID": "media-live-resumable-001",
+        "contentType": "image/heic"
+      },
+      "deleteAfterBackup": {
+        "authorized": true,
+        "requiresConfirmedStorage": true
+      }
+    },
+    {
+      "name": "resumable-live-photo-motion-second-joins-still",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "video/quicktime",
+        "size": 3145728
+      },
+      "finalize": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "fileName": "IMG_0001.MOV",
+        "pairingKey": "8F3C2A10-5D4B-4E7A-9C61-2B0F7D9E4A11/L0/001",
+        "partRole": "motion"
+      },
+      "serverResult": {
+        "status": 200,
+        "complete": true,
+        "deduplicated": false,
+        "mediaID": "media-live-resumable-001",
+        "contentType": "video/quicktime"
+      },
+      "deleteAfterBackup": {
+        "authorized": true,
+        "requiresConfirmedStorage": true
+      }
+    },
+    {
+      "name": "resumable-live-photo-motion-first-anchors",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "video/quicktime",
+        "size": 2097152
+      },
+      "finalize": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "fileName": "IMG_0002.MOV",
+        "pairingKey": "1A2B3C4D-0E1F-4A5B-8C7D-9E0F1A2B3C4D/L0/001",
+        "partRole": "motion"
+      },
+      "serverResult": {
+        "status": 200,
+        "complete": true,
+        "deduplicated": false,
+        "mediaID": "media-live-resumable-002",
+        "contentType": "video/quicktime"
+      },
+      "deleteAfterBackup": {
+        "authorized": true,
+        "requiresConfirmedStorage": true
+      }
+    },
+    {
+      "name": "resumable-live-photo-still-second-joins-motion",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "image/heif",
+        "size": 1572864
+      },
+      "finalize": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "fileName": "IMG_0002.HEIF",
+        "pairingKey": "1A2B3C4D-0E1F-4A5B-8C7D-9E0F1A2B3C4D/L0/001",
+        "partRole": ""
+      },
+      "serverResult": {
+        "status": 200,
+        "complete": true,
+        "deduplicated": false,
+        "mediaID": "media-live-resumable-002",
+        "contentType": "image/heif"
+      },
+      "deleteAfterBackup": {
+        "authorized": true,
+        "requiresConfirmedStorage": true
+      }
+    },
+    {
+      "name": "resumable-dedup-reoffer-returns-paired-media",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "image/heic",
+        "size": 2621440
+      },
+      "serverResult": {
+        "status": 200,
+        "complete": true,
+        "deduplicated": true,
+        "mediaID": "media-live-resumable-001",
+        "contentType": "image/heic"
+      },
+      "deleteAfterBackup": {
+        "authorized": true,
+        "requiresConfirmedStorage": true
+      }
+    },
+    {
+      "name": "resumable-raw-dng-original-completes-byte-exact",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "image/x-adobe-dng",
+        "size": 24117248
+      },
+      "finalize": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "fileName": "IMG_0003.DNG"
+      },
+      "serverResult": {
+        "status": 200,
+        "complete": true,
+        "deduplicated": false,
+        "mediaID": "media-raw-003",
+        "contentType": "image/x-adobe-dng"
+      },
+      "deleteAfterBackup": {
+        "authorized": true,
+        "requiresConfirmedStorage": true
+      }
+    },
+    {
+      "name": "resumable-unsupported-format-rejected-never-deletes",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "image/webp",
+        "size": 524288
+      },
+      "serverResult": {
+        "status": 400,
+        "complete": false
+      },
+      "deleteAfterBackup": {
+        "authorized": false,
+        "requiresConfirmedStorage": true
+      }
+    },
+    {
+      "name": "resumable-hostile-image-rejected-never-deletes",
+      "create": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads",
+        "contentType": "image/heic",
+        "size": 65536
+      },
+      "finalize": {
+        "method": "POST",
+        "path": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+        "fileName": "hostile.heic"
+      },
+      "serverResult": {
+        "status": 400,
+        "complete": false
+      },
+      "deleteAfterBackup": {
+        "authorized": false,
+        "requiresConfirmedStorage": true
+      }
+    }
+  ]
+}

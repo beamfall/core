@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.beamfall.org/backup/resumable-upload/v1/schema.json",
+  "title": "Beamfall Backup Resumable Upload v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "fixtures"],
+  "properties": {
+    "contractVersion": { "const": "1.0.0" },
+    "fixtures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "create", "serverResult", "deleteAfterBackup"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "create": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["method", "path", "contentType", "size"],
+            "properties": {
+              "method": { "const": "POST" },
+              "path": { "const": "/v1/backups/{libraryID}/uploads" },
+              "contentType": { "type": "string", "minLength": 1 },
+              "size": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "finalize": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["method", "path"],
+            "properties": {
+              "method": { "const": "POST" },
+              "path": { "const": "/v1/backups/{libraryID}/uploads/{uploadID}/finalize" },
+              "fileName": { "type": "string" },
+              "pairingKey": { "type": "string", "maxLength": 256 },
+              "partRole": { "enum": ["", "motion"] }
+            }
+          },
+          "serverResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "complete"],
+            "properties": {
+              "status": { "type": "integer" },
+              "complete": { "type": "boolean" },
+              "deduplicated": { "type": "boolean" },
+              "mediaID": { "type": "string" },
+              "contentType": { "type": "string" }
+            }
+          },
+          "deleteAfterBackup": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["authorized", "requiresConfirmedStorage"],
+            "properties": {
+              "authorized": { "type": "boolean" },
+              "requiresConfirmedStorage": { "const": true }
+            }
+          }
+        }
+      }
+    }
+  }
+}

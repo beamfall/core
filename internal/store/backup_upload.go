@@ -114,6 +114,10 @@ type BackupUploadFinalize struct {
 	// image header check). An error discards the session: no retry can change
 	// bytes that already match their declared sha256.
 	Inspect func(io.Reader) error
+	// PairingKey and PartRole pair the two halves of a Live Photo across
+	// uploads (ADR-0045 amendment A.2.2).
+	PairingKey string
+	PartRole   string
 }
 
 const backupUploadColumns = `id, library_id, profile_id, sha256, size_bytes, content_type,
@@ -695,6 +699,8 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 		PlainReader:         part,
 		ExpectedFingerprint: session.SHA256,
 		SealDirect:          true,
+		PairingKey:          fin.PairingKey,
+		PartRole:            fin.PartRole,
 	})
 	_ = part.Close()
 	if errors.Is(ingestErr, ErrBackupIngestFingerprintMismatch) {

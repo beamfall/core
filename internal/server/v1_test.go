@@ -1728,9 +1728,12 @@ func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
 func TestV1BackupUploadCreateRejectsImagesTheGateCannotDecode(t *testing.T) {
 	srv, fake, key := backupUploadServer(t)
 	for contentType, want := range map[string]int{
-		"image/heic":               http.StatusBadRequest,
+		"image/heic":               http.StatusOK,
 		"image/webp":               http.StatusBadRequest,
-		"IMAGE/HEIF; q=1":          http.StatusBadRequest,
+		"image/svg+xml":            http.StatusBadRequest,
+		"IMAGE/HEIF; q=1":          http.StatusOK,
+		"image/x-adobe-dng":        http.StatusOK,
+		"image/x-canon-cr3":        http.StatusOK,
 		"image/jpeg":               http.StatusOK,
 		"image/png; charset=x":     http.StatusOK,
 		"image/gif":                http.StatusOK,
