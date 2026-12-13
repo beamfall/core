@@ -39,10 +39,10 @@ var basePalettes = map[string]map[string]string{
 		"accent-ink":       "#070c10",
 		"accent-on-light":  "#806118",
 		"focus-ring":       "#806118d1",
-		"state-direct":     "#267d4f",
+		"state-direct":     "#227a4c",
 		"state-remote":     "#3f619e",
-		"state-restricted": "#8f5a97",
-		"state-warning":    "#a85a19",
+		"state-restricted": "#8c5794",
+		"state-warning":    "#a45714",
 		"state-danger":     "#b8453a",
 	},
 }

@@ -24,7 +24,7 @@ const SchemaVersion = 3
 
 // TokenRelease is the design-token release the base palettes come from
 // (spec §4.1, §10). It is pinned together with SchemaVersion.
-const TokenRelease = "1.3.0"
+const TokenRelease = "1.6.0"
 
 // Roles lists every colour role of a resolved scheme, in output order (§2).
 var Roles = []string{

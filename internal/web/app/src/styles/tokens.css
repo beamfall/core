@@ -1,6 +1,6 @@
 /* GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).
  *
- * Source: beamfall-design-system token release 1.5.1
+ * Source: beamfall-design-system token release 1.6.0
  * (tokens/releases/<release>/beamfall-tokens.css). The default preset's resolved roles for
  * both schemes live in src/styles/tokens-preset.css; src/styles/theme.css maps them onto the
  * role names, and the run-time theme seam (src/lib/theme/runtime.ts) overrides them inline.
@@ -68,13 +68,13 @@
   --type-title: 650 20px/26px var(--font);
   --type-title2: 650 16px/22px var(--font);
   --type-body: 400 13px/18px var(--font);
-  --type-label: 650 11px/16px var(--font);
+  --type-label: 600 12px/16px var(--font);
   --type-numeric: 500 11px/16px var(--font);
-  --type-tv-hero: 600 44px/50px var(--font);
-  --type-tv-display: 600 40px/46px var(--font);
-  --type-tv-title: 650 24px/30px var(--font);
-  --type-tv-body: 400 17px/24px var(--font);
-  --type-tv-label: 650 13px/18px var(--font);
+  --type-tv-hero: 650 56px/64px var(--font);
+  --type-tv-display: 650 40px/48px var(--font);
+  --type-tv-title: 620 30px/38px var(--font);
+  --type-tv-body: 450 24px/32px var(--font);
+  --type-tv-label: 600 24px/30px var(--font);
   --font: var(--font-system);
 }
 

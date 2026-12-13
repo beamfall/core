@@ -1,7 +1,7 @@
 {
-  "version": "1.5.1",
-  "bundleSha256": "5b2f61adf57e70eb377d87d20d71c8b34cefee64e32d5aabdc40dfc1b706764f",
-  "artifactSha256": "f6e44e1727fe5148ea4c5634e3e5bae751b5bf34a5ac47bc685ce8f608d0f412",
+  "version": "1.6.0",
+  "bundleSha256": "fd3191db149597e0d22d2d2798e5c8c7af9e600976ea69f2e06ef9ab05b79429",
+  "artifactSha256": "1ac718e139607c9979c575da8bfbfdde0353fc2b3f649c4cbba37d1013935fc0",
   "projections": {
     "core-web-app": {
       "format": "css-values",
