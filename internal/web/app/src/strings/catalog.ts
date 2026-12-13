@@ -35,6 +35,7 @@ import { migrationStrings } from "./migration";
 import { migrationCreateStrings } from "./migration-create";
 import { migrationFixmatchStrings } from "./migration-fixmatch";
 import { migrationUnmatchedStrings } from "./migration-unmatched";
+import { migrationUnmatchedBatchStrings } from "./migration-unmatched-batch";
 import { miniPlayerStrings } from "./mini-player";
 import { onboardingStrings } from "./onboarding";
 import { partyStrings } from "./party";
@@ -76,6 +77,7 @@ import { setupStrings } from "./setup";
 import { setupFinishStrings } from "./setup-finish";
 import { setupLibraryStrings } from "./setup-library";
 import { sharedStateStrings } from "./shared-states";
+import { sharedStateMoreStrings } from "./shared-states-more";
 import { sidebarStrings } from "./sidebar";
 import { songbookStrings } from "./songbook";
 import { stagedRestoreStrings } from "./staged-restore";
@@ -113,6 +115,7 @@ export const en = {
   ...libraryMetadataRefreshStrings.en,
   ...managedFileOptionsStrings.en,
   ...sharedStateStrings.en,
+  ...sharedStateMoreStrings.en,
   ...recoveryStateStrings.en,
   ...viewerAccountStrings.en,
   ...viewerAccountMyDataStrings.en,
@@ -134,6 +137,7 @@ export const en = {
   ...profileCustomizationStrings.en,
   ...migrationStrings.en,
   ...migrationUnmatchedStrings.en,
+  ...migrationUnmatchedBatchStrings.en,
   ...migrationFixmatchStrings.en,
   ...assignLibraryStrings.en,
   ...migrationCreateStrings.en,
@@ -207,6 +211,7 @@ export const fr = {
   ...libraryMetadataRefreshStrings.fr,
   ...managedFileOptionsStrings.fr,
   ...sharedStateStrings.fr,
+  ...sharedStateMoreStrings.fr,
   ...recoveryStateStrings.fr,
   ...viewerAccountStrings.fr,
   ...viewerAccountMyDataStrings.fr,
@@ -228,6 +233,7 @@ export const fr = {
   ...profileCustomizationStrings.fr,
   ...migrationStrings.fr,
   ...migrationUnmatchedStrings.fr,
+  ...migrationUnmatchedBatchStrings.fr,
   ...migrationFixmatchStrings.fr,
   ...assignLibraryStrings.fr,
   ...migrationCreateStrings.fr,
@@ -301,6 +307,7 @@ export const de = {
   ...libraryMetadataRefreshStrings.de,
   ...managedFileOptionsStrings.de,
   ...sharedStateStrings.de,
+  ...sharedStateMoreStrings.de,
   ...recoveryStateStrings.de,
   ...viewerAccountStrings.de,
   ...viewerAccountMyDataStrings.de,
@@ -322,6 +329,7 @@ export const de = {
   ...profileCustomizationStrings.de,
   ...migrationStrings.de,
   ...migrationUnmatchedStrings.de,
+  ...migrationUnmatchedBatchStrings.de,
   ...migrationFixmatchStrings.de,
   ...assignLibraryStrings.de,
   ...migrationCreateStrings.de,
@@ -395,6 +403,7 @@ export const es = {
   ...libraryMetadataRefreshStrings.es,
   ...managedFileOptionsStrings.es,
   ...sharedStateStrings.es,
+  ...sharedStateMoreStrings.es,
   ...recoveryStateStrings.es,
   ...viewerAccountStrings.es,
   ...viewerAccountMyDataStrings.es,
@@ -416,6 +425,7 @@ export const es = {
   ...profileCustomizationStrings.es,
   ...migrationStrings.es,
   ...migrationUnmatchedStrings.es,
+  ...migrationUnmatchedBatchStrings.es,
   ...migrationFixmatchStrings.es,
   ...assignLibraryStrings.es,
   ...migrationCreateStrings.es,
@@ -489,6 +499,7 @@ export const pt = {
   ...libraryMetadataRefreshStrings.pt,
   ...managedFileOptionsStrings.pt,
   ...sharedStateStrings.pt,
+  ...sharedStateMoreStrings.pt,
   ...recoveryStateStrings.pt,
   ...viewerAccountStrings.pt,
   ...viewerAccountMyDataStrings.pt,
@@ -510,6 +521,7 @@ export const pt = {
   ...profileCustomizationStrings.pt,
   ...migrationStrings.pt,
   ...migrationUnmatchedStrings.pt,
+  ...migrationUnmatchedBatchStrings.pt,
   ...migrationFixmatchStrings.pt,
   ...assignLibraryStrings.pt,
   ...migrationCreateStrings.pt,

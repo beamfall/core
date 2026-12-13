@@ -245,7 +245,10 @@ const CLIP_UTILITY =
 // 2026-12-12 (stack 14, CORE-3133): +1 -> 71 for `truncate` on the track title in the Assign
 // From library panel (AssignLibraryPanel.tsx). It sits in a `min-w-0` flex row; CSS ellipsis
 // only, and the full title stays in the DOM text node for AT.
-const CLIP_BASELINE = 71;
+// 2026-12-13 (stack 24): +3 -> 74. UnmatchedPage's bulk-progress bar takes `overflow-hidden`
+// to round its fill (no text inside). ThemeStudioPage takes two `truncate` spans on the theme
+// name in a `min-w-0` flex row; CSS ellipsis only, and the full name stays in the DOM text node.
+const CLIP_BASELINE = 74;
 
 function tsSources(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

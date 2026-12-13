@@ -57,7 +57,7 @@ const REASON_FILTERS: { value: ReasonFilter; label: StringKey }[] = [
   { value: "all", label: "unmatchedReasonAll" },
   { value: "low-score", label: "unmatchedReasonLow" },
   { value: "no-result", label: "unmatchedReasonNone" },
-  { value: "ambiguous", label: "unmatchedReasonAmbiguous" },
+  { value: "ambiguous", label: "unmatchedFilterAmbiguous" },
 ];
 type BatchOp = "match" | "hide";
 
