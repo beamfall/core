@@ -7,7 +7,7 @@
 [data-register="viewer"] .bf-hidden-notice-undo {
   flex: none;
   padding: 4px 10px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: 999px;
   background: transparent;
   color: var(--text-primary);

@@ -68,8 +68,18 @@ function parseCssDeclarations(source) {
   );
   const declarations = new Map();
   const blocks = /([^{}]+)\{([^{}]*)\}/g;
-  for (const [, rawSelector, body] of text.matchAll(blocks)) {
-    const selector = rawSelector.trim();
+  const mediaHeads = [...text.matchAll(/@media([^{}]*)\{/g)];
+  for (const match of text.matchAll(blocks)) {
+    const [, rawSelector, body] = match;
+    // A rule nested in an @media block (prefers-contrast overrides, release 1.4.0+) is a
+    // distinct declaration from the same selector at top level.
+    const media = mediaHeads.find((head) => {
+      const start = head.index + head[0].length;
+      if (start > match.index) return false;
+      const between = text.slice(start, match.index);
+      return between.split("}").length - 1 <= between.split("{").length - 1;
+    });
+    const selector = `${media ? `@media${media[1].trim()} ` : ""}${rawSelector.trim()}`;
     if (/--[^:;{}]*:/.test(body.replace(/--[\w-]+\s*:[^;]+(?:;|$)/g, ""))) {
       throw new Error("unsupported consumed CSS declaration");
     }
@@ -94,6 +104,13 @@ function shadows(css, selector) {
     return m[1].trim();
   };
   return { card: pick("shadow-card"), window: pick("shadow-window") };
+}
+
+function controlBorder(roles) {
+  const value = roles?.["border-control"];
+  if (!/^#[0-9a-f]{6}$/i.test(value ?? ""))
+    throw new Error("release is missing a border-control role");
+  return value.toLowerCase();
 }
 
 /** Builds all derived outputs from the design-system checkout at `dsDir`. */
@@ -184,6 +201,13 @@ export function generate(dsDir = designSystemDir()) {
     ...roleLines("light"),
     `  --theme-light-shadow-card: ${light.card};`,
     `  --theme-light-shadow-window: ${light.window};`,
+    "",
+    "  /* Control boundary (>= 3:1, WCAG 1.4.11): a design-system role extension, not a preset role,",
+    "     so skins do not re-colour it. -hc values apply under prefers-contrast: more. */",
+    `  --theme-dark-border-control: ${controlBorder(tokens.role_extension.theme.cinema)};`,
+    `  --theme-light-border-control: ${controlBorder(tokens.role_extension.theme.workbench)};`,
+    `  --theme-dark-border-control-hc: ${controlBorder(tokens.high_contrast.theme["cinema-hc"])};`,
+    `  --theme-light-border-control-hc: ${controlBorder(tokens.high_contrast.theme["workbench-hc"])};`,
     "}",
     "",
   ].join("\n");

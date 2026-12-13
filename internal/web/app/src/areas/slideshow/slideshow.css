@@ -240,7 +240,7 @@
 .bf-slideshow-sheet select {
   height: 36px;
   padding: 0 8px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -268,7 +268,7 @@
 .bf-slideshow-times input {
   height: 36px;
   padding: 0 8px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--bg-surface);
   color: var(--text-primary);

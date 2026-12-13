@@ -523,7 +523,7 @@
   min-width: 0;
   height: 32px;
   padding: 2px 8px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: 8px;
   background: var(--bg-root);
   color: var(--text-primary);
@@ -4766,7 +4766,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   justify-content: space-between;
   gap: 8px;
   padding: 0 14px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-field);
   background: var(--control-bg);
   color: var(--text-primary);

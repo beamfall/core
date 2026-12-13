@@ -157,7 +157,7 @@ export function PluginSurfaceRenderer({
           {showWorkflowLink && data?.workflowSurfaceID && (
             <Link
               to={`/plugin/${encodeURIComponent(surface.pluginID)}/${encodeURIComponent(data.workflowSurfaceID)}`}
-              className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+              className="rounded-md border border-[var(--border-control)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
             >
               {t("pluginSurfaceOpenWorkflow")}
             </Link>
@@ -383,7 +383,7 @@ export function PluginSurfaceRenderer({
                     {item.mediaID && (
                       <Link
                         to={`/media/${encodeURIComponent(item.mediaID)}`}
-                        className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+                        className="rounded-md border border-[var(--border-control)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
                       >
                         {t("pluginSurfaceOpenInLibrary")}
                       </Link>

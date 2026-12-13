@@ -39,6 +39,7 @@
   --state-danger: var(--theme-dark-state-danger);
   --shadow-card: var(--theme-dark-shadow-card);
   --shadow-window: var(--theme-dark-shadow-window);
+  --border-control: var(--theme-dark-border-control);
 
   /* Accent used as text: on light surfaces the accent fill is too pale to read. */
   --accent-text: var(--accent);
@@ -67,8 +68,21 @@
   --state-danger: var(--theme-light-state-danger);
   --shadow-card: var(--theme-light-shadow-card);
   --shadow-window: var(--theme-light-shadow-window);
+  --border-control: var(--theme-light-border-control);
 
   --accent-text: var(--accent-on-light);
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  :where(.bf-media, .bf-mini-player),
+  :root .theme-cinema {
+    --border-control: var(--theme-dark-border-control-hc);
+  }
+
+  :root[data-theme="light"] {
+    --border-control: var(--theme-light-border-control-hc);
+  }
 }
 
 /* Derived names the components use. They follow the scheme because they read the roles. */

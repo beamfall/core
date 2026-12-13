@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPlayer } from "./player-fixture";
 import { harnessAuthDir } from "./spec";
-import { expect, type Page } from "./test";
+import { expect, type Locator, type Page } from "./test";
 import { FIXTURE_ENTITY, routeFreshSetup, routeOperation } from "./ui-fixtures";
 
 export type CatalogAuth = "none" | "viewer" | "manager" | "console";
@@ -15,7 +15,15 @@ export type CatalogAuth = "none" | "viewer" | "manager" | "console";
 export interface CatalogDriver {
   auth: CatalogAuth;
   drive: (page: Page) => Promise<void>;
+  // Regions that carry the harness origin (its port differs per run); masked in the capture.
+  mask?: (page: Page) => Locator[];
 }
+
+// The pairing banner prints the enrol address and an enrolment QR of the e2e origin.
+const pairingOriginMask = (page: Page): Locator[] => [
+  page.locator(".console-secret-row").filter({ hasText: "/enroll" }),
+  page.locator("figure").filter({ hasText: "scan this" }),
+];
 
 export const authStatePath = (auth: Exclude<CatalogAuth, "none">): string =>
   join(harnessAuthDir(), `${auth}.json`);
@@ -297,6 +305,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   },
   "pairing-mint.viewer-code": {
     auth: "console",
+    mask: pairingOriginMask,
     drive: async (page) => {
       await page.route("**/api/pairing-codes", (route) =>
         route.fulfill({ json: { code: "K7QM-4TXD", expiresAt: "2026-12-01T12:10:00Z" } }),
@@ -308,6 +317,7 @@ export const CATALOG_DRIVERS: Record<string, CatalogDriver> = {
   },
   "pairing-mint.manager-code": {
     auth: "console",
+    mask: pairingOriginMask,
     drive: async (page) => {
       await page.route("**/api/pairing-codes", (route) =>
         route.fulfill({ json: { code: "R2NB-9WLP", expiresAt: "2026-12-01T12:10:00Z" } }),
