@@ -793,7 +793,6 @@ export async function convertCatalogAndApplyEdit({
   isStillCurrent,
   applyConfirmed,
   onIdentityChanged,
-  onWriteStarted,
   onConverted,
   signal,
 }: {
@@ -806,13 +805,6 @@ export async function convertCatalogAndApplyEdit({
   isStillCurrent?: () => boolean;
   applyConfirmed?: (snapshot: QueueSnapshot) => void;
   onIdentityChanged?: () => void;
-  /**
-   * Called once, right before the first server write of the conversion, so the
-   * caller can move its route to the server queue before any row exists there:
-   * a reload after a partial import then resumes the server queue, never the
-   * catalog order.
-   */
-  onWriteStarted?: (profileID: string) => void;
   onConverted: (snapshot: QueueSnapshot, profileID: string) => void;
   signal?: AbortSignal;
 }): Promise<QueueSnapshot> {
@@ -860,7 +852,6 @@ export async function convertCatalogAndApplyEdit({
             ? [currentMediaID, editMediaID, ...rest]
             : [currentMediaID, ...rest, editMediaID];
         writeStarted = true;
-        onWriteStarted?.(effectiveProfile);
         for (let i = 0; i < batchIDs.length; i += QUEUE_BATCH_SIZE) {
           assertActive();
           await queueAddManyEnd(batchIDs.slice(i, i + QUEUE_BATCH_SIZE), effectiveProfile, signal);
@@ -869,7 +860,6 @@ export async function convertCatalogAndApplyEdit({
         const existingSet = new Set<string>(before.rows.map((row) => row.id));
         existingSet.add(currentMediaID);
         writeStarted = true;
-        onWriteStarted?.(effectiveProfile);
         if (before.rows[0]?.id !== currentMediaID) {
           assertActive();
           await queueAddMedia(currentMediaID, 0, effectiveProfile, signal);

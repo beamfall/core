@@ -1176,8 +1176,6 @@ function FeaturePlayer({
   const retryAction = failedAction?.route === queueRoute && !epoch?.aborted && failedAction.action;
   const pendingQueueAction = useRef<{ action: QueueAction } | null>(null);
   const activeQueueRoute = useRef(queueRoute);
-  const effectiveStartIDRef = useRef(effectiveStartID);
-  effectiveStartIDRef.current = effectiveStartID;
   const playItemRef = useRef(playItem);
   useLayoutEffect(() => {
     playItemRef.current = playItem;
@@ -1281,40 +1279,6 @@ function FeaturePlayer({
       }
 
       const targetProfile = profileID ?? getExpectedProfile?.();
-      const playbackStartID = effectiveStartIDRef.current;
-      let enteredServerQueue = false;
-      const enterServerQueue = (convertedProfile: string) => {
-        if (enteredServerQueue) return;
-        enteredServerQueue = true;
-        convertedProfileRef.current = {
-          identity,
-          profileID: convertedProfile,
-        };
-        convertedDuringPlayRef.current = {
-          mediaID: playingMediaID,
-          startID: navState.startID,
-          tracks: navState.tracks,
-        };
-        leavePlayQueue(playQueueHandle());
-        if (placement === "next" && item.id !== playingMediaID) {
-          pinNextInShuffleOrder(playingMediaID, item.id);
-        }
-        const nextParams = new URLSearchParams(searchRef.current);
-        nextParams.set(MUSIC_QUEUE_PARAM, convertedProfile);
-        const search = `?${nextParams.toString()}`;
-        if (dockedRef.current && onAdvanceDockedRef.current) {
-          onAdvanceDockedRef.current({
-            mediaId: playingMediaID,
-            state: { selectPartyTitle: false },
-            search,
-          });
-        } else {
-          navigateRef.current(`${mediaPath("watch", playingMediaID)}${search}`, {
-            replace: true,
-            state: { selectPartyTitle: false },
-          });
-        }
-      };
       await convertCatalogAndApplyEdit({
         resolveCatalogIDs: async () => {
           const signal = isCurrent()?.signal;
@@ -1340,17 +1304,39 @@ function FeaturePlayer({
           expectedIdentity && targetProfile === expectedIdentity.profileID
             ? expectedIdentity
             : undefined,
-        isStillCurrent: () =>
-          activeQueueRoute.current.mediaId === playingMediaID &&
-          effectiveStartIDRef.current === playbackStartID &&
-          !!isCurrent(),
+        isStillCurrent: () => activeQueueRoute.current.mediaId === playingMediaID && !!isCurrent(),
         applyConfirmed: applyConfirmedSnapshot,
         onIdentityChanged: invalidateMusicQueue,
-        // The route moves to the server queue when the first write begins, so
-        // a reload during a long import resumes the server queue, not the
-        // catalog order. The route is only changed once per conversion.
-        onWriteStarted: enterServerQueue,
-        onConverted: (_snapshot, convertedProfile) => enterServerQueue(convertedProfile),
+        onConverted: (_snap, convertedProfile) => {
+          convertedProfileRef.current = {
+            identity,
+            profileID: convertedProfile,
+          };
+          convertedDuringPlayRef.current = {
+            mediaID: playingMediaID,
+            startID: navState.startID,
+            tracks: navState.tracks,
+          };
+          leavePlayQueue(playQueueHandle());
+          if (placement === "next" && item.id !== playingMediaID) {
+            pinNextInShuffleOrder(playingMediaID, item.id);
+          }
+          const nextParams = new URLSearchParams(searchRef.current);
+          nextParams.set(MUSIC_QUEUE_PARAM, convertedProfile);
+          const search = `?${nextParams.toString()}`;
+          if (dockedRef.current && onAdvanceDockedRef.current) {
+            onAdvanceDockedRef.current({
+              mediaId: playingMediaID,
+              state: { selectPartyTitle: false },
+              search,
+            });
+          } else {
+            navigateRef.current(`${mediaPath("watch", playingMediaID)}${search}`, {
+              replace: true,
+              state: { selectPartyTitle: false },
+            });
+          }
+        },
         signal: isCurrent()?.signal,
       });
       return true;
