@@ -1,5 +1,7 @@
 export const itemActionStrings = {
   en: {
+    itemMarkSeasonWatched: "Mark season watched",
+    itemMarkSeasonUnwatched: "Mark season unwatched",
     itemMarkWatched: "Mark watched",
     itemMarkUnwatched: "Mark unwatched",
     itemWatchlistAdd: "Add to watchlist",
@@ -37,6 +39,8 @@ export const itemActionStrings = {
       "Automatically reclaim downloaded Offline Packs after you finish watching them.",
   },
   fr: {
+    itemMarkSeasonWatched: "Marquer la saison comme vue",
+    itemMarkSeasonUnwatched: "Marquer la saison comme non vue",
     itemMarkWatched: "Marquer comme vu",
     itemMarkUnwatched: "Marquer comme non vu",
     itemWatchlistAdd: "Ajouter à ma liste",
@@ -74,6 +78,8 @@ export const itemActionStrings = {
       "Libère automatiquement les packs hors ligne téléchargés une fois le visionnage terminé.",
   },
   de: {
+    itemMarkSeasonWatched: "Staffel als gesehen markieren",
+    itemMarkSeasonUnwatched: "Staffel als ungesehen markieren",
     itemMarkWatched: "Als gesehen markieren",
     itemMarkUnwatched: "Als ungesehen markieren",
     itemWatchlistAdd: "Zur Merkliste hinzufügen",
@@ -111,6 +117,8 @@ export const itemActionStrings = {
       "Gibt heruntergeladene Offline-Pakete automatisch frei, nachdem du sie angesehen hast.",
   },
   es: {
+    itemMarkSeasonWatched: "Marcar temporada como vista",
+    itemMarkSeasonUnwatched: "Marcar temporada como no vista",
     itemMarkWatched: "Marcar como visto",
     itemMarkUnwatched: "Marcar como no visto",
     itemWatchlistAdd: "Añadir a mi lista",
@@ -148,6 +156,8 @@ export const itemActionStrings = {
       "Libera automáticamente los paquetes sin conexión descargados cuando termines de verlos.",
   },
   pt: {
+    itemMarkSeasonWatched: "Marcar temporada como vista",
+    itemMarkSeasonUnwatched: "Marcar temporada como não vista",
     itemMarkWatched: "Marcar como visto",
     itemMarkUnwatched: "Marcar como não visto",
     itemWatchlistAdd: "Adicionar à minha lista",

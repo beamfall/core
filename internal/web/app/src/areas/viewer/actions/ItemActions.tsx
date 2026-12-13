@@ -26,6 +26,11 @@ interface ItemActionsProps {
    * "Mark all unfinished" (CORE-3645).
    */
   bulk?: boolean;
+  /**
+   * True when the target is a season: the watched control reads "Mark season
+   * watched" and "Mark season unwatched" and marks every episode in it.
+   */
+  season?: boolean;
   /** The item's title, for the Hide notice; Hide is offered only when set. */
   hideTitle?: string;
   /**
@@ -65,6 +70,7 @@ function WatchActions({
   target,
   isAudio = false,
   bulk = false,
+  season = false,
   hideTitle,
   favorite = false,
   favorited,
@@ -82,7 +88,9 @@ function WatchActions({
   const watched = state?.watched ?? false;
   const watchedLabel = bulk
     ? t(watched ? "itemMarkAllUnfinished" : "itemMarkAllFinished")
-    : isAudio
+    : season
+      ? t(watched ? "itemMarkSeasonUnwatched" : "itemMarkSeasonWatched")
+      : isAudio
       ? t(watched ? "itemMarkUnplayed" : "itemMarkPlayed")
       : t(watched ? "itemMarkUnwatched" : "itemMarkWatched");
   const watchlisted = state?.watchlisted ?? false;

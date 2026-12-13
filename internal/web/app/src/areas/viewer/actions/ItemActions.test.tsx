@@ -136,6 +136,27 @@ describe("ItemActions", () => {
     ]);
   });
 
+  it("marks every episode in a season watched and unwatched (CORE-4552)", async () => {
+    render(
+      <I18nProvider>
+        <ItemActions target={{ entityID: "season-1" }} season />
+      </I18nProvider>,
+    );
+    const mark = screen.getByRole("button", { name: "Mark season watched" });
+    await waitFor(() => expect(mark).toBeEnabled());
+    fireEvent.click(mark);
+    const unmark = await screen.findByRole("button", {
+      name: "Mark season unwatched",
+      pressed: true,
+    });
+    fireEvent.click(unmark);
+    await screen.findByRole("button", { name: "Mark season watched", pressed: false });
+    expect(server.calls).toEqual([
+      ["setWatched", { entityID: "season-1" }, true],
+      ["setWatched", { entityID: "season-1" }, false],
+    ]);
+  });
+
   it("follows a change made on another client", async () => {
     renderActions();
     await screen.findByRole("button", { name: "Mark watched" });
