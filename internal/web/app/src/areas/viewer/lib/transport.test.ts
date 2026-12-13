@@ -8,6 +8,8 @@ import {
   buildRenditionMenuModel,
   buildRouteDetailModel,
   chapterSeekTarget,
+  formatClockTime,
+  formatRemainingTime,
   playbackDurationSeconds,
   renditionIndex,
   renditionKey,
@@ -433,5 +435,33 @@ describe("container chapter markers and chapter durations", () => {
     );
     expect(chapters.map((c) => c.durationSeconds)).toEqual([450, 550, 500]);
     expect(chapters.map((c) => c.current)).toEqual([false, true, false]);
+  });
+});
+
+describe("formatRemainingTime (CORE-4510)", () => {
+  it("adds up with the elapsed clock to the displayed duration", () => {
+    for (const duration of [2, 2.4, 61, 3600.9]) {
+      for (let position = 0; position <= duration; position += 0.25) {
+        const elapsed = formatClockTime(position);
+        const remaining = formatRemainingTime(position, duration);
+        const toSeconds = (clock: string) =>
+          clock
+            .replace(/^-/, "")
+            .split(":")
+            .reduce((total, part) => total * 60 + Number(part), 0);
+        expect(toSeconds(elapsed) + toSeconds(remaining)).toBe(Math.floor(duration));
+      }
+    }
+  });
+
+  it("shows one second left at 1.5s into a 2s item, not -0:00", () => {
+    expect(formatClockTime(1.5)).toBe("0:01");
+    expect(formatRemainingTime(1.5, 2)).toBe("-0:01");
+    expect(formatRemainingTime(2, 2)).toBe("-0:00");
+  });
+
+  it("never goes negative past the end or with an unknown duration", () => {
+    expect(formatRemainingTime(5, 2)).toBe("-0:00");
+    expect(formatRemainingTime(5, Number.NaN)).toBe("-0:00");
   });
 });

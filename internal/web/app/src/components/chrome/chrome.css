@@ -3403,11 +3403,15 @@
   inset: auto 0 0;
   z-index: -1;
   height: min(62%, 360px);
+  /* The controls band (title, scrubber, buttons: the bottom ~140px) holds a near-solid scrim
+   * so the unplayed track stays at 3:1 or more and the clock at 4.5:1 or more even over a
+   * white frame; the fade only starts above it (CORE-4510). Stops in px keep the band solid
+   * on short players too. */
   background: linear-gradient(
     to top,
-    color-mix(in oklab, var(--scrim) 92%, transparent) 0%,
-    color-mix(in oklab, var(--scrim) 70%, transparent) 34%,
-    color-mix(in oklab, var(--scrim) 28%, transparent) 70%,
+    color-mix(in oklab, var(--scrim) 94%, transparent) 0,
+    color-mix(in oklab, var(--scrim) 88%, transparent) 140px,
+    color-mix(in oklab, var(--scrim) 48%, transparent) calc(140px + (100% - 140px) * 0.45),
     transparent 100%
   );
   pointer-events: none;
@@ -3483,11 +3487,13 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  /* Wider than the thumb's focus ring overhang, so "-0:00" never touches the ring at the end
+   * of the track (CORE-4510). */
+  gap: 18px;
 }
 
 .bf-time {
-  min-width: 44px;
+  min-width: 48px;
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
@@ -3551,9 +3557,10 @@
   height: 3px;
   overflow: hidden;
   border-radius: 999px;
+  /* 46% over the scrim band: 3:1 or more against the band over a white frame (CORE-4510). */
   background: color-mix(
     in oklab,
-    color-mix(in oklab, var(--on-scrim) 78%, var(--on-scrim-muted)) 22%,
+    color-mix(in oklab, var(--on-scrim) 78%, var(--on-scrim-muted)) 46%,
     transparent
   );
   transition: height 160ms var(--ease-standard);
@@ -4223,8 +4230,9 @@
       ),
       linear-gradient(
         to top,
-        color-mix(in oklab, var(--scrim) 90%, transparent) 0%,
-        color-mix(in oklab, var(--scrim) 30%, transparent) 40%,
+        color-mix(in oklab, var(--scrim) 94%, transparent) 0,
+        color-mix(in oklab, var(--scrim) 88%, transparent) 96px,
+        color-mix(in oklab, var(--scrim) 30%, transparent) max(40%, 160px),
         color-mix(in oklab, var(--scrim) 10%, transparent) 70%,
         color-mix(in oklab, var(--scrim) 40%, transparent) 100%
       );
@@ -4249,7 +4257,7 @@
   }
 
   .bf-scrub-row {
-    gap: 8px;
+    gap: 12px;
   }
 
   .bf-time {
