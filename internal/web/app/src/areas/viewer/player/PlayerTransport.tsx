@@ -60,10 +60,10 @@ import {
   chapterSeekTarget,
   formatAriaTime,
   formatClockTime,
-  formatRemainingTime,
   playbackDurationSeconds,
   resolveTrickplaySheetURL,
   resolveTrickplayTile,
+  scrubberPosition,
 } from "../lib/transport";
 import { versionLabel } from "../lib/versionChoice";
 import { useRemotePlayerTarget } from "../remote/remoteControl";
@@ -875,7 +875,8 @@ export function PlayerTransport({
     });
   }
 
-  const position = scrubValue ?? current;
+  const scrub = scrubberPosition(scrubValue ?? current, duration);
+  const position = scrub.seconds;
   const markerModel = buildMarkerStripModel(state.markers, {
     durationSeconds: duration,
     currentTimeSeconds: current,
@@ -901,7 +902,7 @@ export function PlayerTransport({
   const volumeLevel = muted ? 0 : volume;
   const VolumeIcon = volumeLevel === 0 ? VolumeX : volumeLevel < 0.5 ? Volume1 : Volume2;
   const menuSide = narrow ? "top" : "left";
-  const progressPercent = duration > 0 ? (position / duration) * 100 : 0;
+  const progressPercent = scrub.percent;
   const bufferedPercent = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
   // Music seek bar (CORE-2401): the track's waveform, or a flat placeholder of
   // the same shape while it loads, so the bar does not jump between songs.
@@ -962,7 +963,7 @@ export function PlayerTransport({
             scrubber and its clock stay ltr under an rtl document (CORE-2106). */}
         <DirectionProvider direction="ltr">
           <div className="bf-scrub-row" dir="ltr">
-            <span className="bf-time is-start">{formatClockTime(position)}</span>
+            <span className="bf-time is-start">{scrub.elapsedLabel}</span>
             <div className={`bf-scrub-wrap${showWaveform ? " has-waveform" : ""}`}>
               <Slider.Root
                 min={0}
@@ -1067,7 +1068,7 @@ export function PlayerTransport({
                 )
               )}
             </div>
-            <span className="bf-time is-end">{formatRemainingTime(position, duration)}</span>
+            <span className="bf-time is-end">{scrub.remainingLabel}</span>
           </div>
         </DirectionProvider>
 

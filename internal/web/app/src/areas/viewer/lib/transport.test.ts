@@ -12,6 +12,7 @@ import {
   renditionIndex,
   renditionKey,
   resolveTrickplaySheetURL,
+  scrubberPosition,
 } from "./transport";
 
 describe("chapterSeekTarget", () => {
@@ -433,5 +434,29 @@ describe("container chapter markers and chapter durations", () => {
     );
     expect(chapters.map((c) => c.durationSeconds)).toEqual([450, 550, 500]);
     expect(chapters.map((c) => c.current)).toEqual([false, true, false]);
+  });
+});
+
+describe("scrubberPosition (CORE-4510)", () => {
+  it("derives the fill and both labels from one clamped position", () => {
+    expect(scrubberPosition(30, 120)).toEqual({
+      seconds: 30,
+      percent: 25,
+      elapsedLabel: "0:30",
+      remainingLabel: "-1:30",
+    });
+  });
+
+  it("clamps a position past the duration so labels and bar agree at the end", () => {
+    const end = scrubberPosition(500, 120);
+    expect(end.percent).toBe(100);
+    expect(end.elapsedLabel).toBe("2:00");
+    expect(end.remainingLabel).toBe("-0:00");
+  });
+
+  it("is empty and finite while the duration is unknown or the position invalid", () => {
+    expect(scrubberPosition(12, 0)).toMatchObject({ seconds: 0, percent: 0, elapsedLabel: "0:00" });
+    expect(scrubberPosition(Number.NaN, 60).percent).toBe(0);
+    expect(scrubberPosition(-5, 60).seconds).toBe(0);
   });
 });

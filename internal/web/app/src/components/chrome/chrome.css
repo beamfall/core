@@ -3405,9 +3405,9 @@
   height: min(62%, 360px);
   background: linear-gradient(
     to top,
-    color-mix(in oklab, var(--scrim) 92%, transparent) 0%,
-    color-mix(in oklab, var(--scrim) 70%, transparent) 34%,
-    color-mix(in oklab, var(--scrim) 28%, transparent) 70%,
+    color-mix(in oklab, var(--scrim) 94%, transparent) 0%,
+    color-mix(in oklab, var(--scrim) 88%, transparent) 40%,
+    color-mix(in oklab, var(--scrim) 40%, transparent) 74%,
     transparent 100%
   );
   pointer-events: none;
@@ -3553,7 +3553,7 @@
   border-radius: 999px;
   background: color-mix(
     in oklab,
-    color-mix(in oklab, var(--on-scrim) 78%, var(--on-scrim-muted)) 22%,
+    color-mix(in oklab, var(--on-scrim) 78%, var(--on-scrim-muted)) 55%,
     transparent
   );
   transition: height 160ms var(--ease-standard);
