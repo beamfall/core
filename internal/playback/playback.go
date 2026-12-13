@@ -1166,7 +1166,9 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 	if mediaID == "" {
 		return PreviewInfoResponse{}, ErrInvalidRequest
 	}
-	filter := scope.LibraryFilter()
+	// The byte gate applies: a locked ceiling shows a title in browse, but
+	// core never advertises a playable preview for it (CORE-4554).
+	filter := scope.PlaybackFilter()
 	var previewBinding string
 	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
 		var err error
@@ -1174,7 +1176,6 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 		if err != nil || previewBinding == "" {
 			return PreviewInfoResponse{}, err
 		}
-		filter = scope.PlaybackFilter()
 	}
 	media, err := s.store.Media(ctx, store.MediaID(mediaID), filter)
 	if err != nil {
@@ -1226,10 +1227,11 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 // adjust is the requested pitch shift and tempo change; it applies only to an
 // audio Media served through a transcode, which it then forces.
 func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope, mediaID, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust) (dec decision, err error) {
-	lookupFilter := scope.LibraryFilter()
+	// Negotiation mints stream tokens, so it reads under the byte gate: a
+	// "locked" ceiling shows a title in browse but never plays it (CORE-4554).
+	lookupFilter := scope.PlaybackFilter()
 	var commandRevision int64
 	if scope.IsPlayerBound() {
-		lookupFilter = scope.PlaybackFilter()
 		if suffix == mainSuffix && s.store != nil {
 			commandRevision, err = s.store.RendererSessionRevision(ctx, scope.SessionID)
 			if err != nil {
