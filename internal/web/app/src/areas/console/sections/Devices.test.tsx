@@ -32,6 +32,10 @@ vi.mock("@/lib/graphql", () => ({
   clearDevicePlayerBinding: vi.fn(),
   fetchRemoteAccess: vi.fn(),
 }));
+vi.mock("@/lib/uploadGrants", () => ({
+  fetchUploadGrants: vi.fn(async () => []),
+  revokeUploadGrant: vi.fn(),
+}));
 
 const config: ConsoleConfigInfo = {
   backgroundWorkers: 4,

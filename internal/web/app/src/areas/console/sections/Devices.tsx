@@ -40,6 +40,7 @@ import {
 } from "./DevicePlayerBinding";
 import { enrollQrTarget, isLoopbackHost } from "./enrollQr";
 import { onPlayerProfilesChanged } from "./playerProfilesEvents";
+import { UploadGrants } from "./UploadGrants";
 
 // Device administration (ADR-0081), Console half — the operator-facing surface
 // over already-enrolled browsers/devices. Lists every device with its role and
@@ -470,6 +471,8 @@ export function Devices() {
           </>
         )}
       </Section>
+
+      <UploadGrants devices={list} />
 
       <Section heading="deviceAddHeading" lead="deviceAddLead">
         {minted && <PairingCodeBanner key={minted.code} code={minted} />}

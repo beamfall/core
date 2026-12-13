@@ -79,6 +79,7 @@ import { sharedStateStrings } from "./shared-states";
 import { sidebarStrings } from "./sidebar";
 import { songbookStrings } from "./songbook";
 import { stagedRestoreStrings } from "./staged-restore";
+import { uploadGrantStrings } from "./upload-grants";
 import { viewerAccountStrings } from "./viewer-account";
 import { viewerAccountMyDataStrings } from "./viewer-account-mydata";
 import { viewerCollectionStrings } from "./viewer-collections";
@@ -128,6 +129,7 @@ export const en = {
   ...onboardingStrings.en,
   ...profileDeviceStrings.en,
   ...profileDevicePairingStrings.en,
+  ...uploadGrantStrings.en,
   ...profileDeviceRequestStrings.en,
   ...profileCustomizationStrings.en,
   ...migrationStrings.en,
@@ -220,6 +222,7 @@ export const fr = {
   ...onboardingStrings.fr,
   ...profileDeviceStrings.fr,
   ...profileDevicePairingStrings.fr,
+  ...uploadGrantStrings.fr,
   ...profileDeviceRequestStrings.fr,
   ...profileCustomizationStrings.fr,
   ...migrationStrings.fr,
@@ -312,6 +315,7 @@ export const de = {
   ...onboardingStrings.de,
   ...profileDeviceStrings.de,
   ...profileDevicePairingStrings.de,
+  ...uploadGrantStrings.de,
   ...profileDeviceRequestStrings.de,
   ...profileCustomizationStrings.de,
   ...migrationStrings.de,
@@ -404,6 +408,7 @@ export const es = {
   ...onboardingStrings.es,
   ...profileDeviceStrings.es,
   ...profileDevicePairingStrings.es,
+  ...uploadGrantStrings.es,
   ...profileDeviceRequestStrings.es,
   ...profileCustomizationStrings.es,
   ...migrationStrings.es,
@@ -496,6 +501,7 @@ export const pt = {
   ...onboardingStrings.pt,
   ...profileDeviceStrings.pt,
   ...profileDevicePairingStrings.pt,
+  ...uploadGrantStrings.pt,
   ...profileDeviceRequestStrings.pt,
   ...profileCustomizationStrings.pt,
   ...migrationStrings.pt,
