@@ -44,8 +44,22 @@ func Shape(v any) Field {
 }
 
 func shape(t reflect.Type, stack []reflect.Type) Field {
+	if t == nil {
+		return Field{Kind: "scalar"}
+	}
 	for t.Kind() == reflect.Ptr {
 		t = t.Elem()
+	}
+	if t == timeType {
+		return Field{Kind: "scalar"}
+	}
+	if slices.Contains(stack, t) {
+		return Field{Kind: recursiveKind(t), Recursive: true}
+	}
+	if wire, ok := wireShape(t); ok {
+		field := shape(wire, append(stack, t))
+		field.Open = field.Open || customJSON(t)
+		return field
 	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
@@ -54,24 +68,38 @@ func shape(t reflect.Type, stack []reflect.Type) Field {
 		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
 			return Field{Kind: "scalar"}
 		}
-		elem := shape(t.Elem(), stack)
+		nextStack := stack
+		if t.Name() != "" {
+			nextStack = append(stack, t)
+		}
+		elem := shape(t.Elem(), nextStack)
+		elem.Nullable = nullableJSON(t.Elem())
 		return Field{Kind: "list", Elem: &elem, Children: elem.Children}
 	case reflect.Map:
-		elem := shape(t.Elem(), stack)
+		nextStack := stack
+		if t.Name() != "" {
+			nextStack = append(stack, t)
+		}
+		elem := shape(t.Elem(), nextStack)
+		elem.Nullable = nullableJSON(t.Elem())
 		return Field{Kind: "map", Elem: &elem}
 	case reflect.Struct:
-		if t == timeType {
-			return Field{Kind: "scalar"}
-		}
-		if slices.Contains(stack, t) {
-			return Field{Kind: "object", Recursive: true}
-		}
-		if wire, ok := wireShape(t); ok {
-			return shape(wire, append(stack, t))
-		}
 		return Field{Kind: "object", Children: structFields(t, append(stack, t)), Open: customJSON(t)}
 	default:
 		return Field{Kind: "scalar"}
+	}
+}
+
+func recursiveKind(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Struct:
+		return "object"
+	case reflect.Slice, reflect.Array:
+		return "list"
+	case reflect.Map:
+		return "map"
+	default:
+		return "scalar"
 	}
 }
 
@@ -92,48 +120,129 @@ func wireShape(t reflect.Type) (reflect.Type, bool) {
 		return nil, false
 	}
 	wire := reflect.TypeOf(shaper.WireShape())
-	if wire == nil || wire.Implements(shaperType) || reflect.PointerTo(wire).Implements(shaperType) {
+	if wire == nil {
+		panic("graphshape: " + t.String() + " WireShape must return a non-nil type that is not a WireShaper")
+	}
+	base := wire
+	for base.Kind() == reflect.Ptr {
+		base = base.Elem()
+	}
+	if base.Implements(shaperType) || reflect.PointerTo(base).Implements(shaperType) {
 		panic("graphshape: " + t.String() + " WireShape must return a non-nil type that is not a WireShaper")
 	}
 	return wire, true
 }
 
+type structCandidate struct {
+	field  Field
+	depth  int
+	tagged bool
+}
+
 func structFields(t reflect.Type, stack []reflect.Type) []Field {
-	var fields []Field
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if f.PkgPath != "" && !embeddedStruct(f) {
+	type queueEntry struct {
+		typ   reflect.Type
+		depth int
+	}
+	queue := []queueEntry{{typ: t, depth: 0}}
+	visited := map[reflect.Type]bool{}
+	byName := map[string][]structCandidate{}
+
+	for len(queue) > 0 {
+		entry := queue[0]
+		queue = queue[1:]
+		if visited[entry.typ] {
 			continue
 		}
-		name, optional, omit := jsonField(f)
-		if omit {
-			continue
-		}
-		if f.Anonymous && name == "" {
-			ft := f.Type
-			for ft.Kind() == reflect.Ptr {
-				ft = ft.Elem()
-			}
-			if ft.Kind() == reflect.Struct && ft != timeType {
-				fields = append(fields, structFields(ft, stack)...)
+		visited[entry.typ] = true
+
+		for i := 0; i < entry.typ.NumField(); i++ {
+			f := entry.typ.Field(i)
+			if f.PkgPath != "" && !embeddedStruct(f) {
 				continue
 			}
+			name, optional, omit := jsonField(f)
+			if omit {
+				continue
+			}
+			if f.Anonymous && name == "" {
+				ft := f.Type
+				for ft.Kind() == reflect.Ptr {
+					ft = ft.Elem()
+				}
+				if ft.Kind() == reflect.Struct && ft != timeType {
+					if !slices.Contains(stack, ft) && !visited[ft] {
+						queue = append(queue, queueEntry{typ: ft, depth: entry.depth + 1})
+					}
+					continue
+				}
+			}
+			tagged := name != ""
+			if name == "" {
+				name = f.Name
+			}
+			node := shape(f.Type, stack)
+			node.Name = name
+			node.Optional = optional
+			// A producer that initializes a nilable field on every response can
+			// declare the stronger wire contract explicitly.
+			node.Nullable = nullableJSON(f.Type) && f.Tag.Get("graphshape") != "nonnull"
+			byName[name] = append(byName[name], structCandidate{
+				field:  node,
+				depth:  entry.depth,
+				tagged: tagged,
+			})
 		}
-		if name == "" {
-			name = f.Name
+	}
+
+	var fields []Field
+	for _, candidates := range byName {
+		if winner, ok := dominantCandidate(candidates); ok {
+			fields = append(fields, winner.field)
 		}
-		node := shape(f.Type, stack)
-		node.Name = name
-		node.Optional = optional
-		// A producer that initializes a nilable field on every response can
-		// declare the stronger wire contract explicitly.
-		node.Nullable = nullableJSON(f.Type) && f.Tag.Get("graphshape") != "nonnull"
-		fields = append(fields, node)
 	}
 	slices.SortFunc(fields, func(a, b Field) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 	return fields
+}
+
+// dominantCandidate mirrors encoding/json's promoted-field dominance rules:
+// shallowest embedding depth wins, tagged fields beat untagged fields at the
+// same depth, and ambiguous ties at the shallowest depth are omitted.
+func dominantCandidate(candidates []structCandidate) (structCandidate, bool) {
+	if len(candidates) == 1 {
+		return candidates[0], true
+	}
+	minDepth := candidates[0].depth
+	for _, c := range candidates[1:] {
+		if c.depth < minDepth {
+			minDepth = c.depth
+		}
+	}
+	var shallow []structCandidate
+	anyTagged := false
+	for _, c := range candidates {
+		if c.depth == minDepth {
+			shallow = append(shallow, c)
+			if c.tagged {
+				anyTagged = true
+			}
+		}
+	}
+	if anyTagged {
+		var tagged []structCandidate
+		for _, c := range shallow {
+			if c.tagged {
+				tagged = append(tagged, c)
+			}
+		}
+		shallow = tagged
+	}
+	if len(shallow) != 1 {
+		return structCandidate{}, false
+	}
+	return shallow[0], true
 }
 
 // embeddedStruct reports an embedded struct (or pointer to one), whose exported

@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -71,6 +72,17 @@ func TestNestedSchemaDeterministic(t *testing.T) {
 	a, b := NestedSchema(), NestedSchema()
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("NestedSchema() is not deterministic across calls")
+	}
+	rawA, err := json.MarshalIndent(a, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal first NestedSchema: %v", err)
+	}
+	rawB, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal second NestedSchema: %v", err)
+	}
+	if !bytes.Equal(rawA, rawB) {
+		t.Fatal("NestedSchema() JSON encoding is not byte-identical across calls")
 	}
 	if !slices.IsSortedFunc(a, func(x, y NestedSchemaField) int {
 		return cmpStr(x.Field, y.Field)
@@ -444,5 +456,100 @@ func TestNestedSchemaPluginsListsEveryMarshaledKey(t *testing.T) {
 		if !declared[key] {
 			t.Errorf("plugins shape omits marshaled key %q", key)
 		}
+	}
+}
+
+// TestNestedSchemaSearchResultItemsNoDuplicateFields asserts embedded struct
+// shadowing follows encoding/json so SearchResultItem does not emit duplicate
+// mediaClass or year entries from its embedded SourceItem.
+func TestNestedSchemaSearchResultItemsNoDuplicateFields(t *testing.T) {
+	sr := topLevel(t, "searchresult")
+	items := nestedChild(t, sr.Children, "items")
+	seen := map[string]int{}
+	for _, child := range items.Children {
+		seen[child.Name]++
+		if seen[child.Name] > 1 {
+			t.Errorf("searchresult.items lists duplicate field %q", child.Name)
+		}
+	}
+	if items.Elem == nil {
+		t.Fatal("searchresult.items missing elem")
+	}
+	elemSeen := map[string]int{}
+	for _, child := range items.Elem.Children {
+		elemSeen[child.Name]++
+		if elemSeen[child.Name] > 1 {
+			t.Errorf("searchresult.items.elem lists duplicate field %q", child.Name)
+		}
+	}
+}
+
+// TestNestedSchemaHomeConfigRecursiveInputMetadata verifies saveHomeConfig,
+// saveDefaultHomeTemplate, and previewHomeShelf publish recursive SmartRuleGroup
+// input metadata in NestedSchema().
+func TestNestedSchemaHomeConfigRecursiveInputMetadata(t *testing.T) {
+	assertRecursiveRules := func(field string, source NestedArgument) {
+		t.Helper()
+		rules := nestedArgument(t, source.Fields, "rules")
+		if rules.Kind != "object" || !rules.Optional {
+			t.Fatalf("%s rules = %+v, want optional object", field, rules)
+		}
+		conds := nestedArgument(t, rules.Fields, "conditions")
+		if conds.Kind != "list" || conds.Elem == nil || conds.Elem.Kind != "object" {
+			t.Fatalf("%s rules.conditions = %+v, want list of objects", field, conds)
+		}
+		group := nestedArgument(t, conds.Elem.Fields, "group")
+		if group.Kind != "object" || !group.Optional || !group.Recursive || group.RecursiveUp != 1 {
+			t.Fatalf("%s rules.conditions[].group = %+v, want optional recursive object (RecursiveUp=1)", field, group)
+		}
+	}
+
+	for _, field := range []string{"savehomeconfig", "savedefaulthometemplate"} {
+		cfg := nestedArgument(t, topLevel(t, field).Arguments, "config")
+		hero := nestedArgument(t, cfg.Fields, "hero")
+		assertRecursiveRules(field+".hero", nestedArgument(t, hero.Fields, "source"))
+		shelves := nestedArgument(t, cfg.Fields, "shelves")
+		if shelves.Elem == nil {
+			t.Fatalf("%s shelves missing elem", field)
+		}
+		assertRecursiveRules(field+".shelves", nestedArgument(t, shelves.Elem.Fields, "source"))
+	}
+
+	shelf := nestedArgument(t, topLevel(t, "previewhomeshelf").Arguments, "shelf")
+	assertRecursiveRules("previewhomeshelf.shelf", nestedArgument(t, shelf.Fields, "source"))
+}
+
+func TestFieldArgumentRegistryNodeInvariants(t *testing.T) {
+	var check func(field string, args []NestedArgument, ancestors []NestedArgument, checkOrder bool)
+	check = func(field string, args []NestedArgument, ancestors []NestedArgument, checkOrder bool) {
+		if checkOrder && !slices.IsSortedFunc(args, func(a, b NestedArgument) int { return strings.Compare(a.Name, b.Name) }) {
+			t.Errorf("%s nested argument nodes not sorted: %v", field, argumentNames(args))
+		}
+		for _, arg := range args {
+			if !validArgumentKind(arg.Kind) {
+				t.Errorf("%s argument %q has invalid kind %q", field, arg.Name, arg.Kind)
+			}
+			if !slices.IsSorted(arg.Enum) {
+				t.Errorf("%s argument %q enum not sorted: %v", field, arg.Name, arg.Enum)
+			}
+			if !slices.IsSorted(arg.Prefixes) {
+				t.Errorf("%s argument %q prefixes not sorted: %v", field, arg.Name, arg.Prefixes)
+			}
+			if arg.Recursive && (arg.RecursiveUp < 0 || arg.RecursiveUp >= len(ancestors)) {
+				t.Errorf("%s argument %q has invalid recursive target", field, arg.Name)
+			}
+			next := ancestors
+			if arg.Kind == "object" && len(arg.Fields) > 0 {
+				next = append(slices.Clone(ancestors), arg)
+			}
+			if arg.Elem != nil {
+				check(field, []NestedArgument{*arg.Elem}, next, true)
+			}
+			check(field, arg.AnyOf, next, true)
+			check(field, arg.Fields, next, true)
+		}
+	}
+	for field, args := range fieldArgumentRegistry {
+		check(field, args, nil, false)
 	}
 }

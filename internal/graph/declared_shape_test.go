@@ -59,3 +59,107 @@ func TestDeclaredSelectionsStillRun(t *testing.T) {
 		t.Fatalf("errors = %#v; want declared selections accepted", resp.Errors)
 	}
 }
+
+// TestUndeclaredMapAndRecursiveInputsAreRefused covers CORE-0691: map-valued
+// inputs (fieldFilters), recursive input objects (SmartRuleGroup in
+// saveHomeConfig/previewHomeShelf), and WireShaper-declared result types
+// (plugins) all fail closed on undeclared keys while admitting valid inputs.
+func TestUndeclaredMapAndRecursiveInputsAreRefused(t *testing.T) {
+	handler := newTestHandler(t)
+
+	// Map of union: undeclared field in range object fails closed.
+	badMapQuery := `query { sourceItems(kind: "all-items", fieldFilters: {score: {gte: 1, bogus: 2}}) { id } }`
+	requireSingleInvalid(t,
+		decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, badMapQuery, nil).Body.Bytes()),
+		`undeclared input field "bogus" in argument "fieldFilters.score" on field "sourceItems"`,
+	)
+
+	// Valid map of union passes validation.
+	goodMapQuery := `query { sourceItems(kind: "all-items", fieldFilters: {phase: "flight", score: {gte: 4, lte: 5}}) { id } }`
+	if resp := decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, goodMapQuery, nil).Body.Bytes()); len(resp.Errors) != 0 {
+		t.Fatalf("valid fieldFilters errors = %#v", resp.Errors)
+	}
+
+	// Recursive input (SmartRuleGroup): undeclared field at depth 2 inside group is refused.
+	badRecursiveQuery := `mutation Save($config: HomeConfigInput!) { saveHomeConfig(config: $config) { customized } }`
+	badRecursiveVars := map[string]any{
+		"config": map[string]any{
+			"version": 1,
+			"hero":    map[string]any{"enabled": false, "mode": "auto"},
+			"shelves": []any{
+				map[string]any{
+					"id":            "hs_1",
+					"title":         "Nested",
+					"hidden":        false,
+					"hideWhenEmpty": false,
+					"display":       map[string]any{"style": "grid", "artworkSlot": "poster", "limit": 10},
+					"source": map[string]any{
+						"type": "rules",
+						"rules": map[string]any{
+							"match": "all",
+							"conditions": []any{
+								map[string]any{
+									"group": map[string]any{
+										"match": "any",
+										"conditions": []any{
+											map[string]any{"field": "year", "op": "gte", "value": 2020, "bogusLeaf": true},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	requireSingleInvalid(t,
+		decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, badRecursiveQuery, badRecursiveVars).Body.Bytes()),
+		`undeclared input field "bogusLeaf" in argument "config.shelves.source.rules.conditions.group.conditions" on field "saveHomeConfig"`,
+	)
+
+	// Valid recursive SmartRuleGroup passes strict validation.
+	goodRecursiveVars := map[string]any{
+		"config": map[string]any{
+			"version": 1,
+			"hero":    map[string]any{"enabled": false, "mode": "auto"},
+			"shelves": []any{
+				map[string]any{
+					"id":            "hs_1",
+					"title":         "Nested",
+					"hidden":        false,
+					"hideWhenEmpty": false,
+					"display":       map[string]any{"style": "grid", "artworkSlot": "poster", "limit": 10},
+					"source": map[string]any{
+						"type": "rules",
+						"rules": map[string]any{
+							"match": "all",
+							"conditions": []any{
+								map[string]any{
+									"group": map[string]any{
+										"match": "any",
+										"conditions": []any{
+											map[string]any{"field": "watched", "op": "isFalse"},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	if resp := decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, badRecursiveQuery, goodRecursiveVars).Body.Bytes()); len(resp.Errors) != 0 {
+		t.Fatalf("valid recursive saveHomeConfig errors = %#v", resp.Errors)
+	}
+
+	// Marshaler-backed WireShaper result type (plugins): Open remains true so
+	// existing case-insensitive / custom-marshaled selections continue to pass.
+	if resp := decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, `query { plugins { id libraryDefaults { Icon Restricted } } }`, nil).Body.Bytes()); len(resp.Errors) != 0 {
+		t.Fatalf("valid plugins.libraryDefaults errors = %#v", resp.Errors)
+	}
+	if resp := decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, `query { plugins { id libraryDefaults { restricted } } }`, nil).Body.Bytes()); len(resp.Errors) != 0 {
+		t.Fatalf("open marshaler plugins.libraryDefaults errors = %#v", resp.Errors)
+	}
+}

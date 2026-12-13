@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -571,7 +572,7 @@ func TestFieldArgumentRegistryCoversResolverReads(t *testing.T) {
 		wire := map[string]bool{}
 		for _, arg := range fieldArguments[field] {
 			wire[arg.Name] = true
-			if got, ok := listed[arg.Name]; !ok || got.Kind != arg.Kind || got.Optional != arg.Optional {
+			if got, ok := listed[arg.Name]; !ok || !reflect.DeepEqual(got, arg) {
 				t.Errorf("fieldArgumentRegistry[%q] drops or changes wire argument %q", field, arg.Name)
 			}
 		}
