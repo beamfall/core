@@ -156,6 +156,33 @@ export function formatRemainingTime(currentSeconds: number, durationSeconds: num
   return `-${formatClockTime(Math.max(0, duration - elapsed))}`;
 }
 
+/**
+ * scrubberPosition is the one source the scrubber's fill, thumb value and both
+ * time labels read (CORE-4510): the position clamped into [0, duration], so a
+ * position past a shrinking or not-yet-known duration cannot make the labels
+ * and the bar disagree.
+ */
+export interface ScrubberPosition {
+  seconds: number;
+  percent: number;
+  elapsedLabel: string;
+  remainingLabel: string;
+}
+
+export function scrubberPosition(
+  positionSeconds: number,
+  durationSeconds: number,
+): ScrubberPosition {
+  const duration = Math.max(0, finiteNumber(durationSeconds));
+  const seconds = Math.min(Math.max(0, finiteNumber(positionSeconds)), duration);
+  return {
+    seconds,
+    percent: duration > 0 ? (seconds / duration) * 100 : 0,
+    elapsedLabel: formatClockTime(seconds),
+    remainingLabel: formatRemainingTime(seconds, duration),
+  };
+}
+
 /** The catalog lookup the spoken time is built from (useT's signature). */
 export type TransportTranslate = (
   key: StringKey,
