@@ -1,11 +1,16 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ComponentProps, createRef, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { type Locale, STRINGS } from "@/strings";
 import { PlayerTransport } from "./PlayerTransport";
+import {
+  INFO_OVERLAY_MS,
+  INFO_OVERLAY_STORAGE_KEY,
+  savePlaybackInfoOverlayEnabled,
+} from "./playbackInfoOverlay";
 import { getTrackChangeMotion, resetTrackChangeMotionForTest } from "./trackChangeMotion";
 import type { PlayerState } from "./usePlayer";
 import { resetWaveformCache } from "./useWaveform";
@@ -1153,5 +1158,154 @@ describe("PlayerTransport settings rows follow the media", () => {
     const dialog = screen.getByRole("dialog", { name: STRINGS.en.playbackSettings });
     expect(within(dialog).getByText(STRINGS.en.subtitles)).toBeInTheDocument();
     expect(within(dialog).getByText(STRINGS.en.quality)).toBeInTheDocument();
+describe("PlayerTransport start playback-info overlay and reload action (CORE-4551, CORE-4553)", () => {
+  const videoInfo: PlayerState["info"] = {
+    mediaClass: "video",
+    decision: "direct-play",
+    sourceVideo: { resolution: "4K", hdr: "hdr10" },
+    audioTracks: [{ streamIndex: 1, codec: "aac", channels: 6, selected: true }],
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    window.localStorage.clear();
+  });
+
+  it("shows the brief playback-info overlay on first playing, hides after 3s, and shows again after reload", () => {
+    vi.useFakeTimers();
+    const view = render(<Harness playerState={{ ...state, info: videoInfo }} />);
+    const video = screen.getByTestId("video") as HTMLVideoElement;
+    const stage = screen.getByTestId("stage");
+
+    expect(
+      screen.queryByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).not.toBeInTheDocument();
+
+    fireEvent(video, new Event("playing"));
+    const overlay = screen.getByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel });
+    expect(overlay).toHaveTextContent("4K · HDR10 · AAC 5.1 · Direct play");
+    expect(stage).toContainElement(overlay);
+
+    act(() => {
+      vi.advanceTimersByTime(INFO_OVERLAY_MS - 1);
+    });
+    expect(
+      screen.getByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(
+      screen.queryByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).not.toBeInTheDocument();
+
+    // Resuming the same loaded item does not show the overlay again.
+    fireEvent(video, new Event("playing"));
+    expect(
+      screen.queryByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).not.toBeInTheDocument();
+
+    // Reloading replaces playback-info, so the next playing event shows it again.
+    const reloadedInfo: PlayerState["info"] = {
+      mediaClass: "video",
+      decision: "transcode",
+      sourceVideo: { resolution: "1080p" },
+      audioTracks: [{ streamIndex: 1, codec: "aac", channels: 2, selected: true }],
+    };
+    view.rerender(<Harness playerState={{ ...state, info: null }} />);
+    view.rerender(<Harness playerState={{ ...state, info: reloadedInfo }} />);
+    fireEvent(video, new Event("playing"));
+    expect(
+      screen.getByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).toHaveTextContent("1080p · AAC Stereo · Transcode");
+  });
+
+  it("hides the overlay when the setting is turned off and suppresses future loads", () => {
+    vi.useFakeTimers();
+    render(<Harness playerState={{ ...state, info: videoInfo }} />);
+    const video = screen.getByTestId("video") as HTMLVideoElement;
+
+    fireEvent(video, new Event("playing"));
+    expect(
+      screen.getByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const setting = screen.getByRole("combobox", { name: STRINGS.en.playbackInfoSetting });
+    expect(setting).toHaveValue("on");
+
+    fireEvent.change(setting, { target: { value: "off" } });
+    expect(window.localStorage.getItem(INFO_OVERLAY_STORAGE_KEY)).toBe("off");
+    expect(
+      screen.queryByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show the overlay when the device setting starts off or on audio-only items", () => {
+    savePlaybackInfoOverlayEnabled(false);
+    const offView = render(<Harness playerState={{ ...state, info: videoInfo }} />);
+    fireEvent(screen.getByTestId("video"), new Event("playing"));
+    expect(
+      screen.queryByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).not.toBeInTheDocument();
+    offView.unmount();
+
+    savePlaybackInfoOverlayEnabled(true);
+    render(
+      <Harness
+        playerState={{
+          ...state,
+          info: {
+            mediaClass: "audio",
+            decision: "direct-play",
+            audioTracks: [{ streamIndex: 1, codec: "flac", channels: 2, selected: true }],
+          },
+        }}
+      />,
+    );
+    fireEvent(screen.getByTestId("video"), new Event("playing"));
+    expect(
+      screen.queryByRole("status", { name: STRINGS.en.playbackInfoOverlayLabel }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers Reload this stream in settings, closes the sheet, and calls onRenegotiate (CORE-4553)", async () => {
+    const user = userEvent.setup();
+    const onRenegotiate = vi.fn();
+    render(<Harness extra={{ onRenegotiate }} playerState={{ ...state, info: videoInfo }} />);
+    const video = screen.getByTestId("video") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const reload = screen.getByRole("button", { name: STRINGS.en.reloadStream });
+    await user.click(reload);
+
+    expect(onRenegotiate).toHaveBeenCalledOnce();
+    expect(onRenegotiate).toHaveBeenCalledWith({ paused: false });
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+  });
+
+  it("hides Reload this stream when onRenegotiate is not provided and shows it for audio", async () => {
+    const user = userEvent.setup();
+    const withoutCallback = render(<Harness playerState={{ ...state, info: videoInfo }} />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByRole("button", { name: STRINGS.en.reloadStream })).not.toBeInTheDocument();
+    withoutCallback.unmount();
+
+    const onRenegotiate = vi.fn();
+    render(
+      <Harness
+        extra={{ onRenegotiate }}
+        playerState={{ ...state, info: { mediaClass: "audio" } }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: STRINGS.en.reloadStream }));
+    expect(onRenegotiate).toHaveBeenCalledOnce();
   });
 });
