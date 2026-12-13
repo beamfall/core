@@ -994,3 +994,24 @@ func TestContainerLeavesReadsOnlyTheRequestedSeason(t *testing.T) {
 		}
 	}
 }
+
+// A locked ceiling must not list over-ceiling items: the catalog has no
+// locked-item state, so the browse filter would expose them (CORE-4554).
+func TestJellyfinCatalogHidesOverCeilingItemsInLockedMode(t *testing.T) {
+	f := newCatalogFixture(t)
+	if err := f.st.UpsertMediaFields(t.Context(), f.single, []store.MediaField{{Name: "certification", Type: store.EntityFieldText, Text: "high"}}); err != nil {
+		t.Fatal(err)
+	}
+	scope := auth.Scope{AllLibraries: true, Certification: []store.CertificationConstraint{{PluginID: catalogPlugin, Allowed: []string{"low"}, Locked: true}}}
+	libraries, filter, err := f.handler.catalogLibraries(t.Context(), scope)
+	if err != nil || len(libraries) != 1 {
+		t.Fatalf("catalog libraries = %v, %v", libraries, err)
+	}
+	index, err := f.handler.libraryIndex(t.Context(), filter, libraries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index.byID[string(f.single)] != nil {
+		t.Fatal("a locked ceiling still lists an over-ceiling item in the Jellyfin catalog")
+	}
+}

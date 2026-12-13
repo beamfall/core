@@ -194,7 +194,9 @@ func (x *catalogIndex) markAbsent(ids []string) {
 // Reveal whose plugin maps their scope to a collection type. Encrypted and
 // sealed Libraries are never listed.
 func (h *Handler) catalogLibraries(ctx context.Context, scope auth.Scope) ([]catalogLibrary, store.LibraryFilter, error) {
-	filter := scope.LibraryFilter()
+	// The catalog carries no locked-item state, so it hides over-ceiling items
+	// in locked mode too (CORE-4554): PlaybackFilter, not LibraryFilter.
+	filter := scope.PlaybackFilter()
 	filter.Revealed = false
 	if h.store == nil || h.eligible == nil {
 		return nil, filter, nil

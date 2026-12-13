@@ -131,7 +131,7 @@ func (s *Service) CreateOffer(ctx context.Context, scope auth.Scope, req OfferRe
 			return OfferResponse{}, ErrInvalidRequest
 		}
 	}
-	media, err := s.store.Media(ctx, mediaID, scope.LibraryFilter())
+	media, err := s.store.Media(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
 		return OfferResponse{}, ErrMediaUnavailable
 	}
@@ -210,10 +210,10 @@ func (s *Service) ClaimOffer(ctx context.Context, scope auth.Scope, req ClaimReq
 	if sourceScope.DeviceID != offer.SourceDeviceID || sourceScope.ProfileID != offer.SourceProfileID {
 		return ClaimResponse{}, ErrInvalidToken
 	}
-	if _, err := s.store.Media(ctx, offer.MediaID, sourceScope.LibraryFilter()); err != nil {
+	if _, err := s.store.Media(ctx, offer.MediaID, sourceScope.PlaybackFilter()); err != nil {
 		return ClaimResponse{}, ErrInvalidToken
 	}
-	if _, err := s.store.Media(ctx, offer.MediaID, scope.LibraryFilter()); err != nil {
+	if _, err := s.store.Media(ctx, offer.MediaID, scope.PlaybackFilter()); err != nil {
 		return ClaimResponse{}, ErrInvalidToken
 	}
 	consumed, err := s.store.ConsumeBeamHandoffOffer(ctx, hash, now)

@@ -260,7 +260,7 @@ func (s *Server) v1LibraryMedia(w http.ResponseWriter, r *http.Request) {
 	// SourceItems applies the reveal filter and scopes to the named Library; a
 	// Library outside the key's grants (or restricted and unrevealed) yields an
 	// empty feed, never an error — hidden and missing stay indistinguishable.
-	items, err := s.v1.SourceItems(r.Context(), scope.LibraryFilter(), store.SourceQuery{
+	items, err := s.v1.SourceItems(r.Context(), scope.PlaybackFilter(), store.SourceQuery{
 		Kind:      "all-items",
 		LibraryID: libraryID,
 		Limit:     page.limit + 1,
@@ -281,7 +281,7 @@ func (s *Server) v1LibraryMedia(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		ids[i] = item.ID
 	}
-	details, err := s.v1.VisibleMediaBatch(r.Context(), ids, scope.LibraryFilter())
+	details, err := s.v1.VisibleMediaBatch(r.Context(), ids, scope.PlaybackFilter())
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "catalog read failed", err)
 		return
@@ -324,7 +324,7 @@ func (s *Server) v1Media(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
 		return
 	}
-	media, err := s.v1.Media(r.Context(), mediaID, scope.LibraryFilter())
+	media, err := s.v1.Media(r.Context(), mediaID, scope.PlaybackFilter())
 	if errors.Is(err, store.ValidationError("media not found")) {
 		// Media resolves a hidden or unknown id to the same not-found, so the
 		// detail read is never an existence oracle for Media the key cannot see.
@@ -437,7 +437,7 @@ func (s *Server) v1MediaByExternalID(w http.ResponseWriter, r *http.Request) {
 // writeV1MediaLookup answers a lookup with the Media among ids the caller can
 // see, at most v1ExternalIDLookupLimit, each with its external identifiers.
 func (s *Server) writeV1MediaLookup(w http.ResponseWriter, r *http.Request, scope auth.Scope, ids []store.MediaID) {
-	visible, err := s.v1.VisibleMediaBatch(r.Context(), ids, scope.LibraryFilter())
+	visible, err := s.v1.VisibleMediaBatch(r.Context(), ids, scope.PlaybackFilter())
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "catalog read failed", err)
 		return
@@ -559,7 +559,7 @@ func (s *Server) v1Availability(w http.ResponseWriter, r *http.Request) {
 		resp.Status = v1AvailabilityPartial
 	}
 	listed := present[:min(len(present), v1AvailabilityMediaLimit)]
-	visible, err := s.v1.VisibleMediaBatch(r.Context(), listed, scope.LibraryFilter())
+	visible, err := s.v1.VisibleMediaBatch(r.Context(), listed, scope.PlaybackFilter())
 	if err != nil {
 		writeV1CatalogReadError(w, r, err)
 		return
