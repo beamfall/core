@@ -483,7 +483,8 @@ test.describe("manage", () => {
     await expect(
       page
         .getByText("No unmatched records.")
-        .or(page.getByRole("button", { name: /^Hide/ }).first()),
+        .or(page.getByRole("button", { name: /^Hide/ }).first())
+        .first(),
     ).toBeVisible();
     expect(errors, errors.join("\n")).toEqual([]);
   });

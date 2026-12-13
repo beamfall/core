@@ -1,3 +1,5 @@
+import { ADMIN_PASSWORD } from "./lib/harness";
+import { harnessState } from "./lib/spec";
 import { expect, test } from "./lib/test";
 
 // CORE-4051: the Unmatched records list filters, moves with j/k, previews a
@@ -99,20 +101,27 @@ test("filters, navigates and bulk-matches unmatched groups", async ({ page }) =>
   });
 
   await page.goto("/web/manage/unmatched");
+  // The queue is an admin read: this browser has no Admin Session, so unlock in place first.
+  await expect(page.getByText("Admin password needed")).toBeVisible();
+  test.skip(!harnessState().adminAvailable, "unlocking needs the harness admin password");
+  await page.locator("#admin-password").fill(ADMIN_PASSWORD);
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
   const list = page.locator("ul[class*='overflow-y-auto']").first();
-  await expect(list.getByRole("button", { name: /Heat/ })).toBeVisible();
-  await expect(page.getByText("Nothing is deleted")).toBeVisible();
+  await expect(list.locator("button[data-group-index]").filter({ hasText: /Heat/ })).toBeVisible();
+  await expect(page.getByText("Nothing is deleted").first()).toBeVisible();
 
   // The reason filter narrows the list to one kind of problem.
   await page.getByRole("combobox", { name: "Reason" }).click();
   await page.getByRole("option", { name: "No result" }).click();
-  await expect(list.getByRole("button", { name: /Birthday 2019/ })).toBeVisible();
-  await expect(list.getByRole("button", { name: /Heat/ })).toHaveCount(0);
+  await expect(list.locator("button[data-group-index]").filter({ hasText: /Home videos/ })).toBeVisible();
+  await expect(list.locator("button[data-group-index]").filter({ hasText: /Heat/ })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Reason" }).click();
   await page.getByRole("option", { name: "All reasons" }).click();
 
   // j moves to the next group and focuses its row.
-  await page.locator("body").press("j");
+  // The select keeps focus after a choice and keeps its keys, so leave it first.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("j");
   await expect(list.locator("button[data-group-index='1']")).toBeFocused();
 
   // Selecting the Heat group and matching shows a preview, then a summary.
@@ -123,5 +132,13 @@ test("filters, navigates and bulk-matches unmatched groups", async ({ page }) =>
   await preview.getByRole("button", { name: "Match selected" }).click();
   await expect(page.getByText("Matched 2 of 2.")).toBeVisible();
   expect(matched.sort()).toEqual(["heat-1", "heat-2"]);
-  await expect(list.getByRole("button", { name: /Heat/ })).toHaveCount(0);
+  await expect(list.locator("button[data-group-index]").filter({ hasText: /Heat/ })).toHaveCount(0);
+});
+
+// The Admin Session lives server-side on this browser's session row; end it so later specs start locked.
+test.afterEach(async ({ page }) => {
+  await page.request.post("/api/graphql", {
+    headers: { "X-Beamfall-Csrf": "1" },
+    data: { query: "mutation { endAdminSession { active } }" },
+  });
 });
