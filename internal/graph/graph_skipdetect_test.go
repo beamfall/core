@@ -293,3 +293,29 @@ func TestCreateMarkerMutationCannotAuthorAdKind(t *testing.T) {
 		t.Fatalf("createMarker intro errors = %#v", errs)
 	}
 }
+
+// TestSetSkipDetectionEnabledQueuesSweepOnlyWhenTurnedOn: turning detection on
+// queues the sweep at once so markers do not wait for a rescan; turning it off
+// queues nothing.
+func TestSetSkipDetectionEnabledQueuesSweepOnlyWhenTurnedOn(t *testing.T) {
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	sweeps := 0
+	h.skipDetectionSweep = func(context.Context) { sweeps++ }
+	openManagerAdminSession(t, st)
+	body := func(enabled string) string {
+		return `{"query":"mutation S($libraryID:String!,$enabled:Boolean!){ setSkipDetectionEnabled(libraryID:$libraryID,enabled:$enabled){ enabled } }","variables":{"libraryID":"library-local","enabled":` + enabled + `}}`
+	}
+	if _, errs := post(t, h, body("true"), authorizeManager); len(errs) != 0 {
+		t.Fatalf("enable errors = %#v", errs)
+	}
+	if sweeps != 1 {
+		t.Fatalf("sweeps after enable = %d, want 1", sweeps)
+	}
+	if _, errs := post(t, h, body("false"), authorizeManager); len(errs) != 0 {
+		t.Fatalf("disable errors = %#v", errs)
+	}
+	if sweeps != 1 {
+		t.Fatalf("sweeps after disable = %d, want still 1", sweeps)
+	}
+}

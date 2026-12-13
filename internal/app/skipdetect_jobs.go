@@ -185,3 +185,9 @@ func (s *skipDetectionJobs) enqueue(ctx context.Context, triggerID string) {
 func (s *skipDetectionJobs) enqueueBoot(ctx context.Context) {
 	s.enqueue(ctx, "boot:"+strconv.FormatInt(time.Now().UTC().UnixNano(), 10))
 }
+
+// enqueueToggle arms detection when an operator turns a Library's toggle on, so
+// markers appear without waiting for the next scan.
+func (s *skipDetectionJobs) enqueueToggle(ctx context.Context) {
+	s.enqueue(ctx, "toggle:"+strconv.FormatInt(time.Now().UTC().UnixNano(), 10))
+}

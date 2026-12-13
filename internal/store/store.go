@@ -5604,6 +5604,15 @@ func (s *Store) createLibraryWithRoots(ctx context.Context, title string, restri
 		boolToInt(schedule.Enabled), boolToInt(schedule.Orphaned), timeToMillis(schedule.LastCompletedEnqueue)); err != nil {
 		return Library{}, err
 	}
+	// A new Library opts into skip-segment detection (CORE-3080); Libraries that
+	// already exist keep whatever they stored. DetectForMedia no-ops on non-video
+	// Media, so the toggle costs nothing in a music or photo Library.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO server_config(key, value, updated_at_ms) VALUES (?, '1', ?)
+		ON CONFLICT(key) DO NOTHING`,
+		skipDetectionLibraryKey(id), timeToMillis(time.Now().UTC())); err != nil {
+		return Library{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Library{}, err
 	}

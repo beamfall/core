@@ -1659,6 +1659,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		RemoteArtwork:                remoteArtwork,
 		PrePlayPolicy:                activePrePlayPolicy(executablePlugins, hooks.PrePlayPolicy, st),
 		AssetSweep:                   func(ctx context.Context) { enqueueAssetSweep(ctx, st, logger, jobWake) },
+		SkipDetectionSweep:           skipDetection.enqueueToggle,
 		SonicAnalysisAvailable:       assetService.SonicAnalysisActive,
 		SonicAnalysisSweep:           func(ctx context.Context) { enqueueSonicSweep(ctx, st, logger, jobWake) },
 		SubscriptionSecrets:          secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},

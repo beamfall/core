@@ -32,8 +32,8 @@ func importVideo(t *testing.T, st *store.Store, title string) store.MediaID {
 	return media.ID
 }
 
-// TestSkipDetectionToggleDefaultOff verifies the per-Library toggle defaults
-// OFF and round-trips through the server_config-backed store helper (no
+// TestSkipDetectionToggleDefaultOff verifies the per-Library toggle stays OFF
+// for a Library that already exists and round-trips through the server_config-backed store helper (no
 // migration, no new column).
 func TestSkipDetectionToggleDefaultOff(t *testing.T) {
 	ctx := context.Background()
@@ -57,6 +57,24 @@ func TestSkipDetectionToggleDefaultOff(t *testing.T) {
 	}
 	if err := st.SetSkipDetectionEnabled(ctx, "library-missing", true, time.Now().UTC()); err == nil {
 		t.Fatal("enabling an unknown Library should error")
+	}
+}
+
+// TestNewLibraryOptsIntoSkipDetection: a Library created now starts with
+// detection on (CORE-3080), while the existing seeded Library keeps its stored
+// OFF setting.
+func TestNewLibraryOptsIntoSkipDetection(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	lib, err := st.CreateLibrary(ctx, "Fresh Shows", false, "", "profile-default")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, lib.ID); err != nil || !on {
+		t.Fatalf("new library detection = %v, %v; want on", on, err)
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
+		t.Fatalf("existing library detection = %v, %v; want off", on, err)
 	}
 }
 

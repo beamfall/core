@@ -483,6 +483,7 @@ type Options struct {
 	RemoteArtwork                RemoteArtworkRegistrar
 	PrePlayPolicy                PrePlayPolicy
 	AssetSweep                   func(context.Context)
+	SkipDetectionSweep           func(context.Context) // queues the detection sweep when a Library's toggle turns on
 	SonicAnalysisAvailable       func() bool
 	SonicAnalysisSweep           func(context.Context)
 	SubscriptionSecrets          SubscriptionSecretStore
@@ -616,6 +617,9 @@ type Handler struct {
 	// (ADR-0033 §4: thumbnails are generated when a Marker is created or its
 	// timestamp edited). Nil (the default) disables.
 	assetSweep func(context.Context)
+	// skipDetectionSweep queues the detection sweep when the per-Library
+	// toggle is turned on. Nil (the default) disables.
+	skipDetectionSweep func(context.Context)
 	// sonicAnalysisAvailable and sonicAnalysisSweep back the per-Library
 	// sonic-analysis toggle (graph_sonic.go). Nil reports analysis
 	// unavailable and refuses turning the toggle on.
@@ -1143,6 +1147,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.remoteArtwork = o.RemoteArtwork
 	h.prePlayPolicy = o.PrePlayPolicy
 	h.assetSweep = o.AssetSweep
+	h.skipDetectionSweep = o.SkipDetectionSweep
 	h.sonicAnalysisAvailable = o.SonicAnalysisAvailable
 	h.sonicAnalysisSweep = o.SonicAnalysisSweep
 	h.subscriptionSecrets = o.SubscriptionSecrets
