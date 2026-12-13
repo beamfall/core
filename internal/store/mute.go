@@ -618,7 +618,7 @@ func entityDescendants(ctx context.Context, relations *sql.DB, seeds []string) (
 		for rows.Next() {
 			var child string
 			if err := rows.Scan(&child); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			if _, ok := visited[child]; !ok {
@@ -627,10 +627,10 @@ func entityDescendants(ctx context.Context, relations *sql.DB, seeds []string) (
 			}
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 		frontier = next
 	}
 	return visited, nil
@@ -677,7 +677,7 @@ func entitiesRelatingMedia(ctx context.Context, relations *sql.DB, media []Media
 			var mediaID MediaID
 			var entityID string
 			if err := rows.Scan(&mediaID, &entityID); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			set := out[mediaID]
@@ -688,10 +688,10 @@ func entitiesRelatingMedia(ctx context.Context, relations *sql.DB, media []Media
 			set[entityID] = struct{}{}
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return out, nil
 }
@@ -728,16 +728,16 @@ func (s *Store) positiveSignalMediaLocked(ctx context.Context, profileID Profile
 		for favRows.Next() {
 			var id MediaID
 			if err := favRows.Scan(&id); err != nil {
-				favRows.Close()
+				_ = favRows.Close()
 				return nil, err
 			}
 			out[id] = true
 		}
 		if err := favRows.Err(); err != nil {
-			favRows.Close()
+			_ = favRows.Close()
 			return nil, err
 		}
-		favRows.Close()
+		_ = favRows.Close()
 
 		cwArgs := make([]any, 0, len(chunk)+2)
 		cwArgs = append(cwArgs, profileID, resumeFloorSeconds)
@@ -755,16 +755,16 @@ func (s *Store) positiveSignalMediaLocked(ctx context.Context, profileID Profile
 		for cwRows.Next() {
 			var id MediaID
 			if err := cwRows.Scan(&id); err != nil {
-				cwRows.Close()
+				_ = cwRows.Close()
 				return nil, err
 			}
 			out[id] = true
 		}
 		if err := cwRows.Err(); err != nil {
-			cwRows.Close()
+			_ = cwRows.Close()
 			return nil, err
 		}
-		cwRows.Close()
+		_ = cwRows.Close()
 	}
 	return out, nil
 }

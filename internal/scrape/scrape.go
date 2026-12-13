@@ -1684,7 +1684,7 @@ func (e *Engine) requestWithRetry(ctx context.Context, req *http.Request, do fun
 		if !retryableStatus(resp.StatusCode, retryAfter) {
 			return resp, nil
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		wait := retryBackoff(attempt)
 		if parsed, ok := parseRetryAfter(retryAfter, e.clock.Now()); ok {
 			wait = parsed

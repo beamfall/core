@@ -134,6 +134,8 @@ For a platform walkthrough, see the [install guides](docs/operations/install/REA
 macOS, Unraid, and Windows through WSL2. For local development, `make dev-run`
 starts a server on `http://127.0.0.1:8090` with a throwaway data directory and a fixed dev admin
 password (see the [`Makefile`](Makefile)).
+With `serve --seed development`, profile `profile-default` is the owner, so the admin password signs in
+at `/web/enroll` and `beamfall pairing-code` works; if an owner already exists, it is left as is.
 
 <details>
 <summary><strong>Command-line reference</strong></summary>

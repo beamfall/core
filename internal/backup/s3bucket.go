@@ -84,7 +84,7 @@ func (s *S3Bucket) Put(ctx context.Context, key string, r io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("backup/s3: PUT %q: %w", key, err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusCreated {
 		return fmt.Errorf("backup/s3: PUT %q: unexpected status %d", key, resp.StatusCode)
 	}
@@ -106,11 +106,11 @@ func (s *S3Bucket) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("backup/s3: GET %q: %w", key, err)
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, ErrNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("backup/s3: GET %q: unexpected status %d", key, resp.StatusCode)
 	}
 	return resp.Body, nil
@@ -129,7 +129,7 @@ func (s *S3Bucket) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return fmt.Errorf("backup/s3: DELETE %q: %w", key, err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusOK {
 		return nil
 	}
@@ -158,11 +158,11 @@ func (s *S3Bucket) List(ctx context.Context, prefix string) ([]string, error) {
 			return nil, fmt.Errorf("backup/s3: LIST %q: %w", prefix, err)
 		}
 		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return nil, fmt.Errorf("backup/s3: LIST %q: unexpected status %d", prefix, resp.StatusCode)
 		}
 		body, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("backup/s3: LIST %q: read body: %w", prefix, readErr)
 		}

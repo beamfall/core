@@ -771,6 +771,8 @@ func (s *Server) v1PlaybackControl(w http.ResponseWriter, r *http.Request) {
 
 	session, err := s.v1.Session(r.Context(), sessionID)
 	if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+		// Only a missing row is "not found": a failed read must not tell the
+		// caller the session is gone.
 		writeErrorCause(w, r, http.StatusInternalServerError, "session read failed", err)
 		return
 	}

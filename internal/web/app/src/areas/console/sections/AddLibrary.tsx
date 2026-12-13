@@ -219,7 +219,12 @@ export function AddLibrary({
         const target =
           document.getElementById(setupFieldID(fieldPrefix, field.name, first.index)) ??
           document.getElementById(setupFieldID(fieldPrefix, field.name));
-        target?.focus();
+        // A full list's box is disabled and takes no focus: its fieldset does.
+        if (target instanceof HTMLInputElement && target.disabled) {
+          target.closest("fieldset")?.focus();
+        } else {
+          target?.focus();
+        }
         return;
       }
     };

@@ -293,3 +293,28 @@ func TestCreateMarkerMutationCannotAuthorAdKind(t *testing.T) {
 		t.Fatalf("createMarker intro errors = %#v", errs)
 	}
 }
+
+type skipDetectionToggleObserver struct {
+	LibraryMutationObserver
+	enabled []store.LibraryID
+}
+
+func (o *skipDetectionToggleObserver) SkipDetectionEnabled(_ context.Context, id store.LibraryID) {
+	o.enabled = append(o.enabled, id)
+}
+
+// CORE-3080: turning detection on tells the composition root to queue the
+// skip-detect sweep; turning it off does not.
+func TestSetSkipDetectionEnabledNotifiesObserverOnlyWhenEnabling(t *testing.T) {
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	observer := &skipDetectionToggleObserver{}
+	h.libraryObserver = observer
+	openManagerAdminSession(t, st)
+
+	setSkipDetectionViaMutation(t, h, "library-local", true)
+	setSkipDetectionViaMutation(t, h, "library-local", false)
+	if len(observer.enabled) != 1 || observer.enabled[0] != "library-local" {
+		t.Fatalf("observer notified for %v, want exactly one enable of library-local", observer.enabled)
+	}
+}

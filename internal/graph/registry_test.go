@@ -375,6 +375,7 @@ var originalScopedFields = []string{
 	"endplayback",        // CORE-2305: a closing player ends its live session
 	"restoremanagedpath", // WEB-5C (ADR-0061): manager-scoped managed file/folder restore
 	"restorecollection",
+	"restoresmartcollection",
 	"restoremedia",
 	"restoremarker",
 	"restoretag",

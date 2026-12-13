@@ -155,6 +155,22 @@ describe("SetupWizard folder picker", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read that folder.");
   });
 
+  it("lets the owner skip the first Library and leave setup (CORE-4048)", async () => {
+    const user = userEvent.setup();
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    try {
+      renderSetupWizard();
+      await screen.findByRole("heading", { name: "Create your first Library" });
+      await user.click(screen.getByRole("button", { name: /^Skip, add a Library later/ }));
+
+      expect(assign).toHaveBeenCalled();
+      expect(mocks.createFirstLibrary).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("puts the caret in an empty root field when Continue is pressed", async () => {
     const user = userEvent.setup();
     renderSetupWizard();

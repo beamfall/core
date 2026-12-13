@@ -616,16 +616,16 @@ func mediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]MediaField, e
 				}
 			}
 			if err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			fields = append(fields, field)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return fields, nil
 }

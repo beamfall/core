@@ -77,7 +77,7 @@ var encryptedLibraryEvacuations = []encryptedLibraryEvacuationGroup{
 			},
 			{
 				table:   "smart_collection",
-				columns: []string{"id", "library_id", "name", "source_expr", "created_at_ms", "created_by_profile_id", "sort_expr"},
+				columns: []string{"id", "library_id", "name", "source_expr", "created_at_ms", "created_by_profile_id", "sort_expr", "trashed_at_ms"},
 				where:   "library_id = ?",
 			},
 			{

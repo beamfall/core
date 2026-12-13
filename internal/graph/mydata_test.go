@@ -821,7 +821,7 @@ func TestOperatorDeleteProfileDataAdminDeletesManagedFootprint(t *testing.T) {
 	if _, err := st.SavedFilterByID(t.Context(), savedFilter.ID); err == nil {
 		t.Fatal("target saved filter survived operator delete")
 	}
-	if _, err := st.SmartCollectionByID(t.Context(), col.ID); err != nil {
+	if _, err := st.SmartCollectionByID(t.Context(), col.ID, false); err != nil {
 		t.Fatalf("target collection deleted, not disowned: %v", err)
 	}
 	// Bystander (profile-default) engagement untouched.

@@ -141,7 +141,7 @@ func measureCoverageWith(run coverageRunner) (*measurement, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create temp file: %w", err)
 	}
-	tmp.Close()
+	_ = tmp.Close()
 	defer os.Remove(tmp.Name())
 
 	out, err := run(tmp.Name())

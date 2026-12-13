@@ -520,6 +520,7 @@ var resultTypes = map[string]any{
 	"createsmartcollection":              SmartCollectionInfo{},
 	"updatesmartcollection":              SmartCollectionInfo{},
 	"deletesmartcollection":              SmartCollectionInfo{},
+	"restoresmartcollection":             SmartCollectionInfo{},
 	"createchannel":                      ChannelInfo{},
 	"updatechannel":                      ChannelInfo{},
 	"deletechannel":                      ChannelInfo{},

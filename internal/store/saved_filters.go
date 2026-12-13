@@ -52,13 +52,17 @@ type SmartCollection struct {
 	// or legacy Collections, which have no authoring Profile.
 	CreatedByProfile ProfileID
 	CreatedAt        time.Time
+	// TrashedAt is set while the Collection sits in server-side trash
+	// (invariant 5): deleteSmartCollection trashes it and
+	// restoreSmartCollection clears it, keeping name, rules and sort intact.
+	TrashedAt *time.Time
 }
 
 // savedFilterColumns and smartCollectionColumns are the read shapes shared by
 // catalog.db and an Encrypted Library's protected plane (CORE-0769).
 const (
 	savedFilterColumns     = `id, profile_id, library_id, name, filter_json, pinned, created_at_ms`
-	smartCollectionColumns = `id, library_id, name, source_expr, sort_expr, created_at_ms`
+	smartCollectionColumns = `id, library_id, name, source_expr, sort_expr, created_at_ms, trashed_at_ms`
 )
 
 func scanSavedFilter(row rowScanner) (SavedFilter, error) {
@@ -76,10 +80,15 @@ func scanSavedFilter(row rowScanner) (SavedFilter, error) {
 func scanSmartCollection(row rowScanner) (SmartCollection, error) {
 	var c SmartCollection
 	var createdAtMS int64
-	if err := row.Scan(&c.ID, &c.LibraryID, &c.Name, &c.SourceExpr, &c.SortExpr, &createdAtMS); err != nil {
+	var trashedAt sql.NullInt64
+	if err := row.Scan(&c.ID, &c.LibraryID, &c.Name, &c.SourceExpr, &c.SortExpr, &createdAtMS, &trashedAt); err != nil {
 		return SmartCollection{}, err
 	}
 	c.CreatedAt = time.UnixMilli(createdAtMS).UTC()
+	if trashedAt.Valid {
+		t := time.UnixMilli(trashedAt.Int64).UTC()
+		c.TrashedAt = &t
+	}
 	return c, nil
 }
 
@@ -223,10 +232,11 @@ func (s *Store) DeleteSavedFilter(ctx context.Context, id SavedFilterID) (SavedF
 	return f, nil
 }
 
-// SmartCollections returns all SmartCollections for a Library, newest first.
-// An Encrypted Library's smart Collections live in its protected plane; while
-// it is Sealed the list is empty.
-func (s *Store) SmartCollections(ctx context.Context, libraryID LibraryID) ([]SmartCollection, error) {
+// SmartCollections returns the SmartCollections for a Library, newest first.
+// Trashed ones are included only when includeTrashed is set. An Encrypted
+// Library's smart Collections live in its protected plane; while it is Sealed
+// the list is empty.
+func (s *Store) SmartCollections(ctx context.Context, libraryID LibraryID, includeTrashed bool) ([]SmartCollection, error) {
 	if libraryID == "" {
 		return nil, ValidationError("library ID is required")
 	}
@@ -243,10 +253,14 @@ func (s *Store) SmartCollections(ctx context.Context, libraryID LibraryID) ([]Sm
 	if err != nil {
 		return nil, err
 	}
+	where := "library_id = ?"
+	if !includeTrashed {
+		where += " AND trashed_at_ms IS NULL"
+	}
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT `+smartCollectionColumns+`
 		FROM smart_collection
-		WHERE library_id = ?
+		WHERE `+where+`
 		ORDER BY created_at_ms DESC
 	`, libraryID)
 	if err != nil {
@@ -315,9 +329,10 @@ func (s *Store) CreateSmartCollection(ctx context.Context, c SmartCollection, no
 	return c, nil
 }
 
-// SmartCollectionByID fetches a SmartCollection by its ID. Used by the graph
-// layer to check library visibility before deletion.
-func (s *Store) SmartCollectionByID(ctx context.Context, id SmartCollectionID) (SmartCollection, error) {
+// SmartCollectionByID fetches a live SmartCollection by its ID; a trashed one
+// reads as ErrSmartCollectionNotFound unless includeTrash is set. Used by the
+// graph layer to check library visibility before mutation.
+func (s *Store) SmartCollectionByID(ctx context.Context, id SmartCollectionID, includeTrash bool) (SmartCollection, error) {
 	if id == "" {
 		return SmartCollection{}, ValidationError("id is required")
 	}
@@ -326,16 +341,27 @@ func (s *Store) SmartCollectionByID(ctx context.Context, id SmartCollectionID) (
 	if err := s.guardLocked(); err != nil {
 		return SmartCollection{}, err
 	}
-	_, c, err := s.smartCollectionLocked(ctx, id)
+	_, c, err := s.smartCollectionInTrashLocked(ctx, id, includeTrash)
 	return c, err
 }
 
+// smartCollectionLocked resolves a live (untrashed) SmartCollection; every
+// read path (Source resolution, rule checks, updates) goes through it so a
+// trashed Collection behaves as absent. The caller holds s.mu.
 func (s *Store) smartCollectionLocked(ctx context.Context, id SmartCollectionID) (catalogPlane, SmartCollection, error) {
+	return s.smartCollectionInTrashLocked(ctx, id, false)
+}
+
+func (s *Store) smartCollectionInTrashLocked(ctx context.Context, id SmartCollectionID, includeTrash bool) (catalogPlane, SmartCollection, error) {
 	plane, err := s.expressionPlaneLocked(ctx, "smart_collection", string(id), ErrSmartCollectionNotFound)
 	if err != nil {
 		return catalogPlane{}, SmartCollection{}, err
 	}
-	c, err := scanSmartCollection(plane.reader.QueryRowContext(ctx, `SELECT `+smartCollectionColumns+` FROM smart_collection WHERE id = ?`, id))
+	query := `SELECT ` + smartCollectionColumns + ` FROM smart_collection WHERE id = ?`
+	if !includeTrash {
+		query += ` AND trashed_at_ms IS NULL`
+	}
+	c, err := scanSmartCollection(plane.reader.QueryRowContext(ctx, query, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return catalogPlane{}, SmartCollection{}, ErrSmartCollectionNotFound
 	}
@@ -386,8 +412,66 @@ func (s *Store) UpdateSmartCollection(ctx context.Context, c SmartCollection) (S
 	return c, nil
 }
 
-// DeleteSmartCollection removes a SmartCollection by ID and returns the
-// deleted row.
+// TrashSmartCollection moves a live SmartCollection to server-side trash
+// (invariant 5) and returns it. The row, its name and its Source and sort
+// expressions are kept so RestoreSmartCollection can bring it back unchanged.
+func (s *Store) TrashSmartCollection(ctx context.Context, id SmartCollectionID, now time.Time) (SmartCollection, error) {
+	return s.setSmartCollectionTrash(ctx, id, true, now)
+}
+
+// RestoreSmartCollection takes a trashed SmartCollection out of trash and
+// returns it with its name, rules and sort intact.
+func (s *Store) RestoreSmartCollection(ctx context.Context, id SmartCollectionID, now time.Time) (SmartCollection, error) {
+	return s.setSmartCollectionTrash(ctx, id, false, now)
+}
+
+func (s *Store) setSmartCollectionTrash(ctx context.Context, id SmartCollectionID, trashed bool, now time.Time) (SmartCollection, error) {
+	if id == "" {
+		return SmartCollection{}, ValidationError("id is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return SmartCollection{}, err
+	}
+	// Trash only a live row and restore only a trashed one, so a repeat is
+	// reported as not found rather than silently re-stamping the trash time.
+	plane, c, err := s.smartCollectionInTrashLocked(ctx, id, true)
+	if err != nil {
+		return SmartCollection{}, err
+	}
+	if (c.TrashedAt != nil) == trashed {
+		return SmartCollection{}, ErrSmartCollectionNotFound
+	}
+	var trashedAt any
+	c.TrashedAt = nil
+	if trashed {
+		at := now.UTC().Truncate(time.Millisecond)
+		trashedAt = at.UnixMilli()
+		c.TrashedAt = &at
+	}
+	// The expected state rides in the predicate: of two concurrent trashes (or
+	// restores) only one changes the row, and the other reports not found.
+	query := `UPDATE smart_collection SET trashed_at_ms = ? WHERE id = ? AND trashed_at_ms IS NULL`
+	if !trashed {
+		query = `UPDATE smart_collection SET trashed_at_ms = ? WHERE id = ? AND trashed_at_ms IS NOT NULL`
+	}
+	res, err := plane.writer.ExecContext(ctx, query, trashedAt, id)
+	if err != nil {
+		return SmartCollection{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return SmartCollection{}, err
+	} else if n == 0 {
+		return SmartCollection{}, ErrSmartCollectionNotFound
+	}
+	return c, nil
+}
+
+// DeleteSmartCollection permanently removes a SmartCollection by ID, trashed
+// or not, and returns the deleted row. It is not a user-facing delete (those
+// trash through TrashSmartCollection); a Retention rule uses it to drop the
+// Collection it owns when the rule itself is removed.
 func (s *Store) DeleteSmartCollection(ctx context.Context, id SmartCollectionID) (SmartCollection, error) {
 	if id == "" {
 		return SmartCollection{}, ValidationError("id is required")
@@ -397,7 +481,7 @@ func (s *Store) DeleteSmartCollection(ctx context.Context, id SmartCollectionID)
 	if err := s.guardLocked(); err != nil {
 		return SmartCollection{}, err
 	}
-	plane, c, err := s.smartCollectionLocked(ctx, id)
+	plane, c, err := s.smartCollectionInTrashLocked(ctx, id, true)
 	if err != nil {
 		return SmartCollection{}, err
 	}

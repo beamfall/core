@@ -110,6 +110,22 @@ refuses "an unparseable aggregate" verify "$work" --expect-commit "$COMMIT"
 complete "$work"
 refuses "an empty --expect-commit" verify "$work" --expect-commit ""
 
+# 6b) The archive release.sh signs is opened and verified, not just stat'd (CORE-4216).
+complete "$work"; tar -C "$work" -czf "$tmp/good.tar.gz" .
+"$CHECK" verify-archive "$tmp/good.tar.gz" --expect-commit "$COMMIT" >/dev/null || fail "rejected a good archive"
+refuses "an archive bound to another commit" verify-archive "$tmp/good.tar.gz" --expect-commit 2222222222222222222222222222222222222222
+printf 'not a tarball\n' > "$tmp/junk.tar.gz"
+refuses "a malformed archive" verify-archive "$tmp/junk.tar.gz" --expect-commit "$COMMIT"
+refuses "a missing archive" verify-archive "$tmp/absent.tar.gz" --expect-commit "$COMMIT"
+complete "$work"; printf '{"commit": "%s", "result": "FAIL"}\n' "$COMMIT" > "$work/aggregate-result.json"
+tar -C "$work" -czf "$tmp/failed.tar.gz" .
+refuses "a non-PASS archive" verify-archive "$tmp/failed.tar.gz" --expect-commit "$COMMIT"
+complete "$work"; rm -rf "$work/release-gate-web-e2e-evidence"; tar -C "$work" -czf "$tmp/partial.tar.gz" .
+refuses "an archive missing a tier" verify-archive "$tmp/partial.tar.gz" --expect-commit "$COMMIT"
+refuses "an archive verified without a commit" verify-archive "$tmp/good.tar.gz"
+grep -q 'release-gate-evidence.sh" verify-archive' "$ROOT/script/release.sh" \
+  || fail "release.sh must verify the evidence archive before signing"
+
 # 7) The producer must actually run the packages the release obligation names.
 pkgs="$(cd "$ROOT" && go run ./cmd/ioe2e release-packages)"
 for want in ./internal/ioe2e ./internal/backup ./internal/ffmpeg; do

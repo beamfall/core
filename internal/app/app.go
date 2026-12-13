@@ -363,6 +363,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if st.Corruption() != nil {
 		return newDegradedApp(cfg, logger, st), nil
 	}
+	if err := designateDevelopmentSeedOwner(ctx, st, cfg); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	st.SetSnapshotSealer(backupcore.NewDirectorySealer(cfg.DataDir))
 	if err := ensureBackupBootstrap(cfg.DataDir, time.Now().UTC()); err != nil {
 		_ = st.Close()
@@ -1626,7 +1630,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		ArtworkCandidateFetcher:      scrapeEngine,
 		ArtworkCandidateImporter:     artworkService,
 		ScanObserver:                 scanObserverAdapter{service: watcherService},
-		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders},
+		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders, skipDetection: skipDetection},
 		ScheduleUpdater:              scheduleService,
 		JobRunner:                    jobRegistry,
 		PlaybackCache:                graphPlaybackCache,
@@ -5515,6 +5519,18 @@ type libraryMutationObserver struct {
 	wake       *jobWake
 	logger     *slog.Logger
 	liveGuide  liveGuideProviders
+	// skipDetection queues the skip-detect sweep when detection is turned on.
+	skipDetection *skipDetectionJobs
+}
+
+// SkipDetectionEnabled queues the existing skip-detect sweep (and the audio-ad
+// arm when active) at once, so enabling detection on a scanned Library
+// produces markers without a rescan and the job shows in the Console.
+func (o libraryMutationObserver) SkipDetectionEnabled(ctx context.Context, libraryID store.LibraryID) {
+	if o.skipDetection == nil {
+		return
+	}
+	o.skipDetection.enqueue(ctx, "toggle:"+string(libraryID)+":"+strconv.FormatInt(time.Now().UTC().UnixNano(), 10))
 }
 
 func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID store.LibraryID, roots []string) {
@@ -5691,4 +5707,22 @@ func publishCapabilities(ctx context.Context, st *store.Store, srv *server.Serve
 	report := capabilities.CurrentWithOverrides(overrides)
 	srv.SetCapabilities(report.Capabilities)
 	srv.SetSourceOfferURL(report.CorrespondingSourceOfferURL)
+}
+
+// designateDevelopmentSeedOwner makes the development seed's adult Profile the
+// owner when serve seeds the development world and no owner exists yet, so the
+// admin password and pairing codes work out of the box (CORE-1244). The shared
+// seed stays owner-less for tests; an existing owner is never replaced.
+func designateDevelopmentSeedOwner(ctx context.Context, st *store.Store, cfg config.Config) error {
+	if cfg.SeedProfile != string(store.SeedProfileDevelopment) && (cfg.SeedProfile != "" || !cfg.SeedDevelopmentData) {
+		return nil
+	}
+	designated, err := st.OwnerDesignated(ctx)
+	if err != nil || designated {
+		return err
+	}
+	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
+		return fmt.Errorf("designate development seed owner: %w", err)
+	}
+	return nil
 }

@@ -1847,7 +1847,7 @@ func readProfile(ctx context.Context, q sqlReader, id ProfileID) (Profile, error
 	if err := rows.Err(); err != nil {
 		return Profile{}, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	if profile.CertificationCeilings, err = readCertificationCeilings(ctx, q, id); err != nil {
 		return Profile{}, err
 	}

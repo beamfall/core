@@ -231,7 +231,7 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 	var hdr bytes.Buffer
 	hdr.WriteString(bbk1Magic)
 	hdr.WriteByte(version)
-	binary.Write(&hdr, binary.BigEndian, uint16(len(wrappedDEK))) //nolint:errcheck // bytes.Buffer.Write never fails
+	binary.Write(&hdr, binary.BigEndian, uint16(len(wrappedDEK))) //nolint:errcheck,gosec // bytes.Buffer.Write never fails
 	hdr.Write(wrappedDEK)
 
 	// Pipe the header + encrypted stream to the bucket. A goroutine writes to pw;
@@ -271,7 +271,7 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 	}
 	putErr := s.bucket.Put(ctx, bucketKey(backupID), body)
 	// Drain and close the pipe so the goroutine can exit cleanly even if Put failed.
-	pr.CloseWithError(putErr)
+	_ = pr.CloseWithError(putErr)
 	<-done
 
 	if writeErr != nil {

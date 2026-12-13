@@ -27,6 +27,7 @@ type SmartCollectionInfo struct {
 	Name       string `json:"name"`
 	SourceExpr string `json:"sourceExpr"`
 	SortExpr   string `json:"sortExpr"`
+	TrashedAt  string `json:"trashedAt,omitempty"`
 	CreatedAt  string `json:"createdAt,omitempty"`
 }
 
@@ -90,6 +91,7 @@ func smartCollectionInfo(c store.SmartCollection) SmartCollectionInfo {
 		Name:       c.Name,
 		SourceExpr: c.SourceExpr,
 		SortExpr:   c.SortExpr,
+		TrashedAt:  formatOptionalTimePtr(c.TrashedAt),
 		CreatedAt:  formatOptionalTime(c.CreatedAt),
 	}
 }
@@ -233,7 +235,8 @@ func (h *Handler) deleteSavedFilter(ctx context.Context, scope auth.Scope, req r
 	return savedFilterInfo(removed), nil
 }
 
-// smartCollections returns all SmartCollections for a visible Library.
+// smartCollections returns the SmartCollections for a visible Library;
+// trashed ones are listed only with includeTrashed.
 func (h *Handler) smartCollections(ctx context.Context, scope auth.Scope, req request) ([]SmartCollectionInfo, error) {
 	libraryID := trimmedVariable(req, "libraryID")
 	if libraryID == "" {
@@ -246,7 +249,7 @@ func (h *Handler) smartCollections(ctx context.Context, scope auth.Scope, req re
 	if !visible {
 		return nil, clientError("unknown library")
 	}
-	collections, err := h.store.SmartCollections(ctx, store.LibraryID(libraryID))
+	collections, err := h.store.SmartCollections(ctx, store.LibraryID(libraryID), boolVar(req, "includeTrashed"))
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +342,7 @@ func (h *Handler) updateSmartCollection(ctx context.Context, scope auth.Scope, r
 	if id == "" {
 		return SmartCollectionInfo{}, clientError("id is required")
 	}
-	c, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id))
+	c, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id), false)
 	if err != nil {
 		return SmartCollectionInfo{}, clientError("unknown smart collection")
 	}
@@ -362,7 +365,8 @@ func (h *Handler) updateSmartCollection(ctx context.Context, scope auth.Scope, r
 	return smartCollectionInfo(updated), nil
 }
 
-// deleteSmartCollection removes a SmartCollection for a visible Library.
+// deleteSmartCollection moves a SmartCollection of a visible Library to
+// server-side trash (invariant 5); restoreSmartCollection brings it back.
 // Manager role is required (gated in execute dispatch block).
 func (h *Handler) deleteSmartCollection(ctx context.Context, scope auth.Scope, req request) (SmartCollectionInfo, error) {
 	id := trimmedVariable(req, "id")
@@ -370,7 +374,7 @@ func (h *Handler) deleteSmartCollection(ctx context.Context, scope auth.Scope, r
 		return SmartCollectionInfo{}, clientError("id is required")
 	}
 	// Check library visibility before deleting — reveal gate.
-	c, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id))
+	c, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id), false)
 	if err != nil {
 		return SmartCollectionInfo{}, clientError("unknown smart collection")
 	}
@@ -381,7 +385,7 @@ func (h *Handler) deleteSmartCollection(ctx context.Context, scope auth.Scope, r
 	if !visible {
 		return SmartCollectionInfo{}, clientError("unknown smart collection")
 	}
-	removed, err := h.store.DeleteSmartCollection(ctx, store.SmartCollectionID(id))
+	removed, err := h.store.TrashSmartCollection(ctx, store.SmartCollectionID(id), time.Now().UTC())
 	if err != nil {
 		return SmartCollectionInfo{}, clientError("unknown smart collection")
 	}
@@ -389,6 +393,32 @@ func (h *Handler) deleteSmartCollection(ctx context.Context, scope auth.Scope, r
 		return SmartCollectionInfo{}, err
 	}
 	return smartCollectionInfo(removed), nil
+}
+
+// restoreSmartCollection takes a trashed SmartCollection of a visible Library
+// out of trash with its name, rules and sort intact.
+// Manager role is required (gated in execute dispatch block).
+func (h *Handler) restoreSmartCollection(ctx context.Context, scope auth.Scope, req request) (SmartCollectionInfo, error) {
+	id := trimmedVariable(req, "id")
+	if id == "" {
+		return SmartCollectionInfo{}, clientError("id is required")
+	}
+	c, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id), true)
+	if err != nil {
+		return SmartCollectionInfo{}, clientError("unknown smart collection")
+	}
+	visible, err := h.visibleLibrary(ctx, scope, c.LibraryID)
+	if err != nil {
+		return SmartCollectionInfo{}, err
+	}
+	if !visible {
+		return SmartCollectionInfo{}, clientError("unknown smart collection")
+	}
+	restored, err := h.store.RestoreSmartCollection(ctx, store.SmartCollectionID(id), time.Now().UTC())
+	if err != nil {
+		return SmartCollectionInfo{}, clientError("unknown smart collection")
+	}
+	return smartCollectionInfo(restored), nil
 }
 
 func (h *Handler) createCollection(ctx context.Context, scope auth.Scope, req request) (CollectionInfo, error) {

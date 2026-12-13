@@ -1622,7 +1622,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 		}
 		return s.playlistSegment(ctx, key, session, rung, segment, budget)
 	}
-	return s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, false, path, run, budget)
+	return s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, false, path, run, budget, nil)
 }
 
 // playlistSegment resolves the media segment rung's playlist lists at index
@@ -1632,8 +1632,12 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 // segment carries the media before the end.
 func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration) (artifactObservation, error) {
 	first, end := session.encoderSegments(rung, segment)
+	// One identity for the whole request, carrying the full range of a merged
+	// keyframe segment.
+	demand := newSegmentDemand(first, end-1)
+	defer demand.release()
 	if end-first == 1 {
-		artifact, err := s.encoderSegment(ctx, key, session, rung, first, budget)
+		artifact, err := s.encoderSegment(ctx, key, session, rung, first, budget, demand)
 		if err == nil {
 			s.evictBehind(session, rung, segment)
 		}
@@ -1646,7 +1650,7 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 	parts := make([]string, 0, end-first)
 	var firstArtifact artifactObservation
 	for part := first; part < end; part++ {
-		artifact, err := s.encoderSegment(ctx, key, session, rung, part, budget)
+		artifact, err := s.encoderSegment(ctx, key, session, rung, part, budget, demand)
 		if errors.Is(err, ErrSourceEnded) && len(parts) > 0 {
 			break
 		}
@@ -1674,7 +1678,7 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 
 // encoderSegment waits for encoder segment file segment of rung, starting or
 // moving the encoder when the running one will not reach it.
-func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration) (artifactObservation, error) {
+func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration, demand *segmentDemand) (artifactObservation, error) {
 	if s.beyondSourceEnd(session, rung, segment) {
 		return artifactObservation{}, ErrSourceEnded
 	}
@@ -1693,7 +1697,8 @@ func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *
 			return artifactObservation{}, err
 		}
 	}
-	artifact, err := s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, true, path, run, budget)
+	s.noteDemand(demand, session, rung, run)
+	artifact, err := s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, true, path, run, budget, demand)
 	if err != nil {
 		return artifactObservation{}, err
 	}
@@ -1727,7 +1732,7 @@ func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *
 // end of input fails the request at once instead of letting it wait out its
 // budget; an encoder the server stopped (switch, seek, teardown) hands the
 // request to whatever the session runs next (see followRung).
-func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun) (artifactObservation, error) {
+func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, demand *segmentDemand) (artifactObservation, error) {
 	restarts := 0
 	writes := true // run is expected to write path
 	for {
@@ -1773,6 +1778,12 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 			if run, writes, err = s.followRung(ctx, key, session, rung, segment, path); err != nil {
 				return artifactObservation{}, err
 			}
+			if writes {
+				s.noteDemand(demand, session, rung, run)
+			} else {
+				// A run that will not write path serves nobody's request.
+				demand.attach(nil)
+			}
 			continue
 		}
 		if stale {
@@ -1792,6 +1803,7 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 			if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
 				return artifactObservation{}, err
 			}
+			s.noteDemand(demand, session, rung, run)
 			slog.Warn("restarted live transcode at the requested segment",
 				"media", key.MediaID, "rung", rung.ID, "segment", segment, "attempt", restarts)
 		}
@@ -1859,12 +1871,12 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 // the frontier, or as far as the run's measured pace covers within
 // PostSeekTranscodeLatencyBudget, when the wait starts, so the number of extra
 // windows is bounded.
-func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, budget time.Duration) (artifactObservation, error) {
+func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, budget time.Duration, demand *segmentDemand) (artifactObservation, error) {
 	for {
 		windowStart := time.Now()
 		current, _, tracked := s.rungEncoder(session, rung)
 		waitCtx, cancel := context.WithTimeout(ctx, budget)
-		artifact, err := s.waitForEncoder(waitCtx, key, session, rung, segment, isSegment, path, run)
+		artifact, err := s.waitForEncoder(waitCtx, key, session, rung, segment, isSegment, path, run, demand)
 		cancel()
 		if err == nil || !isSegment || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
 			return artifact, err
@@ -3358,7 +3370,7 @@ func (s *Sessions) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.Close()
+			_ = s.Close()
 			return
 		case <-ticker.C:
 			s.reap()

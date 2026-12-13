@@ -871,6 +871,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"resolveaccessrequest":               newFieldHandler("resolveAccessRequest", "resolveAccessRequest", fieldMutation, roleSession, 98),
 	"respondextension":                   newFieldHandler("respondExtension", "respondExtension", fieldMutation, roleSession, 94),
 	"restorecollection":                  newFieldHandler("restoreCollection", "restoreCollection", fieldMutation, roleSession, 57),
+	"restoresmartcollection":             newFieldHandler("restoreSmartCollection", "restoreSmartCollection", fieldMutation, roleSession|roleManager, 57),
 	"restoremanagedpath":                 newFieldHandler("restoreManagedPath", "restoreManagedPath", fieldMutation, roleSession|roleManager, 110),
 	"restoremarker":                      newFieldHandler("restoreMarker", "restoreMarker", fieldMutation, roleSession|roleManager, 14),
 	"restoremedia":                       newFieldHandler("restoreMedia", "restoreMedia", fieldMutation, roleSession|roleManager, 35),
@@ -2376,7 +2377,7 @@ func dispatchFieldBlock057(dispatch *fieldDispatchContext) response {
 	// open to any session. Smart Collection edits require the manager role;
 	// Collection edits check authority in the handler, since a private
 	// Collection belongs to its owner Profile on any Device (CORE-2992).
-	if fields["collections"] || fields["smartcollections"] || fields["channels"] || fields["createcollection"] || fields["updatecollection"] || fields["deletecollection"] || fields["restorecollection"] || fields["addcollectionmedia"] || fields["removecollectionmedia"] || fields["reordercollectionmedia"] || fields["collectionshares"] || fields["setcollectionshares"] || fields["createsmartcollection"] || fields["updatesmartcollection"] || fields["deletesmartcollection"] || fields["createchannel"] || fields["updatechannel"] || fields["deletechannel"] {
+	if fields["collections"] || fields["smartcollections"] || fields["channels"] || fields["createcollection"] || fields["updatecollection"] || fields["deletecollection"] || fields["restorecollection"] || fields["addcollectionmedia"] || fields["removecollectionmedia"] || fields["reordercollectionmedia"] || fields["collectionshares"] || fields["setcollectionshares"] || fields["createsmartcollection"] || fields["updatesmartcollection"] || fields["deletesmartcollection"] || fields["restoresmartcollection"] || fields["createchannel"] || fields["updatechannel"] || fields["deletechannel"] {
 		if fields["collections"] {
 			collections, err := h.collections(ctx, scope, req)
 			if resp := resolveField(dispatch, "collections", collections, err); len(resp.Errors) > 0 {
@@ -2458,6 +2459,12 @@ func dispatchFieldBlock057(dispatch *fieldDispatchContext) response {
 		if fields["deletesmartcollection"] {
 			collection, err := h.deleteSmartCollection(ctx, scope, req)
 			if resp := resolveField(dispatch, "deletesmartcollection", collection, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["restoresmartcollection"] {
+			collection, err := h.restoreSmartCollection(ctx, scope, req)
+			if resp := resolveField(dispatch, "restoresmartcollection", collection, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}
