@@ -38,6 +38,51 @@ clean install on Unraid. For subsequent releases, regenerate the files with the 
 keep the template path stable, and verify that the previous install upgrades without losing its
 appdata.
 
+### Community Applications submission runbook (CORE-2689)
+
+Everything here is prepared; the owner does the outward steps. Nothing is submitted yet, and no
+catalog repository exists until the owner creates it.
+
+Prepared:
+
+- **Template repository layout.** The exporter above writes the catalog repository root:
+  `beamfall-core.xml` (digest-pinned, `TemplateURL` and `Icon` pointing at the catalog repo),
+  `ca_profile.xml`, `beamfall-icon.png` (the 512 px app icon), `LICENSE`, `TRADEMARKS.md`.
+- **Category.** `MediaServer:Video MediaServer:Music` (a valid CA family and sub-categories).
+- **CA rules.** `script/release_deploy_manifests_test.py` checks the exported template for the
+  required fields, https URLs, a PNG icon, a known category family, complete `Config` attributes,
+  no duplicate targets, non-privileged mode and a read-only media mount. It is a structural check
+  only: CA's own template validator (run by the submission portal) is the authority.
+
+Owner steps, in order:
+
+1. Create the public GitHub repository (suggested `beamfall/unraid-templates`) and push the
+   exporter output to `main`. Do this only from a published release's digest.
+2. Post the support thread (draft below) in the Unraid forum's Docker Containers section. Set the
+   template's `Support` to the thread URL in the catalog repository (it is the GitHub issues URL
+   until then) and re-run the exporter's output through the portal check.
+3. Sign in at the [submission portal](https://ca.unraid.net/submit/new), validate and scan the
+   repository, and submit it.
+4. After acceptance, record the listing URL on CORE-2689, then install from **Apps** on the test
+   Unraid server and confirm first-run setup, a restart that keeps appdata, and an upgrade.
+
+Support thread draft:
+
+> **Beamfall Core: self-hosted media server**
+>
+> Beamfall Core serves your movies, shows and music to web, TV and mobile apps. Pick your appdata
+> and media shares, apply the template, then open the Web UI on port 2326 to finish setup. The
+> one-time setup token is in the container log.
+>
+> Setup notes: keep the data directory on a pool path (`/mnt/cache/appdata/beamfall/data`), not
+> `/mnt/user`; media paths are mounted read-only; run as `99:100`. For hardware transcoding map
+> `/dev/dri` and add your render group to Extra Parameters. If a reverse proxy fronts the
+> container, set Known Proxies.
+>
+> Source and issues: https://github.com/beamfall/core. When reporting a problem, include the
+> Beamfall version (the image tag or digest), your Unraid version, and the
+> container log with the setup token removed.
+
 ## Install from a local build (before a release digest exists)
 
 Build the image on the Unraid host from a source tree, then point the template at the local tag.

@@ -207,6 +207,43 @@ class RepositoryTemplatesRenderTests(unittest.TestCase):
         for device in template.findall("Config[@Type='Device']"):
             self.assertFalse(device.get("Default") or (device.text or "").strip())
 
+    def test_unraid_catalog_template_meets_community_applications_rules(self) -> None:
+        """Structural checks mirroring the CA submission rules (see packaging/unraid/README.md)."""
+        root = MODULE_PATH.parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle, out = Path(tmp) / "bundle", Path(tmp) / "catalog"
+            self.assertEqual([], module.render(DIGEST, "v1.2.3", bundle, root))
+            self.assertEqual([], module.export_unraid_catalog(DIGEST, bundle, "beamfall/unraid-templates", out, root))
+            template = ET.parse(out / "beamfall-core.xml").getroot()
+        self.assertEqual("Container", template.tag)
+        self.assertEqual("2", template.get("version"))
+        for field in ("Name", "Repository", "Registry", "Support", "Project", "Overview", "Category", "WebUI",
+                      "TemplateURL", "Icon"):
+            self.assertTrue(template.findtext(field, default="").strip(), field)
+        for field in ("Registry", "Support", "Project", "TemplateURL", "Icon"):
+            self.assertTrue(template.findtext(field).startswith("https://"), field)
+        self.assertTrue(template.findtext("Icon").endswith(".png"))
+        self.assertEqual("false", template.findtext("Privileged"))
+        # Category tokens are "Family" or "Family:Sub"; CA rejects unknown families.
+        families = {"MediaApp", "MediaServer", "Tools", "Network", "Downloaders", "HomeAutomation", "Backup",
+                    "Cloud", "Productivity", "Security", "GameServers", "Other", "Status", "Drivers"}
+        for token in template.findtext("Category").split():
+            self.assertIn(token.split(":")[0], families, token)
+        required = ("Name", "Target", "Default", "Mode", "Description", "Type", "Display", "Required", "Mask")
+        seen: set[tuple[str, str]] = set()
+        for config in template.findall("Config"):
+            with self.subTest(config=config.get("Name")):
+                for attribute in required:
+                    self.assertIsNotNone(config.get(attribute), attribute)
+                self.assertIn(config.get("Type"), {"Port", "Path", "Variable", "Device", "Label"})
+                self.assertIn(config.get("Display"), {"always", "always-hide", "advanced", "advanced-hide"})
+                key = (config.get("Type"), config.get("Target"))
+                self.assertNotIn(key, seen)
+                seen.add(key)
+        # Media mounts must stay read-only.
+        for config in template.findall("Config[@Name='Media Directory']"):
+            self.assertEqual("ro", config.get("Mode"))
+
     def test_compose_templates_use_their_mounted_transcode_scratch(self) -> None:
         root = MODULE_PATH.parent.parent
         for name, (template, _) in module.TEMPLATES.items():
