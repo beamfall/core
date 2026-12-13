@@ -64,6 +64,7 @@ import type {
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
+import { SourceHealthNote } from "./SourceHealthNote";
 
 const NONE = "__none__";
 
@@ -476,6 +477,7 @@ function LibraryRow({
           {t("manageUnsavedChanges")}
         </p>
       )}
+      <SourceHealthNote sourceHealth={library.sourceHealth} />
     </div>
   );
   return (

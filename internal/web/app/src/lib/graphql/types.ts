@@ -743,6 +743,12 @@ export interface PluginPresentationInfo {
   defaultIcon?: string;
 }
 
+/** Per-Library source reachability summary (CORE-4556). */
+export interface LibrarySourceHealth {
+  state: "healthy" | "notAnswering";
+  lastSuccessAt?: string | null;
+}
+
 /** A Library as the manage area selects it (graph.LibraryInfo). */
 export interface LibraryInfo {
   id: string;
@@ -762,6 +768,8 @@ export interface LibraryInfo {
   mediaClasses?: string[];
   presentation?: PluginPresentationInfo;
   capabilities?: string[];
+  /** Reachability state for this Library's source (CORE-4556). */
+  sourceHealth?: LibrarySourceHealth;
 }
 
 /**
