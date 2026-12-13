@@ -24,7 +24,19 @@ fi
 
 for path in "${paths[@]}"; do
   case "$path" in
-    internal/store/migrate/*|internal/backup/*|cmd/beamfall/backup.go|internal/store/*backup*)
+    internal/store/migrate/*|\
+    internal/store/*backup*|\
+    internal/store/sqlite*|\
+    internal/store/schema_freeze*|\
+    internal/store/migration_snapshot_retention.go|\
+    internal/store/encrypted_library_*|\
+    internal/backup/*|\
+    cmd/beamfall/*backup*|\
+    testing/backup-fixtures/*|\
+    script/backup-fixtures.sh|\
+    tools/gate/backup-restore-*|\
+    tools/gate/backup-fixture-*)
+      # Non-"none" triggers every corpus in backup-restore-drill.sh; token kept for selector compatibility.
       echo "oldest-supported latest-1 latest"
       exit 0
       ;;
