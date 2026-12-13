@@ -34,9 +34,7 @@ while IFS= read -r descriptor; do fixtures+=("$(dirname "$descriptor")"); done <
 )
 test "${#fixtures[@]}" -gt 0 || { echo "backup fixture corpus is empty" >&2; exit 1; }
 
-if test "$selection" = "oldest-supported latest-1 latest" && test "${#fixtures[@]}" -gt 3; then
-  fixtures=("${fixtures[0]}" "${fixtures[${#fixtures[@]}-2]}" "${fixtures[${#fixtures[@]}-1]}")
-fi
+# Every corpus runs in PR mode too: the full drill takes about 50s, so sampling by name order could only miss a corpus.
 for fixture in "${fixtures[@]}"; do
   BEAMFALL_BACKUP_FIXTURES_SUPERVISED=1 \
     "$ROOT/script/backup-fixtures.sh" drill "$fixture"
