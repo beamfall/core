@@ -74,6 +74,7 @@ import (
 	schedulepkg "github.com/beamfall/core/internal/schedule"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/server"
+	"github.com/beamfall/core/internal/sourcehealth"
 	"github.com/beamfall/core/internal/stalldiag"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
@@ -110,6 +111,7 @@ type App struct {
 	stallSampler    *stallSampler
 	identify        *identify.Service
 	governor        *governor.Governor
+	sourceHealth    *sourcehealth.Tracker
 	surfaces        *reveal.Registry
 	watcher         *watcher.Service
 	watcherDisabled bool
@@ -746,7 +748,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// The scan records what to identify and its Library's identify job does
 	// the provider calls, so no scan waits on one (CORE-1205).
 	scanIdentify := &deferredScanIdentifier{scanIdentifier: autoIdentifier, requests: st}
+	sourceHealthTracker := sourcehealth.NewTracker(sourcehealth.Options{})
 	scanHandler := scanHandlerWithWorkerGovernor(st, observingProber{inner: ffmpegRunner, observability: observabilityController}, ffmpegRunner, parsers, interactiveSidecarExts, scanIdentify, localExtractors, metadataHydrators, resourceGovernor, artworkService)
+	scanHandler = scanpkg.HandlerWithSourceHealth(scanHandler, sourceHealthTracker)
 	// First-party EmbeddingProvider seam. The flag records
 	// operator intent and is read at process start. The bundled provider contains
 	// non-semantic fingerprints, so it remains unavailable and indexes nothing
@@ -2099,6 +2103,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		stallSampler:           &stallSampler{recorder: stallRecorder, sessions: st, host: hostSampler, playback: playbackInfo, now: time.Now},
 		identify:               identifyService,
 		governor:               resourceGovernor,
+		sourceHealth:           sourceHealthTracker,
 		surfaces:               surfaces,
 		watcher:                watcherService,
 		watcherDisabled:        watcherDisabled,
