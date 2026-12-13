@@ -235,6 +235,30 @@ should use the accent mostly for selected state, focus, and primary action.
 | `state.warning` | `color.amber.500` | `oklch(62% 0.145 78)` | `color.amber.500` |
 | `state.danger` | `color.red.500` | `oklch(56% 0.160 28)` | `color.red.500` |
 
+### Light-theme focus and contrast rules
+
+- Focus indicators, control borders and selected state meet 3:1 against every adjacent surface
+  (WCAG 1.4.11); text meets 4.5:1, large text 3:1 (WCAG 1.4.3). Measure, do not eyeball.
+- Computed contrast (OKLCH to sRGB, WCAG relative luminance, 2026-12-13):
+
+| Pair | Ratio | Verdict |
+|---|---:|---|
+| Workbench Light `accent.focus` (70% 0.135 92) on `color.paper.50` | 2.46:1 | Fails 3:1 |
+| Workbench Light `accent.focus` on `bg.surface` (99%) | 2.60:1 | Fails 3:1 |
+| Workbench Light `accent.focus` on `color.paper.100` | 2.25:1 | Fails 3:1 |
+| Workbench Light `accent.brand` (63% 0.135 92) on `color.paper.50` | 3.21:1 | Passes 3:1 as non-text; fails 4.5:1 for body text |
+| Workbench Light `accent.brand` on `color.paper.100` | 2.94:1 | Fails 3:1 |
+| `color.beam.500` focus on `color.night.950` (Cinema Dark, Workbench Dark) | 11.51:1 | Passes |
+| `color.beam.500` focus on `color.night.900` | 10.76:1 | Passes |
+
+- Rule: Workbench Light `accent.focus` is darkened until it reaches 3:1 on `color.paper.50`,
+  `color.paper.100` and `bg.surface`. At hue 92 and chroma 0.135 that needs lightness at or below
+  roughly 58%; the exact token value is an open design decision recorded in Open design decisions.
+- Workbench Light `accent.brand` is never used for body-size text; use `color.ink.950` or
+  `color.ink.700` for text and reserve brand for non-text marks that pass 3:1.
+- Focus is always at least 2 CSS px thick on web (WCAG 2.4.11/2.4.13 intent) and is never fully
+  hidden by sticky headers, overlays or player chrome.
+
 ### Library accents
 
 A Library may provide one accent color and one icon or wordmark. The client must normalize the
@@ -278,8 +302,8 @@ Type should feel precise, not branded for its own sake. Let artwork carry emotio
 | Title 2 | 22/30, 620 | 30/38, 620 | Section title, panel title |
 | Body | 15/22, 450 | 24/32, 450 | Descriptions, settings copy |
 | Body compact | 13/18, 450 | Not used | Tables, metadata rows |
-| Label | 12/16, 600 | 20/26, 600 | Buttons, chips, badges |
-| Mono / numeric | 13/18 tabular | 20/26 tabular | Bitrate, duration, job progress, versions |
+| Label | 12/16, 600 | 23 pt minimum (see TV minimum sizes); 20/26 retired | Buttons, chips, badges |
+| Mono / numeric | 13/18 tabular | 23 pt minimum, tabular (see TV minimum sizes) | Bitrate, duration, job progress, versions |
 
 Rules:
 
@@ -288,6 +312,25 @@ Rules:
 - Do not scale type directly with viewport width.
 - Do not use negative letter spacing.
 - Use weight and size before color for hierarchy.
+
+#### TV minimum sizes and units
+
+- No text on Apple TV is below 23 pt. The previous 20/26 TV Label and Mono roles broke this and are
+  retired; TV Label and Mono take a size of at least 23 pt. Text required for the main task is at
+  least 29 pt.
+- No text on Android TV is below 14 sp; secondary text is at least 14 sp.
+- The px values in the role table are CSS px on web and design-canvas px on a 1920x1080 TV canvas.
+  Native clients map roles to platform units (Apple text styles, Android sp), never to raw px.
+  A 1920x1080 canvas is 960x540 dp, so 20 px there is 10 dp and is too small for any text.
+
+#### Web text scaling
+
+- Web type is authored in `rem` (1 rem = the user's browser default size), not fixed px. The px
+  values in the role table are the default-size equivalents.
+- Layout stays usable at 200% browser zoom and 200% text-only zoom (WCAG 1.4.4) and reflows at
+  320 CSS px wide without two-axis scrolling (WCAG 1.4.10).
+- Label 12 px and Body compact 13 px are allowed only in dense Manager and Console tables; every
+  other web surface uses Body or larger for reading text.
 
 ## Layout, density, and geometry
 
@@ -915,7 +958,36 @@ TV-specific targets:
 - Minimum focused touch/focus target equivalent: 64px visual height.
 - Section headings readable at 10 feet.
 - Metadata secondary text must not be required to complete the main task.
-- Safe-area aware on overscanned displays.
+- Safe-area aware on overscanned displays (numbers below).
+
+Target sizes (minimum interactive hit area):
+
+| Surface | Minimum | Notes |
+|---|---|---|
+| Web | 24x24 CSS px (WCAG 2.5.8, AA); aim for 44 | Smaller targets need 24 px of spacing clearance |
+| macOS | 24 pt; pointer targets aim for 28+ | Same WCAG floor |
+| iPhone and iPad | 44x44 pt | Apple HIG |
+| Android phone | 48x48 dp with 8 dp spacing | Material accessibility |
+| Android TV | 48 dp, D-pad only | No touch |
+| Apple TV | Focused item at least 64 px visual height | Existing TV rule |
+
+- Icon-only transport buttons are at least 44 pt on Apple and 48 dp on Android.
+- Row actions that appear on hover also have a keyboard and touch route.
+
+Pause, stop, hide (WCAG 2.2.2):
+
+- Any auto-advancing hero or carousel has a visible pause/stop control and does not advance while
+  it holds keyboard or screen-reader focus, or while the pointer is over it.
+- Auto-advance, parallax and auto-scrolling stop under Reduce Motion.
+- Moving or auto-updating content that starts automatically and lasts over 5 seconds can be paused,
+  stopped or hidden.
+
+TV safe area and overscan:
+
+- Apple TV: 60 pt top and bottom, 80 pt left and right. The side value is unverified and needs
+  confirmation against Apple's current tvOS HIG before it is relied on.
+- Android TV: 5% overscan, 48 dp left and right, 27 dp top and bottom on a 960x540 dp canvas.
+- Text, focus rings and primary controls stay inside these margins; artwork may bleed past them.
 
 ## Brand and assets
 
@@ -1028,3 +1100,6 @@ ADR-0106 and the operational owner-doc is
 - Exact TV focus scale per card size after device testing.
 - Marketing site visual direction.
 - Full player transport visual treatment after the libmpv and ExoPlayer spikes.
+- Exact Workbench Light `accent.focus` and `accent.brand` values that reach 3:1 (computed bound in Light-theme focus and contrast rules).
+- Apple TV left and right safe-area margin (80 pt is unverified).
+- Final TV Label and Mono sizes at or above the 23 pt minimum.
