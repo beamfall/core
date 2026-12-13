@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ItemTarget, SourceItem } from "@/lib/graphql/types";
@@ -250,6 +250,24 @@ describe("SlideshowPage", () => {
     await waitFor(() => expect(fetchPreviewInfo).toHaveBeenCalledWith("clip"));
     const requested = fetchSpy.mock.calls.map((call) => String((call as unknown[])[0]));
     expect(requested.filter((url) => url.includes("/api/playback"))).toEqual([]);
+  });
+
+  it("advances at the chosen interval within half a second", async () => {
+    localStorage.setItem("bf.slideshow.prefs", JSON.stringify({ motion: "still", interval: 8 }));
+    vi.mocked(fetchSourceItems).mockResolvedValue([media("one"), media("two")]);
+    renderAt("/slideshow?source=favorites&library=lib");
+    const first = await screen.findByRole("img", { name: "Title one" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.load(first);
+      await act(async () => vi.advanceTimersByTime(7500));
+      expect(screen.getByRole("img", { name: "Title one" })).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(screen.queryByRole("img", { name: "Title one" })).toBeNull();
+      expect(screen.getByRole("img", { name: "Title two" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens the setup sheet without a Source and closes on Escape", async () => {
