@@ -29,6 +29,13 @@ func BenchmarkRenderStartup(b *testing.B) {
 // The bound is loose because sync.Pool may drop buffers at a collection, and
 // drops one Put in four under -race.
 func TestRenderReusesGuestMemory(t *testing.T) {
+	if raceEnabled {
+		// Under -race the pool drops one Put in four at random, so a run of 12
+		// renders loses 4 or more buffers by chance in roughly a third of runs
+		// and no fixed bound separates that from a lost pool. The normal build
+		// holds the 16 MiB bound.
+		t.Skip("sync.Pool drops Puts at random under -race")
+	}
 	stream := lyricTrack(2)
 	o := Options{Width: 960, Height: 540, FPS: 30, Start: 0, Tempo: 1}
 	render := func() {
