@@ -374,7 +374,7 @@ export function RescanAllButton({
         ? t("rescanNeedsFolder")
         : null;
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
+    <span className="inline-flex flex-col items-end gap-1">
       <Button
         type="button"
         size="sm"
@@ -389,7 +389,7 @@ export function RescanAllButton({
         {busy ? t("rescanScanning") : t("rescanAllLibraries")}
       </Button>
       {disabledReason && (
-        <span id={reasonID} className="text-xs text-muted-foreground">
+        <span id={reasonID} className="max-w-48 text-right text-xs text-muted-foreground">
           {disabledReason}
         </span>
       )}
