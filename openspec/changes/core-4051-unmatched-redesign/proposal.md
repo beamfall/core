@@ -62,7 +62,7 @@ server field that does not exist today and are recorded for follow-up:
 ## Acceptance evidence
 
 - Unit tests for the list search, sort, reason filter and one-click rule.
-- `e2e/unmatched.manage.spec.ts` drives filter, keyboard navigation, the bulk-match preview and the
+- `e2e/manage.spec.ts` (the unmatched bulk-match test) drives filter, keyboard navigation, the bulk-match preview and the
   progress summary against stubbed queue responses. Visual baselines at mobile and desktop widths
   are recorded by the landing run, not in this change.
 - Strings in en, fr (served for fr-CA), de, es and pt.
