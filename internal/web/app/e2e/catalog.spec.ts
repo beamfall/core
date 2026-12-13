@@ -71,6 +71,7 @@ for (const [key, driver] of Object.entries(CATALOG_DRIVERS)) {
       await expect(page).toHaveScreenshot(name, {
         animations: "disabled",
         caret: "hide",
+        mask: driver.mask?.(page),
         maxDiffPixels: 0,
         threshold: 0.2,
       });
