@@ -1658,7 +1658,6 @@ features:
     unsupported:
       androidmobile: Settings scene is a desktop scene concept; phone has MobileSettingsScreen.kt as plain screen.
     tickets:
-      web: CORE-4325
       tvos: CORE-4341
       androidtv: CORE-4356
       iphone: CORE-4372
@@ -2086,8 +2085,6 @@ features:
     adr: ["0100"]
     applies: [web]
     status: partial
-    tickets:
-      web: CORE-4316
   - id: account-cta
     area: marketing
     summary: Marketing home primary action links to the implemented /app Account entry, replacing the former waitlist route.
@@ -2289,7 +2286,7 @@ features:
     release:
       androidmobile: "1.0"
   # legal-pages is area marketing, not the strict legal area: beamfall-web serves these pages and
-  # featurecheck scans no beamfall-web root, so no core marker could truthfully prove them (CORE-2171).
+  # the ../beamfall-web scan job proves them (CORE-2171, CORE-4322).
   - id: legal-pages
     area: marketing
     summary: beamfall.com legal and support pages (Terms, Privacy, AUP, DMCA, CSAM, Accessibility, Support) served by beamfall-web.
@@ -2304,8 +2301,6 @@ features:
       androidmobile: beamfall.com page; native clients link out to it.
       macos: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
       windows: beamfall.com page the server does not serve; full parity covers what the server supports (owner 2026-11-18).
-    tickets:
-      web: CORE-4322
   - id: license-notices
     area: legal
     summary: Native legal and license notice surface.
