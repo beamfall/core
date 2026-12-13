@@ -44,7 +44,7 @@ const SORT_OPTIONS = [
 ];
 
 const CONTROL_CLS =
-  "h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--control-bg)] px-3 text-sm transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none";
+  "h-9 rounded-lg border border-[var(--border-control)] bg-[var(--control-bg)] px-3 text-sm transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none";
 
 function previewAspectClass(slot: HomeArtworkSlot): string {
   switch (slot) {

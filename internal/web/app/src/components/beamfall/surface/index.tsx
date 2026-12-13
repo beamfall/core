@@ -123,7 +123,7 @@ export function SurfaceHeading({
 const FIELD_LABEL = "mb-2 block text-dense font-medium text-foreground/80";
 // The field look shared by inputs and the buttons that sit beside them.
 const FIELD_LOOK =
-  "h-11 rounded-[10px] border-foreground/10 bg-foreground/[0.04] [[data-register=manage][data-theme=light]_&]:border-(--line) [[data-register=manage][data-theme=light]_&]:bg-(--control-bg)";
+  "h-11 rounded-[10px] border-foreground/10 bg-foreground/[0.04] [[data-register=manage][data-theme=light]_&]:border-(--border-control) [[data-register=manage][data-theme=light]_&]:bg-(--control-bg)";
 
 export function FieldLabel({ className, ...props }: ComponentProps<typeof Label>) {
   return <Label className={cn(FIELD_LABEL, className)} {...props} />;

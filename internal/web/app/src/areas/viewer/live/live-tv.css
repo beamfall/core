@@ -20,7 +20,7 @@
   align-self: flex-start;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: 999px;
   background: var(--bg-surface);
 }

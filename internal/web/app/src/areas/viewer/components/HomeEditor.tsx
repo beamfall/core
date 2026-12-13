@@ -293,7 +293,7 @@ export function HomeEditor({ onSaved, onClose }: HomeEditorProps) {
                         },
                       });
                     }}
-                    className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--control-bg)] px-2.5 text-xs transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none"
+                    className="h-8 rounded-lg border border-[var(--border-control)] bg-[var(--control-bg)] px-2.5 text-xs transition-colors hover:bg-[var(--control-bg-hover)] focus:border-primary focus:outline-none"
                   >
                     <option value="auto">{t("homeHeroModeAuto")}</option>
                     <option value="shelf">{t("homeHeroModeShelf")}</option>

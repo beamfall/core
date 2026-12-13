@@ -152,7 +152,7 @@
   max-height: 220px;
   overflow: auto;
   padding: var(--mg-space-2);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--bg-root);
 }

@@ -26,6 +26,7 @@
   --line: var(--theme-dark-line);
   --line-soft: var(--theme-dark-line-soft);
   --border-strong: var(--theme-dark-border-strong);
+  --border-control: var(--theme-dark-border-control);
   --text: var(--theme-dark-text);
   --text-muted: var(--theme-dark-text-muted);
   --accent: var(--theme-dark-accent);
@@ -54,6 +55,7 @@
   --line: var(--theme-light-line);
   --line-soft: var(--theme-light-line-soft);
   --border-strong: var(--theme-light-border-strong);
+  --border-control: var(--theme-light-border-control);
   --text: var(--theme-light-text);
   --text-muted: var(--theme-light-text-muted);
   --accent: var(--theme-light-accent);

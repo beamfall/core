@@ -15,6 +15,7 @@
   --theme-dark-line: #31414a;
   --theme-dark-line-soft: #ffffff1a;
   --theme-dark-border-strong: #55666f;
+  --theme-dark-border-control: #667781;
   --theme-dark-text: #eef6f8;
   --theme-dark-text-muted: #9bb0ba;
   --theme-dark-accent: #e6be68;
@@ -35,6 +36,7 @@
   --theme-light-line: #7b929e;
   --theme-light-line-soft: #1733401a;
   --theme-light-border-strong: #657f8b;
+  --theme-light-border-control: #657f8b;
   --theme-light-text: #162128;
   --theme-light-text-muted: #52656f;
   --theme-light-accent: #b1832c;

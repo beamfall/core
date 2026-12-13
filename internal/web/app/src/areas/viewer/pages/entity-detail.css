@@ -336,7 +336,7 @@
 [data-register="viewer"] .bf-entity-siblings a {
   display: inline-block;
   padding: 4px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-control);
   font-size: 13px;
   line-height: 18px;
@@ -443,7 +443,7 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-control);
   border-radius: 50%;
   background: transparent;
   color: var(--text-primary);
@@ -554,7 +554,7 @@
   gap: 8px;
   min-height: 44px;
   padding: 0 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-control);
   border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
