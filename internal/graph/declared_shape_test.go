@@ -42,6 +42,9 @@ func TestUndeclaredArgumentsAndFieldsAreRefused(t *testing.T) {
 		{"deep nested field", `query { sourceItems(kind: "recently-added") { id artwork { poster phantom } } }`, `undeclared field "phantom" selected on "sourceItems.artwork"`},
 		{"nested field through a fragment", `query { sourceItems(kind: "recently-added") { ...F } } fragment F on SourceItem { id phantomField }`, `undeclared field "phantomField" selected on "sourceItems"`},
 		{"nested field skipped by a directive", `query { sourceItems(kind: "recently-added") { id phantomField @skip(if: true) } }`, `undeclared field "phantomField" selected on "sourceItems"`},
+		// CORE-4262: the shapes native clients bound before they repinned are refused like any other.
+		{"retired native pluginSurfaceQuery cursor", `query { pluginSurfaceQuery(pluginID: "p", surfaceID: "s", cursor: "c") { title } }`, `undeclared argument "cursor" on field "pluginSurfaceQuery"`},
+		{"retired native section filter id", `query { navigationManifest { layouts { sections { filters { id } } } } }`, `undeclared field "id" selected on "navigationManifest.layouts.sections.filters"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requireSingleInvalid(t, decodeGraphResponse(t, postGraphQL(t, handler, authorizeViewer, tc.query, nil).Body.Bytes()), tc.want)
