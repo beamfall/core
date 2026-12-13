@@ -382,7 +382,7 @@ function NotificationRow({
           <>
             <select
               aria-label={t("extensionGrantLabel")}
-              className="h-8 rounded-md border border-[var(--border-subtle)] bg-transparent px-2 text-sm"
+              className="h-8 rounded-md border border-[var(--border-control)] bg-transparent px-2 text-sm"
               value={grant}
               disabled={responding}
               onChange={(e) => setGrant(e.target.value as ExtensionGrantOption)}

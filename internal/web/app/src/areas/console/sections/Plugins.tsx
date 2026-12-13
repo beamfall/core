@@ -1948,7 +1948,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                       aria-label={t("pluginWorkerUpdateKind")}
                       value={sourceKind}
                       onChange={(e) => setSourceKind(e.target.value)}
-                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                      className="h-8 w-full rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] px-2 text-xs"
                     >
                       <option value="url">{t("pluginWorkerUpdateKindUrl")}</option>
                       <option value="folder">{t("pluginWorkerUpdateKindFolder")}</option>

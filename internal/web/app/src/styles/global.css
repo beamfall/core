@@ -28,7 +28,7 @@
   --color-scrim: var(--scrim);
   --color-on-scrim: var(--on-scrim);
   --color-border: var(--border-subtle);
-  --color-input: var(--border-subtle);
+  --color-input: var(--border-control);
   --color-ring: var(--focus-ring);
 
   --radius-sm: calc(var(--radius-control) - 2px);

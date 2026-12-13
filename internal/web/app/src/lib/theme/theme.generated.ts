@@ -1,5 +1,5 @@
 // GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).
-// Resolved from beamfall-design-system token release 1.3.0 and its preset catalog.
+// Resolved from beamfall-design-system token release 1.5.1 and its preset catalog.
 import type { HexPalette, ThemeScheme } from "./resolver";
 
 export interface GeneratedThemePreset {
@@ -9,7 +9,7 @@ export interface GeneratedThemePreset {
   light: HexPalette;
 }
 
-export const THEME_TOKEN_RELEASE = "1.3.0";
+export const THEME_TOKEN_RELEASE = "1.5.1";
 
 export const THEME_DEFAULT_PRESET = "beamfall";
 
@@ -52,10 +52,10 @@ export const THEME_BASE_HEX: Record<ThemeScheme, HexPalette> = {
     "accent-ink": "#070c10",
     "accent-on-light": "#806118",
     "focus-ring": "#806118d1",
-    "state-direct": "#267d4f",
+    "state-direct": "#227a4c",
     "state-remote": "#3f619e",
-    "state-restricted": "#8f5a97",
-    "state-warning": "#a85a19",
+    "state-restricted": "#8c5794",
+    "state-warning": "#a45714",
     "state-danger": "#b8453a",
   },
 };
@@ -98,10 +98,10 @@ export const THEME_PRESETS: readonly GeneratedThemePreset[] = [
       "accent-ink": "#070c10",
       "accent-on-light": "#806118",
       "focus-ring": "#806118d1",
-      "state-direct": "#267d4f",
+      "state-direct": "#227a4c",
       "state-remote": "#3f619e",
-      "state-restricted": "#8f5a97",
-      "state-warning": "#a85a19",
+      "state-restricted": "#8c5794",
+      "state-warning": "#a45714",
       "state-danger": "#b8453a",
     },
   },
@@ -142,10 +142,10 @@ export const THEME_PRESETS: readonly GeneratedThemePreset[] = [
       "accent-ink": "#070c10",
       "accent-on-light": "#806118",
       "focus-ring": "#806118d1",
-      "state-direct": "#267d4f",
+      "state-direct": "#227a4c",
       "state-remote": "#3f619e",
-      "state-restricted": "#8f5a97",
-      "state-warning": "#a85a19",
+      "state-restricted": "#8c5794",
+      "state-warning": "#a45714",
       "state-danger": "#b8453a",
     },
   },
@@ -186,10 +186,10 @@ export const THEME_PRESETS: readonly GeneratedThemePreset[] = [
       "accent-ink": "#070c10",
       "accent-on-light": "#004d60",
       "focus-ring": "#004d60d1",
-      "state-direct": "#267d4f",
+      "state-direct": "#227a4c",
       "state-remote": "#3f619e",
-      "state-restricted": "#8f5a97",
-      "state-warning": "#a85a19",
+      "state-restricted": "#8c5794",
+      "state-warning": "#a45714",
       "state-danger": "#b8453a",
     },
   },
@@ -230,10 +230,10 @@ export const THEME_PRESETS: readonly GeneratedThemePreset[] = [
       "accent-ink": "#070c10",
       "accent-on-light": "#c24b00",
       "focus-ring": "#c24b00d1",
-      "state-direct": "#267d4f",
+      "state-direct": "#227a4c",
       "state-remote": "#3f619e",
-      "state-restricted": "#8f5a97",
-      "state-warning": "#a85a19",
+      "state-restricted": "#8c5794",
+      "state-warning": "#a45714",
       "state-danger": "#b8453a",
     },
   },
@@ -274,10 +274,10 @@ export const THEME_PRESETS: readonly GeneratedThemePreset[] = [
       "accent-ink": "#070c10",
       "accent-on-light": "#527b4e",
       "focus-ring": "#527b4ed1",
-      "state-direct": "#267d4f",
+      "state-direct": "#227a4c",
       "state-remote": "#3f619e",
-      "state-restricted": "#8f5a97",
-      "state-warning": "#a85a19",
+      "state-restricted": "#8c5794",
+      "state-warning": "#a45714",
       "state-danger": "#b8453a",
     },
   },
@@ -318,10 +318,10 @@ export const THEME_PRESETS: readonly GeneratedThemePreset[] = [
       "accent-ink": "#070c10",
       "accent-on-light": "#915baa",
       "focus-ring": "#915baad1",
-      "state-direct": "#267d4f",
+      "state-direct": "#227a4c",
       "state-remote": "#3f619e",
-      "state-restricted": "#8f5a97",
-      "state-warning": "#a85a19",
+      "state-restricted": "#8c5794",
+      "state-warning": "#a45714",
       "state-danger": "#b8453a",
     },
   },
@@ -362,10 +362,10 @@ export const THEME_PRESETS: readonly GeneratedThemePreset[] = [
       "accent-ink": "#070c10",
       "accent-on-light": "#2d74b8",
       "focus-ring": "#2d74b8d1",
-      "state-direct": "#267d4f",
+      "state-direct": "#227a4c",
       "state-remote": "#3f619e",
-      "state-restricted": "#8f5a97",
-      "state-warning": "#a85a19",
+      "state-restricted": "#8c5794",
+      "state-warning": "#a45714",
       "state-danger": "#b8453a",
     },
   },
