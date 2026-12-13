@@ -219,7 +219,12 @@ export function AddLibrary({
         const target =
           document.getElementById(setupFieldID(fieldPrefix, field.name, first.index)) ??
           document.getElementById(setupFieldID(fieldPrefix, field.name));
-        target?.focus();
+        // A full list's box is disabled and takes no focus: its fieldset does.
+        if (target instanceof HTMLInputElement && target.disabled) {
+          target.closest("fieldset")?.focus();
+        } else {
+          target?.focus();
+        }
         return;
       }
     };
@@ -485,6 +490,17 @@ export function AddLibrary({
                 </div>
               );
             })
+          )}
+          {typesReady && !types.failed && choices.length > 0 && (
+            <p className="m-0 text-xs text-muted-foreground">
+              {t("libraryKindsMore")}{" "}
+              <Link
+                to="/console/plugins"
+                className="text-primary underline-offset-2 hover:underline"
+              >
+                {t("openPlugins")}
+              </Link>
+            </p>
           )}
           {typeError && (
             <p id={typeErrorID} className="m-0 text-xs text-destructive">

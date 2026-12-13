@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"sync"
 
 	"github.com/beamfall/core/internal/libencrypt"
 )
@@ -108,12 +109,50 @@ func bucketKey(backupID string) string { return "backup/" + backupID }
 type Service struct {
 	bucket BucketClient
 	fresh  *FreshnessConfig // nil: stateless, no rollback detection
+	ids    *idLocks         // serializes publish + receipt per backup ID; shared by WithFreshness copies
+}
+
+// idLocks hands out one mutex per backup ID so a bucket write and the receipt
+// that vouches for it advance together (two backups of one ID cannot publish
+// A then B while recording B then A).
+type idLocks struct {
+	mu sync.Mutex
+	m  map[string]*idLock
+}
+
+type idLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lock blocks until the caller holds backupID's mutex and returns its release.
+func (l *idLocks) lock(backupID string) func() {
+	l.mu.Lock()
+	e := l.m[backupID]
+	if e == nil {
+		if l.m == nil {
+			l.m = make(map[string]*idLock)
+		}
+		e = &idLock{}
+		l.m[backupID] = e
+	}
+	e.refs++
+	l.mu.Unlock()
+	e.mu.Lock()
+	return func() {
+		e.mu.Unlock()
+		l.mu.Lock()
+		if e.refs--; e.refs == 0 {
+			delete(l.m, backupID)
+		}
+		l.mu.Unlock()
+	}
 }
 
 // NewService creates a Service backed by the given BucketClient. The Service
 // stores only opaque ciphertext; no plaintext ever crosses the BucketClient seam.
 func NewService(bucket BucketClient) *Service {
-	return &Service{bucket: bucket}
+	return &Service{bucket: bucket, ids: &idLocks{}}
 }
 
 // Backup encrypts src and replicates the ciphertext to the bucket under backupID.
@@ -192,7 +231,7 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 	var hdr bytes.Buffer
 	hdr.WriteString(bbk1Magic)
 	hdr.WriteByte(version)
-	binary.Write(&hdr, binary.BigEndian, uint16(len(wrappedDEK))) //nolint:errcheck // bytes.Buffer.Write never fails
+	binary.Write(&hdr, binary.BigEndian, uint16(len(wrappedDEK))) //nolint:errcheck,gosec // bytes.Buffer.Write never fails
 	hdr.Write(wrappedDEK)
 
 	// Pipe the header + encrypted stream to the bucket. A goroutine writes to pw;
@@ -227,9 +266,12 @@ func (s *Service) backupWithPublicKey(ctx context.Context, publicKey PublicWrapK
 		sum = sha256.New()
 		body = io.TeeReader(pr, sum)
 	}
+	if s.fresh != nil {
+		defer s.ids.lock(backupID)()
+	}
 	putErr := s.bucket.Put(ctx, bucketKey(backupID), body)
 	// Drain and close the pipe so the goroutine can exit cleanly even if Put failed.
-	pr.CloseWithError(putErr)
+	_ = pr.CloseWithError(putErr)
 	<-done
 
 	if writeErr != nil {

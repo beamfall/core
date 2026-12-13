@@ -42,6 +42,7 @@ export const playerDisplayStrings = {
     partyDisplayMissingLibraries:
       "Can’t show everything: its Player Profile is missing {count} of this party’s Libraries.",
     partyDisplayMarker: "Player display",
+    partyDisplayPlaying: "Playing now",
     partyScreenLead: "Lead",
     partyScreenMakeLead: "Make lead",
     partyScreenMakeLeadLabel: "Make {name} the lead screen",
@@ -90,6 +91,7 @@ export const playerDisplayStrings = {
     partyDisplayMissingLibraries:
       "Ne peut pas tout afficher : il manque à son profil de lecture {count} des bibliothèques de cette soirée.",
     partyDisplayMarker: "Écran de lecture",
+    partyDisplayPlaying: "En lecture",
     partyScreenLead: "Principal",
     partyScreenMakeLead: "Rendre principal",
     partyScreenMakeLeadLabel: "Faire de {name} l’écran principal",
@@ -138,6 +140,7 @@ export const playerDisplayStrings = {
     partyDisplayMissingLibraries:
       "Kann nicht alles zeigen: Seinem Wiedergabeprofil fehlen {count} Mediatheken dieser Party.",
     partyDisplayMarker: "Wiedergabebildschirm",
+    partyDisplayPlaying: "Spielt gerade",
     partyScreenLead: "Führend",
     partyScreenMakeLead: "Zum führenden machen",
     partyScreenMakeLeadLabel: "{name} zum führenden Bildschirm machen",
@@ -186,6 +189,7 @@ export const playerDisplayStrings = {
     partyDisplayMissingLibraries:
       "No puede mostrarlo todo: a su perfil de reproducción le faltan {count} de las bibliotecas de esta fiesta.",
     partyDisplayMarker: "Pantalla de reproducción",
+    partyDisplayPlaying: "Reproduciendo",
     partyScreenLead: "Principal",
     partyScreenMakeLead: "Hacer principal",
     partyScreenMakeLeadLabel: "Hacer que {name} sea la pantalla principal",
@@ -233,6 +237,7 @@ export const playerDisplayStrings = {
     partyDisplayMissingLibraries:
       "Não consegue mostrar tudo: faltam ao perfil de reprodução {count} das bibliotecas desta festa.",
     partyDisplayMarker: "Tela de reprodução",
+    partyDisplayPlaying: "Reproduzindo",
     partyScreenLead: "Principal",
     partyScreenMakeLead: "Tornar principal",
     partyScreenMakeLeadLabel: "Tornar {name} a tela principal",

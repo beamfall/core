@@ -159,12 +159,15 @@ func TestStallAfterOutputDoesNotCountTowardFailure(t *testing.T) {
 	transcoder := &scriptedTranscoder{}
 	transcoder.start = func(_ int, dir string, startSegment int) []string {
 		// The segment lands after launch, as ffmpeg's would, then the
-		// encoder hangs with its output position frozen.
-		script := fmt.Sprintf(`printf 'out_time_us=1000000\nprogress=continue\n'; cp %q %q; exec sleep 60`,
+		// encoder hangs with its output position frozen. The copy comes
+		// before the first progress line so a loaded host cannot let the
+		// stall timer fire on a run whose segment is still in flight.
+		script := fmt.Sprintf(`cp %q %q; printf 'out_time_us=1000000\nprogress=continue\n'; exec sleep 60`,
 			staged, filepath.Join(dir, fmt.Sprintf("seg%05d.m4s", startSegment)))
 		return []string{"sh", "-c", script, "sh", "-progress", "pipe:1"}
 	}
 	sessions := stallSessions(t, transcoder)
+	sessions.stallTimeout = 500 * time.Millisecond
 	key := SessionKey{SessionID: "session-slow", MediaID: "media-slow"}
 
 	// Each request asks for the segment after the one the last run wrote, so

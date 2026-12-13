@@ -17,6 +17,7 @@ import {
 import type { CollectionInfo, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { fetchCollection, fetchCollectionItems } from "../lib/collections";
+import { fullCatalogQueueFor, MAX_QUEUE } from "../lib/watchQueue";
 import { CollectionPage } from "./CollectionPage";
 
 const session = vi.hoisted(() => ({ isManager: true }));
@@ -141,6 +142,26 @@ describe("CollectionPage", () => {
     expect(state.queue.map((entry: { id: string }) => entry.id)).toEqual(["m1", "m2", "m3"]);
   });
 
+  it("keeps every member of a collection past the queue window reachable from Play all (CORE-1861)", async () => {
+    const many: SourceItem[] = Array.from({ length: MAX_QUEUE + 100 }, (_, index) => ({
+      id: `big-${index}`,
+      kind: "media",
+      title: `Entry ${index}`,
+    }));
+    vi.mocked(fetchCollectionItems).mockResolvedValue(many);
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Play all" }));
+
+    const state = JSON.parse(screen.getByTestId("state").textContent ?? "{}");
+    expect(state.queue).toHaveLength(MAX_QUEUE);
+    expect(state.catalogKey).toBeTruthy();
+    expect(fullCatalogQueueFor("viewer-1", state.queue, state.catalogKey)).toHaveLength(
+      many.length,
+    );
+  });
+
   it("reorders with the full member order, keeping hidden members in place", async () => {
     const reordered: CollectionInfo = { ...COLLECTION };
     vi.mocked(reorderCollectionMedia).mockResolvedValue(reordered);
@@ -169,20 +190,12 @@ describe("CollectionPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the change.");
   });
 
-  it("adds an entry found in the collection's own library only", async () => {
+  it("adds an entry found by a search scoped to the collection's own library", async () => {
     vi.mocked(searchResult).mockResolvedValue({
       mode: "keyword",
       restrictedResultsPresent: false,
       items: [
         { id: "m9", kind: "media", title: "Encore", mode: "keyword", score: 1, libraryID: "lib-a" },
-        {
-          id: "x1",
-          kind: "media",
-          title: "Elsewhere",
-          mode: "keyword",
-          score: 1,
-          libraryID: "lib-b",
-        },
         {
           id: "m1",
           kind: "media",
@@ -201,7 +214,7 @@ describe("CollectionPage", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search this library" }), "enc{Enter}");
 
     const add = await screen.findByRole("button", { name: "Add Encore" });
-    expect(screen.queryByRole("button", { name: "Add Elsewhere" })).toBeNull();
+    expect(searchResult).toHaveBeenCalledWith("enc", "keyword", undefined, undefined, ["lib-a"]);
     expect(screen.queryByRole("button", { name: "Add Opening" })).toBeNull();
     await user.click(add);
 

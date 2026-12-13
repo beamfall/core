@@ -105,6 +105,10 @@ type endpoint struct {
 	// endpoint's first failure fails it too, so one Failed covers the
 	// whole process (see LiveRunConfig.PairRung).
 	link *endpoint
+	// sibling, when set on a two-rung run's primary endpoint, is its pair:
+	// upload progress on the primary refreshes the pair's idle clock too, so
+	// a long hold on one rung cannot idle-expire the other (CORE-4238).
+	sibling *endpoint
 
 	mu            sync.Mutex
 	open          Opener
@@ -373,7 +377,11 @@ func (e *endpoint) slotWait() (time.Duration, error) {
 func (e *endpoint) progress() {
 	e.mu.Lock()
 	e.lastSeen = e.now()
+	sibling := e.sibling
 	e.mu.Unlock()
+	if sibling != nil {
+		sibling.progress()
+	}
 }
 
 func (e *endpoint) exit(upload bool) {

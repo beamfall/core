@@ -1,5 +1,4 @@
 import { Slot } from "@radix-ui/react-slot";
-import { clsx } from "clsx";
 import type { ComponentProps, ReactNode } from "react";
 import beamfallLogo from "@/assets/beamfall-logo.png";
 import { CinemaBackdrop } from "@/components/beamfall/CinemaBackdrop";
@@ -137,16 +136,9 @@ export function FieldInput({ className, ...props }: ComponentProps<typeof Input>
   return <Input className={cn(FIELD_LOOK, "text-[15px]", className)} {...props} />;
 }
 
-// The hint or error line under a field. `text-dense` stays outside cn:
-// tailwind-merge reads the custom size as a colour and would drop it in favour
-// of `text-muted-foreground`; everything else merges, so callers can adjust.
+// The hint or error line under a field.
 export function FieldHint({ className, ...props }: ComponentProps<"p">) {
-  return (
-    <p
-      className={clsx("text-dense", cn("mb-0 mt-1.5 text-muted-foreground", className))}
-      {...props}
-    />
-  );
+  return <p className={cn("text-dense mb-0 mt-1.5 text-muted-foreground", className)} {...props} />;
 }
 
 // An outline button with the field look, for controls inside a field row

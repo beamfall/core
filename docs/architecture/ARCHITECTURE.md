@@ -220,6 +220,11 @@ Predecessor-implied catalog/profile/activity/source/fanout package splits did no
 those concerns are folded into `store`, `graph`, and `server`. Where this table and the
 arch test ever disagree, **the test wins** — the test is the law, this table is its mirror.
 
+Ignore-marker matching (`.nomedia`, `.ignore` and the gitignore-style `.beamfallignore` globs) lives
+solely in `internal/scan/scanignore`, shared by the scan and the watcher; `TestIgnoreMarkerMatchingLivesOnlyInScanignore`
+fails if production code elsewhere names those marker files. The `scan_walk_fs.go` and
+`internal/watcher/ignore.go` copies named by the originating note do not exist.
+
 | package | allowed `internal/` imports |
 |---|---|
 | `config` | serverrole (bootstrap config carries the ADR-0123 §2 attached/main `Role`) |

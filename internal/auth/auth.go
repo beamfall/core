@@ -991,7 +991,7 @@ const integrationAuditTimeout = 5 * time.Second
 func (s *Service) IntegrationScope(ctx context.Context, token string, required store.IntegrationScope) (Scope, error) {
 	var bearer Scope
 	if strings.HasPrefix(token, store.CompatKeyPrefix) {
-		key, err := s.store.CompatIntegrationKeyByToken(ctx, token, s.now())
+		key, err := s.store.CompatIntegrationKeyByToken(ctx, token)
 		if err != nil {
 			return Scope{}, err
 		}
@@ -1019,6 +1019,12 @@ func (s *Service) IntegrationScope(ctx context.Context, token string, required s
 	// before opt-in; a key never holds the setup scope.
 	if !profile.IntegrationSignIn && !slices.Contains(bearer.IntegrationScopes, store.IntegrationScopeSetup) {
 		return Scope{}, errors.New("integration profile unavailable")
+	}
+	if bearer.IntegrationKeyID != "" {
+		// Only a request that passed every check records the key's use.
+		if err := s.store.TouchCompatIntegrationKey(ctx, bearer.IntegrationKeyID, s.now()); err != nil {
+			return Scope{}, err
+		}
 	}
 	bearer.SessionKind = store.SessionKindIntegration
 	bearer.ProfileID, bearer.Profile, bearer.LibraryIDs = profile.ID, profile.Kind, profile.Library

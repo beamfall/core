@@ -14,7 +14,7 @@
 #                      embed or serve the web app
 #   anything else -> exec the canonical full gate (make gate)
 #
-# Run from anywhere inside the lane worktree. The diff base is merge-base(HEAD, main).
+# Run from anywhere inside the lane worktree. The diff base is merge-base(HEAD, origin/main), or main when there is no origin/main.
 # --explain prints the class and plan without running anything.
 set -u
 
@@ -27,8 +27,15 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
   exit 2
 }
 cd "$ROOT"
-BASE=$(git merge-base HEAD main 2>/dev/null) || {
-  echo "gate-delta: no merge-base with main"
+# CORE-1327: prefer origin/main; the shared checkout's local main lags it because
+# lanes land by PR, and a stale base widens the delta.
+MAIN_REF=refs/remotes/origin/main
+if ! git rev-parse --verify --quiet "$MAIN_REF^{commit}" >/dev/null; then
+  echo "gate-delta: no origin/main; using local main" >&2
+  MAIN_REF=main
+fi
+BASE=$(git merge-base HEAD "$MAIN_REF" 2>/dev/null) || {
+  echo "gate-delta: no merge-base with $MAIN_REF"
   exit 2
 }
 

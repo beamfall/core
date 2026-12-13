@@ -748,7 +748,7 @@ gate_group_wrapper() {
 #   source+index  worktree content plus what is staged in the index
 gate_step_reuse_policy() {
   case "$1" in
-    "go build"|"go vet"|\
+    "go build"|"linux crossbuild"|"go vet"|\
     "go test -tags beamfall_appstore conformance capabilities graph"|\
     "go test + line-coverage ratchet"|"race-prove"|\
     "web app build"|"web app typecheck + tests"|"web UI E2E smoke (pre-gate)")
@@ -1634,6 +1634,8 @@ run_gate_preflight_steps() {
   preflight_step "SHA-256 manifest validation" python3 script/sha256-manifest.py validate internal/conformance/testdata/goldens.sha256
   preflight_step "subtitle manifest validation" python3 script/sha256-manifest.py validate internal/conformance/testdata/subtitle_selection/manifest.sha256
   preflight_step "runtime image buildability selftest" tools/gate/image-buildability_test.sh
+  preflight_step "linux crossbuild selftest" tools/gate/linux-crossbuild_test.sh
+  preflight_step "linux crossbuild" tools/gate/linux-crossbuild.sh
   preflight_step "gofmt" bash -c 'unformatted=$(gofmt -l cmd internal tools 2>/dev/null || true); if [[ -n "$unformatted" ]]; then echo "gofmt needed:" >&2; echo "$unformatted" >&2; exit 1; fi'
   preflight_step "golangci-lint (staticcheck + gosec)" make lint
   preflight_step "client DRM/EME invariant" script/client-drm-eme-check.sh
@@ -1738,6 +1740,10 @@ run_step "subtitle manifest validation" python3 script/sha256-manifest.py valida
 # module credentials; the target separately executes the pinned toolchains.
 run_step "runtime image buildability selftest" tools/gate/image-buildability_test.sh
 run_scoped_step "runtime image buildability" image make image-buildability-check
+# A Linux-only build break must not ship green from a darwin host: compile for
+# linux/amd64 and linux/arm64 on every gate, unscoped (BUGREV0926-FU-CORE-GATE-LINUX-CROSSBUILD-1).
+run_step "linux crossbuild selftest" tools/gate/linux-crossbuild_test.sh
+run_step "linux crossbuild" tools/gate/linux-crossbuild.sh
 
 run_step "gofmt" bash -c 'unformatted=$(gofmt -l cmd internal tools 2>/dev/null || true); if [[ -n "$unformatted" ]]; then echo "gofmt needed:" >&2; echo "$unformatted" >&2; exit 1; fi'
 run_step "web app build" run_web_app verify:build

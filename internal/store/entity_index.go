@@ -357,16 +357,16 @@ func (s *Store) dropRetiredEntityFieldIndexesLocked(ctx context.Context, db *sql
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		names = append(names, name)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, name := range names {
 		kind, field, ok := parseEntityFieldIndexName(name)
 		if !ok {
@@ -401,16 +401,16 @@ func (s *Store) resyncRetiredEntityFTSForDBLocked(ctx context.Context, reader, w
 	for rows.Next() {
 		var kind string
 		if err := rows.Scan(&kind); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		kinds = append(kinds, kind)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, kind := range kinds {
 		if _, registered := s.entityIndexes[kind]; registered {
 			continue

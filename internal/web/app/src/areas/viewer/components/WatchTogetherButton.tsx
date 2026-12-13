@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { mediaPath } from "../lib/mediaAddress";
-import { navTitleFor, type PlayerNavState } from "../lib/watchQueue";
+import { navTitleState, type PlayerNavState } from "../lib/watchQueue";
 import { useHomeNetwork, watchPartyInviteState } from "../lib/watchTogether";
 import { getWatchParty, startWatchParty, useWatchPartyState } from "../player/watchPartyStore";
 
@@ -45,7 +45,7 @@ export function WatchTogetherButton({
     // The party timeline already holds the start position; skip pre-play so the
     // player opens straight on the title the party is watching.
     const state: PlayerNavState & { skipPrePlay: true } = {
-      title: navTitleFor(identity, title),
+      ...navTitleState(identity, title),
       skipPrePlay: true,
       ...watchPartyInviteState(),
     };

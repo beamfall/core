@@ -32,8 +32,8 @@ func importVideo(t *testing.T, st *store.Store, title string) store.MediaID {
 	return media.ID
 }
 
-// TestSkipDetectionToggleDefaultOff verifies the per-Library toggle stays OFF
-// for a Library that already exists and round-trips through the server_config-backed store helper (no
+// TestSkipDetectionToggleDefaultOff verifies the per-Library toggle defaults
+// OFF and round-trips through the server_config-backed store helper (no
 // migration, no new column).
 func TestSkipDetectionToggleDefaultOff(t *testing.T) {
 	ctx := context.Background()
@@ -60,21 +60,75 @@ func TestSkipDetectionToggleDefaultOff(t *testing.T) {
 	}
 }
 
-// TestNewLibraryOptsIntoSkipDetection: a Library created now starts with
-// detection on (CORE-3080), while the existing seeded Library keeps its stored
-// OFF setting.
-func TestNewLibraryOptsIntoSkipDetection(t *testing.T) {
+// CORE-3080: with no stored choice, a series-shaped Library (Media in an
+// ordered container) defaults ON, while an explicit stored choice always wins.
+func TestSkipDetectionDefaultsOnForSeriesShapedLibrary(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
-	lib, err := st.CreateLibrary(ctx, "Fresh Shows", false, "", "profile-default")
-	if err != nil {
-		t.Fatalf("create: %v", err)
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+		t.Fatal(err)
 	}
-	if on, err := st.SkipDetectionEnabled(ctx, lib.ID); err != nil || !on {
-		t.Fatalf("new library detection = %v, %v; want on", on, err)
+	a := importVideo(t, st, "a")
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
+		t.Fatalf("library without ordered Media = %v, %v; want OFF", on, err)
+	}
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "season", LibraryID: "library-local", Kind: "container", Title: "S"}); err != nil {
+		t.Fatal(err)
+	}
+	order := 1
+	if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "season", Name: "child", ToMediaID: a, SortOrder: &order}); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || !on {
+		t.Fatalf("series-shaped library with no stored choice = %v, %v; want ON", on, err)
+	}
+	if err := st.SetSkipDetectionEnabled(ctx, "library-local", false, time.Now().UTC()); err != nil {
+		t.Fatal(err)
 	}
 	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
-		t.Fatalf("existing library detection = %v, %v; want off", on, err)
+		t.Fatalf("explicit OFF = %v, %v; must not be flipped by the default", on, err)
+	}
+}
+
+// CORE-3080: ordered person->media credits (NFO cast billing) are not an
+// ordered container. A film library whose only ordered relations are credits
+// reads OFF by default, and films sharing a credited actor are not siblings.
+func TestCastBillingIsNotAnOrderedContainer(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "season", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
+	a, b := importVideo(t, st, "film-a"), importVideo(t, st, "film-b")
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "actor", LibraryID: "library-local", Kind: "person", Title: "Actor"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range []store.MediaID{a, b} {
+		order := i
+		if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "actor", Name: "credited-in", ToMediaID: m, SortOrder: &order}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || on {
+		t.Fatalf("film library with only cast billing = %v, %v; want OFF", on, err)
+	}
+	for name, fn := range map[string]func(context.Context, store.MediaID) ([]store.MediaID, error){
+		"OrderedSiblingMedia": st.OrderedSiblingMedia, "PriorOrderedSiblingMedia": st.PriorOrderedSiblingMedia,
+	} {
+		if sibs, err := fn(ctx, b); err != nil || len(sibs) != 0 {
+			t.Fatalf("%s for credit-sharing films = %v, %v; want none", name, sibs, err)
+		}
+	}
+	// A season container in the same library still makes it series-shaped.
+	if err := st.UpsertEntity(ctx, store.Entity{ID: "season-1", LibraryID: "library-local", Kind: "season", Title: "S1"}); err != nil {
+		t.Fatal(err)
+	}
+	order := 1
+	if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: "season-1", Name: "episode", ToMediaID: a, SortOrder: &order}); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := st.SkipDetectionEnabled(ctx, "library-local"); err != nil || !on {
+		t.Fatalf("library with a season container = %v, %v; want ON", on, err)
 	}
 }
 
@@ -86,6 +140,9 @@ func TestOrderedSiblingMedia(t *testing.T) {
 	st := storetest.Open(t)
 	a, b, c := importVideo(t, st, "a"), importVideo(t, st, "b"), importVideo(t, st, "c")
 	standalone := importVideo(t, st, "standalone")
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := st.UpsertEntity(ctx, store.Entity{ID: "cont", LibraryID: "library-local", Kind: "container", Title: "C"}); err != nil {
 		t.Fatal(err)
@@ -129,6 +186,9 @@ func TestPriorOrderedSiblingMedia(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
 	a, b, c, d := importVideo(t, st, "prior-a"), importVideo(t, st, "prior-b"), importVideo(t, st, "prior-c"), importVideo(t, st, "prior-d")
+	if err := st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "container", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := st.UpsertEntity(ctx, store.Entity{ID: "ordered", LibraryID: "library-local", Kind: "container", Title: "C"}); err != nil {
 		t.Fatal(err)

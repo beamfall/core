@@ -612,20 +612,20 @@ func mediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID) ([]MediaField, e
 			case "media_field_date":
 				var millis int64
 				if err = rows.Scan(&field.Name, &field.Type, &millis); err == nil {
-					field.Date = millisToTime(millis)
+					field.Date = millisToDate(millis)
 				}
 			}
 			if err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			fields = append(fields, field)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return fields, nil
 }
@@ -707,7 +707,7 @@ func scanMediaFieldsBatch(rows *sql.Rows, table string, dst map[MediaID][]MediaF
 		case "media_field_date":
 			var millis int64
 			if err = rows.Scan(&id, &field.Name, &field.Type, &millis); err == nil {
-				field.Date = millisToTime(millis)
+				field.Date = millisToDate(millis)
 			}
 		}
 		if err != nil {
@@ -860,7 +860,7 @@ func insertMediaFieldsBatchTx(ctx context.Context, tx *sql.Tx, ids []MediaID, fi
 		case EntityFieldFlag:
 			table, value = "media_field_int", boolToInt(field.Flag)
 		case EntityFieldDate:
-			table, value = "media_field_date", timeToMillis(field.Date.UTC())
+			table, value = "media_field_date", dateToMillis(field.Date)
 		}
 		column := "value"
 		if table == "media_field_date" {

@@ -2224,3 +2224,11 @@ func TestAudioProgressCompletionByTimeline(t *testing.T) {
 		})
 	}
 }
+
+func TestListeningPeriodStartFollowsTheClockItIsGiven(t *testing.T) {
+	now := time.Date(2031, time.March, 5, 12, 0, 0, 0, time.UTC)
+	got, label := listeningPeriodStart("year", now)
+	if want := timeToMillis(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)); got != want || label != "2031" {
+		t.Fatalf("listeningPeriodStart(year) = %d, %q; want %d, 2031", got, label, want)
+	}
+}

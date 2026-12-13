@@ -194,6 +194,9 @@ describe("Manage Restrictions setup (CORE-2463)", () => {
     expect(pin.getByText("↑←→↓↑")).toBeInTheDocument();
     expect(save).toBeDisabled();
     expect(setRevealPin).not.toHaveBeenCalled();
+    // Each field announces its own step count politely (CORE-2943).
+    expect(pin.getByText("Steps entered: 5")).toHaveAttribute("aria-live", "polite");
+    expect(confirm.getByText("Steps entered: 5")).toBeInTheDocument();
 
     await user.click(pin.getByRole("button", { name: "Left" }));
     expect(save).toBeDisabled();
@@ -203,6 +206,8 @@ describe("Manage Restrictions setup (CORE-2463)", () => {
     expect(setRevealPin).not.toHaveBeenCalled();
 
     await user.click(confirm.getByRole("button", { name: "Remove last step" }));
+    expect(confirm.getByText("Steps entered: 4")).toBeInTheDocument();
+    expect(pin.getByText("Steps entered: 5")).toBeInTheDocument();
     await user.click(confirm.getByRole("button", { name: "Left" }));
     expect(pin.getByText("↑←→↓↑←")).toBeInTheDocument();
     expect(confirm.getByText("↑←→↓↑←")).toBeInTheDocument();

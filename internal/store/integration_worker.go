@@ -126,6 +126,26 @@ func (s *Store) SetIntegrationWorkerStatus(ctx context.Context, pluginID, status
 	return err
 }
 
+// SetIntegrationWorkerState sets the host-owned lifecycle state with one
+// statement that never touches last_error, so a host transition cannot restore a
+// stale worker status read before a concurrent SetIntegrationWorkerStatus
+// (CORE-0740). A missing row is created with the other columns at their defaults.
+func (s *Store) SetIntegrationWorkerState(ctx context.Context, pluginID, state string, now time.Time) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	_, err := s.catalogW.ExecContext(ctx, `
+		INSERT INTO integration_worker(plugin_id, state, updated_at_ms)
+		VALUES (?, ?, ?)
+		ON CONFLICT(plugin_id) DO UPDATE SET
+			state = excluded.state,
+			updated_at_ms = excluded.updated_at_ms`,
+		pluginID, state, timeToMillis(now))
+	return err
+}
+
 // PluginGrants reads all grants for one plugin.
 func (s *Store) PluginGrants(ctx context.Context, pluginID string) ([]PluginGrantRow, error) {
 	s.mu.RLock()

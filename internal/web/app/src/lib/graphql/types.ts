@@ -825,6 +825,16 @@ export interface SkipDetectionInfo {
   enabled: boolean;
 }
 
+/**
+ * One Library's sonic-analysis toggle (CORE-3073). Available is false while
+ * this server has no analyser wired, and turning the toggle on is refused.
+ */
+export interface SonicAnalysisInfo {
+  libraryID: string;
+  enabled: boolean;
+  available: boolean;
+}
+
 /** The scanLibrary mutation result. */
 export interface ScanLibraryResult {
   id: string;

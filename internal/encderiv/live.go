@@ -813,6 +813,9 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 			return nil, err
 		}
 		pair.link = ep
+		ep.mu.Lock()
+		ep.sibling = pair
+		ep.mu.Unlock()
 		run.pair = pair
 	}
 	return run, nil

@@ -228,7 +228,7 @@ func TestJellyfinCompatKeyConsoleFields(t *testing.T) {
 	if len(resp.Errors) != 0 || resp.Data.RevokeJellyfinCompatKey.RevokedAt == "" {
 		t.Fatalf("revoke = %+v", resp)
 	}
-	if _, err := st.CompatIntegrationKeyByToken(ctx, created.Token, time.Now()); err == nil {
+	if _, err := st.CompatIntegrationKeyByToken(ctx, created.Token); err == nil {
 		t.Fatal("revoked key still resolves")
 	}
 	if resp := decodeCompatKeys(t, postGraphQL(t, handler, authorizeManager, revoke, map[string]any{"id": "missing"}).Body.Bytes()); len(resp.Errors) == 0 || !strings.Contains(resp.Errors[0].Message, "key not found") {

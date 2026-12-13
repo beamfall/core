@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
@@ -298,4 +299,132 @@ func TestStyledBurnSkipsSourceThatCannotTranscode(t *testing.T) {
 		t.Fatalf("Decision = %q (%q); want the source to play without a burn", resp.Decision, resp.Reason)
 	}
 	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+}
+
+// TestStyledBurnKeepsSidecarWhenTranscodeIsRefused (CORE-3471): a transient
+// transcode refusal (the Profile's stream cap) must not turn a direct-playable
+// file into "unavailable" for want of a burn it could not start: the ASS track
+// keeps its flattened WebVTT URL.
+func TestStyledBurnKeepsSidecarWhenTranscodeIsRefused(t *testing.T) {
+	withTextSubtitleBurnIn(t, true)
+	assIndex := 2
+	service, st, scope := capabilityTestService(t)
+	limit := 1
+	setProfileSettings(t, st, scope.ProfileID, store.ProfileSettings{MaxConcurrentStreams: &limit})
+	sessions := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	defer sessions.Close()
+	service.SetSessions(sessions)
+	mediaID := importProbedMedia(t, st, "fp-ass-capacity", "mp4", "h264", 1920, 1080, []store.MediaFileStream{
+		videoStream("h264", "High", 0, ""),
+		audioStream(1, "aac", 2),
+		{Index: assIndex, Type: "subtitle", Codec: "ass", Language: "jpn"},
+	})
+	// Another session of the same Profile holds its one transcode slot.
+	startTranscode(t, sessions, SessionKey{SessionID: "session-other", MediaID: "other-media", ProfileCapability: CapabilityFingerprint(appleOverlayProfile)}, scope.ProfileID)
+
+	resp, err := service.Info(context.Background(), scope, InfoRequest{
+		MediaID: string(mediaID), CapabilityProfile: appleOverlayProfile, SelectedSubtitleIndex: &assIndex,
+	})
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if resp.Decision == "unavailable" || resp.Decision == "transcode" {
+		t.Fatalf("Decision = %q (%q); want direct play with the sidecar", resp.Decision, resp.Reason)
+	}
+	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+}
+
+// TestStyledBurnKeepsSidecarWhenToneMapIsRefused (CORE-3471): an HDR source on
+// a build whose tone-map is unverified could never receive a burn, so the ASS
+// track keeps its sidecar.
+func TestStyledBurnKeepsSidecarWhenToneMapIsRefused(t *testing.T) {
+	withTextSubtitleBurnIn(t, true)
+	withToneMapSupport(t, false)
+	assIndex := 2
+	service, st, scope := capabilityTestService(t)
+	mediaID := importProbedMedia(t, st, "fp-ass-tonemap", "mp4", "hevc", 3840, 2160, []store.MediaFileStream{
+		videoStream("hevc", "Main 10", 0, "smpte2084"),
+		audioStream(1, "aac", 2),
+		{Index: assIndex, Type: "subtitle", Codec: "ass", Language: "jpn"},
+	})
+	profile := appleOverlayProfile
+	profile.HDRFormats = []string{"hdr10"}
+	resp, err := service.Info(context.Background(), scope, InfoRequest{
+		MediaID: string(mediaID), CapabilityProfile: profile, SelectedSubtitleIndex: &assIndex,
+	})
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if resp.Decision == "unavailable" || resp.Decision == "transcode" {
+		t.Fatalf("Decision = %q (%q); want the source to play without a burn", resp.Decision, resp.Reason)
+	}
+	assertCaptionURLs(t, resp.CaptionTracks, map[int]bool{assIndex: true})
+}
+
+// blockingStyledExtractor parks ExtractStyledSubtitle until its context ends.
+type blockingStyledExtractor struct {
+	fakeTranscoder
+	started   chan struct{}
+	cancelled chan struct{}
+}
+
+func (b *blockingStyledExtractor) ExtractStyledSubtitle(ctx context.Context, _ string, _ int) ([]byte, error) {
+	close(b.started)
+	<-ctx.Done()
+	close(b.cancelled)
+	return nil, ctx.Err()
+}
+
+func (b *blockingStyledExtractor) SubtitleFontIndexes(context.Context, string) ([]int, error) {
+	return nil, nil
+}
+
+func (b *blockingStyledExtractor) ExtractSubtitleFont(context.Context, string, int) ([]byte, error) {
+	return nil, ffmpeg.ErrFontAttachmentNotFound
+}
+
+// TestRevokedSetupStopsStyledSubtitleExtraction: a device revocation during
+// session setup cancels the ASS and font extraction instead of leaving it to
+// run until the request ends (CORE-3460).
+func TestRevokedSetupStopsStyledSubtitleExtraction(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "source")
+	seedScratchFile(t, src)
+	extractor := &blockingStyledExtractor{started: make(chan struct{}), cancelled: make(chan struct{})}
+	s := newTestSessions(t, extractor, t.TempDir(), nil)
+	key := SessionKey{SessionID: "burn-revoked", MediaID: "media-burn"}
+	binding, err := s.BindLive(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer binding.Release()
+	if err := binding.Attach("library", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	outcome := make(chan error, 1)
+	go func() {
+		_, err := binding.ArtifactShaped(t.Context(), src, 120, 1280, 720, false, false,
+			copyEvidenceCaps(), VideoSignal{}, 2, ffmpeg.AudioProfile{}, nil, StreamShape{BurnSubtitleText: true}, PriorityNormal, "720p/index.m3u8")
+		outcome <- err
+	}()
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("styled subtitle extraction never started")
+	}
+	_, wait := s.RevokeDeviceTranscodes("", []store.SessionID{key.SessionID})
+	defer wait()
+	select {
+	case <-extractor.cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("revocation did not cancel the styled subtitle extraction")
+	}
+	select {
+	case err := <-outcome:
+		if err == nil {
+			t.Fatal("setup of a revoked session succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("setup did not return after revocation")
+	}
 }

@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import {
   FieldButton,
+  FieldHint,
   FieldInput,
   FieldLabel,
+  FieldLegend,
   GlassCard,
   OptionRadio,
   OptionRow,
@@ -72,6 +74,21 @@ describe("surface primitives", () => {
     expect(button).toHaveAttribute("type", "button");
     expect(button).toHaveClass("px-3");
     expect(button).not.toHaveClass("px-4");
+  });
+
+  it("keeps text-dense on field labels, legends and hints (CORE-1987)", () => {
+    render(
+      <>
+        <FieldLabel htmlFor="f">Name</FieldLabel>
+        <fieldset>
+          <FieldLegend>Group</FieldLegend>
+        </fieldset>
+        <FieldHint>Hint</FieldHint>
+      </>,
+    );
+    expect(screen.getByText("Name")).toHaveClass("text-dense", "text-foreground/80");
+    expect(screen.getByText("Group")).toHaveClass("text-dense", "text-foreground/80");
+    expect(screen.getByText("Hint")).toHaveClass("text-dense", "text-muted-foreground");
   });
 
   it("wraps a radio so the whole row selects it", () => {

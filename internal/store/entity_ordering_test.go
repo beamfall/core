@@ -187,3 +187,48 @@ func TestPlaceEntityRelationRenumbersAroundHiddenRows(t *testing.T) {
 		t.Fatalf("after refused overflow order = %v", ids)
 	}
 }
+
+// TestPlaceEntityRelationConcurrentPlacementsApplyInSequence covers CORE-2934:
+// the catalog writer is one connection, so two placements of the same target
+// run one after the other and the later one is computed against the order the
+// earlier one committed. Whichever lands last decides the position, and the
+// numbers stay dense and unique.
+func TestPlaceEntityRelationConcurrentPlacementsApplyInSequence(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	for _, id := range []EntityID{"group", "v1", "v2", "new"} {
+		if err := st.UpsertEntity(ctx, Entity{ID: id, LibraryID: "library-local", Kind: "container", Title: string(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []EntityID{"v1", "v2"} {
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: "group", Name: "contains", ToEntityID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
+	relation := EntityRelation{FromEntityID: "group", Name: "contains", ToEntityID: "new"}
+	errs := make(chan error, 2)
+	for _, position := range []int{0, 99} {
+		go func() { errs <- st.PlaceEntityRelation(ctx, relation, position, local) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.EntityRelationRows(ctx, "group", "contains", LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for i, row := range rows {
+		if row.SortOrder == nil || (i > 0 && *row.SortOrder <= *rows[i-1].SortOrder) {
+			t.Fatalf("row %d %s sortOrder = %v, want a number above the row before", i, row.ToEntity.ID, row.SortOrder)
+		}
+		ids = append(ids, string(row.ToEntity.ID))
+	}
+	if got := strings.Join(ids, ","); got != "new,v1,v2" && got != "v1,v2,new" {
+		t.Fatalf("order after concurrent placements = %s, want the target first or last, each other row once", got)
+	}
+}

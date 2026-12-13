@@ -22,35 +22,35 @@ const SHIPPED = new Set(
 // After a catalog change (or a merge conflict in these constants: take either side), run
 // `npm run strings:rerecord` (CORE-2455). It rewrites only the BASE_* constants below from the
 // current catalogs, then runs this file.
-const BASE_SERIALIZED_LENGTH = 1_475_547;
-const BASE_REGISTRY_SHA256 = "ce38c1d4b14d745dfcd9917cb478ee84782105059c5b332e5fda9551ef6282c5";
-const BASE_KEY_ORDER_SHA256 = "cea9d0f86942095da03e61aca804d1e21157dec90e25c0a92bb9395822fc121e";
-const BASE_PLACEHOLDER_SHA256 = "dbe28c6f0102b47b47d290dc17709fdac12c52a02b62bca76a00d528addc68fe";
+const BASE_SERIALIZED_LENGTH = 1_441_672;
+const BASE_REGISTRY_SHA256 = "8a9c780ed368605ebfa8db1cdcfc345cc7c06304e9f13a813e103c9bd2f90b86";
+const BASE_KEY_ORDER_SHA256 = "f1d8cdda11eaf497a6e0bfab0cd81f8d9530c751041b743b5072ef85b94c9d3d";
+const BASE_PLACEHOLDER_SHA256 = "020ca73f11eaf9d28172c2f795f9cfa1e1f6ee00fadf973bed5c257eda5069b0";
 const BASE_CATALOGS = {
   en: {
-    partialCount: 5_036,
-    partialSha256: "d77ceb76d050be8be84486dd3e3bc96ec369f3d76ea4564bcad17341586e5fff",
-    resolvedSha256: "fd631ce9d57f66128d6a1f9064831ecaee35a27ab9e99d619aaeba19e4dd4ea4",
+    partialCount: 4_903,
+    partialSha256: "6a4e2d009e18525805170a201965fbbd7d39b5d9f9b1554f71b9b470793496d8",
+    resolvedSha256: "d0d83362daf52050c039ffde1cfe198acf8752935fe0386603bffdc80e278bce",
   },
   fr: {
-    partialCount: 5_036,
-    partialSha256: "48b8d1a5077ada0c3cd29893ea4aef22c7e9bfaa2e21ccc3d9d6a0d11078194b",
-    resolvedSha256: "f09f172bb45865f4c402ac1823157f364b55d4466223f6a13c32ef3517e07679",
+    partialCount: 4_903,
+    partialSha256: "731b034dd890698b7c97074c1ed73a6ce549cd1be3e65657886fdd52429f8ee5",
+    resolvedSha256: "e9e89167203da3d54786ae674ebc37f393b44bffba1a29e98273792bc590abe5",
   },
   de: {
-    partialCount: 5_036,
-    partialSha256: "e04461ff90cc18b56d2d77ca3168c777445f541f76dba49c66056262b47c331e",
-    resolvedSha256: "082952feea3d654abe65bc79b99ebe3901ef24106e90a3f0464d0578a67066e2",
+    partialCount: 4_903,
+    partialSha256: "c3eb69134afe9d3f2d4dc4e46f3a97747ec2a4d88c70615d04ea1a6fbf233d3d",
+    resolvedSha256: "0b70624e4e04cc1ec3718c81277e9e5253539a627111a5c41976d0b1c823ec7d",
   },
   es: {
-    partialCount: 5_036,
-    partialSha256: "464d9ca0f4fccc2ee6838cdc09cfbb1b75e9c2bf6be316ddb9afbd74e10aa199",
-    resolvedSha256: "7dee478433c3ef7d6692f61a381a7639b57eaa4dd88c93ef5da2549edd280cc2",
+    partialCount: 4_903,
+    partialSha256: "70379c879c2ad1e5339f3da0b2a8d925b6e0e795c2ec423f91f5003e40be3f64",
+    resolvedSha256: "3c75f6543f3ce0a9114e41494961aff3d7daa338e2307b5f192524dc1117f97d",
   },
   pt: {
-    partialCount: 5_036,
-    partialSha256: "b1f70bf71e7cca744838d324d8a210861b639b5ed8590e2689abf3f479272c37",
-    resolvedSha256: "cc6adf40ff90c197636709bd8faea947d85639a79506b879efd64e7f54dea9a3",
+    partialCount: 4_903,
+    partialSha256: "acc652c32eeea87469faecbf9d237381af4fc017e458487eb2618cfc8bf04cd0",
+    resolvedSha256: "bd8531e4276ce875e219034bbaf62bf9f4b63ecb20d0cd89b9d5fb48a367c6d6",
   },
 } as const satisfies Record<
   Locale,
@@ -297,6 +297,29 @@ describe("localized string assembly", () => {
     expect(sha256(JSON.stringify(englishInventory))).toBe(BASE_PLACEHOLDER_SHA256);
     for (const locale of LOCALES) {
       expect(placeholderInventory(STRINGS[locale])).toEqual(englishInventory);
+    }
+  });
+});
+
+describe("apostrophes in typed-argument strings (CORE-1278)", () => {
+  // formatMessage treats an apostrophe as a quote once a message has a typed argument, so text
+  // after a bare apostrophe renders unformatted. Allowed: '' (literal), '{' and '}' (escaped brace).
+  const bareApostrophe = (message: string): boolean =>
+    /\{[^{}]*,/.test(message) && message.replace(/''|'\{'|'\}'/g, "").includes("'");
+
+  it("flags a bare apostrophe only in typed-argument messages", () => {
+    expect(bareApostrophe("{n, plural, one {it's} other {# items}}")).toBe(true);
+    expect(bareApostrophe("{n, number} items don't")).toBe(true);
+    expect(bareApostrophe("{n, plural, one {it''s} other {'{'#'}'}}")).toBe(false);
+    expect(bareApostrophe("It's {name}")).toBe(false);
+  });
+
+  it("has no bare apostrophe in any resolved catalog", () => {
+    for (const locale of LOCALES) {
+      const offenders = Object.entries(STRINGS[locale])
+        .filter(([, value]) => bareApostrophe(value))
+        .map(([key]) => key);
+      expect(offenders, `${locale} typed-argument strings with a bare apostrophe`).toEqual([]);
     }
   });
 });

@@ -482,6 +482,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"liveSourceIDs contains an invalid ID":                                   ErrorCodeInvalid,
 	"playback stall diagnosis is off":                                        ErrorCodeConflict,
 	"item reports are not available for this library":                        ErrorCodeConflict,
+	"party is not available for this Library":                                ErrorCodeConflict,
 }
 
 type clientErrorRule struct {

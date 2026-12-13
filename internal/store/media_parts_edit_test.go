@@ -188,6 +188,50 @@ func TestSplitMediaRestoresCombinedSource(t *testing.T) {
 	}
 }
 
+// TestSplitMediaMapsCombinedResumeBackToReturnedSource: progress a Profile made
+// on the combined Media inside the returned source's Parts maps back to the
+// source; a position in another Part leaves the source's own resume point.
+func TestSplitMediaMapsCombinedResumeBackToReturnedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		position int
+		want     int
+	}{
+		{"inside source parts", 3300, 300},
+		{"outside source parts", 100, 600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			filter := LibraryFilter{Revealed: true, AllLibraries: true}
+			disc1, disc2, _, fp2 := partEditFixture(t, st)
+			policy := ResumePolicy{Class: MediaClassVideo}
+			if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+				ProfileID: "profile-default", MediaID: disc2, PositionSeconds: 600, DurationSeconds: 2400,
+				UpdatedAt: time.Now().Add(-time.Hour),
+			}, false, policy); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.CombineMedia(ctx, disc1, []MediaID{disc2}, filter, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertPlaybackProgress(ctx, PlaybackProgress{
+				ProfileID: "profile-default", MediaID: disc1, PositionSeconds: tc.position, DurationSeconds: 5400,
+				UpdatedAt: time.Now(),
+			}, false, policy); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.SplitMedia(ctx, disc1, []string{fp2}, filter, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			progress, ok, err := st.PlaybackProgressFor(ctx, "profile-default", disc2)
+			if err != nil || !ok || progress.PositionSeconds != tc.want {
+				t.Fatalf("split progress = %+v ok=%v err=%v, want %d", progress, ok, err, tc.want)
+			}
+		})
+	}
+}
+
 // TestReorderPartsChangesPlaybackOrderAndUndoes: reorder pins the new order,
 // and undo puts the old order back.
 func TestReorderPartsChangesPlaybackOrderAndUndoes(t *testing.T) {

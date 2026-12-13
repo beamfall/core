@@ -98,7 +98,7 @@ import {
   consumeStagedPlayNext,
   fullCatalogQueueFor,
   insertQueueNext,
-  navTitleFor,
+  navTitleState,
   type PlayQueueItem,
   pinActiveCatalogQueue,
   type QueuePlacementAction,
@@ -123,6 +123,7 @@ import {
   resolveContainerSkips,
   resolveSpeed,
   speedValue,
+  storedSpeedValue,
 } from "../player/listening";
 import { MiniPlayer } from "../player/MiniPlayer";
 import { NextInSequenceCard } from "../player/NextInSequenceCard";
@@ -1009,7 +1010,7 @@ function FeaturePlayer({
       const state = musicProfile
         ? { selectPartyTitle }
         : {
-            title: navTitleFor(identity, title),
+            ...navTitleState(identity, title),
             skipPrePlay: true,
             selectPartyTitle,
             ...(catalogQueue
@@ -1630,10 +1631,13 @@ function FeaturePlayer({
     ? previousInQueue?.title || playAllPrevious?.title || undefined
     : undefined;
   const nextTitle = playNext ? nextInQueue?.title || issuedNext?.title || undefined : undefined;
+  // Repeat one replays this item and an end-of-item sleep timer stops here, so
+  // neither is followed by the queue's next title (CORE-3240).
+  const announcesNext = !!nextTitle && !sleepEndsItem && playModes.repeat !== "one";
   const playingNext = usePlayingNext({
     videoRef,
     itemKey: stage.key,
-    enabled: isAudio && playing && !!nextTitle,
+    enabled: isAudio && playing && announcesNext,
     multipart,
   });
   // The card shows the next item's picture and artist from its own media read,
@@ -1647,7 +1651,7 @@ function FeaturePlayer({
   // Each appearance reads afresh, for the viewer it shows to: a card that hides
   // and comes back never shows an earlier read's picture (CORE-3353).
   const nextReadKey = JSON.stringify([queueRoute, nextID, stageOwner]);
-  const cardShown = showAudioStage && !docked && playingNext.visible;
+  const cardShown = showAudioStage && !docked && playingNext.visible && announcesNext;
   useEffect(() => {
     if (!cardShown) setNextRead(null);
     if (!nextID || !cardShown || !queueTitlesAllowed) return;
@@ -1725,6 +1729,14 @@ function FeaturePlayer({
   );
   // The Up next drawer lists a card queue; a server queue keeps its own panel.
   const drawerQueue = !serverQueueRun && queue && queue.length > 1 ? queue : undefined;
+  // The rows the drawer lists follow the play order: shuffled, and wrapped under repeat all.
+  const drawerUpcoming = useMemo(
+    () =>
+      drawerQueue
+        ? upcomingItems(drawerQueue, mediaId, reorder ? playModes : DEFAULT_PLAY_MODES, 20)
+        : undefined,
+    [drawerQueue, mediaId, reorder, playModes],
+  );
   // When playing a client-side catalog list (e.g. an album page) and the server
   // Play Queue has no playable audio, the Play Queue panel falls back to this list (CORE-3601).
   const musicQueueFallback = useMemo<MusicQueueRow[] | undefined>(() => {
@@ -2069,7 +2081,7 @@ function FeaturePlayer({
   const setSpeedForContainer = useCallback(
     (on: boolean) => {
       if (!speedKey) return;
-      const value = speedValue(speed);
+      const value = storedSpeedValue(speed);
       const writes = [{ key: speedKey, value: on ? value : "" }];
       if (mediaSpeed) writes.push({ key: mediaSpeed, value: on ? "" : value });
       storePrefs(writes);
@@ -2162,21 +2174,25 @@ function FeaturePlayer({
     navigate(mediaId ? mediaPath("media", mediaId) : "/", { replace: true });
   }
 
-  const queueFailureNotice = queueReady && !musicQueueOpen && (retryAction || queueReadFailed) && (
-    <div
-      className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
-      role="alert"
-    >
-      <span>{t("musicQueueReadFailed")}</span>
-      <button
-        type="button"
-        className="rounded-sm underline underline-offset-2"
-        onClick={retryMusicQueue}
+  // A failed initial read leaves queueReady false; docked, the full player's own
+  // error and retry are hidden, so the notice shows over the mini player.
+  const queueFailureNotice = (queueReady || (docked && queueReadFailed)) &&
+    !musicQueueOpen &&
+    (retryAction || queueReadFailed) && (
+      <div
+        className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
+        role="alert"
       >
-        {t("tryAgain")}
-      </button>
-    </div>
-  );
+        <span>{t("musicQueueReadFailed")}</span>
+        <button
+          type="button"
+          className="rounded-sm underline underline-offset-2"
+          onClick={retryMusicQueue}
+        >
+          {t("tryAgain")}
+        </button>
+      </div>
+    );
 
   // Docked, the full player stays mounted but hidden, so its media element
   // (and with it playback) outlives the watch route; only the mini player
@@ -2319,10 +2335,11 @@ function FeaturePlayer({
                   quality={infoIsCurrent ? activeQuality(state.info, state.stream) : null}
                   upNext={upNextItems}
                   onPlay={partyLeads ? undefined : playUpNext}
+                  onSeeAll={drawerQueue ? () => setUpNextOpen(true) : undefined}
                 />
               </AudioStage>
             )}
-            {showAudioStage && playingNext.visible && nextTitle && (
+            {showAudioStage && playingNext.visible && announcesNext && nextTitle && (
               <PlayingNextCard
                 title={nextTitle}
                 artist={nextArtist}
@@ -2335,6 +2352,7 @@ function FeaturePlayer({
             {showAudioStage && upNextOpen && drawerQueue && (
               <UpNextDrawer
                 items={drawerQueue}
+                upcoming={drawerUpcoming}
                 currentID={mediaId || ""}
                 onPick={goToQueueItem}
                 onClose={() => setUpNextOpen(false)}

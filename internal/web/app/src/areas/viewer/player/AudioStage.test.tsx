@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { AudioStage } from "./AudioStage";
@@ -36,6 +37,21 @@ describe("AudioStage (CORE-1143)", () => {
     expect(screen.getByText("2 of 9")).toBeTruthy();
     expect(screen.getByText("Ann, Bo")).toBeTruthy();
     expect(screen.getByText("Album")).toBeTruthy();
+  });
+
+  it("links the title to its Media only while the title is not empty (CORE-3144)", () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <AudioStage title="Song" artworkURL="" credits={[]} mediaID="m1" />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Song" }).getAttribute("href")).toBe("/media/m1");
+    rerender(
+      <MemoryRouter>
+        <AudioStage title="" artworkURL="" credits={[]} mediaID="m2" />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("falls back quietly when the artwork fails to load", () => {

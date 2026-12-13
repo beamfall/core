@@ -146,6 +146,9 @@ function DisplayCard({
 }) {
   const t = useT();
   const item = display.currentItem;
+  // The server refuses pause, resume, mute and unmute in a party or on a
+  // private item; only Stop can succeed there.
+  const stopOnly = display.inParty || item?.privateItem === true;
   const offline = display.presence === "offline" || !display.sessionID;
   return (
     <>
@@ -161,7 +164,7 @@ function DisplayCard({
           })}
         </p>
       )}
-      {!offline && display.presence !== "playing" && display.inParty && (
+      {!offline && stopOnly && (
         <div className="bf-play-on-display-controls">
           <Button variant="outline" size="sm" onClick={() => send(display, "stop")}>
             <Square className="size-3.5" aria-hidden />
@@ -169,7 +172,7 @@ function DisplayCard({
           </Button>
         </div>
       )}
-      {!offline && display.presence === "playing" && (
+      {!offline && !stopOnly && display.presence === "playing" && (
         <div className="bf-play-on-display-controls">
           <Button variant="outline" size="sm" onClick={() => send(display, "pause")}>
             <Pause className="size-3.5" aria-hidden />

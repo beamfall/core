@@ -12,6 +12,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -230,5 +231,34 @@ func TestRecommendValidation(t *testing.T) {
 	}
 	if _, err := st.RecommendFromEngagement(ctx, "profile-default", LibraryFilter{Revealed: true, AllLibraries: true}, "", 10); err == nil {
 		t.Error("accepted empty kind")
+	}
+}
+
+// Seeds of mixed dimensionality must not make the centroid depend on map order:
+// the dimensionality with the most seed weight wins every time.
+func TestRecommendMixedDimensionSeedsAreDeterministic(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	const profile = ProfileID("profile-default")
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+
+	for i, vec := range [][]float32{{1, 0, 0, 0}, {0.9, 0.1, 0, 0}, {1, 0}} {
+		id := importWithVector(t, st, "library-local", fmt.Sprintf("Seed %d", i), fmt.Sprintf("sha256:rec-mixed-%d", i), vec)
+		playOnce(t, st, profile, id)
+	}
+	near := importWithVector(t, st, "library-local", "Near", "sha256:rec-mixed-near", []float32{0.95, 0.05, 0, 0})
+
+	for i := range 20 {
+		results, err := st.RecommendFromEngagement(ctx, profile, filter, recommendKind, 10)
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		found := false
+		for _, r := range results {
+			found = found || r.MediaID == near
+		}
+		if !found {
+			t.Fatalf("run %d omitted the near neighbour; got %v", i, results)
+		}
 	}
 }

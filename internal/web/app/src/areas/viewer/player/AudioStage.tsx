@@ -154,7 +154,12 @@ export function AudioStage({
                   beat={0}
                   className="bf-audio-title"
                   spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
-                  to={linked && !leaving && m.mediaID ? mediaPath("media", m.mediaID) : undefined}
+                  // A held title never links to the next item, and an empty one is no link.
+                  to={
+                    linked && !leaving && m.mediaID && m.title
+                      ? mediaPath("media", m.mediaID)
+                      : undefined
+                  }
                 >
                   {leaving ? m.title : <Letters text={m.title} motion={motion} />}
                 </Line>

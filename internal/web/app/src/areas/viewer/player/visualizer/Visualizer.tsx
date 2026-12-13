@@ -6,6 +6,7 @@ import { decodable, decodedSound, heardTime } from "../useGaplessAudio";
 import { engineFor } from "../usePlayer";
 import { type AudioFrame, easeFrame, LiveAnalysis, silentFrame } from "./analysis";
 import { loadArtwork } from "./artwork";
+import { HeardClock } from "./heardClock";
 import { lagBounds, lagHistory, recordLag } from "./limiter";
 import { loadOscillux } from "./oscillux";
 import { MAX_SIDE, Renderer, sameFrame, TRACKED_BLACK } from "./renderer";
@@ -256,6 +257,7 @@ export function Visualizer({
     let frame = 0;
     let lastDrawn: number | null = null;
     let lastWall: number | null = null;
+    const heardClock = new HeardClock();
     // The step clock: the last tick's timestamp and the time owed to the next step.
     let lastTick: number | null = null;
     let due = 0;
@@ -282,7 +284,7 @@ export function Visualizer({
     let arrived = Number.POSITIVE_INFINITY;
     // The analysis of the sound heard now, read as it plays; null while there is none. The
     // time heard, not the element's: a decoded track sounds while the element shadows it.
-    const listen = (video: HTMLVideoElement): AudioFrame | null => {
+    const listen = (video: HTMLVideoElement, heard: number): AudioFrame | null => {
       const analysis = analysisRef.current;
       if (!analysis) return null;
       const mediaID = trackRef.current;
@@ -293,7 +295,7 @@ export function Visualizer({
         const sound = decoded ?? elementSound(video);
         const playing =
           !video.paused && (!!decoded || (!video.seeking && video.readyState >= HAVE_FUTURE_DATA));
-        return analysis.sample(sound, heardTime(video, mediaID) * 1000, playing);
+        return analysis.sample(sound, heard * 1000, playing);
       } catch (err) {
         // Without analysis the visual keeps drawing, idle.
         console.warn("visualizer: no analysis", err);
@@ -537,7 +539,16 @@ export function Visualizer({
         // before it (Codex round 5 of CORE-2744).
         const shownMs = lastWall === null ? 0 : Math.max(0, wall - lastWall);
         const [lagMs, recentLagMs] = lagBounds(lags, now);
-        const target = listen(video) ?? silent;
+        // The time heard, not the element's: a decoded track sounds while the element shadows it.
+        // Smoothed: the audio clock steps in render quanta, which judders beat-driven motion.
+        const heard = heardClock.update(
+          heardTime(video, trackRef.current),
+          wall,
+          video.playbackRate || 1,
+          video.paused,
+          trackRef.current,
+        );
+        const target = listen(video, heard) ?? silent;
         let tau = 0;
         if (target === silent) arrived = Number.POSITIVE_INFINITY;
         else if (arrived > now) arrived = now;

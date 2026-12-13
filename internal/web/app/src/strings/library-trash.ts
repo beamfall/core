@@ -10,7 +10,7 @@ export const libraryTrashStrings = {
   en: {
     recentlyDeleted: "Recently deleted",
     recentlyDeletedLead:
-      "Deleted libraries wait here for 30 days, then are removed for good. A library that holds the only copy of its media stays until you restore it. Restoring brings back its media, watch history and settings exactly as they were.",
+      "Deleted libraries wait here until the removal date shown on each one, then are removed for good. A library that holds the only copy of its media stays until you restore it. Restoring brings back its media, watch history and settings exactly as they were.",
     deletedLibraryWhen: "Deleted {date}",
     deletedLibraryItems: "Media items: {count, number}",
     deletedLibraryPurgeAfter: "Removed for good on {date}",

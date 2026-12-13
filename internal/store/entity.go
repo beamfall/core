@@ -261,7 +261,7 @@ func (s *Store) upsertEntityTx(ctx context.Context, tx *sql.Tx, entity Entity, k
 		case EntityFieldFlag:
 			table, value = "entity_field_int", boolToInt(field.Flag)
 		case EntityFieldDate:
-			table, value = "entity_field_date", timeToMillis(field.Date.UTC())
+			table, value = "entity_field_date", dateToMillis(field.Date)
 		}
 		column := "value"
 		if table == "entity_field_date" {
@@ -1406,16 +1406,16 @@ func (s *Store) PurgeOrphanEntities(ctx context.Context) ([]EntityID, error) {
 	for rows.Next() {
 		var id EntityID
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		purged = append(purged, id)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	if len(purged) == 0 {
 		return nil, tx.Rollback()
 	}
@@ -1541,20 +1541,20 @@ func (s *Store) loadEntityFieldsFrom(ctx context.Context, db *sql.DB, ids []Enti
 				case "entity_field_date":
 					var millis int64
 					if err = rows.Scan(&id, &field.Name, &field.Type, &millis); err == nil {
-						field.Date = millisToTime(millis)
+						field.Date = millisToDate(millis)
 					}
 				}
 				if err != nil {
-					rows.Close()
+					_ = rows.Close()
 					return err
 				}
 				assign(id, field)
 			}
 			if err := rows.Err(); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
-			rows.Close()
+			_ = rows.Close()
 		}
 	}
 	return nil
@@ -1627,20 +1627,20 @@ func (s *Store) entityFieldsSQLFrom(ctx context.Context, db *sql.DB, id EntityID
 			case "entity_field_date":
 				var millis int64
 				if err = rows.Scan(&field.Name, &field.Type, &millis); err == nil {
-					field.Date = millisToTime(millis)
+					field.Date = millisToDate(millis)
 				}
 			}
 			if err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			fields = append(fields, field)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	sort.Slice(fields, func(i, j int) bool { return fields[i].Name < fields[j].Name })
 	return fields, nil

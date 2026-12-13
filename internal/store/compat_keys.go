@@ -175,9 +175,10 @@ func (s *Store) RevokeCompatIntegrationKey(ctx context.Context, id string, now t
 }
 
 // CompatIntegrationKeyByToken resolves an unrevoked key by the digest of the
-// presented token and records its use at most once a minute. Every miss
-// returns ErrCompatKeyInvalid. Profile eligibility is the caller's check.
-func (s *Store) CompatIntegrationKeyByToken(ctx context.Context, token string, now time.Time) (CompatIntegrationKey, error) {
+// presented token. Every miss returns ErrCompatKeyInvalid. Profile eligibility
+// is the caller's check, and it records use with TouchCompatIntegrationKey only
+// once the request passed every check.
+func (s *Store) CompatIntegrationKeyByToken(ctx context.Context, token string) (CompatIntegrationKey, error) {
 	secret, ok := strings.CutPrefix(token, CompatKeyPrefix)
 	if !ok || len(secret) != 64 || !isLowerHex(secret) {
 		return CompatIntegrationKey{}, ErrCompatKeyInvalid
@@ -193,32 +194,37 @@ func (s *Store) CompatIntegrationKeyByToken(ctx context.Context, token string, n
 	if errors.Is(err, sql.ErrNoRows) {
 		return CompatIntegrationKey{}, ErrCompatKeyInvalid
 	}
-	if err != nil {
-		return CompatIntegrationKey{}, err
+	return key, err
+}
+
+// TouchCompatIntegrationKey records a key's use at most once a minute. A key
+// revoked since the lookup fails with ErrCompatKeyInvalid, so a revoke that
+// commits during the request still fails it.
+func (s *Store) TouchCompatIntegrationKey(ctx context.Context, id string, now time.Time) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
 	}
 	nowMS := timeToMillis(now)
 	cutoff := nowMS - compatKeyLastUseInterval.Milliseconds()
-	if timeToMillis(key.LastUsedAt) <= cutoff {
-		result, err := s.catalogW.ExecContext(ctx, `
-			UPDATE compat_integration_key SET last_used_at_ms = ?
-			WHERE id = ? AND revoked_at_ms = 0 AND last_used_at_ms <= ?`,
-			nowMS, key.ID, cutoff)
-		if err != nil {
-			return CompatIntegrationKey{}, err
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return CompatIntegrationKey{}, err
-		}
-		if changed == 1 {
-			key.LastUsedAt = millisToTime(nowMS)
-		} else if err := s.compatKeyStillLiveLocked(ctx, key.ID); err != nil {
-			// No row changed: either a concurrent request already recorded
-			// the use, or a revoke landed after the read. A revoke wins.
-			return CompatIntegrationKey{}, err
-		}
+	result, err := s.catalogW.ExecContext(ctx, `
+		UPDATE compat_integration_key SET last_used_at_ms = ?
+		WHERE id = ? AND revoked_at_ms = 0 AND last_used_at_ms <= ?`,
+		nowMS, id, cutoff)
+	if err != nil {
+		return err
 	}
-	return key, nil
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 1 {
+		return nil
+	}
+	// No row changed: either a recent use already stands, or a revoke landed
+	// after the lookup. A revoke wins.
+	return s.compatKeyStillLiveLocked(ctx, id)
 }
 
 // compatKeyStillLiveLocked re-reads a key's revocation from the writer

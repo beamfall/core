@@ -339,6 +339,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SetFollow":                               {},
 	"SetFollowNewEntryRoute":                  {},
 	"SetIntegrationWorker":                    {},
+	"SetIntegrationWorkerState":               {},
 	"SetLibraryAIIndexing":                    {},
 	"SetLibraryBacking":                       {},
 	"SetLibraryIcon":                          {},

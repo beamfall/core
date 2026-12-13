@@ -444,13 +444,9 @@ func pluginLifecycleRunAction(h *Handler, ctx context.Context, scope auth.Scope,
 }
 
 func pluginLifecycleDisable(h *Handler, ctx context.Context, scope auth.Scope, _ request, pluginID string) (PluginWorkerInfo, error) {
-	worker, _, err := h.store.IntegrationWorker(ctx, pluginID)
-	if err != nil {
-		return PluginWorkerInfo{}, err
-	}
-	worker.PluginID = pluginID
-	worker.State = "disabled"
-	if err := h.store.SetIntegrationWorker(ctx, worker, time.Now().UTC()); err != nil {
+	// One column-scoped write: a read-modify-write here would restore a stale
+	// worker status over a concurrent self-report (CORE-0740).
+	if err := h.store.SetIntegrationWorkerState(ctx, pluginID, "disabled", time.Now().UTC()); err != nil {
 		return PluginWorkerInfo{}, err
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin", pluginID, ""); err != nil {

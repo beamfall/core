@@ -342,3 +342,38 @@ func TestCLIKeygenPackVerifyRunAndRepoBuildE2E(t *testing.T) {
 		t.Fatalf("unexpected installed entry: %+v", installed)
 	}
 }
+
+// TestPackRefusesAManifestVersionThatDiffersFromTheBundle: the pack takes its
+// version from bundle.json, so a manifest.json bumped alone must not be
+// silently ignored (CORE-3968).
+func TestPackRefusesAManifestVersionThatDiffersFromTheBundle(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "plugin")
+	if _, _, err := execCLI(t, "init", dir, "--id", "community-theme", "--template", "declarative"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	manifestPath := filepath.Join(dir, "manifest.json")
+	raw, err := os.ReadFile(manifestPath) // #nosec G304 -- manifestPath is under t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["version"] = "9.9.9"
+	raw, err = json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = execCLI(t, "pack",
+		"--bundle", filepath.Join(dir, "bundle.json"),
+		"--manifest", manifestPath,
+		"--out", filepath.Join(dir, "out.bfp"),
+	)
+	if err == nil || !strings.Contains(err.Error(), "9.9.9") {
+		t.Fatalf("pack err = %v, want a version mismatch refusal", err)
+	}
+}

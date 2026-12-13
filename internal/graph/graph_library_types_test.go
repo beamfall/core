@@ -272,3 +272,19 @@ func TestLibrarySetupPlanRedacts(t *testing.T) {
 		}
 	}
 }
+
+// A store-sensitive plugin is refused on a store surface even without a
+// libraryType (CORE-4043).
+func TestCreateLibraryRefusesStoreSensitivePluginWithoutTypeOnStoreSurface(t *testing.T) {
+	st := storetest.Open(t)
+	h := newLibraryTypesTestHandler(t, st)
+	before := countLibraries(t, st)
+	req := request{Variables: map[string]any{"title": "Night", "pluginID": string(typesSensitivePluginID)}}
+	scope := auth.Scope{DistributionClass: store.DeviceDistributionAppStore}
+	if _, err := h.createLibrary(context.Background(), scope, req); err == nil || !strings.Contains(err.Error(), "unknown plugin") {
+		t.Fatalf("store surface create err = %v, want unknown plugin", err)
+	}
+	if countLibraries(t, st) != before {
+		t.Fatal("a refused create must leave no Library behind")
+	}
+}

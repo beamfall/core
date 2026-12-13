@@ -423,6 +423,13 @@ type LibraryMutationObserver interface {
 	MediaPurged(context.Context, []store.MediaID)
 }
 
+// SkipDetectionObserver is an optional extension of LibraryMutationObserver:
+// the composition root queues the skip-detect sweep when an operator turns
+// detection on, so markers appear without a rescan (CORE-3080).
+type SkipDetectionObserver interface {
+	SkipDetectionEnabled(context.Context, store.LibraryID)
+}
+
 type ScheduleUpdater interface {
 	Update(context.Context, store.ScheduleID, *store.ScheduleTrigger, *bool) (store.Schedule, error)
 }
@@ -483,7 +490,6 @@ type Options struct {
 	RemoteArtwork                RemoteArtworkRegistrar
 	PrePlayPolicy                PrePlayPolicy
 	AssetSweep                   func(context.Context)
-	SkipDetectionSweep           func(context.Context) // queues the detection sweep when a Library's toggle turns on
 	SonicAnalysisAvailable       func() bool
 	SonicAnalysisSweep           func(context.Context)
 	SubscriptionSecrets          SubscriptionSecretStore
@@ -536,6 +542,10 @@ type Handler struct {
 	// deletion rotates in between cannot fail a delete after its PIN attempt
 	// was counted.
 	historyDeleteLocks sync.Map
+
+	// capabilityRepublish re-publishes the advertised capabilities after a
+	// flip (SetCapabilityRepublisher); nil leaves the boot snapshot.
+	capabilityRepublish func(context.Context)
 
 	manifest        *manifest.Service
 	auth            *auth.Service
@@ -617,9 +627,6 @@ type Handler struct {
 	// (ADR-0033 §4: thumbnails are generated when a Marker is created or its
 	// timestamp edited). Nil (the default) disables.
 	assetSweep func(context.Context)
-	// skipDetectionSweep queues the detection sweep when the per-Library
-	// toggle is turned on. Nil (the default) disables.
-	skipDetectionSweep func(context.Context)
 	// sonicAnalysisAvailable and sonicAnalysisSweep back the per-Library
 	// sonic-analysis toggle (graph_sonic.go). Nil reports analysis
 	// unavailable and refuses turning the toggle on.
@@ -1147,7 +1154,6 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.remoteArtwork = o.RemoteArtwork
 	h.prePlayPolicy = o.PrePlayPolicy
 	h.assetSweep = o.AssetSweep
-	h.skipDetectionSweep = o.SkipDetectionSweep
 	h.sonicAnalysisAvailable = o.SonicAnalysisAvailable
 	h.sonicAnalysisSweep = o.SonicAnalysisSweep
 	h.subscriptionSecrets = o.SubscriptionSecrets
@@ -3581,6 +3587,11 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 		if !hasBundle {
 			return CreatedLibraryInfo{}, clientError("unknown plugin")
 		}
+		// A store-sensitive plugin is never offered on a store surface, so a
+		// bound create is refused with or without a libraryType (CORE-4043).
+		if isAppStoreSurfaceScope(scope) && h.pluginStoreSensitive(plugin.ID(pluginID), bundle) {
+			return CreatedLibraryInfo{}, clientError("unknown plugin")
+		}
 		if bundle.LibraryDefaults.Restricted {
 			restricted = true
 		}
@@ -5843,6 +5854,13 @@ func (h *Handler) reportPlaybackForScope(ctx context.Context, scope auth.Scope, 
 // dashboard is advisory, so a failed touch must not fail the report.
 func (h *Handler) notePlaybackActivity(ctx context.Context, scope auth.Scope, mediaID store.MediaID) {
 	_ = h.store.TouchStreamTokenActivity(ctx, scope.SessionID, scope.ProfileID, mediaID, time.Now().UTC())
+	// A client with a long buffer fetches no segments for a while; its progress
+	// reports keep its transcode from looking idle to admission control.
+	if t, ok := h.transcodeTerminator.(interface {
+		NotePlaybackActivity(store.SessionID, store.MediaID)
+	}); ok {
+		t.NotePlaybackActivity(scope.SessionID, mediaID)
+	}
 }
 
 // playedMSVar reads reportPlayback's playedMS as /v1 does: a whole number,

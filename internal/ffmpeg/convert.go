@@ -321,5 +321,13 @@ func (r *Runner) runDetailWithProgress(ctx context.Context, cmd *exec.Cmd, onPro
 	if runErr == nil {
 		return "", nil
 	}
-	return captureDetail([]byte(outTail.String()), stderr.bytes(), runErr), runErr
+	// The progress tail is context only: without stderr the exit reason (signal
+	// or status) leads, so a killed encoder is never reported as bare progress.
+	detail := captureDetail(nil, stderr.bytes(), runErr)
+	if strings.TrimSpace(string(stderr.bytes())) == "" {
+		if tail := strings.TrimSpace(outTail.String()); tail != "" {
+			detail += "; last progress: " + tail
+		}
+	}
+	return detail, runErr
 }

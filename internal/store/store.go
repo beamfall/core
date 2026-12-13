@@ -3263,18 +3263,24 @@ func (s *Store) SetMatchPinned(ctx context.Context, fingerprint string, pinned b
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	result, err := s.catalogW.ExecContext(ctx,
-		"UPDATE media_file SET match_pinned = ? WHERE content_fingerprint = ?",
-		boolToInt(pinned), fingerprint,
-	)
-	if err != nil {
-		return false, err
+	// Fix Match pins rows in the Media's own plane, so a fingerprint can live
+	// in the shared catalog or in an unlocked Encrypted Library's plane.
+	updated := false
+	for _, plane := range s.allCatalogPlanesLocked() {
+		result, err := plane.writer.ExecContext(ctx,
+			"UPDATE media_file SET match_pinned = ? WHERE content_fingerprint = ?",
+			boolToInt(pinned), fingerprint,
+		)
+		if err != nil {
+			return false, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		updated = updated || affected > 0
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return affected > 0, nil
+	return updated, nil
 }
 
 // PinMediaMatch pins the fingerprint of every file on a visible Media item,
@@ -3378,18 +3384,27 @@ func (s *Store) MatchPinned(ctx context.Context, fingerprint string) (bool, bool
 	if err := s.guardLocked(); err != nil {
 		return false, false, err
 	}
-	var pinned int
-	err := s.catalogR.QueryRowContext(ctx,
-		"SELECT match_pinned FROM media_file WHERE content_fingerprint = ?",
-		fingerprint,
-	).Scan(&pinned)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
+	// Read the plane Fix Match writes: the shared catalog or an unlocked
+	// Encrypted Library's own DB. Any pinned row for the fingerprint wins.
+	found := false
+	for _, plane := range s.allCatalogPlanesLocked() {
+		var pinned int
+		err := plane.reader.QueryRowContext(ctx,
+			"SELECT COALESCE(MAX(match_pinned), 0) FROM media_file WHERE content_fingerprint = ? HAVING COUNT(*) > 0",
+			fingerprint,
+		).Scan(&pinned)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return false, false, err
+		}
+		if pinned != 0 {
+			return true, true, nil
+		}
+		found = true
 	}
-	if err != nil {
-		return false, false, err
-	}
-	return pinned != 0, true, nil
+	return false, found, nil
 }
 
 // AllMediaIDs returns every Media ID, unfiltered. Server-internal callers only
@@ -4611,6 +4626,19 @@ type FingerprintOwnedByOtherLibraryError struct {
 	Paths        []string
 	retained     bool
 	pathConflict bool
+	// occupiedPaths names the Paths refused for an occupied target path, when a
+	// group mixes those with fingerprint conflicts.
+	occupiedPaths map[string]bool
+}
+
+// ForPath is the refusal for one rejected path alone, carrying that path's own
+// reason (target path occupied, or content owned by another Library).
+func (e *FingerprintOwnedByOtherLibraryError) ForPath(path string) *FingerprintOwnedByOtherLibraryError {
+	occupied := e.pathConflict
+	if e.occupiedPaths != nil {
+		occupied = e.occupiedPaths[path]
+	}
+	return &FingerprintOwnedByOtherLibraryError{Paths: []string{path}, retained: e.retained, pathConflict: occupied}
 }
 
 func (e *FingerprintOwnedByOtherLibraryError) Error() string { return e.Unwrap().Error() }
@@ -5602,15 +5630,6 @@ func (s *Store) createLibraryWithRoots(ctx context.Context, title string, restri
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`, schedule.ID, schedule.JobKind, schedule.Trigger.Kind, schedule.Trigger.N, schedule.Trigger.Unit,
 		boolToInt(schedule.Enabled), boolToInt(schedule.Orphaned), timeToMillis(schedule.LastCompletedEnqueue)); err != nil {
-		return Library{}, err
-	}
-	// A new Library opts into skip-segment detection (CORE-3080); Libraries that
-	// already exist keep whatever they stored. DetectForMedia no-ops on non-video
-	// Media, so the toggle costs nothing in a music or photo Library.
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO server_config(key, value, updated_at_ms) VALUES (?, '1', ?)
-		ON CONFLICT(key) DO NOTHING`,
-		skipDetectionLibraryKey(id), timeToMillis(time.Now().UTC())); err != nil {
 		return Library{}, err
 	}
 	if err := tx.Commit(); err != nil {

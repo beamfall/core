@@ -124,7 +124,18 @@ func (h *Handler) setCapabilityEnabled(ctx context.Context, scope auth.Scope, re
 	if err := h.logActivity(ctx, scope, store.ActivityCapabilityToggle, "capability", id, ""); err != nil {
 		return nil, err
 	}
+	if h.capabilityRepublish != nil {
+		// The flip is already durable and audited; the hook re-publishes it
+		// into the running server (/health, client-compat policy).
+		h.capabilityRepublish(ctx)
+	}
 	return h.capabilityStates(ctx)
+}
+
+// SetCapabilityRepublisher wires the hook that re-publishes the advertised
+// capabilities into the running server after an operator flips one.
+func (h *Handler) SetCapabilityRepublisher(republish func(context.Context)) {
+	h.capabilityRepublish = republish
 }
 
 // isFlippableWorkflowCapability reports whether id names a compiled-in,

@@ -174,6 +174,13 @@ func TestPartySkipAndBringBack(t *testing.T) {
 		t.Fatalf("waiting after bring back = %v", got)
 	}
 
+	// Bringing Avery back minted a fresh entry ID, so a delayed advance for the
+	// first turn is a no-op once the brought-back turn is current.
+	broughtBack := view.Waiting[0].ID
+	if broughtBack == avery {
+		t.Fatal("bring back kept the skipped turn's entry ID")
+	}
+
 	// A song that ended normally is done and cannot be brought back.
 	if err := st.AdvanceParty(ctx, "profile-default", host, blake); err != nil {
 		t.Fatal(err)
@@ -181,8 +188,11 @@ func TestPartySkipAndBringBack(t *testing.T) {
 	if err := st.RestorePartyEntry(ctx, "profile-default", host, blake); !errors.Is(err, ErrPartyInvalid) {
 		t.Fatalf("restoring a done entry = %v", err)
 	}
+	if err := st.AdvanceParty(ctx, "profile-default", host, avery); err != nil {
+		t.Fatal(err)
+	}
 	view, _, _ = st.PartySessionForHost(ctx, "profile-default", host)
-	if view.Current.ID != avery || len(view.Recent) != 1 || view.Recent[0].ID != blake {
+	if view.Current.ID != broughtBack || len(view.Recent) != 1 || view.Recent[0].ID != blake {
 		t.Fatalf("after Blake's song: current %s recent %+v", view.Current.ID, view.Recent)
 	}
 	for _, entry := range view.Waiting {
@@ -197,7 +207,7 @@ func TestPartySkipAndBringBack(t *testing.T) {
 	if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET trashed_at_ms = 1 WHERE id = 'media-alpha'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SkipPartyEntry(ctx, "profile-default", host, avery); err != nil {
+	if err := st.SkipPartyEntry(ctx, "profile-default", host, broughtBack); err != nil {
 		t.Fatal(err)
 	}
 	view, _, _ = st.PartySessionForHost(ctx, "profile-default", host)
@@ -211,7 +221,7 @@ func TestPartySkipAndBringBack(t *testing.T) {
 	if view.Current != nil || len(view.Skipped) != 2 || !names["Avery"] || !names["Casey"] {
 		t.Fatalf("after the Media went away: current %+v skipped %+v", view.Current, view.Skipped)
 	}
-	if err := st.RestorePartyEntry(ctx, "profile-default", host, avery); !errors.Is(err, ErrPartyInvalid) {
+	if err := st.RestorePartyEntry(ctx, "profile-default", host, broughtBack); !errors.Is(err, ErrPartyInvalid) {
 		t.Fatalf("restoring an unavailable entry = %v", err)
 	}
 }

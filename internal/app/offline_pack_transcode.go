@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -88,7 +89,13 @@ func offlinePackTranscoder(runner videoConverter) offlinepack.Transcoder {
 			}
 			video, ok = packVideoStream(probedVideoStreams(probe.Streams))
 		} else if onProgress != nil {
-			if probe, err := runner.Probe(ctx, src); err == nil && probe.DurationSeconds > 0 {
+			probe, err := runner.Probe(ctx, src)
+			if errors.Is(err, ffmpeg.ErrGroupSurvived) {
+				// A surviving ffprobe group is fatal supervision state, not an
+				// unavailable optional duration (CORE-3560).
+				return fmt.Errorf("probe offline pack duration: %w", err)
+			}
+			if err == nil && probe.DurationSeconds > 0 {
 				probedDuration = time.Duration(probe.DurationSeconds) * time.Second
 			}
 		}

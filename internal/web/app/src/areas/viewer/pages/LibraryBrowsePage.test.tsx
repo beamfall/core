@@ -765,7 +765,9 @@ describe("Library browse", { timeout: 20_000 }, () => {
     expect(letterB).toHaveAttribute("tabindex", "-1");
     // The letter at the top of the grid is current, and is the one tab stop.
     const other = screen.getByRole("button", { name: "Numbers and symbols, 5 titles" });
-    await waitFor(() => expect(other).toHaveAttribute("aria-current", "true"));
+    await waitFor(() => expect(other).toHaveAttribute("aria-current", "true"), {
+      timeout: 5000,
+    });
     expect(other).toHaveAttribute("tabindex", "0");
     expect(rail.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
 

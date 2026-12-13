@@ -4,8 +4,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -523,4 +525,48 @@ func contains(values []string, value string) bool {
 		}
 	}
 	return false
+}
+
+// TestIgnoreMarkerMatchingLivesOnlyInScanignore guards against a second copy of
+// the ignore-marker and gitignore-style glob matching (CORE-0618). The scan and
+// the watcher share internal/scan/scanignore; production code elsewhere must
+// call it rather than name the marker files itself.
+func TestIgnoreMarkerMatchingLivesOnlyInScanignore(t *testing.T) {
+	root := repoRoot(t)
+	owner := filepath.Join("internal", "scan", "scanignore")
+	markers := map[string]bool{".nomedia": true, ".beamfallignore": true}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(rel, owner+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)+"testdata"+string(filepath.Separator)) {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			if value, err := strconv.Unquote(lit.Value); err == nil && markers[value] {
+				t.Errorf("%s names the ignore marker %q; ignore matching lives only in internal/scan/scanignore", rel, value)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

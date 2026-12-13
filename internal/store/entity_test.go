@@ -1803,3 +1803,25 @@ func TestAutomatedRelationWritesKeepLocalSidecarRows(t *testing.T) {
 		}
 	}
 }
+
+// CORE-3180: 1970-01-01 is a real date, not the store's "no value".
+func TestEntityDateFieldHoldsTheEpoch(t *testing.T) {
+	st := openSeeded(t)
+	epoch := time.Unix(0, 0).UTC()
+	entity := widgetEntity("entity-epoch", "library-local")
+	entity.Fields = []EntityField{{Name: "born", Type: EntityFieldDate, Date: epoch}}
+	for i := 0; i < 2; i++ {
+		if err := st.UpsertEntity(context.Background(), entity); err != nil {
+			t.Fatalf("upsert %d: %v", i, err)
+		}
+		got, err := st.Entity(context.Background(), "entity-epoch", LibraryFilter{AllLibraries: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Fields) != 1 || !got.Fields[0].Date.Equal(epoch) {
+			t.Fatalf("read %d: fields = %#v, want the epoch", i, got.Fields)
+		}
+		// Re-upserting what was read back must succeed unchanged.
+		entity.Fields = got.Fields
+	}
+}

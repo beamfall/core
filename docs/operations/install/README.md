@@ -36,7 +36,8 @@ Use a NAS with Docker Engine 25 or later. The YAML routes also need Compose v2 s
 |---|---|
 | Unraid | In **Docker → Add Container**, select the [manual Unraid template](unraid.md). |
 | TrueNAS SCALE 24.10 or later | Import the [custom-app YAML](../../../packaging/truenas/README.md). |
-| Synology or QNAP | Use the [CPU Compose file](../../../packaging/compose/compose.cpu.yml) on models that offer Compose projects in Container Manager or Container Station. |
+| Synology | Follow the [Synology DSM guide](synology.md). |
+| QNAP | Use the [CPU Compose file](../../../packaging/compose/compose.cpu.yml) on models that offer Compose projects in Container Station. |
 | Other Linux NAS | Run the [CPU Compose file](../../../packaging/compose/README.md#quick-start-cpu) from the host shell. |
 
 For a GUI that only accepts YAML, use the rendered CPU Compose file from the release bundle.

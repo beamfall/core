@@ -89,6 +89,12 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         opener: "console.libraries.list",
       },
       {
+        id: "console.libraries.sonicAnalysis",
+        label: "sonicAnalysisLabel",
+        help: "sonicAnalysisTip",
+        opener: "console.libraries.list",
+      },
+      {
         id: "console.libraries.restricted",
         label: "libraryRestrictedLabel",
         help: "libraryRestrictedTip",

@@ -255,7 +255,8 @@ func (s *Store) applyImportedItemProgress(ctx context.Context, row pendingItemSt
 	})
 }
 
-// A replay of a previously unstarred row must leave a newer star pending.
+// A replay of a stale row must leave a re-import that changed played, progress
+// or starred pending, so every imported field has to still match.
 func (s *Store) markItemStateImportApplied(ctx context.Context, row pendingItemStateImport, now time.Time) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -266,8 +267,9 @@ func (s *Store) markItemStateImportApplied(ctx context.Context, row pendingItemS
 		UPDATE item_state_import
 		SET applied_at_ms = ?, applied_media_id = ?
 		WHERE profile_id = ? AND subscription_id = ? AND item_guid = ?
-		  AND applied_at_ms = 0 AND starred = ?
-	`, timeToMillis(now.UTC()), row.MediaID, row.ProfileID, row.SubscriptionID, row.ItemGUID, boolToInt(row.Starred))
+		  AND applied_at_ms = 0 AND starred = ? AND played = ? AND has_progress = ? AND progress = ?
+	`, timeToMillis(now.UTC()), row.MediaID, row.ProfileID, row.SubscriptionID, row.ItemGUID,
+		boolToInt(row.Starred), boolToInt(row.Played), boolToInt(row.HasProgress), row.Progress)
 	if err != nil {
 		return false, err
 	}

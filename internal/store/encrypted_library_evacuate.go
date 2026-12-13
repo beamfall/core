@@ -378,5 +378,17 @@ func (s *Store) runEvacuationDeletesLocked(ctx context.Context, plans []evacuati
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// secure_delete zeroes the freed pages, but older WAL frames still hold the
+	// plaintext rows until a checkpoint copies them and truncates the log.
+	var busy, logFrames, checkpointed int
+	if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return fmt.Errorf("wal_checkpoint(TRUNCATE) after evacuation: %w", err)
+	}
+	if busy != 0 || checkpointed != logFrames {
+		return fmt.Errorf("incomplete wal_checkpoint(TRUNCATE) after evacuation: busy=%d log=%d checkpointed=%d", busy, logFrames, checkpointed)
+	}
+	return nil
 }

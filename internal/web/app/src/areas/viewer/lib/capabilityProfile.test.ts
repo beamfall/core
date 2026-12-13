@@ -93,6 +93,20 @@ describe("probeCapabilityProfile", () => {
     ]);
   });
 
+  it("declares ALAC, PCM and AIFF when the audio element plays them", async () => {
+    const profile = await probeCapabilityProfile({
+      video: fakeVideo(["avc1", "alac", "audio/wav", "audio/aiff"]),
+      mediaCapabilities: fakeMediaCapabilities(() => false),
+      clientPrefs: [],
+    });
+
+    expect(profile.containers).toEqual(["mp4", "wav", "aiff"]);
+    expect(profile.audioCodecs).toEqual([
+      { codec: "alac", maxChannels: 2 },
+      { codec: "pcm", maxChannels: 2 },
+    ]);
+  });
+
   // Safari 27 answers Media Capabilities "unsupported" for a bare FLAC or mp3
   // file, and in MSE, while its audio element plays both: the music track must
   // still direct-play there, or it is transcoded and loses its visual.

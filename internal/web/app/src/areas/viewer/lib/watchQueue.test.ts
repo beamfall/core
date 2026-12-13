@@ -5,8 +5,11 @@ import {
   dispatchAddToQueueToActivePlayer,
   fullCatalogQueueFor,
   listsPlaysAlone,
+  navTitleFor,
+  navTitleState,
   newStartID,
   pinActiveCatalogQueue,
+  playerTitleFor,
   playQueueOf,
   queueForPlaying,
   queueNeighbours,
@@ -77,7 +80,26 @@ describe("watchQueue (CORE-1143)", () => {
         "v",
       ),
     ).toEqual({ title: undefined, queue: [{ id: "a", title: "A" }], queueIdentity: "v" });
-    expect(readPlayerNavState({ title: "Song" }, "v")).toEqual({ title: "Song", queue: undefined });
+    expect(readPlayerNavState({ title: "Song", titleIdentity: "v" }, "v")).toEqual({
+      title: "Song",
+      titleIdentity: "v",
+      queue: undefined,
+    });
+  });
+
+  it("drops a title written for another viewer identity, or with none (CORE-0975)", () => {
+    expect(
+      readPlayerNavState({ title: "Secret", titleIdentity: "revealed" }, "locked").title,
+    ).toBeUndefined();
+    expect(readPlayerNavState({ title: "Secret" }, "v").title).toBeUndefined();
+    expect(readPlayerNavState({ title: "Secret", queueIdentity: "v" }, "v").title).toBeUndefined();
+    expect(readPlayerNavState({ title: "Secret", titleIdentity: "v" }, null).title).toBeUndefined();
+    expect(readPlayerNavState({ title: "", titleIdentity: "v" }, "v").title).toBeUndefined();
+
+    expect(navTitleState("v", "Song")).toEqual({ title: "Song", titleIdentity: "v" });
+    expect(navTitleState(null, "Song")).toEqual({});
+    expect(navTitleState("v", "")).toEqual({});
+    expect(navTitleFor(null, "Song")).toBeUndefined();
   });
 
   it("drops a queue listed for another viewer identity, or with none", () => {
@@ -127,8 +149,9 @@ describe("start tracks in nav state (CORE-2442)", () => {
       { mediaID: "m1", audioIndex: 1.5, captionID: 4 },
       { mediaID: "m1", versionID: null },
     ]) {
-      expect(readPlayerNavState({ title: "T", tracks }, "v")).toEqual({
+      expect(readPlayerNavState({ title: "T", titleIdentity: "v", tracks }, "v")).toEqual({
         title: "T",
+        titleIdentity: "v",
         queue: undefined,
       });
     }
@@ -366,5 +389,25 @@ describe("CORE-2845 untruncated catalog memory and queue placement dispatch", ()
     expect(navB.catalogKey).toBeTruthy();
     expect(navB.catalogKey).not.toBe(navA.catalogKey);
     expect(fullCatalogQueueFor("viewer-1", navA.queue, navA.catalogKey)).toEqual(navA.queue);
+  });
+});
+
+describe("player title (CORE-2876)", () => {
+  it("names show, code and episode title once each for a code-only lead", () => {
+    expect(playerTitleFor("Show", "S34 · E9", "The Long Night")).toBe(
+      "Show · S34 · E9 · The Long Night",
+    );
+  });
+
+  it("does not repeat a code the item's title already carries", () => {
+    expect(playerTitleFor("Show", "S34 · E9", "S34E09 · Episode 9")).toBe(
+      "Show · S34E09 · Episode 9",
+    );
+  });
+
+  it("keeps the heading and lead for other items", () => {
+    expect(playerTitleFor("Album", "Artist", "Track")).toBe("Album · Artist");
+    expect(playerTitleFor("Movie", "", "Movie")).toBe("Movie");
+    expect(playerTitleFor("Show", "S1 · E2", "Show")).toBe("Show · S1 · E2");
   });
 });

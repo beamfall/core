@@ -7,40 +7,30 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
   return { ...actual, searchResult: vi.fn() };
 });
 
-function hit(id: string, libraryID: string): SearchResultItem {
-  return { id, kind: "media", title: id, libraryID } as SearchResultItem;
+function hit(id: string, kind: string): SearchResultItem {
+  return { id, kind, title: id, libraryID: "karaoke" } as SearchResultItem;
 }
 
 describe("searchPartyLibraries", () => {
-  it("pages past other Libraries' hits to find matches in the party's Library", async () => {
-    vi.mocked(searchResult)
-      .mockResolvedValueOnce({
-        mode: "keyword",
-        hasMore: true,
-        restrictedResultsPresent: false,
-        items: Array.from({ length: 200 }, (_, i) => hit(`movie-${i}`, "movies")),
-      })
-      .mockResolvedValueOnce({
-        mode: "keyword",
-        hasMore: false,
-        restrictedResultsPresent: false,
-        items: [hit("song", "karaoke"), hit("movie-x", "movies")],
-      });
+  it("asks core for the party's Libraries only and keeps media hits", async () => {
+    vi.mocked(searchResult).mockResolvedValueOnce({
+      mode: "keyword",
+      hasMore: false,
+      restrictedResultsPresent: false,
+      items: [hit("song", "media"), hit("album", "entity")],
+    });
+    const signal = new AbortController().signal;
 
-    const items = await searchPartyLibraries(
-      "lanterns",
-      new Set(["karaoke"]),
-      new AbortController().signal,
-    );
+    const items = await searchPartyLibraries("lanterns", new Set(["karaoke"]), signal);
 
     expect(items.map((item) => item.id)).toEqual(["song"]);
-    expect(searchResult).toHaveBeenNthCalledWith(1, "lanterns", "keyword", expect.anything(), {
-      offset: 0,
-      limit: 200,
-    });
-    expect(searchResult).toHaveBeenNthCalledWith(2, "lanterns", "keyword", expect.anything(), {
-      offset: 200,
-      limit: 200,
-    });
+    expect(searchResult).toHaveBeenCalledTimes(1);
+    expect(searchResult).toHaveBeenCalledWith(
+      "lanterns",
+      "keyword",
+      signal,
+      { offset: 0, limit: 50 },
+      ["karaoke"],
+    );
   });
 });

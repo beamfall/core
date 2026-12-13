@@ -164,7 +164,9 @@ describe("EntityPicker", () => {
     expect(option).toHaveTextContent("2021 · Home Video");
     await userEvent.click(option);
     expect(onChange).toHaveBeenCalledWith("m-1");
-    expect(tracked().mock.calls[0]?.[0]).toBe("harbor");
+    // Under load an earlier keystroke can have searched first ("har"): the
+    // search for the whole typed title is the last one (CORE-3169).
+    await waitFor(() => expect(tracked().mock.calls.at(-1)?.[0]).toBe("harbor"));
     const selected = screen.getByTestId("entity-picker-selected");
     expect(selected).toHaveTextContent("Harbor Lights");
     expect(screen.getByRole("link", { name: "Edit details" })).toHaveAttribute(

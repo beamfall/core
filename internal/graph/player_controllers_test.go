@@ -631,9 +631,10 @@ func withPlayerControl(authorize func(*http.Request)) func(*http.Request) {
 // gets the rows.
 func TestOlderControllerWithoutPlayerControlSeesNoPlayerRows(t *testing.T) {
 	ctx := context.Background()
-	st := storetest.Open(t)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
 	clock := time.Now().UTC().Truncate(time.Millisecond)
-	h := newTestHandlerWithStore(st)
+	h := newPartyEligibleHandler(t, st, dataDir)
 	h.nowFunc = func() time.Time { return clock }
 
 	player, displaySess := setupPlayerDisplayFixture(t, st, h, &clock)

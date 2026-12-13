@@ -561,20 +561,20 @@ func resyncEntityFTSRowTx(ctx context.Context, tx *sql.Tx, s *Store, id EntityID
 			case "entity_field_date":
 				var millis int64
 				if err = rows.Scan(&field.Name, &field.Type, &millis); err == nil {
-					field.Date = millisToTime(millis)
+					field.Date = millisToDate(millis)
 				}
 			}
 			if err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			entity.Fields = append(entity.Fields, field)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM entity_fts WHERE entity_id = ?`, id); err != nil {
 		return err

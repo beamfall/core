@@ -69,3 +69,35 @@ func TestOpenLiveOriginRefusesWithoutLeakingTheURL(t *testing.T) {
 		t.Fatalf("plain-http origin: err = %v", err)
 	}
 }
+
+// A redirect target can carry a provider credential in its query (CORE-3995):
+// whether the hop is refused, malformed or ends in a bad status, the error
+// names none of it.
+func TestOpenLiveOriginErrorsNeverCarryTheRedirectTarget(t *testing.T) {
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer failing.Close()
+	for name, location := range map[string]string{
+		"refused scheme":   "http://cdn.example.invalid/live/9?token=redirect-secret",
+		"malformed target": "http://cdn.example.invalid/%zz?token=redirect-secret",
+		"bad status":       failing.URL + "/live/9?token=redirect-secret",
+	} {
+		t.Run(name, func(t *testing.T) {
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", location)
+				w.WriteHeader(http.StatusFound)
+			}))
+			defer origin.Close()
+			_, err := New(WithInsecureLoopback()).OpenLiveOrigin(t.Context(), origin.URL+"/ch/7", nil)
+			if err == nil {
+				t.Fatal("redirect to a refused target succeeded")
+			}
+			for _, secret := range []string{"redirect-secret", "token=", "/live/9", "%zz"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("error %q leaks %q", err, secret)
+				}
+			}
+		})
+	}
+}

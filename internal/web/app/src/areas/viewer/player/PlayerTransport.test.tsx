@@ -255,6 +255,35 @@ describe("PlayerTransport", () => {
     expect(onMenuOpenChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("omits the fullscreen shortcut from the sheet on the audio stage (CORE-3144)", async () => {
+    render(<Harness extra={{ audioStage: true }} />);
+    dispatchKey("?", { shiftKey: true });
+    const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(sheet).toHaveTextContent("Mute");
+    expect(sheet).not.toHaveTextContent(/fullscreen/i);
+  });
+
+  it("marks shuffle and repeat as on with a dot as well as colour (CORE-3144)", () => {
+    const { rerender } = render(
+      <Harness
+        extra={{
+          shuffle: { on: false, onToggle: vi.fn() },
+          repeat: { mode: "off", onCycle: vi.fn() },
+        }}
+      />,
+    );
+    expect(document.querySelectorAll(".bf-control-dot")).toHaveLength(0);
+    rerender(
+      <Harness
+        extra={{
+          shuffle: { on: true, onToggle: vi.fn() },
+          repeat: { mode: "all", onCycle: vi.fn() },
+        }}
+      />,
+    );
+    expect(document.querySelectorAll(".bf-control-dot")).toHaveLength(2);
+  });
+
   it("offers the track-change motion styles for audio items only (CORE-2331, CORE-2332)", async () => {
     window.localStorage.clear();
     resetTrackChangeMotionForTest();
@@ -1101,5 +1130,28 @@ describe("PlayerTransport audiobook chapters drawer and waveform ticks", () => {
 
     fireEvent.keyDown(drawer, { key: "Escape" });
     expect(screen.queryByRole("complementary", { name: STRINGS.en.chapters })).toBeNull();
+  });
+});
+
+describe("PlayerTransport settings rows follow the media", () => {
+  it("leaves out Subtitles, Quality and skip rows for an audio session", () => {
+    render(
+      <Harness
+        extra={{ audioStage: true }}
+        playerState={{ ...state, info: { mediaClass: "audio", assets: {}, streams: [] } as never }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.playbackSettings }));
+    const dialog = screen.getByRole("dialog", { name: STRINGS.en.playbackSettings });
+    expect(within(dialog).queryByText(STRINGS.en.subtitles)).toBeNull();
+    expect(within(dialog).queryByText(STRINGS.en.quality)).toBeNull();
+  });
+
+  it("keeps Subtitles and Quality for a video session", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.playbackSettings }));
+    const dialog = screen.getByRole("dialog", { name: STRINGS.en.playbackSettings });
+    expect(within(dialog).getByText(STRINGS.en.subtitles)).toBeInTheDocument();
+    expect(within(dialog).getByText(STRINGS.en.quality)).toBeInTheDocument();
   });
 });

@@ -41,12 +41,13 @@ junit() {  # junit <path> <testcase-count>
 complete() {
   local root="$1"
   rm -rf "$root"
-  mkdir -p "$root/release-gate-io-evidence" "$root/release-gate-web-e2e-evidence"
+  mkdir -p "$root/release-gate-io-evidence" "$root/release-gate-web-e2e-evidence" "$root/release-gate-backup-evidence"
   junit "$root/release-gate-io-evidence/io-journeys-junit.xml" 2
   record "$root/release-gate-io-evidence" io-smoke 0
   record "$root/release-gate-io-evidence" io-journeys-junit 0
   record "$root/release-gate-io-evidence" ioe2e-release-check 0
   record "$root/release-gate-web-e2e-evidence" web-e2e-full 0
+  record "$root/release-gate-backup-evidence" backup-restore-drill 0
   printf '{"commit": "%s", "result": "PASS"}\n' "$COMMIT" > "$root/aggregate-result.json"
 }
 
@@ -89,6 +90,14 @@ refuses "a mislabeled web record" require-artifacts "$work"
 complete "$work"; record "$work/release-gate-web-e2e-evidence" web-e2e-full 1
 refuses "a failed web-e2e-full record" require-artifacts "$work"
 
+# 5b) The backup/restore drill tier (BKUP-RELEASE-GATE-WIRING-1) fails closed.
+complete "$work"; rm -rf "$work/release-gate-backup-evidence"
+refuses "a packet missing release-gate-backup-evidence" require-artifacts "$work"
+complete "$work"; rm -rf "$work"/release-gate-backup-evidence/*backup-restore-drill*
+refuses "an absent backup-restore-drill record" require-artifacts "$work"
+complete "$work"; record "$work/release-gate-backup-evidence" backup-restore-drill 1
+refuses "a failed backup-restore-drill record" require-artifacts "$work"
+
 # 6) The exact-SHA binding (RELGATE-NONVAC-1's content-level check).
 complete "$work"
 refuses "an aggregate bound to another commit" verify "$work" --expect-commit 2222222222222222222222222222222222222222
@@ -100,6 +109,22 @@ complete "$work"; printf 'not json\n' > "$work/aggregate-result.json"
 refuses "an unparseable aggregate" verify "$work" --expect-commit "$COMMIT"
 complete "$work"
 refuses "an empty --expect-commit" verify "$work" --expect-commit ""
+
+# 6b) The archive release.sh signs is opened and verified, not just stat'd (CORE-4216).
+complete "$work"; tar -C "$work" -czf "$tmp/good.tar.gz" .
+"$CHECK" verify-archive "$tmp/good.tar.gz" --expect-commit "$COMMIT" >/dev/null || fail "rejected a good archive"
+refuses "an archive bound to another commit" verify-archive "$tmp/good.tar.gz" --expect-commit 2222222222222222222222222222222222222222
+printf 'not a tarball\n' > "$tmp/junk.tar.gz"
+refuses "a malformed archive" verify-archive "$tmp/junk.tar.gz" --expect-commit "$COMMIT"
+refuses "a missing archive" verify-archive "$tmp/absent.tar.gz" --expect-commit "$COMMIT"
+complete "$work"; printf '{"commit": "%s", "result": "FAIL"}\n' "$COMMIT" > "$work/aggregate-result.json"
+tar -C "$work" -czf "$tmp/failed.tar.gz" .
+refuses "a non-PASS archive" verify-archive "$tmp/failed.tar.gz" --expect-commit "$COMMIT"
+complete "$work"; rm -rf "$work/release-gate-web-e2e-evidence"; tar -C "$work" -czf "$tmp/partial.tar.gz" .
+refuses "an archive missing a tier" verify-archive "$tmp/partial.tar.gz" --expect-commit "$COMMIT"
+refuses "an archive verified without a commit" verify-archive "$tmp/good.tar.gz"
+grep -q 'release-gate-evidence.sh" verify-archive' "$ROOT/script/release.sh" \
+  || fail "release.sh must verify the evidence archive before signing"
 
 # 7) The producer must actually run the packages the release obligation names.
 pkgs="$(cd "$ROOT" && go run ./cmd/ioe2e release-packages)"

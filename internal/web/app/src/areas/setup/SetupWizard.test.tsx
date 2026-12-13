@@ -84,6 +84,21 @@ describe("SetupWizard folder picker", () => {
     expect(screen.queryByRole("radio", { name: /Live TV/ })).not.toBeInTheDocument();
   });
 
+  it("shows no empty-plugins message while the plugin list loads, only when it is empty (CORE-3469)", async () => {
+    let resolvePlugins: (list: unknown[]) => void = () => {};
+    mocks.fetchPlugins.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePlugins = resolve;
+      }),
+    );
+    renderSetupWizard();
+
+    await screen.findByRole("heading", { name: "Create your first Library" });
+    expect(screen.queryByText("No plugins are installed.")).not.toBeInTheDocument();
+    resolvePlugins([]);
+    expect(await screen.findByText("No plugins are installed.")).toBeInTheDocument();
+  });
+
   it("fills the root path from the server folder picker", async () => {
     const user = userEvent.setup();
     renderSetupWizard();
@@ -138,6 +153,22 @@ describe("SetupWizard folder picker", () => {
     await user.click(screen.getByRole("button", { name: "Browse…" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read that folder.");
+  });
+
+  it("lets the owner skip the first Library and leave setup (CORE-4048)", async () => {
+    const user = userEvent.setup();
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    try {
+      renderSetupWizard();
+      await screen.findByRole("heading", { name: "Create your first Library" });
+      await user.click(screen.getByRole("button", { name: /^Skip, add a Library later/ }));
+
+      expect(assign).toHaveBeenCalled();
+      expect(mocks.createFirstLibrary).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("puts the caret in an empty root field when Continue is pressed", async () => {

@@ -34,3 +34,29 @@ func TestV1MediaDetailSeparatesNotFoundFromStoreFailure(t *testing.T) {
 		t.Fatalf("store failure status = %d, want 500", rec.Code)
 	}
 }
+
+// failingSessionV1Store fails the Session read with err.
+type failingSessionV1Store struct {
+	*store.Store
+	err error
+}
+
+func (f failingSessionV1Store) Session(context.Context, store.SessionID) (store.Session, error) {
+	return store.Session{}, f.err
+}
+
+// TestV1PlaybackControlSeparatesUnknownSessionFromStoreFailure proves the
+// session lookup answers 404 only for an unknown session and 500 for a store
+// failure.
+func TestV1PlaybackControlSeparatesUnknownSessionFromStoreFailure(t *testing.T) {
+	srv, st := newTestServerWithStore(t)
+	key := mintKey(t, st, "control", "profile-managed", store.ScopePlaybackControl)
+	body := `{"sessionID":"session-missing","command":"pause"}`
+	if rec := v1Post(t, srv, "/v1/playback-control", key, body); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown session status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	srv.SetV1Store(failingSessionV1Store{Store: st, err: errors.New("database is locked")})
+	if rec := v1Post(t, srv, "/v1/playback-control", key, body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("store failure status = %d, want 500: %s", rec.Code, rec.Body.String())
+	}
+}

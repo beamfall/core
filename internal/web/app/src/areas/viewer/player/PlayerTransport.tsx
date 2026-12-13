@@ -291,6 +291,9 @@ export function PlayerTransport({
   onMenuOpenChange?: (open: boolean) => void;
 }) {
   const t = useT();
+  // An audio session has no subtitles, video renditions or skip intervals to
+  // choose, so its settings sheet leaves those rows out (CORE-2232).
+  const audioOnly = state.info?.mediaClass === "audio";
   // The transport's times are song seconds; an adjusted stream runs at song
   // time divided by the applied tempo (CORE-1659).
   const songScale = songSecondsPerStreamSecond(state.info);
@@ -1083,6 +1086,7 @@ export function PlayerTransport({
                 className="bf-control is-icon"
               >
                 <Shuffle aria-hidden="true" />
+                {shuffle.on && <span aria-hidden="true" className="bf-control-dot" />}
               </button>
             )}
             {onPreviousInQueue && (
@@ -1166,6 +1170,7 @@ export function PlayerTransport({
                 ) : (
                   <Repeat aria-hidden="true" />
                 )}
+                {repeat.mode !== "off" && <span aria-hidden="true" className="bf-control-dot" />}
               </button>
             )}
           </div>
@@ -1378,28 +1383,32 @@ export function PlayerTransport({
                   </label>
                 )}
                 {!audioStage && sleepTimer?.(layerRef, menuSide)}
-                <TransportMenu
-                  label={t("audio")}
-                  ariaLabel={t("audio")}
-                  icon={<AudioLines />}
-                  container={layerRef}
-                  side={menuSide}
-                  options={tracks.audioOptions}
-                  open={openKey === "audio"}
-                  onOpenChange={(open) => setOpen("audio", open)}
-                  onSelect={tracks.selectAudio}
-                />
-                <TransportMenu
-                  label={t("subtitles")}
-                  ariaLabel={t("subtitles")}
-                  icon={<Captions />}
-                  container={layerRef}
-                  side={menuSide}
-                  options={subtitleOptions}
-                  open={openKey === "subtitle"}
-                  onOpenChange={(open) => setOpen("subtitle", open)}
-                  onSelect={onSubtitleRow}
-                />
+                {(!audioOnly || tracks.audioOptions.length > 1) && (
+                  <TransportMenu
+                    label={t("audio")}
+                    ariaLabel={t("audio")}
+                    icon={<AudioLines />}
+                    container={layerRef}
+                    side={menuSide}
+                    options={tracks.audioOptions}
+                    open={openKey === "audio"}
+                    onOpenChange={(open) => setOpen("audio", open)}
+                    onSelect={tracks.selectAudio}
+                  />
+                )}
+                {!audioOnly && (
+                  <TransportMenu
+                    label={t("subtitles")}
+                    ariaLabel={t("subtitles")}
+                    icon={<Captions />}
+                    container={layerRef}
+                    side={menuSide}
+                    options={subtitleOptions}
+                    open={openKey === "subtitle"}
+                    onOpenChange={(open) => setOpen("subtitle", open)}
+                    onSelect={onSubtitleRow}
+                  />
+                )}
                 {subtitle.stylingAvailable && (
                   <SubtitleStylePanel
                     open={openKey === "subtitleStyle"}
@@ -1439,20 +1448,22 @@ export function PlayerTransport({
                     }}
                   />
                 )}
-                <TransportMenu
-                  label={t("quality")}
-                  ariaLabel={t("quality")}
-                  icon={<MonitorPlay />}
-                  container={layerRef}
-                  side={menuSide}
-                  options={tracks.qualityOptions}
-                  open={openKey === "quality"}
-                  onOpenChange={(open) => setOpen("quality", open)}
-                  onSelect={tracks.selectQuality}
-                />
-                {state.info?.mediaClass === "audio" && <TrackMotionSettings />}
-                {state.info?.mediaClass === "audio" && <VisualSettings />}
-                {onShowSkipIntervalChange && showSkipIntervalLabel && (
+                {!audioOnly && (
+                  <TransportMenu
+                    label={t("quality")}
+                    ariaLabel={t("quality")}
+                    icon={<MonitorPlay />}
+                    container={layerRef}
+                    side={menuSide}
+                    options={tracks.qualityOptions}
+                    open={openKey === "quality"}
+                    onOpenChange={(open) => setOpen("quality", open)}
+                    onSelect={tracks.selectQuality}
+                  />
+                )}
+                {audioOnly && <TrackMotionSettings />}
+                {audioOnly && <VisualSettings />}
+                {!audioOnly && onShowSkipIntervalChange && showSkipIntervalLabel && (
                   <label className="bf-settings-row">
                     <span aria-hidden="true" className="bf-settings-tile">
                       <Timer />
@@ -1562,6 +1573,7 @@ export function PlayerTransport({
         container={layerRef}
         skipBack={skipBack}
         skipForward={skipForward}
+        audioStage={!!audioStage}
       />
       {subtitleSearchOpen && (
         <SubtitleSearchDialog

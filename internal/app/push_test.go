@@ -88,3 +88,16 @@ func TestConfiguredPushRegistersCustomBackendHook(t *testing.T) {
 		t.Fatalf("delivered = %+v, want unifiedpush target", delivered)
 	}
 }
+
+func TestNewPushRegistrarNeedsABackend(t *testing.T) {
+	if newPushRegistrar(nil, true, push.NewDispatcher(nil)).Enabled() {
+		t.Fatal("registrar enabled with config on but no delivery backend")
+	}
+	configured := push.NewDispatcher(map[push.PushPlatform]push.Backend{push.PlatformAPNs: nil})
+	if !newPushRegistrar(nil, true, configured).Enabled() {
+		t.Fatal("registrar disabled despite a configured backend")
+	}
+	if newPushRegistrar(nil, false, configured).Enabled() {
+		t.Fatal("registrar enabled with config off")
+	}
+}

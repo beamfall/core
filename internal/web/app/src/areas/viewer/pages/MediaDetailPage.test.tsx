@@ -328,6 +328,7 @@ describe("MediaDetailPage", () => {
         // Unread credits: the item plays alone (ADR-0055 §2.4).
         expect(watchState()).toEqual({
           title: "Card title",
+          titleIdentity: identity,
           queue: [{ id, title: "Card title" }],
           queueIdentity: identity,
         });
@@ -389,6 +390,7 @@ describe("MediaDetailPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Play Server title" }));
     expect(watchState()).toEqual({
       title: "Server title",
+      titleIdentity: identity,
       queue,
       queueIdentity: identity,
     });
@@ -410,6 +412,7 @@ describe("MediaDetailPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Play Server title" }));
     expect(watchState()).toEqual({
       title: "Server title",
+      titleIdentity: identity,
     });
   });
 
@@ -434,6 +437,7 @@ describe("MediaDetailPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Play Card title" }));
     expect(watchState()).toEqual({
       title: "Card title",
+      titleIdentity: identity,
       queue: [{ id: "m1", title: "Card title" }],
       queueIdentity: identity,
     });
@@ -1002,6 +1006,7 @@ describe("MediaDetailPage", () => {
     expect(screen.getByTestId("search")).toHaveTextContent("?t=0");
     expect(watchState()).toEqual({
       title: "Server title",
+      titleIdentity: identity,
     });
 
     // Codex round 2, P2-1: pressing Start over again is another start, so a
@@ -1011,7 +1016,10 @@ describe("MediaDetailPage", () => {
     renderAt([{ pathname: "/media/m1", state: mediaLinkState(started as SourceItem, identity) }]);
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Start Server title from the beginning" }));
-    expect(watchState()).toEqual({ title: "Server title" });
+    expect(watchState()).toEqual({
+      title: "Server title",
+      titleIdentity: identity,
+    });
     expect(JSON.parse(screen.getByTestId("state").textContent || "null").startID).not.toBe(first);
   });
 
@@ -1772,6 +1780,7 @@ describe("MediaDetailPage", () => {
       expect(screen.getByTestId("path")).toHaveTextContent("/watch/m1");
       expect(navState()).toEqual({
         title: "Server title",
+        titleIdentity: identity,
         tracks: { mediaID: "m1", versionID: "va", audioIndex: 2, captionID: "sidecar-main-0" },
       });
     });
@@ -1803,6 +1812,7 @@ describe("MediaDetailPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Play Server title" }));
       expect(navState()).toEqual({
         title: "Server title",
+        titleIdentity: identity,
         tracks: { mediaID: "m1", versionID: "va", captionID: null },
       });
     });
@@ -1829,6 +1839,7 @@ describe("MediaDetailPage", () => {
         fireEvent.click(screen.getByRole("button", { name: "Play Server title" }));
         expect(navState()).toEqual({
           title: "Server title",
+          titleIdentity: identity,
           tracks: { mediaID: "m1", versionID: "va" },
         });
 
@@ -1846,6 +1857,7 @@ describe("MediaDetailPage", () => {
         fireEvent.click(screen.getByRole("button", { name: "Play Server title" }));
         expect(navState()).toEqual({
           title: "Server title",
+          titleIdentity: identity,
           tracks: { mediaID: "m1", versionID: "" },
         });
       } finally {
@@ -1869,7 +1881,7 @@ describe("MediaDetailPage", () => {
       await waitFor(() => expect(fetchMediaTracks).toHaveBeenCalledTimes(2));
       expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Play Server title" }));
-      expect(navState()).toEqual({ title: "Server title" });
+      expect(navState()).toEqual({ title: "Server title", titleIdentity: identity });
     });
 
     it("links a feed entry detail page back to its show and shows availability (CORE-3249)", async () => {

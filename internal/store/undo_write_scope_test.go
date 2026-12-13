@@ -260,3 +260,24 @@ func TestUndoBatchConcurrentUndoReplaysOnce(t *testing.T) {
 		})
 	}
 }
+
+// TestUndoVersionMergeUsesOneInstantForDeadlineAndCommit expires the session
+// between the undo's deadline check and its catalog commit: the commit must
+// judge the same instant, so the queue repoints and the catalog restore land
+// together rather than leaving the repoints to a best-effort revert (CORE-3767).
+func TestUndoVersionMergeUsesOneInstantForDeadlineAndCommit(t *testing.T) {
+	ctx := t.Context()
+	f := newUndoScopeFixture(t, "")
+	batchID := f.write(t, "version merge")
+	now := f.now
+	deadline := now.Add(time.Minute)
+	f.st.now = func() time.Time { return now }
+	execWriteScopeSQL(t, f.st, `UPDATE auth_session SET expires_at_ms = ? WHERE id = ?`, timeToMillis(deadline), f.session)
+	f.st.libraryWriteCommitHook = func() { now = deadline }
+	if _, err := f.st.UndoBatch(ctx, batchID, f.filter, now); err != nil {
+		t.Fatalf("UndoBatch with the session expiring after its deadline check: %v", err)
+	}
+	if _, err := f.st.Media(ctx, f.drop, f.filter); err != nil {
+		t.Fatalf("restored copy missing after undo: %v", err)
+	}
+}

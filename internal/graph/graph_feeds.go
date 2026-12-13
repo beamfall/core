@@ -325,6 +325,16 @@ func (h *Handler) followRoot(ctx context.Context, library store.LibraryID, title
 	if err != nil {
 		return "", err
 	}
+	if len(roots) == 0 && h.libraryMediaDir != "" {
+		// A feed Library with no folders saves episodes under the server's
+		// media folder (CORE-4017).
+		if err := h.assignLibraryMediaFolder(ctx, library); err != nil {
+			return "", err
+		}
+		if roots, err = h.store.LibraryRoots(ctx, library); err != nil {
+			return "", err
+		}
+	}
 	if len(roots) == 0 {
 		return "", clientError("library has no roots")
 	}

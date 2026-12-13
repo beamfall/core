@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -13,7 +15,8 @@ import (
 // file holds the three store primitives it needs that markers.go and the
 // generic relation graph did not already provide:
 //
-//   - the per-Library detection toggle (default OFF), held in the existing
+//   - the per-Library detection toggle (default ON for series-shaped Libraries,
+//     see SkipDetectionEnabled), held in the existing
 //     server_config key-value table so it needs NO new column/migration;
 //   - the generic "ordered sibling Media" walk (the comparison group for
 //     cross-Media fingerprinting) over entity_relation — named by shape
@@ -23,9 +26,9 @@ import (
 
 // skipDetectionLibraryKeyPrefix namespaces the per-Library detection toggle
 // inside the shared server_config table. The full key is the prefix plus the
-// Library ID; an absent row means the default (OFF) — the operator opts a
-// Library in, matching the ADR-0048 Decision 6 "default off" stance and the
-// other opt-in features (Enrichment, update-check) that key off this table.
+// Library ID; an absent row means the structural default described on
+// SkipDetectionEnabled, and an explicit row is the operator's choice, never
+// overridden.
 // Keying by Library inside one table (rather than a new library column) is what
 // keeps the FROZEN schema untouched.
 const skipDetectionLibraryKeyPrefix = "skipdetection.library."
@@ -34,10 +37,18 @@ func skipDetectionLibraryKey(id LibraryID) string {
 	return skipDetectionLibraryKeyPrefix + string(id)
 }
 
-// SkipDetectionEnabled reports whether the Library has opted into skip-segment
-// detection. An absent row, or any value other than "1", means detection is off
-// for this Library, so the detector skips every Media in it. A Library created
-// after CORE-3080 gets a "1" row at creation; older Libraries keep what they stored.
+// SkipDetectionEnabled reports whether skip-segment detection is on for the
+// Library. An explicit stored choice (either value) always wins. With no stored
+// choice the default is ON for a series-shaped Library and OFF otherwise
+// (CORE-3080; the owner delegated the call, and this is it): Plex-style intro
+// detection should work out of the box for TV, so a fresh server shows Skip
+// intro without a trip to the toggle. Series-shaped is the same structural
+// signal the detector itself needs, never a plugin name (invariant #1): the
+// Library holds Media in an ordered container (ordered entity relation), which
+// is what cross-Media fingerprinting compares. A new TV Library therefore
+// follows the default once its first scan has produced ordered episodes, and
+// an existing Library is defaulted without a migration because only an absent
+// row is ever interpreted.
 func (s *Store) SkipDetectionEnabled(ctx context.Context, id LibraryID) (bool, error) {
 	if id == "" {
 		return false, ValidationError("library ID is required")
@@ -46,7 +57,50 @@ func (s *Store) SkipDetectionEnabled(ctx context.Context, id LibraryID) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return values[skipDetectionLibraryKey(id)] == "1", nil
+	if value, stored := values[skipDetectionLibraryKey(id)]; stored {
+		return value == "1", nil
+	}
+	return s.libraryHasOrderedMedia(ctx, id)
+}
+
+// orderedContainerJoinLocked returns the SQL fragment and args restricting an
+// entity_relation alias to rows whose source entity is of a registered
+// Container kind (EntityKindPolicy.Container, the archetype that holds ordered
+// children). Other ordered relations (a person's cast billing, a scraped list's
+// index) are never containers (CORE-2822), so they must not make Media
+// siblings or a Library series-shaped. With no Container kind registered no
+// relation qualifies. Callers hold s.mu (read or write).
+func (s *Store) orderedContainerJoinLocked(alias string) (string, []any) {
+	kinds := s.containerKindsLocked()
+	if len(kinds) == 0 {
+		return " AND 0", nil
+	}
+	placeholders, args := entityKindPlaceholders(kinds)
+	return " AND " + alias + ".from_entity_id IN (SELECT id FROM entity WHERE kind IN (" + placeholders + "))", args
+}
+
+// libraryHasOrderedMedia reports whether any Media of the Library sits in an
+// ordered container (an entity relation carrying a sort order whose source is a Container kind).
+func (s *Store) libraryHasOrderedMedia(ctx context.Context, id LibraryID) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	var one int
+	containerSQL, containerArgs := s.orderedContainerJoinLocked("r")
+	// #nosec G202 -- only generated placeholders are interpolated; IDs are bound args.
+	err := s.catalogR.QueryRowContext(ctx, `
+		SELECT 1
+		FROM media m
+		JOIN entity_relation r ON r.to_media_id = m.id
+		WHERE m.library_id = ? AND r.sort_order IS NOT NULL`+containerSQL+`
+		LIMIT 1
+	`, append([]any{id}, containerArgs...)...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // SetSkipDetectionEnabled flips the per-Library detection toggle (ADR-0048
@@ -109,6 +163,8 @@ func (s *Store) OrderedSiblingMedia(ctx context.Context, mediaID MediaID) ([]Med
 	// container marker). The self-join keeps both rows in the same ordered
 	// container; the sibling row need not itself be ordered, but in practice an
 	// ordered container orders all its children.
+	containerSQL, containerArgs := s.orderedContainerJoinLocked("self")
+	// #nosec G202 -- only generated placeholders are interpolated; IDs are bound args.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT DISTINCT sibling.to_media_id
 		FROM entity_relation self
@@ -118,8 +174,8 @@ func (s *Store) OrderedSiblingMedia(ctx context.Context, mediaID MediaID) ([]Med
 		WHERE self.to_media_id = ?
 		  AND self.sort_order IS NOT NULL
 		  AND sibling.to_media_id IS NOT NULL
-		  AND sibling.to_media_id <> ?
-	`, mediaID, mediaID)
+		  AND sibling.to_media_id <> ?`+containerSQL+`
+	`, append([]any{mediaID, mediaID}, containerArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +209,8 @@ func (s *Store) PriorOrderedSiblingMedia(ctx context.Context, mediaID MediaID) (
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
+	containerSQL, containerArgs := s.orderedContainerJoinLocked("self")
+	// #nosec G202 -- only generated placeholders are interpolated; IDs are bound args.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT sibling.to_media_id
 		FROM entity_relation self
@@ -163,9 +221,9 @@ func (s *Store) PriorOrderedSiblingMedia(ctx context.Context, mediaID MediaID) (
 		  AND self.sort_order IS NOT NULL
 		  AND sibling.to_media_id IS NOT NULL
 		  AND sibling.sort_order IS NOT NULL
-		  AND sibling.sort_order < self.sort_order
+		  AND sibling.sort_order < self.sort_order`+containerSQL+`
 		ORDER BY sibling.sort_order, sibling.to_media_id
-	`, mediaID)
+	`, append([]any{mediaID}, containerArgs...)...)
 	if err != nil {
 		return nil, err
 	}

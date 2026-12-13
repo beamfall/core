@@ -1408,7 +1408,7 @@ func (s *Store) SkipPartyEntry(ctx context.Context, host ProfileID, filter Libra
 
 // RestorePartyEntry returns a recently removed entry to its earlier state,
 // or brings a skipped entry back as next up without interrupting the
-// current one.
+// current one. A brought-back entry takes a fresh entry ID.
 func (s *Store) RestorePartyEntry(ctx context.Context, host ProfileID, filter LibraryFilter, entryID string) error {
 	return s.partyHostWrite(ctx, host, filter, func(tx *sql.Tx, session PartySession, nowMS int64) error {
 		var state, prior string
@@ -1442,8 +1442,14 @@ func (s *Store) RestorePartyEntry(ctx context.Context, host ProfileID, filter Li
 				WHERE session_id = ? AND state = 'waiting' AND pinned_position = 1`, session.ID); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE party_entry SET state = 'waiting', pinned_position = 1,
-				current_at_ms = NULL, played_at_ms = NULL, finished_at_ms = NULL WHERE entry_id = ?`, entryID)
+			// The new turn takes a fresh entry ID, so a delayed advance naming
+			// the earlier turn no longer matches and cannot end this one.
+			fresh, err := newPartyID("pe-")
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE party_entry SET entry_id = ?, state = 'waiting', pinned_position = 1,
+				current_at_ms = NULL, played_at_ms = NULL, finished_at_ms = NULL WHERE entry_id = ?`, fresh, entryID)
 			return err
 		}
 		if state != PartyEntryRemoved || prior == "" || participantRemoved ||

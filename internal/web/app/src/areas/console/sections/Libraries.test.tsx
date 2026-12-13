@@ -21,6 +21,7 @@ import {
   fetchPlugins,
   fetchSchedules,
   fetchSkipDetectionEnabled,
+  fetchSonicAnalysisEnabled,
   fetchWatcherStatus,
   followFeed,
   refreshLibraryMetadata,
@@ -33,6 +34,7 @@ import {
   setScheduleEnabled,
   setScheduleTrigger,
   setScraperCredential,
+  setSonicAnalysisEnabled,
 } from "@/lib/graphql";
 import type {
   ConsoleConfigInfo,
@@ -88,6 +90,7 @@ vi.mock("@/lib/graphql", async () => ({
   fetchPlugins: vi.fn(),
   fetchSchedules: vi.fn().mockResolvedValue([]),
   fetchSkipDetectionEnabled: vi.fn(),
+  fetchSonicAnalysisEnabled: vi.fn(async () => []),
   followFeed: vi.fn(),
   // The refusal parser is pure: the real one reads the mocked errors.
   librarySetupRefusals: (
@@ -109,6 +112,7 @@ vi.mock("@/lib/graphql", async () => ({
   setScheduleTrigger: vi.fn(),
   setScraperCredential: vi.fn(),
   setSkipDetectionEnabled: vi.fn(),
+  setSonicAnalysisEnabled: vi.fn(),
   validateScraperCredential: vi.fn(),
 }));
 
@@ -174,6 +178,7 @@ describe("Console Libraries scan", () => {
     ]);
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(fetchFolderTree).mockResolvedValue({
       name: "roots",
       path: "",
@@ -675,6 +680,45 @@ describe("Console Libraries scan", () => {
     expect(within(card).getByRole("switch", { name: /Show on Home/ })).not.toBeChecked();
   });
 
+  it("turns sonic analysis on per Library and reloads the toggle (CORE-3113)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([
+      { libraryID: "library-1", enabled: false, available: true },
+    ]);
+    vi.mocked(setSonicAnalysisEnabled).mockResolvedValue({
+      libraryID: "library-1",
+      enabled: true,
+      available: true,
+    });
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = await within(card).findByRole("switch", { name: /Analyze music/ });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    const loads = vi.mocked(fetchSonicAnalysisEnabled).mock.calls.length;
+
+    toggle.focus();
+    await user.keyboard(" ");
+
+    await waitFor(() => expect(setSonicAnalysisEnabled).toHaveBeenCalledWith("library-1", true));
+    await waitFor(() =>
+      expect(vi.mocked(fetchSonicAnalysisEnabled).mock.calls.length).toBeGreaterThan(loads),
+    );
+  });
+
+  it("disables sonic analysis with an explanation while no analyser is available (CORE-3113)", async () => {
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([
+      { libraryID: "library-1", enabled: false, available: false },
+    ]);
+    renderLibraries();
+
+    const card = await screen.findByRole("article", { name: "Library" });
+    const toggle = await within(card).findByRole("switch", { name: /Analyze music/ });
+    expect(toggle).toBeDisabled();
+    expect(within(card).getByText(/no analyzer is installed/)).toBeInTheDocument();
+  });
+
   describe("scan timer (CORE-1134)", () => {
     function scanSchedule(overrides: Partial<ScheduleInfo> = {}): ScheduleInfo {
       return {
@@ -943,6 +987,7 @@ describe("Console Libraries add (CORE-1156, CORE-4028)", () => {
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, SHOWS, MUSIC, KARAOKE, PODCASTS]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
     vi.mocked(fetchJobs).mockResolvedValue([]);
   });
@@ -1163,6 +1208,7 @@ describe("Console Libraries provider setup (CORE-3984, CORE-4028)", () => {
     ]);
     vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, LIVE_TV]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(fetchJobs).mockResolvedValue([]);
     vi.mocked(createTypedLibrary).mockResolvedValue(createdLibrary("lib-live", "Live TV"));
     vi.mocked(setLiveSourceConfig).mockResolvedValue({ libraryID: "lib-live", configured: true });
@@ -1359,6 +1405,7 @@ describe("Console Libraries provider keys (CORE-1534)", () => {
     ]);
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
   });
 
   function renderPage() {
@@ -1458,6 +1505,7 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     vi.mocked(fetchPlugins).mockResolvedValue([]);
     vi.mocked(fetchLibraryTypes).mockResolvedValue([FILMS, PODCASTS]);
     vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchSonicAnalysisEnabled).mockResolvedValue([]);
     vi.mocked(fetchJobs).mockResolvedValue([]);
     vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
     vi.mocked(createTypedLibrary).mockResolvedValue(
@@ -1499,6 +1547,21 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     });
     expect(followFeed).not.toHaveBeenCalled();
     expect(await screen.findByText(/^Added Podcasts/)).toBeInTheDocument();
+  });
+
+  it("creates a feed library from feeds alone, leaving the folder to the server (CORE-4017)", async () => {
+    const user = userEvent.setup();
+    renderAddLibraries();
+    await chooseType(user, /^Podcasts/);
+    await user.type(screen.getByLabelText("Feeds"), "https://pod.example/rss{Enter}");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
+    expect(createInput().roots ?? []).toEqual([]);
+    expect(createInput()).toMatchObject({
+      pluginID: "podcasts",
+      setup: [{ name: "feeds", values: ["https://pod.example/rss"] }],
+    });
   });
 
   it("refuses a non-web address before sending anything", async () => {
@@ -1567,5 +1630,157 @@ describe("Console Libraries feed setup (CORE-4015, CORE-4028)", () => {
     await user.click(screen.getByRole("button", { name: "Finish" }));
     expect(await screen.findByText(/^Added Podcasts/)).toBeInTheDocument();
     expect(createTypedLibrary).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Focus on refusals, and which setup values a hidden field may send (CORE-4047).
+describe("Console Libraries add setup details (CORE-4047)", () => {
+  const SHOP = libraryType("shopfeed", "shop", "Shop", "remote", {
+    kind: "provider",
+    folders: { min: 0, max: 0 },
+    fields: [
+      setupField("mode", "select", "Mode", {
+        default: "plain",
+        options: [
+          { value: "plain", label: "Plain" },
+          { value: "keyed", label: "Keyed" },
+        ],
+      }),
+      setupField("plainnote", "text", "Plain note", {
+        visibleWhen: { field: "mode", equals: "plain" },
+      }),
+      setupField("keynote", "text", "Key note", {
+        visibleWhen: { field: "mode", equals: "keyed" },
+      }),
+      setupField("headers", "header-list", "Request headers", { advanced: true }),
+    ],
+  });
+  const TINY_FEEDS = libraryType("tinyfeeds", "tiny", "Tiny feeds", "remote", {
+    kind: "feed",
+    folders: { min: 0, max: 1 },
+    fields: [setupField("feeds", "url-list", "Feeds", { maxItems: 1 })],
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetRescansForTest();
+    setManifestRefresher(vi.fn());
+    vi.mocked(fetchLibraries).mockResolvedValue([]);
+    vi.mocked(fetchPlugins).mockResolvedValue([]);
+    vi.mocked(fetchLibraryTypes).mockResolvedValue([SHOP, TINY_FEEDS]);
+    vi.mocked(fetchSkipDetectionEnabled).mockResolvedValue([]);
+    vi.mocked(fetchJobs).mockResolvedValue([]);
+    vi.mocked(scanLibrary).mockResolvedValue({ id: "scan-job", status: "queued" });
+    vi.mocked(createTypedLibrary).mockResolvedValue(createdLibrary("lib-shop", "Shop"));
+  });
+
+  afterEach(() => setManifestRefresher());
+
+  function refusal(message: string) {
+    return new ApiError(message, 200, { errors: [{ message }] });
+  }
+
+  it("shows the fields a blank select with a default controls, and sends them", async () => {
+    const user = userEvent.setup();
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    expect(screen.getByLabelText("Mode")).toHaveValue("plain");
+    expect(screen.getByLabelText("Plain note")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Key note")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Plain note"), "hello");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
+    expect(createInput().setup).toEqual(
+      expect.arrayContaining([{ name: "plainnote", value: "hello" }]),
+    );
+  });
+
+  it("leaves a hidden field's value out of the request", async () => {
+    const user = userEvent.setup();
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.selectOptions(screen.getByLabelText("Mode"), "keyed");
+    await user.type(screen.getByLabelText("Key note"), "secret-note");
+    await user.selectOptions(screen.getByLabelText("Mode"), "plain");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(createTypedLibrary).toHaveBeenCalled());
+    expect(JSON.stringify(createInput().setup)).not.toContain("secret-note");
+  });
+
+  it("shows a refusal on a hidden field on the failure line", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: keynote: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    expect(await screen.findByText("Could not create the library.")).toBeInTheDocument();
+  });
+
+  it("creates only one library when Create is pressed twice at once", async () => {
+    const user = userEvent.setup();
+    let release: (value: ReturnType<typeof createdLibrary>) => void = () => {};
+    vi.mocked(createTypedLibrary).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    const create = screen.getByRole("button", { name: "Create Library" });
+    await user.click(create);
+    await user.click(create);
+    release(createdLibrary("lib-shop", "Shop"));
+
+    await screen.findByText(/^Added Shop/);
+    expect(createTypedLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves focus to the refused header row", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: headers[0]: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.click(screen.getByText("Advanced settings"));
+    await user.click(screen.getByRole("button", { name: "Add a header" }));
+    await user.type(screen.getByLabelText("Header 1 name"), "X-Token");
+    await user.type(screen.getByLabelText("Header 1 value"), "v");
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Header 1 name")).toHaveFocus());
+  });
+
+  it("moves focus to a refused header list as a whole", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: headers: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Shop/);
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "Request headers" })).toHaveFocus(),
+    );
+  });
+
+  it("moves focus to a full list when its box is disabled", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createTypedLibrary).mockRejectedValueOnce(
+      refusal("library setup refused: feeds: invalid"),
+    );
+    renderAddLibraries();
+    await chooseType(user, /^Tiny feeds/);
+    await user.type(screen.getByLabelText("Feeds"), "https://a.example/rss{Enter}");
+    expect(screen.getByLabelText("Feeds")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Create Library" }));
+
+    await waitFor(() => expect(screen.getByRole("group", { name: "Feeds" })).toHaveFocus());
   });
 });

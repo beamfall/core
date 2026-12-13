@@ -159,3 +159,24 @@ func TestHeldEndpointDoesNotExpireIdle(t *testing.T) {
 		t.Fatalf("slotWait past the idle timeout after Continue = %v, want ErrExpired", err)
 	}
 }
+
+// TestProgressOnPrimaryRefreshesPairIdleClock: a hold on the primary rung
+// that counts as progress must not let its pair rung idle-expire (CORE-4238).
+func TestProgressOnPrimaryRefreshesPairIdleClock(t *testing.T) {
+	t.Parallel()
+	clock := time.Unix(1000, 0)
+	open := Opener(func() (io.ReadSeekCloser, error) { return nil, errors.New("unused") })
+	mk := func() *endpoint {
+		return &endpoint{
+			now: func() time.Time { return clock }, idle: time.Minute,
+			deadline: clock.Add(time.Hour), lastSeen: clock, open: open,
+		}
+	}
+	primary, pair := mk(), mk()
+	pair.link, primary.sibling = primary, pair
+	clock = clock.Add(2 * time.Minute)
+	primary.progress()
+	if _, err := pair.enter(false); err != nil {
+		t.Fatalf("pair enter after primary progress = %v, want admitted", err)
+	}
+}

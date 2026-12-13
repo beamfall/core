@@ -80,6 +80,7 @@ import type {
   SetupState,
   SkipDetectionInfo,
   SmartCollectionInfo,
+  SonicAnalysisInfo,
   StagedRestoreInfo,
   SubscriptionInfo,
   SubscriptionRetentionResult,
@@ -478,6 +479,36 @@ export async function setSkipDetectionEnabled(
     { libraryID, enabled },
   );
   return data.setSkipDetectionEnabled;
+}
+
+const SONIC_ANALYSIS_ENABLED_QUERY =
+  "query SonicAnalysisEnabled { sonicAnalysisEnabled { libraryID enabled available } }";
+
+/** SonicAnalysisEnabled — the per-Library sonic-analysis toggle (CORE-3073). */
+export async function fetchSonicAnalysisEnabled(
+  signal?: AbortSignal,
+): Promise<SonicAnalysisInfo[]> {
+  const data = await graphql<{ sonicAnalysisEnabled: SonicAnalysisInfo[] | null }>(
+    SONIC_ANALYSIS_ENABLED_QUERY,
+    {},
+    signal,
+  );
+  return data.sonicAnalysisEnabled ?? [];
+}
+
+const SET_SONIC_ANALYSIS_ENABLED_MUTATION =
+  "mutation SetSonicAnalysisEnabled($libraryID: String!, $enabled: Boolean!) { setSonicAnalysisEnabled(libraryID: $libraryID, enabled: $enabled) { libraryID enabled available } }";
+
+/** SetSonicAnalysisEnabled — toggle sonic analysis for a Library. */
+export async function setSonicAnalysisEnabled(
+  libraryID: string,
+  enabled: boolean,
+): Promise<SonicAnalysisInfo> {
+  const data = await graphql<{ setSonicAnalysisEnabled: SonicAnalysisInfo }>(
+    SET_SONIC_ANALYSIS_ENABLED_MUTATION,
+    { libraryID, enabled },
+  );
+  return data.setSonicAnalysisEnabled;
 }
 
 // --- Plugins --------------------------------------------------------------

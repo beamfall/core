@@ -8,7 +8,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # directories merely EXIST proves nothing about the tiers it claims to represent.
 #   require-artifacts <dir>                 every expected artifact present and real
 #   verify <dir> --expect-commit <sha>      that, plus the aggregate binds this SHA
+#   verify-archive <tar.gz> --expect-commit <sha>
+#                                           unpack the release's evidence archive and verify it
 case "${1:-}" in
+  verify-archive)
+    [ "$#" -eq 4 ] && [ "$3" = "--expect-commit" ] && [ -n "$4" ] \
+      || { echo "release-gate-evidence: usage: verify-archive <tar.gz> --expect-commit <sha>" >&2; exit 1; }
+    [ -f "$2" ] || { echo "release-gate-evidence: evidence archive not found: $2" >&2; exit 1; }
+    unpacked="$(mktemp -d "${TMPDIR:-/tmp}/release-gate-evidence-archive.XXXXXX")"
+    trap 'rm -rf "${unpacked}"' EXIT
+    tar -xzf "$2" -C "${unpacked}" 2>/dev/null \
+      || { echo "release-gate-evidence: evidence archive is not a readable tar.gz: $2" >&2; exit 1; }
+    "${BASH_SOURCE[0]}" verify "${unpacked}" --expect-commit "$4"
+    exit
+    ;;
   require-artifacts|verify)
     exec python3 - "$@" <<'CHECK'
 import json
@@ -27,6 +40,12 @@ REQUIRED = {
     "release-gate-web-e2e-evidence": {
         "junit": None,
         "labels": ("web-e2e-full",),
+    },
+    # BKUP-RELEASE-GATE-WIRING-1: a release must carry a passing fixture-corpus
+    # backup/restore drill record (make backup-restore-drill).
+    "release-gate-backup-evidence": {
+        "junit": None,
+        "labels": ("backup-restore-drill",),
     },
 }
 

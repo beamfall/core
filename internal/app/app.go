@@ -363,6 +363,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if st.Corruption() != nil {
 		return newDegradedApp(cfg, logger, st), nil
 	}
+	if err := designateDevelopmentSeedOwner(ctx, st, cfg); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	st.SetSnapshotSealer(backupcore.NewDirectorySealer(cfg.DataDir))
 	if err := ensureBackupBootstrap(cfg.DataDir, time.Now().UTC()); err != nil {
 		_ = st.Close()
@@ -1459,7 +1463,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
 	}
 	graphPushRegistrar := pushRegistrarAdapter{
-		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
+		registrar: newPushRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled, pushDispatcher),
 		webPush:   webPush,
 	}
 	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
@@ -1650,7 +1654,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		ArtworkCandidateFetcher:      scrapeEngine,
 		ArtworkCandidateImporter:     artworkService,
 		ScanObserver:                 scanObserverAdapter{service: watcherService},
-		LibraryMutationObserver:      libraryMutationObserver{store: st, managedSubtitles: managedSubtitles, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders},
+		LibraryMutationObserver:      libraryMutationObserver{store: st, managedSubtitles: managedSubtitles, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders, skipDetection: skipDetection},
 		ScheduleUpdater:              scheduleService,
 		JobRunner:                    jobRegistry,
 		PlaybackCache:                graphPlaybackCache,
@@ -1660,7 +1664,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		RemoteArtwork:                remoteArtwork,
 		PrePlayPolicy:                activePrePlayPolicy(executablePlugins, hooks.PrePlayPolicy, st),
 		AssetSweep:                   func(ctx context.Context) { enqueueAssetSweep(ctx, st, logger, jobWake) },
-		SkipDetectionSweep:           skipDetection.enqueueToggle,
 		SonicAnalysisAvailable:       assetService.SonicAnalysisActive,
 		SonicAnalysisSweep:           func(ctx context.Context) { enqueueSonicSweep(ctx, st, logger, jobWake) },
 		SubscriptionSecrets:          secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
@@ -1780,10 +1783,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// operator's persisted Workflow toggle overrides so a flipped capability is
 	// reflected. A read error degrades to the compiled-in default rather than
 	// failing boot.
-	capabilityOverrides, _ := st.CapabilityStates(ctx)
-	capabilityReport := capabilities.CurrentWithOverrides(capabilityOverrides)
-	srv.SetCapabilities(capabilityReport.Capabilities)
-	srv.SetSourceOfferURL(capabilityReport.CorrespondingSourceOfferURL)
+	publishCapabilities(ctx, st, srv)
+	graphHandler.SetCapabilityRepublisher(func(ctx context.Context) {
+		publishCapabilities(ctx, st, srv)
+	})
 	srv.SetPublicMetrics(cfg.PublicMetrics)
 	// GCR-012-H: /metrics admission cannot rest on the peer address, because the
 	// default bind is loopback and a same-host reverse proxy presents a loopback
@@ -3468,6 +3471,15 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 		logger.Warn("candidate preview cache reconciliation failed", "error", err)
 	} else if removed > 0 {
 		logger.Info("candidate preview cache reconciled", "directories", removed)
+	}
+	// Kept upload originals no candidate row names are the leftovers of
+	// rolled-back uploads (CORE-2941).
+	if refs, err := st.AllArtworkUploadRefs(ctx); err != nil {
+		logger.Warn("uploaded artwork original sweep failed", "error", err)
+	} else if removed, err := art.SweepUploadedOriginals(refs, artwork.UploadedOriginalSweepGrace, time.Now()); err != nil {
+		logger.Warn("uploaded artwork original sweep failed", "error", err)
+	} else if removed > 0 {
+		logger.Info("uploaded artwork originals swept", "files", removed)
 	}
 	if !trashPurgeSkipped {
 		orphans, err := st.PurgeOrphanEntities(ctx)
@@ -5473,14 +5485,20 @@ func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifie
 	if err != nil {
 		return nil, err
 	}
-	apple, err := offlinepack.NewAppleAppAttestVerifier(offlinepack.AppleAppAttestOptions{
-		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
-		AllowedAppIDs:    appleAllowedAppIDs(),
-	})
+	apple, err := offlinepack.NewAppleAppAttestVerifier(appleAppAttestOptions(logger))
 	if err != nil {
 		return nil, err
 	}
 	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
+}
+
+// appleAppAttestOptions is the verifier configuration the server builds from
+// its environment: no default allowlist, so an unconfigured server fails closed.
+func appleAppAttestOptions(logger *slog.Logger) offlinepack.AppleAppAttestOptions {
+	return offlinepack.AppleAppAttestOptions{
+		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
+		AllowedAppIDs:    appleAllowedAppIDs(),
+	}
 }
 
 func emulatorAttestationAllowed(releaseVersion string, logger *slog.Logger) bool {
@@ -5545,6 +5563,18 @@ type libraryMutationObserver struct {
 	wake             *jobWake
 	logger           *slog.Logger
 	liveGuide        liveGuideProviders
+	// skipDetection queues the skip-detect sweep when detection is turned on.
+	skipDetection *skipDetectionJobs
+}
+
+// SkipDetectionEnabled queues the existing skip-detect sweep (and the audio-ad
+// arm when active) at once, so enabling detection on a scanned Library
+// produces markers without a rescan and the job shows in the Console.
+func (o libraryMutationObserver) SkipDetectionEnabled(ctx context.Context, libraryID store.LibraryID) {
+	if o.skipDetection == nil {
+		return
+	}
+	o.skipDetection.enqueue(ctx, "toggle:"+string(libraryID)+":"+strconv.FormatInt(time.Now().UTC().UnixNano(), 10))
 }
 
 func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID store.LibraryID, roots []string) {
@@ -5750,4 +5780,34 @@ type managedSubtitlePurger struct {
 
 func (p managedSubtitlePurger) PurgeEncryptedDerivatives(ctx context.Context, libraryID store.LibraryID) error {
 	return p.subtitles.PurgeManagedSubtitles(ctx, libraryID)
+}
+
+// publishCapabilities derives the advertised capabilities from the operator's
+// persisted Workflow toggles and publishes them into srv: /health, the
+// corresponding-source offer and the client-compat policy. Boot and every
+// operator flip use it, so one derivation feeds both. A read error degrades to
+// the compiled-in default rather than failing.
+func publishCapabilities(ctx context.Context, st *store.Store, srv *server.Server) {
+	overrides, _ := st.CapabilityStates(ctx)
+	report := capabilities.CurrentWithOverrides(overrides)
+	srv.SetCapabilities(report.Capabilities)
+	srv.SetSourceOfferURL(report.CorrespondingSourceOfferURL)
+}
+
+// designateDevelopmentSeedOwner makes the development seed's adult Profile the
+// owner when serve seeds the development world and no owner exists yet, so the
+// admin password and pairing codes work out of the box (CORE-1244). The shared
+// seed stays owner-less for tests; an existing owner is never replaced.
+func designateDevelopmentSeedOwner(ctx context.Context, st *store.Store, cfg config.Config) error {
+	if cfg.SeedProfile != string(store.SeedProfileDevelopment) && (cfg.SeedProfile != "" || !cfg.SeedDevelopmentData) {
+		return nil
+	}
+	designated, err := st.OwnerDesignated(ctx)
+	if err != nil || designated {
+		return err
+	}
+	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
+		return fmt.Errorf("designate development seed owner: %w", err)
+	}
+	return nil
 }

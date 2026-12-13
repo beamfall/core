@@ -138,9 +138,10 @@ const (
 	// defaultTranscodeCap is the per-server concurrent-transcode cap
 	// (ADR-0010 §6 admission control), overridable via SetTranscodeCap.
 	defaultTranscodeCap = 4
-	// preemptIdleAfter is how long a session must sit without a fetch before
-	// admission control may preempt it for a new session. Keepalive is the
-	// segment/playlist fetch stream, so an actively-streaming
+	// preemptIdleAfter is how long a session must sit without a fetch or a
+	// playback progress report before admission control may preempt it for a
+	// new session. Keepalive is the segment/playlist fetch stream plus
+	// progress reports (a buffered client fetches rarely), so an actively-streaming
 	// client is never preempted — it never fails mid-stream — while a reaped
 	// paused client resumes transparently at position.
 	preemptIdleAfter = 30 * time.Second
@@ -578,7 +579,10 @@ type hlsSession struct {
 	// currentRung it outlives the encoder: a finished encode is still what the
 	// viewer is being served until the session ends.
 	deliveredRung string
-	proc          *ffmpeg.HLSProcess
+	// deliveredAt is when deliveredRung was last served, at the validated
+	// artifact open. lastAccess also moves on setup reuse and failed requests.
+	deliveredAt time.Time
+	proc        *ffmpeg.HLSProcess
 	// start is held while ensureRung stops a replaced process and spawns
 	// the next one with mu released. The session keeps its transcode slot and
 	// lease meanwhile.
@@ -1355,6 +1359,9 @@ func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSessi
 	for allocation := range s.allocations {
 		if matchAlloc(allocation) {
 			allocation.revoked = true
+			if allocation.cancel != nil {
+				allocation.cancel()
+			}
 		}
 	}
 	var joins []<-chan struct{}
@@ -1615,7 +1622,7 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 		}
 		return s.playlistSegment(ctx, key, session, rung, segment, budget)
 	}
-	return s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, false, path, run, budget)
+	return s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, false, path, run, budget, nil)
 }
 
 // playlistSegment resolves the media segment rung's playlist lists at index
@@ -1625,8 +1632,12 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 // segment carries the media before the end.
 func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration) (artifactObservation, error) {
 	first, end := session.encoderSegments(rung, segment)
+	// One identity for the whole request, carrying the full range of a merged
+	// keyframe segment.
+	demand := newSegmentDemand(first, end-1)
+	defer demand.release()
 	if end-first == 1 {
-		artifact, err := s.encoderSegment(ctx, key, session, rung, first, budget)
+		artifact, err := s.encoderSegment(ctx, key, session, rung, first, budget, demand)
 		if err == nil {
 			s.evictBehind(session, rung, segment)
 		}
@@ -1639,7 +1650,7 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 	parts := make([]string, 0, end-first)
 	var firstArtifact artifactObservation
 	for part := first; part < end; part++ {
-		artifact, err := s.encoderSegment(ctx, key, session, rung, part, budget)
+		artifact, err := s.encoderSegment(ctx, key, session, rung, part, budget, demand)
 		if errors.Is(err, ErrSourceEnded) && len(parts) > 0 {
 			break
 		}
@@ -1667,7 +1678,7 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 
 // encoderSegment waits for encoder segment file segment of rung, starting or
 // moving the encoder when the running one will not reach it.
-func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration) (artifactObservation, error) {
+func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration, demand *segmentDemand) (artifactObservation, error) {
 	if s.beyondSourceEnd(session, rung, segment) {
 		return artifactObservation{}, ErrSourceEnded
 	}
@@ -1686,7 +1697,8 @@ func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *
 			return artifactObservation{}, err
 		}
 	}
-	artifact, err := s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, true, path, run, budget)
+	s.noteDemand(demand, session, rung, run)
+	artifact, err := s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, true, path, run, budget, demand)
 	if err != nil {
 		return artifactObservation{}, err
 	}
@@ -1720,7 +1732,7 @@ func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *
 // end of input fails the request at once instead of letting it wait out its
 // budget; an encoder the server stopped (switch, seek, teardown) hands the
 // request to whatever the session runs next (see followRung).
-func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun) (artifactObservation, error) {
+func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, demand *segmentDemand) (artifactObservation, error) {
 	restarts := 0
 	writes := true // run is expected to write path
 	for {
@@ -1766,6 +1778,12 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 			if run, writes, err = s.followRung(ctx, key, session, rung, segment, path); err != nil {
 				return artifactObservation{}, err
 			}
+			if writes {
+				s.noteDemand(demand, session, rung, run)
+			} else {
+				// A run that will not write path serves nobody's request.
+				demand.attach(nil)
+			}
 			continue
 		}
 		if stale {
@@ -1785,6 +1803,7 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 			if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
 				return artifactObservation{}, err
 			}
+			s.noteDemand(demand, session, rung, run)
 			slog.Warn("restarted live transcode at the requested segment",
 				"media", key.MediaID, "rung", rung.ID, "segment", segment, "attempt", restarts)
 		}
@@ -1852,12 +1871,12 @@ func (s *Sessions) followRung(ctx context.Context, key SessionKey, session *hlsS
 // the frontier, or as far as the run's measured pace covers within
 // PostSeekTranscodeLatencyBudget, when the wait starts, so the number of extra
 // windows is bounded.
-func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, budget time.Duration) (artifactObservation, error) {
+func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, isSegment bool, path string, run *encoderRun, budget time.Duration, demand *segmentDemand) (artifactObservation, error) {
 	for {
 		windowStart := time.Now()
 		current, _, tracked := s.rungEncoder(session, rung)
 		waitCtx, cancel := context.WithTimeout(ctx, budget)
-		artifact, err := s.waitForEncoder(waitCtx, key, session, rung, segment, isSegment, path, run)
+		artifact, err := s.waitForEncoder(waitCtx, key, session, rung, segment, isSegment, path, run, demand)
 		cancel()
 		if err == nil || !isSegment || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
 			return artifact, err
@@ -2081,7 +2100,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		existing.scratch.users++
 		return existing, existing.scratch, nil
 	}
-	allocation := &scratchAllocation{key: key, device: binding.device, library: library}
+	setupCtx, cancelSetup := context.WithCancel(ctx)
+	defer cancelSetup()
+	allocation := &scratchAllocation{key: key, device: binding.device, library: library, cancel: cancelSetup}
 	if s.allocations == nil {
 		s.allocations = make(map[*scratchAllocation]struct{})
 	}
@@ -2149,7 +2170,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		err = writeSessionPlaylists(dir, requestedRungs, advertise, durationSeconds, timeline, primed, write)
 	}
 	if err == nil && burnText && burnSubtitleIndex >= 0 {
-		session.burnSubtitleFile, session.burnFontsDir, err = s.extractBurnSubtitle(ctx, src, dir, burnSubtitleIndex)
+		session.burnSubtitleFile, session.burnFontsDir, err = s.extractBurnSubtitle(setupCtx, src, dir, burnSubtitleIndex)
 	}
 	var preparedPicture *ffmpeg.ComposedPicture
 	if err == nil && picture != nil {
@@ -2372,6 +2393,11 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			s.mu.Unlock()
 			if !live {
 				return nil, ErrSessionEvicted
+			}
+			if errors.Is(pending.err, ErrSourceEnded) && requested >= 0 && !s.beyondSourceEnd(session, rung, requested) {
+				// The starter's source end is for its own segment: this request is
+				// earlier than the bound, so it proceeds on its own (CORE-2722).
+				continue
 			}
 			if pending.err != nil && !errors.Is(pending.err, context.Canceled) && !errors.Is(pending.err, context.DeadlineExceeded) {
 				return nil, pending.err
@@ -2607,6 +2633,21 @@ func (s *Sessions) NoteResumePosition(key SessionKey, seconds int) {
 		return
 	}
 	s.resumeHints[key] = resumeHint{seconds: seconds, at: now}
+}
+
+// NotePlaybackActivity records that the viewer of one Session's playback of a
+// Media is still playing (a progress report arrived), so a client holding a
+// long buffer and fetching no segments is not idle to admission control. It
+// touches every running profile-capability variant of that pair.
+func (s *Sessions) NotePlaybackActivity(sessionID store.SessionID, mediaID store.MediaID) {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, session := range s.sessions {
+		if key.SessionID == sessionID && key.MediaID == mediaID {
+			s.transitionLocked(session, touchSession{at: now})
+		}
+	}
 }
 
 func (s *Sessions) encoderStallTimeout() time.Duration {
@@ -3329,7 +3370,7 @@ func (s *Sessions) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.Close()
+			_ = s.Close()
 			return
 		case <-ticker.C:
 			s.reap()

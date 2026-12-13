@@ -116,7 +116,7 @@ func TestProbeCapabilitiesUsesTheRunner(t *testing.T) {
 		}
 		return []byte(syntheticEncoderListing), nil
 	})
-	if err != nil || !slices.Equal(flags, []string{"-filters", "-encoders"}) {
+	if err != nil || !slices.Equal(flags, []string{"-filters", "-encoders", "-muxers"}) {
 		t.Fatalf("probe err %v flags %v", err, flags)
 	}
 	stereo := Rendition{AudioCodec: "aac", AudioChannels: 2}
@@ -235,4 +235,36 @@ func tokenScan(args []string) (filters, encoders []string) {
 		}
 	}
 	return filters, encoders
+}
+
+const syntheticMuxerListing = `File formats:
+ D. = Demuxing supported
+ .E = Muxing supported
+ --
+  E ass             SSA (SubStation Alpha) subtitle
+  E mp4             MP4 (MPEG-4 Part 14)
+`
+
+func TestStyledBurnInNeedsTheAssFilterAndMuxer(t *testing.T) {
+	filters := parseComponentList(syntheticFilterListing)
+	noLibass := parseComponentList(withoutLine(syntheticFilterListing, "ass"))
+	muxers := parseComponentList(syntheticMuxerListing)
+	if !muxers["ass"] || !muxers["mp4"] || len(muxers) != 2 {
+		t.Fatalf("muxers = %v, want ass and mp4", muxers)
+	}
+	cases := []struct {
+		name string
+		caps capabilities
+		want bool
+	}{
+		{"filter and muxer", capabilities{Filters: filters, Muxers: muxers}, true},
+		{"no muxer", capabilities{Filters: filters, Muxers: parseComponentList(withoutLine(syntheticMuxerListing, "ass"))}, false},
+		{"muxers not listed", capabilities{Filters: filters}, false},
+		{"no filter", capabilities{Filters: noLibass, Muxers: muxers}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.caps.supportsTextSubtitleBurnIn(); got != tc.want {
+			t.Errorf("%s: supportsTextSubtitleBurnIn = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

@@ -150,7 +150,7 @@ func (s *Sessions) deliveredBandwidth(sessionID store.SessionID, mediaID store.M
 		if key.SessionID != sessionID || key.MediaID != mediaID || session.deliveredRung == "" {
 			continue
 		}
-		if current == nil || session.lastAccess.After(current.lastAccess) {
+		if current == nil || session.deliveredAt.After(current.deliveredAt) {
 			current = session
 		}
 	}
