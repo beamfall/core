@@ -47,10 +47,9 @@
 /* Web surface layer. The shared design-system tokens (tokens.css) stay
  * canonical for colour; this layer sets the embedded web app's own shape and
  * type: one surface radius for cards and panels, one field radius for inputs
- * and buttons, and a self-hosted UI face so the app renders the same offline. */
+ * and buttons, and the platform system face (owner decision 2026-12-09: system fonts, no branded face). */
 :root {
-  --font-ui:
-    "Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-ui: var(--font-system);
   --radius-surface: 14px;
   --radius-field: 10px;
   --field-height: 2.5rem;

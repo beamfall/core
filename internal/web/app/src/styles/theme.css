@@ -26,7 +26,14 @@
   --line: var(--theme-dark-line);
   --line-soft: var(--theme-dark-line-soft);
   --border-strong: var(--theme-dark-border-strong);
-  --border-control: var(--theme-dark-border-control);
+  /* Interactive control border (design-system 1.5.0 border-control, #667781) until the token
+   * release that carries it is published: 25% text-muted over border-strong is #667882,
+   * 4.28/3.94/3.48:1 on root/surface/raised. */
+  --border-control: color-mix(
+    in srgb,
+    var(--theme-dark-text-muted) 25%,
+    var(--theme-dark-border-strong)
+  );
   --text: var(--theme-dark-text);
   --text-muted: var(--theme-dark-text-muted);
   --accent: var(--theme-dark-accent);
@@ -55,7 +62,8 @@
   --line: var(--theme-light-line);
   --line-soft: var(--theme-light-line-soft);
   --border-strong: var(--theme-light-border-strong);
-  --border-control: var(--theme-light-border-control);
+  /* Workbench border-strong is already the 1.5.0 control value (#657f8b, 3.93:1 or better). */
+  --border-control: var(--theme-light-border-strong);
   --text: var(--theme-light-text);
   --text-muted: var(--theme-light-text-muted);
   --accent: var(--theme-light-accent);

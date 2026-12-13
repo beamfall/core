@@ -1,7 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
-import "@fontsource-variable/instrument-sans/wght.css";
 import "./styles/global.css";
 import { AssignInterruptionNotice } from "@/components/assign/AssignInterruptionNotice";
 import { ShellErrorBoundary } from "@/components/chrome/ErrorBoundary";
