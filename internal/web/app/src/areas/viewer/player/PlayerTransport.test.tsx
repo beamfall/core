@@ -1158,6 +1158,9 @@ describe("PlayerTransport settings rows follow the media", () => {
     const dialog = screen.getByRole("dialog", { name: STRINGS.en.playbackSettings });
     expect(within(dialog).getByText(STRINGS.en.subtitles)).toBeInTheDocument();
     expect(within(dialog).getByText(STRINGS.en.quality)).toBeInTheDocument();
+  });
+});
+
 describe("PlayerTransport start playback-info overlay and reload action (CORE-4551, CORE-4553)", () => {
   const videoInfo: PlayerState["info"] = {
     mediaClass: "video",

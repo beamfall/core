@@ -91,8 +91,8 @@ function WatchActions({
     : season
       ? t(watched ? "itemMarkSeasonUnwatched" : "itemMarkSeasonWatched")
       : isAudio
-      ? t(watched ? "itemMarkUnplayed" : "itemMarkPlayed")
-      : t(watched ? "itemMarkUnwatched" : "itemMarkWatched");
+        ? t(watched ? "itemMarkUnplayed" : "itemMarkPlayed")
+        : t(watched ? "itemMarkUnwatched" : "itemMarkWatched");
   const watchlisted = state?.watchlisted ?? false;
   const stars = Math.ceil((state?.rating ?? 0) / 2);
 
