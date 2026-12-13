@@ -221,7 +221,7 @@ describe("ViewerArea Profile scope", () => {
         </I18nProvider>,
       );
 
-      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting… (2s)");
       expect(mocks.sessionState.refresh).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(2000);

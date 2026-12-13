@@ -1442,6 +1442,8 @@ describe("EntityPage hero (CORE-2441)", () => {
     expect(container.querySelector(".bf-detail-backdrop")).toBeNull();
     expect(container.querySelector(".bf-detail-overview")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Hero set" })).toBeInTheDocument();
+    expect(screen.getByText("No items are linked to this group yet.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Browse" })).toHaveAttribute("href", "/");
   });
 
   it("heads a middle-level parent's own children with their count and names the next one", async () => {

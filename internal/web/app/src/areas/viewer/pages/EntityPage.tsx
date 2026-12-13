@@ -650,7 +650,7 @@ export function EntityPage() {
           which would mislead and could hint that the id is merely empty. */}
       {notFound && !loading && <NotAvailable />}
       {!notFound && (entity || previewTitle) && (
-        <div className="flex flex-col gap-8">
+        <div className="bf-entity-detail flex flex-col gap-8">
           <header className="bf-detail-stage" data-backdrop={backdrop ? "" : undefined}>
             {backdrop && <DetailBackdrop key={backdrop} url={backdrop} />}
             <div
@@ -999,6 +999,32 @@ export function EntityPage() {
               items={group.items}
             />
           ))}
+
+          {!loading &&
+            !!entity &&
+            fallback !== null &&
+            fallback.length === 0 &&
+            searchResults === null &&
+            !feedSubscriptionID &&
+            groups.containers.length === 0 &&
+            (people.length > 0 || groupCredits(groups.people, displayLocale).length === 0) &&
+            similarItems.length === 0 &&
+            groups.other.length === 0 &&
+            !(
+              (mediaRows && !fallback.some((item) => item.kind === "media")) ||
+              (!mediaRows &&
+                !listsOwnMedia &&
+                !!detailLayout &&
+                listens === false &&
+                !rollsOverLayout)
+            ) && (
+              <div className="bf-empty flex flex-col gap-3">
+                <p className="m-0 text-sm text-[var(--text-secondary)]">{t("curationNoMembers")}</p>
+                <Link to="/" className={buttonVariants({ variant: "outline" })}>
+                  {t("backToBrowse")}
+                </Link>
+              </div>
+            )}
         </div>
       )}
     </AppShell>

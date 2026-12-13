@@ -136,3 +136,31 @@ describe("chrome surface opacity and non-gold primary buttons", () => {
     }
   });
 });
+
+describe("card touch targets and row 12-13, 20, 22 styles", () => {
+  it("shows .bf-card-more under @media (hover: none) and keeps a 44px ::after hit area", () => {
+    const after = rules('[data-register="viewer"] .bf-card-more::after').join("\n");
+    expect(after).toMatch(/inset:\s*-8px;/);
+    expect(css).toMatch(
+      /@media \(hover: none\)\s*\{\s*\[data-register="viewer"\] \.bf-card-more,\s*\[data-register="viewer"\] \.bf-card-quickplay\s*\{\s*opacity:\s*1;/,
+    );
+  });
+
+  it("spaces rating stars with >=24px buttons and a gap", () => {
+    const group = rules(".bf-item-rating").join("\n");
+    expect(group).toMatch(/gap:\s*[1-9]\d*px;/);
+    const star = rules(".bf-item-star").join("\n");
+    const width = /width:\s*(\d+)px/.exec(star);
+    const height = /height:\s*(\d+)px/.exec(star);
+    expect(width ? Number(width[1]) : 0).toBeGreaterThanOrEqual(24);
+    expect(height ? Number(height[1]) : 0).toBeGreaterThanOrEqual(24);
+  });
+
+  it("keeps negative letter-spacing off small chrome headings and drops manage section card borders", () => {
+    expect(css).not.toMatch(/letter-spacing:\s*-/);
+    const manageWrappers = rules(
+      '[data-register="manage"] :is(.console-card, .console-fieldset, .manage-section)',
+    ).join("\n");
+    expect(manageWrappers).toMatch(/border:\s*0;/);
+  });
+});

@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
@@ -181,17 +181,29 @@ export function SearchPage() {
           </div>
         )}
         <form onSubmit={(e) => e.preventDefault()} className="flex flex-wrap gap-2">
-          <Input
-            ref={inputRef}
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("searchPlaceholder")}
-            aria-label={t("search")}
-            aria-keyshortcuts="/ Control+K Meta+K"
-            autoFocus
-            className="min-w-48 flex-1"
-          />
+          <div className="relative min-w-48 flex-1">
+            <Input
+              ref={inputRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("searchPlaceholder")}
+              aria-label={t("search")}
+              aria-keyshortcuts="/ Control+K Meta+K"
+              autoFocus
+              className="w-full pr-9 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                className="bf-browse-search-clear"
+                aria-label={t("searchClear")}
+                onClick={clear}
+              >
+                <X aria-hidden className="size-4" />
+              </button>
+            )}
+          </div>
           {modes.length > 1 && (
             <Select value={mode} onValueChange={(v) => setMode(v as SearchMode)}>
               <SelectTrigger className="w-40" aria-label={t("searchModeLabel")}>
@@ -205,11 +217,6 @@ export function SearchPage() {
                 ))}
               </SelectContent>
             </Select>
-          )}
-          {query && (
-            <Button type="button" variant="outline" onClick={clear}>
-              {t("searchClear")}
-            </Button>
           )}
         </form>
         {live.failed && (

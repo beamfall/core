@@ -823,7 +823,7 @@
   background: none;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 14px;
   text-decoration: none;
@@ -1086,15 +1086,28 @@
   color: var(--text-primary);
 }
 
-/* Sign out reuses the shared button; flatten it into a menu row. */
+/* Sign out reuses the shared button; flatten it into a menu row with matching icon alignment. */
 .bf-account-panel .bf-account-signout {
   justify-content: flex-start;
+  gap: 12px;
   height: 44px;
-  padding: 0 10px 0 40px;
+  padding: 0 10px;
   border-radius: 10px;
   color: var(--text-secondary);
   font-size: 14px;
   font-weight: 600;
+}
+
+.bf-account-panel .bf-account-signout svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text-muted);
+}
+
+.bf-account-panel .bf-account-signout:hover svg,
+.bf-account-panel .bf-account-signout:focus-visible svg {
+  color: var(--accent-text);
 }
 
 @keyframes bf-menu-in {
@@ -3352,7 +3365,7 @@
 
 [data-register="viewer"] .bf-date-sheet button small {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -3573,7 +3586,6 @@
   font-size: clamp(18px, 1.6vw + 8px, 26px);
   line-height: 1.2;
   font-weight: 600;
-  letter-spacing: -0.012em;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--on-scrim);
@@ -4239,7 +4251,6 @@
   padding-top: 1px;
   font-size: 9px;
   font-weight: 750;
-  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -4355,7 +4366,7 @@
 
   .bf-time {
     min-width: 38px;
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .bf-primary-controls {
@@ -4440,7 +4451,14 @@
   background: var(--bg-root);
 }
 
-[data-register="manage"] :is(.console-card, .console-fieldset, .console-table, .manage-section) {
+[data-register="manage"] :is(.console-card, .console-fieldset, .manage-section) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-register="manage"] .console-table {
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-surface);
   background: var(--glass-fill);
@@ -4781,6 +4799,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 .bf-item-rating {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-width: 0;
   margin: 0;
   padding: 0 4px;
@@ -4791,9 +4810,10 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
+  width: 36px;
   height: 36px;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -5033,7 +5053,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   padding: 0 5px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--text-secondary);
 }
@@ -5105,7 +5125,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   min-height: 46px;
   padding: 6px 4px;
   border-radius: calc(10px - 3px);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 14px;
 }
 
@@ -5222,7 +5242,6 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   margin: 0;
   font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.02em;
   line-height: 26px;
 }
 

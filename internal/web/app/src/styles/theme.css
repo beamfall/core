@@ -93,8 +93,21 @@
   --shadow-color: var(--theme-dark-bg-root);
 
   --radius-card: var(--radius-panel);
+  --duration-instant: var(--motion-instant);
   --duration-fast: var(--motion-fast);
   --duration-normal: var(--motion-normal);
+  --duration-slow: var(--motion-slow);
+  --duration-reveal: var(--motion-reveal);
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-settle: var(--ease-standard);
+
+  /* Web desktop type roles matching docs/design-system.md (overrides the
+   * generated tokens.css scale without touching the generated file). */
+  --type-display: 600 40px / 48px var(--font);
+  --type-title: 650 28px / 36px var(--font);
+  --type-title2: 620 22px / 30px var(--font);
+  --type-body: 400 15px / 22px var(--font);
+  --type-label: 650 12px / 16px var(--font);
+  --type-numeric: 500 13px / 18px var(--font);
 }

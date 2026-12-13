@@ -116,6 +116,8 @@ describe("SearchPage mode exposure", () => {
     const user = userEvent.setup();
     renderPage("/search?q=zzz");
     const empty = await screen.findByText("No results for “zzz”");
+    // Only the in-field × button and the empty-state button; no third middle duplicate.
+    expect(screen.getAllByRole("button", { name: "Clear search" })).toHaveLength(2);
     const clear = within(empty.parentElement as HTMLElement).getByRole("button", {
       name: "Clear search",
     });

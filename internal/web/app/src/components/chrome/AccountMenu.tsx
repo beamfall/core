@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   ListOrdered,
   ListVideo,
+  LogOut,
   Settings,
   Users,
   Wrench,
@@ -153,6 +154,7 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
               <hr className="bf-account-rule" />
               <SignOutButton
                 className="bf-account-signout w-full"
+                icon={<LogOut aria-hidden />}
                 aria-describedby={signOutHintId}
               />
               {/* Signing out forgets this browser (CORE-1608): say so before

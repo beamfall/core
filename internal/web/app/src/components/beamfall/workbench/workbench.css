@@ -383,11 +383,10 @@ button.path-browser-crumb:hover {
   place-items: center;
   width: 40px;
   height: 40px;
-  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--accent) 14%, transparent);
-  box-shadow: 0 0 18px -6px color-mix(in oklab, var(--accent) 55%, transparent);
-  color: var(--accent);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-field);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
 }
 
 .icon-heading-icon {
@@ -400,7 +399,6 @@ button.path-browser-crumb:hover {
   font-size: 22px;
   line-height: 28px;
   font-weight: 600;
-  letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 

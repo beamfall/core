@@ -144,9 +144,14 @@ function ViewerSessionError({
     };
   }, [transient, online, onRetry, retryDelayRef]);
 
+  const retrySeconds = Math.max(1, Math.round(retryDelayRef.current / 1000));
+
   return (
     <AppShell>
-      <div className="mx-auto max-w-xl space-y-3 py-12" data-session-failure={failure}>
+      <div
+        className="mx-auto flex max-w-xl flex-col items-center space-y-3 py-12 text-center [&>div]:items-center"
+        data-session-failure={failure}
+      >
         <ErrorState
           key={failure}
           message={copy.message}
@@ -155,7 +160,8 @@ function ViewerSessionError({
         />
         {transient && online && (
           <p role="status" aria-live="polite" className="text-sm text-[var(--text-secondary)]">
-            {t("reconnecting")}
+            {t("reconnecting")}{" "}
+            <span data-numeric="">({t("secondsShort", { seconds: String(retrySeconds) })})</span>
           </p>
         )}
       </div>

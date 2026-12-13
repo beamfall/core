@@ -13,7 +13,7 @@
   height: var(--avatar-size);
   border-radius: 28%;
   background: var(--avatar-tone);
-  color: var(--theme-light-text);
+  color: var(--theme-dark-bg-root);
   font-size: calc(var(--avatar-size) * 0.44);
   font-weight: 700;
   line-height: 1;

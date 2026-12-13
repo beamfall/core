@@ -29,18 +29,16 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px;
-  border: 1px solid color-mix(in oklab, var(--on-scrim) 12%, transparent);
+  border: 1px solid var(--border-subtle);
   border-radius: 14px;
-  background: color-mix(in oklab, var(--scrim) 76%, transparent);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
-  backdrop-filter: blur(28px) saturate(150%);
+  background: var(--bg-raised);
   box-shadow:
     inset 0 1px 0 color-mix(in oklab, var(--on-scrim) 12%, transparent),
     0 30px 70px -20px color-mix(in oklab, var(--shadow-color) 80%, transparent),
     0 0 0 1px color-mix(in oklab, var(--shadow-color) 30%, transparent);
   color: var(--on-scrim);
   transform-origin: bottom right;
-  animation: bf-settings-in 180ms var(--ease-standard);
+  animation: bf-settings-in var(--duration-fast) var(--ease-standard);
 }
 
 @keyframes bf-settings-in {
@@ -54,11 +52,7 @@
   margin: 4px 10px 6px;
   font-size: 12px;
   font-weight: 600;
-  color: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--on-scrim) 26%, var(--on-scrim-muted)) 80%,
-    transparent
-  );
+  color: var(--text-secondary);
 }
 
 .bf-settings-row {
@@ -126,7 +120,7 @@
 }
 
 .bf-settings-sublabel {
-  color: color-mix(in oklab, var(--on-scrim) 62%, transparent);
+  color: var(--text-secondary);
   font-size: 0.8125rem;
   font-weight: 450;
 }
@@ -134,12 +128,8 @@
 .bf-settings-value {
   overflow: hidden;
   max-width: 140px;
-  font-size: 13px;
-  color: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--on-scrim) 43%, var(--on-scrim-muted)) 78%,
-    transparent
-  );
+  font-size: 14px;
+  color: var(--text-secondary);
   white-space: nowrap;
   text-overflow: ellipsis;
   text-align: right;
@@ -148,11 +138,7 @@
 .bf-settings-chevron {
   width: 16px;
   height: 16px;
-  color: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--on-scrim) 43%, var(--on-scrim-muted)) 60%,
-    transparent
-  );
+  color: var(--text-muted);
 }
 
 /* Speed and skip interval are native selects filling the value + chevron
@@ -165,18 +151,14 @@
   padding: 0 22px 0 8px;
   border: 0;
   border-radius: 10px;
-  color: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--on-scrim) 43%, var(--on-scrim-muted)) 85%,
-    transparent
-  );
+  color: var(--text-secondary);
   background:
     transparent
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b8bfcc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E")
     no-repeat right 0 center / 16px;
   color-scheme: dark;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: right;
   text-align-last: right;
   appearance: none;
@@ -189,8 +171,8 @@
 }
 
 .bf-settings-select option {
-  color: color-mix(in oklab, var(--on-scrim) 96%, var(--on-scrim-muted));
-  background: color-mix(in oklab, var(--on-scrim) 7%, var(--scrim));
+  color: var(--text-primary);
+  background: var(--bg-raised);
 }
 
 /* Drill-in dialogs (subtitle styling, playback details) cover the sheet. */
@@ -205,7 +187,7 @@
   overflow-y: auto;
   border: 0;
   border-radius: inherit;
-  background: color-mix(in oklab, var(--scrim) 96%, transparent);
+  background: var(--bg-raised);
   box-shadow: none;
 }
 
@@ -257,7 +239,7 @@
     width: auto;
     max-height: min(72vh, 560px);
     border-radius: 22px;
-    background: color-mix(in oklab, var(--scrim) 94%, transparent);
+    background: var(--bg-raised);
     transform-origin: bottom center;
     animation-name: bf-sheet-in;
   }
@@ -1027,7 +1009,7 @@
 
 .bf-player-stage.is-chrome-hidden .bf-transport {
   opacity: 0;
-  transition: opacity 320ms var(--ease-standard);
+  transition: opacity var(--duration-slow) var(--ease-standard);
 }
 
 .bf-player-stage.is-chrome-hidden {
@@ -1036,7 +1018,7 @@
 
 .bf-transport,
 .bf-up-next {
-  transition: opacity 140ms var(--ease-standard);
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 /* Reduce-motion (and prefers-reduced-motion) drops the fade — chrome appears and
@@ -1089,20 +1071,20 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
 main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 .bf-player-stage.is-chrome-dim .bf-transport {
   opacity: var(--bf-idle-chrome, 1);
-  transition: opacity var(--bf-idle-fade, 140ms) var(--ease-standard);
+  transition: opacity var(--bf-idle-fade, var(--duration-fast)) var(--ease-standard);
 }
 
 .bf-player-stage.is-chrome-dim .bf-audio-artwork,
 .bf-player-stage.is-chrome-dim .bf-audio-info {
   opacity: var(--bf-idle-card, 1);
-  transition: opacity var(--bf-idle-fade, 200ms) var(--ease-standard);
+  transition: opacity var(--bf-idle-fade, var(--duration-normal)) var(--ease-standard);
 }
 
 /* Activity brings the artwork and words back quickly (the transport and bar
-   already fade back over 140ms). */
+   already fade back over --duration-fast). */
 .bf-audio-artwork,
 .bf-audio-info {
-  transition: opacity 200ms var(--ease-standard);
+  transition: opacity var(--duration-normal) var(--ease-standard);
 }
 
 /* Touch keeps "first tap reveals", as on the hidden video chrome (CORE-2322):

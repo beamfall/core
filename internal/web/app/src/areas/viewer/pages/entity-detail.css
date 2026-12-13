@@ -4,6 +4,20 @@
  * Spacing 8/12/16/24 and --radius-card only; motion is the token hover and
  * focus states, removed under reduce-motion. */
 
+[data-register="viewer"] .bf-entity-detail .bf-detail-stage {
+  border: 0;
+  border-radius: 0;
+  padding-inline: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-register="viewer"] .bf-entity-detail .bf-detail-stage[data-backdrop] {
+  margin-inline: calc(clamp(16px, 3vw, 32px) * -1);
+  padding-top: clamp(24px, 12vw, 160px);
+  padding-inline: clamp(16px, 3vw, 32px);
+}
+
 [data-register="viewer"] .bf-entity-lockup {
   grid-template-columns: minmax(0, 1fr);
 }

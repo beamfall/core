@@ -1,4 +1,4 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
@@ -13,8 +13,9 @@ import { useT } from "@/lib/i18n";
 export function SignOutButton({
   variant = "ghost",
   size = "sm",
+  icon,
   ...props
-}: Omit<ComponentProps<typeof Button>, "onClick" | "children">) {
+}: Omit<ComponentProps<typeof Button>, "onClick" | "children"> & { icon?: ReactNode }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
 
@@ -38,6 +39,7 @@ export function SignOutButton({
       onClick={onClick}
       {...props}
     >
+      {icon}
       {t("signOut")}
     </Button>
   );
