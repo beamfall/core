@@ -93,6 +93,10 @@ export function SectionView({
   const repeated = useMemo(() => repeatedTitles(items), [items]);
   const title = displayString(section.title, displayLocale);
 
+  if (section.kind === "shelf" && items.length === 0 && !controls && !gridStatus) {
+    return null;
+  }
+
   return (
     <section className="bf-section flex flex-col gap-3">
       <SectionHeading

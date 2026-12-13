@@ -314,11 +314,22 @@ a.console-task:hover .console-task-icon {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  width: 100%;
+  min-height: 44px;
   padding: 12px 16px;
   color: var(--text-primary);
   font-size: 14px;
   line-height: 18px;
   text-decoration: none;
+  cursor: pointer;
+}
+
+.console-triage-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
 }
 
 .console-triage-row {

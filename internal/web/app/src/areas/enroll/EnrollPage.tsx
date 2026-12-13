@@ -210,8 +210,13 @@ export function EnrollPage() {
               autoFocus
               required
               aria-invalid={error != null}
-              aria-describedby={error ? `${codeHintID} ${errorID}` : codeHintID}
+              aria-describedby={error ? `${errorID} ${codeHintID}` : codeHintID}
             />
+            {error && (
+              <div className="mt-2">
+                <FormFeedback error={error} errorID={errorID} errorRef={errorRef} />
+              </div>
+            )}
             <FieldHint id={codeHintID} className="mt-2">
               {t(rejected ? "pairingCodeRejectedHint" : "signInCodeHint")}
             </FieldHint>
@@ -230,7 +235,7 @@ export function EnrollPage() {
               {t("signInDeviceNameHint")}
             </FieldHint>
           </div>
-          <FormFeedback status={status} error={error} errorID={errorID} errorRef={errorRef} />
+          <FormFeedback status={status} error={null} errorID={errorID} errorRef={errorRef} />
           <PrimaryAction type="submit" disabled={busy || oidcBusy} className="w-full">
             {t("connect")}
             <ArrowRight aria-hidden className="size-4" />

@@ -657,4 +657,19 @@ describe("Console route manifest", () => {
       view.unmount();
     }
   });
+
+  it("renders Needs attention rows as full-row links with a trailing chevron", async () => {
+    vi.mocked(fetchSetupState).mockResolvedValue({
+      hasLibrary: false,
+      hasOwnerProfile: true,
+      pluginsActivated: true,
+      complete: false,
+      adminPasswordSet: true,
+    });
+    const { container } = renderConsole("/console");
+    const row = await screen.findByRole("link", { name: /Create or connect a Library/i });
+    expect(row).toHaveClass("console-triage-row");
+    expect(row.querySelector(".console-triage-end svg")).not.toBeNull();
+    expect(container.querySelector(".console-triage-row .console-triage-end svg")).not.toBeNull();
+  });
 });

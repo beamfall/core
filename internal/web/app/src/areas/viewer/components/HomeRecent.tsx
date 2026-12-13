@@ -267,7 +267,7 @@ export function HomeRecentShelves({
   const locale = useDisplayLocale();
   const navigate = useNavigate();
   const [requestedPage, setPage] = useState(0);
-  const populated = libraries.filter(({ id }) => shelves.has(id));
+  const populated = libraries.filter(({ id }) => (shelves.get(id)?.length ?? 0) > 0);
   const lastPage = Math.max(0, Math.ceil(populated.length / maxShelves) - 1);
   const page = Math.min(requestedPage, lastPage);
   if (!pending && requestedPage !== page) setPage(page);
@@ -284,17 +284,27 @@ export function HomeRecentShelves({
   const groupItems = (items: SourceItem[]) =>
     foldNewShelf(items, (count) => t("cardNewCount", { count }), { multiItemContainers });
   if (fallbackItems.length) {
+    const grouped = groupItems(fallbackItems);
+    if (!grouped.length) return null;
     return (
       <SectionView
         section={section}
-        items={groupItems(fallbackItems)}
+        items={grouped}
         seeAll={seeAll}
         navigationID={navigationID}
         intrinsicArtwork
       />
     );
   }
-  if (!shelves.size) return pending ? <SectionSkeleton hero={false} /> : null;
+  if (!populated.length) return pending ? <SectionSkeleton hero={false} /> : null;
+  const visibleShelves = pageLibraries
+    .map((library) => {
+      const items = shelves.get(library.id);
+      const grouped = items?.length ? groupItems(items) : [];
+      return grouped.length ? { library, grouped } : null;
+    })
+    .filter((entry): entry is { library: HomeLibrary; grouped: SourceItem[] } => entry !== null);
+  if (!visibleShelves.length) return pending ? <SectionSkeleton hero={false} /> : null;
   return (
     <section className="flex flex-col gap-6">
       <SectionHeading
@@ -329,15 +339,13 @@ export function HomeRecentShelves({
           </Button>
         </div>
       )}
-      {pageLibraries.map((library) => {
-        const items = shelves.get(library.id);
-        if (!items) return null;
+      {visibleShelves.map(({ library, grouped }) => {
         const shelf = { ...section, id: `${section.id}:${library.id}`, title: library.title };
         return (
           <SectionView
             key={library.id}
             section={shelf}
-            items={groupItems(items)}
+            items={grouped}
             seeAll={buildSeeAll?.(shelf, library.id)}
             navigationID={navigationID}
             headingLevel="h3"

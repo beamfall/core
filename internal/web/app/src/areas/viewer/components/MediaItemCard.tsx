@@ -418,7 +418,13 @@ export function MediaItemCard({
                 onError={() => setFailedPoster(poster)}
               />
             ) : (
-              <PosterGlyph mediaClass={item.mediaClass} clip={isClip} icon={item.placeholderIcon} />
+              <PosterGlyph
+                mediaClass={item.mediaClass}
+                clip={isClip}
+                icon={item.placeholderIcon}
+                title={heading}
+                itemID={item.id}
+              />
             )}
             {isClip && (item.durationSeconds ?? 0) > 0 && (
               <span

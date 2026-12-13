@@ -87,13 +87,22 @@ describe("EnrollPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("reports an invalid code without redirecting", async () => {
+  it("reports an invalid code directly under the code field without redirecting", async () => {
     vi.mocked(enroll).mockRejectedValue(new ApiError("POST /api/web/enroll failed", 401));
 
     await submit("WRONG-CODE");
 
     expect(assign).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("That pairing code is not valid.");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("That pairing code is not valid.");
+    const codeField = screen.getByLabelText("Pairing code");
+    const deviceField = screen.getByLabelText("Device name");
+    expect(codeField).toHaveAttribute("aria-invalid", "true");
+    expect(codeField.getAttribute("aria-describedby")).toContain(alert.id);
+    // Error sits directly under the code field, before Device name.
+    expect(
+      alert.compareDocumentPosition(deviceField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
   });
 

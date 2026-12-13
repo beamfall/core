@@ -28,7 +28,7 @@
   gap: 18px;
   min-height: 60px;
   padding: 10px 24px;
-  background: color-mix(in oklch, var(--bg-root) 86%, transparent);
+  background: color-mix(in oklch, var(--bg-root) 96%, transparent);
   border-bottom: 1px solid var(--border-subtle);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
@@ -790,7 +790,7 @@
   z-index: 41;
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
     env(safe-area-inset-left, 0px);
-  background: color-mix(in oklch, var(--bg-root) 92%, transparent);
+  background: color-mix(in oklch, var(--bg-root) 96%, transparent);
   border-top: 1px solid var(--border-subtle);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
@@ -1000,9 +1000,7 @@
   padding: 8px;
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
-  background: color-mix(in oklch, var(--bg-surface) 92%, transparent);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  background: var(--bg-raised);
   box-shadow:
     0 18px 48px color-mix(in oklab, var(--shadow-color) 45%, transparent),
     inset 0 1px 0 color-mix(in oklab, var(--text) 6%, transparent);
@@ -1754,6 +1752,100 @@
   opacity: 0.6;
 }
 
+/* Title-lockup fallback for missing artwork: deterministic per-item tint using
+ * existing theme tokens, a quiet corner glyph and balanced display title. */
+[data-register="viewer"] .bf-poster-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in oklab, var(--state-remote) 26%, var(--bg-raised)) 0%,
+    var(--bg-surface) 100%
+  );
+}
+
+[data-register="viewer"] .bf-poster-fallback[data-tone="1"] {
+  background: linear-gradient(
+    155deg,
+    color-mix(in oklab, var(--state-restricted) 26%, var(--bg-raised)) 0%,
+    var(--bg-surface) 100%
+  );
+}
+
+[data-register="viewer"] .bf-poster-fallback[data-tone="2"] {
+  background: linear-gradient(
+    155deg,
+    color-mix(in oklab, var(--state-direct) 24%, var(--bg-raised)) 0%,
+    var(--bg-surface) 100%
+  );
+}
+
+[data-register="viewer"] .bf-poster-fallback[data-tone="3"] {
+  background: linear-gradient(
+    155deg,
+    color-mix(in oklab, var(--accent) 22%, var(--bg-raised)) 0%,
+    var(--bg-surface) 100%
+  );
+}
+
+[data-register="viewer"] .bf-poster-fallback[data-tone="4"] {
+  background: linear-gradient(
+    155deg,
+    color-mix(in oklab, var(--state-warning) 22%, var(--bg-raised)) 0%,
+    var(--bg-surface) 100%
+  );
+}
+
+[data-register="viewer"] .bf-poster-fallback[data-tone="5"] {
+  background: linear-gradient(
+    155deg,
+    color-mix(in oklab, var(--state-danger) 22%, var(--bg-raised)) 0%,
+    var(--bg-surface) 100%
+  );
+}
+
+[data-register="viewer"] .bf-poster-fallback .bf-poster-glyph {
+  position: static;
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: color-mix(in oklab, var(--text-primary) 55%, transparent);
+  opacity: 1;
+}
+
+[data-register="viewer"] .bf-poster-fallback-title::after {
+  content: attr(data-title);
+}
+
+[data-register="viewer"] .bf-poster-fallback-title {
+  color: var(--text-primary);
+  font-size: clamp(13px, 1.4vw, 17px);
+  line-height: 1.25;
+  font-weight: 650;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+[data-register="viewer"] .bf-stack .bf-poster-fallback {
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+[data-register="viewer"] .bf-stack .bf-poster-fallback-title {
+  display: none;
+}
+
 [data-register="viewer"] .bf-poster img {
   position: absolute;
   inset: 0;
@@ -2008,11 +2100,15 @@
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--text);
+  color: var(--bg-root);
   cursor: pointer;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+[data-register="viewer"] .bf-card-quickplay:hover {
+  background: color-mix(in oklab, var(--text) 88%, var(--bg-root));
 }
 
 [data-register="viewer"] .bf-card-quickplay::after {
@@ -2353,11 +2449,16 @@
   overflow: hidden;
 }
 
-/* The hero's primary action is the shared large primary button; this only
- * places it under the summary. */
+/* The hero's primary action is a white Cinema primary CTA. */
 [data-register="viewer"] .bf-hero-action {
   align-self: flex-start;
   margin-top: 6px;
+  background: var(--text);
+  color: var(--bg-root);
+}
+
+[data-register="viewer"] .bf-hero-action:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--text) 88%, var(--bg-root));
 }
 
 @media (max-width: 760px) {
@@ -4018,17 +4119,17 @@
   }
 }
 
-/* The play/pause control is the transport's primary action (accent). */
+/* The play/pause control is the transport's primary action (white on dark stage). */
 .bf-control.is-primary {
   min-width: 56px;
   border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--on-scrim);
+  color: var(--scrim);
   font-weight: 600;
 }
 
 .bf-control.is-primary:hover {
-  background: color-mix(in oklab, var(--accent) 80%, var(--scrim));
+  background: color-mix(in oklab, var(--on-scrim) 88%, var(--scrim));
 }
 
 /* Transport buttons (CORE-1141): a 44px touch box with no resting chrome;
@@ -4143,30 +4244,30 @@
   pointer-events: none;
 }
 
-/* Play/pause is the one lit control: a flat beam disc. No blurred glow: its
+/* Play/pause is the one lit control: a crisp white disc on the dark stage. No blurred glow: its
  * antialiased edge rasterized two ways at fractional offsets (CORE-1376). */
 .bf-transport .bf-control.is-primary {
   width: 52px;
   min-width: 52px;
   min-height: 52px;
-  color: var(--accent-ink);
+  color: var(--scrim);
 }
 
 .bf-transport .bf-control.is-primary::before,
 .bf-transport .bf-control.is-primary:hover:not(:disabled)::before,
 .bf-transport .bf-control.is-primary:focus-visible::before {
   inset: 2px;
-  background: var(--accent);
+  background: var(--on-scrim);
   box-shadow: none;
   scale: 1;
 }
 
 .bf-transport .bf-control.is-primary:hover:not(:disabled) {
-  color: var(--accent-ink);
+  color: var(--scrim);
 }
 
 .bf-transport .bf-control.is-primary:hover:not(:disabled)::before {
-  background: color-mix(in oklab, var(--accent) 88%, var(--on-scrim));
+  background: color-mix(in oklab, var(--on-scrim) 88%, var(--scrim));
 }
 
 .bf-transport .bf-control.is-primary svg {

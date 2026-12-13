@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useId, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { StatusChip } from "@/components/beamfall/workbench";
 import { Button } from "@/components/ui/button";
@@ -359,24 +359,41 @@ export function RescanAllButton({
   variant?: "outline" | "default";
 }) {
   const t = useT();
+  const reasonID = useId();
   const busy = useAnyRescanActive();
   useEffect(() => {
     if (paused) ensurePolling();
   }, []);
   const scannable = libraries.filter((library) => (library.roots ?? []).length > 0);
+  const disabled = busy || scannable.length === 0;
+  const disabledReason = busy
+    ? t("setupChecklistScanRunning")
+    : libraries.length === 0
+      ? t("mediaUploadNoLibraries")
+      : scannable.length === 0
+        ? t("rescanNeedsFolder")
+        : null;
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant={variant}
-      disabled={busy || scannable.length === 0}
-      onClick={() => {
-        for (const library of scannable) void startRescan(library.id, library.roots ?? []);
-      }}
-    >
-      <RefreshCw className={busy ? "size-4 animate-spin" : "size-4"} aria-hidden />
-      {busy ? t("rescanScanning") : t("rescanAllLibraries")}
-    </Button>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant={variant}
+        disabled={disabled}
+        aria-describedby={disabledReason ? reasonID : undefined}
+        onClick={() => {
+          for (const library of scannable) void startRescan(library.id, library.roots ?? []);
+        }}
+      >
+        <RefreshCw className={busy ? "size-4 animate-spin" : "size-4"} aria-hidden />
+        {busy ? t("rescanScanning") : t("rescanAllLibraries")}
+      </Button>
+      {disabledReason && (
+        <span id={reasonID} className="text-xs text-muted-foreground">
+          {disabledReason}
+        </span>
+      )}
+    </span>
   );
 }
 

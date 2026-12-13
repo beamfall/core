@@ -2,6 +2,7 @@ import {
   Activity,
   Boxes,
   Cable,
+  ChevronRight,
   Clock,
   Database,
   Flag,
@@ -229,7 +230,10 @@ function Overview() {
                 <span className="min-w-0 break-all">
                   {t("libraryRootAttention", { library: problem.title, path: problem.root })}
                 </span>
-                <StatusChip tone="red">{t(ROOT_PROBLEM_LABEL[problem.reason])}</StatusChip>
+                <span className="console-triage-end">
+                  <StatusChip tone="red">{t(ROOT_PROBLEM_LABEL[problem.reason])}</StatusChip>
+                  <ChevronRight className="size-4 shrink-0" aria-hidden />
+                </span>
               </Link>
             ))}
             {failedJobs.map((job) => (
@@ -256,7 +260,10 @@ function Overview() {
                     </span>
                   )}
                 </span>
-                <StatusChip tone="red">{t("jobStatusFailed")}</StatusChip>
+                <span className="console-triage-end">
+                  <StatusChip tone="red">{t("jobStatusFailed")}</StatusChip>
+                  <ChevronRight className="size-4 shrink-0" aria-hidden />
+                </span>
               </Link>
             ))}
             {healthRows.map((row) => (
@@ -264,13 +271,19 @@ function Overview() {
                 <span>
                   {t("consoleAttentionHealthCount", { label: t(row.label), count: row.count })}
                 </span>
-                <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                <span className="console-triage-end">
+                  <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                  <ChevronRight className="size-4 shrink-0" aria-hidden />
+                </span>
               </Link>
             ))}
             {queue.map((row) => (
               <Link className="console-triage-row" key={row.label} to={row.to}>
                 <span>{t(row.label)}</span>
-                <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                <span className="console-triage-end">
+                  <StatusChip tone="amber">{t("setupChecklistNext")}</StatusChip>
+                  <ChevronRight className="size-4 shrink-0" aria-hidden />
+                </span>
               </Link>
             ))}
           </div>

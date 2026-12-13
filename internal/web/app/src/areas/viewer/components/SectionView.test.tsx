@@ -241,11 +241,34 @@ describe("SectionView shelf arrows (CWEB-12)", () => {
     const { container } = render(
       <MemoryRouter>
         <I18nProvider>
-          <SectionView section={shelf} items={[]} />
+          <SectionView section={shelf} items={items(1)} />
         </I18nProvider>
       </MemoryRouter>,
     );
     expect(container.querySelector(".bf-shelf-frame")).not.toBeNull();
     expect(container.querySelectorAll(".bf-shelf-arrow[hidden]")).toHaveLength(2);
+  });
+
+  it("hides an empty shelf instead of rendering a heading with no items", () => {
+    const shelf: Section = {
+      ...grid,
+      id: "recent",
+      kind: "shelf",
+      title: { en: "Recently Added" },
+    };
+    const { container } = render(
+      <MemoryRouter>
+        <I18nProvider>
+          <SectionView
+            section={shelf}
+            items={[]}
+            seeAll={{ href: "/seeall/recent", state: null }}
+          />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(container.innerHTML).toBe("");
+    expect(screen.queryByRole("heading", { name: "Recently Added" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "See all" })).toBeNull();
   });
 });

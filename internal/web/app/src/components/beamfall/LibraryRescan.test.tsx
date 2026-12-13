@@ -8,6 +8,7 @@ import type { JobInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import {
   adoptServerScans,
+  RescanAllButton,
   RescanStatus,
   rescanState,
   resetRescansForTest,
@@ -265,5 +266,49 @@ describe("scans this tab did not start (CORE-1135)", () => {
 
     expect(adoptServerScans([serverScan("other-1", "running", "library-1")])).toBe(false);
     expect(rescanState("library-1").phase).toBe("starting");
+  });
+});
+
+describe("RescanAllButton disabled reason", () => {
+  it("explains inline via aria-describedby when no libraries or folders exist", () => {
+    const view = render(
+      <I18nProvider>
+        <RescanAllButton libraries={[]} />
+      </I18nProvider>,
+    );
+    const btn = screen.getByRole("button", { name: "Rescan all libraries" });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAccessibleDescription("Add a library first.");
+
+    view.rerender(
+      <I18nProvider>
+        <RescanAllButton libraries={[{ id: "l1", roots: [] }]} />
+      </I18nProvider>,
+    );
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAccessibleDescription("Add a folder to this library before scanning.");
+
+    view.rerender(
+      <I18nProvider>
+        <RescanAllButton libraries={[{ id: "l1", roots: ["/media"] }]} />
+      </I18nProvider>,
+    );
+    expect(btn).toBeEnabled();
+    expect(btn).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("explains inline via aria-describedby while a scan is running", async () => {
+    vi.mocked(scanLibrary).mockResolvedValue({ id: "job-1", status: "queued" });
+    await act(() => startRescan("l1", ["/media"]));
+    render(
+      <I18nProvider>
+        <RescanAllButton libraries={[{ id: "l1", roots: ["/media"] }]} />
+      </I18nProvider>,
+    );
+    const btn = screen.getByRole("button", { name: "Scanning…" });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAccessibleDescription(
+      "A scan is running. Items appear as it brings them in.",
+    );
   });
 });

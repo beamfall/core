@@ -151,6 +151,39 @@ time,
   outline-offset: 2px;
 }
 
+/* Invalid fields replace the gold focus ring with a danger border and outline. */
+[data-slot="input"][aria-invalid="true"] {
+  border-color: var(--state-danger);
+}
+
+[data-slot="input"][aria-invalid="true"]:focus-visible {
+  border-color: var(--state-danger);
+  outline-color: var(--state-danger);
+}
+
+/* Primary action buttons stay white in Viewer / Cinema and neutral raised in
+ * Manage / Console; gold (--accent) stays reserved for focus, selection and
+ * live state rather than default button fills. */
+:is([data-register="viewer"], .theme-cinema) [data-slot="button"].bg-primary {
+  background-color: var(--text);
+  color: var(--bg-root);
+}
+
+:is([data-register="viewer"], .theme-cinema) [data-slot="button"].bg-primary:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--text) 88%, var(--bg-root));
+}
+
+[data-register="manage"] [data-slot="button"].bg-primary {
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-raised);
+  color: var(--text-primary);
+}
+
+[data-register="manage"] [data-slot="button"].bg-primary:hover:not(:disabled) {
+  border-color: var(--text-secondary);
+  background-color: color-mix(in oklab, var(--text) 10%, var(--bg-raised));
+}
+
 [data-slot="tabs-tab"][data-focus-visible]:focus,
 [data-slot="select-item"][data-focus-visible]:focus {
   outline: 2px solid var(--focus-ring);

@@ -1132,6 +1132,20 @@ describe("MediaDetailPage", () => {
     expect(container.querySelector(".bf-detail-stage")).toHaveAttribute("data-backdrop");
   });
 
+  it("renders a tinted title-lockup fallback on the detail poster when artwork is missing", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({ ...media, artworkSlots: {} });
+    const { container } = renderAt(["/media/m1"]);
+    await act(async () => {});
+
+    const fallback = container.querySelector(".bf-detail-poster .bf-poster-fallback");
+    expect(fallback).not.toBeNull();
+    expect(fallback?.getAttribute("data-tone")).toMatch(/^[0-5]$/);
+    expect(fallback?.querySelector(".bf-poster-fallback-title")).toHaveAttribute(
+      "data-title",
+      "Server title",
+    );
+  });
+
   it("marks the item watched, watchlists and rates it, and the state survives a reload (CORE-2436)", async () => {
     vi.mocked(fetchMedia).mockResolvedValue(media);
     renderAt(["/media/m1"]);

@@ -513,6 +513,26 @@ describe("MediaItemCard placeholder glyph (CORE-1492)", () => {
     expect(container.querySelector(".bf-poster img")).not.toBeNull();
     expect(container.querySelector(".bf-poster-glyph")).toBeNull();
   });
+
+  it("renders a deterministic tinted title-lockup fallback when artwork is missing", () => {
+    const first = renderCard({ id: "item-det-42", title: "Midnight Signal", artwork: undefined });
+    const fallback = first.container.querySelector(".bf-poster-fallback");
+    expect(fallback).not.toBeNull();
+    expect(fallback).toHaveAttribute("aria-hidden", "true");
+    const tone = fallback?.getAttribute("data-tone");
+    expect(tone).toMatch(/^[0-5]$/);
+    expect(fallback?.querySelector(".bf-poster-fallback-title")).toHaveAttribute(
+      "data-title",
+      "Midnight Signal",
+    );
+    first.unmount();
+
+    const second = renderCard({ id: "item-det-42", title: "Midnight Signal", artwork: undefined });
+    expect(second.container.querySelector(".bf-poster-fallback")).toHaveAttribute(
+      "data-tone",
+      tone,
+    );
+  });
 });
 
 describe("MediaItemCard grouped container card (CORE-2553)", () => {

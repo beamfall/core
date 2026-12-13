@@ -563,6 +563,8 @@ export function MediaDetailPage() {
           <div className="bf-detail-lockup" data-wide={still ? "" : undefined}>
             <DetailPoster
               url={poster}
+              title={heading}
+              itemID={mediaId}
               mediaClass={media?.mediaClass ?? card?.mediaClass}
               placeholderIcon={card?.placeholderIcon ?? media?.placeholderIcon}
               wide={!!still}
@@ -1085,12 +1087,16 @@ function DetailOverview({ text }: { text: string }) {
 
 function DetailPoster({
   url,
+  title,
+  itemID,
   mediaClass,
   placeholderIcon,
   wide = false,
   edit,
 }: {
   url: string;
+  title?: string;
+  itemID?: string;
   mediaClass?: string;
   /** The plugin-declared icon for an artless item (CORE-3336). */
   placeholderIcon?: string;
@@ -1106,7 +1112,15 @@ function DetailPoster({
     <div className={`${frame} bf-detail-poster`}>
       {/* Keyed by URL so a new poster resets the failed state, while the
           edit control keeps its focus across the reload a pin triggers. */}
-      <PosterArt key={url} url={url} mediaClass={mediaClass} icon={placeholderIcon} wide={wide} />
+      <PosterArt
+        key={url}
+        url={url}
+        title={title}
+        itemID={itemID}
+        mediaClass={mediaClass}
+        icon={placeholderIcon}
+        wide={wide}
+      />
       {edit && (
         <>
           <button
@@ -1139,11 +1153,15 @@ function DetailPoster({
 
 function PosterArt({
   url,
+  title,
+  itemID,
   mediaClass,
   icon,
   wide,
 }: {
   url: string;
+  title?: string;
+  itemID?: string;
   mediaClass?: string;
   icon?: string;
   wide: boolean;
@@ -1159,8 +1177,8 @@ function PosterArt({
       onError={() => setFailed(true)}
     />
   ) : (
-    // The same glyph a card draws when it has no artwork.
-    <PosterGlyph mediaClass={mediaClass} icon={icon} />
+    // The same title-lockup fallback a card draws when it has no artwork.
+    <PosterGlyph mediaClass={mediaClass} icon={icon} title={title} itemID={itemID} />
   );
 }
 

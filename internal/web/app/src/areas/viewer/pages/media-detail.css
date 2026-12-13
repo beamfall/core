@@ -270,6 +270,15 @@
   gap: 8px;
 }
 
+[data-register="viewer"] .bf-detail-play {
+  background: var(--text);
+  color: var(--bg-root);
+}
+
+[data-register="viewer"] .bf-detail-play:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--text) 88%, var(--bg-root));
+}
+
 [data-register="viewer"] .bf-detail-play,
 [data-register="viewer"] .bf-detail-secondary {
   gap: 8px;
@@ -539,13 +548,21 @@
   outline-offset: 2px;
 }
 
-/* Media detail reading order (CORE-2930). Scoped to the media page: the Entity
- * page shares the stage but keeps its own facts chips. Back sits inside the
- * stage, the poster tops out with the copy, the facts read as one quiet line,
- * the categories as linked text, and the actions settle into three groups:
- * playback, track pickers, then the Profile's own controls. */
+/* Media detail reading order (CORE-2930). Art-first open stage (no page-wide
+ * card box): full-bleed backdrop behind a scrim when present, transparent root
+ * surface otherwise, one white primary Play CTA and quieter ghost actions. */
+[data-register="viewer"] .bf-media-detail .bf-detail-stage {
+  border: 0;
+  border-radius: 0;
+  padding-inline: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 [data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] {
+  margin-inline: calc(clamp(16px, 3vw, 32px) * -1);
   padding-top: clamp(16px, 3vw, 32px);
+  padding-inline: clamp(16px, 3vw, 32px);
 }
 
 [data-register="viewer"] .bf-media-detail .bf-detail-stage > .bf-detail-back {
@@ -715,11 +732,26 @@
   gap: 8px;
 }
 
-/* The Profile's own controls: present, quieter than playback. */
+/* The Profile's own controls: quieter icon+text ghost buttons at >=44px touch
+ * height so playback remains the one primary action on the stage. */
 [data-register="viewer"] .bf-detail-item-actions .bf-item-action {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 12px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+[data-register="viewer"] .bf-detail-item-actions .bf-item-action:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--control-bg-hover);
+  color: var(--text-primary);
+}
+
+[data-register="viewer"] .bf-detail-item-actions .bf-item-action[aria-pressed="true"] {
   border-color: var(--border-control);
+  background: color-mix(in oklab, var(--text) 10%, transparent);
+  color: var(--text-primary);
 }
 
 @media (max-width: 640px) {

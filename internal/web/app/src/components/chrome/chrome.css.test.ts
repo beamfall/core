@@ -112,3 +112,27 @@ describe("folder list wrapping for reduced motion and touch pointers", () => {
     );
   });
 });
+
+describe("chrome surface opacity and non-gold primary buttons", () => {
+  it("keeps .bf-header at >=95% bg-root and .bf-account-panel opaque without backdrop-filter", () => {
+    const header = rules(".bf-header")[0] ?? "";
+    const pct = /color-mix\([^)]*var\(--bg-root\)\s+(\d+)%/.exec(header);
+    expect(pct ? Number(pct[1]) : 0).toBeGreaterThanOrEqual(95);
+
+    const accountPanel = rules(".bf-account-panel")[0] ?? "";
+    expect(accountPanel).toMatch(/background:\s*var\(--bg-raised\);/);
+    expect(accountPanel).not.toMatch(/backdrop-filter:/);
+  });
+
+  it("uses white fills rather than var(--accent) for viewer primary actions", () => {
+    for (const selector of [
+      '[data-register="viewer"] .bf-card-quickplay',
+      '[data-register="viewer"] .bf-hero-action',
+      ".bf-control.is-primary",
+    ]) {
+      const body = rules(selector).join("\n");
+      expect(body, selector).not.toMatch(/background:\s*var\(--accent\)/);
+      expect(body, selector).toMatch(/background:\s*var\(--(?:text|on-scrim)\)/);
+    }
+  });
+});
