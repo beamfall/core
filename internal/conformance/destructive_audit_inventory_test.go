@@ -212,6 +212,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"MediaFavoritedSet":                       {},
 	"MediaFieldLocks":                         {},
 	"MediaIdentificationState":                {},
+	"MediaRelationLocks":                      {},
 	"MediaFields":                             {},
 	"MediaFilesForLibrary":                    {},
 	"MediaFilesForMedia":                      {},

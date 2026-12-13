@@ -896,11 +896,14 @@ func (s *Store) ReplaceEntityRelations(ctx context.Context, fromID EntityID, nam
 // that set is removed, the derived link may return.
 func hydrationRelationBlocked(ctx context.Context, tx *sql.Tx, relation EntityRelation) (bool, error) {
 	var blocked bool
+	one := relation.Cardinality == "one"
 	err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM entity_relation
-			WHERE to_media_id = ? AND relation = ? AND operator_locked_at_ms IS NOT NULL
-			  AND (operator_lock_one = 1 OR ? OR from_entity_id = ?)
+			WHERE to_media_id = ? AND relation = ? AND (
+				(operator_locked_at_ms IS NOT NULL AND (operator_lock_one = 1 OR ? OR from_entity_id = ?))
+				OR (writer = ? AND (? OR from_entity_id = ?))
+			)
 		) OR COALESCE((
 			SELECT json_array_length(a.after_rows) = 0
 			FROM media_relation_activity a
@@ -910,7 +913,8 @@ func hydrationRelationBlocked(ctx context.Context, tx *sql.Tx, relation EntityRe
 			)
 			ORDER BY a.id DESC LIMIT 1
 		), 0)
-	`, relation.ToMediaID, relation.Name, relation.Cardinality == "one", relation.FromEntityID,
+	`, relation.ToMediaID, relation.Name, one, relation.FromEntityID,
+		LocalRelationWriter, one, relation.FromEntityID,
 		relation.ToMediaID, relation.Name, relation.FromEntityID, relation.FromEntityID).Scan(&blocked)
 	return blocked, err
 }

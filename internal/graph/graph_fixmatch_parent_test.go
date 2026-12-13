@@ -121,7 +121,19 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 
 	// A row the source left unnumbered (CORE-4142) takes the index the
 	// operator entered on its sequence, and the parent is kept with it.
-	execGraph(t, handler, authorizeManager, fixMatchParentMutation, vars("0", "5", 12), "fixMatch", &applied)
+	// Since an ordinal is already stored, apply via fixMatchPlan.
+	const planQuery = `query($mediaID: String!, $parentKey: String, $sequence: String, $index: Int) {
+		fixMatchPlan(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey) { planToken decisions { field value } }
+	}`
+	const plannedApply = `mutation($mediaID: String!, $parentKey: String, $sequence: String, $index: Int, $planToken: String, $requestID: String, $clearLocks: [String!]) {
+		fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey, planToken: $planToken, requestID: $requestID, clearLocks: $clearLocks) { title }
+	}`
+	var unnumberedPlan FixMatchPlanInfo
+	execGraph(t, handler, authorizeManager, planQuery, vars("0", "5", 12), "fixMatchPlan", &unnumberedPlan)
+	unnumberedVars := vars("0", "5", 12)
+	unnumberedVars["planToken"], unnumberedVars["requestID"] = unnumberedPlan.PlanToken, "parent-planned-0000"
+	unnumberedVars["clearLocks"] = []string{store.MediaOrdinalLockField}
+	execGraph(t, handler, authorizeManager, plannedApply, unnumberedVars, "fixMatch", &applied)
 	ordinal, err = st.MediaOperatorOrdinal(t.Context(), media.ID)
 	if want := (store.MediaOrdinal{Sequence: "5", Index: 12, Parent: "0"}); err != nil || ordinal == nil || *ordinal != want {
 		t.Fatalf("stored unnumbered-row ordinal = %+v, %v; want %+v", ordinal, err, want)
@@ -129,12 +141,6 @@ func TestFixMatchParentKeyIsCheckedAgainstTheChildListings(t *testing.T) {
 
 	// A planned apply binds the parent: fixMatchPlan takes the same
 	// parentKey, so its token matches the apply's (CORE-0707).
-	const planQuery = `query($mediaID: String!, $parentKey: String, $sequence: String, $index: Int) {
-		fixMatchPlan(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey) { planToken }
-	}`
-	const plannedApply = `mutation($mediaID: String!, $parentKey: String, $sequence: String, $index: Int, $planToken: String, $requestID: String, $clearLocks: [String!]) {
-		fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", sequence: $sequence, index: $index, parentKey: $parentKey, planToken: $planToken, requestID: $requestID, clearLocks: $clearLocks) { title }
-	}`
 	var plan FixMatchPlanInfo
 	execGraph(t, handler, authorizeManager, planQuery, vars("0", "2", 1), "fixMatchPlan", &plan)
 	planned := vars("0", "2", 1)

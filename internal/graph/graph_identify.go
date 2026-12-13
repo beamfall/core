@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/l10n"
@@ -189,9 +191,9 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	if err := vars.Err(); err != nil {
 		return MediaInfo{}, err
 	}
-	var checkPlan func(context.Context) (string, error)
+	var applyPlan func(context.Context, *identify.FixMatchRequest) (string, error)
 	if planToken != "" {
-		checkPlan, err = h.fixMatchPlannedApply(scope, req, planToken, requestID, keepLocks, clearLocks)
+		applyPlan, err = h.fixMatchPlannedApply(scope, req, planToken, requestID, keepLocks, clearLocks)
 		if err != nil {
 			return MediaInfo{}, err
 		}
@@ -200,8 +202,14 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 		if clearLocks == nil && slices.Contains(keepLocks, store.MediaOrdinalLockField) {
 			clearLocks = []string{}
 		}
-	} else if hasKeepLocks {
-		return MediaInfo{}, errFixMatchKeepLocksNoPlan
+	} else {
+		if hasKeepLocks {
+			return MediaInfo{}, errFixMatchKeepLocksNoPlan
+		}
+		applyPlan, err = h.fixMatchLegacyApply(scope, req)
+		if err != nil {
+			return MediaInfo{}, err
+		}
 	}
 	filter := scope.LibraryFilter()
 	media, err := h.fixMatchMedia(ctx, scope, store.MediaID(mediaID))
@@ -209,9 +217,20 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 		return MediaInfo{}, err
 	}
 	fixReq := identify.FixMatchRequest{
-		RequestID: requestID, MediaID: media.ID, PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID,
-		ClearLocks: clearLocks, Ordinal: ordinal, Actor: scope.ProfileID, Filter: filter,
-		PlanToken: planToken, CheckPlan: checkPlan,
+		RequestID:       requestID,
+		MediaID:         media.ID,
+		PluginID:        pluginID,
+		ScraperID:       scraperID,
+		CandidateID:     candidateID,
+		ClearLocks:      clearLocks,
+		KeepLocks:       keepLocks,
+		HasKeepLocks:    hasKeepLocks,
+		Ordinal:         ordinal,
+		Actor:           scope.ProfileID,
+		Filter:          filter,
+		PlanToken:       planToken,
+		ApplyPlan:       applyPlan,
+		ArtworkReverter: h.candidateImport,
 	}
 	if ordinal != nil && ordinal.Parent != "" {
 		if err := h.verifyParentOrdinal(ctx, pluginID, scraperID, candidateID, *ordinal); err != nil {
@@ -230,16 +249,20 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	}
 	// The identification, match pin, Unmatched-queue resolution and the
 	// fix-match audit revision commit together on the Media's own plane.
-	if err := h.identify.ApplyFixMatchRequest(store.WithArtworkOwner(ctx, media.LibraryID), fixReq); err != nil {
+	receipt, err := h.identify.ApplyFixMatchRequestReceipt(store.WithArtworkOwner(ctx, media.LibraryID), fixReq)
+	if err != nil {
 		if errors.Is(err, store.ValidationError("unknown lockable field")) {
 			return MediaInfo{}, clientError("unknown lockable field")
 		}
 		if errors.Is(err, store.ErrIdentificationStale) {
 			return MediaInfo{}, errFixMatchPlanStale
 		}
+		if errors.Is(err, store.ErrIdentificationTooManyChanges) {
+			return MediaInfo{}, errFixMatchTooManyChanges
+		}
 		return MediaInfo{}, fixMatchLookupError(err)
 	}
-	if len(clearLocks) != 0 {
+	if !receipt.Replayed && len(clearLocks) != 0 {
 		if err := h.logActivity(ctx, scope, store.ActivityMediaFieldLock, "media", mediaID, media.LibraryID); err != nil {
 			return MediaInfo{}, err
 		}
@@ -847,24 +870,55 @@ func (h *Handler) fixMatchLockedFields(ctx context.Context, scope auth.Scope, re
 	if err != nil {
 		return nil, err
 	}
-	fields, _, _, err := h.fixMatchLockTargets(ctx, scope, req, media, false)
-	return fields, err
+	res, err := h.fixMatchLockTargets(ctx, scope, req, media, false)
+	return res.targets, err
 }
 
-// fixMatchLockTargets lists the manual locks a Fix Match may keep or clear,
-// with their current values, plus the item's locks and operator ordinal as
-// read. With all set, a manual lock whose value cannot be rendered is still
-// listed (with no value), so a plan enumerates every decision it needs.
-func (h *Handler) fixMatchLockTargets(ctx context.Context, scope auth.Scope, req request, media store.Media, all bool) (fields []FixMatchLockedFieldInfo, locks []store.MediaFieldLock, ordinal *store.MediaOrdinal, err error) {
-	filter := scope.LibraryFilter()
-	locks, err = h.store.MediaFieldLocks(ctx, media.ID, filter)
-	if err != nil {
-		return nil, nil, nil, err
+type fixMatchTargetsResult struct {
+	targets          []FixMatchLockedFieldInfo
+	locks            []store.MediaFieldLock
+	relations        []store.MediaRelationLock
+	ordinal          *store.MediaOrdinal
+	localFields      map[string]bool
+	provenanceFields map[string]bool
+	artworkSlots     map[string]string
+	relationTargets  map[string]store.MediaRelationLink
+}
+
+func fixMatchRelationTarget(relation string, fromEntityID store.EntityID) string {
+	return "relation:" + url.QueryEscape(relation) + ":" + url.QueryEscape(string(fromEntityID))
+}
+
+func (h *Handler) isMediaArtworkLocked(id store.MediaID, slot string) bool {
+	type lockChecker interface {
+		IsArtworkLocked(store.MediaID, string) bool
 	}
-	fields = []FixMatchLockedFieldInfo{}
-	ordinal, err = h.store.MediaOperatorOrdinal(ctx, media.ID)
+	for _, candidate := range []any{h.artwork, h.candidateImport} {
+		if checker, ok := candidate.(lockChecker); ok && checker.IsArtworkLocked(id, slot) {
+			return true
+		}
+	}
+	if h.identify != nil && h.identify.IsArtworkLocked(id, slot) {
+		return true
+	}
+	return false
+}
+
+// fixMatchLockTargets lists the manual (and when all is true, local, artwork
+// and relation) locks a Fix Match may keep or clear, with their current values,
+// plus the item's locks and operator ordinal as read. With all set, a lock whose
+// value cannot be rendered is still listed (with no value), so a plan
+// enumerates every decision it needs.
+func (h *Handler) fixMatchLockTargets(ctx context.Context, scope auth.Scope, req request, media store.Media, all bool) (fixMatchTargetsResult, error) {
+	filter := scope.LibraryFilter()
+	locks, err := h.store.MediaFieldLocks(ctx, media.ID, filter)
 	if err != nil {
-		return nil, nil, nil, err
+		return fixMatchTargetsResult{}, err
+	}
+	fields := []FixMatchLockedFieldInfo{}
+	ordinal, err := h.store.MediaOperatorOrdinal(ctx, media.ID)
+	if err != nil {
+		return fixMatchTargetsResult{}, err
 	}
 	if ordinal != nil {
 		value := strconv.Itoa(ordinal.Index)
@@ -873,49 +927,86 @@ func (h *Handler) fixMatchLockTargets(ctx context.Context, scope auth.Scope, req
 		}
 		fields = append(fields, FixMatchLockedFieldInfo{Field: store.MediaOrdinalLockField, Value: value})
 	}
+	res := fixMatchTargetsResult{
+		locks:            locks,
+		ordinal:          ordinal,
+		localFields:      map[string]bool{},
+		provenanceFields: map[string]bool{},
+		artworkSlots:     map[string]string{},
+		relationTargets:  map[string]store.MediaRelationLink{},
+	}
+	seenArtwork := map[string]bool{}
 	var pluginValues map[string]string
 	for _, lock := range locks {
-		// A sidecar's lock is not one Fix Match clears: clearLocks lifts only
-		// manual locks, so listing it would promise a clear that never lands.
-		if !lock.Locked || lock.Local || (ordinal != nil && lock.Field == store.MediaOrdinalLockField) {
+		// fixMatchLockedFields (all=false) lifts only manual locks; planned mode
+		// (all=true) enumerates both manual and local locks.
+		if !lock.Locked || (!all && lock.Local) || (ordinal != nil && lock.Field == store.MediaOrdinalLockField) {
 			continue
 		}
+		res.provenanceFields[lock.Field] = true
+		if lock.Local {
+			res.localFields[lock.Field] = true
+		}
 		var value string
-		switch lock.Field {
-		case "title":
-			value = media.Title
-		case "summary":
-			value = media.Summary
-		case "year":
-			value = yearText(media.Year)
-		case "sortTitle":
-			value, err = h.store.MediaSortTitle(ctx, media.ID, filter)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-		case store.ArtworkLockField("poster"), store.ArtworkLockField("backdrop"), store.ArtworkLockField("thumb"):
-			slot := strings.ToLower(strings.TrimPrefix(lock.Field, "artwork"))
+		if slot, isArtwork := artworkSlotForLockField(lock.Field); isArtwork {
+			res.artworkSlots[lock.Field] = slot
+			seenArtwork[slot] = true
 			value = h.mediaArtworkSlots(media.ID)[slot]
-		default:
-			if pluginValues == nil {
-				stored, err := h.mediaFieldsQuery(ctx, scope, req)
+		} else {
+			switch lock.Field {
+			case "title":
+				value = media.Title
+			case "summary":
+				value = media.Summary
+			case "year":
+				value = yearText(media.Year)
+			case "sortTitle":
+				value, err = h.store.MediaSortTitle(ctx, media.ID, filter)
 				if err != nil {
-					return nil, nil, nil, err
+					return fixMatchTargetsResult{}, err
 				}
-				pluginValues = make(map[string]string, len(stored))
-				for _, field := range stored {
-					pluginValues[field.Name] = field.Value
+			default:
+				if pluginValues == nil {
+					stored, err := h.mediaFieldsQuery(ctx, scope, req)
+					if err != nil {
+						return fixMatchTargetsResult{}, err
+					}
+					pluginValues = make(map[string]string, len(stored))
+					for _, field := range stored {
+						pluginValues[field.Name] = field.Value
+					}
 				}
-			}
-			var ok bool
-			value, ok = pluginValues[lock.Field]
-			if !ok && !all {
-				continue
+				var ok bool
+				value, ok = pluginValues[lock.Field]
+				if !ok && !all {
+					continue
+				}
 			}
 		}
 		fields = append(fields, FixMatchLockedFieldInfo{Field: lock.Field, Value: value})
 	}
-	return fields, locks, ordinal, nil
+	if all {
+		for _, slot := range artwork.KnownSlots {
+			if seenArtwork[slot] || !h.isMediaArtworkLocked(media.ID, slot) {
+				continue
+			}
+			target := store.ArtworkLockField(slot)
+			res.artworkSlots[target] = slot
+			fields = append(fields, FixMatchLockedFieldInfo{Field: target, Value: h.mediaArtworkSlots(media.ID)[slot]})
+		}
+		relations, err := h.store.MediaRelationLocks(ctx, media.ID, filter)
+		if err != nil {
+			return fixMatchTargetsResult{}, err
+		}
+		res.relations = relations
+		for _, rel := range relations {
+			target := fixMatchRelationTarget(rel.Relation, rel.FromEntityID)
+			res.relationTargets[target] = store.MediaRelationLink{FromEntityID: rel.FromEntityID, Name: rel.Relation}
+			fields = append(fields, FixMatchLockedFieldInfo{Field: target, Value: rel.Relation + ": " + rel.EntityTitle})
+		}
+	}
+	res.targets = fields
+	return res, nil
 }
 
 // fieldDiff pairs one field's current and proposed text. An empty proposal is
@@ -945,10 +1036,12 @@ const fixMatchPlanTokenPrefix = "fmp1."
 const (
 	errFixMatchPlanStale       = clientError("the Fix Match plan is stale; plan it again")
 	errFixMatchPlanTooLarge    = clientError("the Fix Match plan needs more than 256 decisions")
+	errFixMatchTooManyChanges  = clientError("the Fix Match exceeds 1024 changes")
 	errFixMatchPlanToken       = clientError("planToken is not a Fix Match plan token")
 	errFixMatchPlanRequestID   = clientError("requestID is required with planToken")
 	errFixMatchPlanDecisions   = clientError("decide keep or clear exactly once for every planned field")
 	errFixMatchKeepLocksNoPlan = clientError("keepLocks needs a planToken")
+	errFixMatchPlanRequired    = clientError("a Fix Match plan is required when locked fields, relations, artwork, or ordinal must be kept or cleared")
 )
 
 // FixMatchPlanInfo is a Fix Match plan: the token that binds the candidate,
@@ -1002,14 +1095,18 @@ func (h *Handler) fixMatchPlan(ctx context.Context, scope auth.Scope, req reques
 // computeFixMatchPlan reads the item's current state and derives its plan.
 // The token is a digest of a canonical encoding of everything the plan's
 // decisions depend on: the intent, the item's descriptive fields, every
-// lock, the operator ordinal, each decision target's value and the latest
-// identification revision. It binds local state only, so a provider changing
-// its record between plan and apply does not stale the plan.
+// lock, relation, artwork lock, the operator ordinal, each decision target's
+// value and the latest identification revision. It binds local state only, so
+// a provider changing its record between plan and apply does not stale the plan.
 // fixMatchPlan is a computed plan plus the store state it binds, which the
 // apply hands to the commit for its in-transaction compare.
 type fixMatchPlan struct {
 	FixMatchPlanInfo
-	state string
+	state            string
+	localFields      map[string]bool
+	provenanceFields map[string]bool
+	artworkSlots     map[string]string
+	relationTargets  map[string]store.MediaRelationLink
 }
 
 func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req request, intent fixMatchPlanIntent) (fixMatchPlan, error) {
@@ -1017,35 +1114,60 @@ func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req
 	if err != nil {
 		return fixMatchPlan{}, clientError("unknown media")
 	}
-	targets, locks, ordinal, err := h.fixMatchLockTargets(ctx, scope, req, media, true)
+	targetRes, err := h.fixMatchLockTargets(ctx, scope, req, media, true)
 	if err != nil {
 		return fixMatchPlan{}, err
 	}
-	if len(targets) > fixMatchPlanMaxDecisions {
+	if len(targetRes.targets) > fixMatchPlanMaxDecisions {
 		return fixMatchPlan{}, errFixMatchPlanTooLarge
 	}
 	state, err := h.store.MediaIdentificationState(ctx, media.ID, scope.LibraryFilter())
 	if err != nil {
 		return fixMatchPlan{}, err
 	}
-	sortedLocks := slices.Clone(locks)
+	sortedLocks := slices.Clone(targetRes.locks)
 	slices.SortFunc(sortedLocks, func(a, b store.MediaFieldLock) int { return strings.Compare(a.Field, b.Field) })
 	payload, err := json.Marshal(struct {
 		Intent          fixMatchPlanIntent
 		Title, Summary  string
 		Year            int
 		Locks           []store.MediaFieldLock
+		Relations       []store.MediaRelationLock
 		OperatorOrdinal *store.MediaOrdinal
 		Targets         []FixMatchLockedFieldInfo
 		State           string
-	}{intent, media.Title, media.Summary, media.Year, sortedLocks, ordinal, targets, state})
+	}{intent, media.Title, media.Summary, media.Year, sortedLocks, targetRes.relations, targetRes.ordinal, targetRes.targets, state})
 	if err != nil {
 		return fixMatchPlan{}, err
 	}
 	sum := sha256.Sum256(payload)
 	return fixMatchPlan{
-		FixMatchPlanInfo: FixMatchPlanInfo{PlanToken: fixMatchPlanTokenPrefix + hex.EncodeToString(sum[:]), Decisions: targets},
+		FixMatchPlanInfo: FixMatchPlanInfo{PlanToken: fixMatchPlanTokenPrefix + hex.EncodeToString(sum[:]), Decisions: targetRes.targets},
 		state:            state,
+		localFields:      targetRes.localFields,
+		provenanceFields: targetRes.provenanceFields,
+		artworkSlots:     targetRes.artworkSlots,
+		relationTargets:  targetRes.relationTargets,
+	}, nil
+}
+
+// fixMatchLegacyApply allows an unplanned legacy fixMatch only when the
+// recomputed plan needs zero decisions, failing closed otherwise while still
+// binding ExpectState against racing writers.
+func (h *Handler) fixMatchLegacyApply(scope auth.Scope, req request) (func(context.Context, *identify.FixMatchRequest) (string, error), error) {
+	intent, err := fixMatchPlanIntentFrom(req)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, _ *identify.FixMatchRequest) (string, error) {
+		plan, err := h.computeFixMatchPlan(ctx, scope, req, intent)
+		if errors.Is(err, errFixMatchPlanTooLarge) || (err == nil && len(plan.Decisions) > 0) {
+			return "", errFixMatchPlanRequired
+		}
+		if err != nil {
+			return "", err
+		}
+		return plan.state, nil
 	}, nil
 }
 
@@ -1054,7 +1176,7 @@ func (h *Handler) computeFixMatchPlan(ctx context.Context, scope auth.Scope, req
 // refuse a stale token, then require exactly one keep-or-clear decision per
 // planned field. The check runs only after a replayed requestID is ruled out,
 // so an identical retry of a committed apply still replays.
-func (h *Handler) fixMatchPlannedApply(scope auth.Scope, req request, planToken, requestID string, keepLocks, clearLocks []string) (func(context.Context) (string, error), error) {
+func (h *Handler) fixMatchPlannedApply(scope auth.Scope, req request, planToken, requestID string, keepLocks, clearLocks []string) (func(context.Context, *identify.FixMatchRequest) (string, error), error) {
 	if len(planToken) != len(fixMatchPlanTokenPrefix)+sha256.Size*2 || !strings.HasPrefix(planToken, fixMatchPlanTokenPrefix) {
 		return nil, errFixMatchPlanToken
 	}
@@ -1072,7 +1194,7 @@ func (h *Handler) fixMatchPlannedApply(scope auth.Scope, req request, planToken,
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context, fixReq *identify.FixMatchRequest) (string, error) {
 		plan, err := h.computeFixMatchPlan(ctx, scope, req, intent)
 		if errors.Is(err, errFixMatchPlanTooLarge) || (err == nil && plan.PlanToken != planToken) {
 			return "", errFixMatchPlanStale
@@ -1088,6 +1210,28 @@ func (h *Handler) fixMatchPlannedApply(scope auth.Scope, req request, planToken,
 				return "", errFixMatchPlanDecisions
 			}
 		}
+		var clearFieldLocks []string
+		var clearLocalLocks []string
+		var clearRelations []store.MediaRelationLink
+		var clearArtworkSlots []string
+		for _, target := range clearLocks {
+			if rel, ok := plan.relationTargets[target]; ok {
+				clearRelations = append(clearRelations, rel)
+				continue
+			}
+			if slot, ok := plan.artworkSlots[target]; ok {
+				clearArtworkSlots = append(clearArtworkSlots, slot)
+			}
+			if plan.localFields[target] {
+				clearLocalLocks = append(clearLocalLocks, target)
+				continue
+			}
+			if _, ok := plan.artworkSlots[target]; ok && !plan.provenanceFields[target] {
+				continue
+			}
+			clearFieldLocks = append(clearFieldLocks, target)
+		}
+		fixReq.SetResolvedClears(clearFieldLocks, clearLocalLocks, clearRelations, clearArtworkSlots)
 		return plan.state, nil
 	}, nil
 }

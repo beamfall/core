@@ -17,8 +17,12 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
-const fixMatchOrdinalMutation = `mutation($mediaID: String!, $candidateID: String!, $sequence: String, $index: Int, $clearLocks: [String!]) {
-	fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: $candidateID, sequence: $sequence, index: $index, clearLocks: $clearLocks) { title }
+const fixMatchOrdinalMutation = `mutation($mediaID: String!, $candidateID: String!, $sequence: String, $index: Int, $planToken: String, $requestID: String, $keepLocks: [String!], $clearLocks: [String!]) {
+	fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: $candidateID, sequence: $sequence, index: $index, planToken: $planToken, requestID: $requestID, keepLocks: $keepLocks, clearLocks: $clearLocks) { title }
+}`
+
+const fixMatchOrdinalPlanQuery = `query($mediaID: String!, $candidateID: String!, $sequence: String, $index: Int) {
+	fixMatchPlan(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: $candidateID, sequence: $sequence, index: $index) { planToken decisions { field value } }
 }`
 
 const fixMatchOrdinalPreview = `query($mediaID: String!, $candidateID: String!, $sequence: String, $index: Int, $clearLocks: [String!]) {
@@ -204,6 +208,34 @@ func TestFixMatchOperatorOrdinalKeepClearAndFailure(t *testing.T) {
 	want := store.MediaOrdinal{Sequence: "2", Index: 5}
 	parsed := store.MediaOrdinal{Sequence: "1", Index: 3}
 	set := map[string]any{"mediaID": id, "candidateID": "42", "sequence": "2", "index": 5}
+	planSeq := 0
+	withPlan := func(t *testing.T, vars map[string]any, keepOrdinal bool) map[string]any {
+		t.Helper()
+		planVars := map[string]any{"mediaID": vars["mediaID"], "candidateID": vars["candidateID"]}
+		if v, ok := vars["sequence"]; ok {
+			planVars["sequence"] = v
+		}
+		if v, ok := vars["index"]; ok {
+			planVars["index"] = v
+		}
+		var plan FixMatchPlanInfo
+		execGraph(t, handler, authorizeManager, fixMatchOrdinalPlanQuery, planVars, "fixMatchPlan", &plan)
+		out := maps.Clone(vars)
+		if len(plan.Decisions) == 0 {
+			return out
+		}
+		planSeq++
+		out["planToken"] = plan.PlanToken
+		out["requestID"] = fmt.Sprintf("ordinal-plan-%04d", planSeq)
+		if keepOrdinal {
+			out["keepLocks"] = []string{store.MediaOrdinalLockField}
+			out["clearLocks"] = []string{}
+		} else {
+			out["keepLocks"] = []string{}
+			out["clearLocks"] = []string{store.MediaOrdinalLockField}
+		}
+		return out
+	}
 	apply := func(t *testing.T, vars map[string]any) {
 		t.Helper()
 		var matched MediaInfo
@@ -221,11 +253,15 @@ func TestFixMatchOperatorOrdinalKeepClearAndFailure(t *testing.T) {
 			attempt := maps.Clone(set)
 			attempt["candidateID"], attempt["sequence"] = failure, "9"
 			for _, previous := range []*store.MediaOrdinal{nil, &want} {
+				var plannedAttempt map[string]any
 				if previous != nil {
-					apply(t, set)
+					apply(t, withPlan(t, set, false))
+					plannedAttempt = withPlan(t, attempt, true)
+				} else {
+					plannedAttempt = attempt
 				}
 				before := len(engine.lookedUp)
-				resp := postGraphJSON(t, handler, authorizeManager, fixMatchOrdinalMutation, attempt)
+				resp := postGraphJSON(t, handler, authorizeManager, fixMatchOrdinalMutation, plannedAttempt)
 				if len(resp.Errors) != 1 || resp.Errors[0].Extensions.Code != ErrorCodeInternal ||
 					len(engine.lookedUp) != before+1 || engine.lookedUp[before] != (store.MediaOrdinal{Sequence: "9", Index: 5}) {
 					t.Fatalf("failure response = %+v, lookups = %v", resp.Errors, engine.lookedUp)
@@ -238,19 +274,20 @@ func TestFixMatchOperatorOrdinalKeepClearAndFailure(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name      string
-		candidate string
-		locks     []string
-		lookup    store.MediaOrdinal
-		stored    *store.MediaOrdinal
+		name        string
+		candidate   string
+		locks       []string
+		keepOrdinal bool
+		lookup      store.MediaOrdinal
+		stored      *store.MediaOrdinal
 	}{
-		{"same candidate", "42", nil, want, &want},
-		{"different candidate", "43", nil, parsed, nil},
-		{"explicit clear", "42", []string{"ordinal"}, parsed, nil},
-		{"explicitly keep", "43", []string{}, want, &want},
+		{"same candidate", "42", nil, true, want, &want},
+		{"different candidate", "43", nil, false, parsed, nil},
+		{"explicit clear", "42", []string{"ordinal"}, false, parsed, nil},
+		{"explicitly keep", "43", []string{}, true, want, &want},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			apply(t, set)
+			apply(t, withPlan(t, set, false))
 			vars := map[string]any{"mediaID": id, "candidateID": tc.candidate}
 			if tc.locks != nil {
 				vars["clearLocks"] = tc.locks
@@ -263,11 +300,15 @@ func TestFixMatchOperatorOrdinalKeepClearAndFailure(t *testing.T) {
 				t.Fatalf("preview lookup = %+v, want %+v", got, tc.lookup)
 			}
 			assertStored(t, &want)
-			apply(t, vars)
+			apply(t, withPlan(t, vars, tc.keepOrdinal))
 			if got := engine.lookedUp[len(engine.lookedUp)-1]; got != tc.lookup {
 				t.Fatalf("lookup = %+v, want %+v", got, tc.lookup)
 			}
 			assertStored(t, tc.stored)
+			if tc.stored != nil {
+				var cleared bool
+				execGraph(t, handler, authorizeManager, clearMediaOrdinalMutation, set, "clearMediaOrdinal", &cleared)
+			}
 		})
 	}
 

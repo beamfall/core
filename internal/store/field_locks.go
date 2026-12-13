@@ -210,6 +210,31 @@ func journalArtworkRevert(ctx context.Context, catalog, tx *sql.Tx, plane catalo
 	return err
 }
 
+func clearLocalFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field string) error {
+	mirror, fixed := lockMirror(field)
+	if !fixed {
+		held, err := mediaFieldHeldTx(ctx, tx, id, field)
+		if err != nil {
+			return err
+		}
+		if !held {
+			return ValidationError("unknown lockable field")
+		}
+	}
+	source, err := fieldProvenanceTx(ctx, tx, id, field)
+	if err != nil || (source != MutationSourceLocal && source != MutationSourceManual) {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?", id, field); err != nil {
+		return err
+	}
+	if mirror != "" {
+		_, err = tx.ExecContext(ctx, mirror, boolInt(false), id)
+	}
+	return err
+}
+
 func setMediaFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field string, locked, onlyManual bool) error {
 	mirror, fixed := lockMirror(field)
 	if !fixed {

@@ -8,6 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -16,6 +19,14 @@ const (
 	IdentificationKindIdentify = "identify"
 	IdentificationKindFixMatch = "fix-match"
 )
+
+// MaxIdentificationChanges bounds how many field, lock, relation, and artwork
+// changes one identification commit may apply without truncating.
+const MaxIdentificationChanges = 1024
+
+// ErrIdentificationTooManyChanges reports an identification whose change set
+// exceeds MaxIdentificationChanges and therefore fails closed.
+const ErrIdentificationTooManyChanges = ValidationError("identification exceeds 1024 changes")
 
 // ErrIdentificationRequestConflict reports a request ID that already committed
 // a different identification for the same Media. The earlier commit stands.
@@ -31,11 +42,13 @@ const ErrIdentificationRequestConflict = ValidationError("identification request
 // refuses it with ErrIdentificationStale. It is a precondition, not content,
 // so it stays out of the request digest.
 type IdentificationCommit struct {
-	RequestID   string
-	Metadata    MediaMetadata
-	Provenance  MediaMetadataProvenance
-	Fields      []MediaField
-	ExpectState string
+	RequestID        string
+	Metadata         MediaMetadata
+	Provenance       MediaMetadataProvenance
+	Fields           []MediaField
+	ClearLocalLocks  []string
+	ExpectState      string
+	ExtraChangeCount int
 }
 
 // IdentificationReceipt is the committed revision of an identification.
@@ -66,7 +79,7 @@ type IdentificationRevision struct {
 // Encrypted Library's Media commits on its own plane and emits no shared
 // event; a sealed plane's Media is refused as not found.
 func (s *Store) CommitMediaIdentification(ctx context.Context, id MediaID, commit IdentificationCommit) (IdentificationReceipt, error) {
-	return s.commitIdentification(ctx, id, commit, IdentificationKindIdentify, nil, nil)
+	return s.commitIdentification(ctx, id, commit, IdentificationKindIdentify, nil, nil, nil)
 }
 
 // FixMatchCommit is a Fix Match: the identification plus the match pin and
@@ -75,18 +88,29 @@ func (s *Store) CommitMediaIdentification(ctx context.Context, id MediaID, commi
 // provider metadata changes.
 type FixMatchCommit struct {
 	IdentificationCommit
-	Filter       LibraryFilter
-	IntentDigest string
+	Filter                LibraryFilter
+	IntentDigest          string
+	ClearRelations        []MediaRelationLink
+	ClearArtworkSlots     []string
+	ArtworkRevertJournals map[string]func() (string, error)
 }
 
 // FixMatchAudit is the detail_json of a fix-match revision.
 type FixMatchAudit struct {
-	ClearedLocks     []string      `json:"clearedLocks"`
-	Ordinal          string        `json:"ordinal"`
-	OperatorOrdinal  *MediaOrdinal `json:"operatorOrdinal,omitempty"`
-	IntentDigest     string        `json:"intentDigest,omitempty"`
-	PinnedFiles      int64         `json:"pinnedFiles"`
-	UnmatchedCleared bool          `json:"unmatchedCleared"`
+	ClearedLocks        []string            `json:"clearedLocks"`
+	ClearedLocalLocks   []string            `json:"clearedLocalLocks,omitempty"`
+	ClearedRelations    []MediaRelationLink `json:"clearedRelations,omitempty"`
+	ClearedArtworkSlots []string            `json:"clearedArtworkSlots,omitempty"`
+	Ordinal             string              `json:"ordinal"`
+	OperatorOrdinal     *MediaOrdinal       `json:"operatorOrdinal,omitempty"`
+	IntentDigest        string              `json:"intentDigest,omitempty"`
+	PinnedFiles         int64               `json:"pinnedFiles"`
+	UnmatchedCleared    bool                `json:"unmatchedCleared"`
+}
+
+type fixMatchDigestExtra struct {
+	ClearRelations    []MediaRelationLink `json:"clearRelations,omitempty"`
+	ClearArtworkSlots []string            `json:"clearArtworkSlots,omitempty"`
 }
 
 // CommitFixMatch applies a Fix Match in one transaction on the Media's own
@@ -96,12 +120,33 @@ type FixMatchAudit struct {
 // revision, so the audit converges to exactly one row per request.
 func (s *Store) CommitFixMatch(ctx context.Context, id MediaID, commit FixMatchCommit) (IdentificationReceipt, error) {
 	metadata := commit.Metadata
-	return s.commitIdentification(ctx, id, commit.IdentificationCommit, IdentificationKindFixMatch, &commit.Filter,
-		func(ctx context.Context, tx *sql.Tx) (string, error) {
+	var digestExtra any
+	if len(commit.ClearRelations) > 0 || len(commit.ClearArtworkSlots) > 0 {
+		digestExtra = fixMatchDigestExtra{
+			ClearRelations:    commit.ClearRelations,
+			ClearArtworkSlots: commit.ClearArtworkSlots,
+		}
+	}
+	return s.commitIdentification(ctx, id, commit.IdentificationCommit, IdentificationKindFixMatch, &commit.Filter, digestExtra,
+		func(ctx context.Context, tx *sql.Tx, plane catalogPlane) (string, int, error) {
+			changes := 0
+			clearedSlots, err := clearFixMatchArtworkTx(ctx, tx, plane, id, commit.ClearArtworkSlots, commit.ArtworkRevertJournals)
+			if err != nil {
+				return "", 0, err
+			}
+			changes += countUncoveredClearedArtworkSlots(clearedSlots, metadata.ClearLocks, commit.ClearLocalLocks)
+			clearedRels, err := clearFixMatchRelationsTx(ctx, tx, id, commit.ClearRelations, commit.ExpectState != "")
+			if err != nil {
+				return "", 0, err
+			}
+			changes += len(clearedRels)
 			audit := FixMatchAudit{
-				ClearedLocks: append([]string{}, metadata.ClearLocks...),
-				Ordinal:      "kept",
-				IntentDigest: commit.IntentDigest,
+				ClearedLocks:        append([]string{}, metadata.ClearLocks...),
+				ClearedLocalLocks:   append([]string{}, commit.ClearLocalLocks...),
+				ClearedRelations:    clearedRels,
+				ClearedArtworkSlots: clearedSlots,
+				Ordinal:             "kept",
+				IntentDigest:        commit.IntentDigest,
 			}
 			switch {
 			case metadata.OperatorOrdinal != nil:
@@ -114,26 +159,113 @@ func (s *Store) CommitFixMatch(ctx context.Context, id MediaID, commit FixMatchC
 			pinned, err := tx.ExecContext(ctx,
 				"UPDATE media_file SET match_pinned = 1 WHERE media_id = ? AND content_fingerprint <> ''", id)
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			if audit.PinnedFiles, err = pinned.RowsAffected(); err != nil {
-				return "", err
+				return "", 0, err
 			}
 			cleared, err := tx.ExecContext(ctx, "DELETE FROM unmatched_queue WHERE media_id = ?", id)
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			n, err := cleared.RowsAffected()
 			audit.UnmatchedCleared = n > 0
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			detail, err := json.Marshal(audit)
-			return string(detail), err
+			return string(detail), changes, err
 		})
 }
 
-func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit IdentificationCommit, kind string, filter *LibraryFilter, finish func(context.Context, *sql.Tx) (string, error)) (IdentificationReceipt, error) {
+func clearFixMatchArtworkTx(ctx context.Context, tx *sql.Tx, plane catalogPlane, id MediaID, rawSlots []string, journals map[string]func() (string, error)) ([]string, error) {
+	if len(rawSlots) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(rawSlots))
+	slots := make([]string, 0, len(rawSlots))
+	for _, slot := range rawSlots {
+		slot = strings.TrimSpace(slot)
+		if slot == "" || seen[slot] {
+			continue
+		}
+		seen[slot] = true
+		slots = append(slots, slot)
+	}
+	sort.Strings(slots)
+	for _, slot := range slots {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE artwork_candidate SET applied = 0 WHERE media_id = ? AND slot = ?`, id, slot); err != nil {
+			return nil, err
+		}
+		if journal := journals[slot]; journal != nil {
+			if err := journalArtworkRevert(ctx, tx, tx, plane, id, slot, journal); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return slots, nil
+}
+
+func countUncoveredClearedArtworkSlots(slots, clearLocks, clearLocalLocks []string) int {
+	covered := make(map[string]bool, len(clearLocks)+len(clearLocalLocks))
+	for _, field := range clearLocks {
+		covered[field] = true
+	}
+	for _, field := range clearLocalLocks {
+		covered[field] = true
+	}
+	extra := 0
+	for _, slot := range slots {
+		if !covered[ArtworkLockField(slot)] {
+			extra++
+		}
+	}
+	return extra
+}
+
+func clearFixMatchRelationsTx(ctx context.Context, tx *sql.Tx, id MediaID, raw []MediaRelationLink, checkExists bool) ([]MediaRelationLink, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[MediaRelationLink]bool, len(raw))
+	links := make([]MediaRelationLink, 0, len(raw))
+	for _, link := range raw {
+		if link.FromEntityID == "" || link.Name == "" || seen[link] {
+			continue
+		}
+		seen[link] = true
+		links = append(links, link)
+	}
+	slices.SortFunc(links, func(a, b MediaRelationLink) int {
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(string(a.FromEntityID), string(b.FromEntityID))
+	})
+	for _, link := range links {
+		res, err := tx.ExecContext(ctx, `
+			DELETE FROM entity_relation
+			WHERE to_media_id = ? AND relation = ? AND from_entity_id = ?
+			  AND (operator_locked_at_ms IS NOT NULL OR writer = ?)`,
+			id, link.Name, link.FromEntityID, LocalRelationWriter)
+		if err != nil {
+			return nil, err
+		}
+		if checkExists {
+			n, err := res.RowsAffected()
+			if err != nil {
+				return nil, err
+			}
+			if n == 0 {
+				return nil, ErrIdentificationStale
+			}
+		}
+	}
+	return links, nil
+}
+
+func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit IdentificationCommit, kind string, filter *LibraryFilter, digestExtra any, finish func(context.Context, *sql.Tx, catalogPlane) (string, int, error)) (IdentificationReceipt, error) {
 	if err := validateMediaMetadata(id, commit.Metadata); err != nil {
 		return IdentificationReceipt{}, err
 	}
@@ -151,7 +283,7 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 			return IdentificationReceipt{}, err
 		}
 	}
-	digest, err := identificationDigest(kind, commit)
+	digest, err := identificationDigest(kind, commit, digestExtra)
 	if err != nil {
 		return IdentificationReceipt{}, err
 	}
@@ -193,7 +325,7 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 		return receipt, err
 	}
 	if commit.ExpectState != "" {
-		state, err := mediaIdentificationStateFrom(ctx, tx, id)
+		state, err := mediaIdentificationStateFrom(ctx, tx, id, plane.encrypted)
 		if err != nil {
 			return IdentificationReceipt{}, err
 		}
@@ -202,14 +334,20 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 		}
 	}
 	now := s.serverNow().UTC()
-	if err := applyIdentificationTx(ctx, tx, id, commit, now); err != nil {
+	changes, err := applyIdentificationTx(ctx, tx, id, commit, now)
+	if err != nil {
 		return IdentificationReceipt{}, err
 	}
 	detail := "{}"
 	if finish != nil {
-		if detail, err = finish(ctx, tx); err != nil {
+		var extraChanges int
+		if detail, extraChanges, err = finish(ctx, tx, plane); err != nil {
 			return IdentificationReceipt{}, err
 		}
+		changes += extraChanges
+	}
+	if changes+len(commit.Metadata.Artwork)+commit.ExtraChangeCount > MaxIdentificationChanges {
+		return IdentificationReceipt{}, ErrIdentificationTooManyChanges
 	}
 	revision, err := appendIdentificationRevisionTx(ctx, tx, id, commit, digest, kind, detail, now)
 	if err != nil {
@@ -247,19 +385,50 @@ func identificationReceiptTx(ctx context.Context, tx *sql.Tx, id MediaID, reques
 	return IdentificationReceipt{RequestID: requestID, Revision: revision, Replayed: true}, true, nil
 }
 
-func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, now time.Time) error {
+func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, now time.Time) (int, error) {
+	changes := 0
 	metadata := commit.Metadata
+	clearedLocal := make(map[string]bool, len(commit.ClearLocalLocks))
+	for _, field := range commit.ClearLocalLocks {
+		if clearedLocal[field] {
+			continue
+		}
+		if err := clearLocalFieldLockTx(ctx, tx, id, field); err != nil {
+			return 0, err
+		}
+		clearedLocal[field] = true
+		changes++
+	}
+	clearedManual := make(map[string]bool, len(metadata.ClearLocks))
+	for _, field := range metadata.ClearLocks {
+		clearedManual[field] = true
+	}
+	changes += len(clearedManual)
+	if metadata.Title != nil {
+		changes++
+	}
+	if metadata.Summary != nil {
+		changes++
+	}
+	if metadata.Year != nil {
+		changes++
+	}
+	if metadata.SortTitle != nil && *metadata.SortTitle != "" {
+		changes++
+	}
 	if err := updateMediaMetadataTx(ctx, tx, id, metadata); err != nil {
-		return err
+		return 0, err
 	}
-	if err := retractIdentificationFieldsTx(ctx, tx, id, commit); err != nil {
-		return err
+	retracted, err := retractIdentificationFieldsTx(ctx, tx, id, commit)
+	if err != nil {
+		return 0, err
 	}
+	changes += retracted
 	if err := upsertMediaMetadataProvenance(ctx, tx, id, commit.Provenance); err != nil {
-		return err
+		return 0, err
 	}
-	var err error
 	if metadata.OperatorOrdinal != nil {
+		changes++
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO media_operator_ordinal(media_id, sequence, ordinal_index, parent_key, set_at_ms, actor_profile_id)
 			VALUES (?, ?, ?, ?, ?, NULLIF(?, ''))
@@ -269,18 +438,27 @@ func applyIdentificationTx(ctx context.Context, tx *sql.Tx, id MediaID, commit I
 			id, metadata.OperatorOrdinal.Sequence, metadata.OperatorOrdinal.Index,
 			metadata.OperatorOrdinal.Parent, timeToMillis(now), metadata.OrdinalActor)
 	} else if metadata.ClearOrdinal {
-		_, err = deleteMediaOrdinal(ctx, tx, id)
+		var res sql.Result
+		res, err = deleteMediaOrdinal(ctx, tx, id)
+		if err == nil {
+			if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+				changes++
+			}
+		}
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if _, err = upsertMediaFieldsTx(ctx, tx, id, commit.Fields, MutationSourceOperator, false); err != nil {
-		return err
+		return 0, err
 	}
+	changes += len(commit.Fields)
 	if metadata.OperatorOrdinal != nil {
-		return syncTrackFromOrdinalTx(ctx, tx, id, *metadata.OperatorOrdinal)
+		if err := syncTrackFromOrdinalTx(ctx, tx, id, *metadata.OperatorOrdinal); err != nil {
+			return 0, err
+		}
 	}
-	return nil
+	return changes, nil
 }
 
 func appendIdentificationRevisionTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit, digest, kind, detail string, now time.Time) (int64, error) {
@@ -335,21 +513,23 @@ func (s *Store) MediaIdentificationRevisions(ctx context.Context, id MediaID) ([
 
 // identificationDigest fingerprints the content a request commits, so a
 // replayed request ID is told apart from a reused one.
-func identificationDigest(kind string, commit IdentificationCommit) (string, error) {
+func identificationDigest(kind string, commit IdentificationCommit, extra any) (string, error) {
 	m := commit.Metadata
 	payload, err := json.Marshal(struct {
 		Kind                      string
 		Title, Summary, SortTitle *string
 		Year                      *int
 		ClearLocks                []string
+		ClearLocalLocks           []string `json:",omitempty"`
 		Ordinal                   *MediaOrdinal
 		ClearOrdinal              bool
 		Actor                     ProfileID
 		Provenance                MediaMetadataProvenance
 		Fields                    []MediaField
 		Artwork                   map[string]string
-	}{kind, m.Title, m.Summary, m.SortTitle, m.Year, m.ClearLocks, m.OperatorOrdinal, m.ClearOrdinal, m.OrdinalActor,
-		commit.Provenance, commit.Fields, m.Artwork})
+		Extra                     any `json:",omitempty"`
+	}{kind, m.Title, m.Summary, m.SortTitle, m.Year, m.ClearLocks, commit.ClearLocalLocks,
+		m.OperatorOrdinal, m.ClearOrdinal, m.OrdinalActor, commit.Provenance, commit.Fields, m.Artwork, extra})
 	if err != nil {
 		return "", err
 	}
