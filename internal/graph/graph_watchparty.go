@@ -157,7 +157,7 @@ func (h *Handler) createWatchParty(ctx context.Context, scope auth.Scope, req re
 	}
 	// The host can only host a party around content its own session can see — the
 	// Reveal contract on the host's filter is the party's opening ceiling.
-	if _, err := h.store.Media(ctx, content, scope.LibraryFilter()); err != nil {
+	if _, err := h.store.Media(ctx, content, scope.PlaybackFilter()); err != nil {
 		return WatchPartyInfo{}, clientError("cannot host a party for content you cannot see")
 	}
 	// A lead party (CORE-2243) is host-only whatever `relaxed` says: its host
@@ -716,7 +716,7 @@ func (h *Handler) partyCanReveal(ctx context.Context, partyID string, item store
 		if err != nil {
 			return errPartyTitleNotVisible
 		}
-		if _, err := h.store.Media(ctx, item, scope.LibraryFilter()); err != nil {
+		if _, err := h.store.Media(ctx, item, scope.PlaybackFilter()); err != nil {
 			return errPartyTitleNotVisible
 		}
 	}
@@ -779,7 +779,7 @@ func (h *Handler) acceptPartyMember(ctx context.Context, g *conductor.Group, sco
 		return conductor.Transition{}, partyClientError(err)
 	}
 	for _, item := range []store.MediaID{g.Content(), anchor.Item} {
-		if _, err := h.store.Media(ctx, item, scope.LibraryFilter()); err != nil {
+		if _, err := h.store.Media(ctx, item, scope.PlaybackFilter()); err != nil {
 			return conductor.Transition{}, clientError("cannot join: this party's content is not visible to your profile")
 		}
 	}
@@ -1150,7 +1150,7 @@ func (h *Handler) joinWatchPartyByCode(ctx context.Context, scope auth.Scope, re
 			if item == "" {
 				continue
 			}
-			if _, err := h.store.Media(ctx, item, scope.LibraryFilter()); err != nil {
+			if _, err := h.store.Media(ctx, item, scope.PlaybackFilter()); err != nil {
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return AcceptWatchPartyResult{}, err
 				}
