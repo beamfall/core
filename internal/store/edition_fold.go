@@ -10,7 +10,7 @@ import (
 // discovery surfaces that fold: Library browse, the all-items Source, and the
 // Media of a non-container Entity (a person or category page). The group is
 // every Media connected through edition-of in either direction, chains
-// included; its representative is, among the Media the surface may show, the
+// included; its representative is, among the Media the surface may present, the
 // one that is not itself an edition, else the lowest Media ID. That is the
 // rail rule (CORE-2467), so a browse card and a Related card name the same
 // cut. Library browse filters and searches before it folds, so a group shows

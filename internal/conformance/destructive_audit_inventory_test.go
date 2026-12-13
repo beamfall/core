@@ -219,6 +219,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"MediaLibraryID":                          {},
 	"FollowNewEntryRoute":                     {},
 	"MediaForEntity":                          {},
+	"MediaForEntityPage":                      {},
 	"MediaHolderLinksBatch":                   {},
 	"MediaLibrary":                            {},
 	"MediaMetadataProvenance":                 {},

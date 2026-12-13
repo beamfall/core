@@ -171,6 +171,9 @@ var vocabAllowedLines = map[string][]vocabAllowed{
 	"internal/app/feed_directory_credentials.go": {
 		{"podcast", `podcast index`},
 	},
+	"internal/app/scrobble_setup_credentials.go": {
+		{"podcast", `podcast index`},
+	},
 	"internal/graph/graph.go": {
 		{"podcast", `podcast index key`},
 	},
