@@ -153,7 +153,7 @@ func (h *Handler) mediaShareLinks(ctx context.Context, scope auth.Scope, req req
 	if mediaID == "" {
 		return MediaShareLinksInfo{}, clientError("mediaID is required")
 	}
-	source, err := h.store.MediaShareSource(ctx, mediaID, scope.LibraryFilter())
+	source, err := h.store.MediaShareSource(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
 		var invalid store.ValidationError
 		if errors.As(err, &invalid) {

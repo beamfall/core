@@ -60,3 +60,28 @@ func TestV1PlaybackControlSeparatesUnknownSessionFromStoreFailure(t *testing.T) 
 		t.Fatalf("store failure status = %d, want 500: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// gateRecordingV1Store records the filter the /v1 reads resolve Media with.
+type gateRecordingV1Store struct {
+	*store.Store
+	gates []bool
+}
+
+func (g *gateRecordingV1Store) Media(ctx context.Context, id store.MediaID, filter store.LibraryFilter) (store.Media, error) {
+	g.gates = append(g.gates, filter.PlaybackGate)
+	return g.Store.Media(ctx, id, filter)
+}
+
+// TestV1MediaDetailUsesThePlaybackGate proves /v1 reads, which carry no locked
+// flag, resolve Media with the playback gate so a locked ceiling hides an
+// over-ceiling item (CORE-4554).
+func TestV1MediaDetailUsesThePlaybackGate(t *testing.T) {
+	srv, st := newTestServerWithStore(t)
+	key := mintKey(t, st, "detail", "profile-managed", store.ScopeReadCatalog)
+	rec := &gateRecordingV1Store{Store: st}
+	srv.SetV1Store(rec)
+	_ = v1Get(t, srv, "/v1/media/media-alpha", key)
+	if len(rec.gates) == 0 || !rec.gates[0] {
+		t.Fatalf("Media filter PlaybackGate = %v, want true", rec.gates)
+	}
+}

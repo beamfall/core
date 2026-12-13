@@ -163,3 +163,30 @@ func TestOfferClaimPreservesPlaybackAndKaraokeState(t *testing.T) {
 		t.Fatalf("claimed state mismatch: %+v", claim)
 	}
 }
+
+// A locked ceiling still lists an over-ceiling title in browse, but a beam
+// starts playback on another device, so offer and claim refuse it (CORE-4554).
+func TestOfferRefusesOverCeilingMediaInLockedMode(t *testing.T) {
+	st, authz, service, _ := newTestService(t)
+	ctx := context.Background()
+	lib, err := st.CreateLibrary(ctx, "Tunes", false, "starlog", "profile-default")
+	if err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	m, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: lib.ID, Path: "/music/high.flac", Title: "High", Container: "flac", Codec: "flac",
+		Class: store.MediaClassAudio, ContentFingerprint: "fp-high", DurationSecondsHint: 200,
+	})
+	if err != nil {
+		t.Fatalf("ImportMediaFile: %v", err)
+	}
+	if err := st.SetMediaFields(ctx, m.ID, []store.MediaField{{Name: "certification", Type: store.EntityFieldText, Text: "high"}}); err != nil {
+		t.Fatalf("SetMediaFields: %v", err)
+	}
+	source := mustScope(t, authz, "session-default", "device-tv", "dev-tv-secret")
+	source.AllLibraries = true
+	source.Certification = []store.CertificationConstraint{{PluginID: "starlog", Allowed: []string{"low"}, Locked: true}}
+	if _, err := service.CreateOffer(ctx, source, OfferRequest{MediaID: string(m.ID), PositionSeconds: 1, TargetDeviceID: "device-mac"}); !errors.Is(err, ErrMediaUnavailable) {
+		t.Fatalf("locked-mode offer error = %v, want ErrMediaUnavailable", err)
+	}
+}

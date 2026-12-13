@@ -462,7 +462,7 @@ func (h *Handler) authorizeSessionControl(
 			(!target.ExpiresAt.IsZero() && !target.ExpiresAt.After(now)) {
 			return store.Session{}, nil, "", nil, clientError("session not controllable")
 		}
-		if _, err := h.store.Media(ctx, args.MediaID, scope.LibraryFilter()); err != nil {
+		if _, err := h.store.Media(ctx, args.MediaID, scope.PlaybackFilter()); err != nil {
 			var verr store.ValidationError
 			if errors.As(err, &verr) {
 				return store.Session{}, nil, "", nil, clientError("unknown media")
