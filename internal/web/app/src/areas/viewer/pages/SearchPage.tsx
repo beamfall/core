@@ -154,6 +154,7 @@ export function SearchPage() {
   // is absent or the index is empty; say so without failing.
   // Only once the current query and mode have been answered, not while they load.
   const fellBack = answered && !live.loading && mode !== "keyword" && live.servedMode === "keyword";
+  const noResults = Boolean(live.term) && answered && total === 0;
 
   return (
     <AppShell actions={<ViewerActions />}>
@@ -206,7 +207,9 @@ export function SearchPage() {
               </SelectContent>
             </Select>
           )}
-          {query && (
+          {/* The no-results state carries its own Clear; a second one beside the field made three
+              clear controls for one query (CORE-4511). */}
+          {query && !noResults && (
             <Button type="button" variant="outline" onClick={clear}>
               {t("searchClear")}
             </Button>
@@ -223,7 +226,7 @@ export function SearchPage() {
           </p>
         )}
         {!live.term && <SearchEmpty title={t("searchPrompt")} lead={t("searchPromptLead")} />}
-        {live.term && answered && total === 0 && (
+        {noResults && (
           <SearchEmpty
             title={t("searchNoResultsFor", { query: live.resultTerm })}
             lead={t("searchNoResultsLead")}

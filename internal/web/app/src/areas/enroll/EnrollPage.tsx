@@ -215,6 +215,10 @@ export function EnrollPage() {
             <FieldHint id={codeHintID} className="mt-2">
               {t(rejected ? "pairingCodeRejectedHint" : "signInCodeHint")}
             </FieldHint>
+            {/* The refusal sits under the field it describes, not under Device name (CORE-4511). */}
+            <div className="mt-2 empty:hidden">
+              <FormFeedback status={status} error={error} errorID={errorID} errorRef={errorRef} />
+            </div>
           </div>
           <div>
             <FieldLabel htmlFor={deviceNameID}>{t("deviceName")}</FieldLabel>
@@ -230,7 +234,6 @@ export function EnrollPage() {
               {t("signInDeviceNameHint")}
             </FieldHint>
           </div>
-          <FormFeedback status={status} error={error} errorID={errorID} errorRef={errorRef} />
           <PrimaryAction type="submit" disabled={busy || oidcBusy} className="w-full">
             {t("connect")}
             <ArrowRight aria-hidden className="size-4" />

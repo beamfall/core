@@ -144,9 +144,16 @@ export function playbackDurationSeconds(
   return Math.max(server > 0 ? server : 0, stream > 0 ? stream : 0);
 }
 
+/**
+ * The remaining clock counts down whole seconds from the same position the elapsed clock and
+ * the scrubber read, so the two labels always add up to the displayed duration: elapsed floors
+ * and remaining is the floored duration minus the floored elapsed time. Flooring both sides
+ * separately showed "0:01 / -0:00" at 1.5s into a 2s item (CORE-4510).
+ */
 export function formatRemainingTime(currentSeconds: number, durationSeconds: number): string {
-  const remaining = Math.max(0, finiteNumber(durationSeconds) - finiteNumber(currentSeconds));
-  return `-${formatClockTime(remaining)}`;
+  const duration = Math.max(0, Math.floor(finiteNumber(durationSeconds)));
+  const elapsed = Math.max(0, Math.floor(finiteNumber(currentSeconds)));
+  return `-${formatClockTime(Math.max(0, duration - elapsed))}`;
 }
 
 /** The catalog lookup the spoken time is built from (useT's signature). */

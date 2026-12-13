@@ -70,7 +70,7 @@ body:has(.bf-mini-player) .bf-sidebar:not(.is-drawer) {
   width: 100%;
   height: 3px;
   background: color-mix(in oklab, var(--on-scrim) 12%, transparent);
-  transition: height 120ms var(--ease-standard);
+  transition: height var(--motion-fast) var(--ease-standard);
 }
 
 .bf-mini-progress:not(.has-waveform):hover .bf-mini-progress-track,

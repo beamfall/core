@@ -31,9 +31,9 @@
   padding: 8px;
   border: 1px solid color-mix(in oklab, var(--on-scrim) 12%, transparent);
   border-radius: 14px;
-  background: color-mix(in oklab, var(--scrim) 76%, transparent);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
-  backdrop-filter: blur(28px) saturate(150%);
+  /* Opaque: a translucent panel sampled the video, so its muted values shifted with the frame
+   * underneath (CORE-4511). */
+  background: var(--scrim-raised);
   box-shadow:
     inset 0 1px 0 color-mix(in oklab, var(--on-scrim) 12%, transparent),
     0 30px 70px -20px color-mix(in oklab, var(--shadow-color) 80%, transparent),
@@ -134,12 +134,8 @@
 .bf-settings-value {
   overflow: hidden;
   max-width: 140px;
-  font-size: 13px;
-  color: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--on-scrim) 43%, var(--on-scrim-muted)) 78%,
-    transparent
-  );
+  font-size: 14px;
+  color: var(--on-scrim-muted);
   white-space: nowrap;
   text-overflow: ellipsis;
   text-align: right;
@@ -165,18 +161,14 @@
   padding: 0 22px 0 8px;
   border: 0;
   border-radius: 10px;
-  color: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--on-scrim) 43%, var(--on-scrim-muted)) 85%,
-    transparent
-  );
+  color: var(--on-scrim-muted);
   background:
     transparent
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b8bfcc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E")
     no-repeat right 0 center / 16px;
   color-scheme: dark;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: right;
   text-align-last: right;
   appearance: none;
@@ -1027,7 +1019,7 @@
 
 .bf-player-stage.is-chrome-hidden .bf-transport {
   opacity: 0;
-  transition: opacity 320ms var(--ease-standard);
+  transition: opacity var(--motion-slow) var(--ease-standard);
 }
 
 .bf-player-stage.is-chrome-hidden {
@@ -1095,14 +1087,14 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 .bf-player-stage.is-chrome-dim .bf-audio-artwork,
 .bf-player-stage.is-chrome-dim .bf-audio-info {
   opacity: var(--bf-idle-card, 1);
-  transition: opacity var(--bf-idle-fade, 200ms) var(--ease-standard);
+  transition: opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
 }
 
 /* Activity brings the artwork and words back quickly (the transport and bar
    already fade back over 140ms). */
 .bf-audio-artwork,
 .bf-audio-info {
-  transition: opacity 200ms var(--ease-standard);
+  transition: opacity var(--motion-normal) var(--ease-standard);
 }
 
 /* Touch keeps "first tap reveals", as on the hidden video chrome (CORE-2322):
