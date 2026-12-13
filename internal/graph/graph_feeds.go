@@ -530,7 +530,7 @@ func (h *Handler) subscriptionEntries(ctx context.Context, scope auth.Scope, req
 	for i, entry := range entries {
 		ids[i] = entry.MediaID
 	}
-	visible, err := h.store.LibraryVisibleMediaItems(ctx, scope.LibraryFilter(), subscription.LibraryID, ids)
+	visible, err := h.store.LibraryVisibleMediaItems(ctx, scope.PlaybackFilter(), subscription.LibraryID, ids)
 	if err != nil {
 		return nil, err
 	}
