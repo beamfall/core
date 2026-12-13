@@ -146,17 +146,20 @@ done
 
 "${ROOT}/script/source-artifact-check.sh" "${DIST}"
 
-(
-  cd "${DIST}"
-  shasum -a 256 ./*.tar.gz ./*.source.json >SHA256SUMS
-)
-
-echo "release archives written to ${DIST}"
-
 go run ./tools/wire-contract --version "${VERSION}" >"${DIST}/wire-contract.json"
 if [ -n "${RELEASE_GATE_EVIDENCE_ARCHIVE:-}" ]; then
   cp "${RELEASE_GATE_EVIDENCE_ARCHIVE}" "${DIST}/release-gate-evidence.tar.gz"
 fi
+
+# SHA256SUMS covers every published artifact (archives, source records, wire
+# contract, gate evidence); the signed manifest, SBOM and provenance written by
+# `release attest` below are covered by the manifest instead (CORE-4549).
+(
+  cd "${DIST}"
+  shasum -a 256 ./*.tar.gz ./*.source.json ./wire-contract.json >SHA256SUMS
+)
+
+echo "release archives written to ${DIST}"
 
 # Supply-chain attestation (PANEL-11, ADR-0013 §A): sign the release manifest and
 # emit an SBOM + SLSA provenance alongside the archives. Fail-closed — without a
@@ -174,16 +177,12 @@ attest_args=(
   --version "${VERSION}"
   --channel "${CHANNEL}"
   --timestamp "${BUILD_DATE}"
-  --artifact wire-contract.json
 )
 if [ -n "${COMMIT}" ]; then
   attest_args+=(--commit "${COMMIT}")
 fi
 if [ -n "${INVOCATION_ID}" ]; then
   attest_args+=(--invocation-id "${INVOCATION_ID}")
-fi
-if [ -f "${DIST}/release-gate-evidence.tar.gz" ]; then
-  attest_args+=(--artifact release-gate-evidence.tar.gz)
 fi
 
 if [ -z "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
@@ -206,5 +205,7 @@ if [ -n "${BEAMFALL_RELEASE_SIGNING_KEY:-}" ]; then
 fi
 
 rm -f "${TOOL}"
+
+"${ROOT}/script/release-sums-check.sh" "${DIST}"
 
 echo "release artifacts (archives + SHA256SUMS + signed manifest/sbom/provenance/wire/evidence) written to ${DIST}"
