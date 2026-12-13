@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/l10n"
@@ -893,10 +894,11 @@ func (h *Handler) fixMatchLockTargets(ctx context.Context, scope auth.Scope, req
 			if err != nil {
 				return nil, nil, nil, err
 			}
-		case store.ArtworkLockField("poster"), store.ArtworkLockField("backdrop"), store.ArtworkLockField("thumb"):
-			slot := strings.ToLower(strings.TrimPrefix(lock.Field, "artwork"))
-			value = h.mediaArtworkSlots(media.ID)[slot]
 		default:
+			if slot, ok := artworkLockSlot(lock.Field); ok {
+				value = h.mediaArtworkSlots(media.ID)[slot]
+				break
+			}
 			if pluginValues == nil {
 				stored, err := h.mediaFieldsQuery(ctx, scope, req)
 				if err != nil {
@@ -916,6 +918,18 @@ func (h *Handler) fixMatchLockTargets(ctx context.Context, scope auth.Scope, req
 		fields = append(fields, FixMatchLockedFieldInfo{Field: lock.Field, Value: value})
 	}
 	return fields, locks, ordinal, nil
+}
+
+// artworkLockSlot maps an artwork lock field back to its slot, for every
+// slot Core knows: the plan binds the slot's current artwork version, so a new
+// image in any locked slot stales the plan (CORE-0707).
+func artworkLockSlot(field string) (string, bool) {
+	for _, slot := range artwork.KnownSlots {
+		if store.ArtworkLockField(slot) == field {
+			return slot, true
+		}
+	}
+	return "", false
 }
 
 // fieldDiff pairs one field's current and proposed text. An empty proposal is

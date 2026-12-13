@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/store"
 )
@@ -144,5 +145,64 @@ func TestFixMatchPlanRequiresManagerAndVisibleMedia(t *testing.T) {
 		if len(resp.Errors) != 1 || resp.Errors[0].Message != tc.message {
 			t.Fatalf("fixMatchPlan(%s) = %+v, want %q", tc.mediaID, resp.Errors, tc.message)
 		}
+	}
+}
+
+// A plan lists a locked artwork slot with its current version for every slot
+// Core knows, so a new or removed image in any locked slot stales the plan
+// (CORE-0707). logo, banner, clearart, disc and season-poster once rendered
+// no value, and a change to them left the token unchanged.
+func TestFixMatchPlanBindsEveryLockedArtworkSlot(t *testing.T) {
+	handler, st := newIdentifyTestHandler(t)
+	service := identify.NewService(&rematchTestEngine{}, handler.plugins, st)
+	service.SetAutoStores(st, st)
+	handler.SetIdentify(service)
+	ctx := t.Context()
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: "library-local", Path: "/fixtures/artwork-plan.mkv", Title: "Artwork Plan",
+		Container: "mkv", Codec: "h264", ContentFingerprint: "sha256:artwork-plan",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := map[string]bool{}
+	handler.SetArtwork(fakeArtworkLocator{media: map[store.MediaID]map[string]bool{media.ID: present}})
+	for _, slot := range artwork.KnownSlots {
+		present[slot] = true
+		if _, err := st.SetMediaFieldLock(ctx, media.ID, store.ArtworkLockField(slot), true, managerScope().LibraryFilter()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := func() FixMatchPlanInfo {
+		t.Helper()
+		var got FixMatchPlanInfo
+		execGraph(t, handler, authorizeManager, fixMatchPlanTestQuery, map[string]any{"mediaID": string(media.ID)}, "fixMatchPlan", &got)
+		return got
+	}
+
+	first := plan()
+	values := map[string]string{}
+	for _, decision := range first.Decisions {
+		values[decision.Field] = decision.Value
+	}
+	for _, slot := range artwork.KnownSlots {
+		field := store.ArtworkLockField(slot)
+		if want := "/api/media/artwork/" + string(media.ID) + "/" + slot + "?v=" + fakeArtworkVersion; values[field] != want {
+			t.Errorf("decision %s = %q, want %q", field, values[field], want)
+		}
+	}
+	if len(first.Decisions) != len(artwork.KnownSlots) {
+		t.Fatalf("plan decisions = %+v, want one per artwork slot", first.Decisions)
+	}
+
+	for _, slot := range artwork.KnownSlots {
+		present[slot] = false
+		if got := plan().PlanToken; got == first.PlanToken {
+			t.Errorf("removing the %s artwork left the plan token unchanged", slot)
+		}
+		present[slot] = true
+	}
+	if got := plan().PlanToken; got != first.PlanToken {
+		t.Fatalf("restored artwork planned %q, want %q", got, first.PlanToken)
 	}
 }
