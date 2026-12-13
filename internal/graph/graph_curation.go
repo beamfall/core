@@ -66,7 +66,9 @@ func (h *Handler) mediaFiles(ctx context.Context, scope auth.Scope, req request)
 	if err := h.requireWalkUpOrCommandedMedia(ctx, scope, mediaID); err != nil {
 		return nil, err
 	}
-	files, err := h.store.MediaFilesForMedia(ctx, mediaID, scope.LibraryFilter())
+	// File paths and fingerprints of a title the caller cannot play stay hidden:
+	// a locked ceiling refuses them (CORE-4554).
+	files, err := h.store.MediaFilesForMedia(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
 		return nil, clientError("unknown media")
 	}
@@ -88,11 +90,11 @@ func (h *Handler) mediaTracks(ctx context.Context, scope auth.Scope, req request
 	if err := h.requireWalkUpOrCommandedMedia(ctx, scope, mediaID); err != nil {
 		return MediaTracksInfo{}, err
 	}
-	files, err := h.store.MediaFilesForMedia(ctx, mediaID, scope.LibraryFilter())
+	files, err := h.store.MediaFilesForMedia(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
 		return MediaTracksInfo{}, clientError("unknown media")
 	}
-	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
+	media, err := h.store.Media(ctx, mediaID, scope.PlaybackFilter())
 	if err != nil {
 		return MediaTracksInfo{}, clientError("unknown media")
 	}
@@ -125,6 +127,10 @@ func (h *Handler) entityRelations(ctx context.Context, scope auth.Scope, req req
 	if err != nil {
 		return nil, err
 	}
+	locked, err := h.store.LockedMediaIDs(ctx, scope.LibraryFilter(), mediaIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]EntityRelationInfo, 0, len(rows))
 	type kindKey struct {
 		libraryID store.LibraryID
@@ -153,6 +159,7 @@ func (h *Handler) entityRelations(ctx context.Context, scope auth.Scope, req req
 		}
 		if row.ToMedia != nil {
 			media := mediaInfoWithFavorite(*row.ToMedia, favorites[row.ToMedia.ID])
+			media.Locked = locked[row.ToMedia.ID]
 			info.TargetKind = "media"
 			info.Media = &media
 		}
