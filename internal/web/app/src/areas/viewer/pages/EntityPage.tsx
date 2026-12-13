@@ -883,6 +883,7 @@ export function EntityPage() {
                     target={{ entityID: entityId }}
                     isAudio={isAudio}
                     bulk={isAudio}
+                    season={entity.kind === "season"}
                     hideTitle={entity.title}
                     watchActions={entityOffersWatchActions(entity.archetype)}
                   />
