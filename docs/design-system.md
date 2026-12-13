@@ -935,7 +935,7 @@ TV-specific targets:
   (960x540 dp); web TV mode `calc(5vw + 8px)` inline, `calc(5vh + 8px)` block. These differ in
   rounding only and none is below 4.2%.
 
-Focus ring contrast (Workbench light, token release 1.3.0): `workbench.focus-ring` is `#806118` at
+Focus ring contrast (Workbench light, token release 1.5.1): `workbench.focus-ring` is `#806118` at
 82% alpha. Composited over `bg-root` (`#f3f7f9`) it is 3.72:1, over `bg-surface` (`#f8fbfc`)
 3.82:1 and over `bg-raised` (`#fcfeff`) 3.90:1. All pass the 3:1 minimum. Workbench light is the
 tightest case; a token change that drops any of these below 3:1 fails review.
