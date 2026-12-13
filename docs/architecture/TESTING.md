@@ -285,6 +285,21 @@ budgets) always run; the comment above `gate_step_reuse_policy` in `tools/gate/g
 reason for each. Records are local, under the common git directory in `gate-step-reuse/`, and expire
 after seven days. `tools/gate/gate_step_reuse_test.sh` proves these rules.
 
+**Parallel support tests (CORE-0980).** The `support script tests` step runs its suite
+(`gate_support_tests` in `tools/gate/gate.sh`) in two lanes. The gate-machinery tests, which share
+evidence, git and Go-cache state with each other, run one at a time in suite order and stop at their
+first red. Every other test runs beside them, `GATE_SUPPORT_JOBS` at a time (default: a third of the
+CPUs, at least 2). The step still fails when any test fails: each test's output is printed whole, in
+suite order, and every red test gets a `FAIL support test` line. `GATE_PARALLEL=0` restores the
+single serial chain and also runs every `start_parallel_step` member inline, in order.
+
+**Resume (CORE-0719).** `make gate-resume STEP="<step>"` (`gate.sh --resume-from <step>`) replays a
+red gate from the named step: the steps before it are skipped and recorded as resume skips, and the
+step and every step after it run as usual. It is never a gate pass. Its evidence rows carry kind
+`make-gate-resume`, it ends with `gate-resume: green`, not `gate: green`, and preflight and release
+mode refuse it. Only `make gate`, which takes no arguments and is the command `corvint-tasks gate
+run` executes, can produce a receipt, so a landing still needs a whole gate on the landing tree.
+
 **Machine gate slot.** One full gate runs at a time per user on a machine, across every repository
 and worktree. `make gate` runs its seconds-long prelude (the web E2E runner self-test, the seeded-red
 controls and the pin freshness checks), then queues for the slot in `script/gate-slot.py` and

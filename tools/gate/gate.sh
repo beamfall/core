@@ -70,6 +70,10 @@ gate_signal_group() {
 gate_evidence_kind() {
   if [ "${GATE_PREFLIGHT:-0}" = "1" ]; then
     printf 'make-gate-preflight'
+  elif [ -n "${GATE_RESUME_STEP:-}" ]; then
+    # CORE-0719: a resumed run skipped every step before its resume point, so
+    # it is never a full-gate receipt; see gate_resume_skip.
+    printf 'make-gate-resume'
   else
     printf 'make-gate'
   fi
@@ -611,11 +615,11 @@ gate_full_rss_stop() {  # gate_full_rss_stop <gate-status>
     *) metric_status=fail ;;
   esac
   kind="$(gate_evidence_kind)"
-  if [ "$kind" = "make-gate" ]; then
-    record="$dir/gate-peak-rss.json"
-  else
-    record="$dir/gate-peak-rss-preflight.json"
-  fi
+  case "$kind" in
+    make-gate) record="$dir/gate-peak-rss.json" ;;
+    make-gate-resume) record="$dir/gate-peak-rss-resume.json" ;;
+    *) record="$dir/gate-peak-rss-preflight.json" ;;
+  esac
   temporary="$record.partial.$$"
   if mkdir -p "$dir" 2>/dev/null; then
     printf '{"type":"gate_peak_rss","kind":"%s","run_id":"%s","status":"%s","exit_code":%s,"elapsed_s":%s,"elapsed_ns":%s,"peak_rss_kb":%s,"full_gate_concurrency_cap":%s,"projected_peak_rss_kb":%s,"host_physical_memory_kb":%s,"host_available_kb_at_start":%s,"host_swap_total_kb":%s,"swap_disabled":%s,"headroom_kb":%s,"within_available_memory":%s,"timestamp_utc":"%s"}\n' \
@@ -1015,11 +1019,76 @@ gate_step_reuse_record() {  # <step> <command> <policy> <material before the ste
   return 0
 }
 
+# CORE-0719: `make gate-resume STEP="<step>"` (gate.sh --resume-from <step>)
+# replays a red gate from the named step: every step before it is skipped and
+# recorded as a resume skip, and the step and everything after it run as usual.
+# Receipt policy: a resumed run never counts as a gate pass. Its evidence rows
+# carry kind make-gate-resume (gate_evidence_kind), its green verdict is
+# "gate-resume: green ...", never "gate: green", and release mode refuses it.
+# Only a full `make gate` with no resume point (the command Corvint Tasks runs
+# for its receipt) can stamp a tree green.
+GATE_RESUME_STEP=""
+GATE_RESUME_REACHED=0
+
+gate_parse_args() {  # gate.sh [--resume-from <step>]
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --resume-from)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "ERROR: --resume-from needs a step name" >&2; return 64; }
+        GATE_RESUME_STEP="$2"
+        shift 2 ;;
+      --resume-from=*)
+        GATE_RESUME_STEP="${1#--resume-from=}"
+        [ -n "$GATE_RESUME_STEP" ] || { echo "ERROR: --resume-from needs a step name" >&2; return 64; }
+        shift ;;
+      *)
+        echo "ERROR: unknown gate argument: $1 (usage: gate.sh [--resume-from <step>])" >&2
+        return 64 ;;
+    esac
+  done
+}
+
+gate_resume_validate() {  # <gate script>: refuse a resume the gate cannot honour
+  [ -n "$GATE_RESUME_STEP" ] || return 0
+  if gate_release_mode; then
+    echo "ERROR: a release gate cannot resume; run the whole gate" >&2
+    return 64
+  fi
+  if [ "${GATE_PREFLIGHT:-0}" = "1" ] || [ "${GATE_CERT_DEMO_ONLY:-}" = "1" ]; then
+    echo "ERROR: --resume-from applies to the full gate only" >&2
+    return 64
+  fi
+  if ! grep -Fxq -- "$GATE_RESUME_STEP" <<<"$(gate_step_names "$1")"; then
+    echo "ERROR: --resume-from: no gate step is named \"$GATE_RESUME_STEP\"" >&2
+    return 64
+  fi
+}
+
+gate_step_names() {  # <gate script>: every registered step name, in file order
+  sed -nE 's/^[[:space:]]*(run_step|run_scoped_step|run_docker_step|run_macos_step|full_gate_only_step|start_parallel_step [[:alnum:]_]+) "([^"]+)".*/\2/p' "$1"
+}
+
+gate_resume_skip() {  # <step> -> 0 when the step comes before the resume point
+  [ -n "${GATE_RESUME_STEP:-}" ] || return 1
+  [ "${GATE_RESUME_REACHED:-0}" != "1" ] || return 1
+  if [ "$1" = "$GATE_RESUME_STEP" ]; then
+    GATE_RESUME_REACHED=1
+    echo "RESUME from $1 (partial run: earlier steps are skipped and this run is not a gate pass)"
+    return 1
+  fi
+  gate_metric "$1" skip 0 0 "resume-from:$GATE_RESUME_STEP"
+  echo "SKIP $1 elapsed_s=0 (before --resume-from step)"
+  return 0
+}
+
 run_step() {
   local name="$1" log status rerun start elapsed_ns elapsed_s failure_dir failure_log slug command_pid
   local owns_group=0 retire_status=0 signal_file="" externally_signalled=0
   local step_pgid="" rss_tracker_pid="" rss_tracker_file="" peak_rss_kb=0 pgid_tries
   shift
+  if [ -n "${GATE_RESUME_STEP:-}" ] && gate_resume_skip "$name"; then
+    return 0
+  fi
   rerun="$(format_command "$@")"
   local reuse_policy="" reuse_material="" reuse_key="" reuse_dir="" reuse_hit=""
   if gate_step_reuse_enabled && reuse_policy="$(gate_step_reuse_policy "$name")" &&
@@ -1174,6 +1243,14 @@ run_parallel_step() {
 start_parallel_step() {
   local pid_variable="$1" rss_tracker_pid rss_tracker_file
   shift
+  # GATE_PARALLEL=0 (CORE-0980) runs each batch member inline, in its listed
+  # order, so a red member stops the gate where a serial gate would. A member
+  # before a --resume-from step is skipped here, in the shell that tracks it.
+  if ! gate_parallel_enabled || { [ -n "${GATE_RESUME_STEP:-}" ] && gate_resume_skip "$1"; }; then
+    printf -v "$pid_variable" '%s' ""
+    gate_parallel_enabled || run_step "$@"
+    return
+  fi
   [ -n "$GATE_PARALLEL_RSS_DIR" ] || GATE_PARALLEL_RSS_DIR="$(mktemp -d)"
   rss_tracker_file="$GATE_PARALLEL_RSS_DIR/$pid_variable.rss_peak"
   # The wrapper, rather than its nested run_step command, must be the process
@@ -1195,6 +1272,8 @@ start_parallel_step() {
 wait_parallel() {
   local status=0 pid wait_status retire_status lane_members tracker_var file_var rss_tracker_pid rss_tracker_file
   for pid in "$@"; do
+    # An inline (GATE_PARALLEL=0) or resume-skipped member has no pid.
+    [ -n "$pid" ] || continue
     wait_status=0
     wait "$pid" 2>/dev/null || wait_status=$?
     [ "$wait_status" -eq 0 ] || status=1
@@ -1222,34 +1301,179 @@ wait_parallel() {
   return "$status"
 }
 
+# CORE-0980: the support script tests were about half of a Mac gate, run one
+# after another. The set, the commands and the verdict are unchanged (every
+# test must pass); only the schedule is new:
+#   - the gate-machinery tests (gate_support_machinery_test) share state with
+#     each other: running every test at once turned gate_latest_test.py and
+#     gate_rerun_test.sh red on 2026-11-14, and gate_capacity_test.py beside
+#     gate_latest_test.py on 2026-12-12. They keep one serial lane, in the
+#     suite's order, and that lane stops at its first red as the chain did;
+#   - every other test runs beside that lane, GATE_SUPPORT_JOBS at a time.
+# Each test's output is printed whole, in suite order, under its own header,
+# and every red test is named on a FAIL line. GATE_PARALLEL=0 restores the
+# single serial chain that stops at the first red.
+gate_parallel_enabled() {
+  [ "${GATE_PARALLEL:-1}" != "0" ]
+}
+
+gate_support_tests() {  # the suite in its serial order, one command per line
+  cat <<'TESTS'
+script/check-quarantine_test.sh
+script/l10n-add-locale_test.sh
+python3 script/check_contract_registry_test.py
+script/client-drm-eme-check_test.sh
+python3 script/source_artifact_test.py
+python3 script/test_commands_test.py
+script/gate-affected_test.sh
+script/clean-checkout-canary_test.sh
+script/release-gate-evidence_test.sh
+script/compat-matrix-check_test.sh
+script/release-workflow-test.sh
+script/nightly-freshness_test.sh
+script/crossrepo-conformance_pin_test.sh
+python3 script/gate_capacity_test.py
+python3 script/gate_disk_space_test.py
+python3 script/gate_slot_test.py
+python3 tools/gate/gate_latest_test.py
+tools/gate/web_runner_test.sh
+tools/gate/design-token-drift_test.sh
+script/ui_catalog_test.sh
+tools/gate/race_short_cache_test.sh
+tools/gate/gate_rerun_test.sh
+tools/gate/gate_step_reuse_test.sh
+tools/gate/gate_cleanup_test.sh
+tools/gate/race_prove_test.sh
+tools/gate/gate_parallel_test.sh
+tools/gate/gate_resume_test.sh
+TESTS
+}
+
+gate_support_machinery_test() {  # <command> -> 0 when it runs in the serial lane
+  case "$1" in
+    "python3 script/gate_capacity_test.py"|"python3 tools/gate/gate_latest_test.py"|\
+    tools/gate/gate_rerun_test.sh|\
+    tools/gate/gate_step_reuse_test.sh|tools/gate/gate_cleanup_test.sh|\
+    tools/gate/race_short_cache_test.sh|tools/gate/race_prove_test.sh)
+      return 0 ;;
+  esac
+  return 1
+}
+
+gate_support_jobs() {  # -> concurrent non-machinery tests; non-zero = malformed
+  local jobs="${GATE_SUPPORT_JOBS:-}" cpus
+  if [ -z "$jobs" ]; then
+    cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+    case "$cpus" in ''|*[!0-9]*) cpus=4 ;; esac
+    jobs=$((cpus / 3))
+    [ "$jobs" -ge 2 ] || jobs=2
+  fi
+  case "$jobs" in
+    ''|0|*[!0-9]*)
+      echo "ERROR: GATE_SUPPORT_JOBS must be a positive integer (got '$jobs')" >&2
+      return 1 ;;
+  esac
+  printf '%s\n' "$jobs"
+}
+
+gate_support_run_one() {  # <dir> <index> <command>: run one test, record its verdict
+  local dir="$1" index="$2" command="$3" status=0 start words
+  read -ra words <<<"$command"
+  start="$(gate_monotonic_ns)"
+  # Without job control bash starts every `&` job with SIGINT and SIGQUIT
+  # ignored, the children inherit that, and `trap -` cannot undo it in bash
+  # 3.2. Tests that interrupt a gate (gate_latest, gate_capacity) then see
+  # their SIGINT ignored, so restore the default dispositions before exec.
+  python3 -c 'import os,signal,sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' "${words[@]}" >"$dir/$index.log" 2>&1 || status=$?
+  printf '%s' "$(($(gate_elapsed_ns "$start") / 1000000000))" >"$dir/$index.elapsed"
+  # The status file is written last and atomically: it is the completion signal.
+  printf '%s' "$status" >"$dir/$index.status.partial"
+  mv "$dir/$index.status.partial" "$dir/$index.status"
+  return "$status"
+}
+
+gate_support_parallel() {  # <command>... in suite order; non-zero when any is red
+  local dir jobs index=0 status=0 command active pid test_status elapsed
+  local -a commands=() pids=() others=() machinery=() running=()
+  jobs="$(gate_support_jobs)" || return 1
+  commands=("$@")
+  dir="$(mktemp -d)"
+  while [ "$index" -lt "${#commands[@]}" ]; do
+    if gate_support_machinery_test "${commands[$index]}"; then
+      machinery+=("$index")
+    else
+      others+=("$index")
+    fi
+    index=$((index + 1))
+  done
+  echo "support script tests: ${#machinery[@]} in the serial gate-machinery lane, ${#others[@]} beside it, $jobs at a time"
+  if [ "${#machinery[@]}" -gt 0 ]; then
+    (
+      for index in "${machinery[@]}"; do
+        gate_support_run_one "$dir" "$index" "${commands[$index]}" || exit 0
+      done
+    ) &
+    pids+=("$!")
+  fi
+  for index in ${others[@]+"${others[@]}"}; do
+    while :; do
+      active=()
+      for pid in ${running[@]+"${running[@]}"}; do
+        [ -f "$dir/$pid.status" ] || active+=("$pid")
+      done
+      running=(${active[@]+"${active[@]}"})
+      [ "${#running[@]}" -lt "$jobs" ] && break
+      sleep 0.2
+    done
+    gate_support_run_one "$dir" "$index" "${commands[$index]}" &
+    pids+=("$!")
+    running+=("$index")
+  done
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    wait "$pid" 2>/dev/null || true
+  done
+  index=0
+  while [ "$index" -lt "${#commands[@]}" ]; do
+    command="${commands[$index]}"
+    echo "=== support test: $command"
+    cat "$dir/$index.log" 2>/dev/null || true
+    if [ ! -f "$dir/$index.status" ]; then
+      echo "NOT RUN support test (an earlier test in the serial gate-machinery lane is red): $command"
+      status=1
+    else
+      test_status="$(cat "$dir/$index.status")"
+      elapsed="$(cat "$dir/$index.elapsed" 2>/dev/null || echo 0)"
+      if [ "$test_status" -eq 0 ]; then
+        echo "PASS support test elapsed_s=$elapsed: $command"
+      else
+        echo "FAIL support test status=$test_status elapsed_s=$elapsed: $command"
+        status=1
+      fi
+    fi
+    index=$((index + 1))
+  done
+  rm -rf "$dir"
+  return "$status"
+}
+
 run_support_orchestration_tests() {
   (
     unset GATE_PREFLIGHT
-    script/check-quarantine_test.sh &&
-    script/l10n-add-locale_test.sh &&
-    python3 script/check_contract_registry_test.py &&
-    script/client-drm-eme-check_test.sh &&
-    python3 script/source_artifact_test.py &&
-    python3 script/test_commands_test.py &&
-    script/gate-affected_test.sh &&
-    script/clean-checkout-canary_test.sh &&
-    script/release-gate-evidence_test.sh &&
-    script/compat-matrix-check_test.sh &&
-    script/release-workflow-test.sh &&
-    script/nightly-freshness_test.sh &&
-    script/crossrepo-conformance_pin_test.sh &&
-    python3 script/gate_capacity_test.py &&
-    python3 script/gate_disk_space_test.py &&
-    python3 script/gate_slot_test.py &&
-    python3 tools/gate/gate_latest_test.py &&
-    tools/gate/web_runner_test.sh &&
-    tools/gate/design-token-drift_test.sh &&
-    script/ui_catalog_test.sh &&
-    tools/gate/race_short_cache_test.sh &&
-    tools/gate/gate_rerun_test.sh &&
-    tools/gate/gate_step_reuse_test.sh &&
-    tools/gate/gate_cleanup_test.sh &&
-    tools/gate/race_prove_test.sh
+    commands=()
+    while IFS= read -r command; do
+      commands+=("$command")
+    done <<<"$(gate_support_tests)"
+    if gate_parallel_enabled; then
+      gate_support_parallel "${commands[@]}"
+      exit $?
+    fi
+    for command in "${commands[@]}"; do
+      read -ra words <<<"$command"
+      "${words[@]}" || exit $?
+    done
   )
 }
 
@@ -1487,6 +1711,9 @@ scope_matches() {
 run_scoped_step() {
   local name="$1" scope="$2"
   shift 2
+  if [ -n "${GATE_RESUME_STEP:-}" ] && gate_resume_skip "$name"; then
+    return 0
+  fi
   if scope_matches "$scope"; then
     run_step "$name" "$@"
   else
@@ -1541,6 +1768,9 @@ MSG
 run_docker_step() {
   local name="$1" scope="$2"
   shift 2
+  if [ -n "${GATE_RESUME_STEP:-}" ] && gate_resume_skip "$name"; then
+    return 0
+  fi
   if docker_daemon_available || scope_matches "$scope"; then
     run_step "$name" "$@"
   else
@@ -1561,6 +1791,9 @@ macos_host() {
 run_macos_step() {
   local name="$1" scope="$2"
   shift 2
+  if [ -n "${GATE_RESUME_STEP:-}" ] && gate_resume_skip "$name"; then
+    return 0
+  fi
   if macos_host || gate_release_mode; then
     run_scoped_step "$name" "$scope" "$@"
   else
@@ -1696,7 +1929,9 @@ run_outer_checks() {
   run_step "contract registry check" python3 script/check-contract-registry.py
 }
 
+gate_parse_args "$@" || exit $?
 validate_gate_mode
+gate_resume_validate "$0" || exit $?
 gate_full_rss_start
 
 if [[ "${GATE_CERT_DEMO_ONLY:-}" == "1" ]]; then
@@ -1829,10 +2064,14 @@ run_scoped_step "support script tests" script run_support_orchestration_tests
 if scope_matches cert; then
   run_cert_demo_tests
 else
-  gate_metric "certification demo server test" skip 0 0 "scope:cert"
-  echo "SKIP certification demo server test elapsed_s=0 (no cert changes)"
-  gate_metric "certification demo server smoke test" skip 0 0 "scope:cert"
-  echo "SKIP certification demo server smoke test elapsed_s=0 (no cert changes)"
+  for cert_step in "certification demo server test" "certification demo server smoke test"; do
+    # A resume point here is reached even though the scope skips the step.
+    if [ -n "$GATE_RESUME_STEP" ] && gate_resume_skip "$cert_step"; then
+      continue
+    fi
+    gate_metric "$cert_step" skip 0 0 "scope:cert"
+    echo "SKIP $cert_step elapsed_s=0 (no cert changes)"
+  done
 fi
 
 # ADR-0034 §4: a hardcoded user-facing string is a CI-greppable defect. Pure
@@ -1930,5 +2169,16 @@ run_scoped_step "design token drift gate" web node tools/gate/design-token-drift
 # above before Go embedded app-dist; web-scoped changes still run unit tests.
 run_scoped_step "web app typecheck + tests" web run_web_app test
 
+if [ -n "$GATE_RESUME_STEP" ]; then
+  # CORE-0719: see gate_resume_skip. A resume that never reached its step ran
+  # nothing it was asked to, so it is red.
+  if [ "$GATE_RESUME_REACHED" != "1" ]; then
+    echo "ERROR: --resume-from step \"$GATE_RESUME_STEP\" never ran" >&2
+    exit 1
+  fi
+  echo "gate-resume: green from \"$GATE_RESUME_STEP\" (partial run: steps before it were skipped; not a gate pass, no landing receipt)"
+  GATE_EXIT_OK=1
+  exit 0
+fi
 GATE_EXIT_OK=1
 echo "gate: green"
