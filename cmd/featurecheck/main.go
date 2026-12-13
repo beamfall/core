@@ -206,6 +206,10 @@ var scanJobs = []scanJob{
 	{dir: "internal/web/app", ext: ".test.tsx", targets: []string{"web"}},
 	{dir: "internal/web/app", ext: ".spec.ts", targets: []string{"web"}},
 	{dir: "internal/web/app", ext: ".spec.tsx", targets: []string{"web"}},
+	// The web app lives in the sibling beamfall-web checkout. Absent, it credits nothing, so a
+	// web cell with no ticket stays an open gap instead of passing (CORE-4316).
+	{dir: "../beamfall-web", ext: ".test.ts", targets: []string{"web"}},
+	{dir: "../beamfall-web", ext: ".test.tsx", targets: []string{"web"}},
 	{dir: "../beamfall-apple", ext: ".swift", targets: []string{"tvos", "iphone", "ipad", "macos"}, surfaces: appleSurfaceDirs},
 	{dir: "../beamfall-apple-mobile-tv", ext: ".swift", targets: []string{"tvos", "iphone", "ipad"}, requiredUnless: "../beamfall-apple/Apps/BeamfallMobile", surfaces: appleSurfaceDirs},
 	{dir: "../beamfall-apple-ui", ext: ".swift", targets: []string{"tvos", "iphone", "ipad", "macos"}, surfaces: appleSurfaceDirs, creditOnly: true},
