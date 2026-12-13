@@ -16,8 +16,8 @@ import (
 
 // Test-only credential values: never real keys.
 const (
-	setupScrobbleKey    = "test-key-value"    // #nosec G101 -- test fixture, not a credential.
-	setupScrobbleSecret = "test-secret-value" // #nosec G101 -- test fixture, not a credential.
+	setupScrobbleKey    = "test-key-value" // #nosec G101 -- test fixture, not a credential.
+	setupScrobbleSecret = "test-secret"    // #nosec G101 -- test fixture, not a credential.
 )
 
 type setupScrobbleAdapter struct{ service scrobble.Service }
