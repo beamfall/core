@@ -18,6 +18,14 @@ vi.mock("@/lib/api", async (importOriginal) => {
 const candidates = (...ids: string[]) =>
   ids.map((id) => ({ mediaID: id, title: id, explanation: `Why ${id}` }));
 
+const QUEUE_REPLACE_PAYLOAD = {
+  errors: [
+    {
+      message: "queue has items; pass confirmReplace to replace it",
+      extensions: { code: "CONFLICT", reason: "QUEUE_REPLACE_UNCONFIRMED" },
+    },
+  ],
+};
 const queued = (...ids: string[]) => ids.map((id) => ({ id }));
 
 let epoch: AbortController;
@@ -93,7 +101,11 @@ describe("radio", () => {
     vi.mocked(graphql)
       .mockResolvedValueOnce({ stationGenerate: { candidates: candidates("a"), explanation: "" } })
       .mockRejectedValueOnce(
-        new ApiError("queue has items; pass confirmReplace to replace it", 400),
+        new ApiError(
+          "queue has items; pass confirmReplace to replace it",
+          400,
+          QUEUE_REPLACE_PAYLOAD,
+        ),
       );
 
     const result = await startRadio({ profileID: "p1", seedKind: "media", seedID: "m1" });
@@ -270,7 +282,13 @@ describe("radio", () => {
     await vi.waitFor(() => expect(graphql).toHaveBeenCalledTimes(2));
     const topUp = topUpRadio(playing, new Set(["a"]));
 
-    rejectStart(new ApiError("queue has items; pass confirmReplace to replace it", 400));
+    rejectStart(
+      new ApiError(
+        "queue has items; pass confirmReplace to replace it",
+        400,
+        QUEUE_REPLACE_PAYLOAD,
+      ),
+    );
 
     expect(await retune).toEqual({ status: "needs-confirm" });
     expect(await topUp).toBe(1);
@@ -315,7 +333,11 @@ describe("radio", () => {
     vi.mocked(graphql)
       .mockResolvedValueOnce({ stationGenerate: { candidates: candidates("c"), explanation: "" } })
       .mockRejectedValueOnce(
-        new ApiError("queue has items; pass confirmReplace to replace it", 400),
+        new ApiError(
+          "queue has items; pass confirmReplace to replace it",
+          400,
+          QUEUE_REPLACE_PAYLOAD,
+        ),
       );
     const newer = startRadio({ profileID: "p1", seedKind: "media", seedID: "m3" });
     await vi.waitFor(() => expect(graphql).toHaveBeenCalledTimes(3));
@@ -363,7 +385,11 @@ describe("radio", () => {
     vi.mocked(graphql)
       .mockResolvedValueOnce({ stationGenerate: { candidates: candidates("x"), explanation: "" } })
       .mockRejectedValueOnce(
-        new ApiError("queue has items; pass confirmReplace to replace it", 400),
+        new ApiError(
+          "queue has items; pass confirmReplace to replace it",
+          400,
+          QUEUE_REPLACE_PAYLOAD,
+        ),
       );
 
     const result = await startRadio({ profileID: "p1", seedKind: "media", seedID: "m2" });
@@ -391,11 +417,29 @@ describe("radio", () => {
     });
     await vi.waitFor(() => expect(graphql).toHaveBeenCalledTimes(3));
 
-    reject(new ApiError("queue has items; pass confirmReplace to replace it", 400));
+    reject(
+      new ApiError(
+        "queue has items; pass confirmReplace to replace it",
+        400,
+        QUEUE_REPLACE_PAYLOAD,
+      ),
+    );
 
     expect(await first).toEqual({ status: "cancelled" });
     expect(await second).toMatchObject({ status: "started" });
     expect(activeRadio("p1")?.seedID).toBe("m2");
+  });
+});
+
+describe("startRadio refusal detection", () => {
+  it("does not treat the old message text without a reason as needs-confirm", async () => {
+    const { graphqlErrorHasReason } = await import("@/lib/api");
+    expect(
+      graphqlErrorHasReason(
+        new ApiError("queue has items; pass confirmReplace to replace it", 400),
+        "QUEUE_REPLACE_UNCONFIRMED",
+      ),
+    ).toBe(false);
   });
 });
 

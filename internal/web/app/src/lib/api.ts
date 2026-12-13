@@ -558,6 +558,14 @@ export function graphqlErrorCode(err: unknown): string | undefined {
   return payload.errors.find((e) => typeof e.extensions?.code === "string")?.extensions?.code;
 }
 
+/** Whether any GraphQL error behind `err` carries `extensions.reason === reason`. */
+export function graphqlErrorHasReason(err: unknown, reason: string): boolean {
+  if (!(err instanceof ApiError)) return false;
+  const payload = err.payload as { errors?: GraphQLErrorEntry[] } | undefined;
+  if (!payload || !Array.isArray(payload.errors)) return false;
+  return payload.errors.some((e) => e.extensions?.reason === reason);
+}
+
 /** Issue a GraphQL operation against /api/graphql. Honors an optional
  * AbortSignal, threaded through to the underlying transport request. */
 function needsAdminSession(result: GraphQLResult<unknown>): boolean {

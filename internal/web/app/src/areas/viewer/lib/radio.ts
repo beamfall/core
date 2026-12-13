@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { useExperienceLens } from "@/components/chrome/experienceLens";
-import { getIdentityEpochSignal, graphql } from "@/lib/api";
+import { getIdentityEpochSignal, graphql, graphqlErrorHasReason } from "@/lib/api";
 import { useManifest } from "@/lib/sessionContext";
 import { type PlayModes, upcomingItems } from "../player/nowPlaying";
 
@@ -283,7 +283,7 @@ export async function startRadio(input: RadioStartInput): Promise<RadioStartResu
       });
       queued = data.stationStart ?? [];
     } catch (error) {
-      if (error instanceof Error && error.message.includes("confirmReplace")) {
+      if (graphqlErrorHasReason(error, "QUEUE_REPLACE_UNCONFIRMED")) {
         return overtaken() ? { status: "cancelled" } : { status: "needs-confirm" };
       }
       // The replace may have landed without its reply; fail closed.
