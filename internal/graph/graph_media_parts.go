@@ -80,3 +80,25 @@ func (h *Handler) reorderParts(ctx context.Context, scope auth.Scope, req reques
 	}
 	return batchResultInfo(batch), nil
 }
+
+// unpairMotionPart moves mediaID's motion Part back to a video Media of its
+// own and pins both files against re-pairing (ADR-0045 amendment A.2.3). The
+// batch undoes like any Part edit: undoBatch re-pairs.
+func (h *Handler) unpairMotionPart(ctx context.Context, scope auth.Scope, req request) (BatchResultInfo, error) {
+	mediaID := store.MediaID(trimmedVariable(req, "mediaID"))
+	if mediaID == "" {
+		return BatchResultInfo{}, clientError("mediaID is required")
+	}
+	batch, err := h.store.UnpairMotionPart(ctx, mediaID, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
+	if err != nil {
+		return BatchResultInfo{}, err
+	}
+	libraryID, err := h.store.MediaLibrary(ctx, mediaID)
+	if err != nil {
+		return BatchResultInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityMediaPartsEdit, "batch", batch.ID, libraryID); err != nil {
+		return BatchResultInfo{}, err
+	}
+	return batchResultInfo(batch), nil
+}

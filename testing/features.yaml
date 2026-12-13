@@ -2646,6 +2646,7 @@ features:
       ipad: "1.0"
       androidmobile: "1.0"
       macos: "1.0"
+    graphql: [unpairMotionPart]
   - id: audiobooks-playback
     area: playback
     summary: "Audiobook playback: multi-Part timeline, per-book speed, book detail and controls."

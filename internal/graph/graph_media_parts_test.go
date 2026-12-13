@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -116,4 +117,42 @@ func assertPartOrder(t *testing.T, st *store.Store, mediaID store.MediaID, want 
 			t.Fatalf("%s Parts = %v, want %v", mediaID, got, want)
 		}
 	}
+}
+
+// TestUnpairMotionPartOverGraphQL: a scan-paired still and clip come apart
+// through unpairMotionPart, and undoBatch pairs them again (CORE-2987).
+func TestUnpairMotionPartOverGraphQL(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	root := t.TempDir()
+	importFile := func(name string, class store.MediaClass, container string, seconds int) (store.MediaID, string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		fp := store.HashMediaFilePath(path)
+		media, _, err := st.ImportMediaFile(t.Context(), store.ImportMediaFile{
+			LibraryID: "library-local", Path: path, Title: "IMG_7", Container: container, Codec: "hevc",
+			Class: class, ContentFingerprint: fp, DurationSecondsHint: seconds,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return media.ID, fp
+	}
+	still, stillFP := importFile("IMG_7.HEIC", store.MediaClassImage, "heic", 0)
+	clip, clipFP := importFile("IMG_7.MOV", store.MediaClassVideo, "mov", 3)
+	if paired, err := st.PairMotionParts(t.Context(), "library-local", time.Now()); err != nil || len(paired) != 1 {
+		t.Fatalf("paired = %+v, err %v", paired, err)
+	}
+	assertPartOrder(t, st, still, stillFP, clipFP)
+
+	unpair := partEditPost(t, handler,
+		`mutation($mediaID:String!){ unpairMotionPart(mediaID:$mediaID){ batchID affected } }`,
+		map[string]any{"mediaID": still})
+	assertPartOrder(t, st, still, stillFP)
+	assertPartOrder(t, st, clip, clipFP)
+
+	partEditPost(t, handler,
+		`mutation($batchID:String!){ undoBatch(batchID:$batchID){ batchID affected } }`,
+		map[string]any{"batchID": unpair.BatchID})
+	assertPartOrder(t, st, still, stillFP, clipFP)
 }

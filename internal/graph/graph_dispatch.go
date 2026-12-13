@@ -737,6 +737,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"combinemedia":                       newFieldHandler("combineMedia", "combineMedia", fieldMutation, roleSession|roleManager, 170),
 	"splitmedia":                         newFieldHandler("splitMedia", "splitMedia", fieldMutation, roleSession|roleManager, 170),
 	"reorderparts":                       newFieldHandler("reorderParts", "reorderParts", fieldMutation, roleSession|roleManager, 170),
+	"unpairmotionpart":                   newFieldHandler("unpairMotionPart", "unpairMotionPart", fieldMutation, roleSession|roleManager, 170),
 	"livelibraries":                      newFieldHandler("liveLibraries", "liveLibraries", fieldRead, roleSession, 164),
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
@@ -5674,6 +5675,12 @@ func dispatchFieldBlock170(dispatch *fieldDispatchContext) response {
 	if fields["reorderparts"] {
 		result, err := h.reorderParts(ctx, scope, req)
 		if resp := resolveField(dispatch, "reorderparts", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["unpairmotionpart"] {
+		result, err := h.unpairMotionPart(ctx, scope, req)
+		if resp := resolveField(dispatch, "unpairmotionpart", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

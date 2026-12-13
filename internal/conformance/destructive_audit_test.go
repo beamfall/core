@@ -62,6 +62,7 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"CombineMedia":                           graphAudit("ActivityMediaPartsEdit"),
 	"SplitMedia":                             graphAudit("ActivityMediaPartsEdit"),
 	"ReorderParts":                           graphAudit("ActivityMediaPartsEdit"),
+	"UnpairMotionPart":                       graphAudit("ActivityMediaPartsEdit"),
 	"MergeEntities":                          graphAudit("ActivityEntityMerge"),
 	"MoveManagedPath":                        graphAudit("ActivityManagedFileMove"),
 	"OrganizeApply":                          graphAudit("ActivityMediaOrganize"),

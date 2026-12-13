@@ -2270,6 +2270,11 @@
     "tier": "session"
   },
   {
+    "field": "unpairmotionpart",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "unsealencryptedlibrary",
     "effect": "write",
     "tier": "admin"

@@ -83510,6 +83510,30 @@
     ]
   },
   {
+    "field": "unpairmotionpart",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "mediaID",
+        "kind": "string"
+      }
+    ],
+    "children": [
+      {
+        "name": "affected",
+        "kind": "scalar"
+      },
+      {
+        "name": "batchID",
+        "kind": "scalar"
+      },
+      {
+        "name": "kind",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "unsealencryptedlibrary",
     "kind": "object",
     "children": [

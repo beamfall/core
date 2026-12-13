@@ -443,6 +443,7 @@ var originalScopedFields = []string{
 	"combinemedia",           // CORE-3137: operator Part edit, combine Media
 	"splitmedia",             // CORE-3137: operator Part edit, split Parts out
 	"reorderparts",           // CORE-3137: operator Part edit, reorder Parts
+	"unpairmotionpart",       // CORE-2987: operator Part edit, unpair a motion Part
 	"editmediametadata",      // CORE-1715: per-item manual metadata edit (locks edited fields)
 	"refreshmediametadata",   // CORE-1715: per-item provider refresh honouring locks
 	"refreshlibrarymetadata", // CORE-1136: Library-wide metadata refresh job

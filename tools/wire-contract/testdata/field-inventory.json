@@ -7113,6 +7113,16 @@
       ]
     },
     {
+      "field": "unpairmotionpart",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "kind"
+      ]
+    },
+    {
       "field": "unsealencryptedlibrary",
       "effect": "write",
       "tier": "admin",

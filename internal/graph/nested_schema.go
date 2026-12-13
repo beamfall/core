@@ -380,6 +380,7 @@ var resultTypes = map[string]any{
 	"combinemedia":                       BatchResultInfo{},
 	"splitmedia":                         BatchResultInfo{},
 	"reorderparts":                       BatchResultInfo{},
+	"unpairmotionpart":                   BatchResultInfo{},
 	"linkmediarelation":                  RelationWriteResult{},
 	"undobatch":                          BatchResultInfo{},
 	"identifyapply":                      MediaInfo{},
@@ -640,6 +641,7 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "mediaID", Kind: "string"},
 		{Name: "partIDs", Kind: "list", Elem: &NestedArgument{Kind: "string"}},
 	},
+	"unpairmotionpart": {{Name: "mediaID", Kind: "string"}},
 	"setmediarelation": {
 		{Name: "attributes", Kind: "map", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 		{Name: "entityID", Kind: "string", Optional: true},

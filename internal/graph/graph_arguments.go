@@ -414,6 +414,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"combinemedia":        fieldArguments["combinemedia"],
 	"splitmedia":          fieldArguments["splitmedia"],
 	"reorderparts":        fieldArguments["reorderparts"],
+	"unpairmotionpart":    fieldArguments["unpairmotionpart"],
 	"entity":              fieldArguments["entity"],
 	"entityrelations": slices.Concat(fieldArguments["entityrelations"], []NestedArgument{
 		{Name: "limit", Kind: "int", Optional: true},

@@ -8323,6 +8323,7 @@ var mutationFields = map[string]bool{
 	"combinemedia":                       true, // CORE-3137 (ADR-0068 amendment H): operator Part edits
 	"splitmedia":                         true,
 	"reorderparts":                       true,
+	"unpairmotionpart":                   true, // CORE-2987 (ADR-0045 amendment A.2.3)
 	"clearmediaordinal":                  true,
 	"setmediaordinal":                    true,
 	"dismissunmatched":                   true,
