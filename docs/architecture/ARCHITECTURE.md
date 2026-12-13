@@ -222,8 +222,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 
 Ignore-marker matching (`.nomedia`, `.ignore` and the gitignore-style `.beamfallignore` globs) lives
 solely in `internal/scan/scanignore`, shared by the scan and the watcher; `TestIgnoreMarkerMatchingLivesOnlyInScanignore`
-fails if production code elsewhere names those marker files. The `scan_walk_fs.go` and
-`internal/watcher/ignore.go` copies named by the originating note do not exist.
+fails if production code elsewhere names those marker files. The separate scan-walk and watcher copies named by the originating note do not exist.
 
 | package | allowed `internal/` imports |
 |---|---|
