@@ -58,6 +58,8 @@ export const libraryOperationsStrings = {
     libraryFileToolsHint:
       "Create, rename, move or delete folders and files inside this Library's folders. Changes apply to the files on disk.",
     rootsPlaceholder: "One folder per line",
+    sourceNotAnswering: "Not answering",
+    sourceNotAnsweringSince: "Not answering since {time}",
     browse: "Browse",
     trash: "Trash",
     trashIsEmpty: "Trash is empty.",
@@ -146,6 +148,8 @@ export const libraryOperationsStrings = {
     libraryFileToolsHint:
       "Créez, renommez, déplacez ou supprimez des dossiers et des fichiers dans les dossiers de cette bibliothèque. Les changements s’appliquent aux fichiers sur le disque.",
     rootsPlaceholder: "Un dossier par ligne",
+    sourceNotAnswering: "Ne répond pas",
+    sourceNotAnsweringSince: "Ne répond pas depuis {time}",
     browse: "Parcourir",
     trash: "Corbeille",
     trashIsEmpty: "La corbeille est vide.",
@@ -235,6 +239,8 @@ export const libraryOperationsStrings = {
     libraryFileToolsHint:
       "Ordner und Dateien in den Ordnern dieser Bibliothek erstellen, umbenennen, verschieben oder löschen. Änderungen gelten für die Dateien auf dem Datenträger.",
     rootsPlaceholder: "Ein Ordner pro Zeile",
+    sourceNotAnswering: "Antwortet nicht",
+    sourceNotAnsweringSince: "Antwortet nicht seit {time}",
     browse: "Durchsuchen",
     trash: "Papierkorb",
     trashIsEmpty: "Der Papierkorb ist leer.",
@@ -324,6 +330,8 @@ export const libraryOperationsStrings = {
     libraryFileToolsHint:
       "Crea, renombra, mueve o elimina carpetas y archivos dentro de las carpetas de esta biblioteca. Los cambios se aplican a los archivos en disco.",
     rootsPlaceholder: "Una carpeta por línea",
+    sourceNotAnswering: "No responde",
+    sourceNotAnsweringSince: "No responde desde {time}",
     browse: "Explorar",
     trash: "Papelera",
     trashIsEmpty: "La papelera está vacía.",
@@ -413,6 +421,8 @@ export const libraryOperationsStrings = {
     libraryFileToolsHint:
       "Crie, renomeie, mova ou exclua pastas e arquivos dentro das pastas desta biblioteca. As alterações se aplicam aos arquivos no disco.",
     rootsPlaceholder: "Uma pasta por linha",
+    sourceNotAnswering: "Não responde",
+    sourceNotAnsweringSince: "Não responde desde {time}",
     browse: "Navegar",
     trash: "Lixeira",
     trashIsEmpty: "A lixeira está vazia.",

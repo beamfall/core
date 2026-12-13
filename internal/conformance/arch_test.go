@@ -41,6 +41,7 @@ var archWhitelist = map[string][]string{
 	"hostmetrics":       {},                                                              // leaf; in-memory one-hour ring of host CPU, memory and this server's own network traffic for the console (CORE-1195), stdlib only, never persisted or sent off the server
 	"stalldiag":         {},                                                              // leaf; bounded in-memory playback stall timeline, incident detection and cause analysis for the Manage page (CORE-3842), stdlib only, never persisted or sent off the server
 	"playbacklayers":    {"store"},                                                       // two-layer picture and sound playback session model (CORE-2233); store's Media ID, repeat-mode and volume types only, no I/O
+	"sourcehealth":      {},                                                              // leaf; source reachability and retry backoff (CORE-4556), stdlib only
 	"redact":            {},                                                              // leaf; log-text redaction shared by jobs and logtail (CORE-1716), stdlib only
 	"chapters":          {},                                                              // leaf; chapter lists from fetched chapters documents and from timestamps in item descriptions (CORE-2965), stdlib only
 	"lanorigin":         {},                                                              // leaf; dormant host-enrolled LAN stream bindings (CORE-250), stdlib only, no internal deps
@@ -83,8 +84,8 @@ var archWhitelist = map[string][]string{
 	"pairing":           {"store", "auth"},
 	"artwork":           {"store", "jobs", "ffmpeg", "libencrypt"}, // CORE-2991: photo rotation travels as a context value the ffmpeg scaler reads
 	"genassets":         {"store", "jobs"},
-	"skipdetect":        {"store", "jobs", "ffmpeg"}, // skip-segment detector (ENR-7 / ADR-0048): byte-level intro/recap/credits detection over the generic relation graph; imports store (markers + sibling walk), jobs (the sweep handler), ffmpeg (the hardened chapter/fingerprint seam)
-	"scan":              {"store", "jobs", "ffmpeg"},
+	"skipdetect":        {"store", "jobs", "ffmpeg"},                      // skip-segment detector (ENR-7 / ADR-0048): byte-level intro/recap/credits detection over the generic relation graph; imports store (markers + sibling walk), jobs (the sweep handler), ffmpeg (the hardened chapter/fingerprint seam)
+	"scan":              {"store", "jobs", "ffmpeg", "sourcehealth"},      // CORE-4556
 	"migrate":           {"store", "jobs"},                                // Migration Wizard import job handler + match chain (ADR-0037)
 	"identify":          {"store", "artwork", "scrape", "plugin", "jobs"}, // jobs: the Library-wide metadata refresh handler (CORE-1136)
 	"ingest":            {"store", "jobs", "scan", "scrape"},

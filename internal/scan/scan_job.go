@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/jobs"
+	"github.com/beamfall/core/internal/sourcehealth"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -108,6 +109,31 @@ func HandlerWithWorkerGovernor(st *store.Store, prober Prober, grabber FrameGrab
 			return jobs.Result{}, err
 		}
 		return runScanJob(ctx, st, prober, grabber, parsers, interactiveSidecarExts, identifier, localExtractors, metadataHydrators, gov, firstImageDeriver(imageDerivers), job, req)
+	}
+}
+
+// HandlerWithSourceHealth wraps a scan jobs.Handler with source-reachability
+// tracking and exponential retry backoff (CORE-4556). Each scan job's root
+// path is used as the source ID in tracker. When tracker is nil, inner is
+// returned unchanged.
+func HandlerWithSourceHealth(inner jobs.Handler, tracker *sourcehealth.Tracker) jobs.Handler {
+	if tracker == nil {
+		return inner
+	}
+	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		req, err := requestFromJobPayload(job.Payload)
+		if err != nil {
+			return inner(ctx, job)
+		}
+		if !tracker.ShouldRetry(req.Root) {
+			return jobs.Result{RunAfter: tracker.Status(req.Root).NextRetry}, jobs.ErrYielded
+		}
+		if err := checkScanRootReadable(req.Root); err != nil {
+			tracker.Record(req.Root, false)
+			return inner(ctx, job)
+		}
+		tracker.Record(req.Root, true)
+		return inner(ctx, job)
 	}
 }
 
