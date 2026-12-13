@@ -330,22 +330,48 @@ func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		}
 	}
 
-	set, err := s.libraryVisibleSetLocked(ctx, filter, query.ProfileID)
+	set, err := s.libraryVisibleSetLocked(ctx, filter, "")
 	if err != nil || len(set.visible) == 0 {
 		return empty, err
 	}
-	reader, visible, certify, candidates := set.reader, set.visible, set.certify, set.candidates
+	reader, visible, certify := set.reader, set.visible, set.certify
+	candidates := set.candidates
+	// Edition folding (CORE-2475): facets describe the folded cards; filters
+	// and search run on every cut, then the survivors fold. Mute applies
+	// after each fold.
+	outrankers, err := editionOutrankers(ctx, reader, visible, certify)
+	if err != nil {
+		return empty, err
+	}
+	muted := map[MediaID]bool{}
+	if query.ProfileID != "" {
+		unmuted, err := s.libraryBrowseUnmutedLocked(ctx, reader, query.ProfileID, filter, slices.Clone(candidates))
+		if err != nil {
+			return empty, err
+		}
+		for _, c := range candidates {
+			muted[c.item.ID] = true
+		}
+		for _, c := range unmuted {
+			delete(muted, c.item.ID)
+		}
+	}
+	cards := foldEditionCandidates(candidates, outrankers, muted)
 	result := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}, Dates: []LibraryBrowseDate{}}
-	result.Facets = libraryBrowseFacets(candidates)
+	result.Facets = libraryBrowseFacets(cards)
 	for _, kind := range query.FacetEntityKinds {
-		facet, err := libraryBrowseEntityTitles(ctx, reader, kind, visible, candidates, query.FacetMembers)
+		facet, err := libraryBrowseEntityTitles(ctx, reader, kind, visible, cards, query.FacetMembers)
 		if err != nil {
 			return empty, err
 		}
 		result.Facets.Entities = append(result.Facets.Entities, facet)
 	}
-	candidates, result.Facets.Fields, err = libraryBrowseFieldFacets(ctx, reader, visible, query, candidates)
-	if err != nil {
+	facetQuery, filterQuery := query, query
+	facetQuery.FieldFilters, filterQuery.FacetFields = nil, nil
+	if _, result.Facets.Fields, err = libraryBrowseFieldFacets(ctx, reader, visible, facetQuery, cards); err != nil {
+		return empty, err
+	}
+	if candidates, _, err = libraryBrowseFieldFacets(ctx, reader, visible, filterQuery, candidates); err != nil {
 		return empty, err
 	}
 
@@ -373,6 +399,7 @@ func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query L
 	candidates = slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool {
 		return !libraryBrowseMatches(c, query)
 	})
+	candidates = foldEditionCandidates(candidates, outrankers, muted)
 	if query.PhotoStacks {
 		primaries, err := photoStackPrimaries(ctx, reader, query.LibraryID)
 		if err != nil {

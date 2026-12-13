@@ -240,7 +240,8 @@ func TestEditionRailsExcludeGroup(t *testing.T) {
 	for _, item := range items {
 		titles = append(titles, item.Title)
 	}
-	if want := []string{"edition", "other-edition", "other-parent", "parent", "sibling"}; !reflect.DeepEqual(titles, want) {
+	// A person page lists one card per edition group (CORE-2475).
+	if want := []string{"other-parent", "parent"}; !reflect.DeepEqual(titles, want) {
 		t.Fatalf("person Source = %v, want %v", titles, want)
 	}
 }
@@ -300,25 +301,38 @@ func TestEntityMediaEditionExclusionHiddenOrUnknown(t *testing.T) {
 	}
 }
 
+// A container's Source and page list its edition children as MediaForEntity
+// does, for play-next; a person page folds the group to its parent (CORE-2475).
 func TestEntityMediaSourcePreservesEditionChildren(t *testing.T) {
 	f := newRelatedFixture(t, false)
 	f.addMedia("parent", "edition")
-	f.credit("person", "person", 0, "edition")
 	ctx := context.Background()
+	if err := f.st.RegisterEntityKindPolicies(ctx, []store.EntityKindPolicy{{Kind: "series", Container: true}}); err != nil {
+		t.Fatal(err)
+	}
+	f.credit("series", "series", 0, "edition")
+	f.credit("person", "person", 0, "edition")
 	if err := f.st.LinkMediaRelation(ctx, f.media["edition"], store.MediaRelationEditionOf, f.media["parent"]); err != nil {
 		t.Fatal(err)
 	}
-	children, err := f.st.MediaForEntity(ctx, "person", store.LibraryFilter{AllLibraries: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(children) != 1 || children[0].ID != f.media["edition"] {
-		t.Fatalf("MediaForEntity = %v, want only the edition", children)
-	}
-	items := graphData[[]SourceItem](t, f.handler,
-		`query { sourceItems(kind:"entity-media", entityID:"person") { id title } }`, nil, "sourceItems")
-	if len(items) != 1 || items[0].ID != string(children[0].ID) {
-		t.Fatalf("plain Source = %v, want MediaForEntity children %v", items, children)
+	for entity, want := range map[string]string{"series": "edition", "person": "parent"} {
+		children, err := f.st.MediaForEntity(ctx, store.EntityID(entity), store.LibraryFilter{AllLibraries: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(children) != 1 || children[0].ID != f.media["edition"] {
+			t.Fatalf("MediaForEntity(%s) = %v, want only the edition", entity, children)
+		}
+		items := graphData[[]SourceItem](t, f.handler,
+			`query($entity:String!) { sourceItems(kind:"entity-media", entityID:$entity) { id title } }`, map[string]any{"entity": entity}, "sourceItems")
+		if len(items) != 1 || items[0].ID != string(f.media[want]) {
+			t.Fatalf("%s Source = %v, want %s", entity, items, want)
+		}
+		page := graphData[[]SourceItem](t, f.handler,
+			`query($entity:String!) { mediaForEntity(entityID:$entity) { id title } }`, map[string]any{"entity": entity}, "mediaForEntity")
+		if len(page) != 1 || page[0].ID != string(f.media[want]) {
+			t.Fatalf("%s page = %v, want %s", entity, page, want)
+		}
 	}
 }
 

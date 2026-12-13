@@ -4832,8 +4832,9 @@ func allItemsSelection(visible []LibraryID, source SourceQuery, certClause strin
 }
 
 // allItemsLibrarySelection is allItemsSelection over the Media of libraries,
-// a subset of visible. Entity filters and roll-ups still read every visible
-// Library, so a split selection is only valid where no roll-up applies.
+// a subset of visible. Entity filters, the edition fold and roll-ups still
+// read every visible Library, so a split selection is only valid where no
+// roll-up applies.
 func allItemsLibrarySelection(libraries, visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
 	placeholders := make([]string, len(libraries))
 	args := make([]any, 0, len(libraries))
@@ -4849,11 +4850,24 @@ func allItemsLibrarySelection(libraries, visible []LibraryID, source SourceQuery
 	entityClause, entityArgs := entityRelationFilterSQL(source.EntityFilter, visible, false)
 	args = append(args, entityArgs...)
 	args = append(args, certArgs...)
+	// One card per edition group (CORE-2475). Filters run before the fold:
+	// the representative is chosen among the matching Media of every listed
+	// Library, so a group shows when any cut matches and one-Library arms
+	// agree. The unary + keeps the fold's Media lookups on the primary key,
+	// off the title index the selection streams.
+	for _, id := range visible {
+		args = append(args, id)
+	}
+	args = append(args, filterArgs...)
+	args = append(args, entityArgs...)
+	args = append(args, certArgs...)
+	editionFold := ` AND m.id NOT IN (` + editionFoldHiddenSQL(`+m.library_id IN (`+sqlPlaceholders(len(visible))+`)
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+filterClause+entityClause+certClause) + `)`
 	matched := `
 		SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds
 		FROM media m
 		WHERE m.library_id IN (` + strings.Join(placeholders, ", ") + `)
-		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause
+		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause + editionFold
 	if rollUp := source.RollUp; rollUpApplies(rollUp) {
 		statement, rollUpArgs := containerRollUpSQL(matched, rollUp, placeholders, visible)
 		return statement, append(args, rollUpArgs...), nil

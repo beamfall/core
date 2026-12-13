@@ -7589,7 +7589,7 @@ func entityInfo(entity store.Entity, kind plugin.EntityKind) EntityInfo {
 }
 
 // mediaForEntity resolves the Media items related to one Entity — the
-// detail-page item list. Reveal-filtered twice over: the Entity must be
+// detail-page item list, one card per edition group outside containers. Reveal-filtered twice over: the Entity must be
 // visible to the session, and each related item's Library is filtered again.
 // With rollUp, held Media are listed as their outermost containers
 // (rollUpContainers, CORE-3058).
@@ -7598,7 +7598,9 @@ func (h *Handler) mediaForEntity(ctx context.Context, scope auth.Scope, req requ
 	if entityID == "" {
 		return nil, clientError("entityID is required")
 	}
-	items, err := h.store.MediaForEntity(ctx, store.EntityID(entityID), scope.LibraryFilter())
+	// A person or category page folds edition groups to one card; a
+	// container lists every member (CORE-2475).
+	items, err := h.store.MediaForEntityPage(ctx, store.EntityID(entityID), scope.LibraryFilter())
 	if err != nil {
 		return nil, clientError("unknown entity")
 	}
