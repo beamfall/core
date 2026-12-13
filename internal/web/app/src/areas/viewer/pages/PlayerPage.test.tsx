@@ -1909,8 +1909,15 @@ describe("PlayerPage server Play Queue", () => {
     writePlayModes({ ...DEFAULT_PLAY_MODES, repeat: "one" });
     try {
       renderQueue();
-      await screen.findByRole("heading", { name: "B" });
-      playAudibly(stageVideo());
+      await waitFor(() => expect(playingID()).toBe(b.id));
+      const video = stageVideo();
+      playAudibly(video);
+      // The last seconds of B would bring up the card with repeat off.
+      Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+      video.currentTime = 195;
+      act(() => {
+        video.dispatchEvent(new Event("timeupdate"));
+      });
       // The item replays, so no card names the queue's next item; with repeat
       // off the tests around this one show it.
       await act(async () => {
@@ -2088,6 +2095,8 @@ describe("PlayerPage server Play Queue", () => {
   it("shows the initial queue read failure and retry while docked (CORE-2852)", async () => {
     readQueue.mockRejectedValueOnce(new Error("network"));
     renderQueue(b.id, c.id, "?playQueue=profile-a", true);
+    expect(await screen.findByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueReadFailed);
+    await act(async () => go("/search"));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(STRINGS.en.musicQueueReadFailed);
     fireEvent.click(within(alert).getByRole("button", { name: STRINGS.en.tryAgain }));

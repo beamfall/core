@@ -6,7 +6,6 @@ import { decodable, decodedSound, heardTime } from "../useGaplessAudio";
 import { engineFor } from "../usePlayer";
 import { type AudioFrame, easeFrame, LiveAnalysis, silentFrame } from "./analysis";
 import { loadArtwork } from "./artwork";
-import { HeardClock } from "./heardClock";
 import { lagBounds, lagHistory, recordLag } from "./limiter";
 import { loadOscillux } from "./oscillux";
 import { MAX_SIDE, Renderer, sameFrame, TRACKED_BLACK } from "./renderer";
@@ -257,7 +256,6 @@ export function Visualizer({
     let frame = 0;
     let lastDrawn: number | null = null;
     let lastWall: number | null = null;
-    const heardClock = new HeardClock();
     // The step clock: the last tick's timestamp and the time owed to the next step.
     let lastTick: number | null = null;
     let due = 0;
@@ -540,14 +538,7 @@ export function Visualizer({
         const shownMs = lastWall === null ? 0 : Math.max(0, wall - lastWall);
         const [lagMs, recentLagMs] = lagBounds(lags, now);
         // The time heard, not the element's: a decoded track sounds while the element shadows it.
-        // Smoothed: the audio clock steps in render quanta, which judders beat-driven motion.
-        const heard = heardClock.update(
-          heardTime(video, trackRef.current),
-          wall,
-          video.playbackRate || 1,
-          video.paused,
-          trackRef.current,
-        );
+        const heard = heardTime(video, trackRef.current);
         const target = listen(video, heard) ?? silent;
         let tau = 0;
         if (target === silent) arrived = Number.POSITIVE_INFINITY;
