@@ -2694,3 +2694,52 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   opacity: 0.6;
   cursor: progress;
 }
+
+/* --- Brief playback-info overlay at start (CORE-4551): non-interactive
+   summary top-left inside the stage for 3s when video playback begins. --- */
+.bf-playback-info-overlay {
+  position: absolute;
+  top: clamp(56px, 8vh, 76px);
+  left: clamp(16px, 4vw, 40px);
+  z-index: 5;
+  max-width: min(480px, calc(100% - 32px));
+  padding: 6px 12px;
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 12%, transparent);
+  border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--scrim) 78%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 12px 32px color-mix(in oklab, var(--shadow-color) 45%, transparent);
+  color: var(--on-scrim);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  animation: bf-playback-info-in 180ms var(--ease-standard);
+}
+
+.bf-transport > .bf-playback-info-overlay {
+  pointer-events: none;
+}
+
+@keyframes bf-playback-info-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-playback-info-overlay {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .bf-playback-info-overlay {
+    background: var(--scrim);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

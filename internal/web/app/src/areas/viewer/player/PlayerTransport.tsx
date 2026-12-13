@@ -1,5 +1,6 @@
 import type Hls from "hls.js";
 import {
+  Activity,
   AudioLines,
   Captions,
   ChevronRight,
@@ -77,6 +78,11 @@ import { listenerMuted, setListenerMuted } from "./listenerMute";
 import { MusicQueuePanel } from "./MusicQueuePanel";
 import { NeighbourTip } from "./NeighbourTip";
 import type { RepeatMode } from "./nowPlaying";
+import { PlaybackInfoOverlay, usePlaybackInfoOverlay } from "./PlaybackStartOverlay";
+import {
+  loadPlaybackInfoOverlayEnabled,
+  savePlaybackInfoOverlayEnabled,
+} from "./playbackInfoOverlay";
 import { savePlayerVolume } from "./playerVolume";
 import { ShortcutHelpOverlay } from "./ShortcutHelpOverlay";
 import { SubtitleStylePanel } from "./SubtitleStylePanel";
@@ -439,6 +445,12 @@ export function PlayerTransport({
   });
   // Audio-only items have nothing to line the sound up with.
   const audioSyncAvailable = state.info?.mediaClass !== "audio";
+  const [infoOverlayEnabled, setInfoOverlayEnabled] = useState(loadPlaybackInfoOverlayEnabled);
+  const playbackInfoOverlay = usePlaybackInfoOverlay({
+    videoRef,
+    info: state.info,
+    enabled: infoOverlayEnabled,
+  });
 
   const renegotiate = useCallback(
     () => onRenegotiate?.({ paused: videoRef.current?.paused === true }),
@@ -1482,6 +1494,27 @@ export function PlayerTransport({
                     </NativeSelect>
                   </label>
                 )}
+                {state.info?.mediaClass !== "audio" && (
+                  <label className="bf-settings-row">
+                    <span aria-hidden="true" className="bf-settings-tile">
+                      <Activity />
+                    </span>
+                    <span className="bf-settings-label">{t("playbackInfoSetting")}</span>
+                    <NativeSelect
+                      aria-label={t("playbackInfoSetting")}
+                      className="bf-settings-select"
+                      value={infoOverlayEnabled ? "on" : "off"}
+                      onValueChange={(value) => {
+                        const next = value !== "off";
+                        setInfoOverlayEnabled(next);
+                        savePlaybackInfoOverlayEnabled(next);
+                      }}
+                    >
+                      <option value="on">{t("playbackInfoOn")}</option>
+                      <option value="off">{t("playbackInfoOff")}</option>
+                    </NativeSelect>
+                  </label>
+                )}
                 <InfoOverlay
                   mediaTitle={mediaTitle}
                   mediaID={mediaID}
@@ -1495,6 +1528,21 @@ export function PlayerTransport({
                   open={openKey === "info"}
                   onOpenChange={(open) => setOpen("info", open)}
                 />
+                {onRenegotiate && (
+                  <button
+                    type="button"
+                    className="bf-settings-row"
+                    onClick={() => {
+                      closeSettings(true);
+                      renegotiate();
+                    }}
+                  >
+                    <span aria-hidden="true" className="bf-settings-tile">
+                      <RotateCw />
+                    </span>
+                    <span className="bf-settings-label">{t("reloadStream")}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1570,6 +1618,9 @@ export function PlayerTransport({
           onClose={() => setSubtitleSearchOpen(false)}
           onDownloaded={renegotiate}
         />
+      )}
+      {playbackInfoOverlay.visible && (
+        <PlaybackInfoOverlay summary={playbackInfoOverlay.summary} stageRef={stageRef} />
       )}
       {showChaptersDrawerButton &&
         chaptersDrawerOpen &&
