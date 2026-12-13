@@ -966,7 +966,7 @@ describe("MediaDetailPage", () => {
     ]);
     await act(async () => {});
 
-    const filled = container.querySelectorAll(".bg-primary");
+    const filled = container.querySelectorAll(".bg-primary-action");
     expect(filled).toHaveLength(1);
     expect(filled[0]).toBe(screen.getByRole("button", { name: "Resume Server title" }));
     expect(filled[0]).toHaveClass("h-11");
@@ -988,7 +988,7 @@ describe("MediaDetailPage", () => {
     await act(async () => {});
     const together = screen.getByRole("button", { name: "Watch Server title together" });
     expect(together).toHaveClass("h-11");
-    expect(container.querySelectorAll(".bg-primary")).toHaveLength(1);
+    expect(container.querySelectorAll(".bg-primary-action")).toHaveLength(1);
   });
 
   it("starts over from the beginning with ?t=0 only when a position is known", async () => {
@@ -1171,7 +1171,7 @@ describe("MediaDetailPage", () => {
       "true",
     );
     // Play stays the one accent-filled action.
-    expect(document.querySelectorAll(".bg-primary")).toHaveLength(1);
+    expect(document.querySelectorAll(".bg-primary-action")).toHaveLength(1);
   });
 
   it("offers Add to playlist and Copy link from the More menu (CORE-2436)", async () => {

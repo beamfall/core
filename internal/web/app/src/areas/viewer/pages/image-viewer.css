@@ -112,7 +112,7 @@
   justify-content: center;
   width: 100%;
   height: 100%;
-  transition: transform 160ms ease-out;
+  transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .bf-image-viewer-frame img {

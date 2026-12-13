@@ -157,7 +157,7 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
               />
               {/* Signing out forgets this browser (CORE-1608): say so before
                   the click, not after. */}
-              <p id={signOutHintId} className="m-0 px-2.5 pb-1 text-xs text-muted-foreground">
+              <p id={signOutHintId} className="m-0 pr-2.5 pb-1 pl-10 text-xs text-muted-foreground">
                 {t("signOutHint")}
               </p>
             </>

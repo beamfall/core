@@ -28,10 +28,10 @@
   gap: 18px;
   min-height: 60px;
   padding: 10px 24px;
-  background: color-mix(in oklch, var(--bg-root) 86%, transparent);
+  /* Opaque: a translucent header let the hero title show through the Viewer/Console tabs,
+   * so their contrast depended on whatever scrolled underneath (CORE-4511). */
+  background: var(--bg-root);
   border-bottom: 1px solid var(--border-subtle);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 
 .bf-brand {
@@ -790,10 +790,8 @@
   z-index: 41;
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
     env(safe-area-inset-left, 0px);
-  background: color-mix(in oklch, var(--bg-root) 92%, transparent);
+  background: var(--bg-root);
   border-top: 1px solid var(--border-subtle);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 
 .bf-tab-list {
@@ -1000,9 +998,8 @@
   padding: 8px;
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
-  background: color-mix(in oklch, var(--bg-surface) 92%, transparent);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  /* Opaque raised surface: page text bled through the translucent menu (CORE-4511). */
+  background: var(--bg-raised);
   box-shadow:
     0 18px 48px color-mix(in oklab, var(--shadow-color) 45%, transparent),
     inset 0 1px 0 color-mix(in oklab, var(--text) 6%, transparent);
@@ -1993,8 +1990,8 @@
   opacity: 1;
 }
 
-/* One-click Play on a poster card (CORE-2826): the accent twin of the More
- * trigger, just inside it, shown on the same hover and focus. */
+/* One-click Play on a poster card (CORE-2826): the white twin of the More
+ * trigger, just inside it, shown on the same hover and focus (CORE-4511). */
 [data-register="viewer"] .bf-card-quickplay {
   position: absolute;
   top: 6px;
@@ -2008,8 +2005,8 @@
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--on-scrim);
+  color: var(--scrim);
   cursor: pointer;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-standard);
@@ -3476,7 +3473,6 @@
   font-size: clamp(18px, 1.6vw + 8px, 26px);
   line-height: 1.2;
   font-weight: 600;
-  letter-spacing: -0.012em;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--on-scrim);
@@ -4025,17 +4021,18 @@
   }
 }
 
-/* The play/pause control is the transport's primary action (accent). */
+/* The play/pause control is the transport's primary action: white on the dark stage, with
+ * gold kept for focus and live state (CORE-4511). */
 .bf-control.is-primary {
   min-width: 56px;
   border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--on-scrim);
+  color: var(--scrim);
   font-weight: 600;
 }
 
 .bf-control.is-primary:hover {
-  background: color-mix(in oklab, var(--accent) 80%, var(--scrim));
+  background: color-mix(in oklab, var(--on-scrim) 84%, var(--scrim));
 }
 
 /* Transport buttons (CORE-1141): a 44px touch box with no resting chrome;
@@ -4145,7 +4142,6 @@
   padding-top: 1px;
   font-size: 9px;
   font-weight: 750;
-  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -4156,24 +4152,24 @@
   width: 52px;
   min-width: 52px;
   min-height: 52px;
-  color: var(--accent-ink);
+  color: var(--scrim);
 }
 
 .bf-transport .bf-control.is-primary::before,
 .bf-transport .bf-control.is-primary:hover:not(:disabled)::before,
 .bf-transport .bf-control.is-primary:focus-visible::before {
   inset: 2px;
-  background: var(--accent);
+  background: var(--on-scrim);
   box-shadow: none;
   scale: 1;
 }
 
 .bf-transport .bf-control.is-primary:hover:not(:disabled) {
-  color: var(--accent-ink);
+  color: var(--scrim);
 }
 
 .bf-transport .bf-control.is-primary:hover:not(:disabled)::before {
-  background: color-mix(in oklab, var(--accent) 88%, var(--on-scrim));
+  background: color-mix(in oklab, var(--on-scrim) 84%, var(--scrim));
 }
 
 .bf-transport .bf-control.is-primary svg {
@@ -5129,7 +5125,6 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   margin: 0;
   font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.02em;
   line-height: 26px;
 }
 

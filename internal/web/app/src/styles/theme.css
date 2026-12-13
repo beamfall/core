@@ -85,6 +85,10 @@
    * keeps it at 3:1 or more on every surface step in both schemes, raised included. */
   --border-control: color-mix(in oklab, var(--border-strong) 80%, var(--text-muted));
   --border-control-hover: var(--text-muted);
+  /* The one primary action per screen is a high-contrast neutral fill (white on the dark
+   * scheme, ink on the light one). Gold stays for focus, selection and live state (CORE-4511). */
+  --action-fill: var(--text);
+  --action-ink: var(--bg-root);
   --control-bg: color-mix(in oklab, var(--bg-raised) 60%, transparent);
   --control-bg-hover: var(--bg-raised);
 }
@@ -94,11 +98,13 @@
   --scrim: var(--theme-dark-bg-root);
   --on-scrim: var(--theme-dark-text);
   --on-scrim-muted: var(--theme-dark-text-muted);
+  --scrim-raised: var(--theme-dark-bg-raised);
   --shadow-color: var(--theme-dark-bg-root);
 
   --radius-card: var(--radius-panel);
   --duration-fast: var(--motion-fast);
   --duration-normal: var(--motion-normal);
-  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  /* One standard curve: the token release's settle easing (CORE-4511). */
+  --ease-standard: var(--ease-settle);
   --ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
 }

@@ -424,7 +424,7 @@ describe("EntityPage container lockup", () => {
     const { container: root } = renderEntity();
     await act(async () => {});
 
-    const filled = root.querySelectorAll(".bg-primary");
+    const filled = root.querySelectorAll(".bg-primary-action");
     expect(filled).toHaveLength(1);
     const resume = screen.getByRole("button", { name: "Resume Second part" });
     expect(filled[0]).toBe(resume);
@@ -450,7 +450,7 @@ describe("EntityPage container lockup", () => {
     ]);
     const { container: root } = renderEntity();
     await act(async () => {});
-    const primary = root.querySelector(".bg-primary");
+    const primary = root.querySelector(".bg-primary-action");
     expect(primary).toHaveAccessibleName("Play Third part");
     expect(primary).toHaveTextContent("Play");
   });
@@ -464,7 +464,7 @@ describe("EntityPage container lockup", () => {
     ]);
     const { container: root, unmount } = renderEntity();
     await act(async () => {});
-    const primary = root.querySelector(".bg-primary");
+    const primary = root.querySelector(".bg-primary-action");
     expect(primary).toHaveTextContent(/^Play S1 E3$/);
     expect(primary).toHaveAccessibleName("Play S1 E3, Third part");
     unmount();
@@ -473,7 +473,7 @@ describe("EntityPage container lockup", () => {
     // with the visible label (CORE-2826).
     const { container: deRoot, unmount: unmountDe } = renderEntity(undefined, "de");
     await act(async () => {});
-    const dePrimary = deRoot.querySelector(".bg-primary");
+    const dePrimary = deRoot.querySelector(".bg-primary-action");
     expect(dePrimary).toHaveTextContent(/^S1 E3 abspielen$/);
     expect(dePrimary).toHaveAccessibleName("S1 E3 abspielen, Third part");
     unmountDe();
@@ -481,7 +481,7 @@ describe("EntityPage container lockup", () => {
     vi.mocked(fetchMediaForEntity).mockResolvedValue([{ ...children[1], subtitle: "S1 · E2" }]);
     const resumed = renderEntity();
     await act(async () => {});
-    const resume = resumed.container.querySelector(".bg-primary");
+    const resume = resumed.container.querySelector(".bg-primary-action");
     expect(resume).toHaveTextContent(/^Resume S1 E2$/);
     expect(resume).toHaveAccessibleName("Resume S1 E2, Second part");
   });
@@ -559,7 +559,7 @@ describe("EntityPage container lockup", () => {
 
     expect(fetchMediaForEntity).toHaveBeenCalledWith("b2", expect.any(AbortSignal));
     expect(fetchMediaForEntity).not.toHaveBeenCalledWith("top", expect.any(AbortSignal));
-    expect(root.querySelectorAll(".bg-primary")).toHaveLength(1);
+    expect(root.querySelectorAll(".bg-primary-action")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Resume Second part" }));
     const player = screen.getByRole("status", { name: "player" }).textContent ?? "";
     const state = JSON.parse(player.slice(3));
@@ -571,7 +571,7 @@ describe("EntityPage container lockup", () => {
     vi.mocked(fetchMediaForEntity).mockResolvedValue([]);
     const { container: root } = renderEntity();
     await act(async () => {});
-    expect(root.querySelectorAll(".bg-primary")).toHaveLength(0);
+    expect(root.querySelectorAll(".bg-primary-action")).toHaveLength(0);
   });
 });
 
@@ -1009,7 +1009,7 @@ describe("EntityPage audio container order", () => {
     expect(fetchMediaRows).toHaveBeenCalledWith(["d2t1", "d1t1", "d1t2"], expect.any(AbortSignal), {
       positions: true,
     });
-    const primary = root.querySelector(".bg-primary") as HTMLElement;
+    const primary = root.querySelector(".bg-primary-action") as HTMLElement;
     expect(primary).toHaveAccessibleName("Play First Disc Opener");
     fireEvent.click(primary);
     expect(playerState()).toEqual({ mediaId: "d1t1", queue: ["d1t1", "d1t2", "d2t1"] });
@@ -1086,7 +1086,7 @@ describe("EntityPage audio container order", () => {
     vi.mocked(fetchMediaRows).mockReturnValue(new Promise(() => {}));
     const { container: root } = renderEntity();
     await act(async () => {});
-    expect(root.querySelector(".bg-primary")).toBeNull();
+    expect(root.querySelector(".bg-primary-action")).toBeNull();
     expect(fetchMediaForEntity).toHaveBeenCalledTimes(1);
   });
 });
