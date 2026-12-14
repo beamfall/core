@@ -57,35 +57,54 @@ func migrateLegacyPluginIDs(ctx context.Context, db *sql.DB, now time.Time) erro
 		{`UPDATE OR IGNORE profile_player_spec_override SET plugin_id = ? WHERE plugin_id = ?`, `DELETE FROM profile_player_spec_override WHERE plugin_id = ?`},
 	}
 
+	var changed int64
 	for legacy, canonical := range legacyPluginIDAliases {
 		for _, stmt := range directUpdateStmts {
-			if _, err := tx.ExecContext(ctx, stmt, canonical, legacy); err != nil {
+			res, err := tx.ExecContext(ctx, stmt, canonical, legacy)
+			if err != nil {
 				return fmt.Errorf("migrate plugin_id %s -> %s (%s): %w", legacy, canonical, stmt, err)
 			}
+			n, _ := res.RowsAffected()
+			changed += n
 		}
 		for _, pair := range uniqueKeyPairs {
-			if _, err := tx.ExecContext(ctx, pair[0], canonical, legacy); err != nil {
+			res, err := tx.ExecContext(ctx, pair[0], canonical, legacy)
+			if err != nil {
 				return fmt.Errorf("migrate plugin_id %s -> %s (%s): %w", legacy, canonical, pair[0], err)
 			}
-			if _, err := tx.ExecContext(ctx, pair[1], legacy); err != nil {
+			n, _ := res.RowsAffected()
+			changed += n
+			res, err = tx.ExecContext(ctx, pair[1], legacy)
+			if err != nil {
 				return fmt.Errorf("cleanup plugin_id %s (%s): %w", legacy, pair[1], err)
 			}
+			n, _ = res.RowsAffected()
+			changed += n
 		}
 		oldPrefix := pluginConfigPrefix + legacy + "."
 		newPrefix := pluginConfigPrefix + canonical + "."
-		if _, err := tx.ExecContext(ctx, `
+		res, err := tx.ExecContext(ctx, `
 			UPDATE OR IGNORE server_config
 			SET key = ? || substr(key, ?)
 			WHERE key LIKE ?`,
 			newPrefix, len(oldPrefix)+1, oldPrefix+"%",
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("migrate server_config prefix %s -> %s: %w", oldPrefix, newPrefix, err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key LIKE ?`, oldPrefix+"%"); err != nil {
+		n, _ := res.RowsAffected()
+		changed += n
+		res, err = tx.ExecContext(ctx, `DELETE FROM server_config WHERE key LIKE ?`, oldPrefix+"%")
+		if err != nil {
 			return fmt.Errorf("cleanup server_config prefix %s: %w", oldPrefix, err)
 		}
+		n, _ = res.RowsAffected()
+		changed += n
 	}
 
+	if changed == 0 {
+		return nil
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO server_config(key, value, updated_at_ms)
 		VALUES (?, '1', ?)
