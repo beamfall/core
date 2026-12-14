@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/store"
@@ -22,6 +23,36 @@ func TestPlannedFixMatchRefusesWriterThatRacesPastThePlanCheck(t *testing.T) {
 		"field lock edit": func(ctx context.Context, st *store.Store) error {
 			_, err := st.SetMediaFieldLock(ctx, "media-alpha", "summary", true, filter)
 			return err
+		},
+		"manual locked field value edit": func(ctx context.Context, st *store.Store) error {
+			edited := "Edited Locked Title"
+			return st.UpdateMediaMetadata(ctx, "media-alpha", store.MediaMetadata{Title: &edited, Source: store.MutationSourceManual})
+		},
+		"artwork lock edit": func(ctx context.Context, st *store.Store) error {
+			_, err := st.SetMediaFieldLock(ctx, "media-alpha", store.ArtworkLockField("poster"), true, filter)
+			return err
+		},
+		"manual relation lock set": func(ctx context.Context, st *store.Store) error {
+			if err := st.UpsertEntity(ctx, store.Entity{ID: "entity-race-rel", LibraryID: "library-local", Kind: "widget", Title: "Race Relation"}); err != nil {
+				return err
+			}
+			_, err := st.SetOperatorMediaRelation(ctx, store.EntityRelation{
+				FromEntityID: "entity-race-rel", Name: "member", ToMediaID: "media-alpha",
+			}, store.Entity{}, filter, store.ActivityEntry{
+				OperationID: "race-rel-op", ProfileID: "profile-default", OccurredAt: time.Now(),
+			})
+			return err
+		},
+		"local relation apply": func(ctx context.Context, st *store.Store) error {
+			if err := st.UpsertEntity(ctx, store.Entity{ID: "entity-race-local", LibraryID: "library-local", Kind: "widget", Title: "Race Local"}); err != nil {
+				return err
+			}
+			return st.ApplyLocalMetadata(ctx, "media-alpha", store.LocalMetadata{
+				Relations:      []store.EntityRelation{{FromEntityID: "entity-race-local", Name: "cast", ToMediaID: "media-alpha"}},
+				OwnedRelations: []store.WrittenRelation{{Kind: "widget", Name: "cast"}},
+				SignatureField: "sidecar-signature",
+				Signature:      "race-sig",
+			})
 		},
 		"operator ordinal clear": func(ctx context.Context, st *store.Store) error {
 			_, err := st.ClearMediaOrdinal(ctx, "media-alpha")
@@ -47,6 +78,12 @@ func TestPlannedFixMatchRefusesWriterThatRacesPastThePlanCheck(t *testing.T) {
 				Provenance: store.MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "cand-1"},
 			}); err != nil {
 				t.Fatalf("seed prior match: %v", err)
+			}
+			if name == "manual locked field value edit" {
+				manualTitle := "Initial Locked Title"
+				if err := st.UpdateMediaMetadata(ctx, "media-alpha", store.MediaMetadata{Title: &manualTitle, Source: store.MutationSourceManual}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			service := identify.NewService(scraperEngine{}, twoScraperBundles(), st)
 			req := identify.FixMatchRequest{

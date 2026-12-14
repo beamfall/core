@@ -700,7 +700,8 @@ func (s *Store) MediaHasCuratedFields(ctx context.Context, id MediaID) (bool, er
 // value whose recorded provenance is the identification tier goes; a manual,
 // local or scanned value stays. The cleared field's provenance row goes with
 // it, so a later scan can fill the field again.
-func retractIdentificationFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit) error {
+func retractIdentificationFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, commit IdentificationCommit) (int, error) {
+	retracted := 0
 	builtins := []struct {
 		field, clear string
 		absent       bool
@@ -714,17 +715,18 @@ func retractIdentificationFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, 
 		}
 		source, err := fieldProvenanceTx(ctx, tx, id, b.field)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if source != MutationSourceOperator {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, b.clear, id); err != nil {
-			return err
+			return 0, err
 		}
 		if err := deleteFieldProvenanceTx(ctx, tx, id, b.field); err != nil {
-			return err
+			return 0, err
 		}
+		retracted++
 	}
 	keep := make(map[string]bool, len(commit.Fields)+len(lockableFields))
 	for _, field := range commit.Fields {
@@ -736,34 +738,35 @@ func retractIdentificationFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, 
 	rows, err := tx.QueryContext(ctx,
 		"SELECT field FROM media_field_provenance WHERE media_id = ? AND source = ? ORDER BY field", id, MutationSourceOperator)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var stale []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			_ = rows.Close()
-			return err
+			return 0, err
 		}
 		if !keep[name] {
 			stale = append(stale, name)
 		}
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return 0, err
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	for _, name := range stale {
 		if err := deleteMediaFieldValueTx(ctx, tx, id, name); err != nil {
-			return err
+			return 0, err
 		}
 		if err := deleteFieldProvenanceTx(ctx, tx, id, name); err != nil {
-			return err
+			return 0, err
 		}
+		retracted++
 	}
-	return nil
+	return retracted, nil
 }
 
 func deleteFieldProvenanceTx(ctx context.Context, tx *sql.Tx, id MediaID, field string) error {

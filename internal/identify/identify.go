@@ -644,10 +644,24 @@ func (s *Service) Apply(ctx context.Context, mediaID store.MediaID, pluginID, sc
 // It commits only the identification; the match pin, queue resolution and
 // fix-match audit belong to ApplyFixMatchRequest.
 func (s *Service) ApplyFixMatch(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, clearLocks []string, ordinal *store.MediaOrdinal, actor store.ProfileID) error {
-	return s.applyFixMatch(ctx, FixMatchRequest{
+	_, err := s.applyFixMatch(ctx, FixMatchRequest{
 		MediaID: mediaID, PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID,
 		ClearLocks: clearLocks, Ordinal: ordinal, Actor: actor,
 	}, false)
+	return err
+}
+
+// IsArtworkLocked reports whether a Media item's artwork slot carries a local
+// or sidecar lock marker on disk.
+func (s *Service) IsArtworkLocked(mediaID store.MediaID, slot string) bool {
+	locks, ok := s.artwork.(sidecarLockReader)
+	return ok && locks.IsArtworkLocked(mediaID, slot)
+}
+
+// ArtworkRevertService wraps a Fix Match catalog commit in the artwork file
+// revert journal for each cleared slot.
+type ArtworkRevertService interface {
+	WithArtworkRevert(context.Context, store.MediaID, store.LibraryID, string, func(context.Context, func() (string, error)) error) error
 }
 
 // FixMatchRequest is one operator Fix Match. RequestID makes a retry replay
@@ -663,16 +677,36 @@ type FixMatchRequest struct {
 	MediaID                          store.MediaID
 	PluginID, ScraperID, CandidateID string
 	ClearLocks                       []string
+	KeepLocks                        []string
+	HasKeepLocks                     bool
 	Ordinal                          *store.MediaOrdinal
 	Actor                            store.ProfileID
 	Filter                           store.LibraryFilter
 	PlanToken                        string
 	CheckPlan                        func(context.Context) (expectState string, err error)
+	ApplyPlan                        func(context.Context, *FixMatchRequest) (expectState string, err error)
+	ArtworkReverter                  ArtworkRevertService
 	expectState                      string
+	resolvedPlan                     bool
+	resolvedClearFieldLocks          []string
+	resolvedClearLocalLocks          []string
+	resolvedClearRelations           []store.MediaRelationLink
+	resolvedClearArtworkSlots        []string
 	// RelationLock, with an Ordinal that names a Parent, operator-locks the
 	// one-cardinality Media relations the scraper hydrated (CORE-3814): the
 	// operator chose that parent row, so rehydration must not move them.
 	RelationLock *RelationLock
+}
+
+// SetResolvedClears records the split lock/relation/artwork clear targets
+// resolved from a Fix Match plan without mutating ClearLocks (which keeps the
+// immutable client intent digest stable across replays).
+func (r *FixMatchRequest) SetResolvedClears(fieldLocks, localLocks []string, relations []store.MediaRelationLink, artworkSlots []string) {
+	r.resolvedPlan = true
+	r.resolvedClearFieldLocks = fieldLocks
+	r.resolvedClearLocalLocks = localLocks
+	r.resolvedClearRelations = relations
+	r.resolvedClearArtworkSlots = artworkSlots
 }
 
 // RelationLock is the audit entry and write filter for the operator locks a
@@ -748,41 +782,58 @@ type fixMatchCommitter interface {
 // Match atomically, the metadata, pin, queue resolution and audit revision
 // land together and a replayed RequestID commits nothing new.
 func (s *Service) ApplyFixMatchRequest(ctx context.Context, req FixMatchRequest) error {
+	_, err := s.ApplyFixMatchRequestReceipt(ctx, req)
+	return err
+}
+
+// ApplyFixMatchRequestReceipt applies a Fix Match and returns its receipt,
+// including whether an earlier commit with the same RequestID was replayed.
+func (s *Service) ApplyFixMatchRequestReceipt(ctx context.Context, req FixMatchRequest) (store.IdentificationReceipt, error) {
 	if _, ok := s.store.(fixMatchCommitter); !ok {
-		return errors.New("identify: Fix Match commit store unavailable")
+		return store.IdentificationReceipt{}, errors.New("identify: Fix Match commit store unavailable")
 	}
 	return s.applyFixMatch(ctx, req, true)
 }
 
-func (s *Service) applyFixMatch(ctx context.Context, req FixMatchRequest, atomic bool) error {
+func (s *Service) applyFixMatch(ctx context.Context, req FixMatchRequest, atomic bool) (store.IdentificationReceipt, error) {
 	mediaID, pluginID, scraperID, candidateID := req.MediaID, req.PluginID, req.ScraperID, req.CandidateID
 	if mediaID == "" {
-		return errors.New("identify: media ID is required")
+		return store.IdentificationReceipt{}, errors.New("identify: media ID is required")
 	}
 	if strings.TrimSpace(candidateID) == "" {
-		return errors.New("identify: candidate ID is required")
+		return store.IdentificationReceipt{}, errors.New("identify: candidate ID is required")
 	}
-	clearLocks, ordinal, actor := req.ClearLocks, req.Ordinal, req.Actor
+	ordinal, actor := req.Ordinal, req.Actor
 	unlock := s.writes.lock(mediaID)
 	defer unlock()
-	if replayed, disposition, err := s.replayCommittedFixMatch(ctx, req); err != nil {
-		return err
-	} else if replayed {
+	if receipt, disposition, err := s.replayCommittedFixMatch(ctx, req); err != nil {
+		return store.IdentificationReceipt{}, err
+	} else if receipt.Replayed {
 		slog.Info("identify: fixed match", "operatorOrdinal", disposition, "replayed", true)
-		return nil
+		return receipt, nil
 	}
-	if req.CheckPlan != nil {
+	if req.ApplyPlan != nil {
+		state, err := req.ApplyPlan(ctx, &req)
+		if err != nil {
+			return store.IdentificationReceipt{}, err
+		}
+		req.expectState = state
+	} else if req.CheckPlan != nil {
 		state, err := req.CheckPlan(ctx)
 		if err != nil {
-			return err
+			return store.IdentificationReceipt{}, err
 		}
 		req.expectState = state
 	}
-	clearOrdinal, err := s.shouldClearOrdinal(ctx, mediaID, candidateID, clearLocks, ordinal)
+	clearOrdinal, err := s.shouldClearOrdinal(ctx, mediaID, candidateID, req.ClearLocks, ordinal)
 	if err != nil {
-		return err
+		return store.IdentificationReceipt{}, err
 	}
-	locks := slices.DeleteFunc(slices.Clone(clearLocks), func(field string) bool {
+	rawLocks := req.ClearLocks
+	if req.resolvedPlan {
+		rawLocks = req.resolvedClearFieldLocks
+	}
+	locks := slices.DeleteFunc(slices.Clone(rawLocks), func(field string) bool {
 		return field == store.MediaOrdinalLockField
 	})
 	edit := store.MediaMetadata{
@@ -792,8 +843,9 @@ func (s *Service) applyFixMatch(ctx context.Context, req FixMatchRequest, atomic
 	if atomic {
 		fix = &req
 	}
-	if err := s.applyCommit(ctx, mediaID, pluginID, scraperID, candidateID, edit, fix); err != nil {
-		return err
+	receipt, err := s.applyCommit(ctx, mediaID, pluginID, scraperID, candidateID, edit, fix)
+	if err != nil {
+		return store.IdentificationReceipt{}, err
 	}
 	disposition := "kept"
 	if ordinal != nil {
@@ -802,7 +854,7 @@ func (s *Service) applyFixMatch(ctx context.Context, req FixMatchRequest, atomic
 		disposition = "cleared"
 	}
 	slog.Info("identify: fixed match", "operatorOrdinal", disposition)
-	return nil
+	return receipt, nil
 }
 
 func (s *Service) shouldClearOrdinal(ctx context.Context, mediaID store.MediaID, candidateID string, clearLocks []string, ordinal *store.MediaOrdinal) (bool, error) {
@@ -829,6 +881,12 @@ type mediaVisibilityChecker interface {
 }
 
 func fixMatchIntentDigest(req FixMatchRequest) string {
+	var keepLocks []string
+	var hasKeepLocks bool
+	if req.PlanToken != "" || req.HasKeepLocks || len(req.KeepLocks) > 0 {
+		keepLocks = req.KeepLocks
+		hasKeepLocks = req.HasKeepLocks || len(req.KeepLocks) > 0
+	}
 	payload, _ := json.Marshal(struct {
 		MediaID       store.MediaID
 		PluginID      string
@@ -836,6 +894,8 @@ func fixMatchIntentDigest(req FixMatchRequest) string {
 		CandidateID   string
 		ClearLocks    []string
 		HasClearLocks bool
+		KeepLocks     []string `json:",omitempty"`
+		HasKeepLocks  bool     `json:",omitempty"`
 		Ordinal       *store.MediaOrdinal
 		Actor         store.ProfileID
 		// omitempty keeps an unplanned request's digest byte-identical to
@@ -848,6 +908,8 @@ func fixMatchIntentDigest(req FixMatchRequest) string {
 		CandidateID:   req.CandidateID,
 		ClearLocks:    req.ClearLocks,
 		HasClearLocks: req.ClearLocks != nil,
+		KeepLocks:     keepLocks,
+		HasKeepLocks:  hasKeepLocks,
 		Ordinal:       req.Ordinal,
 		Actor:         req.Actor,
 		PlanToken:     req.PlanToken,
@@ -860,21 +922,21 @@ func fixMatchIntentDigest(req FixMatchRequest) string {
 // operator's immutable intent before consulting the scraper, resuming only
 // persisted post-commit artwork actions so mutable provider changes never
 // turn an identical retry into an idempotency conflict.
-func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchRequest) (replayed bool, disposition string, err error) {
+func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchRequest) (receipt store.IdentificationReceipt, disposition string, err error) {
 	if req.RequestID == "" || req.MediaID == "" {
-		return false, "", nil
+		return store.IdentificationReceipt{}, "", nil
 	}
 	reader, ok := s.store.(identificationRevisionReader)
 	if !ok {
-		return false, "", nil
+		return store.IdentificationReceipt{}, "", nil
 	}
 	revisions, err := reader.MediaIdentificationRevisions(ctx, req.MediaID)
 	if err != nil {
 		// Let CommitFixMatch validate/report missing, sealed, or invisible Media.
-		return false, "", nil
+		return store.IdentificationReceipt{}, "", nil
 	}
 	if len(revisions) == 0 {
-		return false, "", nil
+		return store.IdentificationReceipt{}, "", nil
 	}
 	latestRev := revisions[len(revisions)-1].Revision
 	for _, rev := range revisions {
@@ -883,33 +945,33 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 		}
 		if checker, ok := s.store.(mediaVisibilityChecker); ok {
 			if _, err := checker.Media(ctx, req.MediaID, req.Filter); err != nil {
-				return false, "", err
+				return store.IdentificationReceipt{}, "", err
 			}
 		}
 		var audit store.FixMatchAudit
 		if err := json.Unmarshal([]byte(rev.DetailJSON), &audit); err != nil {
-			return false, "", store.ErrIdentificationRequestConflict
+			return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 		}
 		if rev.Kind != store.IdentificationKindFixMatch ||
 			rev.PluginID != req.PluginID || rev.ScraperID != req.ScraperID ||
 			rev.CandidateID != req.CandidateID || rev.ActorID != req.Actor {
-			return false, "", store.ErrIdentificationRequestConflict
+			return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 		}
 		wantDigest := fixMatchIntentDigest(req)
 		if audit.IntentDigest != "" {
 			if audit.IntentDigest != wantDigest {
-				return false, "", store.ErrIdentificationRequestConflict
+				return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 			}
 		} else {
-			if req.Ordinal != nil || req.ClearLocks != nil || audit.Ordinal == "set" || len(audit.ClearedLocks) != 0 {
-				return false, "", store.ErrIdentificationRequestConflict
+			if req.Ordinal != nil || req.ClearLocks != nil || req.PlanToken != "" || req.HasKeepLocks || audit.Ordinal == "set" || len(audit.ClearedLocks) != 0 {
+				return store.IdentificationReceipt{}, "", store.ErrIdentificationRequestConflict
 			}
 		}
 		if s.entities != nil && rev.Revision == latestRev {
 			if _, spec, specErr := s.spec(req.PluginID, req.ScraperID); specErr == nil && len(spec.EntityMaps) > 0 {
 				bundle, spec, result, _, lookupErr := s.lookup(ctx, req.PluginID, req.ScraperID, req.CandidateID, req.MediaID, audit.OperatorOrdinal, audit.Ordinal == "cleared")
 				if lookupErr != nil {
-					return false, "", lookupErr
+					return store.IdentificationReceipt{}, "", lookupErr
 				}
 				manual := s.effectiveOperatorOrdinal(ctx, req.MediaID, store.MediaMetadata{
 					OperatorOrdinal: audit.OperatorOrdinal,
@@ -917,17 +979,17 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 				})
 				links, err := s.applyEntities(ctx, req.MediaID, bundle, spec, result, manual)
 				if err != nil {
-					return false, "", err
+					return store.IdentificationReceipt{}, "", err
 				}
 				if err := s.lockAssignedRelations(ctx, req, audit.OperatorOrdinal, links); err != nil {
-					return false, "", err
+					return store.IdentificationReceipt{}, "", err
 				}
 			}
 		}
 		if actions, ok := s.artworkActions(); ok {
 			pending, err := actions.PendingArtworkActionsForMedia(ctx, req.MediaID)
 			if err != nil {
-				return false, "", err
+				return store.IdentificationReceipt{}, "", err
 			}
 			for _, action := range pending {
 				s.completeArtworkAction(ctx, actions, action)
@@ -937,9 +999,9 @@ func (s *Service) replayCommittedFixMatch(ctx context.Context, req FixMatchReque
 		if disposition == "" {
 			disposition = "kept"
 		}
-		return true, disposition, nil
+		return store.IdentificationReceipt{RequestID: req.RequestID, Revision: rev.Revision, Replayed: true}, disposition, nil
 	}
-	return false, "", nil
+	return store.IdentificationReceipt{}, "", nil
 }
 
 // SetMediaOrdinal serializes an operator ordinal write with lookups and writes
@@ -979,15 +1041,16 @@ func (e hintLookupError) Error() string { return e.err.Error() }
 func (e hintLookupError) Unwrap() error { return e.err }
 
 func (s *Service) apply(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata) error {
-	return s.applyCommit(ctx, mediaID, pluginID, scraperID, candidateID, edit, nil)
+	_, err := s.applyCommit(ctx, mediaID, pluginID, scraperID, candidateID, edit, nil)
+	return err
 }
 
-func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest) error {
+func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, candidateID string, edit store.MediaMetadata, fix *FixMatchRequest) (store.IdentificationReceipt, error) {
 	if mediaID == "" {
-		return errors.New("identify: media ID is required")
+		return store.IdentificationReceipt{}, errors.New("identify: media ID is required")
 	}
 	if strings.TrimSpace(candidateID) == "" {
-		return errors.New("identify: candidate ID is required")
+		return store.IdentificationReceipt{}, errors.New("identify: candidate ID is required")
 	}
 	if store.ExpectedArtworkOwner(ctx) == "" {
 		if owners, ok := s.store.(interface {
@@ -995,18 +1058,18 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 		}); ok {
 			owner, err := owners.MediaLibrary(ctx, mediaID)
 			if err != nil {
-				return err
+				return store.IdentificationReceipt{}, err
 			}
 			ctx = store.WithArtworkOwner(ctx, owner)
 		}
 	}
 	bundle, spec, result, placed, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
 	if err != nil {
-		return hintLookupError{err}
+		return store.IdentificationReceipt{}, hintLookupError{err}
 	}
 	metadata := metadataFromResult(result)
 	if metadata.Title == nil && metadata.Summary == nil && metadata.Year == nil && metadata.SortTitle == nil {
-		return hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", scraperID)}
+		return store.IdentificationReceipt{}, hintLookupError{fmt.Errorf("identify: scraper %q returned no usable fields", scraperID)}
 	}
 	if metadata.SortTitle == nil {
 		// A candidate without a sort title retracts one an earlier
@@ -1030,35 +1093,124 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	// settled container chain, and a rejected commit leaves every link as it
 	// was. Its writes are idempotent, so a retry after a failed write converges.
 	if len(result.Entities) > 0 && s.entities == nil {
-		return fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
+		return store.IdentificationReceipt{}, fmt.Errorf("identify: scraper %q hydrates entities but no entity store is wired", spec.ID)
 	}
 	manual := s.effectiveOperatorOrdinal(ctx, mediaID, edit)
 	fields := withPlacedOrdinal(identifiedMediaFields(bundle, spec, result), placed)
+	if len(fields)+len(result.Entities)+len(metadata.Artwork)+len(edit.ClearLocks) > store.MaxIdentificationChanges {
+		return store.IdentificationReceipt{}, store.ErrIdentificationTooManyChanges
+	}
+	var receipt store.IdentificationReceipt
 	if committer, ok := s.store.(fixMatchCommitter); fix != nil && ok {
-		if _, err := committer.CommitFixMatch(ctx, mediaID, store.FixMatchCommit{
+		commit := store.FixMatchCommit{
 			IdentificationCommit: store.IdentificationCommit{
-				RequestID: fix.RequestID, Metadata: metadata, Provenance: provenance, Fields: fields,
-				ExpectState: fix.expectState,
+				RequestID:        fix.RequestID,
+				Metadata:         metadata,
+				Provenance:       provenance,
+				Fields:           fields,
+				ClearLocalLocks:  fix.resolvedClearLocalLocks,
+				ExpectState:      fix.expectState,
+				ExtraChangeCount: len(result.Entities),
 			},
-			Filter:       fix.Filter,
-			IntentDigest: fixMatchIntentDigest(*fix),
-		}); err != nil {
-			return err
+			Filter:            fix.Filter,
+			IntentDigest:      fixMatchIntentDigest(*fix),
+			ClearRelations:    fix.resolvedClearRelations,
+			ClearArtworkSlots: fix.resolvedClearArtworkSlots,
 		}
+		receipt, err = s.commitFixMatchWithArtworkRevert(ctx, committer, mediaID, commit, fix)
+		if err != nil {
+			return store.IdentificationReceipt{}, err
+		}
+		s.clearArtworkLockFiles(ctx, mediaID, fix)
 	} else if err := s.store.ApplyMediaIdentification(ctx, mediaID, metadata, provenance, fields); err != nil {
-		return err
+		return store.IdentificationReceipt{}, err
 	}
 	links, err := s.applyEntities(ctx, mediaID, bundle, spec, result, manual)
 	if err != nil {
-		return err
+		return store.IdentificationReceipt{}, err
 	}
 	if fix != nil {
 		if err := s.lockAssignedRelations(ctx, *fix, edit.OperatorOrdinal, links); err != nil {
-			return err
+			return store.IdentificationReceipt{}, err
 		}
 	}
 	s.applyArtwork(ctx, mediaID, pluginID, scraperID, result)
-	return nil
+	return receipt, nil
+}
+
+func (s *Service) commitFixMatchWithArtworkRevert(
+	ctx context.Context,
+	committer fixMatchCommitter,
+	mediaID store.MediaID,
+	commit store.FixMatchCommit,
+	fix *FixMatchRequest,
+) (store.IdentificationReceipt, error) {
+	var reverter ArtworkRevertService
+	if fix != nil {
+		reverter = fix.ArtworkReverter
+	}
+	if reverter == nil {
+		if r, ok := s.artwork.(ArtworkRevertService); ok {
+			reverter = r
+		}
+	}
+	owner := store.ExpectedArtworkOwner(ctx)
+	slots := commit.ClearArtworkSlots
+	if reverter == nil || owner == "" || len(slots) == 0 {
+		return committer.CommitFixMatch(ctx, mediaID, commit)
+	}
+	journals := make(map[string]func() (string, error), len(slots))
+	var receipt store.IdentificationReceipt
+	var run func(callCtx context.Context, idx int) error
+	run = func(callCtx context.Context, idx int) error {
+		if idx == len(slots) {
+			commit.ArtworkRevertJournals = journals
+			var err error
+			receipt, err = committer.CommitFixMatch(callCtx, mediaID, commit)
+			return err
+		}
+		slot := slots[idx]
+		return reverter.WithArtworkRevert(callCtx, mediaID, owner, slot, func(innerCtx context.Context, journal func() (string, error)) error {
+			if journal != nil {
+				journals[slot] = journal
+			}
+			return run(innerCtx, idx+1)
+		})
+	}
+	if err := run(ctx, 0); err != nil {
+		return store.IdentificationReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func (s *Service) clearArtworkLockFiles(ctx context.Context, mediaID store.MediaID, fix *FixMatchRequest) {
+	if fix == nil || len(fix.resolvedClearArtworkSlots) == 0 {
+		return
+	}
+	type localReleaser interface {
+		ReleaseLocalArtwork(context.Context, store.MediaID, string, time.Time) error
+	}
+	type manualReverter interface {
+		RevertManualArtwork(context.Context, store.MediaID, string) error
+	}
+	for _, slot := range fix.resolvedClearArtworkSlots {
+		for _, target := range []any{s.artwork, fix.ArtworkReverter} {
+			if r, ok := target.(localReleaser); ok {
+				if err := r.ReleaseLocalArtwork(ctx, mediaID, slot, time.Now().UTC().Add(time.Second)); err != nil {
+					slog.Debug("identify: release local artwork lock failed", "media", mediaID, "slot", slot, "error", err)
+				}
+				break
+			}
+		}
+		for _, target := range []any{s.artwork, fix.ArtworkReverter} {
+			if r, ok := target.(manualReverter); ok {
+				if err := r.RevertManualArtwork(ctx, mediaID, slot); err != nil {
+					slog.Debug("identify: revert manual artwork failed", "media", mediaID, "slot", slot, "error", err)
+				}
+				break
+			}
+		}
+	}
 }
 
 // identifiedMediaFields collects the scraper's plugin-declared Media field

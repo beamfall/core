@@ -3,8 +3,10 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestFixMatchCommitsAuditOnceOnOwnPlane: a Fix Match commits the metadata,
@@ -130,5 +132,193 @@ func TestFixMatchRefusalCommitsNothing(t *testing.T) {
 		       (SELECT COUNT(*) FROM media_identification_revision WHERE media_id = ?)
 	`, media.ID, media.ID).Scan(&pinned, &revisions); err != nil || pinned != 0 || revisions != 0 {
 		t.Fatalf("pinned=%d revisions=%d after refused Fix Match, %v", pinned, revisions, err)
+	}
+}
+
+func TestFixMatchTransactionalRelationArtworkAndLocalClearsOnOwnPlane(t *testing.T) {
+	ctx := t.Context()
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	for _, encrypted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("encrypted=%v", encrypted), func(t *testing.T) {
+			var st *Store
+			var media Media
+			if encrypted {
+				st, media = seededEncryptedMedia(t, "fix-match-plan-plane")
+			} else {
+				st, media = seededSharedMedia(t)
+			}
+			defer func() { _ = st.Close() }()
+
+			manualEntity := Entity{ID: EntityID("entity-manual-" + string(media.LibraryID)), LibraryID: media.LibraryID, Kind: "widget", Title: "Manual Holder"}
+			keptEntity := Entity{ID: EntityID("entity-kept-" + string(media.LibraryID)), LibraryID: media.LibraryID, Kind: "widget", Title: "Kept Holder"}
+			localEntity := Entity{ID: EntityID("entity-local-" + string(media.LibraryID)), LibraryID: media.LibraryID, Kind: "widget", Title: "Local Holder"}
+			for _, entity := range []Entity{manualEntity, keptEntity, localEntity} {
+				if err := st.UpsertEntity(ctx, entity); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, e := range []Entity{manualEntity, keptEntity} {
+				if _, err := st.SetOperatorMediaRelation(ctx, EntityRelation{
+					FromEntityID: e.ID, Name: "member", ToMediaID: media.ID,
+				}, Entity{}, filter, ActivityEntry{
+					OperationID: fmt.Sprintf("op-rel-%v-%d", encrypted, i),
+					ProfileID:   "profile-default",
+					OccurredAt:  time.Now(),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			localSummary := "Local Sidecar Summary"
+			if err := st.ApplyLocalMetadata(ctx, media.ID, LocalMetadata{
+				Metadata:       MediaMetadata{Summary: &localSummary},
+				Relations:      []EntityRelation{{FromEntityID: localEntity.ID, Name: "cast", ToMediaID: media.ID}},
+				OwnedRelations: []WrittenRelation{{Kind: "widget", Name: "cast"}},
+				SignatureField: "sidecar-signature",
+				Signature:      "sig-1",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.SetMediaFieldLock(ctx, media.ID, ArtworkLockField("poster"), true, filter); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertArtworkCandidate(ctx, media.ID, "poster", "https://img.example.test/poster.jpg", "demo", "lookup"); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.MarkArtworkCandidateApplied(ctx, ArtworkCandidateID(media.ID, "poster", "https://img.example.test/poster.jpg")); err != nil {
+				t.Fatal(err)
+			}
+
+			stateBefore, err := st.MediaIdentificationState(ctx, media.ID, filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relLocks, err := st.MediaRelationLocks(ctx, media.ID, filter)
+			if err != nil || len(relLocks) != 3 {
+				t.Fatalf("MediaRelationLocks = %+v, %v; want 3", relLocks, err)
+			}
+
+			// Stale ExpectState refuses without writing anything.
+			newTitle := "New Match Title"
+			newSummary := "New Match Summary"
+			if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+				IdentificationCommit: IdentificationCommit{
+					RequestID:       "stale-commit-check-1",
+					Metadata:        MediaMetadata{Title: &newTitle, Summary: &newSummary, ClearLocks: []string{ArtworkLockField("poster")}},
+					Provenance:      MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "cand-new"},
+					ClearLocalLocks: []string{"summary"},
+					ExpectState:     "stale-digest",
+				},
+				Filter:            filter,
+				ClearRelations:    []MediaRelationLink{{FromEntityID: manualEntity.ID, Name: "member"}, {FromEntityID: localEntity.ID, Name: "cast"}},
+				ClearArtworkSlots: []string{"poster"},
+			}); !errors.Is(err, ErrIdentificationStale) {
+				t.Fatalf("stale ExpectState err = %v, want ErrIdentificationStale", err)
+			}
+
+			// Valid ExpectState clears selected manual/local fields, relations, and artwork atomically.
+			receipt, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+				IdentificationCommit: IdentificationCommit{
+					RequestID:       "valid-commit-check-1",
+					Metadata:        MediaMetadata{Title: &newTitle, Summary: &newSummary, ClearLocks: []string{ArtworkLockField("poster")}},
+					Provenance:      MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "cand-new"},
+					ClearLocalLocks: []string{"summary"},
+					ExpectState:     stateBefore,
+				},
+				Filter:            filter,
+				ClearRelations:    []MediaRelationLink{{FromEntityID: manualEntity.ID, Name: "member"}, {FromEntityID: localEntity.ID, Name: "cast"}},
+				ClearArtworkSlots: []string{"poster"},
+			})
+			if err != nil || receipt.Replayed {
+				t.Fatalf("CommitFixMatch = %+v, %v", receipt, err)
+			}
+
+			got, err := st.Media(ctx, media.ID, filter)
+			if err != nil || got.Title != newTitle || got.Summary != newSummary {
+				t.Fatalf("Media after commit = %+v, %v", got, err)
+			}
+			relLocks, err = st.MediaRelationLocks(ctx, media.ID, filter)
+			if err != nil || len(relLocks) != 1 || relLocks[0].FromEntityID != keptEntity.ID {
+				t.Fatalf("remaining MediaRelationLocks = %+v, %v; want only keptEntity", relLocks, err)
+			}
+			candidates, err := st.ArtworkCandidates(ctx, media.ID, "poster", filter)
+			if err != nil || len(candidates) != 1 || candidates[0].Applied {
+				t.Fatalf("poster candidates after clear = %+v, %v; want applied=false", candidates, err)
+			}
+			stateAfter, err := st.MediaIdentificationState(ctx, media.ID, filter)
+			if err != nil || stateAfter == stateBefore {
+				t.Fatalf("MediaIdentificationState did not change after commit (%q == %q, err=%v)", stateAfter, stateBefore, err)
+			}
+			if encrypted {
+				assertNoSharedIdentificationLeak(t, st, media.ID, newTitle)
+			}
+		})
+	}
+}
+
+func TestCommitFixMatchEnforces1024ChangeBound(t *testing.T) {
+	ctx := t.Context()
+	st, media := seededSharedMedia(t)
+	defer func() { _ = st.Close() }()
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+
+	makeFields := func(n int) []MediaField {
+		fields := make([]MediaField, n)
+		for i := range n {
+			fields[i] = MediaField{Name: fmt.Sprintf("f_%04d", i), Type: EntityFieldText, Text: "v"}
+		}
+		return fields
+	}
+
+	// 1024 changes (1 title + 1023 plugin fields) commits without truncation.
+	title := "Bound 1024 Title"
+	fields1023 := makeFields(MaxIdentificationChanges - 1)
+	outboxBefore, err := st.ReadEventOutbox(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:  "bound-1024-ok",
+			Metadata:   MediaMetadata{Title: &title},
+			Provenance: MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "c1024"},
+			Fields:     fields1023,
+		},
+		Filter: filter,
+	}); err != nil {
+		t.Fatalf("1024 changes commit failed: %v", err)
+	}
+	stored, err := st.MediaFields(ctx, media.ID, filter)
+	if err != nil || len(stored) != MaxIdentificationChanges-1 {
+		t.Fatalf("stored fields = %d, %v; want %d", len(stored), err, MaxIdentificationChanges-1)
+	}
+	outboxMid, err := st.ReadEventOutbox(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1025 changes (1 title + 1024 plugin fields) fails closed with zero writes, revisions, or events.
+	fields1024 := makeFields(MaxIdentificationChanges)
+	if _, err := st.CommitFixMatch(ctx, media.ID, FixMatchCommit{
+		IdentificationCommit: IdentificationCommit{
+			RequestID:  "bound-1025-fail",
+			Metadata:   MediaMetadata{Title: &title},
+			Provenance: MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "c1025"},
+			Fields:     fields1024,
+		},
+		Filter: filter,
+	}); !errors.Is(err, ErrIdentificationTooManyChanges) {
+		t.Fatalf("1025 changes err = %v, want ErrIdentificationTooManyChanges", err)
+	}
+	revs, err := st.MediaIdentificationRevisions(ctx, media.ID)
+	if err != nil || len(revs) != 1 || revs[0].RequestID != "bound-1024-ok" {
+		t.Fatalf("revisions after 1025 refusal = %+v, %v", revs, err)
+	}
+	storedAfter, err := st.MediaFields(ctx, media.ID, filter)
+	if err != nil || len(storedAfter) != MaxIdentificationChanges-1 {
+		t.Fatalf("stored fields changed after 1025 refusal: %d -> %d (%v)", MaxIdentificationChanges-1, len(storedAfter), err)
+	}
+	outboxAfter, err := st.ReadEventOutbox(ctx, 0, 1000)
+	if err != nil || len(outboxAfter) != len(outboxMid) || len(outboxMid) <= len(outboxBefore) {
+		t.Fatalf("outbox changed on refused 1025 commit: before=%d mid=%d after=%d, err=%v", len(outboxBefore), len(outboxMid), len(outboxAfter), err)
 	}
 }

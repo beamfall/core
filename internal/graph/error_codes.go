@@ -410,44 +410,47 @@ var clientErrorCodes = map[string]ErrorCode{
 	"an item in this batch was later merged into another item as a Version; undo that merge first": ErrorCodeConflict,
 	"job is not terminal": ErrorCodeConflict,
 	"job is terminal":     ErrorCodeConflict,
-	"This workflow is disabled in Console → Optional features.":                            ErrorCodeConflict,
-	"no identification to refresh; use Fix Match first":                                    ErrorCodeConflict,
-	"extension request already resolved":                                                   ErrorCodeConflict,
-	"library is already provisioned":                                                       ErrorCodeConflict,
-	"library is not provisioned":                                                           ErrorCodeConflict,
-	"library must be unsealed before rewrap":                                               ErrorCodeConflict,
-	"no runnable job":                                                                      ErrorCodeConflict,
-	"offline pack is still building":                                                       ErrorCodeConflict,
-	"another offline pack build for the same selection is running; retry when it finishes": ErrorCodeConflict,
-	"the previous offline pack build is still finishing; retry shortly":                    ErrorCodeConflict,
-	"artwork changed while the pick was prepared; try again":                               ErrorCodeConflict, // CORE-3748
-	"the Fix Match plan is stale; plan it again":                                           ErrorCodeConflict,
-	"planToken is not a Fix Match plan token":                                              ErrorCodeInvalid,
-	"decide keep or clear exactly once for every planned field":                            ErrorCodeInvalid,
-	"queue has items; pass confirmReplace to replace it":                                   ErrorCodeConflict,
-	"eventID and expectedHistoryToken must be sent together":                               ErrorCodeInvalid,   // CORE-3619
-	"eventID is too long":                                                                  ErrorCodeInvalid,   // CORE-3619
-	"eventID must be printable ASCII without spaces":                                       ErrorCodeInvalid,   // CORE-3619
-	"a player-bound report cannot name a history token":                                    ErrorCodeInvalid,   // CORE-3619
-	"offline owner not found":                                                              ErrorCodeNotFound,  // CORE-3619
-	"offline ownership needs a Profile session":                                            ErrorCodeForbidden, // CORE-3619
-	"history token does not match":                                                         ErrorCodeConflict,  // CORE-3619
-	"pack generation does not match":                                                       ErrorCodeConflict,  // CORE-3620
-	"offline pack not found":                                                               ErrorCodeNotFound,  // CORE-3620
-	"offline pack target has no available media":                                           ErrorCodeNotFound,  // CORE-4173
-	"clientKey is too long":                                                                ErrorCodeInvalid,   // CORE-3620
-	"offline report has no Device or session":                                              ErrorCodeInvalid,   // CORE-3619
-	"the Profile's history was deleted":                                                    ErrorCodeConflict,  // CORE-3619
-	"the session is bound to another profile":                                              ErrorCodeConflict,
-	"session has no active playback":                                                       ErrorCodeConflict,
-	"scan preview token was already used":                                                  ErrorCodeConflict,
-	"scan preview token has expired":                                                       ErrorCodeConflict,
-	"sonic analysis is not available on this server":                                       ErrorCodeConflict,
-	"seeding from a folder is not available on this server":                                ErrorCodeConflict,
-	"no pending seed folder at that path":                                                  ErrorCodeNotFound,
-	"scan preview is stale because the library changed":                                    ErrorCodeConflict,
-	"live page cursor is invalid or stale; restart from the first page":                    ErrorCodeConflict,
-	"watch party join code expired":                                                        ErrorCodeConflict,
+	"This workflow is disabled in Console → Optional features.":                                               ErrorCodeConflict,
+	"no identification to refresh; use Fix Match first":                                                       ErrorCodeConflict,
+	"extension request already resolved":                                                                      ErrorCodeConflict,
+	"library is already provisioned":                                                                          ErrorCodeConflict,
+	"library is not provisioned":                                                                              ErrorCodeConflict,
+	"library must be unsealed before rewrap":                                                                  ErrorCodeConflict,
+	"no runnable job":                                                                                         ErrorCodeConflict,
+	"offline pack is still building":                                                                          ErrorCodeConflict,
+	"another offline pack build for the same selection is running; retry when it finishes":                    ErrorCodeConflict,
+	"the previous offline pack build is still finishing; retry shortly":                                       ErrorCodeConflict,
+	"artwork changed while the pick was prepared; try again":                                                  ErrorCodeConflict, // CORE-3748
+	"the Fix Match plan is stale; plan it again":                                                              ErrorCodeConflict,
+	"a Fix Match plan is required when locked fields, relations, artwork, or ordinal must be kept or cleared": ErrorCodeConflict,
+	"the Fix Match exceeds 1024 changes":                                                                      ErrorCodeInvalid,
+	"identification exceeds 1024 changes":                                                                     ErrorCodeInvalid,
+	"planToken is not a Fix Match plan token":                                                                 ErrorCodeInvalid,
+	"decide keep or clear exactly once for every planned field":                                               ErrorCodeInvalid,
+	"queue has items; pass confirmReplace to replace it":                                                      ErrorCodeConflict,
+	"eventID and expectedHistoryToken must be sent together":                                                  ErrorCodeInvalid,   // CORE-3619
+	"eventID is too long":                                                                                     ErrorCodeInvalid,   // CORE-3619
+	"eventID must be printable ASCII without spaces":                                                          ErrorCodeInvalid,   // CORE-3619
+	"a player-bound report cannot name a history token":                                                       ErrorCodeInvalid,   // CORE-3619
+	"offline owner not found":                                                                                 ErrorCodeNotFound,  // CORE-3619
+	"offline ownership needs a Profile session":                                                               ErrorCodeForbidden, // CORE-3619
+	"history token does not match":                                                                            ErrorCodeConflict,  // CORE-3619
+	"pack generation does not match":                                                                          ErrorCodeConflict,  // CORE-3620
+	"offline pack not found":                                                                                  ErrorCodeNotFound,  // CORE-3620
+	"offline pack target has no available media":                                                              ErrorCodeNotFound,  // CORE-4173
+	"clientKey is too long":                                                                                   ErrorCodeInvalid,   // CORE-3620
+	"offline report has no Device or session":                                                                 ErrorCodeInvalid,   // CORE-3619
+	"the Profile's history was deleted":                                                                       ErrorCodeConflict,  // CORE-3619
+	"the session is bound to another profile":                                                                 ErrorCodeConflict,
+	"session has no active playback":                                                                          ErrorCodeConflict,
+	"scan preview token was already used":                                                                     ErrorCodeConflict,
+	"scan preview token has expired":                                                                          ErrorCodeConflict,
+	"sonic analysis is not available on this server":                                                          ErrorCodeConflict,
+	"seeding from a folder is not available on this server":                                                   ErrorCodeConflict,
+	"no pending seed folder at that path":                                                                     ErrorCodeNotFound,
+	"scan preview is stale because the library changed":                                                       ErrorCodeConflict,
+	"live page cursor is invalid or stale; restart from the first page":                                       ErrorCodeConflict,
+	"watch party join code expired":                                                                           ErrorCodeConflict,
 
 	"offline pack job did not produce a pack":    ErrorCodeInternal,
 	"playback rendition cache is not configured": ErrorCodeInternal,

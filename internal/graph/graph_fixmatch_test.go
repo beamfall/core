@@ -271,13 +271,26 @@ func TestFixMatchReidentifiesMatchedItemAndRespectsLocks(t *testing.T) {
 		t.Fatalf("initial unmatched state = %v, %v", queued, err)
 	}
 
-	const mutation = `mutation($mediaID: String!, $candidateID: String!, $clearLocks: [String!]) {
-		fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: $candidateID, clearLocks: $clearLocks) { title summary year }
+	const mutation = `mutation($mediaID: String!, $candidateID: String!, $planToken: String, $requestID: String, $keepLocks: [String!], $clearLocks: [String!]) {
+		fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: $candidateID, planToken: $planToken, requestID: $requestID, keepLocks: $keepLocks, clearLocks: $clearLocks) { title summary year }
+	}`
+	const planQuery = `query($mediaID: String!, $candidateID: String!) {
+		fixMatchPlan(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: $candidateID) { planToken decisions { field value } }
 	}`
 	const lockedFieldsQuery = `query($mediaID: String!) {
 		fixMatchLockedFields(mediaID: $mediaID) { field value }
 	}`
-	vars := map[string]any{"mediaID": string(media.ID), "candidateID": "42"}
+	planTokenFor := func(candidateID string) string {
+		t.Helper()
+		var plan FixMatchPlanInfo
+		execGraph(t, handler, authorizeManager, planQuery, map[string]any{"mediaID": string(media.ID), "candidateID": candidateID}, "fixMatchPlan", &plan)
+		return plan.PlanToken
+	}
+	vars := map[string]any{
+		"mediaID": string(media.ID), "candidateID": "42",
+		"planToken": planTokenFor("42"), "requestID": "fixmatch-locks-0001",
+		"keepLocks": []string{"title", "summary"}, "clearLocks": []string{},
+	}
 	var matched MediaInfo
 	execGraph(t, handler, authorizeManager, mutation, vars, "fixMatch", &matched)
 	if matched.Title != title || matched.Summary != summary || matched.Year != 1977 {
@@ -312,12 +325,24 @@ func TestFixMatchReidentifiesMatchedItemAndRespectsLocks(t *testing.T) {
 		t.Fatalf("unidentified current match = %+v, want null", current)
 	}
 
+	// Unknown lockable field fails on zero-lock legacy apply as well as extra decisions in planned mode.
+	if rejected := postGraphJSON(t, handler, authorizeManager, mutation, map[string]any{
+		"mediaID": "media-alpha", "candidateID": "42", "clearLocks": []string{"bogus"},
+	}); len(rejected.Errors) != 1 || rejected.Errors[0].Extensions.Code != ErrorCodeInvalid || rejected.Errors[0].Message != "unknown lockable field" {
+		t.Fatalf("invalid clearLocks on unlocked item = %+v", rejected.Errors)
+	}
+	vars["planToken"] = planTokenFor("42")
+	vars["requestID"] = "fixmatch-locks-0002"
+	vars["keepLocks"] = []string{"summary"}
 	vars["clearLocks"] = []string{"title", "bogus"}
 	rejected := postGraphJSON(t, handler, authorizeManager, mutation, vars)
-	if len(rejected.Errors) != 1 || rejected.Errors[0].Extensions.Code != ErrorCodeInvalid || rejected.Errors[0].Message != "unknown lockable field" {
+	if len(rejected.Errors) != 1 || rejected.Errors[0].Extensions.Code != ErrorCodeInvalid || rejected.Errors[0].Message != string(errFixMatchPlanDecisions) {
 		t.Fatalf("invalid clearLocks = %+v", rejected.Errors)
 	}
 	vars["candidateID"] = "missing"
+	vars["planToken"] = planTokenFor("missing")
+	vars["requestID"] = "fixmatch-locks-0003"
+	vars["keepLocks"] = []string{"summary"}
 	vars["clearLocks"] = []string{"title"}
 	if rejected := postGraphJSON(t, handler, authorizeManager, mutation, vars); len(rejected.Errors) != 1 {
 		t.Fatalf("failed candidate lookup = %+v", rejected)
@@ -329,6 +354,10 @@ func TestFixMatchReidentifiesMatchedItemAndRespectsLocks(t *testing.T) {
 	}
 
 	vars["candidateID"] = "42"
+	vars["planToken"] = planTokenFor("42")
+	vars["requestID"] = "fixmatch-locks-0004"
+	vars["keepLocks"] = []string{"summary"}
+	vars["clearLocks"] = []string{"title"}
 	execGraph(t, handler, authorizeManager, mutation, vars, "fixMatch", &matched)
 	if matched.Title != "Blue Harvest" || matched.Summary != summary {
 		t.Fatalf("re-match clearing title lock = %+v", matched)
@@ -342,7 +371,10 @@ func TestFixMatchReidentifiesMatchedItemAndRespectsLocks(t *testing.T) {
 	if err := st.UpdateMediaMetadata(ctx, media.ID, store.MediaMetadata{SortTitle: &sortTitle}); err != nil {
 		t.Fatal(err)
 	}
-	vars["clearLocks"] = []string{"sortTitle"}
+	vars["planToken"] = planTokenFor("42")
+	vars["requestID"] = "fixmatch-locks-0005"
+	vars["keepLocks"] = []string{"summary"}
+	vars["clearLocks"] = []string{}
 	execGraph(t, handler, authorizeManager, mutation, vars, "fixMatch", &matched)
 	if got, err := st.MediaSortTitle(ctx, media.ID, managerScope().LibraryFilter()); err != nil || got != "" {
 		t.Fatalf("sort title = %q, %v; replacement with no sort key must retract the earlier provider's key", got, err)
