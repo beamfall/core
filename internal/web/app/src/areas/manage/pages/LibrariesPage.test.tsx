@@ -387,4 +387,37 @@ describe("LibrariesPage CORE-0060 recovery", () => {
     );
     expect(vi.mocked(fetchLibraries).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("renders the not-answering source health note on a Library row (CORE-4556)", async () => {
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "library-1",
+        title: "NAS Films",
+        pluginID: null,
+        roots: ["/mnt/nas"],
+        previewClips: true,
+        restricted: false,
+        sourceHealth: { state: "notAnswering", lastSuccessAt: "2026-07-01T12:00:00Z" },
+      },
+    ]);
+    vi.mocked(fetchPlugins).mockResolvedValue([]);
+    vi.mocked(fetchJobs).mockResolvedValue([]);
+    vi.mocked(fetchFolderTree).mockResolvedValue({
+      name: "roots",
+      path: "",
+      kind: "folder",
+      size: 0,
+      modifiedAt: "",
+      children: [],
+    });
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrariesPage renameEnabled />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("heading", { name: "NAS Films" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Not answering since");
+  });
 });

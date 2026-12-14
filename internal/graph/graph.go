@@ -12,6 +12,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +40,7 @@ import (
 	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/scan"
 	schedulepkg "github.com/beamfall/core/internal/schedule"
+	"github.com/beamfall/core/internal/sourcehealth"
 	"github.com/beamfall/core/internal/stalldiag"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
@@ -453,6 +456,12 @@ type GovernorStatusProvider interface {
 	GenerationAllowed() bool
 }
 
+// SourceHealthReader reads reachability snapshots by source ID (CORE-4556).
+// *sourcehealth.Tracker satisfies this interface directly.
+type SourceHealthReader interface {
+	Status(id string) sourcehealth.Status
+}
+
 // Options carries optional production wiring for NewHandler. Nil interface
 // fields preserve the same "capability unavailable" behavior as the zero-value
 // Handler wiring used by tests.
@@ -526,6 +535,8 @@ type Options struct {
 	ExtensionPusher             ExtensionPusher
 	AccessRequestPusher         AccessRequestPusher
 	OfflinePacks                OfflinePackService
+	// SourceHealth reads per-source reachability state for LibraryInfo (CORE-4556).
+	SourceHealth SourceHealthReader
 }
 
 // Handler serves the GraphQL HTTP endpoint.
@@ -699,6 +710,7 @@ type Handler struct {
 	playbackObserver PlaybackObserver
 	hostMetrics      HostMetricsSource
 	stallDiagnosis   *stalldiag.Recorder
+	sourceHealth     SourceHealthReader
 	// transcodeAdmission is the join-time capacity probe:
 	// acceptWatchParty consults it to tell a joining member whether a transcode-
 	// needing client will be degraded to the lowest rung under current server
@@ -1189,6 +1201,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.extensionPusher = o.ExtensionPusher
 	h.accessRequestPusher = o.AccessRequestPusher
 	h.offlinePacks = o.OfflinePacks
+	h.sourceHealth = o.SourceHealth
 	return h
 }
 
@@ -3528,6 +3541,13 @@ func profileSettingsFromVariables(req request) (store.ProfileSettings, bool, err
 	return settings, has, nil
 }
 
+// LibrarySourceHealthInfo is the per-Library source reachability summary on
+// LibraryInfo (CORE-4556).
+type LibrarySourceHealthInfo struct {
+	State         string `json:"state"`
+	LastSuccessAt string `json:"lastSuccessAt,omitempty"`
+}
+
 // LibraryInfo is the wire shape for Library management mutations.
 type LibraryInfo struct {
 	ID           string  `json:"id"`
@@ -3563,6 +3583,9 @@ type LibraryInfo struct {
 	MediaClasses []string                `json:"mediaClasses,omitempty"`
 	Presentation *PluginPresentationInfo `json:"presentation,omitempty"`
 	Capabilities []string                `json:"capabilities,omitempty"`
+	// SourceHealth reports the reachability of this Library's source roots
+	// when tracked (CORE-4556). Omitted when no root has been probed yet.
+	SourceHealth *LibrarySourceHealthInfo `json:"sourceHealth,omitempty"`
 }
 
 // createLibrary inserts a Library granted to the manager's Profile, or to the
@@ -3750,7 +3773,52 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		MediaClasses: mediaClasses,
 		Presentation: presentation,
 		Capabilities: capabilities,
+		SourceHealth: h.librarySourceHealth(roots),
 	}, nil
+}
+
+func (h *Handler) librarySourceHealth(roots []string) *LibrarySourceHealthInfo {
+	if h.sourceHealth == nil || len(roots) == 0 {
+		return nil
+	}
+	var (
+		hasHealthy      bool
+		hasUnhealthy    bool
+		healthyLastOK   time.Time
+		unhealthyLastOK time.Time
+	)
+	for _, root := range roots {
+		st := h.sourceHealth.Status(root)
+		if !st.Known {
+			continue
+		}
+		if !st.Healthy {
+			hasUnhealthy = true
+			if st.LastSuccess.After(unhealthyLastOK) {
+				unhealthyLastOK = st.LastSuccess
+			}
+			continue
+		}
+		hasHealthy = true
+		if st.LastSuccess.After(healthyLastOK) {
+			healthyLastOK = st.LastSuccess
+		}
+	}
+	if hasUnhealthy {
+		info := &LibrarySourceHealthInfo{State: "notAnswering"}
+		if !unhealthyLastOK.IsZero() {
+			info.LastSuccessAt = unhealthyLastOK.UTC().Format(time.RFC3339)
+		}
+		return info
+	}
+	if hasHealthy {
+		info := &LibrarySourceHealthInfo{State: "healthy"}
+		if !healthyLastOK.IsZero() {
+			info.LastSuccessAt = healthyLastOK.UTC().Format(time.RFC3339)
+		}
+		return info
+	}
+	return nil
 }
 
 func (h *Handler) libraries(ctx context.Context, scope auth.Scope, req request) ([]LibraryInfo, error) {
@@ -4078,12 +4146,35 @@ func (h *Handler) resolveScanRoots(ctx context.Context, scope auth.Scope, librar
 	}
 	entry, err := h.store.FolderTree(ctx, libraryID, root, 0, scope.LibraryFilter())
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if configured, ok, rootErr := h.configuredScanRoot(ctx, libraryID, root); rootErr == nil && ok {
+				return []string{configured}, nil
+			}
+		}
 		return nil, err
 	}
 	if entry.Kind != "folder" {
 		return nil, clientError("scan root is not a folder")
 	}
 	return []string{root}, nil
+}
+
+func (h *Handler) configuredScanRoot(ctx context.Context, libraryID store.LibraryID, root string) (string, bool, error) {
+	abs, err := filepath.Abs(strings.TrimSpace(root))
+	if err != nil {
+		return "", false, err
+	}
+	cleaned := filepath.Clean(abs)
+	persisted, err := h.store.LibraryRoots(ctx, libraryID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, configured := range persisted {
+		if configured == cleaned {
+			return configured, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // enqueueScanRoots enqueues one durable scan job per root and returns the

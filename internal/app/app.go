@@ -85,7 +85,10 @@ import (
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
 )
 
-var scanHandlerWithWorkerGovernor = scanpkg.HandlerWithWorkerGovernor
+var (
+	scanHandlerWithWorkerGovernor = scanpkg.HandlerWithWorkerGovernor
+	newSourceHealthTracker        = func() *sourcehealth.Tracker { return sourcehealth.NewTracker(sourcehealth.Options{}) }
+)
 
 // App contains the wired Beamfall process.
 type integrationActionRunnerHolder struct {
@@ -752,7 +755,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// The scan records what to identify and its Library's identify job does
 	// the provider calls, so no scan waits on one (CORE-1205).
 	scanIdentify := &deferredScanIdentifier{scanIdentifier: autoIdentifier, requests: st}
-	sourceHealthTracker := sourcehealth.NewTracker(sourcehealth.Options{})
+	sourceHealthTracker := newSourceHealthTracker()
 	scanHandler := scanHandlerWithWorkerGovernor(st, observingProber{inner: ffmpegRunner, observability: observabilityController}, ffmpegRunner, parsers, interactiveSidecarExts, scanIdentify, localExtractors, metadataHydrators, resourceGovernor, artworkService)
 	scanHandler = scanpkg.HandlerWithSourceHealth(scanHandler, sourceHealthTracker)
 	// First-party EmbeddingProvider seam. The flag records
@@ -1696,6 +1699,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		EncryptedDerivativePurgers:   []graph.EncryptedDerivativePurger{mediaHTTP, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}},
 		ExtensionPusher:              extensionPusher,
 		AccessRequestPusher:          accessRequestPusher,
+		SourceHealth:                 sourceHealthTracker,
 	}
 	// The ingestor is always non-nil now (inert until configured), so both the
 	// read adapter and the write-side configurer are

@@ -944,6 +944,7 @@
         "roots",
         "setupRefused",
         "showOnHome",
+        "sourceHealth",
         "title"
       ]
     },
@@ -2181,6 +2182,7 @@
         "restricted",
         "roots",
         "showOnHome",
+        "sourceHealth",
         "title"
       ]
     },
@@ -5805,6 +5807,7 @@
         "restricted",
         "roots",
         "showOnHome",
+        "sourceHealth",
         "title"
       ]
     },
@@ -5828,6 +5831,7 @@
         "restricted",
         "roots",
         "showOnHome",
+        "sourceHealth",
         "title"
       ]
     },
@@ -5851,6 +5855,7 @@
         "restricted",
         "roots",
         "showOnHome",
+        "sourceHealth",
         "title"
       ]
     },
@@ -5874,6 +5879,7 @@
         "restricted",
         "roots",
         "showOnHome",
+        "sourceHealth",
         "title"
       ]
     },
@@ -5897,6 +5903,7 @@
         "restricted",
         "roots",
         "showOnHome",
+        "sourceHealth",
         "title"
       ]
     },

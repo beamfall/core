@@ -10248,6 +10248,23 @@
           "kind": "scalar"
         },
         {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "title",
           "kind": "scalar"
         }
@@ -18814,6 +18831,23 @@
         {
           "name": "showOnHome",
           "kind": "scalar"
+        },
+        {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
         },
         {
           "name": "title",
@@ -74684,6 +74718,23 @@
           "kind": "scalar"
         },
         {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "title",
           "kind": "scalar"
         }
@@ -74806,6 +74857,23 @@
         {
           "name": "showOnHome",
           "kind": "scalar"
+        },
+        {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
         },
         {
           "name": "title",
@@ -74932,6 +75000,23 @@
           "kind": "scalar"
         },
         {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "title",
           "kind": "scalar"
         }
@@ -75056,6 +75141,23 @@
           "kind": "scalar"
         },
         {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "title",
           "kind": "scalar"
         }
@@ -75178,6 +75280,23 @@
         {
           "name": "showOnHome",
           "kind": "scalar"
+        },
+        {
+          "name": "sourceHealth",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "lastSuccessAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "state",
+              "kind": "scalar"
+            }
+          ]
         },
         {
           "name": "title",
@@ -92637,6 +92756,20 @@
               },
               {
                 "name": "codec",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "pairingKey",
+                "shape": {
+                  "type": "string"
+                },
+                "omitempty": true
+              },
+              {
+                "name": "partRole",
                 "shape": {
                   "type": "string"
                 },
