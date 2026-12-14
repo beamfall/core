@@ -1921,8 +1921,8 @@ run_step "backup restore drill scope gate selftest" tools/gate/backup-restore-dr
 # list and fed it in, so the restore drill never actually blocked a merge.
 # tools/gate/backup-restore-drill-pr.sh computes that list via
 # backup-restore-drill-scope.sh and runs backup-restore-drill.sh --mode pr
-# (bounded 3-fixture PR drill for matching lanes, sub-second "none" otherwise;
-# the nightly full corpus stays release-gate-only via `make backup-restore-drill`).
+# (every committed corpus for matching lanes, sub-second "none" otherwise;
+# crash-injection stays release-gate-only via `make backup-restore-drill`).
 # It is a script so the same single-line command registers in the preflight lane.
 run_step "backup restore drill (PR-scoped)" tools/gate/backup-restore-drill-pr.sh
 

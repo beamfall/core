@@ -42,7 +42,7 @@ done
 
 (
   cd "$ROOT"
-  go test ./internal/store -run '^TestBackupRestoreDrillDetectsRowChecksumCorruption$' -count=1
+  go test ./internal/store -run '^(TestBackupRestoreDrillDetectsRowChecksumCorruption|TestVerifyRestoredAgainstBackupDetectsRowDrift|TestBackupFixtureCorporaRecordProjectedHistoryToken)$' -count=1
 )
 if test "$selection" = "full crash-injection"; then
   (

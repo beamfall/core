@@ -6,8 +6,8 @@
 # drill never actually blocked a merge. backup-restore-drill-scope.sh computes that list;
 # backup-restore-drill.sh's own trigger selection (tools/gate/backup-restore-trigger.sh)
 # decides pr-scope vs "none" from it, so an unrelated lane exits in well under a second and
-# a matching lane pays the bounded 3-fixture PR drill, never the nightly full corpus (that
-# stays release-gate-only via `make backup-restore-drill`).
+# a matching lane runs every committed corpus (crash-injection stays release-gate-only via
+# `make backup-restore-drill`).
 #
 # It is a script (not an inline `bash -c` block) so the gate registers it with a single-line
 # command in BOTH the preflight lane and the full gate — gate scope selftest rule 2 matches
