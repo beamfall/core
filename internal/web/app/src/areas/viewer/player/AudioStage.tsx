@@ -11,6 +11,7 @@ import { Link, useInRouterContext } from "react-router";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { mediaPath } from "../lib/mediaAddress";
 import type { PlaybackStream } from "../lib/playback";
+import type { PlayQueueItem } from "../lib/watchQueue";
 import { PLAYER_LOOK_PRESETS, type PlayerLookConfig, playerLookAttributes } from "./playerLook";
 import {
   type ChangeMotion,
@@ -40,6 +41,8 @@ export function AudioStage({
   queuePosition,
   queueIndex,
   queueTotal,
+  queueItems,
+  onPickQueueItem,
   videoRef,
   stream = null,
   trackKey = "",
@@ -61,6 +64,10 @@ export function AudioStage({
   queueIndex?: number;
   /** Total items in the queue, when known. */
   queueTotal?: number;
+  /** Queue items for interactive segment scrubbing, when available. */
+  queueItems?: readonly PlayQueueItem[];
+  /** Called when the listener picks a track from the segment bar. */
+  onPickQueueItem?: (item: PlayQueueItem) => void;
   /** The playing element and its stream, which the visualizer analyses. */
   videoRef?: RefObject<HTMLVideoElement | null>;
   stream?: PlaybackStream | null;
@@ -158,7 +165,7 @@ export function AudioStage({
           {/* One polite region: each incoming item is announced once, as whole
             words; leaving words and per-letter pieces are hidden from it. */}
           <div className="bf-audio-meta" data-words={motion.words} aria-live="polite">
-            {look.showQueueProgress && (position || positionLayers.length > 0) && (
+            {look.showQueueProgress && (position || positionLayers.length > 0 || queueProgress) && (
               <div className="bf-audio-position-row flex items-center gap-2.5">
                 {positionLayers.length > 0 && (
                   <MetaSlot layers={positionLayers}>
@@ -172,7 +179,13 @@ export function AudioStage({
                   </MetaSlot>
                 )}
                 {queueProgress && (
-                  <QueueProgressBar index={queueProgress.index} total={queueProgress.total} />
+                  <QueueProgressBar
+                    index={queueProgress.index}
+                    total={queueProgress.total}
+                    label={position}
+                    items={queueItems}
+                    onPick={onPickQueueItem}
+                  />
                 )}
               </div>
             )}
@@ -329,8 +342,50 @@ function resolveQueueProgress(
   return { index, total };
 }
 
-function QueueProgressBar({ index, total }: { index: number; total: number }) {
+function QueueProgressBar({
+  index,
+  total,
+  label,
+  items,
+  onPick,
+}: {
+  index: number;
+  total: number;
+  label?: string;
+  items?: readonly PlayQueueItem[];
+  onPick?: (item: PlayQueueItem) => void;
+}) {
   if (total <= 24) {
+    const interactive = Boolean(items && onPick && items.length === total);
+    if (interactive && items && onPick) {
+      return (
+        <div className="bf-audio-queue-segments" role="group" aria-label={label || undefined}>
+          {items.map((item, i) => {
+            const state = i < index ? "before" : i === index ? "now" : "next";
+            const tip = `${i + 1} · ${item.title}`;
+            return (
+              <button
+                key={`${item.id}-${i}`}
+                type="button"
+                className="bf-audio-queue-segment-btn"
+                data-state={state}
+                aria-label={tip}
+                aria-current={state === "now" ? "true" : undefined}
+                disabled={state === "now"}
+                onClick={() => {
+                  if (state !== "now") onPick(item);
+                }}
+              >
+                <span className="bf-audio-queue-segment" data-state={state} />
+                <span className="bf-audio-queue-tip" aria-hidden="true">
+                  {tip}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
     return (
       <div className="bf-audio-queue-segments" aria-hidden="true">
         {Array.from({ length: total }, (_, i) => (

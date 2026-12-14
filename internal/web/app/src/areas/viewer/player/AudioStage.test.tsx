@@ -381,6 +381,76 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(fill?.style.width).toBe(`${(5 / 30) * 100}%`);
   });
 
+  it("renders interactive segment buttons with song tooltips and picks a track on click", () => {
+    const queueItems = [
+      { id: "m1", title: "First Song", mediaClass: "audio" },
+      { id: "m2", title: "Second Song", mediaClass: "audio" },
+      { id: "m3", title: "I Miss You", mediaClass: "audio" },
+    ];
+    const onPickQueueItem = vi.fn();
+    const { container, rerender } = render(
+      <AudioStage
+        title="Second Song"
+        trackKey="m2"
+        queuePosition="2 of 3"
+        queueIndex={1}
+        queueTotal={3}
+        queueItems={queueItems}
+        onPickQueueItem={onPickQueueItem}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+
+    const group = container.querySelector<HTMLElement>(".bf-audio-queue-segments");
+    expect(group?.getAttribute("role")).toBe("group");
+    expect(group?.getAttribute("aria-hidden")).toBeNull();
+
+    const buttons = [
+      ...container.querySelectorAll<HTMLButtonElement>(".bf-audio-queue-segment-btn"),
+    ];
+    expect(buttons).toHaveLength(3);
+    expect(buttons.map((b) => b.dataset.state)).toEqual(["before", "now", "next"]);
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "1 · First Song",
+      "2 · Second Song",
+      "3 · I Miss You",
+    ]);
+    expect(
+      [...container.querySelectorAll<HTMLElement>(".bf-audio-queue-tip")].map(
+        (tip) => tip.textContent,
+      ),
+    ).toEqual(["1 · First Song", "2 · Second Song", "3 · I Miss You"]);
+
+    expect(buttons[1]?.getAttribute("aria-current")).toBe("true");
+    expect(buttons[1]?.disabled).toBe(true);
+    fireEvent.click(buttons[1]!);
+    expect(onPickQueueItem).not.toHaveBeenCalled();
+
+    fireEvent.click(buttons[2]!);
+    expect(onPickQueueItem).toHaveBeenCalledTimes(1);
+    expect(onPickQueueItem).toHaveBeenCalledWith(queueItems[2]);
+
+    // Falls back seamlessly when onPickQueueItem is omitted (e.g. Watch Party).
+    rerender(
+      <AudioStage
+        title="Second Song"
+        trackKey="m2"
+        queuePosition="2 of 3"
+        queueIndex={1}
+        queueTotal={3}
+        queueItems={queueItems}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+    expect(container.querySelector(".bf-audio-queue-segment-btn")).toBeNull();
+    expect(container.querySelector(".bf-audio-queue-tip")).toBeNull();
+    expect(container.querySelector(".bf-audio-queue-segments")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+  });
+
   it("updates the words in place when the same item's credits arrive", () => {
     const { container, rerender } = render(
       <AudioStage title="Song" trackKey="a" artworkURL="" credits={[]} />,

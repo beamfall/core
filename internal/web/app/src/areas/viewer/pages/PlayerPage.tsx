@@ -2741,6 +2741,8 @@ function FeaturePlayer({
                 queuePosition={stage.queuePosition}
                 queueIndex={stage.queueIndex}
                 queueTotal={stage.queueTotal}
+                queueItems={drawerQueue ?? undefined}
+                onPickQueueItem={partyLeads ? undefined : pickQueueItem}
                 videoRef={videoRef}
                 stream={multipart ? null : state.stream}
                 trackKey={stage.key}

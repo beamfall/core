@@ -145,8 +145,26 @@ describe("UpNextDrawer", () => {
   it("renders one fixed ordered playlist with before/now/next rows, track numbers, and replayable played rows", () => {
     const onPick = vi.fn();
     const onClose = vi.fn();
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo;
+    const clientHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const offsetTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetTop");
+    const offsetHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 80,
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetTop", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.dataset?.state === "now") return this.textContent?.includes("Four") ? 120 : 90;
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get: () => 32,
+    });
     try {
       const { rerender } = render(
         <I18nProvider initialLocale="en">
@@ -177,7 +195,7 @@ describe("UpNextDrawer", () => {
       expect(onPick).toHaveBeenCalledWith(items[3]);
 
       expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus();
-      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
+      expect(scrollTo).toHaveBeenCalledWith({ top: 42, behavior: "smooth" });
 
       rerender(
         <I18nProvider initialLocale="en">
@@ -185,12 +203,28 @@ describe("UpNextDrawer", () => {
         </I18nProvider>,
       );
       expect(screen.getByRole("button", { name: "Four" })).toHaveAttribute("aria-current", "true");
-      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 72, behavior: "smooth" });
 
       fireEvent.keyDown(drawer, { key: "Escape" });
       expect(onClose).toHaveBeenCalledOnce();
     } finally {
-      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      Reflect.deleteProperty(Element.prototype, "scrollTo");
+      if (clientHeightDesc) {
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeightDesc);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+      }
+      if (offsetTopDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetTop", offsetTopDesc);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "offsetTop");
+      }
+      if (offsetHeightDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetHeight", offsetHeightDesc);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
+      }
     }
   });
 
