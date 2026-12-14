@@ -418,6 +418,6 @@ describe("LibrariesPage CORE-0060 recovery", () => {
       </I18nProvider>,
     );
     expect(await screen.findByRole("heading", { name: "NAS Films" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Not answering since");
+    expect(screen.getByText(/Not answering since/)).toHaveAttribute("role", "status");
   });
 });
