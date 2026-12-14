@@ -49,8 +49,9 @@ export function RefreshMetadataButton({
         <ActionTooltip label={label}>
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="icon-sm"
+            className="text-muted-foreground hover:text-foreground"
             aria-label={label}
             title={label}
             disabled={busy}

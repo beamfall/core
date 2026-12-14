@@ -118,7 +118,8 @@ export function AssignDialog({
             <Button
               type="button"
               size="icon-sm"
-              variant="outline"
+              variant="ghost"
+              className="text-muted-foreground hover:text-foreground"
               aria-label={label ?? t("assignAction")}
               title={label ?? t("assignAction")}
               disabled={disabled || selection.length === 0}

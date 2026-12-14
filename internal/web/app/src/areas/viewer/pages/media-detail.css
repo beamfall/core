@@ -542,7 +542,7 @@
  * page shares the stage but keeps its own facts chips. Back sits inside the
  * stage, the poster tops out with the copy, the facts read as one quiet line,
  * the categories as linked text, and the actions settle into two rows:
- * playback with track pickers, then engagement and manager controls. */
+ * playback, then engagement, track pickers, and manager controls. */
 [data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] {
   padding-top: clamp(16px, 3vw, 32px);
 }
@@ -680,7 +680,7 @@
 
 [data-register="viewer"] .bf-media-detail .bf-detail-tracks {
   align-items: center;
-  gap: 8px 12px;
+  gap: 6px 10px;
 }
 
 /* Resume carries the progress along its bottom edge, inside its corners. */
@@ -716,17 +716,16 @@
 [data-register="viewer"] .bf-media-detail .bf-detail-track {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* The Profile's own controls: present, quieter than playback. */
 [data-register="viewer"] .bf-detail-item-actions .bf-item-action:not(.bf-item-action-icon) {
   min-height: 36px;
   padding: 0 12px;
-  border-color: var(--border-control);
-}
-
-[data-register="viewer"] .bf-detail-item-actions .bf-item-action.bf-item-action-icon {
   border-color: var(--border-control);
 }
 
@@ -769,7 +768,7 @@
   [data-register="viewer"]
     .bf-media-detail
     .bf-detail-actions
-    > :not(.bf-detail-more, .bf-detail-resume, .bf-detail-tracks) {
+    > :not(.bf-detail-more, .bf-detail-resume) {
     flex: 0 0 auto;
   }
   [data-register="viewer"] .bf-media-detail .bf-detail-actions .bf-detail-secondary {

@@ -4734,7 +4734,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 .bf-item-action {
@@ -4757,12 +4757,18 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
     border-color var(--duration-fast) var(--ease-standard);
 }
 
-.bf-item-action.bf-item-action-icon {
-  width: 36px;
-  min-height: 36px;
+.bf-item-action.bf-item-action-icon,
+.bf-action-toggle {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
   padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
   justify-content: center;
   gap: 0;
+  background: transparent;
+  color: var(--text-muted);
 }
 
 .bf-item-action svg,
@@ -4771,14 +4777,32 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   height: 16px;
 }
 
-.bf-item-action:hover:not(:disabled),
-.bf-item-action[aria-pressed="true"] {
+.bf-item-action:not(.bf-item-action-icon):hover:not(:disabled),
+.bf-item-action:not(.bf-item-action-icon)[aria-pressed="true"] {
   color: var(--text-primary);
   border-color: currentColor;
 }
 
-.bf-item-action[aria-pressed="true"] {
+.bf-item-action:not(.bf-item-action-icon)[aria-pressed="true"] {
   background: color-mix(in oklab, var(--text) 8%, transparent);
+}
+
+.bf-item-action.bf-item-action-icon:hover:not(:disabled),
+.bf-action-toggle:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--control-bg-hover);
+}
+
+.bf-item-action.bf-item-action-icon[aria-pressed="true"],
+.bf-action-toggle[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: transparent;
+}
+
+.bf-item-action.bf-item-action-icon[aria-pressed="true"]:hover:not(:disabled),
+.bf-action-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--accent-text);
+  background: var(--control-bg-hover);
 }
 
 .bf-item-rating {
@@ -4786,7 +4810,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   align-items: center;
   min-width: 0;
   margin: 0;
-  padding: 0 4px;
+  padding: 0 2px;
   border: 0;
 }
 
@@ -4794,9 +4818,10 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 36px;
+  width: 28px;
+  height: 32px;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;

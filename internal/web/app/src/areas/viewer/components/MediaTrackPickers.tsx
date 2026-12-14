@@ -20,7 +20,7 @@ const AUTO = "";
 const OFF = "off";
 
 const SELECT_CLASS =
-  "h-10 max-w-full rounded-[var(--radius-control)] border border-input bg-[var(--control-bg)] px-3 text-sm";
+  "h-8 max-w-full rounded-full border-0 bg-[var(--control-bg)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--control-bg-hover)] hover:text-[var(--text-primary)]";
 
 interface Listing {
   key: string;
@@ -75,6 +75,18 @@ export function shownVersion(
   mediaID: string,
 ): MediaTrackVersion | undefined {
   return pickedVersion(versions, picks, profileID, mediaID) ?? versions[0];
+}
+
+/** Whether the item has any version, audio, or subtitle choice to pick from. */
+export function hasTrackChoices(
+  versions: readonly MediaTrackVersion[],
+  picks: StartTracks | null,
+  profileID: string | undefined,
+  mediaID: string,
+): boolean {
+  const version = shownVersion(versions, picks, profileID, mediaID);
+  if (!version) return false;
+  return versions.length > 1 || version.audioTracks.length > 1 || version.captionTracks.length > 0;
 }
 
 /** The localized words a track label is built from. */

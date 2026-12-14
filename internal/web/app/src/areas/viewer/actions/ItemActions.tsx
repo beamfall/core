@@ -94,7 +94,7 @@ function WatchActions({
       <ActionTooltip label={watchedLabel}>
         <button
           type="button"
-          className="bf-item-action bf-item-action-icon"
+          className="bf-item-action bf-item-action-icon bf-action-toggle"
           aria-label={watchedLabel}
           title={watchedLabel}
           aria-pressed={watched}
@@ -108,7 +108,7 @@ function WatchActions({
         <ActionTooltip label={watchlistLabel}>
           <button
             type="button"
-            className="bf-item-action bf-item-action-icon"
+            className="bf-item-action bf-item-action-icon bf-action-toggle"
             aria-label={watchlistLabel}
             title={watchlistLabel}
             aria-pressed={watchlisted}
@@ -119,6 +119,10 @@ function WatchActions({
           </button>
         </ActionTooltip>
       )}
+      {favorite && "mediaID" in target && (
+        <FavoriteButton mediaID={target.mediaID} known={favorited} />
+      )}
+      <span aria-hidden="true" className="mx-1 h-4 w-px bg-border/50" />
       <fieldset className="bf-item-rating" disabled={disabled}>
         <legend className="sr-only">{t("itemYourRating")}</legend>
         {STARS.map((star) => (
@@ -137,9 +141,6 @@ function WatchActions({
           </button>
         ))}
       </fieldset>
-      {favorite && "mediaID" in target && (
-        <FavoriteButton mediaID={target.mediaID} known={favorited} />
-      )}
       {hideTitle !== undefined && <HideButton target={target} title={hideTitle} />}
       {failed && (
         <span role="status" className="bf-item-actions-error">
@@ -164,7 +165,7 @@ function FavoriteButton({ mediaID, known }: { mediaID: string; known?: boolean }
       <ActionTooltip label={label}>
         <button
           type="button"
-          className="bf-item-action bf-item-action-icon"
+          className="bf-item-action bf-item-action-icon bf-action-toggle"
           aria-label={label}
           title={label}
           aria-pressed={favorited ?? false}

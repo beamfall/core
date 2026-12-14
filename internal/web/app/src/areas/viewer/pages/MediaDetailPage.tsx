@@ -43,6 +43,7 @@ import { MediaDetailMoreMenu } from "../components/MediaDetailMoreMenu";
 import { MediaMoreRows } from "../components/MediaMoreRows";
 import { MediaRelationRows } from "../components/MediaRelationRows";
 import {
+  hasTrackChoices,
   MediaTrackPickers,
   shownVersion,
   useMediaTracks,
@@ -524,6 +525,7 @@ export function MediaDetailPage() {
     ...(feedAvailabilityKey ? [{ key: "availability", text: t(feedAvailabilityKey) }] : []),
   ].filter((item) => item.text !== "");
   const version = shownVersion(versions, trackPicks, profileID, mediaId);
+  const showTrackPickers = !!media && hasTrackChoices(versions, trackPicks, profileID, mediaId);
   const streamBadges = streamFacts(version, {
     mono: t("trackChannelsMono"),
     stereo: t("trackChannelsStereo"),
@@ -824,17 +826,9 @@ export function MediaDetailPage() {
                       onEdited={() => setAttempt((n) => n + 1)}
                     />
                   )}
-                  {media && (
-                    <MediaTrackPickers
-                      mediaID={mediaId}
-                      versions={versions}
-                      picks={trackPicks}
-                      onPick={setTrackPicks}
-                    />
-                  )}
                 </div>
-                {(mediaId || (canEditArtwork && media)) && (
-                  <div className="flex flex-wrap items-center gap-2">
+                {(mediaId || showTrackPickers || (canEditArtwork && media)) && (
+                  <div className="bf-detail-secondary-row flex flex-wrap items-center gap-2">
                     {/* The Profile's own state for this item (CORE-2436), keyed so a
                         route change to another item starts from that item's state. */}
                     {mediaId && (
@@ -848,14 +842,25 @@ export function MediaDetailPage() {
                         onWatched={onWatched}
                       />
                     )}
-                    {mediaId && canEditArtwork && media && (
-                      <span aria-hidden className="mx-1 h-5 w-px bg-border/60" />
+                    {mediaId && showTrackPickers && (
+                      <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
+                    )}
+                    {media && (
+                      <MediaTrackPickers
+                        mediaID={mediaId}
+                        versions={versions}
+                        picks={trackPicks}
+                        onPick={setTrackPicks}
+                      />
+                    )}
+                    {(mediaId || showTrackPickers) && canEditArtwork && media && (
+                      <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
                     )}
                     {canEditArtwork && media && (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1">
                         <ActionTooltip label={t("assignEditMetadata")}>
                           <Link
-                            className={buttonVariants({ variant: "outline", size: "icon-sm" })}
+                            className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
                             to={`/manage/items/${encodeURIComponent(mediaId)}`}
                             aria-label={t("assignEditMetadata")}
                             title={t("assignEditMetadata")}
@@ -865,7 +870,7 @@ export function MediaDetailPage() {
                         </ActionTooltip>
                         <ActionTooltip label={t("markersEdit")}>
                           <Link
-                            className={buttonVariants({ variant: "outline", size: "icon-sm" })}
+                            className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
                             to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
                             aria-label={t("markersEdit")}
                             title={t("markersEdit")}
