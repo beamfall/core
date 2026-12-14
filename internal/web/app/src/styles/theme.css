@@ -41,8 +41,12 @@
   --shadow-window: var(--theme-dark-shadow-window);
   --border-control: var(--theme-dark-border-control);
 
-  /* Accent used as text: on light surfaces the accent fill is too pale to read. */
-  --accent-text: var(--accent);
+  /* Accent and danger role extensions (tokens.css): accent-fg clears 4.5:1 as text,
+   * accent-fill clears 3:1 as a fill, and danger-ink clears 4.5:1 on state-danger. */
+  --accent-fill: var(--accent);
+  --accent-fg: var(--accent);
+  --accent-text: var(--accent-fg);
+  --danger-ink: var(--bg-root);
 }
 
 :root[data-theme="light"] {
@@ -70,22 +74,15 @@
   --shadow-window: var(--theme-light-shadow-window);
   --border-control: var(--theme-light-border-control);
 
-  --accent-text: var(--accent-on-light);
+  --accent-fill: color-mix(in oklab, var(--accent) 85%, var(--accent-on-light));
+  --accent-fg: var(--accent-on-light);
+  --accent-text: var(--accent-fg);
+  --danger-ink: var(--bg-raised);
 }
 
-@media (prefers-contrast: more) {
-  :root,
-  :where(.bf-media, .bf-mini-player),
-  :root .theme-cinema {
-    --border-control: var(--theme-dark-border-control-hc);
-  }
-
-  :root[data-theme="light"] {
-    --border-control: var(--theme-light-border-control-hc);
-  }
-}
-
-/* Derived names the components use. They follow the scheme because they read the roles. */
+/* Derived names the components use. They follow the scheme because they read the roles.
+ * --border-control comes directly from --theme-*-border-control above and must not be
+ * overwritten here so @media (prefers-contrast: more) below can upgrade it cleanly. */
 :root,
 :root[data-theme="light"],
 :where(.bf-media, .bf-mini-player),
@@ -93,11 +90,6 @@
   --text-primary: var(--text);
   --text-secondary: color-mix(in oklab, var(--text) 72%, var(--text-muted));
   --border-subtle: var(--line);
-  /* The boundary of an interactive control (inputs, outline buttons, checkboxes). `--line` is a
-   * decorative divider at 1.7-1.9:1 on dark surfaces, under the 3:1 WCAG 1.4.11 floor, so a
-   * control drawn only in it was invisible (CORE-4500). Leaning border-strong toward text-muted
-   * keeps it at 3:1 or more on every surface step in both schemes, raised included. */
-  --border-control: color-mix(in oklab, var(--border-strong) 80%, var(--text-muted));
   --border-control-hover: var(--text-muted);
   /* The one primary action per screen is a high-contrast neutral fill (white on the dark
    * scheme, ink on the light one). Gold stays for focus, selection and live state (CORE-4511). */
@@ -105,6 +97,56 @@
   --action-ink: var(--bg-root);
   --control-bg: color-mix(in oklab, var(--bg-raised) 60%, transparent);
   --control-bg-hover: var(--bg-raised);
+  --focus-ring-width: 2px;
+  --focus-ring-style: solid;
+}
+
+/* High-contrast role overrides (cinema-hc / workbench-hc in tokens.css, CORE-4525).
+ * Kept after the derived block so nothing re-overrides --border-control or the HC roles. */
+@media (prefers-contrast: more) {
+  :root,
+  :where(.bf-media, .bf-mini-player),
+  :root .theme-cinema {
+    --line: var(--theme-dark-border-control-hc);
+    --border-strong: var(--theme-dark-border-control-hc);
+    --text-muted: var(--text);
+    --focus-ring: var(--accent);
+    --focus-ring-width: var(--effect-focus-ring-width);
+    --focus-ring-style: solid;
+    --state-direct: var(--theme-dark-state-direct);
+    --state-remote: var(--theme-dark-state-remote);
+    --state-restricted: var(--theme-dark-state-restricted);
+    --state-warning: var(--theme-dark-state-warning);
+    --state-danger: var(--theme-dark-state-danger);
+    --border-control: var(--theme-dark-border-control-hc);
+  }
+
+  :root[data-theme="light"] {
+    --line: color-mix(in oklab, var(--theme-light-line) 20%, var(--theme-light-border-control-hc));
+    --border-strong: var(--theme-light-border-control-hc);
+    --text-muted: var(--text);
+    --focus-ring: var(--accent-fg);
+    --focus-ring-width: var(--effect-focus-ring-width);
+    --focus-ring-style: solid;
+    --state-direct: color-mix(
+      in oklab,
+      var(--theme-light-state-direct) 92%,
+      var(--theme-light-text)
+    );
+    --state-remote: var(--theme-light-state-remote);
+    --state-restricted: color-mix(
+      in oklab,
+      var(--theme-light-state-restricted) 95%,
+      var(--theme-light-text)
+    );
+    --state-warning: color-mix(
+      in oklab,
+      var(--theme-light-state-warning) 95%,
+      var(--theme-light-text)
+    );
+    --state-danger: var(--theme-light-state-danger);
+    --border-control: var(--theme-light-border-control-hc);
+  }
 }
 
 /* Scheme-independent media helpers: the dark stage and the ink drawn on it. */

@@ -5,6 +5,7 @@ import {
   ApiError,
   ApiMalformedResponseError,
   ApiResponseTooLargeError,
+  fetchDeviceUploadGrants,
   fetchSetupStatus,
   getJSON,
   graphql,
@@ -12,6 +13,7 @@ import {
   postJSON,
   postKeepalive,
   profileHeaders,
+  revokeDeviceUploadGrant,
   setExpectedProfile,
   setIdentityEpochSignal,
   setProfileMismatchHandler,
@@ -493,5 +495,51 @@ describe("request Profile precondition (CORE-2923)", () => {
 
     await expect(postJSON("/api/x", {})).rejects.toMatchObject({ status: 409 });
     expect(onMismatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("device upload grants API (CORE-4272)", () => {
+  it("lists grants with the CSRF header and revokes by encoded ID", async () => {
+    const grant = {
+      id: "grant/1",
+      libraryID: "lib-1",
+      deviceID: "dev-1",
+      profileID: "prof-1",
+      createdAt: "2026-12-13T10:00:00Z",
+      expiresAt: "2026-12-13T16:00:00Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ grants: [grant] }))
+      .mockResolvedValueOnce(Response.json({ grant }));
+    vi.stubGlobal("fetch", fetchMock);
+    setExpectedProfile("prof-1");
+
+    await expect(fetchDeviceUploadGrants()).resolves.toEqual([grant]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/media/upload-grants",
+      expect.objectContaining({
+        credentials: "same-origin",
+        headers: expect.objectContaining({
+          "X-Beamfall-Csrf": "1",
+          "X-Beamfall-Profile": "prof-1",
+        }),
+      }),
+    );
+
+    await expect(revokeDeviceUploadGrant("grant/1")).resolves.toEqual(grant);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/media/upload-grants/grant%2F1",
+      expect.objectContaining({
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: expect.objectContaining({
+          "X-Beamfall-Csrf": "1",
+          "X-Beamfall-Profile": "prof-1",
+        }),
+      }),
+    );
   });
 });

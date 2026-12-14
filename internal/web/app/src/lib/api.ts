@@ -732,6 +732,41 @@ export async function unlinkOIDCSubject(
   return deleteJSON<OIDCUnlinkResult>(`/api/web/oidc/links?${params.toString()}`);
 }
 
+export interface DeviceUploadGrant {
+  id: string;
+  libraryID: string;
+  deviceID: string;
+  profileID: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** List live device upload grants (Admin Session + CSRF header required, CORE-4272). */
+export async function fetchDeviceUploadGrants(signal?: AbortSignal): Promise<DeviceUploadGrant[]> {
+  const data = await requestJSON<{ grants?: DeviceUploadGrant[] }>(
+    "GET",
+    "/api/media/upload-grants",
+    {
+      credentials: "same-origin",
+      headers: { [CSRF_HEADER]: "1" },
+    },
+    signal,
+  );
+  return data.grants ?? [];
+}
+
+/** Revoke a live device upload grant (Admin Session + CSRF header required, CORE-4272). */
+export async function revokeDeviceUploadGrant(
+  id: string,
+  signal?: AbortSignal,
+): Promise<DeviceUploadGrant> {
+  const data = await deleteJSON<{ grant: DeviceUploadGrant }>(
+    `/api/media/upload-grants/${encodeURIComponent(id)}`,
+    signal,
+  );
+  return data.grant;
+}
+
 // Keeps only plain http(s) URLs, so a server-offered address is safe as a link.
 function httpURLs(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

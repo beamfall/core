@@ -59,6 +59,70 @@ describe("--border-control", () => {
     expect(theme).toContain("--border-control: var(--theme-light-border-control-hc);");
   });
 
+  it("theme.css does not re-override --border-control after @media (prefers-contrast: more)", () => {
+    const theme = read("styles/theme.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const hcIndex = theme.indexOf("@media (prefers-contrast: more)");
+    expect(hcIndex).toBeGreaterThan(-1);
+    const afterHc = theme.slice(hcIndex);
+    // Find the closing brace of the @media block (depth returns to 0).
+    let depth = 0;
+    let mediaEnd = -1;
+    for (let i = afterHc.indexOf("{"); i < afterHc.length; i++) {
+      if (afterHc[i] === "{") depth++;
+      else if (afterHc[i] === "}") {
+        depth--;
+        if (depth === 0) {
+          mediaEnd = i;
+          break;
+        }
+      }
+    }
+    expect(mediaEnd).toBeGreaterThan(0);
+    const outsideAfterHc = afterHc.slice(mediaEnd + 1);
+    expect(outsideAfterHc).not.toMatch(/--border-control\s*:/);
+    expect(theme).not.toMatch(/--border-control:\s*color-mix\(/);
+  });
+
+  it("wires full cinema-hc / workbench-hc overrides under @media (prefers-contrast: more)", () => {
+    const theme = read("styles/theme.css");
+    const hcIndex = theme.indexOf("@media (prefers-contrast: more)");
+    expect(hcIndex).toBeGreaterThan(-1);
+    const hcBlock = theme.slice(hcIndex);
+    for (const token of [
+      "--line:",
+      "--border-strong:",
+      "--text-muted: var(--text);",
+      "--focus-ring:",
+      "--focus-ring-width: var(--effect-focus-ring-width);",
+      "--focus-ring-style: solid;",
+      "--state-direct:",
+      "--state-remote:",
+      "--state-restricted:",
+      "--state-warning:",
+      "--state-danger:",
+      "--border-control: var(--theme-dark-border-control-hc);",
+      "--border-control: var(--theme-light-border-control-hc);",
+    ]) {
+      expect(hcBlock, token).toContain(token);
+    }
+  });
+
+  it("wires and uses --accent-fg, --accent-fill, and --danger-ink roles", () => {
+    const theme = read("styles/theme.css");
+    expect(theme).toContain("--accent-fill: var(--accent);");
+    expect(theme).toContain("--accent-fg: var(--accent);");
+    expect(theme).toContain("--danger-ink: var(--bg-root);");
+    expect(theme).toContain("--accent-fg: var(--accent-on-light);");
+    expect(theme).toContain("--danger-ink: var(--bg-raised);");
+    expect(theme).toMatch(/--accent-fill:\s*color-mix\(/);
+
+    const globalCss = read("styles/global.css");
+    expect(globalCss).toContain("--color-primary: var(--accent-fill);");
+    expect(globalCss).toContain("--color-destructive-foreground: var(--danger-ink);");
+    expect(globalCss).toContain("var(--focus-ring-width");
+    expect(globalCss).toContain("var(--focus-ring-style");
+  });
+
   it("Tailwind's input border and the shared controls use it", () => {
     expect(read("styles/global.css")).toContain("--color-input: var(--border-control);");
     expect(read("components/ui/switch.tsx")).toContain(

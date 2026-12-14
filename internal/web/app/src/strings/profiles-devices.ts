@@ -39,6 +39,13 @@ export const profileDeviceStrings = {
     devicePromoteConfirm: "Promote this device to manager?",
     deviceDemote: "Demote",
     deviceDemoteConfirm: "Demote this device to viewer?",
+    deviceUploadGrantsHeading: "Upload grants",
+    deviceUploadGrantsLead:
+      "Temporary upload sessions issued to enrolled devices for a single library.",
+    deviceUploadGrantsUnavailable: "Could not load upload grants.",
+    deviceUploadGrantsEmpty: "No live upload grants.",
+    deviceUploadGrantRevokeConfirm:
+      "Revoke this upload grant? The device’s next upload request with its token will be refused.",
   },
   fr: {
     devicesHeading: "Appareils",
@@ -79,6 +86,13 @@ export const profileDeviceStrings = {
     devicePromoteConfirm: "Promouvoir cet appareil au rôle gestionnaire ?",
     deviceDemote: "Rétrograder",
     deviceDemoteConfirm: "Rétrograder cet appareil au rôle lecteur ?",
+    deviceUploadGrantsHeading: "Autorisations d’envoi",
+    deviceUploadGrantsLead:
+      "Sessions d’envoi temporaires accordées aux appareils enregistrés pour une seule bibliothèque.",
+    deviceUploadGrantsUnavailable: "Impossible de charger les autorisations d’envoi.",
+    deviceUploadGrantsEmpty: "Aucune autorisation d’envoi active.",
+    deviceUploadGrantRevokeConfirm:
+      "Révoquer cette autorisation d’envoi ? La prochaine requête d’envoi de l’appareil avec son jeton sera refusée.",
   },
   de: {
     devicesHeading: "Geräte",
@@ -119,6 +133,13 @@ export const profileDeviceStrings = {
     devicePromoteConfirm: "Dieses Gerät zum Manager befördern?",
     deviceDemote: "Herabstufen",
     deviceDemoteConfirm: "Dieses Gerät zum Viewer herabstufen?",
+    deviceUploadGrantsHeading: "Upload-Freigaben",
+    deviceUploadGrantsLead:
+      "Vorübergehende Upload-Sitzungen, die registrierten Geräten für eine einzelne Bibliothek erteilt wurden.",
+    deviceUploadGrantsUnavailable: "Upload-Freigaben konnten nicht geladen werden.",
+    deviceUploadGrantsEmpty: "Keine aktiven Upload-Freigaben.",
+    deviceUploadGrantRevokeConfirm:
+      "Diese Upload-Freigabe widerrufen? Die nächste Upload-Anfrage des Geräts mit diesem Token wird abgelehnt.",
   },
   es: {
     devicesHeading: "Dispositivos",
@@ -159,6 +180,13 @@ export const profileDeviceStrings = {
     devicePromoteConfirm: "¿Promover este dispositivo a administrador?",
     deviceDemote: "Degradar",
     deviceDemoteConfirm: "¿Degradar este dispositivo a visor?",
+    deviceUploadGrantsHeading: "Permisos de subida",
+    deviceUploadGrantsLead:
+      "Sesiones de subida temporales concedidas a dispositivos registrados para una sola biblioteca.",
+    deviceUploadGrantsUnavailable: "No se pudieron cargar los permisos de subida.",
+    deviceUploadGrantsEmpty: "No hay permisos de subida activos.",
+    deviceUploadGrantRevokeConfirm:
+      "¿Revocar este permiso de subida? Se rechazará la próxima solicitud de subida del dispositivo con su token.",
   },
   pt: {
     devicesHeading: "Dispositivos",
@@ -199,5 +227,12 @@ export const profileDeviceStrings = {
     devicePromoteConfirm: "Promover este dispositivo a gerente?",
     deviceDemote: "Rebaixar",
     deviceDemoteConfirm: "Rebaixar este dispositivo a visualizador?",
+    deviceUploadGrantsHeading: "Permissões de envio",
+    deviceUploadGrantsLead:
+      "Sessões temporárias de envio concedidas a dispositivos cadastrados para uma única biblioteca.",
+    deviceUploadGrantsUnavailable: "Não foi possível carregar as permissões de envio.",
+    deviceUploadGrantsEmpty: "Nenhuma permissão de envio ativa.",
+    deviceUploadGrantRevokeConfirm:
+      "Revogar esta permissão de envio? A próxima solicitação de envio do dispositivo com o token será recusada.",
   },
 } as const;

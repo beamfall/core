@@ -13,7 +13,7 @@
   --color-card-foreground: var(--text-primary);
   --color-popover: var(--bg-raised);
   --color-popover-foreground: var(--text-primary);
-  --color-primary: var(--accent);
+  --color-primary: var(--accent-fill);
   --color-primary-foreground: var(--accent-ink);
   --color-primary-action: var(--action-fill);
   --color-primary-action-foreground: var(--action-ink);
@@ -24,9 +24,9 @@
   --color-accent: var(--bg-raised);
   --color-accent-foreground: var(--text-primary);
   --color-destructive: var(--state-danger);
-  /* Root background as ink on the danger fill: dark ink on the bright dark-scheme red and
-   * paper on the deep light-scheme red, so both pass the ADR-0100 axe color-contrast gate. */
-  --color-destructive-foreground: var(--bg-root);
+  /* Danger ink on the danger fill: dark ink on the bright dark-scheme red and
+   * bright paper on the deep light-scheme red, so both pass the ADR-0100 axe color-contrast gate. */
+  --color-destructive-foreground: var(--danger-ink);
   --color-scrim: var(--scrim);
   --color-on-scrim: var(--on-scrim);
   --color-border: var(--border-subtle);
@@ -151,13 +151,13 @@ time,
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: var(--focus-ring-width, 2px) var(--focus-ring-style, solid) var(--focus-ring);
   outline-offset: 2px;
 }
 
 [data-slot="tabs-tab"][data-focus-visible]:focus,
 [data-slot="select-item"][data-focus-visible]:focus {
-  outline: 2px solid var(--focus-ring);
+  outline: var(--focus-ring-width, 2px) var(--focus-ring-style, solid) var(--focus-ring);
   outline-offset: 2px;
 }
 

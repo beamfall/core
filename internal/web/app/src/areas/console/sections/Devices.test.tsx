@@ -19,6 +19,9 @@ import { I18nProvider } from "@/lib/i18n";
 import { Devices } from "./Devices";
 import { announcePlayerProfilesChanged } from "./playerProfilesEvents";
 
+vi.mock("./DeviceUploadGrants", () => ({
+  DeviceUploadGrants: () => null,
+}));
 vi.mock("@/lib/graphql", () => ({
   fetchDevices: vi.fn(),
   revokeDevice: vi.fn(),
