@@ -831,6 +831,7 @@ features:
     tickets:
       ipad: CORE-4384
       macos: CORE-4413
+    graphql: [previewManagedMediaMove, moveManagedMedia]
     release:
       web: "1.0"
       ipad: "1.0"
@@ -1297,6 +1298,7 @@ features:
       ipad: CORE-4384
       macos: CORE-4413
       windows: CORE-4430
+    graphql: [mediaManagerFolderTree, mediaManagerItems, folderMetadata, setFolderMetadata]
     release:
       web: "1.0"
       ipad: "1.0"
