@@ -251,6 +251,24 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(container.querySelectorAll(".bf-audio-meta-layer")).toHaveLength(1);
     expect(screen.getByText("Ann")).toBeTruthy();
   });
+
+  it("re-mounts details on track change so quality badge and Up Next animate in", () => {
+    const { container, rerender } = render(
+      <AudioStage title="A" trackKey="a" artworkURL="" credits={[]}>
+        <span data-testid="details-probe">detail</span>
+      </AudioStage>,
+    );
+    const first = container.querySelector(".bf-audio-details");
+    expect(first).not.toBeNull();
+    rerender(
+      <AudioStage title="B" trackKey="b" artworkURL="" credits={[]}>
+        <span data-testid="details-probe">detail</span>
+      </AudioStage>,
+    );
+    const second = container.querySelector(".bf-audio-details");
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+  });
 });
 
 describe("AudioStage track-change styles (CORE-2331, CORE-2332)", () => {

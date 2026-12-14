@@ -1,11 +1,14 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { NowPlayingDetails } from "./NowPlayingDetails";
 
 const queue = ["One", "Two", "Three", "Four", "Five"].map((title) => ({ id: title, title }));
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 describe("NowPlayingDetails Up next (CORE-3233)", () => {
   it("lists the whole queue when there is no drawer to open", () => {
@@ -28,5 +31,33 @@ describe("NowPlayingDetails Up next (CORE-3233)", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Up next" }));
     expect(onSeeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("staggers row entrance, preserves Play button labels, and promotes on click", () => {
+    vi.useFakeTimers();
+    const onPlay = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <NowPlayingDetails upNext={queue.slice(0, 3)} onPlay={onPlay} />
+      </I18nProvider>,
+    );
+
+    const items = screen.getAllByRole("listitem");
+    expect(items.map((el) => el.style.getPropertyValue("--bf-upnext-index"))).toEqual([
+      "0",
+      "1",
+      "2",
+    ]);
+
+    const second = screen.getByRole("button", { name: "Play Two" });
+    expect(second.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+    expect(second.classList.contains("is-promoting")).toBe(false);
+
+    fireEvent.click(second);
+    expect(onPlay).toHaveBeenCalledWith({ id: "Two", title: "Two" });
+    expect(second.classList.contains("is-promoting")).toBe(true);
+
+    act(() => vi.advanceTimersByTime(320));
+    expect(second.classList.contains("is-promoting")).toBe(false);
   });
 });

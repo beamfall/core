@@ -186,7 +186,11 @@ export function AudioStage({
               </div>
             ))}
           </div>
-          {children}
+          {children && (
+            <div key={changeKey} className="bf-audio-details">
+              {children}
+            </div>
+          )}
         </div>
         {lyrics && <div className="bf-audio-lyrics">{lyrics}</div>}
       </div>

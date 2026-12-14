@@ -1359,10 +1359,17 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     filter 700ms var(--ease-emphasis);
 }
 
-/* zoom (also the default): a crossfade with a slight zoom down. */
+/* zoom (also the default): a crossfade with a gentle spring scale-settle. */
 .bf-audio-art-layer[data-state="pending"] {
   opacity: 0;
-  transform: scale(1.08);
+  transform: scale(0.97);
+}
+
+.bf-audio-artwork .bf-audio-art-layer[data-state="in"] {
+  transition:
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bf-audio-art-layer[data-state="out"] {
@@ -1373,7 +1380,6 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 
 /* dissolve: the incoming picture pulls into focus as the old one blurs away. */
 .bf-audio-artwork[data-art="dissolve"] .bf-audio-art-layer[data-state="pending"] {
-  transform: none;
   filter: blur(18px) saturate(1.3);
 }
 
@@ -1463,13 +1469,14 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   gap: 6px;
 }
 
-/* The words arrive in sequence once the outgoing ones have mostly left: the
-   title, then who made it, then what it belongs to and the queue position
-   (each line's --bf-line beat). The outgoing layer lies over the incoming one,
-   so the card never grows. Outgoing motion ends within META_LEAVE_MS. */
+/* The words arrive in sequence with a GPU-accelerated upward spring reveal:
+   the title, then who made it, then what it belongs to, counter and quality
+   badge (each line's --bf-line beat). The outgoing layer lies over the
+   incoming one, so the card never grows. Outgoing motion ends within
+   META_LEAVE_MS. */
 .bf-audio-meta-layer[data-state="in"] .bf-audio-line {
-  animation: bf-audio-line-in 560ms var(--ease-emphasis) both;
-  animation-delay: calc(220ms + var(--bf-line, 0) * 110ms);
+  animation: bf-audio-line-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(min(var(--bf-line, 0), 2) * 40ms);
 }
 
 .bf-audio-meta-layer[data-state="out"] {
@@ -1477,7 +1484,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   top: var(--bf-meta-pad-y);
   left: var(--bf-meta-pad-x);
   right: var(--bf-meta-pad-x);
-  animation: bf-audio-meta-out 280ms var(--ease-standard) both;
+  animation: bf-audio-meta-out 260ms var(--ease-standard) both;
   pointer-events: none;
 }
 
@@ -1497,8 +1504,8 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 }
 
 .bf-audio-meta-layer[data-state="in"] .bf-audio-char {
-  animation: bf-audio-char-rise 520ms var(--ease-emphasis) both;
-  animation-delay: calc(220ms + min(var(--bf-char, 0) * 16ms, 320ms));
+  animation: bf-audio-char-rise 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: min(var(--bf-char, 0) * 14ms, 160ms);
 }
 
 /* flap: letters and lines roll down into place like a split-flap board. */
@@ -1530,7 +1537,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 }
 
 .bf-audio-meta[data-words="wipe"] .bf-audio-meta-layer[data-state="in"] .bf-audio-line > * {
-  animation: bf-audio-wipe-words 560ms var(--ease-emphasis) both;
+  animation: bf-audio-wipe-words 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: inherit;
 }
 
@@ -1559,8 +1566,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 @keyframes bf-audio-line-in {
   from {
     opacity: 0;
-    transform: translateY(14px);
-    filter: blur(8px);
+    transform: translateY(12px);
   }
 }
 
@@ -1568,7 +1574,6 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   from {
     opacity: 0;
     transform: translateY(0.45em);
-    filter: blur(6px);
   }
 }
 
@@ -1644,7 +1649,6 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   to {
     opacity: 0;
     transform: translateY(-10px);
-    filter: blur(6px);
   }
 }
 
@@ -1710,6 +1714,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   outline-offset: 2px;
 }
 
+.bf-audio-details {
+  display: contents;
+}
+
 .bf-audio-quality {
   align-self: flex-start;
   margin: 0;
@@ -1720,6 +1728,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   font-variant-numeric: tabular-nums;
   color: color-mix(in oklab, var(--on-scrim) 80%, var(--on-scrim-muted));
   background: color-mix(in oklab, var(--scrim) 55%, transparent);
+  animation: bf-audio-line-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
 }
 
 .bf-audio-upnext {
@@ -1761,6 +1770,11 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   list-style: none;
 }
 
+.bf-audio-upnext li {
+  animation: bf-upnext-item-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--bf-upnext-index, 0) * 45ms);
+}
+
 .bf-audio-upnext button {
   display: block;
   width: 100%;
@@ -1783,6 +1797,82 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 .bf-audio-upnext button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
+}
+
+.bf-audio-upnext .bf-audio-upnext-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-control);
+  transition:
+    background-color 200ms var(--ease-standard),
+    color 200ms var(--ease-standard),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms var(--ease-standard),
+    padding-inline-start 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bf-audio-upnext-play {
+  position: absolute;
+  inset-inline-start: 8px;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transform: translateX(-4px) scale(0.75);
+  pointer-events: none;
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bf-audio-upnext-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-audio-upnext .bf-audio-upnext-item:hover,
+.bf-audio-upnext .bf-audio-upnext-item:focus-visible {
+  padding-inline-start: 26px;
+  background: color-mix(in oklab, var(--text-primary) 10%, transparent);
+  color: var(--text-primary);
+  transform: translateX(4px);
+}
+
+.bf-audio-upnext .bf-audio-upnext-item:hover .bf-audio-upnext-play,
+.bf-audio-upnext .bf-audio-upnext-item:focus-visible .bf-audio-upnext-play {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+.bf-audio-upnext .bf-audio-upnext-item:active {
+  transform: scale(0.985);
+}
+
+.bf-audio-upnext .bf-audio-upnext-item:hover:active,
+.bf-audio-upnext .bf-audio-upnext-item:focus-visible:active {
+  transform: translateX(4px) scale(0.985);
+}
+
+.bf-audio-upnext .bf-audio-upnext-item.is-promoting {
+  opacity: 0.45;
+  transform: translateY(-8px) scale(0.98);
+  pointer-events: none;
+}
+
+@keyframes bf-upnext-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* Listening controls (CORE-2960): Speed, Remove long pauses and the sleep
@@ -2299,6 +2389,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     text-align: center;
   }
 
+  .bf-audio-upnext .bf-audio-upnext-item {
+    justify-content: center;
+  }
+
   /* A long title or credit line would push the artwork down to a thumbnail:
      the words keep to a few clamped lines (the full text stays in the DOM). */
   .bf-audio-title {
@@ -2341,6 +2435,28 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   .bf-audio-meta-layer :is(.bf-audio-line, .bf-audio-line > *, .bf-audio-char) {
     transform: none !important;
     filter: none !important;
+  }
+
+  .bf-audio-meta[data-words]:not([data-words="fade"])
+    .bf-audio-meta-layer[data-state="in"]
+    :is(.bf-audio-line, .bf-audio-line > *, .bf-audio-char),
+  .bf-audio-quality,
+  .bf-audio-upnext li {
+    animation: none;
+  }
+
+  .bf-audio-upnext .bf-audio-upnext-item,
+  .bf-audio-upnext-play {
+    transition: none;
+  }
+
+  .bf-audio-upnext .bf-audio-upnext-item:hover,
+  .bf-audio-upnext .bf-audio-upnext-item:focus-visible,
+  .bf-audio-upnext .bf-audio-upnext-item:active,
+  .bf-audio-upnext .bf-audio-upnext-item.is-promoting,
+  .bf-audio-upnext .bf-audio-upnext-item:hover .bf-audio-upnext-play,
+  .bf-audio-upnext .bf-audio-upnext-item:focus-visible .bf-audio-upnext-play {
+    transform: none;
   }
 }
 
