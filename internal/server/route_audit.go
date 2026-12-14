@@ -33,6 +33,9 @@ var adminAuditedRoutes = map[string]bool{
 	"GET /api/pairing-requests":          true,
 	"POST /api/pairing-requests/approve": true,
 	"POST /api/pairing-requests/deny":    true,
+	// Console pre-warm policy.
+	"GET /api/console/prewarm-config": true,
+	"PUT /api/console/prewarm-config": true,
 	// Manager data exports and library writes.
 	"GET " + subscriptionExportPath:       true,
 	"POST " + artworkUploadPattern:        true,

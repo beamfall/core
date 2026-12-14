@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Advanced } from "@/lib/advancedSettings";
+import { displayString } from "@/lib/display";
 import {
   browseServerFolders,
   fetchConsoleConfig,
@@ -30,7 +31,8 @@ import type {
   SourceItem,
   TranscodeConfigInfo,
 } from "@/lib/graphql/types";
-import { useT } from "@/lib/i18n";
+import { useDisplayLocale, useT } from "@/lib/i18n";
+import { fetchPrewarmConfig, type PrewarmMode, savePrewarmConfig } from "@/lib/prewarmConfig";
 import type { StringKey } from "@/strings";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
@@ -702,6 +704,132 @@ function PrePlayClipsConfig() {
 // Server configuration (ADR-0007 §4). Bootstrap config (ports, data dir,
 // secrets) is deliberately not editable here, and the background-worker pool
 // lives on Operations alone.
+const PREWARM_INHERIT = "__inherit";
+
+function canonicalPrewarmPluginID(pluginID: string): string {
+  const normalized = pluginID.trim().toLowerCase();
+  return normalized === "familyarchive" ? "archive" : normalized;
+}
+
+function SpeculativePrewarmConfig() {
+  const t = useT();
+  const displayLocale = useDisplayLocale();
+  const { data, failed, setData } = useAsync(fetchPrewarmConfig);
+  const { data: consoleData } = useAsync(fetchConsoleConfig);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const activePlugins = (consoleData?.plugins ?? []).filter((plugin) => plugin.active);
+
+  async function updatePolicy(mode: PrewarmMode, pluginModes: Record<string, PrewarmMode>) {
+    setSaving(true);
+    setSaveFailed(false);
+    setSaved(false);
+    try {
+      const next = await savePrewarmConfig({ mode, pluginModes });
+      setData(next);
+      setSaved(true);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function onGlobalModeChange(nextMode: PrewarmMode) {
+    if (!data) return;
+    void updatePolicy(nextMode, data.pluginModes);
+  }
+
+  function onPluginModeChange(pluginID: string, value: string) {
+    if (!data) return;
+    const canonicalID = canonicalPrewarmPluginID(pluginID);
+    const nextPluginModes: Record<string, PrewarmMode> = { ...data.pluginModes };
+    delete nextPluginModes[pluginID];
+    delete nextPluginModes[canonicalID];
+    if (value !== PREWARM_INHERIT) {
+      nextPluginModes[canonicalID] = value as PrewarmMode;
+    }
+    void updatePolicy(data.mode, nextPluginModes);
+  }
+
+  if (failed) {
+    return (
+      <Fieldset title="prewarmConfigHeading" help="prewarmConfigLead">
+        <p className="text-sm text-destructive">{t("prewarmConfigUnavailable")}</p>
+      </Fieldset>
+    );
+  }
+
+  return (
+    <Fieldset title="prewarmConfigHeading" help="prewarmConfigLead">
+      <ControlRow
+        label="prewarmDefaultModeLabel"
+        setting="console.playback.prewarmMode"
+        help="prewarmDefaultModeHelp"
+        control={
+          <select
+            id="prewarm-default-mode"
+            aria-label={t("prewarmDefaultModeLabel")}
+            className={SELECT_CLASS}
+            value={data?.mode ?? "transcode"}
+            disabled={!data || saving}
+            onChange={(event) => onGlobalModeChange(event.target.value as PrewarmMode)}
+          >
+            <option value="off">{t("prewarmModeOff")}</option>
+            <option value="metadata">{t("prewarmModeMetadata")}</option>
+            <option value="transcode">{t("prewarmModeTranscode")}</option>
+          </select>
+        }
+      />
+      {data?.envOverride ? (
+        <StatusNote>{t("prewarmEnvOverrideNote", { mode: data.envOverride })}</StatusNote>
+      ) : null}
+      {activePlugins.length > 0 ? (
+        <div className="grid gap-2 pt-2">
+          <p className="text-xs font-medium text-muted-foreground">
+            {t("prewarmPluginOverridesHeading")}
+          </p>
+          {activePlugins.map((plugin) => {
+            const canonicalID = canonicalPrewarmPluginID(plugin.id);
+            const label = displayString(plugin.displayName, displayLocale) || plugin.id;
+            const currentValue =
+              data?.pluginModes[canonicalID] ?? data?.pluginModes[plugin.id] ?? PREWARM_INHERIT;
+            return (
+              <div key={plugin.id} className="flex items-center justify-between gap-4 py-1">
+                <label htmlFor={`prewarm-plugin-${plugin.id}`} className="text-sm">
+                  {label}
+                </label>
+                <select
+                  id={`prewarm-plugin-${plugin.id}`}
+                  aria-label={label}
+                  className={SELECT_CLASS}
+                  value={currentValue}
+                  disabled={!data || saving}
+                  onChange={(event) => onPluginModeChange(plugin.id, event.target.value)}
+                >
+                  <option value={PREWARM_INHERIT}>{t("prewarmModeInherit")}</option>
+                  <option value="off">{t("prewarmModeOff")}</option>
+                  <option value="metadata">{t("prewarmModeMetadata")}</option>
+                  <option value="transcode">{t("prewarmModeTranscode")}</option>
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {saveFailed ? (
+        <p className="text-sm text-destructive">{t("prewarmConfigSaveFailed")}</p>
+      ) : saved ? (
+        <span role="status" className="text-sm text-muted-foreground">
+          {t("prewarmConfigSaved")}
+        </span>
+      ) : null}
+    </Fieldset>
+  );
+}
+
 export function Config() {
   return (
     <Section heading="navPlaybackSignIn" lead="configPageLead">
@@ -709,6 +837,7 @@ export function Config() {
         <ViewerAccessConfig />
         <SessionsConfig />
         <TranscodeConfig />
+        <SpeculativePrewarmConfig />
         <PrePlayClipsConfig />
       </div>
     </Section>

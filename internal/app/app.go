@@ -1091,6 +1091,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	mediaHTTP.SetPrewarmEnvMode(cfg.PrewarmMode)
+	mediaHTTP.SetPlayback(playbackInfo)
 	managedSubtitles.handler.Store(mediaHTTP)
 	mediaHTTP.SetSelectors(partSelectors)
 	mediaHTTP.SetAssets(assetService)
@@ -1766,6 +1768,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		server.WithCompatRefusalJournalDir(filepath.Join(cfg.DataDir, "compat-refusals")),
 		server.WithSubscriptionLibrarySealed(sealedPredicate),
 		server.WithMediaUploadPlanner(newMediaUploadPlanner(st, parsers, plugins, jobWake)),
+		server.WithPrewarmEnvMode(cfg.PrewarmMode),
 	)
 	// Guideline 1.2 UGC moderation substrate (NATIVEMGR-4, apple ADR-0004 §4):
 	// file-backed per-Profile content report/block store + published moderation

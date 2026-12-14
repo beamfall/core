@@ -57,6 +57,7 @@ import {
   type PlaybackInfo,
   type PlaybackNext,
   type PlaybackStream,
+  prewarmPlayback,
   sameAdjustment,
   songSecondsPerStreamSecond,
 } from "../lib/playback";
@@ -1704,6 +1705,52 @@ function FeaturePlayer({
   // through the same scoped (server queue) or plain read as the stage, made
   // when the card appears so a track nobody waits out costs no extra read.
   const nextID = playNext ? nextInQueue?.id || issuedNext?.mediaID || "" : "";
+  const prewarmedNextRef = useRef<string | null>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (
+      !video ||
+      !playerAttached ||
+      !playing ||
+      !nextID ||
+      sleepEndsItem ||
+      playModes.repeat === "one"
+    ) {
+      return;
+    }
+    const prewarmKey = `${stage.key}:${nextID}`;
+    const maybePrewarmNext = () => {
+      if (prewarmedNextRef.current === prewarmKey || video.ended) return;
+      const duration =
+        multipart?.durationSeconds || state.info?.timeline?.durationSeconds || video.duration;
+      const position = multipart?.position() ?? video.currentTime;
+      if (
+        Number.isFinite(duration) &&
+        duration > 0 &&
+        Number.isFinite(position) &&
+        duration - position <= 30
+      ) {
+        prewarmedNextRef.current = prewarmKey;
+        prewarmPlayback(nextID, "transcode");
+      }
+    };
+    maybePrewarmNext();
+    const events = ["timeupdate", "seeked", "durationchange"] as const;
+    for (const name of events) video.addEventListener(name, maybePrewarmNext);
+    return () => {
+      for (const name of events) video.removeEventListener(name, maybePrewarmNext);
+    };
+  }, [
+    videoRef,
+    playerAttached,
+    playing,
+    nextID,
+    stage.key,
+    sleepEndsItem,
+    playModes.repeat,
+    multipart,
+    state.info?.timeline?.durationSeconds,
+  ]);
   const [nextRead, setNextRead] = useState<{
     key: string;
     info: GenericMediaInfo | null;

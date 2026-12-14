@@ -81,6 +81,7 @@ import {
   resumeProgress,
 } from "../lib/mediaDetail";
 import { castHasDetail, creditsWithJob } from "../lib/people";
+import { prewarmPlayback } from "../lib/playback";
 import { secondsLeft, sequenceLabel, sequencePosition } from "../lib/relationOrder";
 import { streamFacts } from "../lib/streamFacts";
 import { containerTrackRows } from "../lib/trackList";
@@ -216,6 +217,41 @@ export function MediaDetailPage() {
   const current = detail?.media.id === mediaId ? detail : null;
   const media = current?.media;
   useCanonicalMediaAddress("media", media ?? null, confirmed);
+
+  // Trigger 1: speculatively warm file metadata immediately on mount for
+  // playable non-locked media, and warm transcode after a 1500ms dwell timer.
+  const canPrewarmOnMount = !!mediaId && !!media && !media.locked && media.mediaClass !== "image";
+  useEffect(() => {
+    if (!canPrewarmOnMount) return;
+    prewarmPlayback(mediaId, "metadata");
+    const timer = window.setTimeout(() => {
+      prewarmPlayback(mediaId, "transcode");
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [canPrewarmOnMount, mediaId]);
+
+  const playPrewarmTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (playPrewarmTimerRef.current !== null) {
+        window.clearTimeout(playPrewarmTimerRef.current);
+        playPrewarmTimerRef.current = null;
+      }
+    },
+    [],
+  );
+  const schedulePlayPrewarm = useCallback(() => {
+    const mediaClass = media?.mediaClass ?? card?.mediaClass;
+    const isLocked = media ? media.locked === true : card?.locked === true;
+    if (!mediaId || isLocked || mediaClass === "image") return;
+    if (playPrewarmTimerRef.current !== null) {
+      window.clearTimeout(playPrewarmTimerRef.current);
+    }
+    playPrewarmTimerRef.current = window.setTimeout(() => {
+      playPrewarmTimerRef.current = null;
+      prewarmPlayback(mediaId, "transcode");
+    }, 150);
+  }, [mediaId, media, card]);
   const context = useContainerContext(media, mediaId);
   const feedSubscriptionID =
     feedPreview?.subscriptionID ||
@@ -740,7 +776,11 @@ export function MediaDetailPage() {
                           )}
                           onClick={() => watch(false)}
                           onPointerEnter={preloadPlayer}
-                          onFocus={preloadPlayer}
+                          onMouseEnter={schedulePlayPrewarm}
+                          onFocus={() => {
+                            preloadPlayer();
+                            schedulePlayPrewarm();
+                          }}
                         >
                           <Play aria-hidden />
                           {progress
