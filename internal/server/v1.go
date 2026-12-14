@@ -7,12 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
-	"mime"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -1063,19 +1058,14 @@ func (s *Server) v1BackupMedia(w http.ResponseWriter, r *http.Request) {
 	class := store.MediaClass(strings.TrimSpace(r.FormValue("class")))
 	contentType := header.Header.Get("Content-Type")
 	plainReader := io.Reader(file)
-	if class == store.MediaClassImage || strings.HasPrefix(contentType, "image/") {
+	if class == store.MediaClassImage || strings.HasPrefix(strings.ToLower(contentType), "image/") {
 		prefix, err := readBackupPrefix(file, maxBackupImageSniffBytes)
 		if err != nil {
 			writeError(w, r, http.StatusBadRequest, "backup file read failed")
 			return
 		}
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(prefix))
-		if err != nil {
-			writeError(w, r, http.StatusBadRequest, "image decode rejected upload")
-			return
-		}
-		if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width) > maxBackupImagePixels/int64(cfg.Height) {
-			writeError(w, r, http.StatusBadRequest, "image dimensions exceed backup limit")
+		if err := validateBackupImagePrefix(prefix); err != nil {
+			writeError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
 		if class == "" {
@@ -1183,11 +1173,13 @@ type v1BackupUploadCreateRequest struct {
 }
 
 type v1BackupUploadFinalizeRequest struct {
-	Title     string `json:"title,omitempty"`
-	FileName  string `json:"fileName,omitempty"`
-	Class     string `json:"class,omitempty"`
-	Container string `json:"container,omitempty"`
-	Codec     string `json:"codec,omitempty"`
+	Title      string `json:"title,omitempty"`
+	FileName   string `json:"fileName,omitempty"`
+	Class      string `json:"class,omitempty"`
+	Container  string `json:"container,omitempty"`
+	Codec      string `json:"codec,omitempty"`
+	PairingKey string `json:"pairingKey,omitempty"`
+	PartRole   string `json:"partRole,omitempty"`
 }
 
 type v1BackupUploadResponse struct {
@@ -1297,7 +1289,7 @@ func (s *Server) v1CreateBackupUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !backupImageTypeInspectable(req.ContentType) {
-		writeError(w, r, http.StatusBadRequest, "image type cannot pass the backup image gate; send image/jpeg, image/png or image/gif")
+		writeError(w, r, http.StatusBadRequest, "image type cannot pass the backup image gate; send a supported JPEG, PNG, GIF, HEIC, HEIF or RAW image type")
 		return
 	}
 	session, err := s.v1.CreateBackupUpload(r.Context(), store.BackupUploadCreate{
@@ -1428,21 +1420,23 @@ func (s *Server) v1FinalizeBackupUpload(w http.ResponseWriter, r *http.Request) 
 	}
 	class := store.MediaClass(strings.TrimSpace(req.Class))
 	var inspect func(io.Reader) error
-	if class == store.MediaClassImage || strings.HasPrefix(current.ContentType, "image/") {
+	if class == store.MediaClassImage || strings.HasPrefix(strings.ToLower(current.ContentType), "image/") {
 		if class == "" {
 			class = store.MediaClassImage
 		}
 		inspect = inspectBackupImage
 	}
 	session, err := s.v1.FinalizeBackupUpload(r.Context(), libraryID, scope.ProfileID, id, store.BackupUploadFinalize{
-		Title:     firstNonEmpty(strings.TrimSpace(req.Title), strings.TrimSpace(req.FileName)),
-		Container: firstNonEmpty(strings.TrimSpace(req.Container), backupContainerFromFilename(req.FileName)),
-		Codec:     strings.TrimSpace(req.Codec),
-		Class:     class,
-		ModTime:   now,
-		Filter:    scope.LibraryFilter(),
-		Encryptor: s.backupEncryptor,
-		Inspect:   inspect,
+		Title:      firstNonEmpty(strings.TrimSpace(req.Title), strings.TrimSpace(req.FileName)),
+		Container:  firstNonEmpty(strings.TrimSpace(req.Container), backupContainerFromFilename(req.FileName)),
+		Codec:      strings.TrimSpace(req.Codec),
+		Class:      class,
+		ModTime:    now,
+		Filter:     scope.LibraryFilter(),
+		Encryptor:  s.backupEncryptor,
+		Inspect:    inspect,
+		PairingKey: req.PairingKey,
+		PartRole:   strings.TrimSpace(req.PartRole),
 	}, now)
 	if err != nil {
 		writeBackupUploadError(w, r, libraryID, session, err)
@@ -1450,39 +1444,6 @@ func (s *Server) v1FinalizeBackupUpload(w http.ResponseWriter, r *http.Request) 
 	}
 	s.uploadGrants.revokeSession(libraryID, scope.ProfileID, id)
 	writeBackupUpload(w, http.StatusOK, session)
-}
-
-// backupInspectableImageTypes are the image types inspectBackupImage can
-// decode: the formats registered by this file's image imports. Finalize runs
-// that gate on every image, so any other image type would be rejected only
-// after all of its bytes were uploaded.
-var backupInspectableImageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true}
-
-// backupImageTypeInspectable reports whether a declared content type can pass
-// finalize's image gate. A type that does not parse, or is not an image, is
-// left for the store to judge.
-func backupImageTypeInspectable(contentType string) bool {
-	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(contentType))
-	if err != nil || !strings.HasPrefix(mediaType, "image/") {
-		return true
-	}
-	return backupInspectableImageTypes[mediaType]
-}
-
-// inspectBackupImage applies backupMedia's hostile-image gate to staged bytes.
-func inspectBackupImage(staged io.Reader) error {
-	prefix, err := readBackupPrefix(staged, maxBackupImageSniffBytes)
-	if err != nil {
-		return err
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(prefix))
-	if err != nil {
-		return store.ValidationError("image decode rejected upload")
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width) > maxBackupImagePixels/int64(cfg.Height) {
-		return store.ValidationError("image dimensions exceed backup limit")
-	}
-	return nil
 }
 
 func (s *Server) v1CancelBackupUpload(w http.ResponseWriter, r *http.Request) {

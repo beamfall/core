@@ -943,3 +943,62 @@ func TestBackupUploadConcurrentCreatesResumeOneSession(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupUploadFinalizePairsLivePhotoPartsAndRetries(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+
+	upload := func(contentType string, body []byte, fin BackupUploadFinalize) BackupUploadSession {
+		s, err := f.st.CreateBackupUpload(f.ctx, BackupUploadCreate{
+			LibraryID: f.library, ProfileID: "profile-default", SHA256: hexSHA256(body),
+			SizeBytes: int64(len(body)), ContentType: contentType, Filter: f.filter(),
+		}, now)
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if s.Complete {
+			return s
+		}
+		if _, err := f.put(s.ID, 0, body, now); err != nil {
+			t.Fatalf("put: %v", err)
+		}
+		fin.ModTime = now
+		fin.Filter = f.filter()
+		fin.Encryptor = f.cipher
+		done, err := f.st.FinalizeBackupUpload(f.ctx, f.library, "profile-default", s.ID, fin, now)
+		if err != nil {
+			t.Fatalf("finalize: %v", err)
+		}
+		return done
+	}
+
+	stillBytes := []byte("resumable-still-A")
+	motionBytes := []byte("resumable-motion-A")
+	still := upload("image/heic", stillBytes, BackupUploadFinalize{
+		Title: "IMG_1001.HEIC", Container: "heic", Class: MediaClassImage, PairingKey: "asset-resumable-1",
+	})
+	motion := upload("video/quicktime", motionBytes, BackupUploadFinalize{
+		Title: "IMG_1001.MOV", Container: "mov", Codec: "hevc", Class: MediaClassVideo, PairingKey: "asset-resumable-1", PartRole: PartRoleMotion,
+	})
+	if motion.MediaID != still.MediaID {
+		t.Fatalf("motion MediaID = %s, want %s", motion.MediaID, still.MediaID)
+	}
+	// Retried finalize on the completed session returns the same paired MediaID.
+	retried, err := f.st.FinalizeBackupUpload(f.ctx, f.library, "profile-default", motion.ID, BackupUploadFinalize{
+		Title: "IMG_1001.MOV", Container: "mov", Codec: "hevc", Class: MediaClassVideo, PairingKey: "asset-resumable-1", PartRole: PartRoleMotion,
+		ModTime: now, Filter: f.filter(), Encryptor: f.cipher,
+	}, now)
+	if err != nil || !retried.Complete || retried.MediaID != still.MediaID {
+		t.Fatalf("retried finalize = %+v, %v", retried, err)
+	}
+	// Re-offering already-deduplicated resources returns the paired MediaID.
+	dedupStill := upload("image/heic", stillBytes, BackupUploadFinalize{})
+	dedupMotion := upload("video/quicktime", motionBytes, BackupUploadFinalize{})
+	if !dedupStill.Deduplicated || dedupStill.MediaID != still.MediaID || !dedupMotion.Deduplicated || dedupMotion.MediaID != still.MediaID {
+		t.Fatalf("dedup re-offer = still:%+v motion:%+v, want MediaID %s", dedupStill, dedupMotion, still.MediaID)
+	}
+	parts, err := f.st.MediaFilesForMedia(f.ctx, still.MediaID, f.filter())
+	if err != nil || len(parts) != 2 {
+		t.Fatalf("MediaFilesForMedia = %+v, %v; want 2 parts", parts, err)
+	}
+}
