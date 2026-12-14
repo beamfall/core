@@ -1260,6 +1260,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   overflow: hidden;
   padding: 72px clamp(16px, 5vw, 64px) clamp(176px, 26vh, 240px);
   pointer-events: none;
+  transition: padding 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bf-audio-backdrop {
@@ -1338,6 +1339,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     var(--scrim)
   );
   box-shadow: 0 24px 64px color-mix(in oklab, var(--shadow-color) 55%, transparent);
+  transition:
+    height 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity var(--motion-normal) var(--ease-standard);
 }
 
 /* Track-change motion (CORE-2218, styles CORE-2331/CORE-2332). Artwork layers
@@ -2626,7 +2631,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   }
 }
 
-/* The Up next drawer slides in along the stage's right edge, clear of the
+/* The Playlist drawer slides in along the stage's right edge, clear of the
    top bar and the transport. */
 .bf-queue-drawer {
   position: absolute;
@@ -2636,12 +2641,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   z-index: 4;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   width: min(320px, calc(100% - 24px));
   padding: 14px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border: 1px solid color-mix(in oklab, var(--on-scrim-muted) 24%, transparent);
   border-radius: var(--radius-card);
   background: color-mix(in oklab, var(--scrim) 92%, transparent);
@@ -2659,64 +2662,182 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 
 .bf-queue-drawer-head {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .bf-queue-drawer-heading {
+  margin: 0;
   font-size: 16px;
   font-weight: 700;
 }
 
-.bf-queue-drawer-section {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.bf-queue-drawer-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
 }
 
-.bf-queue-drawer-eyebrow {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: color-mix(in oklab, var(--on-scrim) 35%, var(--on-scrim-muted));
+.bf-queue-drawer-head .bf-control.is-icon {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: color-mix(in oklab, var(--on-scrim) 72%, var(--on-scrim-muted));
+}
+
+.bf-queue-drawer-head .bf-control.is-icon:hover,
+.bf-queue-drawer-head .bf-control.is-icon:focus-visible {
+  background: color-mix(in oklab, var(--on-scrim) 10%, transparent);
+  color: var(--on-scrim);
+}
+
+.bf-queue-drawer-pin[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.bf-queue-drawer-pin[aria-pressed="true"]:hover,
+.bf-queue-drawer-pin[aria-pressed="true"]:focus-visible {
+  color: var(--accent);
+}
+
+.bf-queue-drawer-tracklist {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.bf-queue-drawer-active-pill {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--accent) 22%, transparent);
+  pointer-events: none;
+  transition:
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bf-queue-drawer-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .bf-queue-drawer-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   padding: 8px 10px;
-  overflow: hidden;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
-  color: inherit;
+  color: var(--on-scrim);
   font: inherit;
   font-size: 14px;
   text-align: start;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
+  transition:
+    opacity 200ms var(--ease-standard),
+    background-color 180ms var(--ease-standard);
 }
 
-.bf-queue-drawer-row:hover,
+.bf-queue-drawer-num {
+  flex: none;
+  min-width: 1.5em;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: color-mix(in oklab, var(--on-scrim) 55%, var(--on-scrim-muted));
+}
+
+.bf-queue-drawer-title {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .bf-queue-drawer-row:focus-visible {
-  background: color-mix(in oklab, var(--on-scrim) 10%, transparent);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .bf-queue-drawer-row[data-state="before"] {
-  color: color-mix(in oklab, var(--on-scrim) 30%, var(--on-scrim-muted));
+  opacity: 0.45;
+}
+
+.bf-queue-drawer-row[data-state="before"]:hover,
+.bf-queue-drawer-row[data-state="before"]:focus-visible {
+  opacity: 0.9;
+  background: color-mix(in oklab, var(--on-scrim) 10%, transparent);
+}
+
+.bf-queue-drawer-row[data-state="next"] {
+  opacity: 0.82;
+}
+
+.bf-queue-drawer-row[data-state="next"]:hover,
+.bf-queue-drawer-row[data-state="next"]:focus-visible {
+  opacity: 1;
+  background: color-mix(in oklab, var(--on-scrim) 10%, transparent);
 }
 
 .bf-queue-drawer-row[data-state="now"] {
-  background: color-mix(in oklab, var(--accent) 22%, transparent);
+  opacity: 1;
   font-weight: 600;
+  color: var(--on-scrim);
   cursor: default;
+}
+
+.bf-queue-drawer-row[data-state="now"] .bf-queue-drawer-num {
+  color: var(--accent);
+}
+
+/* When pinned on desktop, shift the stage content left beside the Playlist panel. */
+@media (min-width: 960px) {
+  .bf-audio-stage[data-playlist-pinned="true"] {
+    padding-inline: clamp(16px, 3vw, 48px) calc(320px + clamp(28px, 3vw, 48px));
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card {
+    max-width: none;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-artwork {
+    height: min(100%, 360px, 28vw);
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card.has-lyrics .bf-audio-artwork {
+    width: min(320px, 24vw, max(160px, calc(100dvh - 72px - clamp(176px, 26vh, 240px) - 140px)));
+    height: auto;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-info {
+    flex: 1 1 0%;
+    min-width: 0;
+  }
+
+  .bf-player-stage[data-playlist-pinned="true"] .bf-playing-next {
+    left: calc((100% - 344px) / 2);
+  }
 }
 
 .bf-chapters-drawer-row {
@@ -2823,6 +2944,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 
 @media (prefers-reduced-motion: reduce) {
   .bf-neighbour-tip,
+  .bf-audio-stage,
+  .bf-audio-artwork,
+  .bf-queue-drawer-active-pill,
+  .bf-queue-drawer-row,
   .bf-audio-stage.is-ambient .bf-audio-card,
   .bf-player-stage.is-ambient-idle .bf-transport,
   .bf-player-stage.is-ambient-idle .bf-queue-drawer {

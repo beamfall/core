@@ -1834,13 +1834,13 @@ function FeaturePlayer({
     () => () => cancelFadeAdvance(),
     [mediaId, stageOwner, epoch, partyLeads, playsAloneRead],
   );
-  // The Up next drawer lists a card queue; a server queue keeps its own panel.
+  // The Playlist drawer lists a card queue; a server queue keeps its own panel.
   const drawerQueue = !serverQueueRun && queue && queue.length > 1 ? queue : undefined;
-  // The rows the drawer lists follow the play order: shuffled, and wrapped under repeat all.
+  // When shuffle or repeat-all reorders playback, pass playOrder for the upcoming slice.
   const drawerUpcoming = useMemo(
     () =>
-      drawerQueue
-        ? upcomingItems(drawerQueue, mediaId, reorder ? playModes : DEFAULT_PLAY_MODES, 20)
+      drawerQueue && reorder
+        ? upcomingItems(drawerQueue, mediaId, playModes, drawerQueue.length)
         : undefined,
     [drawerQueue, mediaId, reorder, playModes],
   );
@@ -1859,7 +1859,12 @@ function FeaturePlayer({
         (item.id === mediaId && infoIsCurrent ? "audio" : ""),
     }));
   }, [serverQueueRun, isAudio, catalogQueue, learnedClasses, mediaId, infoIsCurrent]);
-  const [upNextOpen, setUpNextOpen] = useState(false);
+  const [playlistPinned, setPlaylistPinned] = useState(readPlaylistPinned);
+  const [upNextOpen, setUpNextOpen] = useState(readPlaylistPinned);
+  const playlistDrawerOpen = Boolean(
+    showAudioStage && (upNextOpen || playlistPinned) && drawerQueue,
+  );
+  const playlistPinnedActive = playlistDrawerOpen && playlistPinned;
   const [ambientChoice, setAmbientChoice] = useAmbientChoice();
   const ambient = ambientChoice && showAudioStage;
   const ambientIdle = useAmbientIdle(ambient && playing, stage.key);
@@ -2019,7 +2024,8 @@ function FeaturePlayer({
     watchParty.party.lead &&
     !watchParty.party.isHost &&
     (watchParty.party.status === "active" || watchParty.party.status === "joining");
-  const videoClickOverlayOpen = menuOpen || partyOpen || upNextOpen || musicQueueOpen;
+  const videoClickOverlayOpen =
+    menuOpen || partyOpen || upNextOpen || playlistPinned || musicQueueOpen;
   const videoClickOverlayOpenRef = useRef(videoClickOverlayOpen);
   videoClickOverlayOpenRef.current = videoClickOverlayOpen;
   const suppressVideoClickRef = useRef(false);
@@ -2475,6 +2481,7 @@ function FeaturePlayer({
             ref={stageRef}
             id={docked ? undefined : MAIN_CONTENT_ID}
             tabIndex={-1}
+            data-playlist-pinned={playlistPinnedActive ? "true" : undefined}
             className={
               "bf-player-stage" +
               idleChromeClass({
@@ -2527,10 +2534,11 @@ function FeaturePlayer({
                   ) : null
                 }
                 mediaID={stage.mediaID}
+                playlistPinned={playlistPinnedActive}
               >
                 <NowPlayingDetails
                   quality={infoIsCurrent ? activeQuality(state.info, state.stream) : null}
-                  upNext={upNextItems}
+                  upNext={playlistPinnedActive ? NO_UP_NEXT : upNextItems}
                   onPlay={partyLeads ? undefined : playUpNext}
                   onSeeAll={drawerQueue ? () => setUpNextOpen(true) : undefined}
                 />
@@ -2546,13 +2554,25 @@ function FeaturePlayer({
                 onDismiss={playingNext.dismiss}
               />
             )}
-            {showAudioStage && upNextOpen && drawerQueue && (
+            {playlistDrawerOpen && drawerQueue && (
               <UpNextDrawer
                 items={drawerQueue}
                 upcoming={drawerUpcoming}
                 currentID={mediaId || ""}
+                pinned={playlistPinned}
+                onPinToggle={() => {
+                  setPlaylistPinned((prev) => {
+                    const next = !prev;
+                    writePlaylistPinned(next);
+                    return next;
+                  });
+                }}
                 onPick={goToQueueItem}
-                onClose={() => setUpNextOpen(false)}
+                onClose={() => {
+                  setUpNextOpen(false);
+                  setPlaylistPinned(false);
+                  writePlaylistPinned(false);
+                }}
               />
             )}
             {(showSpinner || !queueReady) && (
@@ -2688,9 +2708,19 @@ function FeaturePlayer({
                 onNextInQueue={playNext}
                 previousTitle={previousTitle}
                 nextTitle={nextTitle}
-                upNextOpen={upNextOpen}
+                upNextOpen={upNextOpen || playlistPinned}
                 onUpNextToggle={
-                  showAudioStage && drawerQueue ? () => setUpNextOpen((open) => !open) : undefined
+                  showAudioStage && drawerQueue
+                    ? () => {
+                        if (upNextOpen || playlistPinned) {
+                          setUpNextOpen(false);
+                          setPlaylistPinned(false);
+                          writePlaylistPinned(false);
+                        } else {
+                          setUpNextOpen(true);
+                        }
+                      }
+                    : undefined
                 }
                 ambient={ambient}
                 onAmbientChange={showAudioStage ? setAmbientChoice : undefined}
@@ -2823,6 +2853,25 @@ function FeaturePlayer({
 }
 
 const NO_CREDITS: readonly MediaCredit[] = [];
+const NO_UP_NEXT: readonly UpNextItem[] = [];
+const PLAYLIST_PINNED_KEY = "beamfall.player.playlistPinned";
+
+function readPlaylistPinned(): boolean {
+  try {
+    return window.localStorage.getItem(PLAYLIST_PINNED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writePlaylistPinned(pinned: boolean): void {
+  try {
+    if (pinned) window.localStorage.setItem(PLAYLIST_PINNED_KEY, "true");
+    else window.localStorage.removeItem(PLAYLIST_PINNED_KEY);
+  } catch {
+    /* blocked storage: the pin state lasts for this page only */
+  }
+}
 // Player Spec facts for the render. The viewer consumes only the skip pair and
 // the input map so far, which the facts it does not set leave unchanged; every
 // stream the web viewer plays can seek.

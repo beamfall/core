@@ -1576,6 +1576,57 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     expect(screen.getByText("3 of 3")).toBeInTheDocument();
   });
 
+  it("persists pinned playlist state, shifts audio stage, hides inline up next, and unpins on close", async () => {
+    window.localStorage.setItem("beamfall.player.playlistPinned", "true");
+    try {
+      renderPlayer(playerState({ phase: "playing", info: audioInfo() }), {
+        title: "Alpha",
+        queue: [
+          { id: "media-prev", title: "Before", mediaClass: "audio" },
+          { id: "media-alpha", title: "Alpha", mediaClass: "audio" },
+          { id: "media-next", title: "After", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+      });
+
+      const drawer = screen.getByRole("complementary", { name: "Up next list" });
+      expect(drawer).toHaveAttribute("data-pinned", "true");
+      expect(document.querySelector(".bf-player-stage")).toHaveAttribute(
+        "data-playlist-pinned",
+        "true",
+      );
+      expect(document.querySelector(".bf-audio-stage")).toHaveAttribute(
+        "data-playlist-pinned",
+        "true",
+      );
+      expect(document.querySelector(".bf-audio-upnext")).toBeNull();
+
+      // Remains open and pinned across track changes.
+      act(() => lastTransportProps()?.onNextInQueue?.());
+      await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
+      expect(screen.getByRole("complementary", { name: "Up next list" })).toHaveAttribute(
+        "data-pinned",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: "After" })).toHaveAttribute("aria-current", "true");
+
+      // Clicking × unpins and closes the drawer, restoring the inline Up next glance.
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      console.log(
+        "STORAGE AFTER CLICK:",
+        window.localStorage.getItem("beamfall.player.playlistPinned"),
+      );
+      expect(screen.queryByRole("complementary", { name: "Up next list" })).toBeNull();
+      expect(window.localStorage.getItem("beamfall.player.playlistPinned")).toBeNull();
+      expect(document.querySelector(".bf-player-stage")).not.toHaveAttribute(
+        "data-playlist-pinned",
+      );
+      expect(document.querySelector(".bf-audio-stage")).not.toHaveAttribute("data-playlist-pinned");
+    } finally {
+      window.localStorage.removeItem("beamfall.player.playlistPinned");
+    }
+  });
+
   it("drops the declared next item once playback-info reports it is a video", async () => {
     renderPlayer(
       playerState({

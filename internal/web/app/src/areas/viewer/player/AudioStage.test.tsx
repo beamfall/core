@@ -71,6 +71,19 @@ describe("AudioStage (CORE-1143)", () => {
     expect(slot?.childElementCount).toBe(0);
     expect(container.querySelector("canvas")).toBeNull();
   });
+
+  it("sets data-playlist-pinned when playlistPinned is true", () => {
+    const { container, rerender } = render(
+      <AudioStage title="Song" artworkURL="" credits={[]} playlistPinned />,
+    );
+    expect(container.querySelector(".bf-audio-stage")?.getAttribute("data-playlist-pinned")).toBe(
+      "true",
+    );
+    rerender(<AudioStage title="Song" artworkURL="" credits={[]} />);
+    expect(
+      container.querySelector(".bf-audio-stage")?.getAttribute("data-playlist-pinned"),
+    ).toBeNull();
+  });
 });
 
 describe("AudioStage visualizer layout", () => {

@@ -45,6 +45,7 @@ export function AudioStage({
   lyrics = null,
   reason = "",
   mediaID = "",
+  playlistPinned = false,
   children,
 }: {
   title: string;
@@ -67,6 +68,8 @@ export function AudioStage({
   reason?: string;
   /** The playing item, whose page the title links to. */
   mediaID?: string;
+  /** Whether the right-side Playlist drawer is pinned open beside the stage. */
+  playlistPinned?: boolean;
   /** Shown under the words: Up Next and the quality badge. */
   children?: ReactNode;
 }) {
@@ -111,6 +114,7 @@ export function AudioStage({
         (ambient ? " is-ambient" : "") +
         (ambient && ambientIdle ? " is-ambient-idle" : "")
       }
+      data-playlist-pinned={playlistPinned ? "true" : undefined}
     >
       <div aria-hidden="true" className="bf-audio-backdrop">
         <ArtworkLayers url={art} leaveMs={BACKDROP_LEAVE_MS} />
