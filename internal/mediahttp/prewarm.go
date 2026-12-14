@@ -2,7 +2,6 @@ package mediahttp
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,7 +97,7 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 	media, err := h.mediaResolver(r.Context(), store.MediaID(mediaID), filter)
 	if err != nil {
 		var validation store.ValidationError
-		if errors.Is(err, sql.ErrNoRows) || errors.As(err, &validation) {
+		if errors.As(err, &validation) {
 			writePrewarmJSONError(w, http.StatusNotFound, "media unavailable")
 			return
 		}
