@@ -728,7 +728,7 @@ export function MediaDetailPage() {
                     <>
                       {/* The one accent-filled action on the page; Resume carries
                       the progress along its bottom edge (CORE-2930). */}
-                      <span className="bf-detail-resume">
+                      <span className="bf-detail-resume" data-progress={progress ? "" : undefined}>
                         <button
                           type="button"
                           className={`${buttonVariants({ size: "lg" })} bf-detail-play`}

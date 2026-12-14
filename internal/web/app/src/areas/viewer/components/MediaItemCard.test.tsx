@@ -8,6 +8,7 @@ import { fetchEntity, fetchItemState, setWatched } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { STRINGS } from "@/strings";
+import * as artworkCache from "../lib/artworkCache";
 import { groupByContainer } from "../lib/containerGroups";
 import { readEntityPreview } from "../lib/entityPreview";
 import { fetchPreviewInfo } from "../lib/playback";
@@ -907,5 +908,75 @@ describe("MediaItemCard actions", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions for Alpha" }));
     expect(await screen.findByRole("menuitem", { name: "Open" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Play" })).toBeNull();
+  });
+});
+
+describe("MediaItemCard artwork cache", () => {
+  it("never swaps an active network img mid-render when prefetch populates cache, and falls back to network on cached error", async () => {
+    vi.useRealTimers();
+    const shouldPrefetchSpy = vi.spyOn(artworkCache, "shouldPrefetchArtwork").mockReturnValue(true);
+    let cachedValue: string | undefined;
+    const getSpy = vi
+      .spyOn(artworkCache, "getCachedArtworkURL")
+      .mockImplementation(() => cachedValue);
+    const loadSpy = vi.spyOn(artworkCache, "loadArtworkBlobURL").mockImplementation(async () => {
+      cachedValue = "data:image/jpeg;base64,ZmFrZQ==";
+      return cachedValue;
+    });
+    const deleteSpy = vi.spyOn(artworkCache, "deleteCachedArtworkURL").mockImplementation(() => {
+      cachedValue = undefined;
+    });
+
+    try {
+      const { container, rerender } = render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <MediaItemCard item={baseItem()} />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+      // Re-render the same card: the network img src must NOT swap to data: mid-render.
+      rerender(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <MediaItemCard item={baseItem({ title: "Alpha Updated" })} />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      const firstImg = container.querySelector(".bf-poster img");
+      expect(firstImg).toHaveAttribute("src", "/art/poster-alpha.jpg?bucket=w320");
+      expect(getSpy).toHaveBeenCalledTimes(1);
+
+      // Next mount picks up the cached data: URL immediately.
+      cleanup();
+      const { container: remounted } = render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <MediaItemCard item={baseItem()} />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      const cachedImg = remounted.querySelector(".bf-poster img") as HTMLImageElement;
+      expect(cachedImg).toHaveAttribute("src", "data:image/jpeg;base64,ZmFrZQ==");
+
+      // If the cached data: URL errors, fall back to the network URL instead of hiding the poster.
+      fireEvent.error(cachedImg);
+      expect(deleteSpy).toHaveBeenCalledWith("/art/poster-alpha.jpg?bucket=w320");
+      const fallbackImg = remounted.querySelector(".bf-poster img") as HTMLImageElement;
+      expect(fallbackImg).toHaveAttribute("src", "/art/poster-alpha.jpg?bucket=w320");
+      expect(remounted.querySelector(".bf-poster-glyph")).toBeNull();
+
+      // Only if the network URL itself errors does it fall back to PosterGlyph.
+      fireEvent.error(fallbackImg);
+      expect(remounted.querySelector(".bf-poster img")).toBeNull();
+      expect(remounted.querySelector(".bf-poster-glyph")).not.toBeNull();
+    } finally {
+      shouldPrefetchSpy.mockRestore();
+      getSpy.mockRestore();
+      loadSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
   });
 });

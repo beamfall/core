@@ -185,10 +185,25 @@ export function MediaItemCard({
     typeof window !== "undefined" && window.devicePixelRatio > 1 ? "w640" : "w320";
   const cacheableArtworkURL = poster ? artworkBucketURL(poster, targetBucket) : "";
   const browserArtworkCache = shouldPrefetchArtwork();
-  const cachedPosterURL =
+  const cacheKey =
     showArtwork && !isTable && browserArtworkCache && cacheableArtworkURL
-      ? getCachedArtworkURL(cacheableArtworkURL)
-      : undefined;
+      ? cacheableArtworkURL
+      : "";
+  const [cachedSrcState, setCachedSrcState] = useState<{
+    key: string;
+    src: string | undefined;
+  }>(() => ({
+    key: cacheKey,
+    src: cacheKey ? getCachedArtworkURL(cacheKey) : undefined,
+  }));
+  if (cachedSrcState.key !== cacheKey) {
+    setCachedSrcState({
+      key: cacheKey,
+      src: cacheKey ? getCachedArtworkURL(cacheKey) : undefined,
+    });
+  }
+  const cachedSrc = cachedSrcState.src;
+  const setCachedSrc = (src: string | undefined) => setCachedSrcState({ key: cacheKey, src });
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewRequestRef = useRef(0);
@@ -207,17 +222,11 @@ export function MediaItemCard({
   }, [clearPreviewTimer]);
 
   useEffect(() => {
-    if (
-      !showArtwork ||
-      isTable ||
-      !browserArtworkCache ||
-      !cacheableArtworkURL ||
-      cachedPosterURL
-    ) {
+    if (!cacheKey || cachedSrc) {
       return;
     }
-    void loadArtworkBlobURL(cacheableArtworkURL);
-  }, [showArtwork, isTable, browserArtworkCache, cacheableArtworkURL, cachedPosterURL]);
+    void loadArtworkBlobURL(cacheKey);
+  }, [cacheKey, cachedSrc]);
 
   useEffect(() => {
     return () => {
@@ -452,12 +461,14 @@ export function MediaItemCard({
                 alt=""
                 loading={isHomePoster ? "eager" : "lazy"}
                 decoding="async"
-                src={cachedPosterURL ?? artworkBucketURL(poster, "w320")}
-                srcSet={cachedPosterURL ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}
-                sizes={cachedPosterURL ? undefined : cardImageSizes}
+                src={cachedSrc ?? artworkBucketURL(poster, "w320")}
+                srcSet={cachedSrc ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}
+                sizes={cachedSrc ? undefined : cardImageSizes}
                 onError={() => {
-                  if (cachedPosterURL) {
+                  if (cachedSrc) {
                     deleteCachedArtworkURL(cacheableArtworkURL);
+                    setCachedSrc(undefined);
+                    return;
                   }
                   setFailedPoster(poster);
                 }}

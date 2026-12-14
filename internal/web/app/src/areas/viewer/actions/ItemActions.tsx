@@ -1,4 +1,4 @@
-import { Bookmark, Circle, CircleCheck, Eye, EyeOff, Heart, Star } from "lucide-react";
+import { Bookmark, Eye, EyeOff, Heart, Star } from "lucide-react";
 import { useEffect } from "react";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import type { ItemTarget } from "@/lib/graphql/types";
@@ -101,7 +101,7 @@ function WatchActions({
           disabled={disabled}
           onClick={() => void setWatched(!watched)}
         >
-          {watched ? <CircleCheck aria-hidden="true" /> : <Circle aria-hidden="true" />}
+          <Eye aria-hidden="true" />
         </button>
       </ActionTooltip>
       {!isAudio && (

@@ -269,6 +269,12 @@
   gap: 8px;
 }
 
+[data-register="viewer"] .bf-detail-play {
+  padding-inline: 20px;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+}
+
 [data-register="viewer"] .bf-detail-play,
 [data-register="viewer"] .bf-detail-secondary {
   gap: 8px;
@@ -683,23 +689,34 @@
   gap: 6px 10px;
 }
 
-/* Resume carries the progress along its bottom edge, inside its corners. */
+/* Resume carries the progress along its bottom edge, clipped to its corners. */
 [data-register="viewer"] .bf-detail-resume {
   position: relative;
   display: inline-flex;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+}
+
+[data-register="viewer"] .bf-detail-resume:has(.bf-detail-play:focus-visible) {
+  outline: var(--focus-ring-width, 2px) var(--focus-ring-style, solid) var(--focus-ring);
+  outline-offset: 2px;
+}
+
+[data-register="viewer"] .bf-detail-resume[data-progress] .bf-detail-play {
+  padding-bottom: 2px;
 }
 
 [data-register="viewer"] .bf-detail-resume .bf-detail-progress-track {
   position: absolute;
-  inset: auto 10px 5px;
+  inset: auto 0 0 0;
   height: 3px;
-  background: color-mix(in oklab, var(--bg-root) 35%, transparent);
+  border-radius: 0;
+  background: color-mix(in oklab, var(--bg-root) 18%, transparent);
   pointer-events: none;
 }
 
 [data-register="viewer"] .bf-detail-resume .bf-detail-progress-fill {
-  background: currentColor;
-  color: var(--bg-root);
+  background: var(--bg-root);
 }
 
 /* Play on keeps its menu under the trigger; an idle status takes no room but
