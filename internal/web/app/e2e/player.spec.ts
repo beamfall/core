@@ -314,7 +314,7 @@ test("mobile touch gestures seek, clamp volume, and exclude transport controls",
 }) => {
   test.skip(!isMobile, "touch gestures run in the mobile Chromium project");
   const { stage, video } = await openPlayer(page);
-  const feedback = page.getByRole("status");
+  const feedback = page.locator(".bf-gesture-feedback");
   const right = await point(stage, 0.75, 0.2);
   const left = await point(stage, 0.25, 0.2);
 
