@@ -3499,6 +3499,52 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     expect(within(stage).getByText("3 of 3")).toBeInTheDocument();
   });
 
+  it("keeps AudioStage mounted and holds its artwork backdrop across manual Playlist picks", async () => {
+    window.localStorage.setItem("beamfall.player.playlistPinned", "true");
+    const rerender = renderAdvance();
+    const stage = document.querySelector<HTMLElement>(".bf-audio-stage");
+    if (!stage) throw new Error("no audio stage");
+    expect(await within(stage).findByText("Ann")).toBeInTheDocument();
+    presentFirstFrame();
+
+    const backdropImg = stage.querySelector<HTMLImageElement>(".bf-audio-backdrop img");
+    expect(backdropImg).toHaveAttribute("src", "/art/media-alpha.jpg");
+    fireEvent.load(backdropImg!);
+    fireEvent.load(stage.querySelector(".bf-audio-artwork img")!);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+
+    // Manually pick a track in the pinned Playlist drawer while fetchMedia is still pending.
+    fireEvent.click(screen.getByRole("button", { name: "After" }));
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-next"));
+    expect(document.querySelector(".bf-audio-stage")).toBe(stage);
+    expect(stage.querySelector(".bf-audio-backdrop img")).toHaveAttribute(
+      "src",
+      "/art/media-alpha.jpg",
+    );
+
+    // Playback-info arrives before fetchMedia: backdrop and artwork hold seamlessly (no black flash).
+    states["media-next"] = playerState({ phase: "playing", mediaID: "media-next", info: audio });
+    rerender();
+    expect(document.querySelector(".bf-audio-stage")).toBe(stage);
+    expect(stage.querySelector(".bf-audio-backdrop img")).toHaveAttribute(
+      "src",
+      "/art/media-alpha.jpg",
+    );
+    expect(stage.querySelector(".bf-audio-artwork img")).toHaveAttribute(
+      "src",
+      "/art/media-alpha.jpg",
+    );
+
+    // Media read resolves: previous backdrop stays underneath while the new artwork arrives.
+    await act(async () => releaseNext(track("media-next", "After", "Bo")));
+    expect(document.querySelector(".bf-audio-stage")).toBe(stage);
+    expect(
+      [...stage.querySelectorAll<HTMLImageElement>(".bf-audio-backdrop img")].map((img) =>
+        img.getAttribute("src"),
+      ),
+    ).toEqual(["/art/media-alpha.jpg", "/art/media-next.jpg"]);
+  });
+
   it("drops the stage once the next item's playback-info names a video", async () => {
     const rerender = renderAdvance();
     await advanceFromFirstTrack();

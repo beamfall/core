@@ -18,7 +18,7 @@ import {
   useTrackChangeMotion,
 } from "./trackChangeMotion";
 import { useAmbientMotion } from "./useAmbient";
-import { useLayers } from "./useLayers";
+import { type Layer, useLayers } from "./useLayers";
 import { Visualizer } from "./visualizer/Visualizer";
 import { useVisualChoice } from "./visualizer/visualChoice";
 
@@ -37,6 +37,8 @@ export function AudioStage({
   artworkURL,
   credits,
   queuePosition,
+  queueIndex,
+  queueTotal,
   videoRef,
   stream = null,
   trackKey = "",
@@ -53,6 +55,10 @@ export function AudioStage({
   credits: readonly MediaCredit[];
   /** "3 of 12" when the item plays from a queue. */
   queuePosition?: string;
+  /** Zero-based position in the queue, when known. */
+  queueIndex?: number;
+  /** Total items in the queue, when known. */
+  queueTotal?: number;
   /** The playing element and its stream, which the visualizer analyses. */
   videoRef?: RefObject<HTMLVideoElement | null>;
   stream?: PlaybackStream | null;
@@ -87,17 +93,20 @@ export function AudioStage({
   const motion = motionForChange(changeKey, useTrackChangeMotion(), reducedMotion);
   const cardRef = useRef<HTMLDivElement>(null);
   useAmbientMotion(cardRef, ambient && ambientIdle, reducedMotion);
-  const meta = {
-    position: queuePosition ?? "",
-    title,
-    mediaID,
-    people,
-    collections,
-    others,
-    reason,
-  };
-  // A further change cancels an unfinished one: only the latest outgoing words stay.
-  const metaLayers = useLayers(changeKey, meta, META_LEAVE_MS, undefined, 1);
+
+  const position = queuePosition ?? "";
+  const queueProgress = resolveQueueProgress(position, queueIndex, queueTotal);
+  const peopleKey = creditGroupKey(people);
+  const collectionsKey = creditGroupKey(collections);
+  const othersKey = creditGroupKey(others);
+
+  // Key counter, artist, album/categories and title independently so unchanged
+  // Artist and Album lines stay rock-steady across tracks in the same album.
+  const positionLayers = useLayers(position, position, META_LEAVE_MS, undefined, 1);
+  const peopleLayers = useLayers(peopleKey, people, META_LEAVE_MS, undefined, 1);
+  const collectionsLayers = useLayers(collectionsKey, collections, META_LEAVE_MS, undefined, 1);
+  const othersLayers = useLayers(othersKey, others, META_LEAVE_MS, undefined, 1);
+  const titleLayers = useLayers(changeKey, { title, mediaID, reason }, META_LEAVE_MS, undefined, 1);
   const art = showArtwork ? artworkURL : "";
   // Tracks of one album name the same picture by different URLs: the visual keeps the first,
   // so it neither reloads the image nor switches visuals between them.
@@ -142,53 +151,81 @@ export function AudioStage({
           {/* One polite region: each incoming item is announced once, as whole
             words; leaving words and per-letter pieces are hidden from it. */}
           <div className="bf-audio-meta" data-words={motion.words} aria-live="polite">
-            {metaLayers.map(({ id, value: m, leaving }) => (
-              <div
-                key={id}
-                className="bf-audio-meta-layer"
-                data-state={leaving ? "out" : "in"}
-                aria-hidden={leaving || undefined}
-              >
-                {m.position && (
-                  <Line beat={3} className="bf-audio-position">
-                    {m.position}
-                  </Line>
+            {(position || positionLayers.length > 0) && (
+              <div className="bf-audio-position-row flex items-center gap-2.5">
+                {positionLayers.length > 0 && (
+                  <MetaSlot layers={positionLayers}>
+                    {(pos) =>
+                      pos ? (
+                        <Line beat={0} className="bf-audio-position">
+                          {pos}
+                        </Line>
+                      ) : null
+                    }
+                  </MetaSlot>
                 )}
-                <Line
-                  beat={0}
-                  className="bf-audio-title"
-                  spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
-                  // A held title never links to the next item, and an empty one is no link.
-                  to={
-                    linked && !leaving && m.mediaID && m.title
-                      ? mediaPath("media", m.mediaID)
-                      : undefined
-                  }
-                >
-                  {leaving ? m.title : <Letters text={m.title} motion={motion} />}
-                </Line>
-                {m.people.length > 0 && (
-                  <Line beat={1} className="bf-audio-people">
-                    <Credits credits={m.people} separator=", " linked={linked && !leaving} />
-                  </Line>
-                )}
-                {m.collections.length > 0 && (
-                  <Line beat={2} className="bf-audio-collections">
-                    <Credits credits={m.collections} separator=" · " linked={linked && !leaving} />
-                  </Line>
-                )}
-                {m.others.length > 0 && (
-                  <Line beat={3} className="bf-audio-others">
-                    <Credits credits={m.others} separator=" · " linked={linked && !leaving} />
-                  </Line>
-                )}
-                {m.reason && (
-                  <Line beat={3} className="bf-audio-reason">
-                    {m.reason}
-                  </Line>
+                {queueProgress && (
+                  <QueueProgressBar index={queueProgress.index} total={queueProgress.total} />
                 )}
               </div>
-            ))}
+            )}
+            {peopleLayers.length > 0 && (
+              <MetaSlot layers={peopleLayers}>
+                {(list, leaving) =>
+                  list.length > 0 ? (
+                    <Line beat={1} className="bf-audio-people">
+                      <Credits credits={list} separator=", " linked={linked && !leaving} />
+                    </Line>
+                  ) : null
+                }
+              </MetaSlot>
+            )}
+            {collectionsLayers.length > 0 && (
+              <MetaSlot layers={collectionsLayers}>
+                {(list, leaving) =>
+                  list.length > 0 ? (
+                    <Line beat={2} className="bf-audio-collections">
+                      <Credits credits={list} separator=" · " linked={linked && !leaving} />
+                    </Line>
+                  ) : null
+                }
+              </MetaSlot>
+            )}
+            {othersLayers.length > 0 && (
+              <MetaSlot layers={othersLayers}>
+                {(list, leaving) =>
+                  list.length > 0 ? (
+                    <Line beat={2} className="bf-audio-others">
+                      <Credits credits={list} separator=" · " linked={linked && !leaving} />
+                    </Line>
+                  ) : null
+                }
+              </MetaSlot>
+            )}
+            <MetaSlot layers={titleLayers} layerClass="bf-audio-meta-layer">
+              {(m, leaving) => (
+                <>
+                  <Line
+                    beat={3}
+                    className="bf-audio-title"
+                    spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
+                    // A held title never links to the next item, and an empty one is no link.
+                    to={
+                      linked && !leaving && m.mediaID && m.title
+                        ? mediaPath("media", m.mediaID)
+                        : undefined
+                    }
+                  >
+                    {leaving ? m.title : <Letters text={m.title} motion={motion} />}
+                  </Line>
+                  {m.reason && (
+                    <Line beat={3} className="bf-audio-reason">
+                      {m.reason}
+                    </Line>
+                  )}
+                </>
+              )}
+            </MetaSlot>
           </div>
           {children && (
             <div key={changeKey} className="bf-audio-details">
@@ -208,9 +245,83 @@ const ART_LEAVE_MS = 700;
 const BACKDROP_LEAVE_MS = 900;
 const META_LEAVE_MS = 320;
 
+function creditGroupKey(credits: readonly MediaCredit[]): string {
+  return credits.map((credit) => `${credit.entityID}\0${credit.title}`).join("\n");
+}
+
+function resolveQueueProgress(
+  queuePosition: string,
+  queueIndex?: number,
+  queueTotal?: number,
+): { index: number; total: number } | null {
+  if (
+    typeof queueIndex === "number" &&
+    typeof queueTotal === "number" &&
+    queueTotal >= 2 &&
+    queueIndex >= 0 &&
+    queueIndex < queueTotal
+  ) {
+    return { index: queueIndex, total: queueTotal };
+  }
+  const match = /^(\d+)\D+(\d+)$/.exec(queuePosition.trim());
+  if (!match) return null;
+  const index = Number(match[1]) - 1;
+  const total = Number(match[2]);
+  if (!Number.isInteger(index) || !Number.isInteger(total) || total < 2) return null;
+  if (index < 0 || index >= total) return null;
+  return { index, total };
+}
+
+function QueueProgressBar({ index, total }: { index: number; total: number }) {
+  if (total <= 24) {
+    return (
+      <div className="bf-audio-queue-segments" aria-hidden="true">
+        {Array.from({ length: total }, (_, i) => (
+          <span
+            key={i}
+            className="bf-audio-queue-segment"
+            data-state={i < index ? "before" : i === index ? "now" : "next"}
+          />
+        ))}
+      </div>
+    );
+  }
+  const pct = ((index + 1) / total) * 100;
+  return (
+    <div className="bf-audio-queue-bar" aria-hidden="true">
+      <div className="bf-audio-queue-bar-fill" style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+function MetaSlot<T>({
+  layers,
+  layerClass = "bf-audio-slot-layer",
+  children,
+}: {
+  layers: readonly Layer<T>[];
+  layerClass?: string;
+  children: (value: T, leaving: boolean) => ReactNode;
+}) {
+  return (
+    <div className="bf-audio-slot">
+      {layers.map(({ id, value, leaving }) => (
+        <div
+          key={id}
+          className={layerClass}
+          data-state={leaving ? "out" : "in"}
+          aria-hidden={leaving || undefined}
+        >
+          {children(value, leaving)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // One line of words. Its wrapper is the mask a wipe sweeps and the frame a
-// flap rolls in; the beat orders the arrival: title, then who made it, then
-// what it belongs to and the queue position (CORE-2331).
+// flap rolls in; the beat orders the arrival top-to-bottom: queue position,
+// who made it, what it belongs to, and the song title (CORE-2331).
 // A line drawn letter by letter is read from `spoken`, a visually hidden copy,
 // and its letters are hidden from assistive technology. A linked line keeps
 // the spoken copy inside its link, so the link has a name.

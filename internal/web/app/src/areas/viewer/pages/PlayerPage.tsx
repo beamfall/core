@@ -972,32 +972,36 @@ function FeaturePlayer({
     ? media.artworkSlots?.poster || media.artworkSlots?.thumb || media.artworkSlots?.backdrop || ""
     : "";
   const queueIndex = queue && mediaId ? queue.findIndex((item) => item.id === mediaId) : -1;
-  const queuePosition =
-    queue && queue.length > 1 && queueIndex >= 0
-      ? t("queuePosition", { position: queueIndex + 1, total: queue.length })
-      : "";
-  // The words and picture the audio stage and the mini player show. Until the
-  // next item's data arrives (its media read, or its playback starting) they
-  // keep the item on screen, then change together through the track-change
-  // motion, so an advance never passes through an empty card (CORE-2218,
-  // CORE-2363).
-  const liveStage: StageItem = {
-    key: mediaId || navTitle,
-    mediaID: mediaId || "",
-    title: navTitle,
-    artworkURL,
-    credits,
-    queuePosition,
-  };
-  // A server queue names its item only through the scoped media read, so its
-  // stage waits for that read (or its failure) rather than for playback.
-  const stageReady =
-    !mediaId || mediaReadIsCurrent || (!serverQueueRun && playing && infoIsCurrent);
+  const hasQueueProgress = Boolean(queue && queue.length > 1 && queueIndex >= 0);
+  const queuePosition = hasQueueProgress
+    ? t("queuePosition", { position: queueIndex + 1, total: queue!.length })
+    : "";
   // The held item belongs to the viewer it was shown to: a relock or a profile
   // switch never carries one listener's track onto another's stage.
   // The queue kind is part of it too: a catalog stage never carries into a server queue.
   const stageOwner = JSON.stringify([identity, revealed, profileID ?? "", serverQueueRun]);
   const [held, setHeld] = useState<{ owner: string; item: StageItem } | null>(null);
+  const heldStage = held?.owner === stageOwner ? held.item : null;
+  // The words and picture the audio stage and the mini player show. Until the
+  // next item's data arrives (its media read, or its playback starting) they
+  // keep the item on screen, then change together through the track-change
+  // motion, so an advance never passes through an empty card (CORE-2218,
+  // CORE-2363). Hold the previous artwork while the new media read is still in
+  // flight even if playback-info answers first, so the backdrop never flashes black.
+  const liveStage: StageItem = {
+    key: mediaId || navTitle,
+    mediaID: mediaId || "",
+    title: navTitle,
+    artworkURL: !mediaReadIsCurrent && heldStage ? heldStage.artworkURL : artworkURL,
+    credits,
+    queuePosition,
+    queueIndex: hasQueueProgress ? queueIndex : -1,
+    queueTotal: hasQueueProgress ? queue!.length : 0,
+  };
+  // A server queue names its item only through the scoped media read, so its
+  // stage waits for that read (or its failure) rather than for playback.
+  const stageReady =
+    !mediaId || mediaReadIsCurrent || (!serverQueueRun && playing && infoIsCurrent);
   if (stageReady) {
     const keep = showAudioStage && queueAllowed ? liveStage : null;
     const stale = held !== null && held.owner !== stageOwner;
@@ -1005,7 +1009,6 @@ function FeaturePlayer({
       setHeld(keep ? { owner: stageOwner, item: keep } : null);
     }
   }
-  const heldStage = held?.owner === stageOwner ? held.item : null;
   const stage = stageReady || !heldStage ? liveStage : heldStage;
 
   // Video hides its chrome when idle. The audio stage dims instead (CORE-3351,
@@ -2518,6 +2521,8 @@ function FeaturePlayer({
                 artworkURL={stage.artworkURL}
                 credits={stage.credits}
                 queuePosition={stage.queuePosition}
+                queueIndex={stage.queueIndex}
+                queueTotal={stage.queueTotal}
                 videoRef={videoRef}
                 stream={multipart ? null : state.stream}
                 trackKey={stage.key}
@@ -2898,6 +2903,8 @@ interface StageItem {
   artworkURL: string;
   credits: readonly MediaCredit[];
   queuePosition: string;
+  queueIndex: number;
+  queueTotal: number;
 }
 
 function sameStageItem(a: StageItem | null, b: StageItem | null): boolean {
@@ -2908,7 +2915,9 @@ function sameStageItem(a: StageItem | null, b: StageItem | null): boolean {
     a.title === b.title &&
     a.artworkURL === b.artworkURL &&
     a.credits === b.credits &&
-    a.queuePosition === b.queuePosition
+    a.queuePosition === b.queuePosition &&
+    a.queueIndex === b.queueIndex &&
+    a.queueTotal === b.queueTotal
   );
 }
 

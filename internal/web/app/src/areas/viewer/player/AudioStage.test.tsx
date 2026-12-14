@@ -247,11 +247,138 @@ describe("AudioStage track change (CORE-2218)", () => {
       layers.map((l) => [l.textContent, l.dataset.state, l.getAttribute("aria-hidden")]),
     ).toEqual([
       ["Old song", "out", "true"],
-      ["New songAnn", "in", null],
+      ["New song", "in", null],
     ]);
+    expect(screen.getByText("Ann")).toBeTruthy();
     act(() => vi.advanceTimersByTime(320));
     expect(container.querySelectorAll(".bf-audio-meta-layer")).toHaveLength(1);
     expect(screen.getByText("New song")).toBeTruthy();
+  });
+
+  it("keeps unchanged Artist and Album DOM nodes steady across track changes", () => {
+    vi.useFakeTimers();
+    const credits = [credit("Adele", "person"), credit("25", "container"), credit("Pop", "genre")];
+    const { container, rerender } = render(
+      <AudioStage
+        title="Hello"
+        trackKey="t1"
+        queuePosition="1 of 11"
+        artworkURL="/25.jpg"
+        credits={credits}
+      />,
+    );
+    const artistNode = container.querySelector(".bf-audio-people");
+    const albumNode = container.querySelector(".bf-audio-collections");
+    const genreNode = container.querySelector(".bf-audio-others");
+
+    rerender(
+      <AudioStage
+        title="Send My Love (To Your New Lover)"
+        trackKey="t2"
+        queuePosition="2 of 11"
+        artworkURL="/25.jpg"
+        credits={credits}
+      />,
+    );
+
+    expect(container.querySelector(".bf-audio-people")).toBe(artistNode);
+    expect(container.querySelector(".bf-audio-collections")).toBe(albumNode);
+    expect(container.querySelector(".bf-audio-others")).toBe(genreNode);
+    expect(container.querySelectorAll(".bf-audio-meta-layer")).toHaveLength(2);
+    expect(
+      [...container.querySelectorAll<HTMLElement>(".bf-audio-position")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["1 of 11", "2 of 11"]);
+
+    act(() => vi.advanceTimersByTime(320));
+    expect(container.querySelector(".bf-audio-people")).toBe(artistNode);
+    expect(container.querySelector(".bf-audio-collections")).toBe(albumNode);
+    expect(container.querySelectorAll(".bf-audio-meta-layer")).toHaveLength(1);
+  });
+
+  it("re-animates Artist and Album slots when their text changes", () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(
+      <AudioStage
+        title="Hello"
+        trackKey="t1"
+        artworkURL=""
+        credits={[credit("Adele", "person"), credit("25", "container")]}
+      />,
+    );
+    const firstArtist = container.querySelector(".bf-audio-people");
+    const firstAlbum = container.querySelector(".bf-audio-collections");
+
+    rerender(
+      <AudioStage
+        title="Lotus Flower"
+        trackKey="t2"
+        artworkURL=""
+        credits={[credit("Radiohead", "person"), credit("The King of Limbs", "container")]}
+      />,
+    );
+    const artistNodes = [...container.querySelectorAll(".bf-audio-people")];
+    const albumNodes = [...container.querySelectorAll(".bf-audio-collections")];
+    expect(artistNodes).toHaveLength(2);
+    expect(albumNodes).toHaveLength(2);
+    expect(artistNodes[1]).not.toBe(firstArtist);
+    expect(albumNodes[1]).not.toBe(firstAlbum);
+    expect(screen.getByText("Adele")).toBeTruthy();
+    expect(screen.getByText("Radiohead")).toBeTruthy();
+    expect(screen.getByText("25")).toBeTruthy();
+    expect(screen.getByText("The King of Limbs")).toBeTruthy();
+
+    act(() => vi.advanceTimersByTime(320));
+    expect(screen.queryByText("Adele")).toBeNull();
+    expect(screen.queryByText("25")).toBeNull();
+  });
+
+  it("renders segmented progress for queues up to 24 tracks and continuous bar above 24", () => {
+    const { container, rerender } = render(
+      <AudioStage
+        title="Track 2"
+        trackKey="t2"
+        queuePosition="2 of 11"
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+    const segmentsWrap = container.querySelector<HTMLElement>(".bf-audio-queue-segments");
+    expect(segmentsWrap).toBeTruthy();
+    expect(segmentsWrap?.getAttribute("aria-hidden")).toBe("true");
+    const segments = [...container.querySelectorAll<HTMLElement>(".bf-audio-queue-segment")];
+    expect(segments).toHaveLength(11);
+    expect(segments.map((el) => el.dataset.state)).toEqual([
+      "before",
+      "now",
+      "next",
+      "next",
+      "next",
+      "next",
+      "next",
+      "next",
+      "next",
+      "next",
+      "next",
+    ]);
+    expect(container.querySelector(".bf-audio-queue-bar")).toBeNull();
+
+    rerender(
+      <AudioStage
+        title="Track 5"
+        trackKey="t5"
+        queuePosition="5 of 30"
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+    expect(container.querySelector(".bf-audio-queue-segments")).toBeNull();
+    const bar = container.querySelector<HTMLElement>(".bf-audio-queue-bar");
+    expect(bar).toBeTruthy();
+    expect(bar?.getAttribute("aria-hidden")).toBe("true");
+    const fill = container.querySelector<HTMLElement>(".bf-audio-queue-bar-fill");
+    expect(fill?.style.width).toBe(`${(5 / 30) * 100}%`);
   });
 
   it("updates the words in place when the same item's credits arrive", () => {
@@ -333,7 +460,7 @@ describe("AudioStage track-change styles (CORE-2331, CORE-2332)", () => {
     expect(title.querySelectorAll(".bf-audio-word")).toHaveLength(2);
   });
 
-  it("orders the lines: title, who made it, what it belongs to, then the rest", () => {
+  it("orders the lines: queue position, artist, album, then song title", () => {
     const { container } = render(
       <AudioStage
         title="Song"
@@ -348,10 +475,10 @@ describe("AudioStage track-change styles (CORE-2331, CORE-2332)", () => {
       l.style.getPropertyValue("--bf-line"),
     ]);
     expect(beats).toEqual([
-      ["1 of 2", "3"],
-      ["Song", "0"],
+      ["1 of 2", "0"],
       ["Ann", "1"],
       ["LP", "2"],
+      ["Song", "3"],
     ]);
   });
 
@@ -419,6 +546,7 @@ describe("AudioStage track-change styles (CORE-2331, CORE-2332)", () => {
       <AudioStage title="A" trackKey="a" artworkURL="/a.jpg" credits={[]} />,
     );
     fireEvent.load(container.querySelector(".bf-audio-artwork img")!);
+    fireEvent.load(container.querySelector(".bf-audio-backdrop img")!);
     act(() => vi.advanceTimersByTime(40));
     for (const key of ["b", "c", "d", "e"]) {
       rerender(<AudioStage title={key} trackKey={key} artworkURL={`/${key}.jpg`} credits={[]} />);
@@ -426,16 +554,41 @@ describe("AudioStage track-change styles (CORE-2331, CORE-2332)", () => {
       const layers = [...container.querySelectorAll<HTMLElement>(".bf-audio-meta-layer")];
       expect(layers.filter((l) => l.dataset.state === "out").length).toBeLessThanOrEqual(1);
       expect(layers.at(-1)?.textContent).toBe(key);
-      // At most the one picture on screen under the incoming one.
-      expect(container.querySelectorAll(".bf-audio-artwork img").length).toBeLessThanOrEqual(2);
+      // The loaded /a.jpg stays underneath until the final incoming image loads.
+      expect(
+        [...container.querySelectorAll<HTMLImageElement>(".bf-audio-artwork img")].map((i) => [
+          i.getAttribute("src"),
+          i.dataset.state,
+        ]),
+      ).toEqual([
+        ["/a.jpg", "under"],
+        [`/${key}.jpg`, "pending"],
+      ]);
+      expect(
+        [...container.querySelectorAll<HTMLImageElement>(".bf-audio-backdrop img")].map((i) => [
+          i.getAttribute("src"),
+          i.dataset.state,
+        ]),
+      ).toEqual([
+        ["/a.jpg", "under"],
+        [`/${key}.jpg`, "pending"],
+      ]);
     }
     const last = [...container.querySelectorAll(".bf-audio-artwork img")].at(-1)!;
     expect(last.getAttribute("src")).toBe("/e.jpg");
     fireEvent.load(last);
-    act(() => vi.advanceTimersByTime(1000));
+    fireEvent.load([...container.querySelectorAll(".bf-audio-backdrop img")].at(-1)!);
+    act(() => vi.advanceTimersByTime(40));
+    act(() => vi.advanceTimersByTime(900));
     expect(container.querySelectorAll(".bf-audio-meta-layer")).toHaveLength(1);
     expect(
       [...container.querySelectorAll<HTMLImageElement>(".bf-audio-artwork img")].map((i) => [
+        i.getAttribute("src"),
+        i.dataset.state,
+      ]),
+    ).toEqual([["/e.jpg", "in"]]);
+    expect(
+      [...container.querySelectorAll<HTMLImageElement>(".bf-audio-backdrop img")].map((i) => [
         i.getAttribute("src"),
         i.dataset.state,
       ]),
