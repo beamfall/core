@@ -2965,41 +2965,55 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   }
 }
 
-/* Medium / square viewports (760px .. 1199px): narrow the pinned drawer and stack
-   the audio card vertically so artwork, copy and badges never collide with Playlist. */
+/* Medium / square viewports (760px .. 1199px): widen the pinned drawer slightly and stack
+   the right-aligned audio card toward the Playlist so artwork, copy and badges stay balanced. */
 @media (min-width: 760px) and (max-width: 1199px) {
   .bf-player-stage[data-playlist-pinned="true"] .bf-queue-drawer {
-    width: min(300px, 38vw);
+    width: min(380px, 44vw);
   }
 
   .bf-audio-stage[data-playlist-pinned="true"] {
+    justify-content: flex-end;
+    align-items: center;
     padding-left: clamp(16px, 3vw, 32px);
-    padding-right: calc(min(300px, 38vw) + 24px);
+    padding-right: calc(min(380px, 44vw) + 40px);
   }
 
   .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card {
+    width: min(100%, 380px);
     max-width: none;
+    margin-inline: auto 0;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card.has-lyrics {
+    width: 100%;
+    margin-inline: 0;
   }
 
   .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card:not(.has-lyrics) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
-    justify-items: start;
+    justify-items: end;
     align-content: center;
     gap: clamp(12px, 2.2vh, 20px);
     height: auto;
     max-height: 100%;
   }
 
+  .bf-audio-stage[data-playlist-pinned="true"][data-look-align="center"]
+    .bf-audio-card:not(.has-lyrics) {
+    justify-items: center;
+  }
+
   .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
-    width: min(220px, 30vh, 100%);
+    width: min(300px, 34vh, 100%);
     height: auto;
-    max-height: min(220px, 30vh);
+    max-height: min(300px, 34vh);
   }
 
   .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card.has-lyrics .bf-audio-artwork {
-    width: min(220px, 24vw, 30vh);
+    width: min(300px, 24vw, 34vh);
     height: auto;
   }
 
@@ -3009,8 +3023,34 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     padding-top: 0;
   }
 
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-info {
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-position-row {
+    justify-content: flex-end;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-quality {
+    align-self: flex-end;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-upnext
+    .bf-audio-upnext-item {
+    justify-content: flex-end;
+  }
+
   .bf-player-stage[data-playlist-pinned="true"] .bf-playing-next {
-    left: calc((100% - min(300px, 38vw) - 24px) / 2);
+    left: calc((100% - min(380px, 44vw) - 40px) / 2);
   }
 }
 
