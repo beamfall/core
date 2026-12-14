@@ -628,6 +628,11 @@
       "tier": "session"
     },
     {
+      "field": "foldermetadata",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "foldertree",
       "effect": "read",
       "tier": "session"
@@ -948,6 +953,16 @@
       "tier": "session"
     },
     {
+      "field": "mediamanagerfoldertree",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "mediamanageritems",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "mediametadata",
       "effect": "read",
       "tier": "session"
@@ -986,6 +1001,11 @@
       "field": "metadataexport",
       "effect": "read",
       "tier": "admin"
+    },
+    {
+      "field": "movemanagedmedia",
+      "effect": "write",
+      "tier": "session"
     },
     {
       "field": "movemanagedpath",
@@ -1344,6 +1364,11 @@
     },
     {
       "field": "previewhomeshelf",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "previewmanagedmediamove",
       "effect": "read",
       "tier": "session"
     },
@@ -1934,6 +1959,11 @@
     },
     {
       "field": "setfeedsettings",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "setfoldermetadata",
       "effect": "write",
       "tier": "session"
     },
@@ -14976,6 +15006,65 @@
       ]
     },
     {
+      "field": "foldermetadata",
+      "kind": "object",
+      "children": [
+        {
+          "name": "coverURL",
+          "kind": "scalar"
+        },
+        {
+          "name": "fieldLocks",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "path",
+          "kind": "scalar"
+        },
+        {
+          "name": "relativePath",
+          "kind": "scalar"
+        },
+        {
+          "name": "sortTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "summary",
+          "kind": "scalar"
+        },
+        {
+          "name": "tags",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "year",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "foldertree",
       "kind": "object",
       "children": [
@@ -26727,6 +26816,427 @@
       ]
     },
     {
+      "field": "mediamanagerfoldertree",
+      "kind": "object",
+      "children": [
+        {
+          "name": "children",
+          "kind": "list",
+          "optional": true,
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "recursive": true
+          }
+        },
+        {
+          "name": "itemCount",
+          "kind": "scalar"
+        },
+        {
+          "name": "metadata",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "coverURL",
+              "kind": "scalar"
+            },
+            {
+              "name": "fieldLocks",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "libraryID",
+              "kind": "scalar"
+            },
+            {
+              "name": "path",
+              "kind": "scalar"
+            },
+            {
+              "name": "relativePath",
+              "kind": "scalar"
+            },
+            {
+              "name": "sortTitle",
+              "kind": "scalar"
+            },
+            {
+              "name": "summary",
+              "kind": "scalar"
+            },
+            {
+              "name": "tags",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            },
+            {
+              "name": "updatedAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "year",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "missingArtworkCount",
+          "kind": "scalar"
+        },
+        {
+          "name": "modifiedAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "name",
+          "kind": "scalar"
+        },
+        {
+          "name": "path",
+          "kind": "scalar"
+        },
+        {
+          "name": "relativePath",
+          "kind": "scalar"
+        },
+        {
+          "name": "size",
+          "kind": "scalar"
+        },
+        {
+          "name": "unmatchedCount",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "mediamanageritems",
+      "kind": "object",
+      "children": [
+        {
+          "name": "items",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "artworkURL",
+                "kind": "scalar"
+              },
+              {
+                "name": "fileName",
+                "kind": "scalar"
+              },
+              {
+                "name": "filePath",
+                "kind": "scalar"
+              },
+              {
+                "name": "folderPath",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "kind",
+                "kind": "scalar"
+              },
+              {
+                "name": "libraryID",
+                "kind": "scalar"
+              },
+              {
+                "name": "lockedFields",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "mediaClass",
+                "kind": "scalar"
+              },
+              {
+                "name": "missingArtwork",
+                "kind": "scalar"
+              },
+              {
+                "name": "sizeBytes",
+                "kind": "scalar"
+              },
+              {
+                "name": "sortTitle",
+                "kind": "scalar"
+              },
+              {
+                "name": "summary",
+                "kind": "scalar"
+              },
+              {
+                "name": "tags",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "assignmentCount",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "createdAt",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "id",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "parentTagID",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "trashedAt",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "updatedAt",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "assignmentCount",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "createdAt",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "id",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "parentTagID",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "trashedAt",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "updatedAt",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "title",
+                "kind": "scalar"
+              },
+              {
+                "name": "trashedAt",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "unmatched",
+                "kind": "scalar"
+              },
+              {
+                "name": "year",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "artworkURL",
+              "kind": "scalar"
+            },
+            {
+              "name": "fileName",
+              "kind": "scalar"
+            },
+            {
+              "name": "filePath",
+              "kind": "scalar"
+            },
+            {
+              "name": "folderPath",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            },
+            {
+              "name": "libraryID",
+              "kind": "scalar"
+            },
+            {
+              "name": "lockedFields",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "mediaClass",
+              "kind": "scalar"
+            },
+            {
+              "name": "missingArtwork",
+              "kind": "scalar"
+            },
+            {
+              "name": "sizeBytes",
+              "kind": "scalar"
+            },
+            {
+              "name": "sortTitle",
+              "kind": "scalar"
+            },
+            {
+              "name": "summary",
+              "kind": "scalar"
+            },
+            {
+              "name": "tags",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "object",
+                "children": [
+                  {
+                    "name": "assignmentCount",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "createdAt",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "id",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "parentTagID",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "trashedAt",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "updatedAt",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "name": "assignmentCount",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "createdAt",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "id",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "parentTagID",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "trashedAt",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "updatedAt",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            },
+            {
+              "name": "trashedAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "unmatched",
+              "kind": "scalar"
+            },
+            {
+              "name": "year",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "total",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "mediametadata",
       "kind": "object",
       "children": [
@@ -28654,6 +29164,84 @@
         },
         {
           "name": "schema",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "movemanagedmedia",
+      "kind": "object",
+      "children": [
+        {
+          "name": "items",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "conflict",
+                "kind": "scalar"
+              },
+              {
+                "name": "conflictReason",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "destinationPath",
+                "kind": "scalar"
+              },
+              {
+                "name": "kind",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaID",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "sourcePath",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "conflict",
+              "kind": "scalar"
+            },
+            {
+              "name": "conflictReason",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "destinationPath",
+              "kind": "scalar"
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "sourcePath",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "movedCount",
+          "kind": "scalar"
+        },
+        {
+          "name": "sidecarCount",
           "kind": "scalar"
         }
       ]
@@ -59114,6 +59702,96 @@
       ]
     },
     {
+      "field": "previewmanagedmediamove",
+      "kind": "object",
+      "children": [
+        {
+          "name": "destinationFolder",
+          "kind": "scalar"
+        },
+        {
+          "name": "destinationLibraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "hasConflicts",
+          "kind": "scalar"
+        },
+        {
+          "name": "items",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "conflict",
+                "kind": "scalar"
+              },
+              {
+                "name": "conflictReason",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "destinationPath",
+                "kind": "scalar"
+              },
+              {
+                "name": "kind",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaID",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "sourcePath",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "conflict",
+              "kind": "scalar"
+            },
+            {
+              "name": "conflictReason",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "destinationPath",
+              "kind": "scalar"
+            },
+            {
+              "name": "kind",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "sourcePath",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "sidecarCount",
+          "kind": "scalar"
+        },
+        {
+          "name": "sourceLibraryID",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "profiles",
       "kind": "object",
       "children": [
@@ -74017,6 +74695,65 @@
         },
         {
           "name": "viewerFollowAllowed",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setfoldermetadata",
+      "kind": "object",
+      "children": [
+        {
+          "name": "coverURL",
+          "kind": "scalar"
+        },
+        {
+          "name": "fieldLocks",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "path",
+          "kind": "scalar"
+        },
+        {
+          "name": "relativePath",
+          "kind": "scalar"
+        },
+        {
+          "name": "sortTitle",
+          "kind": "scalar"
+        },
+        {
+          "name": "summary",
+          "kind": "scalar"
+        },
+        {
+          "name": "tags",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "scalar"
+          }
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        },
+        {
+          "name": "updatedAt",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "year",
           "kind": "scalar"
         }
       ]

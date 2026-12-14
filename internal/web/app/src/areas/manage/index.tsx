@@ -3,6 +3,7 @@ import {
   FileCog,
   FilePen,
   FileQuestion,
+  FolderKanban,
   FolderTree,
   ImageIcon,
   LibraryBig,
@@ -54,6 +55,7 @@ import { FieldLocksPage } from "./pages/FieldLocksPage";
 import { ItemMetadataPage } from "./pages/ItemMetadataPage";
 import { LibrariesPage } from "./pages/LibrariesPage";
 import { MarkersPage } from "./pages/MarkersPage";
+import { MediaManagerPage } from "./pages/MediaManagerPage";
 import { NavOverridePage } from "./pages/NavOverridePage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RenamePage } from "./pages/RenamePage";
@@ -90,6 +92,12 @@ type NavItem = {
 export const MANAGE_NAV_GROUPS: NavItem[][] = [
   [
     { to: "/manage/libraries", icon: LibraryBig, label: "libraries", lead: "manageLibrariesLead" },
+    {
+      to: "/manage/media-manager",
+      icon: FolderKanban,
+      label: "mediaManagerTitle",
+      lead: "mediaManagerLead",
+    },
     {
       to: "/manage/convert",
       icon: FileCog,
@@ -485,6 +493,7 @@ function ManageWorkspace({
                 }
               />
               <Route path="convert" element={<ConvertPage />} />
+              <Route path="media-manager" element={<MediaManagerPage />} />
               <Route path="rename" element={<RenamePage />} />
               <Route path="upload" element={<UploadPage />} />
               <Route path="trash" element={<TrashPage />} />

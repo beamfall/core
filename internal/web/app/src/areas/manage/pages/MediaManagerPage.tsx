@@ -1,0 +1,2148 @@
+import {
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Grid,
+  ImagePlus,
+  List,
+  Lock,
+  Move,
+  Pencil,
+  RotateCcw,
+  Tag,
+  Trash2,
+  Unlock,
+  Upload,
+} from "lucide-react";
+import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  EmptyLine,
+  ErrorLine,
+  ManageSection,
+  ManageTable,
+  StatusBadge,
+} from "@/components/beamfall/workbench";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { uploadMediaArtwork } from "@/lib/api";
+import { isRelativePreviewURL } from "@/lib/artworkCandidate";
+import {
+  assignTag,
+  createManagedFolder,
+  createTag,
+  deleteManagedPath,
+  editMediaMetadata,
+  fetchArtworkCandidates,
+  fetchFolderMetadata,
+  fetchLibraries,
+  fetchMediaManagerFolderTree,
+  fetchMediaManagerItems,
+  fetchMediaMetadata,
+  fetchTagAssignments,
+  fetchTags,
+  type ManagedFolderNodeInfo,
+  type ManagedMovePlanInfo,
+  type MediaManagerFilter,
+  type MediaManagerItemInfo,
+  moveManagedMedia,
+  pinArtworkCandidate,
+  previewManagedMediaMove,
+  renameManagedPath,
+  restoreMedia,
+  setFolderMetadata,
+  setMediaFieldLock,
+  trashMedia,
+  unassignTag,
+  uploadFolderArtwork,
+} from "@/lib/graphql";
+import type {
+  ArtworkCandidate,
+  LibraryInfo,
+  MediaMetadataInfo,
+  TagInfo,
+} from "@/lib/graphql/types";
+import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
+import {
+  commitMediaUploads,
+  forgetMediaUpload,
+  type MediaUploadConflict,
+  openMediaUpload,
+  sendMediaUpload,
+} from "../lib/mediaUpload";
+import {
+  collectDroppedFiles,
+  computeLocalSmartDestination,
+  type MediaUploadPlan,
+  planMediaUploads,
+  type UploadPlacementKind,
+  type UploadPlacementMode,
+} from "../lib/smartUploadPlanner";
+
+type InspectorTarget =
+  | { kind: "item"; mediaID: string }
+  | { kind: "folder"; libraryID: string; folderPath: string }
+  | null;
+
+interface SmartUploadRow {
+  clientID: string;
+  file: File;
+  relativeDir: string;
+  destination: string;
+  placementKind: UploadPlacementKind;
+  conflict: boolean;
+  conflictChoice: MediaUploadConflict;
+  sent: number;
+  status: "queued" | "uploading" | "placed" | "failed";
+  error?: string;
+}
+
+let uploadClientSeq = 0;
+
+const CLEANUP_FILTERS: { id: MediaManagerFilter; label: StringKey }[] = [
+  { id: "all", label: "mediaManagerFilterAll" },
+  { id: "unmatched", label: "mediaManagerFilterUnmatched" },
+  { id: "missing-artwork", label: "mediaManagerFilterMissingArtwork" },
+  { id: "trash", label: "mediaManagerFilterTrash" },
+];
+
+const ARTWORK_SLOTS: { slot: string; lock: string; label: StringKey }[] = [
+  { slot: "poster", lock: "artworkPoster", label: "artworkSlotPoster" },
+  { slot: "backdrop", lock: "artworkBackdrop", label: "artworkSlotBackdrop" },
+  { slot: "thumb", lock: "artworkThumb", label: "artworkSlotThumb" },
+];
+
+const FOLDER_LOCKABLE_FIELDS = ["title", "sortTitle", "summary", "year", "tags", "cover"] as const;
+
+function flattenFolders(node: ManagedFolderNodeInfo | null): ManagedFolderNodeInfo[] {
+  if (!node) return [];
+  const out: ManagedFolderNodeInfo[] = [];
+  if (node.path) out.push(node);
+  for (const child of node.children ?? []) {
+    out.push(...flattenFolders(child));
+  }
+  return out;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "—";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function placementLabelKey(kind: UploadPlacementKind): StringKey {
+  switch (kind) {
+    case "matched":
+      return "mediaManagerUploaderPlacementMatched";
+    case "title-year":
+      return "mediaManagerUploaderPlacementTitleYear";
+    case "sequence":
+      return "mediaManagerUploaderPlacementSequence";
+    default:
+      return "mediaManagerUploaderPlacementFolder";
+  }
+}
+
+export function MediaManagerPage() {
+  const t = useT();
+  const [libraries, setLibraries] = useState<LibraryInfo[]>([]);
+  const [libraryID, setLibraryID] = useState("");
+  const [tree, setTree] = useState<ManagedFolderNodeInfo | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedFolder, setSelectedFolder] = useState("");
+  const [includeSubfolders, setIncludeSubfolders] = useState(true);
+  const [filter, setFilter] = useState<MediaManagerFilter>("all");
+  const [search, setSearch] = useState("");
+  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [items, setItems] = useState<MediaManagerItemInfo[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [loadingTree, setLoadingTree] = useState(false);
+  const [loadingItems, setLoadingItems] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const [inspector, setInspector] = useState<InspectorTarget>(null);
+
+  // Create/rename folder state
+  const [creatingFolderUnder, setCreatingFolderUnder] = useState<string | null>(null);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [renamingFolderPath, setRenamingFolderPath] = useState<string | null>(null);
+  const [renamingFolderValue, setRenamingFolderValue] = useState("");
+
+  // Inline item file rename
+  const [renamingItemID, setRenamingItemID] = useState<string | null>(null);
+  const [renamingItemValue, setRenamingItemValue] = useState("");
+
+  // Move preview dialog state
+  const [moveDialogOpen, setMoveDialogOpen] = useState(false);
+  const [moveSourcePaths, setMoveSourcePaths] = useState<string[]>([]);
+  const [moveDestLibraryID, setMoveDestLibraryID] = useState("");
+  const [moveDestFolder, setMoveDestFolder] = useState("");
+  const [moveDestFolders, setMoveDestFolders] = useState<ManagedFolderNodeInfo[]>([]);
+  const [movePlan, setMovePlan] = useState<ManagedMovePlanInfo | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [dropTargetFolder, setDropTargetFolder] = useState<string | null>(null);
+
+  // Smart Drop-Zone Uploader state
+  const [uploaderOpen, setUploaderOpen] = useState(false);
+  const [uploaderDragging, setUploaderDragging] = useState(false);
+  const [uploadMode, setUploadMode] = useState<UploadPlacementMode>("auto");
+  const [uploadTargetFolder, setUploadTargetFolder] = useState("");
+  const [uploadRows, setUploadRows] = useState<SmartUploadRow[]>([]);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  const flatFolders = useMemo(() => flattenFolders(tree), [tree]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const libs = await fetchLibraries();
+        setLibraries(libs);
+        if (libs.length > 0) {
+          setLibraryID((current) => current || libs[0].id);
+        }
+      } catch {
+        setError(t("convertLibrariesUnavailable"));
+      }
+    })();
+  }, [t]);
+
+  const loadTree = useCallback(async (libID: string) => {
+    if (!libID) return;
+    setLoadingTree(true);
+    try {
+      const next = await fetchMediaManagerFolderTree(libID, undefined, 4);
+      setTree(next);
+      const firstRoot = next.children?.[0]?.path ?? "";
+      setExpandedFolders((prev) => {
+        if (prev.size > 0 || !firstRoot) return prev;
+        return new Set([firstRoot]);
+      });
+      setUploadTargetFolder((prev) => prev || firstRoot);
+    } catch {
+      setTree(null);
+    } finally {
+      setLoadingTree(false);
+    }
+  }, []);
+
+  const loadItems = useCallback(async () => {
+    if (!libraryID) return;
+    setLoadingItems(true);
+    try {
+      const res = await fetchMediaManagerItems({
+        libraryID,
+        folderPath: selectedFolder || undefined,
+        includeSubfolders,
+        filter,
+        search: search.trim() || undefined,
+        limit: 120,
+        offset: 0,
+      });
+      setItems(res.items);
+      setTotalItems(res.total);
+    } catch {
+      setItems([]);
+      setTotalItems(0);
+    } finally {
+      setLoadingItems(false);
+    }
+  }, [libraryID, selectedFolder, includeSubfolders, filter, search]);
+
+  useEffect(() => {
+    if (!libraryID) return;
+    setSelectedFolder("");
+    setSelectedPaths(new Set());
+    setInspector(null);
+    setUploadTargetFolder("");
+    void loadTree(libraryID);
+  }, [libraryID, loadTree]);
+
+  useEffect(() => {
+    void loadItems();
+  }, [loadItems]);
+
+  const refreshWorkspace = useCallback(async () => {
+    await Promise.all([loadTree(libraryID), loadItems()]);
+  }, [libraryID, loadTree, loadItems]);
+
+  const toggleExpand = (path: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const toggleSelectPath = (path: string, checked: boolean) => {
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  };
+
+  const selectAllItems = () => {
+    setSelectedPaths(new Set(items.filter((i) => i.filePath).map((i) => i.filePath)));
+  };
+
+  const clearSelection = () => setSelectedPaths(new Set());
+
+  const onCreateFolder = async () => {
+    const parent = creatingFolderUnder || flatFolders[0]?.path || "";
+    const name = newFolderName.trim();
+    if (!libraryID || !parent || !name) return;
+    setError("");
+    try {
+      const created = await createManagedFolder(libraryID, parent, name);
+      setCreatingFolderUnder(null);
+      setNewFolderName("");
+      setExpandedFolders((prev) => new Set(prev).add(parent));
+      setSelectedFolder(created.path);
+      await loadTree(libraryID);
+    } catch {
+      setError(t("mediaManagerFolderSaveFailed"));
+    }
+  };
+
+  const onRenameFolder = async () => {
+    if (!libraryID || !renamingFolderPath || !renamingFolderValue.trim()) return;
+    setError("");
+    try {
+      const renamed = await renameManagedPath(
+        libraryID,
+        renamingFolderPath,
+        renamingFolderValue.trim(),
+      );
+      if (selectedFolder === renamingFolderPath) setSelectedFolder(renamed.path);
+      setRenamingFolderPath(null);
+      setRenamingFolderValue("");
+      await refreshWorkspace();
+    } catch {
+      setError(t("renameApplyFailed"));
+    }
+  };
+
+  const onInlineItemRename = async (item: MediaManagerItemInfo) => {
+    if (!libraryID || !item.filePath || !renamingItemValue.trim()) return;
+    setError("");
+    try {
+      await renameManagedPath(libraryID, item.filePath, renamingItemValue.trim());
+      setRenamingItemID(null);
+      setRenamingItemValue("");
+      await refreshWorkspace();
+    } catch {
+      setError(t("renameApplyFailed"));
+    }
+  };
+
+  const onTrashSelected = async () => {
+    const selectedItems = items.filter((i) => i.filePath && selectedPaths.has(i.filePath));
+    if (selectedItems.length === 0) return;
+    setError("");
+    try {
+      for (const item of selectedItems) {
+        if (item.filePath) {
+          await deleteManagedPath(libraryID, item.filePath);
+        } else {
+          await trashMedia(item.id);
+        }
+      }
+      setSelectedPaths(new Set());
+      await refreshWorkspace();
+    } catch {
+      setError(t("mediaManagerMoveFailed"));
+    }
+  };
+
+  const onTrashSingle = async (item: MediaManagerItemInfo) => {
+    setError("");
+    try {
+      if (item.filePath) {
+        await deleteManagedPath(libraryID, item.filePath);
+      } else {
+        await trashMedia(item.id);
+      }
+      await refreshWorkspace();
+    } catch {
+      setError(t("mediaManagerMoveFailed"));
+    }
+  };
+
+  const onRestoreSingle = async (item: MediaManagerItemInfo) => {
+    setError("");
+    try {
+      await restoreMedia(item.id);
+      await refreshWorkspace();
+    } catch {
+      setError(t("restoreFailed"));
+    }
+  };
+
+  // --- Move Preview & Execution ---
+  const openMovePreview = async (
+    paths: string[],
+    initialDestLib: string,
+    initialDestFolder: string,
+  ) => {
+    if (paths.length === 0 || !libraryID) return;
+    setError("");
+    setMoveSourcePaths(paths);
+    setMoveDestLibraryID(initialDestLib || libraryID);
+    setMoveDestFolder(initialDestFolder);
+    setMoveDialogOpen(true);
+    setMovePlan(null);
+    if (initialDestLib && initialDestLib !== libraryID) {
+      try {
+        const destTree = await fetchMediaManagerFolderTree(initialDestLib, undefined, 4);
+        const list = flattenFolders(destTree);
+        setMoveDestFolders(list);
+        const folder = initialDestFolder || list[0]?.path || "";
+        setMoveDestFolder(folder);
+        if (folder) {
+          const plan = await previewManagedMediaMove({
+            sourceLibraryID: libraryID,
+            paths,
+            destinationLibraryID: initialDestLib,
+            destinationFolderPath: folder,
+          });
+          setMovePlan(plan);
+        }
+      } catch {
+        setError(t("mediaManagerMoveFailed"));
+      }
+    } else {
+      setMoveDestFolders(flatFolders);
+      const folder = initialDestFolder || flatFolders[0]?.path || "";
+      setMoveDestFolder(folder);
+      if (folder) {
+        try {
+          const plan = await previewManagedMediaMove({
+            sourceLibraryID: libraryID,
+            paths,
+            destinationLibraryID: libraryID,
+            destinationFolderPath: folder,
+          });
+          setMovePlan(plan);
+        } catch {
+          setError(t("mediaManagerMoveFailed"));
+        }
+      }
+    }
+  };
+
+  const updateMoveTarget = async (nextLibID: string, nextFolder: string) => {
+    setMoveDestLibraryID(nextLibID);
+    let folders = moveDestFolders;
+    if (nextLibID !== moveDestLibraryID) {
+      try {
+        const destTree = await fetchMediaManagerFolderTree(nextLibID, undefined, 4);
+        folders = flattenFolders(destTree);
+        setMoveDestFolders(folders);
+        if (!folders.some((f) => f.path === nextFolder)) {
+          nextFolder = folders[0]?.path ?? "";
+        }
+      } catch {
+        folders = [];
+      }
+    }
+    setMoveDestFolder(nextFolder);
+    if (!nextFolder || moveSourcePaths.length === 0) {
+      setMovePlan(null);
+      return;
+    }
+    try {
+      const plan = await previewManagedMediaMove({
+        sourceLibraryID: libraryID,
+        paths: moveSourcePaths,
+        destinationLibraryID: nextLibID,
+        destinationFolderPath: nextFolder,
+      });
+      setMovePlan(plan);
+    } catch {
+      setMovePlan(null);
+    }
+  };
+
+  const onConfirmMove = async () => {
+    if (!movePlan || movePlan.hasConflicts || !moveDestFolder) return;
+    setMoveBusy(true);
+    setError("");
+    try {
+      const res = await moveManagedMedia({
+        sourceLibraryID: libraryID,
+        paths: moveSourcePaths,
+        destinationLibraryID: moveDestLibraryID || libraryID,
+        destinationFolderPath: moveDestFolder,
+      });
+      setMoveDialogOpen(false);
+      setSelectedPaths(new Set());
+      setNotice(
+        t("mediaManagerMoveSuccess", {
+          count: res.movedCount,
+          sidecars: res.sidecarCount,
+        }),
+      );
+      await refreshWorkspace();
+    } catch {
+      setError(t("mediaManagerMoveFailed"));
+    } finally {
+      setMoveBusy(false);
+    }
+  };
+
+  // --- Smart Drop-Zone Uploader ---
+  const addDroppedFiles = async (dropped: { file: File; relativeDir: string }[]) => {
+    if (!libraryID || dropped.length === 0) return;
+    setUploaderOpen(true);
+    setError("");
+    const baseRoot = uploadTargetFolder || flatFolders[0]?.path || "";
+    const added: SmartUploadRow[] = dropped.map(({ file, relativeDir }) => {
+      const local = computeLocalSmartDestination(baseRoot, file.name, relativeDir, uploadMode);
+      return {
+        clientID: `up-${++uploadClientSeq}`,
+        file,
+        relativeDir,
+        destination: local.destination,
+        placementKind: local.placementKind,
+        conflict: false,
+        conflictChoice: "keep",
+        sent: 0,
+        status: "queued",
+      };
+    });
+    setUploadRows((prev) => [...prev, ...added]);
+    try {
+      const plans = await planMediaUploads(
+        libraryID,
+        uploadTargetFolder,
+        uploadMode,
+        added.map((row) => ({
+          clientID: row.clientID,
+          fileName: row.file.name,
+          relativeDir: row.relativeDir,
+        })),
+      );
+      applyPlansToUploadRows(plans);
+    } catch {
+      // Keep local hints if server planning fails transiently.
+    }
+  };
+
+  const applyPlansToUploadRows = (plans: MediaUploadPlan[]) => {
+    const byID = new Map(plans.map((p) => [p.clientID, p]));
+    setUploadRows((prev) =>
+      prev.map((row) => {
+        const plan = byID.get(row.clientID);
+        if (!plan) return row;
+        return {
+          ...row,
+          destination: plan.destination,
+          placementKind: plan.placementKind,
+          conflict: plan.conflict,
+          conflictChoice: plan.conflict ? "fail" : "keep",
+        };
+      }),
+    );
+  };
+
+  const replanQueuedUploads = async (nextTarget: string, nextMode: UploadPlacementMode) => {
+    const queued = uploadRows.filter((r) => r.status === "queued");
+    if (queued.length === 0 || !libraryID) return;
+    try {
+      const plans = await planMediaUploads(
+        libraryID,
+        nextTarget,
+        nextMode,
+        queued.map((r) => ({
+          clientID: r.clientID,
+          fileName: r.file.name,
+          relativeDir: r.relativeDir,
+        })),
+      );
+      applyPlansToUploadRows(plans);
+    } catch {
+      // Ignore transient plan failure.
+    }
+  };
+
+  const onStartUploads = async () => {
+    const queued = uploadRows.filter((r) => r.status === "queued" && r.destination);
+    if (!libraryID || queued.length === 0) return;
+    setUploadBusy(true);
+    setError("");
+    const commitBatch: {
+      row: SmartUploadRow;
+      uploadID: string;
+    }[] = [];
+
+    for (const row of queued) {
+      setUploadRows((prev) =>
+        prev.map((r) => (r.clientID === row.clientID ? { ...r, status: "uploading" } : r)),
+      );
+      try {
+        const status = await openMediaUpload(libraryID, row.file, row.relativeDir);
+        await sendMediaUpload(row.file, status, (offset) => {
+          setUploadRows((prev) =>
+            prev.map((r) => (r.clientID === row.clientID ? { ...r, sent: offset } : r)),
+          );
+        });
+        commitBatch.push({ row, uploadID: status.uploadID });
+      } catch {
+        setUploadRows((prev) =>
+          prev.map((r) =>
+            r.clientID === row.clientID
+              ? { ...r, status: "failed", error: t("mediaUploadFailed", { name: row.file.name }) }
+              : r,
+          ),
+        );
+      }
+    }
+
+    if (commitBatch.length > 0) {
+      try {
+        const results = await commitMediaUploads(
+          commitBatch.map(({ row, uploadID }) => ({
+            uploadID,
+            destination: row.destination,
+            conflict: row.conflictChoice,
+          })),
+        );
+        const resByID = new Map(results.map((r) => [r.uploadID, r]));
+        const placedClients = new Set<string>();
+        const failedClients = new Map<string, string>();
+        for (const { row, uploadID } of commitBatch) {
+          const res = resByID.get(uploadID);
+          if (res?.path) {
+            placedClients.add(row.clientID);
+            forgetMediaUpload(libraryID, row.file, row.relativeDir);
+          } else {
+            failedClients.set(row.clientID, res?.error || t("mediaUploadPlaceFailed"));
+          }
+        }
+        setUploadRows((prev) =>
+          prev.map((r) => {
+            if (placedClients.has(r.clientID)) return { ...r, status: "placed" };
+            const errMsg = failedClients.get(r.clientID);
+            if (errMsg) return { ...r, status: "failed", error: errMsg };
+            return r;
+          }),
+        );
+        await refreshWorkspace();
+      } catch {
+        setError(t("mediaUploadPlaceFailed"));
+      }
+    }
+    setUploadBusy(false);
+  };
+
+  const onUploaderDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setUploaderDragging(false);
+    void collectDroppedFiles(event.dataTransfer).then((files) => {
+      void addDroppedFiles(files);
+    });
+  };
+
+  const renderTreeNode = (node: ManagedFolderNodeInfo, depth: number) => {
+    const hasChildren = (node.children?.length ?? 0) > 0;
+    const isExpanded = expandedFolders.has(node.path);
+    const isSelected = selectedFolder === node.path;
+    const isDropTarget = dropTargetFolder === node.path;
+    const displayName = node.metadata?.title || node.name;
+
+    return (
+      <div key={node.path} className="space-y-0.5">
+        <div
+          data-testid={`folder-node-${node.name}`}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDropTargetFolder(node.path);
+          }}
+          onDragLeave={() => {
+            if (dropTargetFolder === node.path) setDropTargetFolder(null);
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDropTargetFolder(null);
+            const raw = event.dataTransfer.getData("application/x-beamfall-paths");
+            if (!raw) return;
+            try {
+              const paths = JSON.parse(raw) as string[];
+              if (Array.isArray(paths) && paths.length > 0) {
+                void openMovePreview(paths, libraryID, node.path);
+              }
+            } catch {
+              // Ignore invalid drag payload.
+            }
+          }}
+          className={`group flex items-center gap-1 rounded px-1.5 py-1 text-xs ${
+            isDropTarget
+              ? "border border-dashed border-primary bg-muted"
+              : isSelected
+                ? "bg-muted font-semibold text-foreground"
+                : "hover:bg-muted/60"
+          }`}
+          style={{ paddingLeft: `${depth * 12 + 6}px` }}
+        >
+          {hasChildren ? (
+            <button
+              type="button"
+              aria-label={isExpanded ? "Collapse folder" : "Expand folder"}
+              onClick={() => toggleExpand(node.path)}
+              className="shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              {isExpanded ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+          ) : (
+            <span className="w-4 shrink-0" />
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedFolder(node.path);
+              setUploadTargetFolder(node.path);
+              setInspector({ kind: "folder", libraryID, folderPath: node.path });
+            }}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          >
+            {isSelected ? (
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
+            ) : (
+              <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="break-words">{displayName}</span>
+          </button>
+
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {node.unmatchedCount > 0 && (
+              <StatusBadge state="amber">{node.unmatchedCount}</StatusBadge>
+            )}
+            <span className="text-[11px] tabular-nums text-muted-foreground">{node.itemCount}</span>
+            <button
+              type="button"
+              aria-label={`${t("mediaManagerRenameFolder")} ${node.name}`}
+              onClick={() => {
+                setRenamingFolderPath(node.path);
+                setRenamingFolderValue(node.name);
+              }}
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              aria-label={`${t("mediaManagerNewFolder")} ${node.name}`}
+              onClick={() => {
+                setCreatingFolderUnder(node.path);
+                setNewFolderName("");
+              }}
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <FolderPlus className="h-3 w-3" />
+            </button>
+          </span>
+        </div>
+
+        {renamingFolderPath === node.path && (
+          <div
+            className="flex items-center gap-1 py-1"
+            style={{ paddingLeft: `${depth * 12 + 24}px` }}
+          >
+            <Input
+              value={renamingFolderValue}
+              onChange={(e) => setRenamingFolderValue(e.target.value)}
+              className="h-7 text-xs"
+            />
+            <Button type="button" size="sm" variant="outline" onClick={() => void onRenameFolder()}>
+              {t("mediaManagerInlineRenameSave")}
+            </Button>
+          </div>
+        )}
+
+        {creatingFolderUnder === node.path && (
+          <div
+            className="flex items-center gap-1 py-1"
+            style={{ paddingLeft: `${depth * 12 + 24}px` }}
+          >
+            <Input
+              value={newFolderName}
+              placeholder={t("mediaManagerFolderNamePlaceholder")}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              className="h-7 text-xs"
+            />
+            <Button type="button" size="sm" variant="outline" onClick={() => void onCreateFolder()}>
+              {t("mediaManagerCreateFolder")}
+            </Button>
+          </div>
+        )}
+
+        {isExpanded && (node.children ?? []).map((child) => renderTreeNode(child, depth + 1))}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      <ManageSection
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={libraryID} onValueChange={setLibraryID}>
+              <SelectTrigger id="mm-library" aria-label={t("library")} className="w-52">
+                <SelectValue placeholder={t("library")} />
+              </SelectTrigger>
+              <SelectContent>
+                {libraries.map((lib) => (
+                  <SelectItem key={lib.id} value={lib.id}>
+                    {lib.title || lib.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Button
+              type="button"
+              variant={uploaderOpen ? "default" : "outline"}
+              size="sm"
+              onClick={() => setUploaderOpen((v) => !v)}
+            >
+              <Upload className="mr-1.5 h-3.5 w-3.5" />
+              {t("mediaManagerUploaderToggle")}
+            </Button>
+          </div>
+        }
+      >
+        <ErrorLine message={error} />
+        {notice && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {notice}
+          </p>
+        )}
+
+        {uploaderOpen && (
+          <div className="mb-4 space-y-3 rounded-md border p-3" data-testid="smart-uploader-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={uploadMode === "auto" ? "default" : "outline"}
+                  onClick={() => {
+                    setUploadMode("auto");
+                    void replanQueuedUploads(uploadTargetFolder, "auto");
+                  }}
+                >
+                  {t("mediaManagerUploaderModeAuto")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={uploadMode === "folder" ? "default" : "outline"}
+                  onClick={() => {
+                    setUploadMode("folder");
+                    void replanQueuedUploads(uploadTargetFolder, "folder");
+                  }}
+                >
+                  {t("mediaManagerUploaderModeFolder")}
+                </Button>
+              </div>
+              <div className="flex items-center gap-2">
+                <Label htmlFor="mm-upload-target" className="text-xs">
+                  {t("mediaManagerUploaderTargetFolder")}
+                </Label>
+                <Input
+                  id="mm-upload-target"
+                  value={uploadTargetFolder}
+                  onChange={(e) => setUploadTargetFolder(e.target.value)}
+                  onBlur={() => void replanQueuedUploads(uploadTargetFolder, uploadMode)}
+                  className="h-8 w-64 text-xs"
+                />
+              </div>
+            </div>
+
+            <div
+              data-testid="smart-upload-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setUploaderDragging(true);
+              }}
+              onDragLeave={() => setUploaderDragging(false)}
+              onDrop={onUploaderDrop}
+              className={`flex flex-col items-center gap-2 rounded-md border border-dashed p-5 text-center text-xs text-muted-foreground ${
+                uploaderDragging ? "border-primary bg-muted" : ""
+              }`}
+            >
+              <span>{t("mediaManagerUploaderDrop")}</span>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {t("mediaManagerUploaderPickFiles")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => folderInputRef.current?.click()}
+                >
+                  {t("mediaManagerUploaderPickFolder")}
+                </Button>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []).map((file) => ({
+                    file,
+                    relativeDir: "",
+                  }));
+                  void addDroppedFiles(files);
+                  e.target.value = "";
+                }}
+              />
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                // @ts-expect-error webkitdirectory is standard in Chromium/WebKit/Gecko for folder upload
+                webkitdirectory=""
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []).map((file) => {
+                    const rel =
+                      (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? "";
+                    const slash = rel.lastIndexOf("/");
+                    return { file, relativeDir: slash > 0 ? rel.slice(0, slash) : "" };
+                  });
+                  void addDroppedFiles(files);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+
+            {uploadRows.length > 0 && (
+              <div className="space-y-2">
+                <ManageTable>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("mediaUploadFile")}</TableHead>
+                      <TableHead>{t("mediaManagerUploaderDestPreview")}</TableHead>
+                      <TableHead>
+                        {t("mediaUploadSent", { percent: "" }).replace("%", "").trim()}
+                      </TableHead>
+                      <TableHead className="text-right">{t("mediaUploadRemove")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {uploadRows.map((row) => {
+                      const pct =
+                        row.file.size > 0
+                          ? Math.min(100, Math.round((row.sent / row.file.size) * 100))
+                          : 0;
+                      return (
+                        <TableRow key={row.clientID}>
+                          <TableCell className="text-xs">
+                            <div className="font-medium">{row.file.name}</div>
+                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <StatusBadge state="neutral">
+                                {t(placementLabelKey(row.placementKind))}
+                              </StatusBadge>
+                              {row.conflict && (
+                                <StatusBadge state="amber">{t("mediaUploadConflict")}</StatusBadge>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              aria-label={`${t("mediaManagerUploaderDestPreview")} ${row.file.name}`}
+                              value={row.destination}
+                              disabled={row.status !== "queued"}
+                              onChange={(e) =>
+                                setUploadRows((prev) =>
+                                  prev.map((r) =>
+                                    r.clientID === row.clientID
+                                      ? { ...r, destination: e.target.value }
+                                      : r,
+                                  ),
+                                )
+                              }
+                              className="h-7 text-xs"
+                            />
+                            {row.conflict && row.status === "queued" && (
+                              <Select
+                                value={row.conflictChoice}
+                                onValueChange={(val) =>
+                                  setUploadRows((prev) =>
+                                    prev.map((r) =>
+                                      r.clientID === row.clientID
+                                        ? { ...r, conflictChoice: val as MediaUploadConflict }
+                                        : r,
+                                    ),
+                                  )
+                                }
+                              >
+                                <SelectTrigger className="mt-1 h-7 text-xs">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="keep">{t("mediaUploadKeep")}</SelectItem>
+                                  <SelectItem value="replace">{t("mediaUploadReplace")}</SelectItem>
+                                  <SelectItem value="fail">{t("mediaUploadSkip")}</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            )}
+                            {row.error && (
+                              <p className="mt-1 text-[11px] text-destructive">{row.error}</p>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs tabular-nums">
+                            {row.status === "placed" ? (
+                              <StatusBadge state="green">{t("mediaUploadPlaced")}</StatusBadge>
+                            ) : (
+                              <div className="space-y-1">
+                                <span>{t("mediaUploadSent", { percent: pct })}</span>
+                                <div className="h-1.5 w-24 rounded bg-muted">
+                                  <div
+                                    className="h-full rounded bg-primary"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={uploadBusy && row.status === "uploading"}
+                              onClick={() =>
+                                setUploadRows((prev) =>
+                                  prev.filter((r) => r.clientID !== row.clientID),
+                                )
+                              }
+                            >
+                              {t("mediaUploadRemove")}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </ManageTable>
+
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={
+                      uploadBusy || !uploadRows.some((r) => r.status === "queued" && r.destination)
+                    }
+                    onClick={() => void onStartUploads()}
+                  >
+                    {uploadBusy ? t("loading") : t("mediaManagerUploaderStart")}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3-Pane Workspace */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)_360px]">
+          {/* LEFT PANE: Library & Folder Tree */}
+          <aside
+            aria-label={t("mediaManagerTreeHeading")}
+            className="space-y-2 rounded-md border p-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t("mediaManagerTreeHeading")}
+              </h3>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={flatFolders.length === 0}
+                onClick={() => {
+                  const target = selectedFolder || flatFolders[0]?.path || "";
+                  if (target) {
+                    setCreatingFolderUnder(target);
+                    setNewFolderName("");
+                    setExpandedFolders((prev) => new Set(prev).add(target));
+                  }
+                }}
+              >
+                <FolderPlus className="mr-1 h-3.5 w-3.5" />
+                {t("mediaManagerNewFolder")}
+              </Button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedFolder("");
+                setInspector(null);
+              }}
+              className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs ${
+                selectedFolder === "" ? "bg-muted font-semibold" : "hover:bg-muted/60"
+              }`}
+            >
+              <span>{tree?.name || t("libraryFoldersAll")}</span>
+              <span className="tabular-nums text-muted-foreground">{tree?.itemCount ?? 0}</span>
+            </button>
+
+            {loadingTree ? (
+              <EmptyLine message={t("loading")} />
+            ) : (tree?.children ?? []).length === 0 ? (
+              <EmptyLine message={t("mediaManagerNoItems")} />
+            ) : (
+              <div className="space-y-0.5">
+                {(tree?.children ?? []).map((rootNode) => renderTreeNode(rootNode, 0))}
+              </div>
+            )}
+          </aside>
+
+          {/* CENTER PANE: Multi-select Grid/Table + Cleanup Filters */}
+          <section
+            aria-label={t("mediaManagerTitle")}
+            className="min-w-0 space-y-3 rounded-md border p-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1" role="tablist">
+                {CLEANUP_FILTERS.map((entry) => (
+                  <Button
+                    key={entry.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === entry.id}
+                    size="sm"
+                    variant={filter === entry.id ? "default" : "outline"}
+                    onClick={() => setFilter(entry.id)}
+                  >
+                    {t(entry.label)}
+                  </Button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={viewMode === "grid" ? "default" : "outline"}
+                  aria-label={t("mediaManagerViewGrid")}
+                  onClick={() => setViewMode("grid")}
+                >
+                  <Grid className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={viewMode === "table" ? "default" : "outline"}
+                  aria-label={t("mediaManagerViewTable")}
+                  onClick={() => setViewMode("table")}
+                >
+                  <List className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={search}
+                placeholder={t("mediaManagerSearchPlaceholder")}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-8 max-w-xs text-xs"
+              />
+              <label className="flex items-center gap-1.5 text-xs">
+                <Checkbox
+                  checked={includeSubfolders}
+                  onCheckedChange={(v) => setIncludeSubfolders(Boolean(v))}
+                />
+                <span>{t("mediaManagerIncludeSubfolders")}</span>
+              </label>
+              <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                {totalItems}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-y py-1.5 text-xs">
+              <Button type="button" size="sm" variant="ghost" onClick={selectAllItems}>
+                <CheckSquare className="mr-1 h-3.5 w-3.5" />
+                {t("mediaManagerSelectAll")}
+              </Button>
+              {selectedPaths.size > 0 && (
+                <>
+                  <Button type="button" size="sm" variant="ghost" onClick={clearSelection}>
+                    {t("mediaManagerClearSelection")}
+                  </Button>
+                  <StatusBadge state="neutral">
+                    {t("mediaManagerSelectedCount", { count: selectedPaths.size })}
+                  </StatusBadge>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void openMovePreview(
+                        Array.from(selectedPaths),
+                        libraryID,
+                        selectedFolder || flatFolders[0]?.path || "",
+                      )
+                    }
+                  >
+                    <Move className="mr-1 h-3.5 w-3.5" />
+                    {t("mediaManagerMoveSelected")}
+                  </Button>
+                  {filter !== "trash" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void onTrashSelected()}
+                    >
+                      <Trash2 className="mr-1 h-3.5 w-3.5" />
+                      {t("mediaManagerTrashSelected")}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+
+            {loadingItems ? (
+              <EmptyLine message={t("loading")} />
+            ) : items.length === 0 ? (
+              <EmptyLine message={t("mediaManagerNoItems")} />
+            ) : viewMode === "grid" ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-3">
+                {items.map((item) => {
+                  const checked = Boolean(item.filePath && selectedPaths.has(item.filePath));
+                  const inspecting = inspector?.kind === "item" && inspector.mediaID === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      draggable={Boolean(item.filePath)}
+                      onDragStart={(event) => {
+                        if (!item.filePath) return;
+                        const paths =
+                          selectedPaths.size > 0 && selectedPaths.has(item.filePath)
+                            ? Array.from(selectedPaths)
+                            : [item.filePath];
+                        event.dataTransfer.setData(
+                          "application/x-beamfall-paths",
+                          JSON.stringify(paths),
+                        );
+                      }}
+                      className={`flex flex-col gap-1.5 rounded-md border p-2 ${
+                        inspecting ? "border-primary bg-muted/40" : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-1">
+                        {item.filePath && (
+                          <Checkbox
+                            aria-label={`Select ${item.title}`}
+                            checked={checked}
+                            onCheckedChange={(v) => toggleSelectPath(item.filePath, Boolean(v))}
+                          />
+                        )}
+                        <div className="flex flex-wrap gap-1">
+                          {item.unmatched && (
+                            <StatusBadge state="amber">
+                              {t("mediaManagerUnmatchedBadge")}
+                            </StatusBadge>
+                          )}
+                          {item.missingArtwork && (
+                            <StatusBadge state="neutral">
+                              {t("mediaManagerMissingArtBadge")}
+                            </StatusBadge>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setInspector({ kind: "item", mediaID: item.id })}
+                        className="text-left"
+                      >
+                        <div className="manage-art-tile mb-1.5 flex aspect-[2/3] items-center justify-center rounded bg-muted">
+                          {isRelativePreviewURL(item.artworkURL) ? (
+                            <img
+                              src={item.artworkURL}
+                              alt={item.title}
+                              className="h-full w-full rounded object-cover"
+                            />
+                          ) : (
+                            <span className="px-2 text-center text-[11px] text-muted-foreground">
+                              {item.mediaClass || item.kind}
+                            </span>
+                          )}
+                        </div>
+                        <div className="break-words text-xs font-medium">{item.title}</div>
+                        <div className="break-all text-[11px] text-muted-foreground">
+                          {item.year > 0 ? `${item.year} · ` : ""}
+                          {item.fileName || item.id}
+                        </div>
+                      </button>
+
+                      {renamingItemID === item.id ? (
+                        <div className="flex items-center gap-1">
+                          <Input
+                            value={renamingItemValue}
+                            onChange={(e) => setRenamingItemValue(e.target.value)}
+                            className="h-7 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void onInlineItemRename(item)}
+                          >
+                            {t("mediaManagerInlineRenameSave")}
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="mt-auto flex items-center justify-between gap-1 pt-1">
+                          {item.filePath && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setRenamingItemID(item.id);
+                                setRenamingItemValue(item.fileName);
+                              }}
+                            >
+                              {t("mediaManagerInlineRename")}
+                            </Button>
+                          )}
+                          {filter === "trash" ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void onRestoreSingle(item)}
+                            >
+                              <RotateCcw className="mr-1 h-3 w-3" />
+                              {t("mediaManagerRestoreItem")}
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => void onTrashSingle(item)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <ManageTable>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-8" />
+                    <TableHead>{t("title")}</TableHead>
+                    <TableHead>{t("mediaUploadFile")}</TableHead>
+                    <TableHead>{t("mediaManagerTagsHeading")}</TableHead>
+                    <TableHead className="text-right">{t("restore")}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {items.map((item) => {
+                    const checked = Boolean(item.filePath && selectedPaths.has(item.filePath));
+                    return (
+                      <TableRow
+                        key={item.id}
+                        draggable={Boolean(item.filePath)}
+                        onDragStart={(event) => {
+                          if (!item.filePath) return;
+                          const paths =
+                            selectedPaths.size > 0 && selectedPaths.has(item.filePath)
+                              ? Array.from(selectedPaths)
+                              : [item.filePath];
+                          event.dataTransfer.setData(
+                            "application/x-beamfall-paths",
+                            JSON.stringify(paths),
+                          );
+                        }}
+                      >
+                        <TableCell>
+                          {item.filePath && (
+                            <Checkbox
+                              aria-label={`Select ${item.title}`}
+                              checked={checked}
+                              onCheckedChange={(v) => toggleSelectPath(item.filePath, Boolean(v))}
+                            />
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <button
+                            type="button"
+                            onClick={() => setInspector({ kind: "item", mediaID: item.id })}
+                            className="text-left font-medium hover:underline"
+                          >
+                            {item.title}
+                            {item.year > 0 ? ` (${item.year})` : ""}
+                          </button>
+                          <div className="flex gap-1 pt-0.5">
+                            {item.unmatched && (
+                              <StatusBadge state="amber">
+                                {t("mediaManagerUnmatchedBadge")}
+                              </StatusBadge>
+                            )}
+                            {item.missingArtwork && (
+                              <StatusBadge state="neutral">
+                                {t("mediaManagerMissingArtBadge")}
+                              </StatusBadge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {renamingItemID === item.id ? (
+                            <div className="flex items-center gap-1">
+                              <Input
+                                value={renamingItemValue}
+                                onChange={(e) => setRenamingItemValue(e.target.value)}
+                                className="h-7 text-xs"
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void onInlineItemRename(item)}
+                              >
+                                {t("mediaManagerInlineRenameSave")}
+                              </Button>
+                            </div>
+                          ) : (
+                            <>
+                              <div>{item.fileName || "—"}</div>
+                              <div>{formatBytes(item.sizeBytes)}</div>
+                            </>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {item.tags.map((tag) => tag.name).join(", ") || "—"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-1">
+                            {item.filePath && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setRenamingItemID(item.id);
+                                  setRenamingItemValue(item.fileName);
+                                }}
+                              >
+                                {t("mediaManagerInlineRename")}
+                              </Button>
+                            )}
+                            {filter === "trash" ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void onRestoreSingle(item)}
+                              >
+                                {t("mediaManagerRestoreItem")}
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => void onTrashSingle(item)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </ManageTable>
+            )}
+          </section>
+
+          {/* RIGHT PANE: Live Inspector for Media Items & Folders */}
+          <aside
+            aria-label={t("mediaManagerInspectorHeading")}
+            className="space-y-3 rounded-md border p-3"
+          >
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {t("mediaManagerInspectorHeading")}
+            </h3>
+            {!inspector ? (
+              <EmptyLine message={t("mediaManagerInspectorEmpty")} />
+            ) : inspector.kind === "item" ? (
+              <MediaItemInspector
+                key={inspector.mediaID}
+                mediaID={inspector.mediaID}
+                onChanged={() => void refreshWorkspace()}
+              />
+            ) : (
+              <FolderInspector
+                key={`${inspector.libraryID}:${inspector.folderPath}`}
+                libraryID={inspector.libraryID}
+                folderPath={inspector.folderPath}
+                onChanged={() => void loadTree(inspector.libraryID)}
+              />
+            )}
+          </aside>
+        </div>
+      </ManageSection>
+
+      {/* Move Preview & Confirmation Modal */}
+      <AlertDialog open={moveDialogOpen} onOpenChange={setMoveDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("mediaManagerMovePreviewTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("mediaManagerMovePreviewLead", { destination: moveDestFolder || "…" })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="space-y-3 text-xs">
+            <div className="grid gap-1">
+              <Label htmlFor="mm-move-dest-lib">{t("mediaManagerMoveDestinationLibrary")}</Label>
+              <Select
+                value={moveDestLibraryID}
+                onValueChange={(libID) => void updateMoveTarget(libID, moveDestFolder)}
+              >
+                <SelectTrigger id="mm-move-dest-lib">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {libraries.map((lib) => (
+                    <SelectItem key={lib.id} value={lib.id}>
+                      {lib.title || lib.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid gap-1">
+              <Label htmlFor="mm-move-dest-folder">{t("mediaManagerMoveDestinationFolder")}</Label>
+              <Select
+                value={moveDestFolder}
+                onValueChange={(folder) => void updateMoveTarget(moveDestLibraryID, folder)}
+              >
+                <SelectTrigger id="mm-move-dest-folder">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {moveDestFolders.map((folder) => (
+                    <SelectItem key={folder.path} value={folder.path}>
+                      {folder.path}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {movePlan && (
+              <div className="max-h-56 space-y-1.5 overflow-y-auto rounded border p-2">
+                <div className="flex items-center justify-between">
+                  <StatusBadge state="neutral">
+                    {t("mediaManagerMoveSidecarCount", { count: movePlan.sidecarCount })}
+                  </StatusBadge>
+                  {movePlan.hasConflicts && (
+                    <StatusBadge state="amber">{t("mediaManagerMoveConflictWarning")}</StatusBadge>
+                  )}
+                </div>
+                {movePlan.items.map((entry) => (
+                  <div key={entry.sourcePath} className="border-t pt-1">
+                    <div className="flex items-center gap-1.5">
+                      <StatusBadge state={entry.conflict ? "amber" : "neutral"}>
+                        {entry.kind}
+                      </StatusBadge>
+                      <span className="break-all font-mono">{entry.sourcePath}</span>
+                    </div>
+                    <div className="break-all pl-2 font-mono text-muted-foreground">
+                      → {entry.destinationPath}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={
+                moveBusy || !movePlan || movePlan.hasConflicts || movePlan.items.length === 0
+              }
+              onClick={(e) => {
+                e.preventDefault();
+                void onConfirmMove();
+              }}
+            >
+              {moveBusy ? t("loading") : t("mediaManagerMoveConfirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function MediaItemInspector({ mediaID, onChanged }: { mediaID: string; onChanged: () => void }) {
+  const t = useT();
+  const [info, setInfo] = useState<MediaMetadataInfo | null>(null);
+  const [title, setTitle] = useState("");
+  const [sortTitle, setSortTitle] = useState("");
+  const [summary, setSummary] = useState("");
+  const [year, setYear] = useState("");
+  const [tags, setTags] = useState<TagInfo[]>([]);
+  const [newTagName, setNewTagName] = useState("");
+  const [slotCandidates, setSlotCandidates] = useState<Record<string, ArtworkCandidate[]>>({});
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const [meta, tagRes] = await Promise.all([
+        fetchMediaMetadata(mediaID),
+        fetchTagAssignments("media", mediaID).catch(() => ({ tags: [] as TagInfo[] })),
+      ]);
+      setInfo(meta);
+      setTitle(meta.title);
+      setSortTitle(meta.sortTitle);
+      setSummary(meta.summary);
+      setYear(meta.year > 0 ? String(meta.year) : "");
+      setTags(tagRes.tags ?? []);
+      const artResults = await Promise.all(
+        ARTWORK_SLOTS.map(
+          async ({ slot }) =>
+            [
+              slot,
+              await fetchArtworkCandidates(mediaID, slot).catch(() => [] as ArtworkCandidate[]),
+            ] as const,
+        ),
+      );
+      setSlotCandidates(Object.fromEntries(artResults));
+    } catch {
+      setInfo(null);
+    }
+  }, [mediaID]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const isLocked = (field: string) =>
+    info?.locks.some((l) => l.field === field && l.locked) ?? false;
+
+  const toggleLock = async (field: string) => {
+    if (!info) return;
+    const next = await setMediaFieldLock(mediaID, field, !isLocked(field));
+    setInfo({ ...info, locks: next });
+  };
+
+  const onSave = async () => {
+    setBusy(true);
+    setStatus("");
+    setError("");
+    try {
+      const yr = year.trim() === "" ? 0 : Number(year);
+      const saved = await editMediaMetadata(mediaID, {
+        title,
+        sortTitle,
+        summary,
+        year: Number.isInteger(yr) && yr >= 0 ? yr : 0,
+      });
+      setInfo(saved);
+      setStatus(t("itemMetadataSaved"));
+      onChanged();
+    } catch {
+      setError(t("itemMetadataSaveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onAddTag = async () => {
+    const trimmed = newTagName.trim();
+    if (!trimmed) return;
+    setError("");
+    try {
+      const existing = (await fetchTags()).find(
+        (tag) => tag.name.toLowerCase() === trimmed.toLowerCase(),
+      );
+      const tag = existing ?? (await createTag(trimmed));
+      const next = await assignTag(tag.id, "media", mediaID);
+      setTags(next.tags ?? []);
+      setNewTagName("");
+      onChanged();
+    } catch {
+      setError(t("itemMetadataSaveFailed"));
+    }
+  };
+
+  const onRemoveTag = async (tagID: string) => {
+    const next = await unassignTag(tagID, "media", mediaID);
+    setTags(next.tags ?? []);
+    onChanged();
+  };
+
+  const onUploadArtworkFile = async (slot: string, file: File) => {
+    setError("");
+    setBusy(true);
+    try {
+      await uploadMediaArtwork(mediaID, slot, file);
+      await load();
+      onChanged();
+    } catch {
+      setError(t("couldNotPinArtworkCandidate"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onPinCandidate = async (slot: string, lockField: string, candidateID: string) => {
+    setError("");
+    setBusy(true);
+    try {
+      await pinArtworkCandidate(mediaID, slot, candidateID);
+      await setMediaFieldLock(mediaID, lockField, true).catch(() => {});
+      await load();
+      onChanged();
+    } catch {
+      setError(t("couldNotPinArtworkCandidate"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!info) return <EmptyLine message={t("loading")} />;
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="flex items-center justify-between">
+        <StatusBadge state="neutral">{t("mediaManagerInspectorItemBadge")}</StatusBadge>
+        {status && <span className="text-muted-foreground">{status}</span>}
+      </div>
+      <ErrorLine message={error} />
+
+      <div className="space-y-2">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="insp-title">{t("mediaManagerFolderTitle")}</Label>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void toggleLock("title")}
+            >
+              {isLocked("title") ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+            </Button>
+          </div>
+          <Input id="insp-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="insp-sort">{t("mediaManagerFolderSortTitle")}</Label>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void toggleLock("sortTitle")}
+            >
+              {isLocked("sortTitle") ? (
+                <Lock className="h-3 w-3" />
+              ) : (
+                <Unlock className="h-3 w-3" />
+              )}
+            </Button>
+          </div>
+          <Input id="insp-sort" value={sortTitle} onChange={(e) => setSortTitle(e.target.value)} />
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="insp-year">{t("mediaManagerFolderYear")}</Label>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void toggleLock("year")}>
+              {isLocked("year") ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+            </Button>
+          </div>
+          <Input id="insp-year" value={year} onChange={(e) => setYear(e.target.value)} />
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="insp-summary">{t("mediaManagerFolderOverview")}</Label>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void toggleLock("summary")}
+            >
+              {isLocked("summary") ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+            </Button>
+          </div>
+          <Textarea
+            id="insp-summary"
+            rows={3}
+            value={summary}
+            onChange={(e) => setSummary(e.target.value)}
+          />
+        </div>
+
+        <Button type="button" size="sm" disabled={busy} onClick={() => void onSave()}>
+          {t("save")}
+        </Button>
+      </div>
+
+      {/* Tags */}
+      <div className="space-y-2 border-t pt-3">
+        <div className="flex items-center gap-1.5 font-semibold">
+          <Tag className="h-3.5 w-3.5" />
+          <span>{t("mediaManagerTagsHeading")}</span>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {tags.length === 0 ? (
+            <span className="text-muted-foreground">{t("mediaManagerTagsEmpty")}</span>
+          ) : (
+            tags.map((tag) => (
+              <button
+                key={tag.id}
+                type="button"
+                onClick={() => void onRemoveTag(tag.id)}
+                className="rounded border px-2 py-0.5 text-[11px] hover:bg-muted"
+              >
+                {tag.name} ×
+              </button>
+            ))
+          )}
+        </div>
+        <div className="flex gap-1">
+          <Input
+            value={newTagName}
+            placeholder={t("mediaManagerTagAddPlaceholder")}
+            onChange={(e) => setNewTagName(e.target.value)}
+            className="h-7 text-xs"
+          />
+          <Button type="button" size="sm" variant="outline" onClick={() => void onAddTag()}>
+            {t("mediaManagerTagAdd")}
+          </Button>
+        </div>
+      </div>
+
+      {/* Artwork upload + candidates */}
+      <div className="space-y-3 border-t pt-3">
+        {ARTWORK_SLOTS.map(({ slot, lock, label }) => {
+          const candidates = slotCandidates[slot] ?? [];
+          return (
+            <div key={slot} className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold">{t(label)}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void toggleLock(lock)}
+                >
+                  {isLocked(lock) ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+                </Button>
+              </div>
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) void onUploadArtworkFile(slot, file);
+                }}
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded border border-dashed p-2 text-[11px] text-muted-foreground hover:bg-muted/50"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span>{t("mediaManagerDropArtwork")}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void onUploadArtworkFile(slot, file);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {candidates.length > 0 && (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {candidates.slice(0, 6).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => void onPinCandidate(slot, lock, c.id)}
+                      className={`rounded border ${c.applied ? "border-primary" : ""}`}
+                    >
+                      {isRelativePreviewURL(c.previewURL) ? (
+                        <img
+                          src={c.previewURL}
+                          alt={c.id}
+                          className="aspect-[2/3] w-full rounded object-cover"
+                        />
+                      ) : (
+                        <span className="block p-1 text-[10px]">{c.scraperID || c.id}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function FolderInspector({
+  libraryID,
+  folderPath,
+  onChanged,
+}: {
+  libraryID: string;
+  folderPath: string;
+  onChanged: () => void;
+}) {
+  const t = useT();
+  const [title, setTitle] = useState("");
+  const [sortTitle, setSortTitle] = useState("");
+  const [summary, setSummary] = useState("");
+  const [year, setYear] = useState("");
+  const [tagsText, setTagsText] = useState("");
+  const [locks, setLocks] = useState<string[]>([]);
+  const [coverURL, setCoverURL] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const meta = await fetchFolderMetadata(libraryID, folderPath);
+        setTitle(meta.title);
+        setSortTitle(meta.sortTitle);
+        setSummary(meta.summary);
+        setYear(meta.year > 0 ? String(meta.year) : "");
+        setTagsText((meta.tags ?? []).join(", "));
+        setLocks(meta.fieldLocks ?? []);
+        setCoverURL(meta.coverURL ?? "");
+      } catch {
+        setError(t("mediaManagerFolderSaveFailed"));
+      }
+    })();
+  }, [libraryID, folderPath, t]);
+
+  const toggleLock = (field: string) => {
+    setLocks((prev) => (prev.includes(field) ? prev.filter((f) => f !== field) : [...prev, field]));
+  };
+
+  const onSave = async () => {
+    setBusy(true);
+    setStatus("");
+    setError("");
+    try {
+      const yr = year.trim() === "" ? 0 : Number(year);
+      const tags = tagsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const saved = await setFolderMetadata({
+        libraryID,
+        folderPath,
+        title,
+        sortTitle,
+        summary,
+        year: Number.isInteger(yr) && yr >= 0 ? yr : 0,
+        tags,
+        fieldLocks: locks,
+      });
+      setCoverURL(saved.coverURL ?? coverURL);
+      setStatus(t("mediaManagerFolderSaved"));
+      onChanged();
+    } catch {
+      setError(t("mediaManagerFolderSaveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onCoverFile = async (file: File) => {
+    setBusy(true);
+    setError("");
+    setStatus("");
+    try {
+      const res = await uploadFolderArtwork(libraryID, folderPath, file);
+      setCoverURL(res.coverURL);
+      setStatus(t("mediaManagerFolderCoverUploaded"));
+      onChanged();
+    } catch {
+      setError(t("mediaManagerFolderCoverFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <StatusBadge state="neutral">{t("mediaManagerInspectorFolderBadge")}</StatusBadge>
+        {status && <span className="text-muted-foreground">{status}</span>}
+      </div>
+      <div className="break-all font-mono text-[11px] text-muted-foreground">{folderPath}</div>
+      <ErrorLine message={error} />
+
+      <div className="space-y-1">
+        <Label htmlFor="folder-insp-title">{t("mediaManagerFolderTitle")}</Label>
+        <Input id="folder-insp-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor="folder-insp-sort">{t("mediaManagerFolderSortTitle")}</Label>
+        <Input
+          id="folder-insp-sort"
+          value={sortTitle}
+          onChange={(e) => setSortTitle(e.target.value)}
+        />
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor="folder-insp-year">{t("mediaManagerFolderYear")}</Label>
+        <Input id="folder-insp-year" value={year} onChange={(e) => setYear(e.target.value)} />
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor="folder-insp-summary">{t("mediaManagerFolderOverview")}</Label>
+        <Textarea
+          id="folder-insp-summary"
+          rows={3}
+          value={summary}
+          onChange={(e) => setSummary(e.target.value)}
+        />
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor="folder-insp-tags">{t("mediaManagerFolderTags")}</Label>
+        <Input
+          id="folder-insp-tags"
+          value={tagsText}
+          onChange={(e) => setTagsText(e.target.value)}
+        />
+      </div>
+
+      <div className="space-y-1">
+        <span className="font-semibold">{t("mediaManagerFolderLocks")}</span>
+        <div className="flex flex-wrap gap-1">
+          {FOLDER_LOCKABLE_FIELDS.map((field) => {
+            const locked = locks.includes(field);
+            return (
+              <Button
+                key={field}
+                type="button"
+                size="sm"
+                variant={locked ? "default" : "outline"}
+                onClick={() => toggleLock(field)}
+              >
+                {locked ? <Lock className="mr-1 h-3 w-3" /> : <Unlock className="mr-1 h-3 w-3" />}
+                {field}
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+
+      <Button type="button" size="sm" disabled={busy} onClick={() => void onSave()}>
+        {t("mediaManagerFolderSave")}
+      </Button>
+
+      <div className="space-y-2 border-t pt-3">
+        <span className="font-semibold">{t("mediaManagerFolderCoverHeading")}</span>
+        {isRelativePreviewURL(coverURL) && (
+          <img
+            src={coverURL}
+            alt={title || folderPath}
+            className="aspect-[2/3] w-28 rounded border object-cover"
+          />
+        )}
+        <label
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const file = e.dataTransfer.files?.[0];
+            if (file) void onCoverFile(file);
+          }}
+          className="flex cursor-pointer items-center justify-center gap-1.5 rounded border border-dashed p-3 text-center text-[11px] text-muted-foreground hover:bg-muted/50"
+        >
+          <ImagePlus className="h-3.5 w-3.5" />
+          <span>{t("mediaManagerFolderCoverDrop")}</span>
+          <input
+            type="file"
+            accept="image/jpeg,image/png"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void onCoverFile(file);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}

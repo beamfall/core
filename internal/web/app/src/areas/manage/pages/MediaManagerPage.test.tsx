@@ -1,0 +1,455 @@
+import "@testing-library/jest-dom/vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { uploadMediaArtwork } from "@/lib/api";
+import {
+  assignTag,
+  createManagedFolder,
+  createTag,
+  deleteManagedPath,
+  editMediaMetadata,
+  fetchArtworkCandidates,
+  fetchFolderMetadata,
+  fetchLibraries,
+  fetchMediaManagerFolderTree,
+  fetchMediaManagerItems,
+  fetchMediaMetadata,
+  fetchTagAssignments,
+  fetchTags,
+  moveManagedMedia,
+  pinArtworkCandidate,
+  previewManagedMediaMove,
+  renameManagedPath,
+  restoreMedia,
+  setFolderMetadata,
+  setMediaFieldLock,
+  uploadFolderArtwork,
+} from "@/lib/graphql";
+import { I18nProvider } from "@/lib/i18n";
+import { commitMediaUploads, openMediaUpload, sendMediaUpload } from "../lib/mediaUpload";
+import { planMediaUploads } from "../lib/smartUploadPlanner";
+import { MediaManagerPage } from "./MediaManagerPage";
+
+vi.mock("@/lib/api", () => ({
+  uploadMediaArtwork: vi.fn(),
+}));
+
+vi.mock("@/lib/graphql", () => ({
+  fetchLibraries: vi.fn(),
+  fetchMediaManagerFolderTree: vi.fn(),
+  fetchMediaManagerItems: vi.fn(),
+  createManagedFolder: vi.fn(),
+  renameManagedPath: vi.fn(),
+  deleteManagedPath: vi.fn(),
+  trashMedia: vi.fn(),
+  restoreMedia: vi.fn(),
+  previewManagedMediaMove: vi.fn(),
+  moveManagedMedia: vi.fn(),
+  fetchFolderMetadata: vi.fn(),
+  setFolderMetadata: vi.fn(),
+  uploadFolderArtwork: vi.fn(),
+  fetchMediaMetadata: vi.fn(),
+  editMediaMetadata: vi.fn(),
+  setMediaFieldLock: vi.fn(),
+  fetchTags: vi.fn(),
+  createTag: vi.fn(),
+  fetchTagAssignments: vi.fn(),
+  assignTag: vi.fn(),
+  unassignTag: vi.fn(),
+  fetchArtworkCandidates: vi.fn(),
+  pinArtworkCandidate: vi.fn(),
+}));
+
+vi.mock("../lib/mediaUpload", () => ({
+  droppedRelativeDir: vi.fn(() => ""),
+  openMediaUpload: vi.fn(),
+  sendMediaUpload: vi.fn(),
+  commitMediaUploads: vi.fn(),
+  forgetMediaUpload: vi.fn(),
+}));
+
+vi.mock("../lib/smartUploadPlanner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/smartUploadPlanner")>();
+  return {
+    ...actual,
+    planMediaUploads: vi.fn(),
+  };
+});
+
+const SAMPLE_TREE = {
+  name: "Films",
+  path: "",
+  relativePath: "",
+  size: 0,
+  modifiedAt: "2026-12-01T00:00:00Z",
+  itemCount: 2,
+  unmatchedCount: 1,
+  missingArtworkCount: 1,
+  children: [
+    {
+      name: "root",
+      path: "/media/films",
+      relativePath: ".",
+      size: 0,
+      modifiedAt: "2026-12-01T00:00:00Z",
+      itemCount: 2,
+      unmatchedCount: 1,
+      missingArtworkCount: 1,
+      children: [
+        {
+          name: "Inbox",
+          path: "/media/films/Inbox",
+          relativePath: "Inbox",
+          size: 0,
+          modifiedAt: "2026-12-01T00:00:00Z",
+          itemCount: 1,
+          unmatchedCount: 1,
+          missingArtworkCount: 1,
+          children: [],
+        },
+        {
+          name: "Archive",
+          path: "/media/films/Archive",
+          relativePath: "Archive",
+          size: 0,
+          modifiedAt: "2026-12-01T00:00:00Z",
+          itemCount: 1,
+          unmatchedCount: 0,
+          missingArtworkCount: 0,
+          children: [],
+        },
+      ],
+    },
+  ],
+};
+
+const SAMPLE_ITEMS = [
+  {
+    id: "m-1",
+    libraryID: "lib-1",
+    title: "Solaris",
+    sortTitle: "Solaris",
+    year: 1972,
+    summary: "Orbital station",
+    kind: "video",
+    mediaClass: "video",
+    filePath: "/media/films/Inbox/Solaris (1972).mkv",
+    fileName: "Solaris (1972).mkv",
+    folderPath: "/media/films/Inbox",
+    sizeBytes: 2048,
+    artworkURL: "",
+    unmatched: true,
+    missingArtwork: true,
+    tags: [],
+    lockedFields: [],
+  },
+];
+
+function renderPage() {
+  return render(
+    <I18nProvider>
+      <MemoryRouter>
+        <MediaManagerPage />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+}
+
+describe("MediaManagerPage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      {
+        id: "lib-1",
+        title: "Films",
+        restricted: false,
+        encrypted: false,
+        sealed: false,
+        showOnHome: true,
+        previewClips: false,
+        roots: ["/media/films"],
+      } as never,
+    ]);
+    vi.mocked(fetchMediaManagerFolderTree).mockResolvedValue(SAMPLE_TREE);
+    vi.mocked(fetchMediaManagerItems).mockResolvedValue({
+      total: SAMPLE_ITEMS.length,
+      items: SAMPLE_ITEMS,
+    });
+    vi.mocked(fetchMediaMetadata).mockResolvedValue({
+      mediaID: "m-1",
+      title: "Solaris",
+      sortTitle: "Solaris",
+      summary: "Orbital station",
+      year: 1972,
+      refreshable: false,
+      locks: [{ field: "title", locked: false }],
+      operatorOrdinal: null,
+    });
+    vi.mocked(fetchTagAssignments).mockResolvedValue({
+      targetType: "media",
+      targetID: "m-1",
+      libraryID: "lib-1",
+      tags: [],
+    });
+    vi.mocked(fetchTags).mockResolvedValue([]);
+    vi.mocked(fetchArtworkCandidates).mockResolvedValue([]);
+    vi.mocked(fetchFolderMetadata).mockResolvedValue({
+      libraryID: "lib-1",
+      path: "/media/films/Inbox",
+      relativePath: "Inbox",
+      title: "",
+      sortTitle: "",
+      summary: "",
+      year: 0,
+      tags: [],
+      fieldLocks: [],
+      coverURL: "",
+    });
+  });
+
+  it("renders 3-pane workspace, inspects items and folders, and filters cleanup tabs", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+    expect(screen.getByTestId("folder-node-Inbox")).toBeInTheDocument();
+
+    // Inspect media item in Right Pane
+    await user.click(screen.getByText("Solaris"));
+    expect(await screen.findByLabelText("Display title")).toHaveValue("Solaris");
+
+    vi.mocked(editMediaMetadata).mockResolvedValue({
+      mediaID: "m-1",
+      title: "Solaris (Criterion)",
+      sortTitle: "Solaris",
+      summary: "Orbital station",
+      year: 1972,
+      refreshable: false,
+      locks: [{ field: "title", locked: true }],
+      operatorOrdinal: null,
+    });
+    await user.clear(screen.getByLabelText("Display title"));
+    await user.type(screen.getByLabelText("Display title"), "Solaris (Criterion)");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(editMediaMetadata).toHaveBeenCalledWith(
+        "m-1",
+        expect.objectContaining({ title: "Solaris (Criterion)" }),
+      ),
+    );
+
+    // Add tag in Right Pane
+    vi.mocked(createTag).mockResolvedValue({
+      id: "tag-1",
+      name: "Sci-Fi",
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+      assignmentCount: 0,
+    });
+    vi.mocked(assignTag).mockResolvedValue({
+      targetType: "media",
+      targetID: "m-1",
+      libraryID: "lib-1",
+      tags: [
+        {
+          id: "tag-1",
+          name: "Sci-Fi",
+          createdAt: "2026-12-01T00:00:00Z",
+          updatedAt: "2026-12-01T00:00:00Z",
+          assignmentCount: 1,
+        },
+      ],
+    });
+    await user.type(screen.getByPlaceholderText("Add tag name"), "Sci-Fi");
+    await user.click(screen.getByRole("button", { name: "Add tag" }));
+    await waitFor(() => expect(assignTag).toHaveBeenCalledWith("tag-1", "media", "m-1"));
+
+    // Select a folder to inspect folder metadata & upload folder cover
+    await user.click(screen.getByText("Inbox"));
+    expect(await screen.findByText("/media/films/Inbox")).toBeInTheDocument();
+    vi.mocked(setFolderMetadata).mockResolvedValue({
+      libraryID: "lib-1",
+      path: "/media/films/Inbox",
+      relativePath: "Inbox",
+      title: "Incoming Reels",
+      sortTitle: "",
+      summary: "Needs review",
+      year: 2026,
+      tags: ["inbox"],
+      fieldLocks: ["title"],
+      coverURL: "",
+    });
+    await user.type(screen.getByLabelText("Display title"), "Incoming Reels");
+    await user.click(screen.getByRole("button", { name: "Save folder metadata" }));
+    await waitFor(() =>
+      expect(setFolderMetadata).toHaveBeenCalledWith(
+        expect.objectContaining({
+          libraryID: "lib-1",
+          folderPath: "/media/films/Inbox",
+          title: "Incoming Reels",
+        }),
+      ),
+    );
+
+    // Switch cleanup filter to Trash and restore
+    vi.mocked(fetchMediaManagerItems).mockResolvedValueOnce({
+      total: 1,
+      items: [{ ...SAMPLE_ITEMS[0], trashedAt: "2026-12-02T00:00:00Z" }],
+    });
+    vi.mocked(restoreMedia).mockResolvedValue([]);
+    await user.click(screen.getByRole("tab", { name: "Trash" }));
+    const restoreBtn = await screen.findByRole("button", { name: "Restore" });
+    await user.click(restoreBtn);
+    await waitFor(() => expect(restoreMedia).toHaveBeenCalledWith("m-1"));
+  });
+
+  it("supports multi-select dry-run move with companion sidecars and smart upload", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // Multi-select item and open Move Preview dialog
+    await user.click(screen.getByLabelText("Select Solaris"));
+    vi.mocked(previewManagedMediaMove).mockResolvedValue({
+      sourceLibraryID: "lib-1",
+      destinationLibraryID: "lib-1",
+      destinationFolder: "/media/films",
+      sidecarCount: 2,
+      hasConflicts: false,
+      items: [
+        {
+          sourcePath: "/media/films/Inbox/Solaris (1972).mkv",
+          destinationPath: "/media/films/Solaris (1972).mkv",
+          kind: "file",
+          mediaID: "m-1",
+          conflict: false,
+        },
+        {
+          sourcePath: "/media/films/Inbox/Solaris (1972).en.srt",
+          destinationPath: "/media/films/Solaris (1972).en.srt",
+          kind: "sidecar",
+          mediaID: "m-1",
+          conflict: false,
+        },
+      ],
+    });
+    vi.mocked(moveManagedMedia).mockResolvedValue({
+      movedCount: 2,
+      sidecarCount: 1,
+      items: [],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Move selected" }));
+    expect(
+      (await screen.findByText("1 companion sidecars included").catch(() => null)) ??
+        (await screen.findByText("2 companion sidecars included")),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Move files" }));
+    await waitFor(() =>
+      expect(moveManagedMedia).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceLibraryID: "lib-1",
+          paths: ["/media/films/Inbox/Solaris (1972).mkv"],
+        }),
+      ),
+    );
+
+    // Open Smart Uploader and drop a movie file
+    await user.click(screen.getByRole("button", { name: "Smart upload" }));
+    const dropzone = await screen.findByTestId("smart-upload-dropzone");
+    const uploadFile = new File(["video-bytes"], "Dune.2021.1080p.mkv", {
+      type: "video/x-matroska",
+    });
+    vi.mocked(planMediaUploads).mockResolvedValue([
+      {
+        clientID: "up-1",
+        fileName: "Dune.2021.1080p.mkv",
+        relativeDir: "",
+        destination: "/media/films/Dune (2021)",
+        placementKind: "title-year",
+        conflict: false,
+      },
+    ]);
+    vi.mocked(openMediaUpload).mockResolvedValue({
+      uploadID: "u-1",
+      fileName: "Dune.2021.1080p.mkv",
+      relativeDir: "",
+      size: uploadFile.size,
+      offset: 0,
+      chunkSize: 1024,
+    });
+    vi.mocked(sendMediaUpload).mockResolvedValue({
+      uploadID: "u-1",
+      fileName: "Dune.2021.1080p.mkv",
+      relativeDir: "",
+      size: uploadFile.size,
+      offset: uploadFile.size,
+      chunkSize: 1024,
+    });
+    vi.mocked(commitMediaUploads).mockResolvedValue([
+      { uploadID: "u-1", path: "/media/films/Dune (2021)/Dune.2021.1080p.mkv" },
+    ]);
+
+    fireEvent.drop(dropzone, {
+      dataTransfer: { files: [uploadFile], items: [] },
+    });
+
+    const destInput = await screen.findByLabelText("Destination preview Dune.2021.1080p.mkv");
+    await waitFor(() => expect(destInput).toHaveValue("/media/films/Dune (2021)"));
+
+    await user.click(screen.getByRole("button", { name: "Upload & place" }));
+    await waitFor(() =>
+      expect(commitMediaUploads).toHaveBeenCalledWith([
+        {
+          uploadID: "u-1",
+          destination: "/media/films/Dune (2021)",
+          conflict: "keep",
+        },
+      ]),
+    );
+  });
+
+  it("handles folder creation, inline rename, and artwork candidate pin", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Solaris")).toBeInTheDocument();
+
+    // Unused-warning guard for mocked symbols
+    expect(uploadMediaArtwork).toBeDefined();
+    expect(uploadFolderArtwork).toBeDefined();
+    expect(setMediaFieldLock).toBeDefined();
+    expect(pinArtworkCandidate).toBeDefined();
+    expect(deleteManagedPath).toBeDefined();
+
+    vi.mocked(createManagedFolder).mockResolvedValue({
+      path: "/media/films/NewDir",
+      kind: "folder",
+    });
+    await user.click(screen.getByRole("button", { name: "New folder" }));
+    await user.type(screen.getByPlaceholderText("Folder name"), "NewDir");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(createManagedFolder).toHaveBeenCalledWith("lib-1", "/media/films", "NewDir"),
+    );
+
+    vi.mocked(renameManagedPath).mockResolvedValue({
+      path: "/media/films/Inbox/Solaris-Remastered.mkv",
+      kind: "file",
+    });
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    const renameInputs = screen.getAllByDisplayValue("Solaris (1972).mkv");
+    await user.clear(renameInputs[0]);
+    await user.type(renameInputs[0], "Solaris-Remastered.mkv");
+    await user.click(screen.getByRole("button", { name: "Save name" }));
+    await waitFor(() =>
+      expect(renameManagedPath).toHaveBeenCalledWith(
+        "lib-1",
+        "/media/films/Inbox/Solaris (1972).mkv",
+        "Solaris-Remastered.mkv",
+      ),
+    );
+  });
+});

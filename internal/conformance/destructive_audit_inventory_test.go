@@ -441,4 +441,9 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"VisibleCollectionCover":       {},
 	"VisibleMediaBatch":            {},
 	"WithPlaintextMediaArtwork":    {},
+	"MediaManagerFolderTree":       {},
+	"MediaManagerItems":            {},
+	"PreviewManagedMediaMove":      {},
+	"FolderMetadata":               {},
+	"SetFolderMetadata":            {},
 }

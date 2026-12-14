@@ -59,6 +59,7 @@ vi.mock("./pages/CurationPage", () => ({ CurationPage: () => null }));
 vi.mock("./pages/EntityPage", () => ({ EntityPage: () => null }));
 vi.mock("./pages/FieldLocksPage", () => ({ FieldLocksPage: () => null }));
 vi.mock("./pages/MarkersPage", () => ({ MarkersPage: () => null }));
+vi.mock("./pages/MediaManagerPage", () => ({ MediaManagerPage: () => null }));
 vi.mock("./pages/NavOverridePage", () => ({ NavOverridePage: () => null }));
 vi.mock("./pages/ProfilePage", () => ({ ProfilePage: () => null }));
 vi.mock("./pages/RenamePage", () => ({ RenamePage: () => <p>Rename workflow</p> }));
@@ -70,6 +71,7 @@ vi.mock("./pages/UnmatchedPage", () => ({ UnmatchedPage: () => null }));
 
 const MANAGE_NAV = [
   ["Libraries", "/manage/libraries"],
+  ["Media Manager", "/manage/media-manager"],
   ["Convert", "/manage/convert"],
   ["Rename", "/manage/rename"],
   ["Trash", "/manage/trash"],

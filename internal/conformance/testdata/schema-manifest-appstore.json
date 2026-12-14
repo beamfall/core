@@ -590,6 +590,11 @@
     "tier": "session"
   },
   {
+    "field": "foldermetadata",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "foldertree",
     "effect": "read",
     "tier": "session"
@@ -890,6 +895,16 @@
     "tier": "session"
   },
   {
+    "field": "mediamanagerfoldertree",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "mediamanageritems",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "mediametadata",
     "effect": "read",
     "tier": "session"
@@ -928,6 +943,11 @@
     "field": "metadataexport",
     "effect": "read",
     "tier": "admin"
+  },
+  {
+    "field": "movemanagedmedia",
+    "effect": "write",
+    "tier": "session"
   },
   {
     "field": "movemanagedpath",
@@ -1266,6 +1286,11 @@
   },
   {
     "field": "previewhomeshelf",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "previewmanagedmediamove",
     "effect": "read",
     "tier": "session"
   },
@@ -1826,6 +1851,11 @@
   },
   {
     "field": "setfeedsettings",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setfoldermetadata",
     "effect": "write",
     "tier": "session"
   },

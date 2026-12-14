@@ -115,10 +115,13 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodGet, Pattern: "/api/media/artwork-candidate/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/artwork/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodPost, Pattern: "/api/media/artwork/upload", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/media/folder-artwork/upload", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/media/folder-artwork/{libraryID}/{token}", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodPost, Pattern: "/api/media/uploads", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/media/uploads/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPut, Pattern: "/api/media/uploads/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodDelete, Pattern: "/api/media/uploads/{id}", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/media/uploads/plan", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/uploads/proposals", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/uploads/targets", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/uploads/commit", RevealClass: reveal.ContentJSON},
@@ -925,6 +928,7 @@ func TestCORSExemptsOnlyOrdinaryAPIContentByteGETRoutes(t *testing.T) {
 		want := route.Pattern != "/api/pack/key/" &&
 			route.Pattern != "/api/media/artwork/" &&
 			route.Pattern != "/api/entity/artwork/" &&
+			route.Pattern != folderArtworkServePattern &&
 			route.Pattern != remoteArtworkPattern &&
 			route.Pattern != "/api/profiles/picture/{id}" &&
 			route.Pattern != subscriptionExportPath
