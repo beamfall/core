@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { useExperienceLens } from "@/components/chrome/experienceLens";
 import { getIdentityEpochSignal, graphql, graphqlErrorHasReason } from "@/lib/api";
+import { addCollectionMedia, createCollection } from "@/lib/graphql";
 import { useManifest } from "@/lib/sessionContext";
-import { type PlayModes, upcomingItems } from "../player/nowPlaying";
+import { type PlayModes, type ShuffleMode, upcomingItems } from "../player/nowPlaying";
 
 /** The plugin capability a Library's plugin declares when it offers audio stations. */
 export const AUDIO_STATION_CAPABILITY = "audio-station";
@@ -42,64 +43,170 @@ export function useLibraryOffersStations(libraryID: string | null | undefined): 
   return libraryOffersStations(manifest, plugins, libraryID);
 }
 
-// Radio (CORE-2772): a Station started from one Media or one Entity fills the
-// Profile's Play Queue with related Media and keeps topping it up while it
-// plays. The server's Station generator picks the Media and says why each was
-// picked; this module starts a Station, remembers it for the Profile that
-// started it, and adds more when the queue runs low. The queue itself stays the
-// server's Play Queue, so the player walks it the usual way.
-//
-// The Station lives in memory only and belongs to the identity epoch that
-// started it: a relock, Reveal change, Profile switch or reload drops it, so
-// no title or reason outlives the access that produced it.
+/** What a Station starts from: one Media item, one Entity, a Collection, a Sonic seed, or an Auto-Curated Preset. */
+export type RadioSeedKind = "media" | "entity" | "preset" | "sonic" | "collection";
 
-/** What a Station starts from: one Media item, or one Entity (a person, container or category). */
-export type RadioSeedKind = "media" | "entity";
+export type RadioFamiliarity = "familiar" | "balanced" | "discovery";
+export type RadioEnergy = "chill" | "balanced" | "energetic";
+export type RadioSpread = "tight" | "balanced" | "wild";
+export type RadioGuestDJ = "" | "stretch" | "twin" | "era" | "deep-cut" | "twofer";
+export type RadioShuffleMode = ShuffleMode;
+
+export interface RadioSeedRef {
+  kind: RadioSeedKind;
+  id: string;
+  title?: string;
+}
 
 /** Hard Station rules: only Media from these decades, only Media credited to one of these Entities. */
 export interface RadioRules {
   decades?: number[];
   anyEntityIDs?: string[];
+  libraryID?: string;
 }
 
 interface ServerRules extends RadioRules {
   excludeQueued?: boolean;
+  excludeMediaIDs?: string[];
+}
+
+/** Live Vibe Tuner, Multi-Seed Blend, Sonic Adventure, Guest DJ, and feedback tuning. */
+export interface RadioTuning {
+  preferRecent?: boolean;
+  familiarity?: RadioFamiliarity;
+  energy?: RadioEnergy;
+  spread?: RadioSpread;
+  extraSeeds?: RadioSeedRef[];
+  destinationSeed?: RadioSeedRef | null;
+  guestDJ?: RadioGuestDJ;
+  shuffleMode?: RadioShuffleMode;
+  preferMediaIDs?: string[];
+  avoidMediaIDs?: string[];
+  earlySkipMediaIDs?: string[];
+  sessionDepth?: number;
+  hourOfDay?: number;
+}
+
+export type SmartStationPresetID =
+  | "time-of-day"
+  | "forgotten-favorites"
+  | "deep-cuts"
+  | "heavy-rotation"
+  | "library-neighborhoods";
+
+export interface SmartStationPreset {
+  id: SmartStationPresetID;
+  titleKey:
+    | "radioPresetTimeOfDayTitle"
+    | "radioPresetForgottenTitle"
+    | "radioPresetDeepCutsTitle"
+    | "radioPresetHeavyRotationTitle"
+    | "radioPresetNeighborhoodsTitle";
+  descriptionKey:
+    | "radioPresetTimeOfDayDesc"
+    | "radioPresetForgottenDesc"
+    | "radioPresetDeepCutsDesc"
+    | "radioPresetHeavyRotationDesc"
+    | "radioPresetNeighborhoodsDesc";
+}
+
+export const SMART_STATION_PRESETS: readonly SmartStationPreset[] = [
+  {
+    id: "time-of-day",
+    titleKey: "radioPresetTimeOfDayTitle",
+    descriptionKey: "radioPresetTimeOfDayDesc",
+  },
+  {
+    id: "forgotten-favorites",
+    titleKey: "radioPresetForgottenTitle",
+    descriptionKey: "radioPresetForgottenDesc",
+  },
+  {
+    id: "deep-cuts",
+    titleKey: "radioPresetDeepCutsTitle",
+    descriptionKey: "radioPresetDeepCutsDesc",
+  },
+  {
+    id: "heavy-rotation",
+    titleKey: "radioPresetHeavyRotationTitle",
+    descriptionKey: "radioPresetHeavyRotationDesc",
+  },
+  {
+    id: "library-neighborhoods",
+    titleKey: "radioPresetNeighborhoodsTitle",
+    descriptionKey: "radioPresetNeighborhoodsDesc",
+  },
+];
+
+export interface SavedStation {
+  id: string;
+  profileID: string;
+  libraryID: string;
+  name: string;
+  seedJSON: string;
+  rulesJSON: string;
+  tuningJSON: string;
+  createdAt?: string;
 }
 
 export interface RadioStation {
   profileID: string;
   seedKind: RadioSeedKind;
   seedID: string;
+  libraryID?: string;
   rules: RadioRules;
+  tuning?: RadioTuning;
   /** Titles of the Entities the rules name, for the player's tuning. */
   ruleTitles?: Record<string, string>;
   /** The server's reason for each Media it queued, by Media ID. */
   reasons: Record<string, string>;
+  /** Tracks surfaced as discovery picks (kept/swapped via Discovery Shuffle controls). */
+  discoveryIDs?: string[];
 }
 
 interface Candidate {
   mediaID: string;
+  libraryID?: string;
   title: string;
   explanation: string;
 }
 
-const GENERATE = `query RadioGenerate($seedKind: String!, $seedID: String!, $seed: String, $rulesJSON: String) {
-  stationGenerate(seedKind: $seedKind, seedID: $seedID, seed: $seed, rulesJSON: $rulesJSON) {
-    candidates { mediaID title explanation }
+const GENERATE = `query RadioGenerate($seedKind: String!, $seedID: String!, $seed: String, $rulesJSON: String, $tuningJSON: String) {
+  stationGenerate(seedKind: $seedKind, seedID: $seedID, seed: $seed, rulesJSON: $rulesJSON, tuningJSON: $tuningJSON) {
+    candidates { mediaID libraryID title explanation }
     explanation
   }
 }`;
-const START = `mutation RadioStart($seedKind: String!, $seedID: String!, $seed: String, $rulesJSON: String, $confirmReplace: Boolean, $expectedProfileID: String) {
-  stationStart(seedKind: $seedKind, seedID: $seedID, seed: $seed, rulesJSON: $rulesJSON, confirmReplace: $confirmReplace, expectedProfileID: $expectedProfileID) { id }
+const START = `mutation RadioStart($seedKind: String!, $seedID: String!, $seed: String, $rulesJSON: String, $tuningJSON: String, $confirmReplace: Boolean, $expectedProfileID: String) {
+  stationStart(seedKind: $seedKind, seedID: $seedID, seed: $seed, rulesJSON: $rulesJSON, tuningJSON: $tuningJSON, confirmReplace: $confirmReplace, expectedProfileID: $expectedProfileID) { id }
 }`;
 const ADD = `mutation RadioAdd($mediaID: String!, $expectedProfileID: String) {
   queueAdd(mediaID: $mediaID, expectedProfileID: $expectedProfileID) { id }
 }`;
+const REMOVE = `mutation RadioRemove($mediaID: String!, $expectedProfileID: String) {
+  queueRemove(mediaID: $mediaID, expectedProfileID: $expectedProfileID) { id }
+}`;
+const ADD_MANY_NEXT = `mutation RadioQueueNext($mediaIDs: [String!]!, $expectedProfileID: String) {
+  queueAddMany(mediaIDs: $mediaIDs, placement: "next", expectedProfileID: $expectedProfileID) { currentEntryID }
+}`;
+const STATIONS_QUERY = `query SavedStations($libraryID: String!) {
+  stations(libraryID: $libraryID) { id profileID libraryID name seedJSON rulesJSON tuningJSON createdAt }
+}`;
+const STATION_SAVE = `mutation SaveStation($libraryID: String!, $name: String!, $seedJSON: String, $rulesJSON: String, $tuningJSON: String) {
+  stationSave(libraryID: $libraryID, name: $name, seedJSON: $seedJSON, rulesJSON: $rulesJSON, tuningJSON: $tuningJSON) {
+    id profileID libraryID name seedJSON rulesJSON tuningJSON createdAt
+  }
+}`;
+const STATION_DELETE = `mutation DeleteStation($id: String!) {
+  stationDelete(id: $id) { id }
+}`;
 
-/** At most this many Media are added per top-up, so one top-up stays a few requests. */
+/** At most this many Media are added per top-up, so one top-up stays bounded. */
 export const RADIO_TOP_UP = 10;
-/** A top-up starts when this few playable items remain after the current one. */
-export const RADIO_LOW_WATER = 5;
+/** A top-up starts when fewer than this many playable items remain after the current one. */
+export const RADIO_LOW_WATER = 10;
+/** Early skip threshold in seconds: skipping within < 20s feeds a negative cluster signal. */
+export const RADIO_EARLY_SKIP_SECONDS = 20;
 
 /**
  * Whether the queue runs low after `id`: fewer than RADIO_LOW_WATER playable
@@ -126,21 +233,64 @@ function rulesJSON(rules: ServerRules): string {
   const cleaned: ServerRules = {};
   if (rules.decades?.length) cleaned.decades = rules.decades;
   if (rules.anyEntityIDs?.length) cleaned.anyEntityIDs = rules.anyEntityIDs;
+  if (rules.libraryID) cleaned.libraryID = rules.libraryID;
   if (rules.excludeQueued) cleaned.excludeQueued = true;
+  if (rules.excludeMediaIDs?.length) cleaned.excludeMediaIDs = rules.excludeMediaIDs;
   return JSON.stringify(cleaned);
 }
 
-type StationSeed = Pick<RadioStation, "seedKind" | "seedID"> & { rules: ServerRules };
+export function serializeTuning(tuning?: RadioTuning): string {
+  if (!tuning) return "";
+  const cleaned: RadioTuning = {};
+  if (tuning.preferRecent) cleaned.preferRecent = true;
+  if (tuning.familiarity && tuning.familiarity !== "balanced") {
+    cleaned.familiarity = tuning.familiarity;
+  }
+  if (tuning.energy && tuning.energy !== "balanced") {
+    cleaned.energy = tuning.energy;
+  }
+  if (tuning.spread && tuning.spread !== "balanced") {
+    cleaned.spread = tuning.spread;
+  }
+  if (tuning.extraSeeds?.length) {
+    cleaned.extraSeeds = tuning.extraSeeds.slice(0, 3).map((s) => ({ kind: s.kind, id: s.id }));
+  }
+  if (tuning.destinationSeed?.id && tuning.destinationSeed?.kind) {
+    cleaned.destinationSeed = {
+      kind: tuning.destinationSeed.kind,
+      id: tuning.destinationSeed.id,
+    };
+  }
+  if (tuning.guestDJ) cleaned.guestDJ = tuning.guestDJ;
+  if (tuning.shuffleMode && tuning.shuffleMode !== "off") {
+    cleaned.shuffleMode = tuning.shuffleMode;
+  }
+  if (tuning.preferMediaIDs?.length) cleaned.preferMediaIDs = tuning.preferMediaIDs;
+  if (tuning.avoidMediaIDs?.length) cleaned.avoidMediaIDs = tuning.avoidMediaIDs;
+  if (tuning.earlySkipMediaIDs?.length) cleaned.earlySkipMediaIDs = tuning.earlySkipMediaIDs;
+  if (tuning.sessionDepth && tuning.sessionDepth > 0) cleaned.sessionDepth = tuning.sessionDepth;
+  if (typeof tuning.hourOfDay === "number") cleaned.hourOfDay = tuning.hourOfDay;
+  if (Object.keys(cleaned).length === 0) return "";
+  return JSON.stringify(cleaned);
+}
+
+type StationSeed = Pick<RadioStation, "seedKind" | "seedID"> & {
+  rules: ServerRules;
+  tuning?: RadioTuning;
+};
 
 async function generate(station: StationSeed, seed: string) {
+  const tuningStr = serializeTuning(station.tuning);
+  const vars: Record<string, unknown> = {
+    seedKind: station.seedKind,
+    seedID: station.seedID,
+    seed,
+    rulesJSON: rulesJSON(station.rules),
+  };
+  if (tuningStr) vars.tuningJSON = tuningStr;
   const data = await graphql<{ stationGenerate: { candidates: Candidate[]; explanation: string } }>(
     GENERATE,
-    {
-      seedKind: station.seedKind,
-      seedID: station.seedID,
-      seed,
-      rulesJSON: rulesJSON(station.rules),
-    },
+    vars,
   );
   return data.stationGenerate;
 }
@@ -153,15 +303,9 @@ interface Active {
 }
 
 let active: Active | null = null;
-// Bumped whenever the active Station changes (start lands, stop, epoch end);
-// a top-up or start that sees it change makes no further queue write.
 let generation = 0;
-// Bumped when a start is asked for; an older start that sees it change is overtaken.
 let startSeq = 0;
 let stops = 0;
-// This tab's radio queue writes run one at a time, each checking it is still
-// wanted when its turn comes: a start never interleaves with a top-up's add,
-// and an overtaken start or a superseded top-up writes nothing.
 let writes: Promise<unknown> = Promise.resolve();
 
 function exclusive<T>(write: () => Promise<T>): Promise<T> {
@@ -175,8 +319,6 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
-// Builds before the Station moved to memory kept it in sessionStorage; clear
-// what they left so no title outlives this tab's identity.
 try {
   globalThis.sessionStorage?.removeItem("beamfall.radio");
 } catch {
@@ -190,7 +332,6 @@ function setActive(next: RadioStation | null, epoch = getIdentityEpochSignal()) 
   } else {
     const entry: Active = { station: next, epoch };
     active = entry;
-    // The identity that started the Station ended: forget it, fail closed.
     epoch?.addEventListener("abort", () => active === entry && setActive(null), {
       once: true,
     });
@@ -227,7 +368,7 @@ export function stopRadio() {
   setActive(null);
 }
 
-// --- Start and top up -------------------------------------------------------
+// --- Start, top-up, and live steering --------------------------------------
 
 export type RadioStartResult =
   | { status: "started"; firstMediaID: string; station: RadioStation }
@@ -240,31 +381,34 @@ interface RadioStartInput {
   profileID: string;
   seedKind: RadioSeedKind;
   seedID: string;
+  libraryID?: string;
   rules?: RadioRules;
+  tuning?: RadioTuning;
   ruleTitles?: Record<string, string>;
   confirmReplace?: boolean;
 }
 
-/**
- * Starts a Station into the Profile's Play Queue. A queue that already holds
- * the listener's own items is replaced only with confirmReplace; without it
- * the result asks for confirmation and nothing changes. The playing Station
- * keeps playing until this one lands, so a retune that needs confirming keeps
- * it. A stop, a newer start or an identity change first cancels this start:
- * it writes nothing. Once the server has answered the replace, the queue is
- * no longer the old Station's: it ends, and this one starts unless a stop or
- * an identity change came first.
- */
+function extractDiscoveryIDs(candidates: readonly Candidate[]): string[] {
+  return candidates.filter((_, idx) => idx > 0 && idx % 3 === 2).map((c) => c.mediaID);
+}
+
 export async function startRadio(input: RadioStartInput): Promise<RadioStartResult> {
-  const station = { seedKind: input.seedKind, seedID: input.seedID, rules: input.rules ?? {} };
+  const rules: RadioRules = {
+    ...(input.rules ?? {}),
+    ...(input.libraryID && !input.rules?.libraryID ? { libraryID: input.libraryID } : {}),
+  };
+  const station = {
+    seedKind: input.seedKind,
+    seedID: input.seedID,
+    rules,
+    tuning: input.tuning,
+  };
   const mineStart = ++startSeq;
   const mineStop = stops;
   const epoch = getIdentityEpochSignal();
   const stopped = () =>
     stops !== mineStop || getIdentityEpochSignal() !== epoch || !!epoch?.aborted;
   const overtaken = () => startSeq !== mineStart || stopped();
-  // The same seed makes the preview and the started window identical, so the
-  // preview's reasons describe what was queued; the server's reply says which.
   const seed = randomSeed();
   const preview = await generate(station, seed);
   if (overtaken()) return { status: "cancelled" };
@@ -272,21 +416,23 @@ export async function startRadio(input: RadioStartInput): Promise<RadioStartResu
   return exclusive(async (): Promise<RadioStartResult> => {
     if (overtaken()) return { status: "cancelled" };
     let queued: { id: string }[];
+    const tuningStr = serializeTuning(station.tuning);
+    const startVars: Record<string, unknown> = {
+      seedKind: station.seedKind,
+      seedID: station.seedID,
+      seed,
+      rulesJSON: rulesJSON(station.rules),
+      confirmReplace: input.confirmReplace ?? false,
+      expectedProfileID: input.profileID,
+    };
+    if (tuningStr) startVars.tuningJSON = tuningStr;
     try {
-      const data = await graphql<{ stationStart: { id: string }[] }>(START, {
-        seedKind: station.seedKind,
-        seedID: station.seedID,
-        seed,
-        rulesJSON: rulesJSON(station.rules),
-        confirmReplace: input.confirmReplace ?? false,
-        expectedProfileID: input.profileID,
-      });
+      const data = await graphql<{ stationStart: { id: string }[] }>(START, startVars);
       queued = data.stationStart ?? [];
     } catch (error) {
       if (graphqlErrorHasReason(error, "QUEUE_REPLACE_UNCONFIRMED")) {
         return overtaken() ? { status: "cancelled" } : { status: "needs-confirm" };
       }
-      // The replace may have landed without its reply; fail closed.
       if (!stopped()) setActive(null);
       throw error;
     }
@@ -297,35 +443,40 @@ export async function startRadio(input: RadioStartInput): Promise<RadioStartResu
     }
     const why = new Map(preview.candidates.map((c) => [c.mediaID, c.explanation]));
     const reasons = Object.fromEntries(queued.map(({ id }) => [id, why.get(id) ?? ""]));
+    const libraryID = input.libraryID ?? preview.candidates.find((c) => c.libraryID)?.libraryID;
+    const discoveryIDs =
+      station.tuning?.shuffleMode === "discovery"
+        ? extractDiscoveryIDs(preview.candidates)
+        : undefined;
     const started: RadioStation = {
-      ...station,
+      seedKind: station.seedKind,
+      seedID: station.seedID,
+      libraryID,
+      rules: station.rules,
+      tuning: station.tuning,
       profileID: input.profileID,
       ruleTitles: input.ruleTitles,
       reasons,
+      discoveryIDs,
     };
-    // Inside the write turn, so the old Station's next add sees it ended. A
-    // newer start still waiting does not undo this: the queue holds this one.
     setActive(started, epoch);
     return { status: "started", firstMediaID: queued[0].id, station: started };
   });
 }
 
-/**
- * Adds up to RADIO_TOP_UP related Media the queue does not hold yet, and
- * returns how many were added. The server leaves out what is already queued
- * before it samples, so each top-up reaches further than the last. A stop,
- * retune or identity change while this runs stops it before its next write,
- * and a retune's replace waits for an add already sent.
- */
 export async function topUpRadio(station: RadioStation, queued: ReadonlySet<string>) {
   const mine = generation;
   const live = () => generation === mine && current() === station;
   if (!live()) return 0;
+  const nextDepth = (station.tuning?.sessionDepth ?? 0) + 1;
+  const nextTuning: RadioTuning = {
+    ...(station.tuning ?? {}),
+    sessionDepth: nextDepth,
+  };
   const { candidates } = await generate(
-    { ...station, rules: { ...station.rules, excludeQueued: true } },
+    { ...station, rules: { ...station.rules, excludeQueued: true }, tuning: nextTuning },
     randomSeed(),
   );
-  // Media the Station already queued count as queued even before the queue is read again.
   const fresh = candidates
     .filter((c) => !queued.has(c.mediaID) && !(c.mediaID in station.reasons))
     .slice(0, RADIO_TOP_UP);
@@ -338,7 +489,6 @@ export async function topUpRadio(station: RadioStation, queued: ReadonlySet<stri
         await graphql(ADD, { mediaID: candidate.mediaID, expectedProfileID: station.profileID });
         return "added";
       } catch {
-        // A locked or removed item is skipped; the rest still join the queue.
         return "skipped";
       }
     });
@@ -349,9 +499,173 @@ export async function topUpRadio(station: RadioStation, queued: ReadonlySet<stri
     }
   }
   if (added && live() && active) {
-    // The same Station, now naming why its new items were picked.
-    active.station = { ...station, reasons };
+    active.station = {
+      ...station,
+      tuning: nextTuning,
+      reasons,
+      discoveryIDs:
+        nextTuning.shuffleMode === "discovery"
+          ? [...(station.discoveryIDs ?? []), ...extractDiscoveryIDs(fresh)]
+          : station.discoveryIDs,
+    };
     notify();
   }
   return added;
+}
+
+function appendUniqueID(list: readonly string[] | undefined, id: string, cap = 20): string[] {
+  const next = (list ?? []).filter((item) => item !== id);
+  next.push(id);
+  return next.slice(-cap);
+}
+
+/**
+ * Re-ranks upcoming tracks in-place using live Vibe Tuner, Guest DJ, or
+ * More/Less feedback without interrupting the currently playing item.
+ */
+export async function steerActiveRadio(
+  station: RadioStation,
+  patch: Partial<RadioTuning>,
+  upcomingMediaIDs: readonly string[],
+  currentMediaID: string,
+): Promise<boolean> {
+  const mine = generation;
+  const live = () => generation === mine && current() === station;
+  if (!live()) return false;
+
+  const nextTuning: RadioTuning = { ...(station.tuning ?? {}), ...patch };
+  const excludeMediaIDs = currentMediaID ? [currentMediaID] : undefined;
+  const { candidates } = await generate(
+    {
+      ...station,
+      rules: { ...station.rules, excludeQueued: false, excludeMediaIDs },
+      tuning: nextTuning,
+    },
+    randomSeed(),
+  );
+  if (!live()) return false;
+
+  const nextIDs = candidates
+    .map((c) => c.mediaID)
+    .filter((id) => id && id !== currentMediaID)
+    .slice(0, 30);
+
+  return exclusive(async () => {
+    if (!live()) return false;
+    for (const oldID of upcomingMediaIDs) {
+      if (!oldID || oldID === currentMediaID) continue;
+      try {
+        await graphql(REMOVE, { mediaID: oldID, expectedProfileID: station.profileID });
+      } catch {
+        // Ignore items already removed concurrently.
+      }
+    }
+    if (!live()) return false;
+    if (nextIDs.length > 0) {
+      await graphql(ADD_MANY_NEXT, { mediaIDs: nextIDs, expectedProfileID: station.profileID });
+    }
+    if (!live() || !active) return false;
+    const reasons = { ...station.reasons };
+    for (const c of candidates) {
+      reasons[c.mediaID] = c.explanation;
+    }
+    active.station = {
+      ...station,
+      tuning: nextTuning,
+      reasons,
+      discoveryIDs:
+        nextTuning.shuffleMode === "discovery" ? extractDiscoveryIDs(candidates) : undefined,
+    };
+    notify();
+    return true;
+  });
+}
+
+/** Marks a discovery track as kept (positive signal + removes swap badge). */
+export function keepDiscoveryTrack(station: RadioStation, mediaID: string): void {
+  if (!mediaID || current() !== station || !active) return;
+  const preferMediaIDs = appendUniqueID(station.tuning?.preferMediaIDs, mediaID);
+  const discoveryIDs = (station.discoveryIDs ?? []).filter((id) => id !== mediaID);
+  active.station = {
+    ...station,
+    tuning: { ...(station.tuning ?? {}), preferMediaIDs },
+    discoveryIDs,
+  };
+  notify();
+}
+
+/** Swaps out a discovery track (negative signal + re-ranks upcoming tracks). */
+export async function swapDiscoveryTrack(
+  station: RadioStation,
+  mediaID: string,
+  upcomingMediaIDs: readonly string[],
+  currentMediaID: string,
+): Promise<boolean> {
+  if (!mediaID) return false;
+  const avoidMediaIDs = appendUniqueID(station.tuning?.avoidMediaIDs, mediaID);
+  return steerActiveRadio(station, { avoidMediaIDs }, upcomingMediaIDs, currentMediaID);
+}
+
+/** Records an early skip (< 20s) when skipping a track in an active Station. */
+export async function recordEarlySkip(
+  station: RadioStation,
+  mediaID: string,
+  elapsedSeconds: number,
+  upcomingMediaIDs: readonly string[],
+  currentMediaID: string,
+): Promise<boolean> {
+  if (!mediaID || elapsedSeconds <= 0 || elapsedSeconds >= RADIO_EARLY_SKIP_SECONDS) {
+    return false;
+  }
+  const earlySkipMediaIDs = appendUniqueID(station.tuning?.earlySkipMediaIDs, mediaID);
+  return steerActiveRadio(station, { earlySkipMediaIDs }, upcomingMediaIDs, currentMediaID);
+}
+
+// --- Saved Stations & Playlist Materialization ------------------------------
+
+export async function fetchSavedStations(
+  libraryID: string,
+  signal?: AbortSignal,
+): Promise<SavedStation[]> {
+  if (!libraryID) return [];
+  const data = await graphql<{ stations: SavedStation[] | null }>(
+    STATIONS_QUERY,
+    { libraryID },
+    signal,
+  );
+  return data.stations ?? [];
+}
+
+export async function saveStation(input: {
+  libraryID: string;
+  name: string;
+  seedKind: RadioSeedKind;
+  seedID: string;
+  rules?: RadioRules;
+  tuning?: RadioTuning;
+}): Promise<SavedStation> {
+  const data = await graphql<{ stationSave: SavedStation }>(STATION_SAVE, {
+    libraryID: input.libraryID,
+    name: input.name.trim(),
+    seedJSON: JSON.stringify({ kind: input.seedKind, id: input.seedID }),
+    rulesJSON: rulesJSON(input.rules ?? {}),
+    tuningJSON: serializeTuning(input.tuning) || "{}",
+  });
+  return data.stationSave;
+}
+
+export async function deleteSavedStation(id: string): Promise<void> {
+  await graphql(STATION_DELETE, { id });
+}
+
+export async function saveStationPlaylist(
+  libraryID: string,
+  name: string,
+  mediaIDs: readonly string[],
+): Promise<string> {
+  const created = await createCollection({ libraryID, name: name.trim() });
+  if (mediaIDs.length > 0) {
+    await addCollectionMedia(created.id, [...new Set(mediaIDs)]);
+  }
+  return created.id;
 }

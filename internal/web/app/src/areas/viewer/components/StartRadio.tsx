@@ -1,4 +1,13 @@
-import { ChevronDown, Radio } from "lucide-react";
+import {
+  Bookmark,
+  ChevronDown,
+  ListPlus,
+  Radio,
+  Shuffle,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -11,7 +20,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { getExpectedProfile } from "@/lib/api";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -19,17 +28,31 @@ import { useViewerIdentity } from "@/lib/session";
 import { mediaPath } from "../lib/mediaAddress";
 import { MUSIC_QUEUE_PARAM } from "../lib/musicQueue";
 import {
+  keepDiscoveryTrack,
+  type RadioEnergy,
+  type RadioFamiliarity,
+  type RadioGuestDJ,
   type RadioRules,
   type RadioSeedKind,
+  type RadioShuffleMode,
+  type RadioSpread,
   type RadioStation,
+  type RadioTuning,
+  saveStation,
+  saveStationPlaylist,
   startRadio,
+  steerActiveRadio,
   stopRadio,
+  swapDiscoveryTrack,
 } from "../lib/radio";
+import { nextShuffleMode } from "../player/nowPlaying";
 
 interface Seed {
   seedKind: RadioSeedKind;
   seedID: string;
+  libraryID?: string;
   rules?: RadioRules;
+  tuning?: RadioTuning;
   ruleTitles?: Record<string, string>;
 }
 
@@ -49,7 +72,6 @@ export function useStartRadio() {
 
   const start = useCallback(
     async (seed: Seed, confirmReplace = false) => {
-      // The Profile this tab's requests name owns the queue radio fills.
       const profileID = getExpectedProfile();
       if (!profileID) return;
       setPending(true);
@@ -127,22 +149,64 @@ export function StartRadioButton({ entityID }: { entityID: string }) {
 }
 
 const DECADES = [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
+const GUEST_DJS: readonly RadioGuestDJ[] = ["", "stretch", "twin", "era", "deep-cut", "twofer"];
+const FAMILIARITY_OPTIONS: readonly RadioFamiliarity[] = ["familiar", "balanced", "discovery"];
+const ENERGY_OPTIONS: readonly RadioEnergy[] = ["chill", "balanced", "energetic"];
+const SPREAD_OPTIONS: readonly RadioSpread[] = ["tight", "balanced", "wild"];
+
+function guestDJLabelKey(mode: RadioGuestDJ) {
+  switch (mode) {
+    case "stretch":
+      return "radioGuestDJStretch" as const;
+    case "twin":
+      return "radioGuestDJTwin" as const;
+    case "era":
+      return "radioGuestDJEra" as const;
+    case "deep-cut":
+      return "radioGuestDJDeepCut" as const;
+    case "twofer":
+      return "radioGuestDJTwofer" as const;
+    default:
+      return "radioGuestDJOff" as const;
+  }
+}
+
+function shuffleModeLabelKey(mode: RadioShuffleMode) {
+  switch (mode) {
+    case "smart":
+      return "radioShuffleSmart" as const;
+    case "discovery":
+      return "radioShuffleDiscovery" as const;
+    default:
+      return "radioShuffleOff" as const;
+  }
+}
 
 /**
- * Station rules in the player while radio plays: keep to one decade, or to
- * Media credited with one of the playing item's categories. Changing a rule
- * restarts the Station with it, asking first as Start radio does: the queue
- * may hold items this tab never saw added.
+ * Station controls in the player while radio plays: decade/category hard rules,
+ * Live Vibe Tuner pills, Guest DJ pill, 3-state Discovery Shuffle + Keep/Swap,
+ * live "More/Less like this" steering without interrupting current playback, and
+ * Save Station / Save as Playlist actions.
  */
 export function RadioTuning({
   station,
   credits,
+  currentMediaID = "",
+  upcomingMediaIDs = [],
+  onQueueSteered,
 }: {
   station: RadioStation;
   credits: readonly MediaCredit[];
+  currentMediaID?: string;
+  upcomingMediaIDs?: readonly string[];
+  onQueueSteered?: () => void;
 }) {
   const t = useT();
   const radio = useStartRadio();
+  const [steering, setSteering] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [stationName, setStationName] = useState("");
+  const [saveStatus, setSaveStatus] = useState("");
   const decade = station.rules.decades?.[0];
   const only = station.rules.anyEntityIDs?.[0] ?? "";
   const categories = credits.filter((c) => c.archetype === "category" && c.entityID);
@@ -150,21 +214,91 @@ export function RadioTuning({
     categories.some((c) => c.entityID === only) || !only
       ? categories
       : [...categories, { entityID: only, title: station.ruleTitles?.[only] ?? only }];
+
+  const tuning = station.tuning ?? {};
+  const familiarity: RadioFamiliarity = tuning.familiarity ?? "balanced";
+  const energy: RadioEnergy = tuning.energy ?? "balanced";
+  const spread: RadioSpread = tuning.spread ?? "balanced";
+  const guestDJ: RadioGuestDJ = tuning.guestDJ ?? "";
+  const shuffleMode: RadioShuffleMode = tuning.shuffleMode ?? "off";
+  const isDiscoveryTrack =
+    Boolean(currentMediaID) &&
+    (station.discoveryIDs?.includes(currentMediaID) ?? shuffleMode === "discovery");
+
   const restart = (rules: RadioRules, titles?: Record<string, string>) =>
     void radio.start({
       seedKind: station.seedKind,
       seedID: station.seedID,
+      libraryID: station.libraryID,
       rules,
+      tuning: station.tuning,
       ruleTitles: titles,
     });
+
+  const steer = async (patch: Partial<RadioTuning>) => {
+    if (steering) return;
+    setSteering(true);
+    setSaveStatus("");
+    try {
+      const ok = await steerActiveRadio(station, patch, upcomingMediaIDs, currentMediaID);
+      if (ok) onQueueSteered?.();
+    } finally {
+      setSteering(false);
+    }
+  };
+
+  const nextGuestDJ = GUEST_DJS[(GUEST_DJS.indexOf(guestDJ) + 1) % GUEST_DJS.length] ?? "";
+  const nextShuffle = nextShuffleMode(shuffleMode);
+  const libraryID = station.libraryID ?? station.rules.libraryID ?? "";
+
+  const handleSaveStation = async () => {
+    const name = stationName.trim() || `${station.seedKind}:${station.seedID}`;
+    if (!libraryID) {
+      setSaveStatus(t("radioSaveFailed"));
+      return;
+    }
+    try {
+      await saveStation({
+        libraryID,
+        name,
+        seedKind: station.seedKind,
+        seedID: station.seedID,
+        rules: station.rules,
+        tuning: station.tuning,
+      });
+      setSaveOpen(false);
+      setStationName("");
+      setSaveStatus(t("radioStationSaved"));
+    } catch {
+      setSaveStatus(t("radioSaveFailed"));
+    }
+  };
+
+  const handleSavePlaylist = async () => {
+    const name = stationName.trim() || `${station.seedKind}:${station.seedID}`;
+    const ids = [currentMediaID, ...upcomingMediaIDs].filter(Boolean);
+    if (!libraryID || ids.length === 0) {
+      setSaveStatus(t("radioSaveFailed"));
+      return;
+    }
+    try {
+      await saveStationPlaylist(libraryID, name, ids);
+      setSaveOpen(false);
+      setStationName("");
+      setSaveStatus(t("radioPlaylistSaved"));
+    } catch {
+      setSaveStatus(t("radioSaveFailed"));
+    }
+  };
+
   return (
-    <div className="bf-radio-tuning">
+    <div className="bf-radio-tuning flex flex-wrap items-center gap-2">
       <Radio aria-hidden size={14} />
       <label>
         <span className="sr-only">{t("radioDecade")}</span>
         <select
           value={decade ?? ""}
-          disabled={radio.pending}
+          disabled={radio.pending || steering}
           onChange={(event) => {
             const value = Number(event.target.value);
             restart({ ...station.rules, decades: value ? [value] : undefined }, station.ruleTitles);
@@ -184,7 +318,7 @@ export function RadioTuning({
           <span className="sr-only">{t("radioOnly")}</span>
           <select
             value={only}
-            disabled={radio.pending}
+            disabled={radio.pending || steering}
             onChange={(event) => {
               const id = event.target.value;
               const title = options.find((c) => c.entityID === id)?.title ?? "";
@@ -204,6 +338,225 @@ export function RadioTuning({
           <ChevronDown aria-hidden />
         </label>
       )}
+
+      {/* Live Vibe Tuner pills */}
+      <div
+        className="flex flex-wrap items-center gap-1"
+        role="group"
+        aria-label={t("radioFamiliarityLabel")}
+      >
+        {FAMILIARITY_OPTIONS.map((mode) => (
+          <Button
+            key={mode}
+            type="button"
+            size="sm"
+            variant={familiarity === mode ? "default" : "ghost"}
+            aria-pressed={familiarity === mode}
+            disabled={steering}
+            onClick={() => void steer({ familiarity: mode })}
+          >
+            {mode === "familiar"
+              ? t("radioFamiliarityFamiliar")
+              : mode === "discovery"
+                ? t("radioFamiliarityDiscovery")
+                : t("radioFamiliarityBalanced")}
+          </Button>
+        ))}
+      </div>
+
+      <div
+        className="flex flex-wrap items-center gap-1"
+        role="group"
+        aria-label={t("radioEnergyLabel")}
+      >
+        {ENERGY_OPTIONS.map((mode) => (
+          <Button
+            key={mode}
+            type="button"
+            size="sm"
+            variant={energy === mode ? "default" : "ghost"}
+            aria-pressed={energy === mode}
+            disabled={steering}
+            onClick={() => void steer({ energy: mode })}
+          >
+            {mode === "chill"
+              ? t("radioEnergyChill")
+              : mode === "energetic"
+                ? t("radioEnergyEnergetic")
+                : t("radioEnergyBalanced")}
+          </Button>
+        ))}
+      </div>
+
+      <div
+        className="flex flex-wrap items-center gap-1"
+        role="group"
+        aria-label={t("radioSpreadLabel")}
+      >
+        {SPREAD_OPTIONS.map((mode) => (
+          <Button
+            key={mode}
+            type="button"
+            size="sm"
+            variant={spread === mode ? "default" : "ghost"}
+            aria-pressed={spread === mode}
+            disabled={steering}
+            onClick={() => void steer({ spread: mode })}
+          >
+            {mode === "tight"
+              ? t("radioSpreadTight")
+              : mode === "wild"
+                ? t("radioSpreadWild")
+                : t("radioSpreadBalanced")}
+          </Button>
+        ))}
+      </div>
+
+      {/* Guest DJ one-tap pill */}
+      <Button
+        type="button"
+        size="sm"
+        variant={guestDJ ? "default" : "outline"}
+        aria-pressed={Boolean(guestDJ)}
+        disabled={steering}
+        onClick={() => void steer({ guestDJ: nextGuestDJ })}
+      >
+        <Sparkles aria-hidden size={14} />
+        {t(guestDJLabelKey(guestDJ))}
+      </Button>
+
+      {/* 3-State Discovery Shuffle pill */}
+      <Button
+        type="button"
+        size="sm"
+        variant={shuffleMode !== "off" ? "default" : "outline"}
+        aria-pressed={shuffleMode !== "off"}
+        disabled={steering}
+        onClick={() => void steer({ shuffleMode: nextShuffle })}
+      >
+        <Shuffle aria-hidden size={14} />
+        {t(shuffleModeLabelKey(shuffleMode))}
+      </Button>
+
+      {/* Live More/Less like this steering */}
+      {currentMediaID && (
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-label={t("radioMoreLikeThis")}
+            disabled={steering}
+            onClick={() => {
+              const preferMediaIDs = [
+                ...(tuning.preferMediaIDs ?? []).filter((id) => id !== currentMediaID),
+                currentMediaID,
+              ].slice(-20);
+              void steer({ preferMediaIDs });
+            }}
+          >
+            <ThumbsUp aria-hidden size={14} />
+            {t("radioMoreLikeThis")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-label={t("radioLessLikeThis")}
+            disabled={steering}
+            onClick={() => {
+              const avoidMediaIDs = [
+                ...(tuning.avoidMediaIDs ?? []).filter((id) => id !== currentMediaID),
+                currentMediaID,
+              ].slice(-20);
+              void steer({ avoidMediaIDs });
+            }}
+          >
+            <ThumbsDown aria-hidden size={14} />
+            {t("radioLessLikeThis")}
+          </Button>
+        </div>
+      )}
+
+      {/* Discovery Shuffle + Keep / - Swap controls */}
+      {isDiscoveryTrack && currentMediaID && (
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={steering}
+            onClick={() => keepDiscoveryTrack(station, currentMediaID)}
+          >
+            {t("radioDiscoveryKeep")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={steering}
+            onClick={() => {
+              setSteering(true);
+              void swapDiscoveryTrack(station, currentMediaID, upcomingMediaIDs, currentMediaID)
+                .then((ok) => {
+                  if (ok) onQueueSteered?.();
+                })
+                .finally(() => setSteering(false));
+            }}
+          >
+            {t("radioDiscoverySwap")}
+          </Button>
+        </div>
+      )}
+
+      {/* Save Station / Save as Playlist */}
+      {libraryID && (
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setSaveOpen((open) => !open);
+              setSaveStatus("");
+            }}
+          >
+            <Bookmark aria-hidden size={14} />
+            {t("radioSaveStation")}
+          </Button>
+          {saveOpen && (
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                className="h-8 rounded-[var(--radius-control)] border border-input bg-transparent px-2 text-xs"
+                aria-label={t("radioSaveStationPlaceholder")}
+                placeholder={t("radioSaveStationPlaceholder")}
+                value={stationName}
+                onChange={(event) => setStationName(event.target.value)}
+              />
+              <Button type="button" size="sm" onClick={() => void handleSaveStation()}>
+                {t("radioSaveStation")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void handleSavePlaylist()}
+              >
+                <ListPlus aria-hidden size={14} />
+                {t("radioSaveAsPlaylist")}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {saveStatus && (
+        <span role="status" className="text-xs text-[var(--text-muted)]">
+          {saveStatus}
+        </span>
+      )}
+
       <button
         type="button"
         className={buttonVariants({ variant: "ghost", size: "sm" })}

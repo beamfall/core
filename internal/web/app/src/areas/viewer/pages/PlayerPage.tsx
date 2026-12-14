@@ -45,6 +45,7 @@ import {
   playableMusic,
   type QueueIdentity,
   setServerQueueMode,
+  upcomingPlayableIDs,
   useHasPendingQueueEdits,
   useMusicQueue,
   waitForPendingQueueEdits,
@@ -82,7 +83,7 @@ import {
   skipIntervalOverrideKey,
   skipIntervalOverrideValue,
 } from "../lib/preferences";
-import { radioNeedsTopUp, topUpRadio, useActiveRadio } from "../lib/radio";
+import { radioNeedsTopUp, recordEarlySkip, topUpRadio, useActiveRadio } from "../lib/radio";
 import { sequencePosition } from "../lib/relationOrder";
 import { noteAutoAdvance } from "../lib/stillWatching";
 import {
@@ -130,9 +131,11 @@ import { NextInSequenceCard } from "../player/NextInSequenceCard";
 import { NowPlayingDetails, type UpNextItem } from "../player/NowPlayingDetails";
 import {
   DEFAULT_PLAY_MODES,
+  effectiveShuffleMode,
   modeNeighbours,
   modesReorder,
   nextRepeat,
+  nextShuffleMode,
   type PlayModes,
   pinNextInShuffleOrder,
   type RepeatMode,
@@ -458,6 +461,10 @@ function FeaturePlayer({
   const endedWithoutNext = useRef<string | null>(null);
   const retryEnded = useRef<() => void>(() => {});
   const queueRows = musicQueue?.rows;
+  const upcomingRadioIDs = useMemo(
+    () => upcomingPlayableIDs(queueRows, mediaId),
+    [queueRows, mediaId],
+  );
   // Under shuffle the items still to play are those after this one in the
   // shuffled order, not the server's; repeat all would count the whole queue
   // forever, so the count never wraps.
@@ -1563,7 +1570,19 @@ function FeaturePlayer({
   const playNext = useMemo(() => {
     if (partyLeads) return undefined;
     if (serverQueueRun) {
-      return nextInQueue ? () => void runQueueAction("next") : undefined;
+      return nextInQueue
+        ? () => {
+            const elapsed = videoRef.current?.currentTime ?? 0;
+            if (station && mediaId && elapsed > 0 && elapsed < 20) {
+              void recordEarlySkip(station, mediaId, elapsed, upcomingRadioIDs, mediaId).then(
+                (ok) => {
+                  if (ok) void refreshMusicQueue(true);
+                },
+              );
+            }
+            void runQueueAction("next");
+          }
+        : undefined;
     }
     if (nextInQueue) return () => runCatalogAdvance("next", () => goToQueueItem(nextInQueue));
     if (issuedNext?.streams) {
@@ -1579,6 +1598,11 @@ function FeaturePlayer({
     runCatalogAdvance,
     goToQueueItem,
     advanceToNext,
+    station,
+    mediaId,
+    upcomingRadioIDs,
+    refreshMusicQueue,
+    videoRef,
   ]);
   // The current way to open an item: docking mid-fade changes it (CORE-3352).
   const openNextRef = useRef({ playNext, goToQueueItem, advanceToNext });
@@ -2194,7 +2218,13 @@ function FeaturePlayer({
           </Button>
           {/* Radio tuning sits beside Back so the two never overlap (CORE-2772). */}
           {station && showAudioStage && !docked && (
-            <RadioTuning station={station} credits={stage.credits} />
+            <RadioTuning
+              station={station}
+              credits={stage.credits}
+              currentMediaID={mediaId}
+              upcomingMediaIDs={upcomingRadioIDs}
+              onQueueSteered={() => void refreshMusicQueue(true)}
+            />
           )}
           {showKaraokeControls && adjustmentRanges ? (
             <KaraokeControls
@@ -2500,15 +2530,26 @@ function FeaturePlayer({
                   showAudioStage && (queue?.length ?? 0) >= 2
                     ? {
                         on: serverModes ? serverModes.shuffle : localModes.shuffle,
+                        label: serverModes
+                          ? undefined
+                          : effectiveShuffleMode(localModes) === "discovery"
+                            ? t("radioShuffleDiscovery")
+                            : effectiveShuffleMode(localModes) === "smart"
+                              ? t("radioShuffleSmart")
+                              : t("radioShuffleOff"),
                         onToggle: () =>
                           serverModes
                             ? setServerMode({ shuffle: !serverModes.shuffle })
-                            : updatePlayModes((modes) => ({
-                                ...modes,
-                                shuffle: !modes.shuffle,
-                                seed: Math.floor(Math.random() * 0x7fffffff),
-                                anchor: mediaId || "",
-                              })),
+                            : updatePlayModes((modes) => {
+                                const nextMode = nextShuffleMode(effectiveShuffleMode(modes));
+                                return {
+                                  ...modes,
+                                  shuffle: nextMode !== "off",
+                                  shuffleMode: nextMode,
+                                  seed: Math.floor(Math.random() * 0x7fffffff),
+                                  anchor: mediaId || "",
+                                };
+                              }),
                       }
                     : undefined
                 }
