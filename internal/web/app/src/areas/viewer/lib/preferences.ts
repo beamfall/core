@@ -71,6 +71,8 @@ export const PREF_KEYS = {
   // Experience Lens startup behavior and last active mode per Profile.
   experienceLaunch: "web.experience-launch",
   experienceLastMode: "web.experience-last-mode",
+  // Track IDs marked "Always skip" for automatic queue skipping (per-Profile).
+  alwaysSkipTracks: "player.alwaysSkipTracks",
 } as const;
 
 export type PrefKey = (typeof PREF_KEYS)[keyof typeof PREF_KEYS];

@@ -64,6 +64,8 @@ export interface PlayerNavState {
   explicitQueue?: boolean;
   /** Origin scope when started from a mixed discovery/browse surface. */
   queueScope?: "shelf";
+  /** True when the listener explicitly chose a track (plays even if marked "Always skip"). */
+  allowSkipped?: boolean;
   tracks?: StartTracks;
   /**
    * The identity of one explicit playback start (Play or Start over on a
@@ -273,6 +275,7 @@ export function readPlayerNavState(state: unknown, identity: string | null): Pla
     catalogKey?: unknown;
     explicitQueue?: unknown;
     queueScope?: unknown;
+    allowSkipped?: unknown;
     tracks?: unknown;
     startID?: unknown;
   };
@@ -308,6 +311,7 @@ export function readPlayerNavState(state: unknown, identity: string | null): Pla
       : {}),
     ...(queue && raw.explicitQueue === true ? { explicitQueue: true } : {}),
     ...(queue && raw.queueScope === "shelf" ? { queueScope: "shelf" } : {}),
+    ...(raw.allowSkipped === true ? { allowSkipped: true } : {}),
     ...(tracks ? { tracks } : {}),
     ...(typeof raw.startID === "string" && raw.startID ? { startID: raw.startID } : {}),
   };
