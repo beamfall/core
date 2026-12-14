@@ -4159,7 +4159,8 @@
   left: 50%;
   z-index: 6;
   display: inline-flex;
-  align-items: center;
+  flex-direction: column-reverse;
+  align-items: stretch;
   gap: 2px;
   padding: 4px;
   border: 1px solid color-mix(in oklab, var(--on-scrim) 18%, transparent);
@@ -4181,12 +4182,15 @@
   content: "";
   position: absolute;
   top: 100%;
-  left: 0;
-  right: 0;
+  left: -4px;
+  right: -4px;
   height: 12px;
 }
 
 .bf-skip-pill-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 28px;
   height: 24px;
   padding: 0 7px;
