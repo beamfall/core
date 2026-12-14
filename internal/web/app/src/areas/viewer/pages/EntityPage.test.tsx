@@ -2262,4 +2262,74 @@ describe("EntityPage two-pane master-detail browse", () => {
     expect(bio.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(facts.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it("routes 6+ TV Shows under a Genre entity through master-detail browse and counts them in the compact header", async () => {
+    const shows: SourceItem[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `show-${index + 1}`,
+      kind: "entity",
+      title: `Doc Series ${index + 1}`,
+      year: 2020 + index,
+      artworkSlots: { poster: `/art/show-${index + 1}` },
+      engagement: { totalCount: 8, remainingCount: index === 0 ? 0 : 4 },
+    }));
+    vi.mocked(fetchEntity).mockImplementation(async (id) => {
+      if (id === "e1") {
+        return {
+          id: "e1",
+          kind: "genre",
+          kindDisplayName: { en: "Genre" },
+          archetype: "category",
+          title: "Documentary",
+          fields: [],
+          relatedEntities: [
+            {
+              kind: "show",
+              kindDisplayName: { en: "Show" },
+              kindPluralDisplayName: { en: "Shows" },
+              archetype: "container",
+              items: shows,
+            },
+          ],
+        };
+      }
+      return {
+        id,
+        kind: "show",
+        kindDisplayName: { en: "Show" },
+        archetype: "container",
+        title: "Doc Series 1",
+        fields: [{ name: "summary", type: "text", value: "Detailed doc series overview." }],
+      };
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      {
+        id: "m-one",
+        kind: "media",
+        title: "Single Feature Doc",
+        year: 2023,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/m-one" },
+      },
+    ]);
+
+    const { container } = renderEntity();
+
+    const showsGrid = await screen.findByRole("list", { name: "Shows" });
+    expect(within(showsGrid).getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getByRole("heading", { level: 2, name: "Shows" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Filter items" })).toBeInTheDocument();
+
+    // Compact header counts both the 6 Shows in groups.containers and the 1 direct media item (= 7).
+    const meta = container.querySelector(".bf-entity-compact-meta");
+    expect(meta).toHaveTextContent("Genre · 7");
+
+    // Inspector renders for the selected TV Show with Open link.
+    const inspector = screen.getByRole("complementary", { name: "Item details" });
+    expect(within(inspector).getByRole("heading", { name: "Doc Series 1" })).toBeInTheDocument();
+    expect(await within(inspector).findByText("Detailed doc series overview.")).toBeInTheDocument();
+    expect(within(inspector).getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/entity/show-1",
+    );
+  });
 });

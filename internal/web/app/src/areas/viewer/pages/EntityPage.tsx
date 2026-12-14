@@ -350,7 +350,12 @@ export function EntityPage() {
     [entity, fallback],
   );
   const groups = { ...heroGrouped, containers: withoutItem(heroGrouped.containers, ancestor?.id) };
-  const listedMediaCount = fallback ? withoutShownCards(fallback, groups.containers).length : null;
+  const containerCardCount = groups.containers.reduce((sum, group) => sum + group.items.length, 0);
+  const directMediaCount = fallback ? withoutShownCards(fallback, groups.containers).length : null;
+  const listedMediaCount =
+    directMediaCount !== null || containerCardCount > 0
+      ? (directMediaCount ?? 0) + containerCardCount
+      : null;
   // Whether the ancestor (and so the readable address) is settled.
   const ancestorKnown = !!entity && (entity.archetype !== "container" || fallback !== null);
   // The spoiler guard keys a container's children on its outermost ancestor (CORE-3057).
@@ -996,16 +1001,31 @@ export function EntityPage() {
               plugin splits by a field (a release type) heads each run (CORE-2769). */}
           {groups.containers.flatMap((group) => {
             const sections = groupSections(group, displayLocale);
-            return sections.map((section) => (
-              <RelatedGroup
-                key={section.key}
-                title={section.title}
-                count={section.count}
-                items={section.items.map((item) =>
-                  withFallbackPoster(withItemCount(item, itemCount, displayLocale), photo),
-                )}
-              />
-            ));
+            return sections.map((section) => {
+              const sectionItems = section.items.map((item) =>
+                withFallbackPoster(withItemCount(item, itemCount, displayLocale), photo),
+              );
+              if (!isAudio && usesMasterDetailBrowse(entity, sectionItems)) {
+                return (
+                  <EntityMasterDetailBrowse
+                    key={section.key}
+                    entity={entity}
+                    items={sectionItems}
+                    label={section.title}
+                    heading={section.title}
+                    headingCount={section.count}
+                  />
+                );
+              }
+              return (
+                <RelatedGroup
+                  key={section.key}
+                  title={section.title}
+                  count={section.count}
+                  items={sectionItems}
+                />
+              );
+            });
           })}
 
           {mediaRows ? (

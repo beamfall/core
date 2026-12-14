@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchSourceItems } from "@/lib/graphql";
+import { fetchEntity, fetchSourceItems } from "@/lib/graphql";
 import type { EntityInfo, GenericMediaInfo, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { clearViewerCache, writeViewerCache } from "@/lib/viewerCache";
@@ -15,7 +15,7 @@ import {
   mediaDetailCacheKey,
 } from "../lib/mediaDetail";
 import { readPlayerNavState } from "../lib/watchQueue";
-import { EntityMasterDetailBrowse } from "./EntityMasterDetailBrowse";
+import { EntityMasterDetailBrowse, usesMasterDetailBrowse } from "./EntityMasterDetailBrowse";
 
 const identity = JSON.stringify(["viewer", "p1", "adult", false]);
 
@@ -221,20 +221,41 @@ function MediaProbe() {
   return <output data-testid="media-probe">{mediaId}</output>;
 }
 
-function renderBrowser(entity: EntityInfo = genreEntity, items: SourceItem[] = sampleItems) {
+function EntityRouteProbe({
+  rootEntity,
+  items,
+  heading,
+}: {
+  rootEntity: EntityInfo;
+  items: SourceItem[];
+  heading?: string;
+}) {
+  const { entityId } = useParams();
+  if (entityId && entityId !== rootEntity.id) {
+    return <output data-testid="entity-probe">{entityId}</output>;
+  }
+  return (
+    <EntityMasterDetailBrowse
+      entity={rootEntity}
+      items={items}
+      label={`In ${rootEntity.title}`}
+      heading={heading}
+    />
+  );
+}
+
+function renderBrowser(
+  entity: EntityInfo = genreEntity,
+  items: SourceItem[] = sampleItems,
+  heading?: string,
+) {
   return render(
     <I18nProvider initialLocale="en">
       <MemoryRouter initialEntries={[`/entity/${entity.id}`]}>
         <Routes>
           <Route
             path="/entity/:entityId"
-            element={
-              <EntityMasterDetailBrowse
-                entity={entity}
-                items={items}
-                label={`In ${entity.title}`}
-              />
-            }
+            element={<EntityRouteProbe rootEntity={entity} items={items} heading={heading} />}
           />
           <Route path="/watch/*" element={<WatchProbe />} />
           <Route path="/media/:mediaId" element={<MediaProbe />} />
@@ -245,6 +266,7 @@ function renderBrowser(entity: EntityInfo = genreEntity, items: SourceItem[] = s
 }
 
 beforeEach(() => {
+  vi.mocked(fetchEntity).mockReset().mockResolvedValue(null);
   vi.mocked(fetchSourceItems).mockReset().mockResolvedValue([]);
   vi.mocked(fetchMedia)
     .mockReset()
@@ -528,5 +550,176 @@ describe("EntityMasterDetailBrowse", () => {
     expect(firstLink).not.toHaveAttribute("aria-current");
     await user.click(firstLink);
     expect(screen.getByTestId("media-probe")).toHaveTextContent("m1");
+  });
+
+  it("supports kind === 'entity' (TV Show) lists with search, Unwatched/Watched filter, inspector hydration, Open link, and double-click navigation", async () => {
+    const user = userEvent.setup();
+    const showItems: SourceItem[] = [
+      {
+        id: "show-1",
+        kind: "entity",
+        title: "Planet Earth",
+        year: 2006,
+        summary: "Global wildlife habitats.",
+        subtitle: "11 items",
+        audienceScore: 9.4,
+        artworkSlots: { poster: "/art/pe-poster" },
+        engagement: { totalCount: 11, remainingCount: 4 },
+      },
+      {
+        id: "show-2",
+        kind: "entity",
+        title: "Blue Planet",
+        year: 2001,
+        summary: "Deep ocean exploration.",
+        subtitle: "8 items",
+        audienceScore: 9.0,
+        artworkSlots: { poster: "/art/bp-poster" },
+        engagement: { completed: true, totalCount: 8, remainingCount: 0 },
+      },
+      {
+        id: "show-3",
+        kind: "entity",
+        title: "Cosmos",
+        year: 2014,
+        summary: "Spacetime odyssey.",
+        audienceScore: 9.3,
+        engagement: { totalCount: 13 },
+      },
+      {
+        id: "show-4",
+        kind: "entity",
+        title: "Our Planet",
+        year: 2019,
+        summary: "Earth's fragile ecosystems.",
+        audienceScore: 9.2,
+        engagement: { totalCount: 8, remainingCount: 8 },
+      },
+      {
+        id: "show-5",
+        kind: "entity",
+        title: "Frozen Planet",
+        year: 2011,
+        summary: "Polar wilderness documentary.",
+        audienceScore: 8.9,
+      },
+      {
+        id: "show-6",
+        kind: "entity",
+        title: "Life",
+        year: 2009,
+        summary: "Extraordinary survival strategies.",
+        audienceScore: 9.1,
+        engagement: { totalCount: 10, remainingCount: 2 },
+      },
+    ];
+
+    const showDetails: Record<string, EntityInfo> = {
+      "show-1": {
+        id: "show-1",
+        kind: "show",
+        kindDisplayName: { en: "Show" },
+        archetype: "container",
+        title: "Planet Earth",
+        artworkSlots: { poster: "/art/pe-poster", backdrop: "/art/pe-backdrop" },
+        fields: [
+          { name: "summary", type: "text", value: "Full Planet Earth series synopsis." },
+          { name: "year", type: "number", value: "2006", label: { en: "Year" } },
+          { name: "certification", type: "text", value: "TV-G", label: { en: "Rating" } },
+          { name: "network", type: "text", value: "BBC One", label: { en: "Network" } },
+        ],
+        relatedEntities: [
+          {
+            kind: "season",
+            direction: "child",
+            kindDisplayName: { en: "Season" },
+            kindPluralDisplayName: { en: "Seasons" },
+            archetype: "container",
+            items: [{ id: "s1", kind: "entity", title: "Season 1" }],
+          },
+          {
+            kind: "genre",
+            archetype: "category",
+            items: [{ id: "g-doc", kind: "entity", title: "Documentary" }],
+          },
+        ],
+      },
+      "show-2": {
+        id: "show-2",
+        kind: "show",
+        kindDisplayName: { en: "Show" },
+        archetype: "container",
+        title: "Blue Planet",
+        fields: [{ name: "summary", type: "text", value: "Full Blue Planet overview." }],
+      },
+    };
+    vi.mocked(fetchEntity).mockImplementation(async (id) => showDetails[id] ?? null);
+
+    // Pre-cache show-1 to verify immediate zero-flash render from viewerCache.
+    writeViewerCache(identity, "entity:show-1", showDetails["show-1"]);
+
+    renderBrowser(genreEntity, showItems, "Shows");
+
+    expect(screen.getByRole("heading", { level: 2, name: "Shows" })).toBeInTheDocument();
+    const grid = screen.getByRole("list", { name: "Shows" });
+    expect(within(grid).getAllByRole("listitem")).toHaveLength(6);
+
+    // Right inspector immediately shows cached/SourceItem show details + Open link + ItemActions.
+    const inspector = screen.getByRole("complementary", { name: "Item details" });
+    expect(within(inspector).getByRole("heading", { name: "Planet Earth" })).toBeInTheDocument();
+    expect(within(inspector).getByText("Full Planet Earth series synopsis.")).toBeInTheDocument();
+    expect(within(inspector).getByText("4 unplayed")).toBeInTheDocument();
+    expect(within(inspector).getByText("1 Season")).toBeInTheDocument();
+    expect(within(inspector).getByText("TV-G")).toBeInTheDocument();
+    expect(within(inspector).getByText("BBC One")).toBeInTheDocument();
+    expect(within(inspector).getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/entity/show-1",
+    );
+    expect(within(inspector).getByRole("button", { name: "Mark watched" })).toBeInTheDocument();
+    expect(within(inspector).getByRole("button", { name: "Add to watchlist" })).toBeInTheDocument();
+    expect(within(inspector).getByRole("button", { name: "Hide" })).toBeInTheDocument();
+    expect(within(inspector).queryByRole("button", { name: "Play" })).toBeNull();
+
+    // Watched filter -> show-2 (completed/remainingCount=0) and show-3 (totalCount=13, remainingCount omitted)
+    await user.click(screen.getByRole("button", { name: "Watched" }));
+    expect(screen.getByText("2 of 6")).toBeInTheDocument();
+    expect(
+      within(grid)
+        .getAllByRole("link")
+        .map((l) => l.getAttribute("href")),
+    ).toEqual(["/entity/show-2", "/entity/show-3"]);
+
+    // Unwatched filter -> show-1, show-4, show-5, show-6
+    await user.click(screen.getByRole("button", { name: "Unwatched" }));
+    expect(screen.getByText("4 of 6")).toBeInTheDocument();
+    expect(
+      within(grid)
+        .getAllByRole("link")
+        .map((l) => l.getAttribute("href")),
+    ).toEqual(["/entity/show-1", "/entity/show-4", "/entity/show-5", "/entity/show-6"]);
+
+    // Reset to All and search by title/summary
+    await user.click(screen.getByRole("button", { name: "All" }));
+    await user.type(screen.getByRole("searchbox", { name: "Filter items" }), "ocean");
+    expect(screen.getByText("1 of 6")).toBeInTheDocument();
+    expect(await within(inspector).findByText("Full Blue Planet overview.")).toBeInTheDocument();
+    expect(within(inspector).getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/entity/show-2",
+    );
+
+    // Double-clicking the entity card navigates to /entity/:id
+    await user.dblClick(within(grid).getByRole("link", { name: /Blue Planet/ }));
+    expect(screen.getByTestId("entity-probe")).toHaveTextContent("show-2");
+  });
+
+  it("usesMasterDetailBrowse accepts non-audio entity lists and rejects audio entity lists", () => {
+    const showList: SourceItem[] = [{ id: "s1", kind: "entity", title: "Show 1" }];
+    const albumList: SourceItem[] = [
+      { id: "a1", kind: "entity", title: "Album 1", mediaClass: "audio" },
+    ];
+    expect(usesMasterDetailBrowse(genreEntity, showList)).toBe(true);
+    expect(usesMasterDetailBrowse(genreEntity, albumList)).toBe(false);
   });
 });

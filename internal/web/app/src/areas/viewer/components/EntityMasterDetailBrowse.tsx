@@ -27,11 +27,18 @@ import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { SessionContext } from "@/lib/sessionContext";
 import { readViewerCache, writeViewerCache } from "@/lib/viewerCache";
-import { ItemActions } from "../actions";
+import { ItemActions, itemTargetFor } from "../actions";
 import { useEngagementEpoch } from "../actions/engagementSync";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
 import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
-import { entitySummary } from "../lib/entityHero";
+import { groupHeading, textOverview } from "../lib/containerPage";
+import {
+  entityFacts,
+  entityOffersWatchActions,
+  entitySummary,
+  heroFields,
+  heroGroups,
+} from "../lib/entityHero";
 import { entityLinkState } from "../lib/entityPreview";
 import { mediaPath } from "../lib/mediaAddress";
 import {
@@ -79,8 +86,9 @@ export function usesMasterDetailBrowse(
   entity: EntityInfo | null,
   items: readonly SourceItem[],
 ): boolean {
-  if (!entity || entity.archetype === "container") return false;
-  if (!items.some((item) => item.kind === "media")) return false;
+  if (!entity || entity.archetype === "container" || entity.audioForm) return false;
+  if (!items.some((item) => item.kind === "media" || item.kind === "entity")) return false;
+  if (items.every((item) => item.mediaClass === "audio")) return false;
   return (
     entity.archetype === "category" ||
     entity.archetype === "person" ||
@@ -94,7 +102,40 @@ function isModifiedClick(event: MouseEvent): boolean {
 
 function isItemWatched(item: SourceItem, overrides: Readonly<Record<string, boolean>>): boolean {
   if (Object.hasOwn(overrides, item.id)) return overrides[item.id];
-  return item.engagement?.completed === true;
+  if (item.engagement?.completed === true) return true;
+  if (item.kind === "entity" && item.engagement) {
+    if (item.engagement.remainingCount !== undefined) {
+      return item.engagement.remainingCount === 0;
+    }
+    if ((item.engagement.totalCount ?? 0) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function applyWatchedOverride(
+  item: SourceItem,
+  overrides: Readonly<Record<string, boolean>>,
+): SourceItem {
+  if (!Object.hasOwn(overrides, item.id)) return item;
+  const watched = overrides[item.id];
+  const engagement = item.engagement;
+  const remainingCount = watched
+    ? 0
+    : engagement?.remainingCount && engagement.remainingCount > 0
+      ? engagement.remainingCount
+      : engagement?.totalCount && engagement.totalCount > 0
+        ? engagement.totalCount
+        : engagement?.remainingCount;
+  return {
+    ...item,
+    engagement: {
+      ...engagement,
+      completed: watched,
+      ...(remainingCount !== undefined ? { remainingCount } : {}),
+    },
+  };
 }
 
 function matchesSearch(item: SourceItem, query: string, locale: string): boolean {
@@ -242,10 +283,14 @@ export function EntityMasterDetailBrowse({
   entity,
   items,
   label,
+  heading,
+  headingCount,
 }: {
   entity: EntityInfo | null;
   items: readonly SourceItem[];
   label: string;
+  heading?: string;
+  headingCount?: number;
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
@@ -453,7 +498,7 @@ export function EntityMasterDetailBrowse({
 
   if (items.length === 0) return null;
 
-  const gridHeading = isPerson ? t("personAppearsIn") : "";
+  const gridHeading = heading ?? (isPerson ? t("personAppearsIn") : "");
   const gridLabel = gridHeading || label;
   const showMasterDetail = items.length >= MASTER_DETAIL_MIN_ITEMS;
   const isSplitActive = showMasterDetail && splitView;
@@ -464,6 +509,7 @@ export function EntityMasterDetailBrowse({
       {gridHeading && (
         <h2 className="bf-section-title">
           <span>{gridHeading}</span>
+          {headingCount !== undefined && <span className="bf-section-count">{headingCount}</span>}
         </h2>
       )}
       {showMasterDetail && (
@@ -594,15 +640,7 @@ export function EntityMasterDetailBrowse({
               {filteredItems.map((item, index) => {
                 const isSelected = isSplitActive && selectedItem?.id === item.id;
                 const isMedia = item.kind === "media";
-                const itemWatched = isItemWatched(item, watchedOverrides);
-                const effectiveItem =
-                  Object.hasOwn(watchedOverrides, item.id) &&
-                  item.engagement?.completed !== itemWatched
-                    ? {
-                        ...item,
-                        engagement: { ...item.engagement, completed: itemWatched },
-                      }
-                    : item;
+                const effectiveItem = applyWatchedOverride(item, watchedOverrides);
                 const state = cardState(effectiveItem, t);
                 const rating = isMedia ? cardRating(effectiveItem, displayLocale, t) : undefined;
                 const accessibleName = cardAccessibleName(effectiveItem, state, rating);
@@ -614,9 +652,12 @@ export function EntityMasterDetailBrowse({
                 const linkState = isMedia
                   ? mediaLinkState(item, identity)
                   : entityLinkState(item, identity);
+                const entitySubtitle = !isMedia
+                  ? displayString(item.subtitle, displayLocale).trim()
+                  : "";
                 const subline = [
                   item.year ? String(item.year) : "",
-                  isMedia ? item.certification?.trim() : "",
+                  isMedia ? item.certification?.trim() : entitySubtitle,
                 ]
                   .filter(Boolean)
                   .join(" · ");
@@ -769,11 +810,19 @@ function DetailInspectorPane({
 
   const isMedia = item.kind === "media";
   const cacheKey = mediaDetailCacheKey(item.id);
-  const cachedMedia = isMedia ? readViewerCache<MediaDetail>(identity, cacheKey) : undefined;
+  const entityCacheKey = `entity:${item.id}`;
+  const readCachedDetail = useCallback((): HydratedInspectorDetail | null => {
+    if (isMedia) {
+      const cached = readViewerCache<MediaDetail>(identity, cacheKey);
+      return cached
+        ? { id: item.id, media: cached.media, fields: cached.fields, entity: null }
+        : null;
+    }
+    const cached = readViewerCache<EntityInfo>(identity, entityCacheKey);
+    return cached ? { id: item.id, media: null, fields: [], entity: cached } : null;
+  }, [isMedia, identity, cacheKey, entityCacheKey, item.id]);
   const [hydrated, setHydrated] = useState<HydratedInspectorDetail | null>(() =>
-    cachedMedia
-      ? { id: item.id, media: cachedMedia.media, fields: cachedMedia.fields, entity: null }
-      : null,
+    readCachedDetail(),
   );
 
   useEffect(() => {
@@ -781,14 +830,14 @@ function DetailInspectorPane({
     const controller = new AbortController();
 
     if (!isMedia) {
-      const entityCache = readViewerCache<EntityInfo>(identity, `entity:${item.id}`);
+      const entityCache = readViewerCache<EntityInfo>(identity, entityCacheKey);
       setHydrated(
         entityCache ? { id: item.id, media: null, fields: [], entity: entityCache } : null,
       );
       fetchEntity(item.id, controller.signal)
         .then((loaded) => {
           if (!alive || !loaded) return;
-          writeViewerCache(identity, `entity:${item.id}`, loaded);
+          writeViewerCache(identity, entityCacheKey, loaded);
           setHydrated({ id: item.id, media: null, fields: [], entity: loaded });
         })
         .catch(() => {});
@@ -821,7 +870,7 @@ function DetailInspectorPane({
       alive = false;
       controller.abort();
     };
-  }, [identity, item.id, isMedia, cacheKey]);
+  }, [identity, item.id, isMedia, cacheKey, entityCacheKey]);
 
   const versions = useMediaTracks(isMedia ? item.id : "");
   const version = isMedia ? shownVersion(versions, null, session?.profileID, item.id) : undefined;
@@ -833,25 +882,25 @@ function DetailInspectorPane({
       })
     : [];
 
-  const active = hydrated?.id === item.id ? hydrated : null;
+  const active = hydrated?.id === item.id ? hydrated : readCachedDetail();
   const media = active?.media ?? null;
   const fields = active?.fields ?? [];
   const entityInfo = active?.entity ?? null;
 
-  const effectiveItem =
-    watchedOverride !== undefined && item.engagement?.completed !== watchedOverride
-      ? { ...item, engagement: { ...item.engagement, completed: watchedOverride } }
-      : item;
+  const effectiveItem = applyWatchedOverride(
+    item,
+    watchedOverride !== undefined ? { [item.id]: watchedOverride } : {},
+  );
   const state = cardState(effectiveItem, t);
   const progress = state.progressPercent;
 
   const durationSeconds =
     media?.durationSeconds ?? item.durationSeconds ?? item.engagement?.durationSeconds;
-  const facts = isMedia ? detailFacts(media, fields, durationSeconds) : { categories: [] };
+  const facts = isMedia ? detailFacts(media, fields, durationSeconds) : entityFacts(entityInfo);
   const yearText = facts.date
     ? fieldDisplayValue(facts.date, locale)
     : String(facts.year ?? item.year ?? "") || "";
-  const durationText = runtimeText(facts.runtimeSeconds ?? durationSeconds, t);
+  const durationText = isMedia ? runtimeText(facts.runtimeSeconds ?? durationSeconds, t) : "";
   const ratingText = facts.rating || item.certification?.trim() || "";
   const scoreValue =
     facts.score?.value ??
@@ -867,18 +916,57 @@ function DetailInspectorPane({
     .filter((person) => !crewIDs.has(person.entityID))
     .slice(0, CAST_PREVIEW_LIMIT);
 
-  const overview =
-    media?.summary?.trim() || item.summary?.trim() || (entityInfo ? entitySummary(entityInfo) : "");
+  const entityText =
+    !isMedia && entityInfo
+      ? textOverview(entitySummary(entityInfo), heroFields(entityInfo, facts.year))
+      : null;
+  const entityPeopleGroups = useMemo(
+    () => (!isMedia && entityInfo ? heroGroups(entityInfo.relatedEntities).people : []),
+    [isMedia, entityInfo],
+  );
+  const childContainerSummary = useMemo(() => {
+    if (isMedia || !entityInfo?.relatedEntities) return [];
+    const hasDirected = entityInfo.relatedEntities.some((group) => group.direction !== undefined);
+    return entityInfo.relatedEntities
+      .filter(
+        (group) =>
+          group.archetype === "container" &&
+          group.items.length > 0 &&
+          (hasDirected ? group.direction === "child" : group.kind !== entityInfo.kind),
+      )
+      .map((group) => {
+        const label =
+          group.items.length === 1
+            ? displayString(group.kindDisplayName, locale) || group.kind
+            : groupHeading(group, locale);
+        return {
+          key: `${group.kind}:${group.direction ?? ""}`,
+          text: `${group.items.length} ${label}`,
+        };
+      });
+  }, [isMedia, entityInfo, locale]);
+  const entitySubtitle = !isMedia ? displayString(item.subtitle, locale).trim() : "";
+  const fallbackTotalText =
+    !isMedia &&
+    childContainerSummary.length === 0 &&
+    !entitySubtitle &&
+    item.engagement?.totalCount &&
+    item.engagement.totalCount > 0 &&
+    !state.finished
+      ? t("entityDetailItemCount", { count: item.engagement.totalCount })
+      : "";
 
+  const overview = media?.summary?.trim() || entityText?.overview || item.summary?.trim() || "";
+
+  const mergedSlots = {
+    ...item.artworkSlots,
+    ...entityInfo?.artworkSlots,
+    ...media?.artworkSlots,
+  };
+  const artItem = { ...item, artworkSlots: mergedSlots };
   const artURL =
-    artworkSlotURL(
-      { ...item, artworkSlots: { ...item.artworkSlots, ...media?.artworkSlots } },
-      "backdrop",
-    ) ||
-    artworkSlotURL(
-      { ...item, artworkSlots: { ...item.artworkSlots, ...media?.artworkSlots } },
-      "poster",
-    ) ||
+    artworkSlotURL(artItem, "backdrop") ||
+    artworkSlotURL(artItem, "poster") ||
     artworkSlotURL(item, "thumb");
 
   const fullPagePath = isMedia
@@ -897,6 +985,20 @@ function DetailInspectorPane({
     [item.id, onWatchedChange],
   );
 
+  const hasMetaItems = Boolean(
+    yearText ||
+      durationText ||
+      ratingText ||
+      scoreText ||
+      state.finished ||
+      state.remainingCount !== undefined ||
+      childContainerSummary.length > 0 ||
+      (entitySubtitle && entitySubtitle !== yearText) ||
+      fallbackTotalText ||
+      progress !== undefined ||
+      streamBadges.length > 0,
+  );
+
   return (
     <aside className="bf-master-detail-inspector" aria-label={t("entityBrowseInspectorLabel")}>
       {artURL && (
@@ -913,15 +1015,9 @@ function DetailInspectorPane({
       <div className="bf-inspector-body">
         <header className="bf-inspector-header">
           <h3 className="bf-inspector-title" dir="auto">
-            {media?.title || item.title}
+            {media?.title || entityInfo?.title || item.title}
           </h3>
-          {(yearText ||
-            durationText ||
-            ratingText ||
-            scoreText ||
-            state.finished ||
-            progress !== undefined ||
-            streamBadges.length > 0) && (
+          {hasMetaItems && (
             <ul className="bf-detail-meta" aria-label={t("mediaDetailFacts")}>
               {yearText && <li key="year">{yearText}</li>}
               {durationText && <li key="runtime">{durationText}</li>}
@@ -936,6 +1032,16 @@ function DetailInspectorPane({
                 </li>
               )}
               {state.finished && <li key="watched">{t("entityDetailWatched")}</li>}
+              {state.remainingCount !== undefined && (
+                <li key="remaining">{t("cardUnplayed", { count: state.remainingCount })}</li>
+              )}
+              {childContainerSummary.map((entry) => (
+                <li key={entry.key}>{entry.text}</li>
+              ))}
+              {childContainerSummary.length === 0 &&
+                entitySubtitle &&
+                entitySubtitle !== yearText && <li key="subtitle">{entitySubtitle}</li>}
+              {fallbackTotalText && <li key="total">{fallbackTotalText}</li>}
               {progress !== undefined && (
                 <li key="progress">{t("mediaDetailProgress", { percent: progress })}</li>
               )}
@@ -949,30 +1055,45 @@ function DetailInspectorPane({
         </header>
 
         <div className="bf-inspector-actions">
-          {isMedia && !item.locked && (
-            <button
-              type="button"
-              className={`${buttonVariants({ size: "default" })} bf-detail-play`}
-              onClick={onPlay}
-              onPointerEnter={preloadPlayer}
-              onFocus={preloadPlayer}
+          {isMedia ? (
+            !item.locked && (
+              <button
+                type="button"
+                className={`${buttonVariants({ size: "default" })} bf-detail-play`}
+                onClick={onPlay}
+                onPointerEnter={preloadPlayer}
+                onFocus={preloadPlayer}
+              >
+                <Play aria-hidden="true" />
+                {progress !== undefined ? t("mediaDetailResume") : t("play")}
+              </button>
+            )
+          ) : (
+            <Link
+              to={fullPagePath}
+              state={fullPageState}
+              className={`${buttonVariants({ size: "default" })} bf-detail-play no-underline`}
             >
-              <Play aria-hidden="true" />
-              {progress !== undefined ? t("mediaDetailResume") : t("play")}
-            </button>
+              {t("cardOpen")}
+            </Link>
           )}
           <ItemActions
-            target={isMedia ? { mediaID: item.id } : { entityID: item.id }}
+            target={itemTargetFor(item)}
             isAudio={(media?.mediaClass ?? item.mediaClass) === "audio"}
             favorite={isMedia}
             favorited={media?.favorited}
-            watchActions={isMedia || (entityInfo ? entityInfo.archetype === "container" : false)}
-            onWatched={isMedia ? handleInspectorWatched : undefined}
+            hideTitle={media?.title || entityInfo?.title || item.title}
+            watchActions={
+              isMedia || (entityInfo ? entityOffersWatchActions(entityInfo.archetype) : true)
+            }
+            onWatched={handleInspectorWatched}
             className="bf-inspector-item-actions"
           />
-          <Link to={fullPagePath} state={fullPageState} className="bf-inspector-full-link">
-            {t("entityBrowseOpenFullPage")}
-          </Link>
+          {isMedia && (
+            <Link to={fullPagePath} state={fullPageState} className="bf-inspector-full-link">
+              {t("entityBrowseOpenFullPage")}
+            </Link>
+          )}
         </div>
 
         {overview && <p className="bf-inspector-overview">{overview}</p>}
@@ -999,7 +1120,11 @@ function DetailInspectorPane({
           </ul>
         )}
 
-        {(directors.length > 0 || writers.length > 0 || cast.length > 0) && (
+        {(directors.length > 0 ||
+          writers.length > 0 ||
+          cast.length > 0 ||
+          (entityText && entityText.fields.length > 0) ||
+          entityPeopleGroups.length > 0) && (
           <dl className="bf-detail-crew bf-inspector-crew">
             {directors.length > 0 && (
               <div>
@@ -1046,6 +1171,25 @@ function DetailInspectorPane({
                 </dd>
               </div>
             )}
+            {entityText?.fields.map((field, i) => (
+              <div key={`${field.name}-${i}`}>
+                <dt>{displayString(field.label, locale)}</dt>
+                <dd>{fieldDisplayValue(field, locale)}</dd>
+              </div>
+            ))}
+            {entityPeopleGroups.map((group) => (
+              <div key={`${group.kind}:${group.direction ?? ""}`}>
+                <dt>{groupHeading(group, locale)}</dt>
+                <dd>
+                  {group.items.slice(0, CAST_PREVIEW_LIMIT).map((person, index) => (
+                    <span key={person.id}>
+                      {index > 0 && ", "}
+                      <Link to={`/entity/${encodeURIComponent(person.id)}`}>{person.title}</Link>
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            ))}
           </dl>
         )}
       </div>
