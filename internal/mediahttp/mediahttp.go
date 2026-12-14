@@ -60,6 +60,7 @@ type Handler struct {
 	renditionUseMu     sync.Mutex
 	renditionUseAt     map[store.PlaybackRenditionID]time.Time
 	prewarmWG          sync.WaitGroup
+	prewarmEnvMode     string
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -91,6 +92,12 @@ func (h *Handler) SetSelectors(selectors *playback.SelectorService) {
 // can open them rooted on it (CORE-3652). "" (the default) serves none.
 func (h *Handler) SetProxyArchiveRoot(dir string) {
 	h.proxyArchiveRoot = dir
+}
+
+// SetPrewarmEnvMode sets an optional bootstrap environment override for the
+// global speculative pre-warm mode ("off", "metadata", or "transcode").
+func (h *Handler) SetPrewarmEnvMode(mode string) {
+	h.prewarmEnvMode = mode
 }
 
 // EncryptedByteDecryptor decrypts one encrypted-Library ciphertext object after

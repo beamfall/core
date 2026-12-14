@@ -352,3 +352,225 @@ func TestPlaybackPrewarmTranscodeTriggersTier2AndWarmsResumeSegments(t *testing.
 		t.Fatalf("TranscodeLoad used = %d, want 0 after prewarm stops FFmpeg", used)
 	}
 }
+
+func importPrewarmMediaInLibrary(t *testing.T, st *store.Store, title, pluginID string, streams []store.MediaFileStream) store.Media {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	src := filepath.Join(dir, pluginID+".mkv")
+	if err := os.WriteFile(src, make([]byte, 128*1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := st.CreateLibraryWithRoots(ctx, title, false, pluginID, "profile-default", []string{dir}, "")
+	if err != nil {
+		t.Fatalf("CreateLibraryWithRoots(%s): %v", pluginID, err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:           lib.ID,
+		Path:                src,
+		Title:               title + " Item",
+		Container:           "mkv",
+		Codec:               "hevc",
+		Class:               store.MediaClassVideo,
+		ContentFingerprint:  "sha256:prewarm-" + pluginID + "-" + title,
+		DurationSecondsHint: 120,
+		VideoWidthHint:      1280,
+		VideoHeightHint:     720,
+		Streams:             streams,
+	})
+	if err != nil {
+		t.Fatalf("ImportMediaFile(%s): %v", pluginID, err)
+	}
+	return media
+}
+
+func TestPlaybackPrewarmPolicyGlobalOff(t *testing.T) {
+	t.Parallel()
+	transcoder := &prewarmTestTranscoder{holdChild: true}
+	handler, st, _, _, _ := newPrewarmTestFixture(t, transcoder, nil)
+	subtitles := &prewarmSubtitleConverter{}
+	handler.SetSubtitles(subtitles, t.TempDir())
+
+	if _, err := st.SetPrewarmConfig(context.Background(), store.PrewarmConfig{
+		Mode: store.PrewarmModeOff,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	media, _ := importPrewarmMedia(t, st, "hevc", []store.MediaFileStream{
+		{Index: 0, Type: "video", Codec: "hevc"},
+		{Index: 1, Type: "audio", Codec: "aac", Channels: 2, Language: "eng", Default: true},
+		{Index: 2, Type: "subtitle", Codec: "subrip", Language: "eng", Default: true},
+	})
+
+	body := fmt.Sprintf(`{"mediaID":%q,"mode":"transcode","capability":{"client":"web","containers":["mp4"],"directCodecs":["h264","aac"]}}`, media.ID)
+	rec := postPrewarmRequest(handler, string(prewarmTestSession), body)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
+	}
+	var resp PlaybackPrewarmResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "disabled" {
+		t.Fatalf("status = %q, want disabled", resp.Status)
+	}
+	handler.WaitPrewarmForTest()
+
+	transcoder.mu.Lock()
+	starts := transcoder.starts
+	transcoder.mu.Unlock()
+	if starts != 0 {
+		t.Fatalf("transcoder starts = %d, want 0 when policy is off", starts)
+	}
+	subtitles.mu.Lock()
+	subCalls := subtitles.calls
+	subtitles.mu.Unlock()
+	if subCalls != 0 {
+		t.Fatalf("subtitle calls = %d, want 0 when policy is off", subCalls)
+	}
+}
+
+func TestPlaybackPrewarmPolicyGlobalMetadataCapsTier2(t *testing.T) {
+	t.Parallel()
+	transcoder := &prewarmTestTranscoder{holdChild: true}
+	handler, st, _, _, _ := newPrewarmTestFixture(t, transcoder, nil)
+	subtitles := &prewarmSubtitleConverter{}
+	handler.SetSubtitles(subtitles, filepath.Join(t.TempDir(), "subs"))
+
+	subMode := store.SubtitleModeAlways
+	subLangs := []string{"eng"}
+	if _, err := st.UpdateProfileSettings(context.Background(), "profile-default", store.ProfileSettings{
+		SubtitleMode:      &subMode,
+		SubtitleLanguages: &subLangs,
+	}); err != nil {
+		t.Fatalf("UpdateProfileSettings: %v", err)
+	}
+
+	if _, err := st.SetPrewarmConfig(context.Background(), store.PrewarmConfig{
+		Mode: store.PrewarmModeMetadata,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	media, _ := importPrewarmMedia(t, st, "hevc", []store.MediaFileStream{
+		{Index: 0, Type: "video", Codec: "hevc"},
+		{Index: 1, Type: "audio", Codec: "aac", Channels: 2, Language: "eng", Default: true},
+		{Index: 2, Type: "subtitle", Codec: "subrip", Language: "eng", Forced: true},
+	})
+
+	body := fmt.Sprintf(`{"mediaID":%q,"mode":"transcode","capability":{"client":"web","containers":["mp4"],"directCodecs":["h264","aac"],"subtitleFormats":["webvtt","srt"]}}`, media.ID)
+	rec := postPrewarmRequest(handler, string(prewarmTestSession), body)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
+	}
+	var resp PlaybackPrewarmResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "warmed" {
+		t.Fatalf("status = %q, want warmed (capped to Tier 1)", resp.Status)
+	}
+	handler.WaitPrewarmForTest()
+
+	transcoder.mu.Lock()
+	starts := transcoder.starts
+	transcoder.mu.Unlock()
+	if starts != 0 {
+		t.Fatalf("transcoder starts = %d, want 0 when policy is metadata", starts)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		subtitles.mu.Lock()
+		calls := subtitles.calls
+		subtitles.mu.Unlock()
+		if calls > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	subtitles.mu.Lock()
+	subCalls := subtitles.calls
+	subtitles.mu.Unlock()
+	if subCalls == 0 {
+		t.Fatal("expected Tier 1 subtitle extraction to run when policy is metadata")
+	}
+}
+
+func TestPlaybackPrewarmPolicyPerPluginAndEnvOverride(t *testing.T) {
+	t.Parallel()
+	transcoder := &prewarmTestTranscoder{holdChild: true}
+	handler, st, _, _, _ := newPrewarmTestFixture(t, transcoder, nil)
+
+	streams := []store.MediaFileStream{
+		{Index: 0, Type: "video", Codec: "hevc"},
+		{Index: 1, Type: "audio", Codec: "aac", Channels: 2, Language: "eng", Default: true},
+	}
+	moviesMedia := importPrewarmMediaInLibrary(t, st, "Movies", "movies", streams)
+	musicMedia := importPrewarmMediaInLibrary(t, st, "Music", "music", streams)
+
+	// 1. Global metadata + movies transcode: movies warms Tier 2, music stays Tier 1.
+	if _, err := st.SetPrewarmConfig(context.Background(), store.PrewarmConfig{
+		Mode: store.PrewarmModeMetadata,
+		PluginModes: map[string]string{
+			"movies": store.PrewarmModeTranscode,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	postMode := func(id store.MediaID) PlaybackPrewarmResponse {
+		body := fmt.Sprintf(`{"mediaID":%q,"mode":"transcode","capability":{"client":"web","containers":["mp4"],"directCodecs":["h264","aac"]}}`, id)
+		rec := postPrewarmRequest(handler, string(prewarmTestSession), body)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
+		}
+		var resp PlaybackPrewarmResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		handler.WaitPrewarmForTest()
+		return resp
+	}
+
+	if got := postMode(moviesMedia.ID); got.Status != "warming" {
+		t.Fatalf("movies status = %q, want warming", got.Status)
+	}
+	if got := postMode(musicMedia.ID); got.Status != "warmed" {
+		t.Fatalf("music status = %q, want warmed", got.Status)
+	}
+
+	// 2. Global transcode + music off: music returns disabled, movies warms Tier 2.
+	if _, err := st.SetPrewarmConfig(context.Background(), store.PrewarmConfig{
+		Mode: store.PrewarmModeTranscode,
+		PluginModes: map[string]string{
+			"music": store.PrewarmModeOff,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := postMode(musicMedia.ID); got.Status != "disabled" {
+		t.Fatalf("music status = %q, want disabled", got.Status)
+	}
+	if got := postMode(moviesMedia.ID); got.Status != "warming" {
+		t.Fatalf("movies status = %q, want warming", got.Status)
+	}
+
+	// 3. Env override BEAMFALL_PREWARM_MODE overrides global default ("transcode" -> "off")
+	// while keeping explicit per-plugin overrides ("movies": "transcode").
+	if _, err := st.SetPrewarmConfig(context.Background(), store.PrewarmConfig{
+		Mode: store.PrewarmModeTranscode,
+		PluginModes: map[string]string{
+			"movies": store.PrewarmModeTranscode,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler.SetPrewarmEnvMode(store.PrewarmModeOff)
+	if got := postMode(musicMedia.ID); got.Status != "disabled" {
+		t.Fatalf("music status under env off = %q, want disabled", got.Status)
+	}
+	if got := postMode(moviesMedia.ID); got.Status != "warming" {
+		t.Fatalf("movies status under env off + override transcode = %q, want warming", got.Status)
+	}
+}

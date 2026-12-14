@@ -145,6 +145,8 @@ type Server struct {
 	deviceSurfaces     deviceSurfaceStore
 	deviceBuilds       deviceBuildStore
 	playerCommanded    playerCommandedMediaStore
+	prewarmConfigs     prewarmConfigStore
+	prewarmEnvMode     string
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
 	eventStreams eventStreamState
@@ -390,6 +392,9 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	if commanded, ok := jobStats.(playerCommandedMediaStore); ok {
 		s.playerCommanded = commanded
 	}
+	if prewarmCfg, ok := jobStats.(prewarmConfigStore); ok {
+		s.prewarmConfigs = prewarmCfg
+	}
 	s.handle(http.MethodGet, "/health", "", s.health)
 	s.handle(http.MethodGet, "/metrics", reveal.Aggregate, s.metrics)
 	// AGPL §13 source offer for the exact running release. The redirect target
@@ -410,6 +415,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, subscriptionExportPath, reveal.ContentBytes, s.exportSubscriptions)
 	s.handle(http.MethodPost, "/api/playback-info", reveal.ContentJSON, s.playbackInfo)
 	s.handle(http.MethodPost, "/api/playback-prewarm", reveal.ContentJSON, s.playbackPrewarm)
+	s.registerPrewarmConfigRoutes()
 	s.handle(http.MethodPost, "/api/preview-info", reveal.ContentJSON, s.previewInfo)
 	s.handle(http.MethodPost, "/api/player-spec/resolve", reveal.ContentJSON, s.resolvePlayerSpec)
 	s.handle(http.MethodPost, "/api/beam/offers", reveal.ContentJSON, s.createBeamOffer)

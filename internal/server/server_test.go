@@ -88,6 +88,8 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodGet, Pattern: subscriptionExportPath, RevealClass: reveal.ContentBytes},
 		{Method: http.MethodPost, Pattern: "/api/playback-info", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/playback-prewarm", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/console/prewarm-config", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPut, Pattern: "/api/console/prewarm-config", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/preview-info", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/player-spec/resolve", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/beam/offers", RevealClass: reveal.ContentJSON},

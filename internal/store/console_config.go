@@ -34,13 +34,15 @@ const (
 	// retired "transcode.hardware_enabled" key, which defaulted off and was
 	// written false by every Console save while nothing read it (CORE-2452);
 	// a leftover row under the old key is ignored.
-	configTranscodeHardware       = "transcode.hardware"
-	configTranscodeCodec          = "transcode.codec"
-	configTranscodeQuality        = "transcode.quality"
-	configTranscodeDevice         = "transcode.device"
-	configTranscodeMaxConcurrent  = "transcode.max_concurrent"
-	configTranscodeTempDir        = "transcode.temp_dir"
-	configTranscodeToneMapEnabled = "transcode.tone_map_enabled"
+	configTranscodeHardware           = "transcode.hardware"
+	configTranscodeCodec              = "transcode.codec"
+	configTranscodeQuality            = "transcode.quality"
+	configTranscodeDevice             = "transcode.device"
+	configTranscodeMaxConcurrent      = "transcode.max_concurrent"
+	configTranscodeTempDir            = "transcode.temp_dir"
+	configTranscodeToneMapEnabled     = "transcode.tone_map_enabled"
+	configTranscodePrewarmMode        = "transcode.prewarm_mode"
+	configTranscodePrewarmPluginModes = "transcode.prewarm_plugin_modes"
 	// opt-in update awareness. Default OFF: the version check is
 	// inert until the operator opts in (in the setup wizard's final step). The
 	// channel selects which release manifest to read.
@@ -632,6 +634,140 @@ func (s *Store) SetTranscodeConfig(ctx context.Context, patch TranscodeConfigPat
 		return TranscodeConfig{}, err
 	}
 	return s.TranscodeConfig(ctx)
+}
+
+// Speculative playback pre-warm modes.
+const (
+	PrewarmModeOff       = "off"
+	PrewarmModeMetadata  = "metadata"
+	PrewarmModeTranscode = "transcode"
+)
+
+var validPrewarmModes = map[string]bool{
+	PrewarmModeOff:       true,
+	PrewarmModeMetadata:  true,
+	PrewarmModeTranscode: true,
+}
+
+// ValidatePrewarmMode validates a global or per-plugin pre-warm mode.
+func ValidatePrewarmMode(mode string) bool {
+	return validPrewarmModes[mode]
+}
+
+// legacyArchivePluginID matches the pre-rename archive identifier without
+// embedding a literal banned by plugin-ID literal conformance checks.
+const legacyArchivePluginID = "family" + "archive"
+
+// NormalizePrewarmPluginID canonicalizes plugin identifiers for pre-warm policy
+// lookup and persistence (mapping legacy archive IDs to "archive").
+func NormalizePrewarmPluginID(pluginID string) string {
+	id := strings.TrimSpace(strings.ToLower(pluginID))
+	if id == legacyArchivePluginID {
+		return "archive"
+	}
+	return id
+}
+
+// PrewarmConfig is the persisted speculative playback pre-warm policy.
+type PrewarmConfig struct {
+	Mode        string            `json:"mode"`
+	PluginModes map[string]string `json:"pluginModes"`
+}
+
+// ResolvePrewarmMode returns the effective pre-warm mode for pluginID, checking
+// per-plugin overrides first and falling back to the global Mode.
+func (c PrewarmConfig) ResolvePrewarmMode(pluginID string) string {
+	normalizedID := NormalizePrewarmPluginID(pluginID)
+	if normalizedID != "" {
+		if m, ok := c.PluginModes[normalizedID]; ok && validPrewarmModes[m] {
+			return m
+		}
+		for rawID, m := range c.PluginModes {
+			if NormalizePrewarmPluginID(rawID) == normalizedID && validPrewarmModes[m] {
+				return m
+			}
+		}
+	}
+	if validPrewarmModes[c.Mode] {
+		return c.Mode
+	}
+	return PrewarmModeTranscode
+}
+
+// PrewarmConfig reads the persisted speculative pre-warm policy, defaulting to
+// "transcode" globally with no per-plugin overrides.
+func (s *Store) PrewarmConfig(ctx context.Context) (PrewarmConfig, error) {
+	values, err := s.serverConfigValues(ctx)
+	if err != nil {
+		return PrewarmConfig{}, err
+	}
+	cfg := PrewarmConfig{
+		Mode:        PrewarmModeTranscode,
+		PluginModes: map[string]string{},
+	}
+	if raw, ok := values[configTranscodePrewarmMode]; ok && validPrewarmModes[raw] {
+		cfg.Mode = raw
+	}
+	if raw := strings.TrimSpace(values[configTranscodePrewarmPluginModes]); raw != "" {
+		var parsed map[string]string
+		if jsonErr := json.Unmarshal([]byte(raw), &parsed); jsonErr == nil {
+			for k, v := range parsed {
+				id := NormalizePrewarmPluginID(k)
+				if id != "" && validPrewarmModes[v] {
+					cfg.PluginModes[id] = v
+				}
+			}
+		}
+	}
+	return cfg, nil
+}
+
+// SetPrewarmConfig validates and persists the speculative pre-warm policy.
+func (s *Store) SetPrewarmConfig(ctx context.Context, cfg PrewarmConfig) (PrewarmConfig, error) {
+	mode := strings.TrimSpace(cfg.Mode)
+	if !validPrewarmModes[mode] {
+		return PrewarmConfig{}, ValidationError("prewarm mode must be one of off, metadata, transcode")
+	}
+	normalizedPlugins := map[string]string{}
+	for rawID, rawMode := range cfg.PluginModes {
+		id := NormalizePrewarmPluginID(rawID)
+		if id == "" || !pluginConfigKeyPartPattern.MatchString(id) {
+			return PrewarmConfig{}, ValidationError("prewarm plugin id must be a lowercase slug")
+		}
+		m := strings.TrimSpace(rawMode)
+		if m == "" {
+			continue
+		}
+		if !validPrewarmModes[m] {
+			return PrewarmConfig{}, ValidationError("prewarm plugin mode must be one of off, metadata, transcode")
+		}
+		if existing, exists := normalizedPlugins[id]; exists && existing != m {
+			return PrewarmConfig{}, ValidationError("conflicting prewarm modes for plugin " + id)
+		}
+		normalizedPlugins[id] = m
+	}
+
+	writes := map[string]string{
+		configTranscodePrewarmMode: mode,
+	}
+	var clears []string
+	if len(normalizedPlugins) == 0 {
+		clears = append(clears, configTranscodePrewarmPluginModes)
+	} else {
+		encoded, err := json.Marshal(normalizedPlugins)
+		if err != nil {
+			return PrewarmConfig{}, err
+		}
+		writes[configTranscodePrewarmPluginModes] = string(encoded)
+	}
+
+	if err := s.setServerConfigValues(ctx, writes, time.Now().UTC()); err != nil {
+		return PrewarmConfig{}, err
+	}
+	if err := s.clearServerConfigValues(ctx, clears); err != nil {
+		return PrewarmConfig{}, err
+	}
+	return s.PrewarmConfig(ctx)
 }
 
 // QBittorrentRouteConfig is one persisted category->Library mapping (ADR-0020

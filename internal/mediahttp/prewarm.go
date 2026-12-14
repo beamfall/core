@@ -115,6 +115,38 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
+	policy := store.PrewarmConfig{
+		Mode:        store.PrewarmModeTranscode,
+		PluginModes: map[string]string{},
+	}
+	if h.store != nil {
+		loaded, policyErr := h.store.PrewarmConfig(r.Context())
+		if policyErr != nil {
+			writePrewarmJSONError(w, http.StatusInternalServerError, "playback prewarm unavailable")
+			return
+		}
+		policy = loaded
+	}
+	if h.prewarmEnvMode != "" && store.ValidatePrewarmMode(h.prewarmEnvMode) {
+		policy.Mode = h.prewarmEnvMode
+	}
+	var pluginID string
+	if library.PluginID != nil {
+		pluginID = *library.PluginID
+	}
+	effectiveMode := policy.ResolvePrewarmMode(pluginID)
+	if effectiveMode == store.PrewarmModeOff {
+		writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{
+			Status: "disabled",
+		})
+		return
+	}
+	policyCappedToMetadata := false
+	if effectiveMode == store.PrewarmModeMetadata && mode == prewarmModeTranscode {
+		mode = prewarmModeMetadata
+		policyCappedToMetadata = true
+	}
+
 	if h.playback == nil {
 		writePrewarmJSONError(w, http.StatusServiceUnavailable, "playback service unavailable")
 		return
@@ -167,7 +199,7 @@ func (h *Handler) ServePlaybackPrewarm(w http.ResponseWriter, r *http.Request, s
 		(infoResp.Decision != playback.DecisionTranscode && infoResp.Decision != playback.DecisionDirectStream) ||
 		library.Encrypted {
 		status := "warmed"
-		if mode == prewarmModeTranscode {
+		if mode == prewarmModeTranscode && !policyCappedToMetadata {
 			status = "skipped"
 		}
 		writePrewarmJSON(w, http.StatusAccepted, PlaybackPrewarmResponse{

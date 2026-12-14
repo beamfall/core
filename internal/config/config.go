@@ -95,6 +95,10 @@ type Config struct {
 	// min(2 GiB, an eighth of available memory) at startup, leaving the
 	// garbage collector headroom (CORE-4036).
 	TranscodeMemoryMaxBytes uint64
+	// PrewarmMode optionally overrides the Console-stored global speculative
+	// pre-warm default ("off", "metadata", or "transcode") when set via
+	// BEAMFALL_PREWARM_MODE. Empty leaves the Console-stored default in control.
+	PrewarmMode string
 	// LogLevel controls the server's operator-facing slog threshold.
 	LogLevel slog.Level
 	// GenerationWorkers is the background generation worker-pool size and
@@ -606,6 +610,17 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 			return Config{}, fmt.Errorf("invalid BEAMFALL_TRANSCODE_MEMORY_MAX_BYTES %q: must be a non-negative integer", value)
 		}
 		cfg.TranscodeMemoryMaxBytes = limit
+	}
+	if value, ok := lookupEnv("BEAMFALL_PREWARM_MODE"); ok {
+		mode := strings.TrimSpace(strings.ToLower(value))
+		if mode != "" {
+			switch mode {
+			case "off", "metadata", "transcode":
+				cfg.PrewarmMode = mode
+			default:
+				return Config{}, fmt.Errorf("invalid BEAMFALL_PREWARM_MODE %q: must be one of off, metadata, transcode", value)
+			}
+		}
 	}
 	if value, ok := lookupEnv("BEAMFALL_LOG_LEVEL"); ok && value != "" {
 		level, err := ParseLogLevel(value)

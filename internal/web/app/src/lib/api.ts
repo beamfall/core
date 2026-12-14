@@ -325,7 +325,7 @@ function validateRequestBound(
 }
 
 async function requestJSON<T>(
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   init: RequestInit,
   argument?: JSONRequestArgument,
@@ -449,6 +449,25 @@ export async function postJSON<T = unknown>(
     path,
     {
       method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", [CSRF_HEADER]: "1" },
+      body: JSON.stringify(body),
+    },
+    options,
+  );
+}
+
+/** PUT JSON with the CSRF header and same-origin credentials. */
+export async function putJSON<T = unknown>(
+  path: string,
+  body: unknown,
+  options?: JSONRequestArgument,
+): Promise<T> {
+  return requestJSON<T>(
+    "PUT",
+    path,
+    {
+      method: "PUT",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", [CSRF_HEADER]: "1" },
       body: JSON.stringify(body),
