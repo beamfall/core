@@ -24,6 +24,7 @@ import {
 import {
   type ComponentType,
   type ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -38,33 +39,115 @@ import { RevealSetting, SettingsMenuIntro } from "@/components/chrome/SettingsMe
 import { AdvancedSettingsSwitch, useAdvancedSettings } from "@/lib/advancedSettings";
 import { setAdminUnlockHandler } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { lazyRoute } from "@/lib/lazyRoute";
 import { manageWorkflow, useManageCapabilities } from "@/lib/manageCapabilities";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
 import type { StringKey } from "@/strings";
 import { AdminGate, type AdminGateCopy } from "../console/AdminGate";
 import "./manage.css";
-import { ArtworkPage } from "./pages/ArtworkPage";
-import { BulkOpsPage } from "./pages/BulkOpsPage";
-import { CollectionsPage } from "./pages/CollectionsPage";
-import { ConvertPage } from "./pages/ConvertPage";
-import { CurationPage } from "./pages/CurationPage";
-import { EntityPage } from "./pages/EntityPage";
-import { FieldLocksPage } from "./pages/FieldLocksPage";
-import { ItemMetadataPage } from "./pages/ItemMetadataPage";
 import { LibrariesPage } from "./pages/LibrariesPage";
-import { MarkersPage } from "./pages/MarkersPage";
-import { NavOverridePage } from "./pages/NavOverridePage";
-import { ProfilePage } from "./pages/ProfilePage";
-import { RenamePage } from "./pages/RenamePage";
-import { RestrictionsPage } from "./pages/RestrictionsPage";
-import { SongbookPage } from "./pages/SongbookPage";
-import { SubscriptionsPage } from "./pages/SubscriptionsPage";
-import { TagsPage } from "./pages/TagsPage";
-import { TrashPage } from "./pages/TrashPage";
-import { UnmatchedPage } from "./pages/UnmatchedPage";
-import { UploadPage } from "./pages/UploadPage";
-import { UnmatchedRecordPage } from "./pages/unmatched/RecordInbox";
+
+const ArtworkPage = lazyRoute(() =>
+  import("./pages/ArtworkPage").then((m) => ({
+    default: m.ArtworkPage as ComponentType<never>,
+  })),
+);
+const BulkOpsPage = lazyRoute(() =>
+  import("./pages/BulkOpsPage").then((m) => ({
+    default: m.BulkOpsPage as ComponentType<never>,
+  })),
+);
+const CollectionsPage = lazyRoute(() =>
+  import("./pages/CollectionsPage").then((m) => ({
+    default: m.CollectionsPage as ComponentType<never>,
+  })),
+);
+const ConvertPage = lazyRoute(() =>
+  import("./pages/ConvertPage").then((m) => ({
+    default: m.ConvertPage as ComponentType<never>,
+  })),
+);
+const CurationPage = lazyRoute(() =>
+  import("./pages/CurationPage").then((m) => ({
+    default: m.CurationPage as ComponentType<never>,
+  })),
+);
+const EntityPage = lazyRoute(() =>
+  import("./pages/EntityPage").then((m) => ({
+    default: m.EntityPage as ComponentType<never>,
+  })),
+);
+const FieldLocksPage = lazyRoute(() =>
+  import("./pages/FieldLocksPage").then((m) => ({
+    default: m.FieldLocksPage as ComponentType<never>,
+  })),
+);
+const ItemMetadataPage = lazyRoute(() =>
+  import("./pages/ItemMetadataPage").then((m) => ({
+    default: m.ItemMetadataPage as ComponentType<never>,
+  })),
+);
+const MarkersPage = lazyRoute(() =>
+  import("./pages/MarkersPage").then((m) => ({
+    default: m.MarkersPage as ComponentType<never>,
+  })),
+);
+const NavOverridePage = lazyRoute(() =>
+  import("./pages/NavOverridePage").then((m) => ({
+    default: m.NavOverridePage as ComponentType<never>,
+  })),
+);
+const ProfilePage = lazyRoute(() =>
+  import("./pages/ProfilePage").then((m) => ({
+    default: m.ProfilePage as ComponentType<never>,
+  })),
+);
+const RenamePage = lazyRoute(() =>
+  import("./pages/RenamePage").then((m) => ({
+    default: m.RenamePage as ComponentType<never>,
+  })),
+);
+const RestrictionsPage = lazyRoute(() =>
+  import("./pages/RestrictionsPage").then((m) => ({
+    default: m.RestrictionsPage as ComponentType<never>,
+  })),
+);
+const SongbookPage = lazyRoute(() =>
+  import("./pages/SongbookPage").then((m) => ({
+    default: m.SongbookPage as ComponentType<never>,
+  })),
+);
+const SubscriptionsPage = lazyRoute(() =>
+  import("./pages/SubscriptionsPage").then((m) => ({
+    default: m.SubscriptionsPage as ComponentType<never>,
+  })),
+);
+const TagsPage = lazyRoute(() =>
+  import("./pages/TagsPage").then((m) => ({
+    default: m.TagsPage as ComponentType<never>,
+  })),
+);
+const TrashPage = lazyRoute(() =>
+  import("./pages/TrashPage").then((m) => ({
+    default: m.TrashPage as ComponentType<never>,
+  })),
+);
+const UnmatchedPage = lazyRoute(() =>
+  import("./pages/UnmatchedPage").then((m) => ({
+    default: m.UnmatchedPage as ComponentType<never>,
+  })),
+);
+const UploadPage = lazyRoute(() =>
+  import("./pages/UploadPage").then((m) => ({
+    default: m.UploadPage as ComponentType<never>,
+  })),
+);
+const UnmatchedRecordPage = lazyRoute(() =>
+  import("./pages/unmatched/RecordInbox").then((m) => ({
+    default: m.UnmatchedRecordPage as ComponentType<never>,
+  })),
+);
 
 // MANAGE (ADR-0007 §3): the promoted browser's manager surface, rendered in the
 // Workbench register. Every operation is manager-gated server-side; this area is
@@ -476,53 +559,55 @@ function ManageWorkspace({
           <IconHeading icon={route.icon} title={routeTitle} lead={t(routeLead)} />
           <ManageAdminLock onUnlock={onUnlock}>
             <RevealSetting />
-            <Routes>
-              <Route index element={<Navigate to="/manage/libraries" replace />} />
-              <Route
-                path="libraries"
-                element={
-                  <LibrariesPage renameEnabled={!capabilitiesLoading && enabled("rename")} />
-                }
-              />
-              <Route path="convert" element={<ConvertPage />} />
-              <Route path="rename" element={<RenamePage />} />
-              <Route path="upload" element={<UploadPage />} />
-              <Route path="trash" element={<TrashPage />} />
-              <Route path="subscriptions" element={<SubscriptionsPage />} />
-              <Route path="collections" element={<CollectionsPage />} />
-              <Route path="bulk" element={<BulkOpsPage />} />
-              <Route path="songbook" element={<SongbookPage />} />
-              <Route path="tags" element={<TagsPage />} />
-              <Route path="curation" element={<CurationPage />} />
-              <Route path="entities" element={<EntityPage />} />
-              <Route path="items" element={<ItemMetadataPage />} />
-              <Route path="items/:mediaID" element={<ItemMetadataPage />} />
-              <Route path="artwork" element={<ArtworkPage />} />
-              <Route path="markers" element={<MarkersPage />} />
-              <Route path="field-locks" element={<FieldLocksPage />} />
-              <Route path="navigation" element={<NavOverridePage />} />
-              <Route path="unmatched" element={<UnmatchedPage />} />
-              <Route path="unmatched/:recordID" element={<UnmatchedRecordPage />} />
-              <Route path="restrictions" element={<RestrictionsPage />} />
-              <Route
-                path="profile"
-                element={
-                  <ProfilePage
-                    onSwitch={onSwitch}
-                    error={switchError}
-                    pinPromptTarget={pinPromptTarget}
-                  />
-                }
-              />
-              {MOVED_TO_CONSOLE.map((route) => (
+            <Suspense fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}>
+              <Routes>
+                <Route index element={<Navigate to="/manage/libraries" replace />} />
                 <Route
-                  key={route.path}
-                  path={route.path}
-                  element={<Navigate to={route.to} replace />}
+                  path="libraries"
+                  element={
+                    <LibrariesPage renameEnabled={!capabilitiesLoading && enabled("rename")} />
+                  }
                 />
-              ))}
-              <Route path="*" element={<Navigate to="/manage/libraries" replace />} />
-            </Routes>
+                <Route path="convert" element={<ConvertPage />} />
+                <Route path="rename" element={<RenamePage />} />
+                <Route path="upload" element={<UploadPage />} />
+                <Route path="trash" element={<TrashPage />} />
+                <Route path="subscriptions" element={<SubscriptionsPage />} />
+                <Route path="collections" element={<CollectionsPage />} />
+                <Route path="bulk" element={<BulkOpsPage />} />
+                <Route path="songbook" element={<SongbookPage />} />
+                <Route path="tags" element={<TagsPage />} />
+                <Route path="curation" element={<CurationPage />} />
+                <Route path="entities" element={<EntityPage />} />
+                <Route path="items" element={<ItemMetadataPage />} />
+                <Route path="items/:mediaID" element={<ItemMetadataPage />} />
+                <Route path="artwork" element={<ArtworkPage />} />
+                <Route path="markers" element={<MarkersPage />} />
+                <Route path="field-locks" element={<FieldLocksPage />} />
+                <Route path="navigation" element={<NavOverridePage />} />
+                <Route path="unmatched" element={<UnmatchedPage />} />
+                <Route path="unmatched/:recordID" element={<UnmatchedRecordPage />} />
+                <Route path="restrictions" element={<RestrictionsPage />} />
+                <Route
+                  path="profile"
+                  element={
+                    <ProfilePage
+                      onSwitch={onSwitch}
+                      error={switchError}
+                      pinPromptTarget={pinPromptTarget}
+                    />
+                  }
+                />
+                {MOVED_TO_CONSOLE.map((route) => (
+                  <Route
+                    key={route.path}
+                    path={route.path}
+                    element={<Navigate to={route.to} replace />}
+                  />
+                ))}
+                <Route path="*" element={<Navigate to="/manage/libraries" replace />} />
+              </Routes>
+            </Suspense>
           </ManageAdminLock>
         </div>
       </div>

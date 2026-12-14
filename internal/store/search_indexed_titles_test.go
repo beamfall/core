@@ -85,3 +85,40 @@ func seedIndexedRecallPlane(t *testing.T, ctx context.Context, db indexedRecallE
 		}
 	}
 }
+
+func TestIndexedMediaTitlesRankByBM25BeforeWindowCut(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+
+	tx, err := st.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	// Seed >256 lower-density matches before the exact match so rowid ordering
+	// would drop the exact match outside the 256-row window, while BM25 rank
+	// promotes it into the top hits.
+	for i := range 300 {
+		title := fmt.Sprintf("cobalt filler alpha beta gamma delta %03d", i)
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class) VALUES (?, 'library-local', ?, 60, 'mkv', 'h264', 'video')`,
+			MediaID(fmt.Sprintf("media-bm25-filler-%03d", i)), title); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class) VALUES ('media-bm25-exact', 'library-local', 'Cobalt', 60, 'mkv', 'h264', 'video')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	hits, err := st.SearchMedia(ctx, LibraryFilter{AllLibraries: true}, "cobalt", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 5 || hits[0].ID != "media-bm25-exact" {
+		t.Fatalf("SearchMedia BM25 hits = %v, want media-bm25-exact first", sourceItemIDs(hits))
+	}
+}

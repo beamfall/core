@@ -94,7 +94,7 @@ func queryIndexedMediaTitles(ctx context.Context, db *sql.DB, matcher searchMatc
 		CROSS JOIN media m ON m.rowid = media_fts.rowid
 		WHERE media_fts MATCH ? AND m.library_id IN (`+placeholders+`)
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+cert+section+`
-		ORDER BY media_fts.rowid
+		ORDER BY media_fts.rank, media_fts.rowid
 		LIMIT ? OFFSET ?
 	`, args...)
 	if err != nil {

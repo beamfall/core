@@ -93,7 +93,7 @@ export function Hero({
   }
 
   return (
-    <section className="bf-section" hidden={artwork && !artwork.ready}>
+    <section className="bf-section">
       <div className="bf-hero">
         {background && !imageFailed && (
           <img
@@ -102,6 +102,7 @@ export function Hero({
             src={artworkBucketURL(background, "w1280")}
             srcSet={artworkSrcSet(background, ["w640", "w1280"])}
             sizes="100vw"
+            style={artwork ? { opacity: artwork.ready ? 1 : 0 } : undefined}
             onLoad={artwork?.onLoad}
             onError={artwork?.onError ?? (() => setImageFailed(true))}
           />

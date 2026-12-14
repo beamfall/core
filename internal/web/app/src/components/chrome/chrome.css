@@ -1504,6 +1504,8 @@
  * opacity-only so it survives reduce-motion). */
 [data-register="viewer"] .bf-section {
   animation: bf-section-fade var(--duration-normal) var(--ease-standard);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
 }
 
 @keyframes bf-section-fade {
@@ -2270,6 +2272,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: opacity var(--duration-normal) var(--ease-standard);
 }
 
 /* Text-safe scrim: copy stays readable over any artwork. */

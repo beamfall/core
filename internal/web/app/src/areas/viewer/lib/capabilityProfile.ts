@@ -169,7 +169,7 @@ async function mediaCapabilitiesSupports(
   }
   try {
     const info = await mediaCapabilities.decodingInfo(configuration);
-    return Boolean(info.supported);
+    return Boolean(info.supported && info.smooth);
   } catch {
     return null;
   }
