@@ -28,6 +28,7 @@ export const subtitleAppearanceStrings = {
     subtitlePositionHigher: "Higher",
     subtitlePositionMiddle: "Middle",
     subtitlePositionTop: "Top",
+    subtitlePreviewSample: "Sample subtitle text",
   },
   fr: {
     subtitleFont: "Police",
@@ -57,6 +58,7 @@ export const subtitleAppearanceStrings = {
     subtitlePositionHigher: "Plus haut",
     subtitlePositionMiddle: "Milieu",
     subtitlePositionTop: "Haut",
+    subtitlePreviewSample: "Exemple de sous-titre",
   },
   de: {
     subtitleFont: "Schriftart",
@@ -86,6 +88,7 @@ export const subtitleAppearanceStrings = {
     subtitlePositionHigher: "Höher",
     subtitlePositionMiddle: "Mitte",
     subtitlePositionTop: "Oben",
+    subtitlePreviewSample: "Beispiel-Untertiteltext",
   },
   es: {
     subtitleFont: "Fuente",
@@ -115,6 +118,7 @@ export const subtitleAppearanceStrings = {
     subtitlePositionHigher: "Más alta",
     subtitlePositionMiddle: "Centro",
     subtitlePositionTop: "Arriba",
+    subtitlePreviewSample: "Texto de subtítulo de ejemplo",
   },
   pt: {
     subtitleFont: "Fonte",
@@ -144,5 +148,6 @@ export const subtitleAppearanceStrings = {
     subtitlePositionHigher: "Mais alta",
     subtitlePositionMiddle: "Meio",
     subtitlePositionTop: "Topo",
+    subtitlePreviewSample: "Texto de legenda de exemplo",
   },
 } as const;

@@ -219,7 +219,43 @@ function speed(map: Map<string, string>): PlaybackSpeed {
   return parsePlaybackSpeed(map.get(PREF_KEYS.playbackSpeedDefault)) || PLAYBACK_SPEED_DEFAULT;
 }
 
-function parseSkipInterval(value: string | undefined): SkipInterval | "" {
+export type SkipDirection = "back" | "forward";
+
+const SKIP_INTERVAL_STORAGE_PREFIX = "beamfall.skipInterval.";
+
+function skipStorageKey(profileID: string, direction: SkipDirection): string {
+  return `${SKIP_INTERVAL_STORAGE_PREFIX}${profileID || "default"}.${direction}`;
+}
+
+/** Loads the per-profile skip interval override cached in localStorage, or "" when absent/invalid. */
+export function loadStoredSkipInterval(
+  profileID: string,
+  direction: SkipDirection,
+): SkipInterval | "" {
+  try {
+    const raw = window.localStorage.getItem(skipStorageKey(profileID, direction));
+    return parseSkipInterval(raw ?? undefined);
+  } catch {
+    return "";
+  }
+}
+
+/** Persists a per-profile skip interval choice in localStorage ("10".."60", or "" to clear). */
+export function saveStoredSkipInterval(
+  profileID: string,
+  direction: SkipDirection,
+  value: SkipInterval | "",
+): void {
+  try {
+    const key = skipStorageKey(profileID, direction);
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    // Remembering the choice locally is optional.
+  }
+}
+
+export function parseSkipInterval(value: string | undefined): SkipInterval | "" {
   return (SKIP_INTERVALS as readonly string[]).includes(value ?? "") ? (value as SkipInterval) : "";
 }
 

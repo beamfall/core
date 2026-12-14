@@ -149,7 +149,11 @@ describe("WatchPartyPanel", () => {
       invited: ["Third"],
     });
 
-    expect(screen.getByRole("button", { name: /Watch Party · 2/ })).toBeVisible();
+    const button = screen.getByRole("button", { name: /Watch Party · 2/ });
+    expect(button).toBeVisible();
+    expect(button).toHaveAttribute("title", "Watch Party · 2");
+    expect(button).not.toHaveTextContent("Watch Party");
+    expect(button).toHaveTextContent("2");
     expect(screen.getByText("Guest")).toBeVisible();
     expect(screen.getByText("Third (invited)")).toBeVisible();
 
@@ -161,6 +165,13 @@ describe("WatchPartyPanel", () => {
     expect(onLeave).toHaveBeenCalled();
     // Only the host can end the party for everyone.
     expect(screen.queryByRole("button", { name: "End for everyone" })).toBeNull();
+  });
+
+  it("renders the idle Watch Party button icon-only with aria-label and title", () => {
+    renderPanel(idle);
+    const button = screen.getByRole("button", { name: "Watch Party" });
+    expect(button).toHaveAttribute("title", "Watch Party");
+    expect(button).toHaveTextContent("");
   });
 
   it("lets the host end the party for everyone", async () => {

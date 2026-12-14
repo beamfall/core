@@ -78,6 +78,7 @@ export function ContainerMediaRows({
       const { windowed, catalogKey } = windowedQueueFor(item.id);
       state.queue = windowed;
       state.queueIdentity = identity;
+      state.explicitQueue = true;
       if (catalogKey) state.catalogKey = catalogKey;
     }
     navigate(mediaPath("watch", item.id), { state });
@@ -92,6 +93,7 @@ export function ContainerMediaRows({
       ...link,
       queue: windowed,
       queueIdentity: identity,
+      explicitQueue: true,
       ...(catalogKey ? { catalogKey } : {}),
     };
   }

@@ -143,6 +143,7 @@ function ChildRow({
     return {
       queue: windowed,
       queueIdentity: identity,
+      explicitQueue: true,
       ...(catalogKey ? { catalogKey } : {}),
     };
   }

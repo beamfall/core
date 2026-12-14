@@ -57,6 +57,13 @@ export interface PlayerNavState {
   queueIdentity?: string;
   /** Provenance key tying a `queueWindow`-truncated slice back to its full catalog list. */
   catalogKey?: string;
+  /**
+   * True when the queue came from an explicit playlist, collection, or
+   * container listing rather than a mixed discovery shelf.
+   */
+  explicitQueue?: boolean;
+  /** Origin scope when started from a mixed discovery/browse surface. */
+  queueScope?: "shelf";
   tracks?: StartTracks;
   /**
    * The identity of one explicit playback start (Play or Start over on a
@@ -264,6 +271,8 @@ export function readPlayerNavState(state: unknown, identity: string | null): Pla
     queue?: unknown;
     queueIdentity?: unknown;
     catalogKey?: unknown;
+    explicitQueue?: unknown;
+    queueScope?: unknown;
     tracks?: unknown;
     startID?: unknown;
   };
@@ -297,6 +306,8 @@ export function readPlayerNavState(state: unknown, identity: string | null): Pla
     ...(queue && typeof raw.catalogKey === "string" && raw.catalogKey
       ? { catalogKey: raw.catalogKey }
       : {}),
+    ...(queue && raw.explicitQueue === true ? { explicitQueue: true } : {}),
+    ...(queue && raw.queueScope === "shelf" ? { queueScope: "shelf" } : {}),
     ...(tracks ? { tracks } : {}),
     ...(typeof raw.startID === "string" && raw.startID ? { startID: raw.startID } : {}),
   };

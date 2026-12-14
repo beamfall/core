@@ -27,6 +27,7 @@ import {
   navTitleState,
   type PlayerNavState,
   type PlayQueueItem,
+  playQueueOf,
   queueWindow,
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
@@ -61,6 +62,7 @@ export function MediaItemCard({
   setSize,
   focusAnchor,
   queue,
+  explicitQueue = false,
   playOnActivate,
   showPlayButton = false,
   showYear = false,
@@ -78,6 +80,8 @@ export function MediaItemCard({
   focusAnchor?: RenderFocusAnchor;
   /** The playable siblings this card is shown with, handed to the player as its queue. */
   queue?: PlayQueueItem[];
+  /** True when `queue` is an explicit playlist or collection rather than a discovery shelf. */
+  explicitQueue?: boolean;
   /** A list row plays at once; a poster opens the Media detail page (CORE-1144). */
   playOnActivate?: boolean;
   /** Child Media have a Play button alongside the detail link. */
@@ -236,14 +240,22 @@ export function MediaItemCard({
   // The siblings as the player's queue (previous/next and the pre-minted next
   // stream), bound to the viewer identity. A one-item queue still goes, so it
   // ends an earlier Play all queue. The detail page forwards it to its Play.
-  function queueState(): Pick<PlayerNavState, "queue" | "queueIdentity" | "catalogKey"> {
-    if (!identity || !queue || queue.length === 0) return {};
-    const windowed = queueWindow(queue, item.id);
-    const catalogKey = rememberFullCatalogQueue(identity, windowed, queue);
+  function queueState(): Pick<
+    PlayerNavState,
+    "queue" | "queueIdentity" | "catalogKey" | "explicitQueue" | "queueScope"
+  > {
+    const effectiveQueue =
+      !explicitQueue && item.kind === "media" && item.mediaClass === "video" && !item.container
+        ? playQueueOf([item])
+        : queue;
+    if (!identity || !effectiveQueue || effectiveQueue.length === 0) return {};
+    const windowed = queueWindow(effectiveQueue, item.id);
+    const catalogKey = rememberFullCatalogQueue(identity, windowed, effectiveQueue);
     return {
       queue: windowed,
       queueIdentity: identity,
       ...(catalogKey ? { catalogKey } : {}),
+      ...(explicitQueue ? { explicitQueue: true } : { queueScope: "shelf" as const }),
     };
   }
 

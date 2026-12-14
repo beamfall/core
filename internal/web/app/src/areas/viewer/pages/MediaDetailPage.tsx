@@ -362,8 +362,13 @@ export function MediaDetailPage() {
     // item whose detail has not loaded yet, since it decides whether it is
     // one; the one-item queue also ends an earlier Play all.
     const alone = !media || !!media.playsAlone || !!series;
-    const { queue, catalogKey } = alone
-      ? { queue: [{ id: previewID, title }], catalogKey: undefined }
+    const { queue, catalogKey, explicitQueue, queueScope } = alone
+      ? {
+          queue: [{ id: previewID, title }],
+          catalogKey: undefined,
+          explicitQueue: undefined,
+          queueScope: undefined,
+        }
       : readPlayerNavState(location.state, identity);
     // Every Play or Start over is its own start, so pressing one while the
     // mini player already plays this Media starts it again with these picks.
@@ -372,6 +377,8 @@ export function MediaDetailPage() {
       state.queue = queue;
       state.queueIdentity = identity;
       if (catalogKey) state.catalogKey = catalogKey;
+      if (explicitQueue) state.explicitQueue = true;
+      if (queueScope) state.queueScope = queueScope;
     }
     if (
       trackPicks?.mediaID === mediaId &&

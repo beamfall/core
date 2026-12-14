@@ -599,6 +599,7 @@ export function EntityPage() {
       const catalogKey = rememberFullCatalogQueue(identity, windowed, queue);
       state.queue = windowed;
       state.queueIdentity = identity;
+      if (!relationOrdered) state.explicitQueue = true;
       if (catalogKey) state.catalogKey = catalogKey;
     }
     navigate(mediaPath("watch", item.id), { state });

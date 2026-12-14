@@ -74,11 +74,14 @@ import {
   containerSkipKey,
   containerSpeedKey,
   encodeBool,
+  loadStoredSkipInterval,
   mediaSpeedKey,
   PREF_KEYS,
   resolvePreferences,
   resolveSkipIntervals,
+  type SkipDirection,
   type SkipInterval,
+  saveStoredSkipInterval,
   skipIntervalOverrideKey,
   skipIntervalOverrideValue,
 } from "../lib/preferences";
@@ -508,7 +511,18 @@ function FeaturePlayer({
   // Watch together on the detail page (CORE-1764) arrives with the party started
   // and asks for the invite panel open.
   const [partyOpen, setPartyOpen] = useState(() => readWatchPartyIntent(location.state));
+  const effectiveProfileID = session?.profileID ?? getExpectedProfile() ?? "";
   const [clientPrefs, setClientPrefs] = useState<ClientPref[]>([]);
+  const [localSkipBack, setLocalSkipBack] = useState<SkipInterval | "">(() =>
+    loadStoredSkipInterval(effectiveProfileID, "back"),
+  );
+  const [localSkipForward, setLocalSkipForward] = useState<SkipInterval | "">(() =>
+    loadStoredSkipInterval(effectiveProfileID, "forward"),
+  );
+  useEffect(() => {
+    setLocalSkipBack(loadStoredSkipInterval(effectiveProfileID, "back"));
+    setLocalSkipForward(loadStoredSkipInterval(effectiveProfileID, "forward"));
+  }, [effectiveProfileID]);
   const resolvedPrefs = resolvePreferences(clientPrefs);
   // The media(id) read, by the Media it answered for: null info when it found
   // nothing or failed. Only the read for this Media counts, so a new item
@@ -528,6 +542,7 @@ function FeaturePlayer({
   const [localQueueOverride, setLocalQueueOverride] = useState<{
     identity: string | null;
     queue: PlayQueueItem[];
+    explicit?: boolean;
   } | null>(null);
   useEffect(() => {
     setLocalQueueOverride(null);
@@ -605,13 +620,31 @@ function FeaturePlayer({
       setMusicQueueOpen(false);
     }
   }, [serverQueueRun, playsAlone, musicQueueOpen]);
+  const explicitQueue =
+    serverQueueRun ||
+    navState.explicitQueue === true ||
+    localQueueOverride?.explicit === true ||
+    (!navState.queue && playQueueHolds(mediaId || ""));
+  const hasContainerCredit =
+    media?.id === mediaId &&
+    (media.credits?.some((credit) => credit.archetype === "container") ?? false);
+  const resolvedBeforePlayerClass =
+    (media?.id === mediaId ? media.mediaClass : undefined) ??
+    activeRawQueue?.find((item) => item.id === mediaId)?.mediaClass;
+  const standaloneMovieBeforePlayer =
+    !serverQueueRun &&
+    !explicitQueue &&
+    media?.id === mediaId &&
+    resolvedBeforePlayerClass === "video" &&
+    !hasContainerCredit;
   const navQueue = useMemo(() => {
     if (!activeRawQueue) return undefined;
-    const queue = playsAloneRead
-      ? activeRawQueue.map((item) => (item.id === mediaId ? { ...item, playsAlone: true } : item))
-      : activeRawQueue;
+    const queue =
+      playsAloneRead || standaloneMovieBeforePlayer
+        ? activeRawQueue.map((item) => (item.id === mediaId ? { ...item, playsAlone: true } : item))
+        : activeRawQueue;
     return queueForPlaying(queue, mediaId || "");
-  }, [activeRawQueue, mediaId, playsAloneRead]);
+  }, [activeRawQueue, mediaId, playsAloneRead, standaloneMovieBeforePlayer]);
 
   const classedQueue = useMemo(
     () => (navQueue ? withQueueClasses(navQueue, learnedClasses) : undefined),
@@ -628,17 +661,19 @@ function FeaturePlayer({
         ? modeNeighbours(musicQueue?.rows, mediaId, playModes, playableMusic)
         : serverNeighbours
       ).next?.id ?? "")
-    : classedQueue
-      ? (() => {
-          const classQueue = queueOfClass(classedQueue, entryClass, mediaId || "");
-          return (
-            (reorder
-              ? modeNeighbours(classQueue, mediaId, playModes)
-              : queueNeighbours(classQueue, mediaId || "")
-            ).next?.id ?? ""
-          );
-        })()
-      : undefined;
+    : standaloneMovieBeforePlayer
+      ? ""
+      : classedQueue
+        ? (() => {
+            const classQueue = queueOfClass(classedQueue, entryClass, mediaId || "");
+            return (
+              (reorder
+                ? modeNeighbours(classQueue, mediaId, playModes)
+                : queueNeighbours(classQueue, mediaId || "")
+              ).next?.id ?? ""
+            );
+          })()
+        : undefined;
   // The Version this profile picked for this Media (CORE-1676): a pick made in
   // this player during this playback start, else the one the detail page sent
   // with its track picks (CORE-2442; "" is Auto), else a pick made in this
@@ -745,10 +780,17 @@ function FeaturePlayer({
   // tracks. The narrowed queue (with what was learned) is the one carried to
   // the next item, so a dropped entry stays dropped.
   const playingClass = state.info?.mediaClass || entryClass;
-  const catalogQueue = useMemo(
-    () => (classedQueue ? [...queueOfClass(classedQueue, playingClass, mediaId || "")] : undefined),
-    [classedQueue, playingClass, mediaId],
-  );
+  const isStandaloneMovie =
+    !serverQueueRun &&
+    !explicitQueue &&
+    media?.id === mediaId &&
+    (media.mediaClass ?? playingClass) === "video" &&
+    !hasContainerCredit;
+  const catalogQueue = useMemo(() => {
+    if (!classedQueue) return undefined;
+    const narrowed = [...queueOfClass(classedQueue, playingClass, mediaId || "")];
+    return isStandaloneMovie ? narrowed.filter((item) => item.id === mediaId) : narrowed;
+  }, [classedQueue, playingClass, mediaId, isStandaloneMovie]);
   const queue = serverQueueRun ? serverItems : catalogQueue;
   const { previous: previousInQueue, next: nextInQueue } = !reorder
     ? serverQueueRun
@@ -895,8 +937,21 @@ function FeaturePlayer({
       }),
     [playerSpec, isAudio, specHasChapters, hasNextItem, resolvedPrefs.reduceMotion],
   );
+  const hasServerSkipBack = clientPrefs.some(
+    (pref) => pref.key === PREF_KEYS.skipBack || pref.key === PREF_KEYS.skipInterval,
+  );
+  const hasServerSkipForward = clientPrefs.some(
+    (pref) => pref.key === PREF_KEYS.skipForward || pref.key === PREF_KEYS.skipInterval,
+  );
   const { skipBack, skipForward } = resolveSkipIntervals(
-    resolvedPrefs,
+    {
+      skipBack: hasServerSkipBack
+        ? resolvedPrefs.skipBack
+        : localSkipBack || resolvedPrefs.skipBack,
+      skipForward: hasServerSkipForward
+        ? resolvedPrefs.skipForward
+        : localSkipForward || resolvedPrefs.skipForward,
+    },
     playerSpec.skip,
     showSkipInterval,
   );
@@ -1019,6 +1074,8 @@ function FeaturePlayer({
                   queue: catalogQueue,
                   queueIdentity,
                   ...(navState.catalogKey ? { catalogKey: navState.catalogKey } : {}),
+                  ...(explicitQueue ? { explicitQueue: true } : {}),
+                  ...(navState.queueScope ? { queueScope: navState.queueScope } : {}),
                 }
               : {}),
           };
@@ -1029,7 +1086,17 @@ function FeaturePlayer({
       }
       navigate(`${mediaPath("watch", id)}${search}`, { replace: true, state });
     },
-    [navigate, catalogQueue, queueIdentity, navState.catalogKey, docked, onAdvanceDocked, identity],
+    [
+      navigate,
+      catalogQueue,
+      queueIdentity,
+      navState.catalogKey,
+      navState.queueScope,
+      explicitQueue,
+      docked,
+      onAdvanceDocked,
+      identity,
+    ],
   );
 
   // Watch Party (CORE-1677): the party moves every member's player to the
@@ -1121,7 +1188,9 @@ function FeaturePlayer({
   // Plays-alone Media continues into nothing (CORE-3147), even when playback-info
   // issued a successor before the media read said so.
   const reportedNext =
-    playsAloneRead && !serverQueueRun ? undefined : (state.info?.next ?? undefined);
+    (playsAloneRead || isStandaloneMovie) && !serverQueueRun
+      ? undefined
+      : (state.info?.next ?? undefined);
   const issuedNext =
     serverQueueRun || (catalogQueue && playingClass === "audio")
       ? state.mediaID === mediaId && reportedNext?.mediaID === nextInQueue?.id
@@ -1263,6 +1332,7 @@ function FeaturePlayer({
         setLocalQueueOverride({
           identity: effectiveIdentity,
           queue: nextQueue,
+          explicit: true,
         });
         if (onAdvanceDocked) {
           const baseState = entry.state && typeof entry.state === "object" ? entry.state : {};
@@ -1589,8 +1659,11 @@ function FeaturePlayer({
   // A card queue names its own previous item; without one, a Play all queue
   // that holds this item may (stepping back keeps that queue going).
   const playAllPrevious = useMemo(
-    () => (serverQueueRun || queue || !mediaId ? null : previousInPlayQueue(mediaId)),
-    [serverQueueRun, queue, mediaId],
+    () =>
+      serverQueueRun || queue || !mediaId || isStandaloneMovie
+        ? null
+        : previousInPlayQueue(mediaId),
+    [serverQueueRun, queue, mediaId, isStandaloneMovie],
   );
   const playPrevious = useMemo(() => {
     if (serverQueueRun) {
@@ -1992,6 +2065,8 @@ function FeaturePlayer({
               queue: activeRawQueue,
               ...(queueIdentity ? { queueIdentity } : {}),
               ...(navState.catalogKey ? { catalogKey: navState.catalogKey } : {}),
+              ...(explicitQueue ? { explicitQueue: true } : {}),
+              ...(navState.queueScope ? { queueScope: navState.queueScope } : {}),
             }
           : {}),
         skipPrePlay: true,
@@ -2007,6 +2082,8 @@ function FeaturePlayer({
     activeRawQueue,
     queueIdentity,
     navState.catalogKey,
+    navState.queueScope,
+    explicitQueue,
   ]);
 
   // Queue metadata comes from an uncached read for this route and identity.
@@ -2079,6 +2156,28 @@ function FeaturePlayer({
       storePrefs([{ key: skipIntervalOverrideKey(collectionID), value }]);
     },
     [collectionID, storePrefs],
+  );
+  const setSkipIntervalDirection = useCallback(
+    (direction: SkipDirection, value: SkipInterval) => {
+      saveStoredSkipInterval(effectiveProfileID, direction, value);
+      if (direction === "back") setLocalSkipBack(value);
+      else setLocalSkipForward(value);
+      const entries: ClientPref[] = [
+        {
+          key: direction === "back" ? PREF_KEYS.skipBack : PREF_KEYS.skipForward,
+          value,
+        },
+      ];
+      if (collectionID && showSkipInterval) {
+        entries.push({ key: skipIntervalOverrideKey(collectionID), value: "" });
+        const otherPrefKey = direction === "back" ? PREF_KEYS.skipForward : PREF_KEYS.skipBack;
+        if (!clientPrefs.some((pref) => pref.key === otherPrefKey)) {
+          entries.push({ key: otherPrefKey, value: showSkipInterval });
+        }
+      }
+      storePrefs(entries);
+    },
+    [effectiveProfileID, collectionID, showSkipInterval, clientPrefs, storePrefs],
   );
   const setSubtitleAppearance = useCallback(
     (field: SubtitleAppearanceField, value: string) =>
@@ -2527,6 +2626,8 @@ function FeaturePlayer({
                 stageRef={stageRef}
                 skipBack={skipBack}
                 skipForward={skipForward}
+                onSkipBackChange={(value) => setSkipIntervalDirection("back", value)}
+                onSkipForwardChange={(value) => setSkipIntervalDirection("forward", value)}
                 specInputs={specInputs}
                 showSkipInterval={showSkipInterval}
                 showSkipIntervalLabel={showSkipIntervalLabel}

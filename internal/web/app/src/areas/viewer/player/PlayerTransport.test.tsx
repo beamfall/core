@@ -1332,3 +1332,241 @@ describe("PlayerTransport start playback-info overlay and reload action (CORE-45
     expect(onRenegotiate).toHaveBeenCalledOnce();
   });
 });
+
+describe("PlayerTransport skip interval hover selector, movie chapters, drag trickplay, and subtitle preview", () => {
+  beforeEach(() => window.localStorage.clear());
+  afterEach(() => window.localStorage.clear());
+
+  it("reveals the [10, 15, 30, 45, 60] interval pill on hover/focus, applies immediately, and persists per profile", async () => {
+    const user = userEvent.setup();
+    const first = render(<Harness extra={{ profileID: "profile-a" }} />);
+    const video = screen.getByTestId("video") as HTMLVideoElement;
+    let time = 100;
+    Object.defineProperties(video, {
+      currentTime: {
+        configurable: true,
+        get: () => time,
+        set: (value: number) => {
+          time = value;
+        },
+      },
+      duration: { configurable: true, value: 300 },
+    });
+
+    const backWrap = screen
+      .getByRole("button", { name: "Back 10s" })
+      .closest(".bf-skip-wrap") as HTMLElement;
+    const backPill = backWrap.querySelector(".bf-skip-pill") as HTMLElement;
+    expect(backPill).not.toBeVisible();
+
+    await user.hover(screen.getByRole("button", { name: "Back 10s" }));
+    expect(backPill).toBeVisible();
+    for (const seconds of ["10", "15", "30", "45", "60"]) {
+      expect(within(backPill).getByRole("button", { name: `${seconds}s` })).toBeVisible();
+    }
+
+    await user.click(within(backPill).getByRole("button", { name: "30s" }));
+    const backButton = screen.getByRole("button", { name: "Back 30s" });
+    expect(backButton.querySelector(".bf-seek-amount")).toHaveTextContent("30");
+
+    // Clicking Skip Back skips by the newly selected 30s immediately.
+    await user.click(backButton);
+    expect(time).toBe(70);
+
+    // ArrowLeft shortcut also uses the updated 30s interval (when no interactive control holds focus).
+    backButton.blur();
+    dispatchKey("ArrowLeft");
+    expect(time).toBe(40);
+
+    // Hovering Skip Forward and picking 45s updates live skip & double-tap gesture.
+    await user.hover(screen.getByRole("button", { name: "Forward 10s" }));
+    const forwardWrap = screen
+      .getByRole("button", { name: "Forward 10s" })
+      .closest(".bf-skip-wrap") as HTMLElement;
+    const forwardPill = forwardWrap.querySelector(".bf-skip-pill") as HTMLElement;
+    expect(forwardPill).toBeVisible();
+    await user.click(within(forwardPill).getByRole("button", { name: "45s" }));
+    expect(
+      screen.getByRole("button", { name: "Forward 45s" }).querySelector(".bf-seek-amount"),
+    ).toHaveTextContent("45");
+
+    const stage = screen.getByTestId("stage");
+    mockStageRect(stage);
+    vi.spyOn(Date, "now").mockReturnValueOnce(1000).mockReturnValueOnce(1150);
+    fireTouch(stage, "pointerdown", { pointerId: 1, clientX: 80, clientY: 50 });
+    fireTouch(stage, "pointerup", { pointerId: 1, clientX: 80, clientY: 50 });
+    fireTouch(stage, "pointerdown", { pointerId: 2, clientX: 80, clientY: 50 });
+    fireTouch(stage, "pointerup", { pointerId: 2, clientX: 80, clientY: 50 });
+    expect(time).toBe(85);
+
+    // Persists per profile across remount/reload, while another profile keeps defaults.
+    first.unmount();
+    const second = render(<Harness extra={{ profileID: "profile-a" }} />);
+    expect(screen.getByRole("button", { name: "Back 30s" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Forward 45s" })).toBeInTheDocument();
+    second.unmount();
+
+    render(<Harness extra={{ profileID: "profile-b" }} />);
+    expect(screen.getByRole("button", { name: "Back 10s" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Forward 10s" })).toBeInTheDocument();
+  });
+
+  it("wires Previous and Next transport buttons to chapter navigation for standalone movies with chapters", () => {
+    const markers = [
+      { title: "Opening", startSeconds: 0, endSeconds: 300, segmentKind: "" },
+      { title: "Act II", startSeconds: 300, endSeconds: 900, segmentKind: "" },
+      { title: "Finale", startSeconds: 900, endSeconds: 1200, segmentKind: "" },
+    ];
+    const { video } = renderHarnessVideo({
+      currentTime: 0,
+      duration: 1200,
+      playerState: { ...state, info: { mediaClass: "video" } as PlayerState["info"], markers },
+    });
+
+    const prevButton = screen.getByRole("button", { name: STRINGS.en.previousChapter });
+    const nextButton = screen.getByRole("button", { name: STRINGS.en.nextChapter });
+    expect(prevButton).toBeDisabled();
+    expect(nextButton).toBeEnabled();
+    expect(prevButton).toHaveAttribute("title", STRINGS.en.previousChapter);
+    expect(nextButton).toHaveAttribute("title", STRINGS.en.nextChapter);
+
+    // Next jumps to Act II (300s).
+    fireEvent.click(nextButton);
+    expect(video.currentTime).toBe(300);
+
+    // At 310s both previous (start of current chapter at 300s) and next (Finale at 900s) are enabled;
+    // within 1s of Act II start (300.5s), previous jumps back to Opening (0s).
+    video.currentTime = 310;
+    fireEvent.timeUpdate(video);
+    expect(prevButton).toBeEnabled();
+    expect(nextButton).toBeEnabled();
+    video.currentTime = 300.5;
+    fireEvent.timeUpdate(video);
+    fireEvent.click(prevButton);
+    expect(video.currentTime).toBe(0);
+
+    // At the final chapter (950s), Next is cleanly disabled.
+    video.currentTime = 950;
+    fireEvent.timeUpdate(video);
+    expect(prevButton).toBeEnabled();
+    expect(nextButton).toBeDisabled();
+  });
+
+  it("tracks trickplay preview during scrubber drag and clears it on drag release", () => {
+    renderHarnessVideo({
+      currentTime: 10,
+      duration: 100,
+      playerState: {
+        ...state,
+        trickplayBaseURL: "https://media.test/assets/trickplay.json",
+        trickplay: {
+          intervalSeconds: 10,
+          columns: 10,
+          rows: 10,
+          tileWidth: 320,
+          tileHeight: 180,
+          sheets: ["sheet-0.jpg"],
+        },
+      },
+    });
+    const scrubber = screen.getByRole("slider", { name: "Playback position" });
+    const control = scrubber.closest(".bf-slider-control") as HTMLElement;
+    mockStageRect(control);
+
+    expect(document.querySelector(".bf-trickplay")).toBeNull();
+
+    fireMouse(control, "pointerdown", 20);
+    fireMouse(document, "pointermove", 60);
+    const preview = document.querySelector(".bf-trickplay") as HTMLElement;
+    expect(preview).not.toBeNull();
+    expect(preview).toHaveTextContent("1:00");
+
+    // Leaving the thin scrubber track mid-drag keeps the drag trickplay preview visible.
+    fireEvent.pointerLeave(control);
+    expect(document.querySelector(".bf-trickplay")).not.toBeNull();
+
+    fireMouse(document, "pointerup", 60);
+    expect(document.querySelector(".bf-trickplay")).toBeNull();
+  });
+
+  it("renders a live subtitle styling preview in the subtitle styling dialog", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Harness
+        playerState={{
+          ...state,
+          tracksVersion: 1,
+          info: {
+            mediaClass: "video",
+            captionTracks: [{ id: "en", format: "subrip", language: "en", url: "/sub.vtt" }],
+          } as PlayerState["info"],
+        }}
+      />,
+    );
+    const video = screen.getByTestId("video") as HTMLVideoElement;
+    Object.defineProperty(video, "textTracks", {
+      configurable: true,
+      value: [
+        {
+          kind: "subtitles",
+          mode: "showing",
+          cues: [],
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        },
+      ],
+    });
+    rerender(
+      <Harness
+        playerState={{
+          ...state,
+          tracksVersion: 2,
+          info: {
+            mediaClass: "video",
+            captionTracks: [{ id: "en", format: "subrip", language: "en", url: "/sub.vtt" }],
+          } as PlayerState["info"],
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: STRINGS.en.subtitleStyling }));
+
+    const preview = screen.getByTestId("subtitle-style-preview");
+    expect(preview).toHaveTextContent(STRINGS.en.subtitlePreviewSample);
+    expect(preview).toHaveAttribute("data-bg", "dark");
+    expect(preview).toHaveAttribute("data-position", "auto");
+    expect(preview.style.getPropertyValue("--bf-subtitle-size-scale")).toBe("1");
+    expect(preview.style.getPropertyValue("--bf-subtitle-color")).toBe("rgb(255 255 255 / 1)");
+
+    rerender(
+      <Harness
+        playerState={{
+          ...state,
+          tracksVersion: 2,
+          info: {
+            mediaClass: "video",
+            captionTracks: [{ id: "en", format: "subrip", language: "en", url: "/sub.vtt" }],
+          } as PlayerState["info"],
+        }}
+        extra={{
+          subtitleAppearance: {
+            size: "1.5",
+            background: "solid",
+            font: "mono",
+            color: "#ffff00",
+            opacity: "0.75",
+            edge: "outline",
+            position: "50",
+          },
+        }}
+      />,
+    );
+    expect(preview).toHaveAttribute("data-bg", "solid");
+    expect(preview).toHaveAttribute("data-position", "50");
+    expect(preview.style.getPropertyValue("--bf-subtitle-size-scale")).toBe("1.5");
+    expect(preview.style.getPropertyValue("--bf-subtitle-color")).toBe("rgb(255 255 0 / 0.75)");
+    expect(preview.style.getPropertyValue("--bf-subtitle-font")).toContain("monospace");
+    expect(preview.style.getPropertyValue("--bf-subtitle-edge")).not.toBe("none");
+  });
+});

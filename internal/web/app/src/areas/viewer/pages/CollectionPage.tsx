@@ -188,6 +188,7 @@ export function CollectionPage() {
             ...titleState,
             queue: windowed,
             queueIdentity: identity,
+            explicitQueue: true,
             ...(catalogKey ? { catalogKey } : {}),
           }
         : titleState;
@@ -383,6 +384,7 @@ export function CollectionPage() {
                   posInSet={start + offset + 1}
                   setSize={items.length}
                   queue={queue}
+                  explicitQueue
                   showYear={showsYear(item, repeated)}
                 />
               ))}
