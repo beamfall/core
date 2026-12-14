@@ -5101,9 +5101,9 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--border-control);
+  border: 0;
   border-radius: 9999px;
-  background: var(--bg-surface);
+  background: color-mix(in oklab, var(--bg-surface) 70%, transparent);
 }
 
 .bf-lens-pill.is-sidebar {
@@ -5118,10 +5118,6 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   gap: 2px;
   padding: 3px;
   border-radius: 10px;
-}
-
-.bf-lens-pill.is-sidebar .bf-lens-segment {
-  border: 1px solid transparent;
 }
 
 .bf-lens-pill.is-sidebar:not(.is-rail) .bf-lens-segment {
@@ -5172,7 +5168,6 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
@@ -5185,7 +5180,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .bf-lens-segment:hover {
-  background: var(--control-bg-hover);
+  background: color-mix(in oklab, var(--bg-raised) 55%, transparent);
   color: var(--text-primary);
 }
 
@@ -5195,18 +5190,13 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .bf-lens-segment.is-active {
-  background: var(--accent-fill);
-  color: var(--accent-ink);
+  border: 0;
+  background: var(--control-bg-hover);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
-.bf-lens-pill.is-sidebar .bf-lens-segment.is-active {
-  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
-  background: color-mix(in oklab, var(--accent) 12%, var(--bg-raised));
-  color: var(--text-primary);
-}
-
-.bf-lens-pill.is-sidebar .bf-lens-segment.is-active .bf-lens-icon {
+.bf-lens-segment.is-active .bf-lens-icon {
   color: var(--accent-text);
 }
 
