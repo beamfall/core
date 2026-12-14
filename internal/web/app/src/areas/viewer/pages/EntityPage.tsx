@@ -845,7 +845,7 @@ export function EntityPage() {
             {/* Inside the stage, matching MediaDetailPage so the top bar never covers it. */}
             {backButton}
             {compactHeader ? (
-              <>
+              <div className="bf-entity-compact-row">
                 <div className="bf-entity-compact-lead">
                   {photo && (
                     <img
@@ -872,7 +872,7 @@ export function EntityPage() {
                   </div>
                 </div>
                 {detailControls}
-              </>
+              </div>
             ) : (
               <div
                 className={`bf-detail-lockup bf-entity-lockup${photo ? " bf-entity-has-photo" : ""}`}

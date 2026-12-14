@@ -17,8 +17,9 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 4px 12px 4px 8px;
-  border: 1px solid var(--border-control);
+  padding: 4px 10px 4px 4px;
+  margin-left: -4px;
+  border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
@@ -53,20 +54,24 @@
 [data-register="viewer"] .bf-detail-stage {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
-  border-radius: var(--radius-card);
-  padding: clamp(16px, 4vw, 32px);
-  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }
 
 [data-register="viewer"] .bf-detail-stage[data-backdrop] {
-  padding-top: clamp(24px, 12vw, 160px);
+  padding: 0 0 clamp(16px, 4vw, 32px);
 }
 
 [data-register="viewer"] .bf-detail-backdrop {
   position: absolute;
   inset: 0;
   z-index: -1;
+  overflow: hidden;
+  border-radius: var(--radius-card);
 }
 
 [data-register="viewer"] .bf-detail-backdrop img {
@@ -107,6 +112,15 @@
   grid-template-columns: minmax(144px, 240px) minmax(0, 1fr);
   align-items: end;
   gap: 24px;
+}
+
+[data-register="viewer"] .bf-detail-stage > .bf-detail-lockup {
+  margin-top: 24px;
+}
+
+/* Over a backdrop, leave the artwork room to show above the lockup. */
+[data-register="viewer"] .bf-detail-stage[data-backdrop] > .bf-detail-lockup {
+  margin-top: clamp(24px, 8vw, 120px);
 }
 
 /* An ordered item leads with its wide still (CORE-2469). */
@@ -363,8 +377,9 @@
   [data-register="viewer"] .bf-detail {
     gap: 16px;
   }
-  [data-register="viewer"] .bf-detail-stage[data-backdrop] {
-    padding-top: 16px;
+  [data-register="viewer"] .bf-detail-stage > .bf-detail-lockup,
+  [data-register="viewer"] .bf-detail-stage[data-backdrop] > .bf-detail-lockup {
+    margin-top: 16px;
   }
   [data-register="viewer"] .bf-detail-lockup {
     grid-template-columns: minmax(0, 1fr);
@@ -546,28 +561,9 @@
 
 /* Media detail reading order (CORE-2930). Scoped to the media page: the Entity
  * page shares the stage but keeps its own facts chips. Back sits inside the
- * stage, the poster tops out with the copy, the facts read as one quiet line,
- * the categories as linked text, and the actions settle into two rows:
- * playback, then engagement, track pickers, and manager controls. */
-[data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] {
-  padding-top: clamp(16px, 3vw, 32px);
-}
-
-[data-register="viewer"] .bf-media-detail .bf-detail-stage > .bf-detail-back {
-  margin-bottom: 24px;
-  border-color: transparent;
-  background: color-mix(in oklab, var(--bg-root) 55%, transparent);
-}
-
-/* Over a backdrop, Back leaves the artwork room to show above the lockup. */
-[data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] > .bf-detail-back {
-  margin-bottom: clamp(24px, 8vw, 120px);
-}
-
-[data-register="viewer"] .bf-media-detail .bf-detail-stage > .bf-detail-back:hover {
-  background: var(--control-bg-hover);
-}
-
+ * stage at the top-left corner, the poster tops out with the copy, the facts
+ * read as one quiet line, the categories as linked text, and the actions settle
+ * into two rows: playback, then engagement, track pickers, and manager controls. */
 [data-register="viewer"] .bf-media-detail .bf-detail-lockup {
   align-items: start;
   gap: clamp(20px, 3vw, 40px);
@@ -749,10 +745,6 @@
 }
 
 @media (max-width: 640px) {
-  [data-register="viewer"] .bf-media-detail .bf-detail-stage > .bf-detail-back,
-  [data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] > .bf-detail-back {
-    margin-bottom: 16px;
-  }
   [data-register="viewer"] .bf-media-detail .bf-detail-copy {
     gap: 16px;
   }

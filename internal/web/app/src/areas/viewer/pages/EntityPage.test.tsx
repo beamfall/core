@@ -2204,6 +2204,8 @@ describe("EntityPage two-pane master-detail browse", () => {
     const stage = container.querySelector(".bf-detail-stage");
     expect(stage).toHaveAttribute("data-compact-header", "true");
     expect(stage).toHaveClass("bf-entity-hero-compact");
+    expect(stage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
+    expect(stage?.querySelector(":scope > .bf-entity-compact-row")).not.toBeNull();
     expect(stage?.querySelector(".bf-entity-compact-thumb")).toHaveAttribute(
       "src",
       "/art/doc-collage?bucket=w320",

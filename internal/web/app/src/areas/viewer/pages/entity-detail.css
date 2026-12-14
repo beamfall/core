@@ -8,31 +8,8 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* Match MediaDetailPage's seamless hero stage, borderless Back button, and
- * top-aligned lockup spacing so navigating Movie <-> Person/Genre has zero jump. */
-[data-register="viewer"] .bf-entity-detail .bf-detail-back {
-  border: 0;
-  background: transparent;
-}
-
-[data-register="viewer"] .bf-entity-detail .bf-detail-stage:not([data-backdrop]) {
-  background: transparent;
-  padding-inline: 0;
-  border-radius: 0;
-}
-
-[data-register="viewer"] .bf-entity-detail .bf-detail-stage[data-backdrop] {
-  padding-top: clamp(16px, 3vw, 32px);
-}
-
-[data-register="viewer"] .bf-entity-detail .bf-detail-stage > .bf-detail-back {
-  margin-bottom: 24px;
-}
-
-[data-register="viewer"] .bf-entity-detail .bf-detail-stage[data-backdrop] > .bf-detail-back {
-  margin-bottom: clamp(24px, 8vw, 120px);
-}
-
+/* Match MediaDetailPage's top-aligned lockup spacing so navigating
+ * Movie <-> Person/Genre keeps the shared Back anchor and copy aligned. */
 [data-register="viewer"] .bf-entity-detail .bf-detail-lockup {
   align-items: start;
   gap: clamp(20px, 3vw, 40px);
@@ -56,19 +33,18 @@
 /* Compact header bar for category & grouping entities (Genre, Tag, Studio). */
 [data-register="viewer"] .bf-entity-detail .bf-detail-stage.bf-entity-hero-compact {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 0;
+}
+
+[data-register="viewer"] .bf-entity-compact-row {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 16px;
-  min-height: 64px;
-  padding: 10px 0;
-}
-
-[data-register="viewer"]
-  .bf-entity-detail
-  .bf-detail-stage.bf-entity-hero-compact
-  > .bf-detail-back {
-  margin-bottom: 0;
-  flex: 0 0 auto;
+  min-height: 48px;
 }
 
 [data-register="viewer"] .bf-entity-compact-lead {
@@ -123,14 +99,14 @@
 
 /* Compact profile header for person entities. */
 [data-register="viewer"] .bf-entity-detail .bf-detail-stage[data-person-header="true"] {
-  padding-block: 12px 16px;
+  padding: 0 0 16px;
 }
 
 [data-register="viewer"]
   .bf-entity-detail
   .bf-detail-stage[data-person-header="true"]
-  > .bf-detail-back {
-  margin-bottom: 12px;
+  > .bf-detail-lockup {
+  margin-top: 12px;
 }
 
 [data-register="viewer"]
@@ -478,16 +454,6 @@
 }
 
 @media (max-width: 640px) {
-  [data-register="viewer"] .bf-entity-detail .bf-detail-stage > .bf-detail-back,
-  [data-register="viewer"] .bf-entity-detail .bf-detail-stage[data-backdrop] > .bf-detail-back {
-    margin-bottom: 16px;
-  }
-  [data-register="viewer"]
-    .bf-entity-detail
-    .bf-detail-stage.bf-entity-hero-compact
-    > .bf-detail-back {
-    margin-bottom: 0;
-  }
   [data-register="viewer"] .bf-entity-hero-compact .bf-detail-actions > :not(.bf-detail-more),
   [data-register="viewer"]
     .bf-entity-detail
