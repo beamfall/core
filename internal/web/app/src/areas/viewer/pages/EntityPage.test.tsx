@@ -2130,13 +2130,15 @@ describe("EntityPage child search", () => {
 });
 
 describe("EntityPage two-pane master-detail browse", () => {
-  it("renders 2:3 posters, in-page filter toolbar, and live detail inspector for a Genre entity", async () => {
+  it("renders compact category header, 2:3 posters, filter toolbar, and live detail inspector for a Genre entity with 6+ items", async () => {
     const user = userEvent.setup();
     vi.mocked(fetchEntity).mockResolvedValue({
       id: "e1",
       kind: "genre",
+      kindDisplayName: { en: "Genre" },
       archetype: "category",
       title: "Documentary",
+      artworkSlots: { poster: "/art/doc-collage" },
       fields: [],
     });
     vi.mocked(fetchMediaForEntity).mockResolvedValue([
@@ -2156,14 +2158,66 @@ describe("EntityPage two-pane master-detail browse", () => {
         year: 2024,
         mediaClass: "video",
         artworkSlots: { poster: "/art/doc2" },
+        engagement: { positionSeconds: 120, durationSeconds: 1800 },
+      },
+      {
+        id: "m3",
+        kind: "media",
+        title: "Third Doc",
+        year: 2021,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc3" },
+      },
+      {
+        id: "m4",
+        kind: "media",
+        title: "Fourth Doc",
+        year: 2020,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc4" },
+      },
+      {
+        id: "m5",
+        kind: "media",
+        title: "Fifth Doc",
+        year: 2019,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc5" },
+      },
+      {
+        id: "m6",
+        kind: "media",
+        title: "Sixth Doc",
+        year: 2018,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc6" },
       },
     ]);
 
     const { container } = renderEntity();
     const grid = await screen.findByRole("list", { name: "In Documentary" });
     expect(container.querySelector(".bf-children")).toBeNull();
-    expect(within(grid).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(grid).getAllByRole("listitem")).toHaveLength(6);
     expect(screen.getByRole("searchbox", { name: "Filter items" })).toBeInTheDocument();
+
+    // Compact category header bar
+    const stage = container.querySelector(".bf-detail-stage");
+    expect(stage).toHaveAttribute("data-compact-header", "true");
+    expect(stage).toHaveClass("bf-entity-hero-compact");
+    expect(stage?.querySelector(".bf-entity-compact-thumb")).toHaveAttribute(
+      "src",
+      "/art/doc-collage?bucket=w320",
+    );
+    expect(stage?.querySelector(".bf-detail-facts")).toBeNull();
+    expect(screen.getByText("Genre")).toBeInTheDocument();
+    expect(screen.getByText("6")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume Second Doc" })).toBeInTheDocument();
+    expect(screen.getByText("Next up: Second Doc")).toBeInTheDocument();
+    expect(within(stage as HTMLElement).getByTestId("item-actions")).toHaveAttribute(
+      "data-watch-actions",
+      "false",
+    );
 
     const inspector = screen.getByRole("complementary", { name: "Item details" });
     expect(within(inspector).getByRole("heading", { name: "First Doc" })).toBeInTheDocument();
@@ -2173,10 +2227,11 @@ describe("EntityPage two-pane master-detail browse", () => {
     expect(screen.queryByRole("status", { name: "detail" })).toBeNull();
   });
 
-  it("places Back inside the hero stage and orders Title, Overview, Facts, Actions like MediaDetailPage", async () => {
+  it("uses compact person header without boxed Person badge and omits filter toolbar for < 6 items", async () => {
     vi.mocked(fetchEntity).mockResolvedValue({
       id: "e1",
       kind: "person",
+      kindDisplayName: { en: "Person" },
       archetype: "person",
       title: "Ada Lovelace",
       artworkSlots: { poster: "/art/ada" },
@@ -2192,11 +2247,17 @@ describe("EntityPage two-pane master-detail browse", () => {
     const { container } = renderEntity();
     const heading = await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
     const stage = container.querySelector(".bf-detail-stage");
+    expect(stage).toHaveAttribute("data-person-header", "true");
+    expect(stage).not.toHaveAttribute("data-compact-header");
     expect(stage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
+    expect(stage?.querySelector(".bf-detail-facts")).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Filter items" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Item details" })).toBeNull();
 
     const bio = screen.getByText("Mathematician and writer.");
     const facts = screen.getByText("London");
     const play = screen.getByRole("button", { name: "Play Analytical Film" });
+    expect(screen.getByText("Next up: Analytical Film")).toBeInTheDocument();
     expect(heading.compareDocumentPosition(bio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bio.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(facts.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

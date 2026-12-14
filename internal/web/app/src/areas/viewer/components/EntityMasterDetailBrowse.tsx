@@ -64,6 +64,7 @@ const WRITER_JOBS = ["Writer", "Screenplay"];
 const CAST_PREVIEW_LIMIT = 8;
 const WATCHLIST_PAGE_SIZE = 200;
 const WATCHLIST_MAX_ITEMS = 2000;
+const MASTER_DETAIL_MIN_ITEMS = 6;
 const SPATIAL_TOLERANCE_PX = 2;
 const SPATIAL_PERP_WEIGHT = 2;
 
@@ -454,6 +455,8 @@ export function EntityMasterDetailBrowse({
 
   const gridHeading = isPerson ? t("personAppearsIn") : "";
   const gridLabel = gridHeading || label;
+  const showMasterDetail = items.length >= MASTER_DETAIL_MIN_ITEMS;
+  const isSplitActive = showMasterDetail && splitView;
   const hasActiveFilter = search.trim() !== "" || filter !== "all";
 
   return (
@@ -463,96 +466,102 @@ export function EntityMasterDetailBrowse({
           <span>{gridHeading}</span>
         </h2>
       )}
-      <div className="bf-master-detail-toolbar">
-        <div className="bf-browse-search">
-          <label htmlFor={searchId} className="sr-only">
-            {t("entityBrowseSearchLabel")}
-          </label>
-          <Search aria-hidden className="bf-browse-search-icon" />
-          <Input
-            ref={searchInputRef}
-            id={searchId}
-            type="search"
-            enterKeyHint="search"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={t("entityBrowseSearchPlaceholder")}
-            value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-            className="h-8 pr-8 pl-8"
-          />
-          {search && (
+      {showMasterDetail && (
+        <div className="bf-master-detail-toolbar">
+          <div className="bf-browse-search">
+            <label htmlFor={searchId} className="sr-only">
+              {t("entityBrowseSearchLabel")}
+            </label>
+            <Search aria-hidden className="bf-browse-search-icon" />
+            <Input
+              ref={searchInputRef}
+              id={searchId}
+              type="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={t("entityBrowseSearchPlaceholder")}
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+              className="h-8 pr-8 pl-8"
+            />
+            {search && (
+              <button
+                type="button"
+                className="bf-browse-search-clear"
+                aria-label={t("libraryBrowseSearchClear")}
+                onClick={() => {
+                  setSearch("");
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <X aria-hidden className="size-4" />
+              </button>
+            )}
+          </div>
+
+          <div
+            className="bf-view-switch bf-master-detail-filters"
+            role="group"
+            aria-label={t("entityBrowseFilterLabel")}
+          >
+            {(
+              [
+                ["all", t("entityBrowseFilterAll")],
+                ["unwatched", t("entityBrowseFilterUnwatched")],
+                ["watched", t("entityBrowseFilterWatched")],
+                ["watchlist", t("entityBrowseFilterWatchlist")],
+              ] as const
+            ).map(([key, text]) => (
+              <button
+                key={key}
+                type="button"
+                className="bf-chip"
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                {key === "watchlist" && <Bookmark aria-hidden className="size-3.5" />}
+                {text}
+              </button>
+            ))}
+          </div>
+
+          <span className="bf-master-detail-count" aria-live="polite">
+            {t("entityBrowseMatchCount", { shown: filteredItems.length, total: items.length })}
+          </span>
+
+          <div className="bf-master-detail-toolbar-end">
+            <label htmlFor={sortId} className="sr-only">
+              {t("entityBrowseSortLabel")}
+            </label>
+            <NativeSelect
+              id={sortId}
+              aria-label={t("entityBrowseSortLabel")}
+              className="bf-master-detail-sort"
+              value={sort}
+              onValueChange={(value) => setSort(value as EntityBrowseSort)}
+            >
+              <option value="default">{t("entityBrowseSortDefault")}</option>
+              <option value="title">{t("entityBrowseSortTitle")}</option>
+              <option value="newest">{t("entityBrowseSortNewest")}</option>
+              <option value="oldest">{t("entityBrowseSortOldest")}</option>
+              <option value="rating">{t("entityBrowseSortRating")}</option>
+            </NativeSelect>
+
             <button
               type="button"
-              className="bf-browse-search-clear"
-              aria-label={t("libraryBrowseSearchClear")}
-              onClick={() => {
-                setSearch("");
-                searchInputRef.current?.focus();
-              }}
+              className="bf-chip bf-master-detail-split-toggle"
+              aria-pressed={splitView}
+              onClick={() => setSplitView((prev) => !prev)}
             >
-              <X aria-hidden className="size-4" />
+              <PanelRight aria-hidden className="size-4" />
+              {t("entityBrowseSplitView")}
             </button>
-          )}
+          </div>
         </div>
+      )}
 
-        <div className="bf-view-switch" role="group" aria-label={t("entityBrowseFilterLabel")}>
-          {(
-            [
-              ["all", t("entityBrowseFilterAll")],
-              ["unwatched", t("entityBrowseFilterUnwatched")],
-              ["watched", t("entityBrowseFilterWatched")],
-              ["watchlist", t("entityBrowseFilterWatchlist")],
-            ] as const
-          ).map(([key, text]) => (
-            <button
-              key={key}
-              type="button"
-              className="bf-chip"
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-            >
-              {key === "watchlist" && <Bookmark aria-hidden className="size-3.5" />}
-              {text}
-            </button>
-          ))}
-        </div>
-
-        <span className="bf-master-detail-count" aria-live="polite">
-          {t("entityBrowseMatchCount", { shown: filteredItems.length, total: items.length })}
-        </span>
-
-        <div className="bf-master-detail-toolbar-end">
-          <label htmlFor={sortId} className="sr-only">
-            {t("entityBrowseSortLabel")}
-          </label>
-          <NativeSelect
-            id={sortId}
-            aria-label={t("entityBrowseSortLabel")}
-            className="bf-master-detail-sort"
-            value={sort}
-            onValueChange={(value) => setSort(value as EntityBrowseSort)}
-          >
-            <option value="default">{t("entityBrowseSortDefault")}</option>
-            <option value="title">{t("entityBrowseSortTitle")}</option>
-            <option value="newest">{t("entityBrowseSortNewest")}</option>
-            <option value="oldest">{t("entityBrowseSortOldest")}</option>
-            <option value="rating">{t("entityBrowseSortRating")}</option>
-          </NativeSelect>
-
-          <button
-            type="button"
-            className="bf-chip bf-master-detail-split-toggle"
-            aria-pressed={splitView}
-            onClick={() => setSplitView((prev) => !prev)}
-          >
-            <PanelRight aria-hidden className="size-4" />
-            {t("entityBrowseSplitView")}
-          </button>
-        </div>
-      </div>
-
-      <div className="bf-master-detail-layout" data-split={splitView ? "true" : "false"}>
+      <div className="bf-master-detail-layout" data-split={isSplitActive ? "true" : "false"}>
         <div className="bf-master-detail-list">
           {filteredItems.length === 0 ? (
             <div className="bf-master-detail-empty" role="status">
@@ -580,10 +589,10 @@ export function EntityMasterDetailBrowse({
               className="bf-grid bf-master-detail-grid"
               aria-label={gridLabel}
               aria-busy={filter === "watchlist" && watchlistState.loading ? true : undefined}
-              onKeyDown={handleGridKeyDown}
+              onKeyDown={isSplitActive ? handleGridKeyDown : undefined}
             >
               {filteredItems.map((item, index) => {
-                const isSelected = selectedItem?.id === item.id;
+                const isSelected = isSplitActive && selectedItem?.id === item.id;
                 const isMedia = item.kind === "media";
                 const itemWatched = isItemWatched(item, watchedOverrides);
                 const effectiveItem =
@@ -628,21 +637,25 @@ export function EntityMasterDetailBrowse({
                       aria-current={isSelected ? "true" : undefined}
                       aria-posinset={index + 1}
                       aria-setsize={filteredItems.length}
-                      tabIndex={isSelected ? 0 : -1}
+                      tabIndex={isSplitActive ? (isSelected ? 0 : -1) : undefined}
                       onClick={(event) => {
                         if (isModifiedClick(event)) return;
-                        if (splitView) {
+                        if (isSplitActive) {
                           event.preventDefault();
                           setSelectedId(item.id);
                         }
                       }}
-                      onDoubleClick={() => activateCard(item)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          activateCard(item);
-                        }
-                      }}
+                      onDoubleClick={isSplitActive ? () => activateCard(item) : undefined}
+                      onKeyDown={
+                        isSplitActive
+                          ? (event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                activateCard(item);
+                              }
+                            }
+                          : undefined
+                      }
                     >
                       <div className="bf-poster">
                         {showArtwork ? (
@@ -711,7 +724,7 @@ export function EntityMasterDetailBrowse({
           )}
         </div>
 
-        {splitView && selectedItem && (
+        {isSplitActive && selectedItem && (
           <DetailInspectorPane
             item={selectedItem}
             watchedOverride={watchedOverrides[selectedItem.id]}

@@ -284,8 +284,19 @@ export function EntityPage() {
   const remainingLabel = t(isAudio ? "cardUnplayed" : "entityDetailUnwatched", {
     count: unwatched,
   });
+  const isPersonHeader = entity?.archetype === "person";
+  const compactHeader =
+    !!entity &&
+    !isPersonHeader &&
+    entity.archetype !== "container" &&
+    (entity.archetype === "category" ||
+      (!summary &&
+        (/^(genre|studio|tag|collection)$/i.test(entity.kind) ||
+          (!!entity.archetype && fields.length === 0))));
   const factItems = [
-    { key: "kind", text: kindLabel ?? "", className: "bf-entity-kind" },
+    ...(compactHeader || isPersonHeader
+      ? []
+      : [{ key: "kind", text: kindLabel ?? "", className: "bf-entity-kind" }]),
     { key: "year", text: facts.year ? String(facts.year) : "" },
     { key: "rating", text: facts.rating ?? "", variant: "rating" as const },
     ...(facts.score
@@ -339,6 +350,7 @@ export function EntityPage() {
     [entity, fallback],
   );
   const groups = { ...heroGrouped, containers: withoutItem(heroGrouped.containers, ancestor?.id) };
+  const listedMediaCount = fallback ? withoutShownCards(fallback, groups.containers).length : null;
   // Whether the ancestor (and so the readable address) is settled.
   const ancestorKnown = !!entity && (entity.archetype !== "container" || fallback !== null);
   // The spoiler guard keys a container's children on its outermost ancestor (CORE-3057).
@@ -641,6 +653,157 @@ export function EntityPage() {
     </button>
   );
 
+  const actionSize = compactHeader || isPersonHeader ? "sm" : "lg";
+  const detailControls = (feedSubscriptionID || nextUp || entity) && (
+    <div className="bf-detail-controls">
+      {feedSubscriptionID
+        ? currentFollow && (
+            <div className="bf-detail-actions">
+              {currentFollow.followed ? (
+                <>
+                  <button
+                    type="button"
+                    className={`${buttonVariants({ size: actionSize })} bf-detail-play`}
+                    disabled={!feedLatestEntry && !nextUp}
+                    onClick={playFeedLatest}
+                    onPointerEnter={preloadPlayer}
+                    onFocus={preloadPlayer}
+                  >
+                    <Play aria-hidden />
+                    {t("feedsPlayLatestUnplayed")}
+                  </button>
+                  <FeedRouteSelect
+                    route={currentFollow.newEntryRoute || "new"}
+                    onChange={async (route) => {
+                      const saved = await setFollowNewEntryRoute(currentFollow.id, route);
+                      setFeedFollow((prev) =>
+                        prev?.id === feedSubscriptionID && prev.info.id === saved.id
+                          ? {
+                              ...prev,
+                              info: {
+                                ...prev.info,
+                                newEntryRoute: saved.newEntryRoute,
+                              },
+                            }
+                          : prev,
+                      );
+                    }}
+                  />
+                  <FeedNotificationToggle
+                    key={currentFollow.id}
+                    follow={currentFollow}
+                    onSaved={(saved) =>
+                      setFeedFollow((prev) =>
+                        prev?.id === feedSubscriptionID && prev.info.id === saved.id
+                          ? {
+                              ...prev,
+                              info: {
+                                ...prev.info,
+                                newEntryNotifications: saved.newEntryNotifications,
+                              },
+                            }
+                          : prev,
+                      )
+                    }
+                  />
+                  {(feedLatestEntry || nextUp) && (
+                    <p className="bf-entity-next">
+                      <span className="bf-entity-ondeck">{t("entityDetailUpNext")}</span>
+                      <span>
+                        {feedLatestEntry
+                          ? feedLatestEntry.title || t("feedsUntitled")
+                          : nextUp
+                            ? nextUpName(nextUp.item, displayLocale)
+                            : ""}
+                      </span>
+                    </p>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={`${buttonVariants({ size: actionSize })} bf-detail-play`}
+                  disabled={followingFeed}
+                  onClick={() => void followShow()}
+                >
+                  {t("feedsFollow")}
+                </button>
+              )}
+            </div>
+          )
+        : nextUp && (
+            <div className="bf-detail-actions">
+              {/* The one accent-filled action: the next-up child. */}
+              <button
+                type="button"
+                className={`${buttonVariants({ size: actionSize })} bf-detail-play`}
+                // The name starts with the visible label, so voice control
+                // finds the button by what it shows in every locale, then
+                // adds the title it plays.
+                aria-label={
+                  nextUpOrdinalText
+                    ? `${t(nextUp.resume ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel", { title: nextUpOrdinalText })}, ${nextUp.item.title}`
+                    : t(nextUp.resume ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel", {
+                        title: nextUp.item.title,
+                      })
+                }
+                onClick={playNext}
+                onPointerEnter={preloadPlayer}
+                onFocus={preloadPlayer}
+              >
+                <Play aria-hidden />
+                {nextUpOrdinalText
+                  ? t(nextUp.resume ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel", {
+                      title: nextUpOrdinalText,
+                    })
+                  : nextUp.resume
+                    ? t("mediaDetailResume")
+                    : t("play")}
+              </button>
+              {listeningTracks && listeningTracks.length > 1 && (
+                <button
+                  type="button"
+                  className={`${buttonVariants({ variant: "ghost", size: actionSize })} bf-detail-secondary`}
+                  onClick={shuffleAll}
+                  onPointerEnter={preloadPlayer}
+                  onFocus={preloadPlayer}
+                >
+                  <Shuffle aria-hidden />
+                  {t("libraryBrowseShuffle")}
+                </button>
+              )}
+              {/* Radio plays on from this Entity with related music (CORE-2772). */}
+              {isAudio && entity && <StartRadioButton entityID={entity.id} />}
+              <p className="bf-entity-next">
+                {!compactHeader && !isPersonHeader && (
+                  <span className="bf-entity-ondeck">
+                    {t(isAudio ? "entityDetailUpNext" : "entityDetailOnDeck")}
+                  </span>
+                )}
+                <span>
+                  {isAudio
+                    ? nextUpName(nextUp.item, displayLocale)
+                    : t("entityDetailNextUp", {
+                        title: nextUpName(nextUp.item, displayLocale),
+                      })}
+                </span>
+              </p>
+            </div>
+          )}
+      {entity && (
+        <ItemActions
+          target={{ entityID: entityId }}
+          isAudio={isAudio}
+          bulk={isAudio}
+          season={entity.kind === "season"}
+          hideTitle={entity.title}
+          watchActions={entityOffersWatchActions(entity.archetype)}
+          className="bf-detail-item-actions"
+        />
+      )}
+    </div>
+  );
+
   return (
     <AppShell actions={<ViewerActions />}>
       {loading && !entity && !previewTitle && (
@@ -667,285 +830,166 @@ export function EntityPage() {
       )}
       {!notFound && (entity || previewTitle) && (
         <div className="bf-detail bf-entity-detail flex flex-col gap-8">
-          <header className="bf-detail-stage" data-backdrop={backdrop ? "" : undefined}>
-            {backdrop && <DetailBackdrop key={backdrop} url={backdrop} />}
+          <header
+            className={`bf-detail-stage${compactHeader ? " bf-entity-hero-compact" : ""}`}
+            data-backdrop={!compactHeader && backdrop ? "" : undefined}
+            data-compact-header={compactHeader ? "true" : undefined}
+            data-person-header={isPersonHeader ? "true" : undefined}
+          >
+            {!compactHeader && backdrop && <DetailBackdrop key={backdrop} url={backdrop} />}
             {/* Inside the stage, matching MediaDetailPage so the top bar never covers it. */}
             {backButton}
-            <div
-              className={`bf-detail-lockup bf-entity-lockup${photo ? " bf-entity-has-photo" : ""}`}
-            >
-              {photo && (
-                <div className="bf-entity-poster">
-                  <img
-                    className={`bf-detail-poster bf-entity-photo${squareArt ? " bf-entity-photo-square" : ""}`}
-                    src={artworkBucketURL(photo, "w320")}
-                    srcSet={artworkSrcSet(photo, ["w320", "w640"])}
-                    sizes="(max-width: 640px) 120px, 240px"
-                    alt=""
-                  />
-                  {!isAudio && unwatched > 0 && (
-                    <span className="bf-card-badge bf-entity-unwatched">
-                      <span aria-hidden="true">{unwatched}</span>
-                      <span className="sr-only">{remainingLabel}</span>
-                    </span>
+            {compactHeader ? (
+              <>
+                <div className="bf-entity-compact-lead">
+                  {photo && (
+                    <img
+                      className="bf-entity-compact-thumb"
+                      src={artworkBucketURL(photo, "w320")}
+                      srcSet={artworkSrcSet(photo, ["w320", "w640"])}
+                      sizes="48px"
+                      alt=""
+                    />
                   )}
-                </div>
-              )}
-              <div className="bf-detail-copy">
-                <div className="bf-detail-heading">
-                  {ancestor && (
-                    <p className="bf-entity-parent">
-                      <Link
-                        to={entityPath(
-                          ancestor.id,
-                          revealed ? undefined : { title: ancestor.title },
+                  <div className="bf-entity-compact-heading">
+                    <h1 className="bf-page-title">{entity?.title ?? previewTitle}</h1>
+                    {(kindLabel || (listedMediaCount !== null && listedMediaCount > 0)) && (
+                      <p className="bf-entity-compact-meta">
+                        {kindLabel && <span className="bf-entity-kind">{kindLabel}</span>}
+                        {kindLabel && listedMediaCount !== null && listedMediaCount > 0 && (
+                          <span aria-hidden="true"> · </span>
                         )}
-                        state={entityLinkState(ancestor, identity)}
-                      >
-                        {ancestor.title}
-                      </Link>
-                    </p>
-                  )}
-                  <h1 className="bf-page-title">{entity?.title ?? previewTitle}</h1>
-                  {siblings && (
-                    <nav
-                      className="bf-entity-siblings"
-                      aria-label={groupHeading(siblings.group, displayLocale)}
-                    >
-                      <ul>
-                        {siblings.items.map((item) => (
-                          <li key={item.id}>
-                            <Link
-                              to={entityPath(
-                                item.id,
-                                revealed
-                                  ? undefined
-                                  : { title: item.title, parent: ancestor?.title },
-                              )}
-                              state={entityLinkState(item, identity)}
-                              aria-current={item.id === entityId ? "page" : undefined}
-                            >
-                              {item.title}
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    </nav>
-                  )}
-                  {people.length > 0 && (
-                    <p className="bf-entity-people">
-                      {people.map((person, index) => (
-                        <Fragment key={person.id}>
-                          {index > 0 && ", "}
-                          <Link
-                            to={`/entity/${encodeURIComponent(person.id)}`}
-                            state={entityLinkState(person, identity)}
-                          >
-                            {person.title}
-                          </Link>
-                        </Fragment>
-                      ))}
-                    </p>
-                  )}
-                  {factItems.length > 0 && (
-                    <ul className="bf-detail-facts" aria-label={t("mediaDetailFacts")}>
-                      {factItems.map((item) => (
-                        <li
-                          key={item.key}
-                          className={`bf-detail-fact${"className" in item ? ` ${item.className}` : ""}`}
-                          data-variant={"variant" in item ? item.variant : undefined}
-                        >
-                          {"to" in item && item.to ? (
-                            <Link to={item.to}>{item.text}</Link>
-                          ) : "spoken" in item ? (
-                            <>
-                              <span aria-hidden="true">{item.text}</span>
-                              <span className="sr-only">{item.spoken}</span>
-                            </>
-                          ) : (
-                            item.text
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {!entity && <Skeleton aria-hidden className="bf-shimmer h-10 w-80 max-w-full" />}
-                </div>
-                {summary && <DetailOverview text={summary} id="bf-entity-overview" />}
-                {fields.length > 0 && (
-                  <dl className="bf-metadata">
-                    {fields.map((field, i) => (
-                      <div key={`${field.name}-${i}`} className="contents">
-                        <dt>{displayString(field.label, displayLocale)}</dt>
-                        <dd>{fieldDisplayValue(field, displayLocale)}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-                {(feedSubscriptionID || nextUp || entity) && (
-                  <div className="bf-detail-controls">
-                    {feedSubscriptionID
-                      ? currentFollow && (
-                          <div className="bf-detail-actions">
-                            {currentFollow.followed ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
-                                  disabled={!feedLatestEntry && !nextUp}
-                                  onClick={playFeedLatest}
-                                  onPointerEnter={preloadPlayer}
-                                  onFocus={preloadPlayer}
-                                >
-                                  <Play aria-hidden />
-                                  {t("feedsPlayLatestUnplayed")}
-                                </button>
-                                <FeedRouteSelect
-                                  route={currentFollow.newEntryRoute || "new"}
-                                  onChange={async (route) => {
-                                    const saved = await setFollowNewEntryRoute(
-                                      currentFollow.id,
-                                      route,
-                                    );
-                                    setFeedFollow((prev) =>
-                                      prev?.id === feedSubscriptionID && prev.info.id === saved.id
-                                        ? {
-                                            ...prev,
-                                            info: {
-                                              ...prev.info,
-                                              newEntryRoute: saved.newEntryRoute,
-                                            },
-                                          }
-                                        : prev,
-                                    );
-                                  }}
-                                />
-                                <FeedNotificationToggle
-                                  key={currentFollow.id}
-                                  follow={currentFollow}
-                                  onSaved={(saved) =>
-                                    setFeedFollow((prev) =>
-                                      prev?.id === feedSubscriptionID && prev.info.id === saved.id
-                                        ? {
-                                            ...prev,
-                                            info: {
-                                              ...prev.info,
-                                              newEntryNotifications: saved.newEntryNotifications,
-                                            },
-                                          }
-                                        : prev,
-                                    )
-                                  }
-                                />
-                                {(feedLatestEntry || nextUp) && (
-                                  <p className="bf-entity-next">
-                                    <span className="bf-entity-ondeck">
-                                      {t("entityDetailUpNext")}
-                                    </span>
-                                    <span>
-                                      {feedLatestEntry
-                                        ? feedLatestEntry.title || t("feedsUntitled")
-                                        : nextUp
-                                          ? nextUpName(nextUp.item, displayLocale)
-                                          : ""}
-                                    </span>
-                                  </p>
-                                )}
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
-                                disabled={followingFeed}
-                                onClick={() => void followShow()}
-                              >
-                                {t("feedsFollow")}
-                              </button>
-                            )}
-                          </div>
-                        )
-                      : nextUp && (
-                          <div className="bf-detail-actions">
-                            {/* The one accent-filled action: the next-up child. */}
-                            <button
-                              type="button"
-                              className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
-                              // The name starts with the visible label, so voice control
-                              // finds the button by what it shows in every locale, then
-                              // adds the title it plays.
-                              aria-label={
-                                nextUpOrdinalText
-                                  ? `${t(nextUp.resume ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel", { title: nextUpOrdinalText })}, ${nextUp.item.title}`
-                                  : t(
-                                      nextUp.resume
-                                        ? "mediaDetailResumeLabel"
-                                        : "mediaDetailPlayLabel",
-                                      {
-                                        title: nextUp.item.title,
-                                      },
-                                    )
-                              }
-                              onClick={playNext}
-                              onPointerEnter={preloadPlayer}
-                              onFocus={preloadPlayer}
-                            >
-                              <Play aria-hidden />
-                              {nextUpOrdinalText
-                                ? t(
-                                    nextUp.resume
-                                      ? "mediaDetailResumeLabel"
-                                      : "mediaDetailPlayLabel",
-                                    {
-                                      title: nextUpOrdinalText,
-                                    },
-                                  )
-                                : nextUp.resume
-                                  ? t("mediaDetailResume")
-                                  : t("play")}
-                            </button>
-                            {listeningTracks && listeningTracks.length > 1 && (
-                              <button
-                                type="button"
-                                className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
-                                onClick={shuffleAll}
-                                onPointerEnter={preloadPlayer}
-                                onFocus={preloadPlayer}
-                              >
-                                <Shuffle aria-hidden />
-                                {t("libraryBrowseShuffle")}
-                              </button>
-                            )}
-                            {/* Radio plays on from this Entity with related music (CORE-2772). */}
-                            {isAudio && entity && <StartRadioButton entityID={entity.id} />}
-                            <p className="bf-entity-next">
-                              <span className="bf-entity-ondeck">
-                                {t(isAudio ? "entityDetailUpNext" : "entityDetailOnDeck")}
-                              </span>
-                              <span>
-                                {isAudio
-                                  ? nextUpName(nextUp.item, displayLocale)
-                                  : t("entityDetailNextUp", {
-                                      title: nextUpName(nextUp.item, displayLocale),
-                                    })}
-                              </span>
-                            </p>
-                          </div>
+                        {listedMediaCount !== null && listedMediaCount > 0 && (
+                          <span>{listedMediaCount}</span>
                         )}
-                    {entity && (
-                      <ItemActions
-                        target={{ entityID: entityId }}
-                        isAudio={isAudio}
-                        bulk={isAudio}
-                        season={entity.kind === "season"}
-                        hideTitle={entity.title}
-                        watchActions={entityOffersWatchActions(entity.archetype)}
-                        className="bf-detail-item-actions"
-                      />
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {detailControls}
+              </>
+            ) : (
+              <div
+                className={`bf-detail-lockup bf-entity-lockup${photo ? " bf-entity-has-photo" : ""}`}
+              >
+                {photo && (
+                  <div className="bf-entity-poster">
+                    <img
+                      className={`bf-detail-poster bf-entity-photo${squareArt ? " bf-entity-photo-square" : ""}`}
+                      src={artworkBucketURL(photo, "w320")}
+                      srcSet={artworkSrcSet(photo, ["w320", "w640"])}
+                      sizes={
+                        isPersonHeader
+                          ? "(max-width: 640px) 120px, 132px"
+                          : "(max-width: 640px) 120px, 240px"
+                      }
+                      alt=""
+                    />
+                    {!isAudio && unwatched > 0 && (
+                      <span className="bf-card-badge bf-entity-unwatched">
+                        <span aria-hidden="true">{unwatched}</span>
+                        <span className="sr-only">{remainingLabel}</span>
+                      </span>
                     )}
                   </div>
                 )}
+                <div className="bf-detail-copy">
+                  <div className="bf-detail-heading">
+                    {ancestor && (
+                      <p className="bf-entity-parent">
+                        <Link
+                          to={entityPath(
+                            ancestor.id,
+                            revealed ? undefined : { title: ancestor.title },
+                          )}
+                          state={entityLinkState(ancestor, identity)}
+                        >
+                          {ancestor.title}
+                        </Link>
+                      </p>
+                    )}
+                    <h1 className="bf-page-title">{entity?.title ?? previewTitle}</h1>
+                    {siblings && (
+                      <nav
+                        className="bf-entity-siblings"
+                        aria-label={groupHeading(siblings.group, displayLocale)}
+                      >
+                        <ul>
+                          {siblings.items.map((item) => (
+                            <li key={item.id}>
+                              <Link
+                                to={entityPath(
+                                  item.id,
+                                  revealed
+                                    ? undefined
+                                    : { title: item.title, parent: ancestor?.title },
+                                )}
+                                state={entityLinkState(item, identity)}
+                                aria-current={item.id === entityId ? "page" : undefined}
+                              >
+                                {item.title}
+                              </Link>
+                            </li>
+                          ))}
+                        </ul>
+                      </nav>
+                    )}
+                    {people.length > 0 && (
+                      <p className="bf-entity-people">
+                        {people.map((person, index) => (
+                          <Fragment key={person.id}>
+                            {index > 0 && ", "}
+                            <Link
+                              to={`/entity/${encodeURIComponent(person.id)}`}
+                              state={entityLinkState(person, identity)}
+                            >
+                              {person.title}
+                            </Link>
+                          </Fragment>
+                        ))}
+                      </p>
+                    )}
+                    {factItems.length > 0 && (
+                      <ul className="bf-detail-facts" aria-label={t("mediaDetailFacts")}>
+                        {factItems.map((item) => (
+                          <li
+                            key={item.key}
+                            className={`bf-detail-fact${"className" in item ? ` ${item.className}` : ""}`}
+                            data-variant={"variant" in item ? item.variant : undefined}
+                          >
+                            {"to" in item && item.to ? (
+                              <Link to={item.to}>{item.text}</Link>
+                            ) : "spoken" in item ? (
+                              <>
+                                <span aria-hidden="true">{item.text}</span>
+                                <span className="sr-only">{item.spoken}</span>
+                              </>
+                            ) : (
+                              item.text
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {!entity && (
+                      <Skeleton aria-hidden className="bf-shimmer h-10 w-80 max-w-full" />
+                    )}
+                  </div>
+                  {summary && <DetailOverview text={summary} id="bf-entity-overview" />}
+                  {fields.length > 0 && (
+                    <dl className="bf-metadata">
+                      {fields.map((field, i) => (
+                        <div key={`${field.name}-${i}`} className="contents">
+                          <dt>{displayString(field.label, displayLocale)}</dt>
+                          <dd>{fieldDisplayValue(field, displayLocale)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                  {detailControls}
+                </div>
               </div>
-            </div>
+            )}
           </header>
 
           {/* Child containers first, each card counting its items; a kind the

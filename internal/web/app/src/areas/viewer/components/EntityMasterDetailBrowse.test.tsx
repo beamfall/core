@@ -105,6 +105,26 @@ const sampleItems: SourceItem[] = [
     audienceScore: 8.8,
     artworkSlots: { poster: "/art/m4-poster" },
   },
+  {
+    id: "m5",
+    kind: "media",
+    title: "Emerald Forest",
+    year: 2010,
+    summary: "Temperate rainforest canopies.",
+    durationSeconds: 4500,
+    audienceScore: 7.9,
+    artworkSlots: { poster: "/art/m5-poster" },
+  },
+  {
+    id: "m6",
+    kind: "media",
+    title: "Fjord Lights",
+    year: 2005,
+    summary: "Winter aurora over northern fjords.",
+    durationSeconds: 3900,
+    audienceScore: 7.5,
+    artworkSlots: { poster: "/art/m6-poster" },
+  },
 ];
 
 const sampleMediaDetails: Record<string, GenericMediaInfo> = {
@@ -249,7 +269,7 @@ describe("EntityMasterDetailBrowse", () => {
     const grid = screen.getByRole("list", { name: "In Documentary" });
     expect(container.querySelector(".bf-children")).toBeNull();
     const cards = within(grid).getAllByRole("listitem");
-    expect(cards).toHaveLength(4);
+    expect(cards).toHaveLength(6);
 
     // Poster image for m1 and PosterGlyph fallback for m3 (no poster slot).
     const firstCardImg = cards[0].querySelector(".bf-poster img");
@@ -318,12 +338,12 @@ describe("EntityMasterDetailBrowse", () => {
     const user = userEvent.setup();
     renderBrowser();
 
-    expect(screen.getByText("4 of 4")).toBeInTheDocument();
+    expect(screen.getByText("6 of 6")).toBeInTheDocument();
     const search = screen.getByRole("searchbox", { name: "Filter items" });
 
     // Match by subtitle
     await user.type(search, "subway");
-    expect(screen.getByText("1 of 4")).toBeInTheDocument();
+    expect(screen.getByText("1 of 6")).toBeInTheDocument();
     const grid = screen.getByRole("list", { name: "In Documentary" });
     expect(within(grid).getAllByRole("listitem")).toHaveLength(1);
     expect(within(grid).getByRole("link", { name: /City Transit/ })).toHaveAttribute(
@@ -336,12 +356,12 @@ describe("EntityMasterDetailBrowse", () => {
 
     // Clear button restores all items
     await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByText("4 of 4")).toBeInTheDocument();
-    expect(within(grid).getAllByRole("listitem")).toHaveLength(4);
+    expect(screen.getByText("6 of 6")).toBeInTheDocument();
+    expect(within(grid).getAllByRole("listitem")).toHaveLength(6);
 
     // Match by year
     await user.type(search, "2024");
-    expect(screen.getByText("1 of 4")).toBeInTheDocument();
+    expect(screen.getByText("1 of 6")).toBeInTheDocument();
     expect(within(grid).getByRole("link", { name: /Blue Reef/ })).toBeInTheDocument();
   });
 
@@ -354,25 +374,25 @@ describe("EntityMasterDetailBrowse", () => {
 
     // Watched -> only m1
     await user.click(screen.getByRole("button", { name: "Watched" }));
-    expect(screen.getByText("1 of 4")).toBeInTheDocument();
+    expect(screen.getByText("1 of 6")).toBeInTheDocument();
     expect(
       within(grid)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
     ).toEqual(["/media/m1"]);
 
-    // Unwatched -> m2, m3, m4
+    // Unwatched -> m2, m3, m4, m5, m6
     await user.click(screen.getByRole("button", { name: "Unwatched" }));
-    expect(screen.getByText("3 of 4")).toBeInTheDocument();
+    expect(screen.getByText("5 of 6")).toBeInTheDocument();
     expect(
       within(grid)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
-    ).toEqual(["/media/m2", "/media/m3", "/media/m4"]);
+    ).toEqual(["/media/m2", "/media/m3", "/media/m4", "/media/m5", "/media/m6"]);
 
     // Watchlist -> lazily fetches watchlist source and filters to m2, m4
     await user.click(screen.getByRole("button", { name: "Watchlist" }));
-    await screen.findByText("2 of 4");
+    await screen.findByText("2 of 6");
     expect(fetchSourceItems).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "watchlist" }),
       expect.any(AbortSignal),
@@ -384,9 +404,9 @@ describe("EntityMasterDetailBrowse", () => {
         .map((l) => l.getAttribute("href")),
     ).toEqual(["/media/m2", "/media/m4"]);
 
-    // All -> back to all 4
+    // All -> back to all 6
     await user.click(screen.getByRole("button", { name: "All" }));
-    expect(screen.getByText("4 of 4")).toBeInTheDocument();
+    expect(screen.getByText("6 of 6")).toBeInTheDocument();
   });
 
   it("switches sort order between Default, Title (A–Z), Newest, Oldest, and Highest rated", async () => {
@@ -399,21 +419,56 @@ describe("EntityMasterDetailBrowse", () => {
         .getAllByRole("listitem")
         .map((li) => li.querySelector(".bf-card-title")?.textContent);
 
-    expect(titles()).toEqual(["Alpine Horizon", "Blue Reef", "City Transit", "Desert Rain"]);
+    expect(titles()).toEqual([
+      "Alpine Horizon",
+      "Blue Reef",
+      "City Transit",
+      "Desert Rain",
+      "Emerald Forest",
+      "Fjord Lights",
+    ]);
 
     const sortSelect = screen.getByLabelText("Sort items");
 
     await user.selectOptions(sortSelect, "newest");
-    expect(titles()).toEqual(["Blue Reef", "Alpine Horizon", "Desert Rain", "City Transit"]);
+    expect(titles()).toEqual([
+      "Blue Reef",
+      "Alpine Horizon",
+      "Desert Rain",
+      "Emerald Forest",
+      "Fjord Lights",
+      "City Transit",
+    ]);
 
     await user.selectOptions(sortSelect, "oldest");
-    expect(titles()).toEqual(["City Transit", "Desert Rain", "Alpine Horizon", "Blue Reef"]);
+    expect(titles()).toEqual([
+      "City Transit",
+      "Fjord Lights",
+      "Emerald Forest",
+      "Desert Rain",
+      "Alpine Horizon",
+      "Blue Reef",
+    ]);
 
     await user.selectOptions(sortSelect, "rating");
-    expect(titles()).toEqual(["Blue Reef", "Desert Rain", "Alpine Horizon", "City Transit"]);
+    expect(titles()).toEqual([
+      "Blue Reef",
+      "Desert Rain",
+      "Alpine Horizon",
+      "Emerald Forest",
+      "Fjord Lights",
+      "City Transit",
+    ]);
 
     await user.selectOptions(sortSelect, "title");
-    expect(titles()).toEqual(["Alpine Horizon", "Blue Reef", "City Transit", "Desert Rain"]);
+    expect(titles()).toEqual([
+      "Alpine Horizon",
+      "Blue Reef",
+      "City Transit",
+      "Desert Rain",
+      "Emerald Forest",
+      "Fjord Lights",
+    ]);
   });
 
   it("toggles split view, supports arrow/Enter keyboard navigation, and plays with filtered queue", async () => {
@@ -451,6 +506,27 @@ describe("EntityMasterDetailBrowse", () => {
 
     const inspector = screen.getByRole("complementary", { name: "Item details" });
     await user.click(within(inspector).getByRole("button", { name: "Play" }));
-    expect(screen.getByTestId("watch-probe")).toHaveTextContent("m1|m1,m2,m3,m4");
+    expect(screen.getByTestId("watch-probe")).toHaveTextContent("m1|m1,m2,m3,m4,m5,m6");
+  });
+
+  it("renders a clean poster grid without search/filter toolbar or split pane when fewer than 6 items exist", async () => {
+    const user = userEvent.setup();
+    renderBrowser(genreEntity, sampleItems.slice(0, 3));
+
+    expect(screen.queryByRole("searchbox", { name: "Filter items" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Filter by watch state" })).toBeNull();
+    expect(screen.queryByLabelText("Sort items")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Split view" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Item details" })).toBeNull();
+
+    const grid = screen.getByRole("list", { name: "In Documentary" });
+    const cards = within(grid).getAllByRole("listitem");
+    expect(cards).toHaveLength(3);
+    expect(cards[0]).not.toHaveAttribute("data-selected");
+
+    const firstLink = within(cards[0]).getByRole("link");
+    expect(firstLink).not.toHaveAttribute("aria-current");
+    await user.click(firstLink);
+    expect(screen.getByTestId("media-probe")).toHaveTextContent("m1");
   });
 });
