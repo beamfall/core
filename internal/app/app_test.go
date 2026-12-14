@@ -478,11 +478,13 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// (CORE-0087), the RFC 9116 security.txt route (CORE-0684), the three
 	// device upload grant routes (CORE-3807), the two Library Automation
 	// Contract reads (CORE-4258), the managed subtitle removal route
-	// (CORE-3103), the native admin sign-in route (CORE-2540) and the three
-	// Unified Media Manager routes (smart upload plan + folder cover upload/serve).
+	// (CORE-3103), the native admin sign-in route (CORE-2540), the three
+	// Unified Media Manager routes (smart upload plan + folder cover upload/serve)
+	// and the three speculative playback pre-warm routes (playback-prewarm +
+	// console prewarm-config GET/PUT).
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 113; got != want {
+	if got, want := len(beamfall.Routes()), 116; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {
