@@ -21,6 +21,9 @@ const key = (k: string, init: Partial<KeyboardEvent> = {}) =>
 
 describe("resolvePlayerShortcut (CORE-1682)", () => {
   it("maps the YouTube-style keys", () => {
+    expect(key(" ")?.action).toBe("togglePlay");
+    expect(key("", { code: "Space" })?.action).toBe("togglePlay");
+    expect(key(" ", { shiftKey: true, code: "Space" })).toBeNull();
     expect(key("j")?.action).toBe("jumpBack");
     expect(key("L")?.action).toBe("jumpForward");
     expect(key(",")?.action).toBe("frameBack");

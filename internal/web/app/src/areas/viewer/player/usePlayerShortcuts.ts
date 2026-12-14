@@ -51,12 +51,50 @@ export interface PlayerShortcutHandlers {
 }
 
 const INTERACTIVE =
-  'button, a, input, select, textarea, menu, dialog, [role="menu"], [role="listbox"], [role="dialog"], [contenteditable]:not([contenteditable="false"])';
+  'button, a, input, select, textarea, menu, dialog, [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="slider"], [contenteditable]:not([contenteditable="false"])';
 
-function interactive(target: EventTarget | null) {
+const NON_SLIDER_INTERACTIVE =
+  'button, a, select, textarea, menu, dialog, [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="button"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [contenteditable]:not([contenteditable="false"])';
+
+const OPEN_PLAYER_OVERLAY =
+  'dialog[open]:not([hidden]), [role="dialog"]:not([hidden]):not([aria-hidden="true"]), [role="alertdialog"][aria-modal="true"]:not([hidden]):not([aria-hidden="true"]), [role="menu"]:not([hidden]):not([aria-hidden="true"]), [role="listbox"]:not([hidden]):not([aria-hidden="true"])';
+
+/** True when a player dialog, modal, or menu is open in the document. */
+export function hasOpenPlayerOverlay(): boolean {
+  return Boolean(document.querySelector(OPEN_PLAYER_OVERLAY));
+}
+
+/** Toggle play/pause on a media element, ignoring rejected autoplay promises. */
+export function toggleVideoPlayback(video: HTMLVideoElement | null): void {
+  if (!video) return;
+  if (video.paused) {
+    const started = video.play();
+    if (started && typeof started.catch === "function") void started.catch(() => {});
+  } else {
+    video.pause();
+  }
+}
+
+function isSpaceKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
+  return event.key === " " || event.key.toLowerCase() === "spacebar" || event.code === "Space";
+}
+
+function isRangeControl(element: HTMLElement): boolean {
+  const input = element.closest("input");
+  if (input) return input.type === "range";
+  return Boolean(element.closest('[role="slider"]'));
+}
+
+function interactive(target: EventTarget | null, event: KeyboardEvent) {
+  if (hasOpenPlayerOverlay()) return true;
   const element = target instanceof Element ? target : document.activeElement;
   if (!(element instanceof HTMLElement)) return false;
   if (element.isContentEditable) return true;
+  if (isSpaceKey(event) && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (isRangeControl(element) && !element.closest(NON_SLIDER_INTERACTIVE)) {
+      return false;
+    }
+  }
   return Boolean(element.closest(INTERACTIVE));
 }
 
@@ -71,7 +109,7 @@ export function usePlayerShortcuts(handlers: PlayerShortcutHandlers) {
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || interactive(event.target)) return;
+      if (event.defaultPrevented || interactive(event.target, event)) return;
       const shortcut = resolvePlayerShortcut(event);
       if (!shortcut) return;
       event.preventDefault();

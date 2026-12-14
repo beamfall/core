@@ -78,10 +78,15 @@ const SHIFTED: Record<string, ShortcutAction> = {
 };
 
 export function resolvePlayerShortcut(
-  event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">,
+  event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey"> & {
+    code?: string;
+  },
 ): ResolvedShortcut | null {
   if (event.altKey || event.ctrlKey || event.metaKey) return null;
   const key = event.key.toLowerCase();
+  if (!event.shiftKey && (key === " " || key === "spacebar" || event.code === "Space")) {
+    return { action: "togglePlay" };
+  }
   if (/^[0-9]$/.test(key)) return { action: "seekPercent", percent: Number(key) * 10 };
   const neutral = SHIFT_NEUTRAL[key];
   if (neutral) return { action: neutral };

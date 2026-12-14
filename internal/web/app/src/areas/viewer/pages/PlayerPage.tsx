@@ -165,6 +165,7 @@ import {
 import { useMediaLoading } from "../player/useMediaLoading";
 import { useMediaSession } from "../player/useMediaSession";
 import { usePlayer } from "../player/usePlayer";
+import { hasOpenPlayerOverlay, toggleVideoPlayback } from "../player/usePlayerShortcuts";
 import { usePlayingNext } from "../player/usePlayingNext";
 import { useSequenceFinish } from "../player/useSequenceFinish";
 import { useShareLink } from "../player/useShareLink";
@@ -1893,6 +1894,64 @@ function FeaturePlayer({
       videoRef.current.pause();
     }
   }, [revealed, videoRef]);
+
+  const watchPartyFollower =
+    watchParty.party.lead &&
+    !watchParty.party.isHost &&
+    (watchParty.party.status === "active" || watchParty.party.status === "joining");
+  const videoClickOverlayOpen = menuOpen || partyOpen || upNextOpen || musicQueueOpen;
+  const videoClickOverlayOpenRef = useRef(videoClickOverlayOpen);
+  videoClickOverlayOpenRef.current = videoClickOverlayOpen;
+  const suppressVideoClickRef = useRef(false);
+  const lastStageTouchAtRef = useRef(Number.NEGATIVE_INFINITY);
+
+  useEffect(() => {
+    if (!stageMounted || docked) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === "touch") {
+        lastStageTouchAtRef.current = performance.now();
+      } else {
+        lastStageTouchAtRef.current = Number.NEGATIVE_INFINITY;
+      }
+      suppressVideoClickRef.current = videoClickOverlayOpenRef.current || hasOpenPlayerOverlay();
+    };
+    const clearSuppressedClick = () => {
+      suppressVideoClickRef.current = false;
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("click", clearSuppressedClick);
+    window.addEventListener("pointercancel", clearSuppressedClick);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("click", clearSuppressedClick);
+      window.removeEventListener("pointercancel", clearSuppressedClick);
+    };
+  }, [stageMounted, docked]);
+
+  const onVideoClick = useCallback(
+    (event: React.MouseEvent<HTMLVideoElement>) => {
+      if (docked || !playing || showAudioStage || watchPartyFollower) return;
+      if (
+        videoClickOverlayOpenRef.current ||
+        suppressVideoClickRef.current ||
+        hasOpenPlayerOverlay()
+      ) {
+        suppressVideoClickRef.current = false;
+        return;
+      }
+      const pointerType = (event.nativeEvent as Partial<PointerEvent>).pointerType;
+      if (pointerType === "touch") {
+        lastStageTouchAtRef.current = Number.NEGATIVE_INFINITY;
+        return;
+      }
+      if (!pointerType && performance.now() - lastStageTouchAtRef.current < 1000) {
+        lastStageTouchAtRef.current = Number.NEGATIVE_INFINITY;
+        return;
+      }
+      toggleVideoPlayback(videoRef.current ?? event.currentTarget);
+    },
+    [docked, playing, showAudioStage, watchPartyFollower, videoRef],
+  );
   // Docked, there is no block to show: a relock (revealed turning false)
   // closes the mini player. Only the transition counts; ordinary browsing is
   // unrevealed, and docking must not pause it.
@@ -2292,7 +2351,13 @@ function FeaturePlayer({
             }
           >
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-            <video ref={bindVideo} playsInline controls={false} poster={videoPoster || undefined} />
+            <video
+              ref={bindVideo}
+              playsInline
+              controls={false}
+              poster={videoPoster || undefined}
+              onClick={onVideoClick}
+            />
             {showAudioStage && (
               <AudioStage
                 key={serverQueueRun ? stageOwner : undefined}
@@ -2533,6 +2598,7 @@ function FeaturePlayer({
                 onSelectVersion={selectVersion}
                 onRenegotiate={retry}
                 onMenuOpenChange={setMenuOpen}
+                followerLocked={watchPartyFollower}
               />
             )}
             {playing && upNext.visible && (

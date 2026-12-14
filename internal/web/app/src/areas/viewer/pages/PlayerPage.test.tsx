@@ -6974,3 +6974,138 @@ describe("PlayerPage identity-bound navState title (CORE-0975)", () => {
     );
   });
 });
+
+describe("PlayerPage video click-to-play/pause", () => {
+  afterEach(() => {
+    resetWatchPartyForTest();
+    window.sessionStorage.clear();
+    vi.restoreAllMocks();
+    vi.mocked(calibrateWatchPartyClock).mockRejectedValue(new Error("not on the home network"));
+    vi.mocked(acceptWatchParty).mockReset();
+  });
+
+  function stubVideoPlayback(video: HTMLVideoElement, initialPaused = true) {
+    let paused = initialPaused;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    const play = vi.spyOn(video, "play").mockImplementation(async () => {
+      paused = false;
+      fireEvent.play(video);
+    });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {
+      paused = true;
+      fireEvent.pause(video);
+    });
+    return { play, pause, isPaused: () => paused };
+  }
+
+  it("toggles play and pause when clicking the video element", () => {
+    renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause, isPaused } = stubVideoPlayback(video, true);
+
+    fireEvent.click(video);
+    expect(play).toHaveBeenCalledOnce();
+    expect(isPaused()).toBe(false);
+
+    fireEvent.click(video);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(isPaused()).toBe(true);
+  });
+
+  it("ignores touch taps on video so stage touch gestures and tap-to-reveal stay intact", () => {
+    renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause } = stubVideoPlayback(video, false);
+
+    const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    Object.defineProperty(down, "pointerType", { value: "touch" });
+    fireEvent(video, down);
+    const up = new MouseEvent("pointerup", { bubbles: true, cancelable: true });
+    Object.defineProperty(up, "pointerType", { value: "touch" });
+    fireEvent(video, up);
+    fireEvent.click(video);
+
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+
+    // A subsequent mouse click still toggles normally.
+    const mouseDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    Object.defineProperty(mouseDown, "pointerType", { value: "mouse" });
+    fireEvent(video, mouseDown);
+    fireEvent.click(video);
+    expect(pause).toHaveBeenCalledOnce();
+  });
+
+  it("does not toggle play/pause when clicking video while a panel or menu is open, or on audio stage", () => {
+    const view = renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause } = stubVideoPlayback(video, false);
+
+    // Open Watch Party panel -> clicking video stays ignored.
+    fireEvent.click(screen.getByRole("button", { name: "Watch Party" }));
+    fireEvent.click(video);
+    expect(pause).not.toHaveBeenCalled();
+
+    // Close Watch Party panel -> clicking video works again.
+    fireEvent.click(screen.getByRole("button", { name: "Watch Party" }));
+    fireEvent.click(video);
+    expect(pause).toHaveBeenCalledOnce();
+
+    // A menu/dialog dismissed during pointerdown must not also toggle playback on click.
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "dialog");
+    document.body.append(menu);
+    const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    Object.defineProperty(down, "pointerType", { value: "mouse" });
+    fireEvent(video, down);
+    menu.remove();
+    fireEvent.click(video);
+    expect(play).not.toHaveBeenCalled();
+
+    view.unmount();
+
+    // Audio stage does not treat background clicks as video play/pause.
+    renderPlayer(
+      playerState({ phase: "playing", info: { mediaClass: "audio" } as PlayerState["info"] }),
+    );
+    const audioVideo = stageVideo();
+    const audioPlayback = stubVideoPlayback(audioVideo, false);
+    fireEvent.click(audioVideo);
+    expect(audioPlayback.pause).not.toHaveBeenCalled();
+  });
+
+  it("does not toggle play/pause on video click when locked as a Watch Party follower", async () => {
+    const stream = vi.spyOn(api, "subscribeEvents").mockReturnValue(() => {});
+    vi.mocked(calibrateWatchPartyClock).mockResolvedValueOnce({ offsetMS: 0, roundTripMS: 1 });
+    vi.mocked(acceptWatchParty).mockImplementationOnce(async () => ({
+      partyID: "p-follow",
+      item: "media-alpha",
+      positionMS: 1000,
+      presentAtMS: Date.now(),
+    }));
+    await joinWatchParty("p-follow", { lead: true });
+    stream.mock.lastCall?.[0](
+      new MessageEvent("group.sync", {
+        data: JSON.stringify({
+          payload: {
+            groupID: "p-follow",
+            signal: "roster",
+            item: "media-alpha",
+            positionMS: 1000,
+            presentAtMS: Date.now(),
+            paused: false,
+            lead: true,
+          },
+        }),
+      }),
+    );
+
+    renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause } = stubVideoPlayback(video, false);
+
+    fireEvent.click(video);
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+  });
+});

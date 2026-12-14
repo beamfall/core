@@ -218,8 +218,14 @@ describe("PlayerTransport", () => {
     expect(unknown.defaultPrevented).toBe(false);
 
     volume.focus();
-    const interactive = dispatchKey(" ");
-    expect(interactive.defaultPrevented).toBe(false);
+    const sliderKey = dispatchKey("k");
+    expect(sliderKey.defaultPrevented).toBe(false);
+    expect(play).not.toHaveBeenCalled();
+
+    const settingsButton = screen.getByRole("button", { name: "Settings" });
+    settingsButton.focus();
+    const buttonSpace = dispatchKey(" ", { code: "Space" });
+    expect(buttonSpace.defaultPrevented).toBe(false);
     expect(play).not.toHaveBeenCalled();
 
     const editable = document.createElement("div");
@@ -230,6 +236,20 @@ describe("PlayerTransport", () => {
     const contenteditable = dispatchKey("k");
     expect(contenteditable.defaultPrevented).toBe(false);
     editable.remove();
+  });
+
+  it("toggles play/pause on Space when focused on scrubber or volume sliders", () => {
+    const { play, pause } = renderHarnessVideo({ currentTime: 50, duration: 100 });
+    const scrubber = screen.getByRole("slider", { name: "Playback position" });
+    const volume = screen.getByRole("slider", { name: "Volume" });
+
+    scrubber.focus();
+    expect(dispatchKey(" ", { code: "Space" }).defaultPrevented).toBe(true);
+    expect(play).toHaveBeenCalledOnce();
+
+    volume.focus();
+    expect(dispatchKey(" ", { code: "Space" }).defaultPrevented).toBe(true);
+    expect(pause).toHaveBeenCalledOnce();
   });
 
   it("removes shortcut and gesture listeners on unmount", () => {

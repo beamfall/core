@@ -92,7 +92,7 @@ import { fadeBaseVolume } from "./trackFade";
 import { useAudioDelay } from "./useAudioDelay";
 import { useLiveTracks } from "./useLiveTracks";
 import type { PlayerState, SwitchResult } from "./usePlayer";
-import { usePlayerShortcuts } from "./usePlayerShortcuts";
+import { toggleVideoPlayback, usePlayerShortcuts } from "./usePlayerShortcuts";
 import { useSubtitleAppearance } from "./useSubtitleAppearance";
 import { useSubtitleStyling } from "./useSubtitleStyling";
 import { useWaveform } from "./useWaveform";
@@ -190,6 +190,7 @@ export function PlayerTransport({
   onSelectVersion,
   onRenegotiate,
   onMenuOpenChange,
+  followerLocked = false,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   hlsRef: React.RefObject<Hls | null>;
@@ -295,6 +296,8 @@ export function PlayerTransport({
   onRenegotiate?: (options: { paused: boolean }) => void;
   /** Reports whether any menu/overlay is open (drives auto-hide suppression). */
   onMenuOpenChange?: (open: boolean) => void;
+  /** True when following a Watch Party lead screen, locking local play/pause. */
+  followerLocked?: boolean;
 }) {
   const t = useT();
   // An audio session has no subtitles, video renditions or skip intervals to
@@ -732,14 +735,9 @@ export function PlayerTransport({
   }, [seekBy, setVolume, showGestureFeedback, skipBack, skipForward, stageRef, videoRef]);
 
   const togglePlay = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      video.play().catch(() => {});
-    } else {
-      video.pause();
-    }
-  }, [videoRef]);
+    if (followerLocked) return;
+    toggleVideoPlayback(videoRef.current);
+  }, [followerLocked, videoRef]);
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
