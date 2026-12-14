@@ -146,6 +146,9 @@ test("visual parity covers every migrated player widget state", async ({
   isMobile,
 }, testInfo) => {
   await openPlayer(page);
+  // PlaybackInfoOverlay auto-hides after INFO_OVERLAY_MS (3s); wait for it to
+  // settle so visual parity snapshots do not race its fade-out timer.
+  await expect(page.locator(".bf-playback-info-overlay")).toBeHidden({ timeout: 5000 });
 
   // The entire routed clip fits in one response, but transport progress is
   // mirrored from asynchronous media events even while the player is paused.
