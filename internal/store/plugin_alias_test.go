@@ -16,6 +16,14 @@ func TestLegacyFamilyArchiveAliasWriteAndRead(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
+	var markerSet bool
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM server_config WHERE key = ?)`, archivePluginRenameMarker).Scan(&markerSet); err != nil {
+		t.Fatal(err)
+	}
+	if markerSet {
+		t.Fatalf("unexpected %s marker in fresh store with no legacy rows", archivePluginRenameMarker)
+	}
+
 	lib, err := st.CreateLibrary(ctx, "Memories", false, "familyarchive", "profile-default")
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
@@ -105,6 +113,14 @@ func TestLegacyFamilyArchiveDatabaseUpgradeMigration(t *testing.T) {
 		t.Fatalf("OpenOwner upgrade: %v", err)
 	}
 	defer reopened.Close()
+
+	var markerSet bool
+	if err := reopened.catalogR.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM server_config WHERE key = ?)`, archivePluginRenameMarker).Scan(&markerSet); err != nil {
+		t.Fatal(err)
+	}
+	if !markerSet {
+		t.Fatalf("expected %s marker after migrating legacy rows", archivePluginRenameMarker)
+	}
 
 	gotLibPlugin, err := reopened.LibraryPluginID(ctx, "lib-legacy-archive")
 	if err != nil || gotLibPlugin != "archive" {
