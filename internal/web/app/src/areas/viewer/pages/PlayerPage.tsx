@@ -1059,6 +1059,26 @@ function FeaturePlayer({
   const stageOwner = JSON.stringify([identity, revealed, profileID ?? "", serverQueueRun]);
   const [held, setHeld] = useState<{ owner: string; item: StageItem } | null>(null);
   const heldStage = held?.owner === stageOwner ? held.item : null;
+  const [heldQuality, setHeldQuality] = useState<{
+    owner: string;
+    quality: AudioQuality | null;
+  } | null>(null);
+  const heldStageQuality = heldQuality?.owner === stageOwner ? heldQuality.quality : null;
+  const liveQuality = infoIsCurrent ? (activeQuality(state.info, state.stream) ?? null) : null;
+  if (infoIsCurrent) {
+    const keep = showAudioStage && queueAllowed ? liveQuality : null;
+    const stale = heldQuality !== null && heldQuality.owner !== stageOwner;
+    if (stale || !sameAudioQuality(keep, heldQuality?.quality ?? null)) {
+      setHeldQuality(keep ? { owner: stageOwner, quality: keep } : null);
+    }
+  } else if (!advancing && heldQuality !== null) {
+    setHeldQuality(null);
+  }
+  const stageQuality = infoIsCurrent
+    ? liveQuality
+    : advancing && queueAllowed
+      ? heldStageQuality
+      : null;
   // The words and picture the audio stage and the mini player show. Until the
   // next item's data arrives (its media read, or its playback starting) they
   // keep the item on screen, then change together through the track-change
@@ -2763,7 +2783,7 @@ function FeaturePlayer({
                 look={look}
               >
                 <NowPlayingDetails
-                  quality={infoIsCurrent ? activeQuality(state.info, state.stream) : null}
+                  quality={stageQuality}
                   upNext={playlistPinnedActive ? NO_UP_NEXT : upNextItems}
                   look={look}
                   onPlay={partyLeads ? undefined : playUpNext}
@@ -3175,6 +3195,20 @@ function activeQuality(
   return stream && stream.kind === info?.streams?.[0]?.kind
     ? quality
     : { ...quality, delivery: "" };
+}
+
+function sameAudioQuality(
+  a: AudioQuality | null | undefined,
+  b: AudioQuality | null | undefined,
+): boolean {
+  if (!a || !b) return (a ?? null) === (b ?? null);
+  return (
+    a.codec === b.codec &&
+    a.sampleRate === b.sampleRate &&
+    a.bitDepth === b.bitDepth &&
+    a.lossless === b.lossless &&
+    a.delivery === b.delivery
+  );
 }
 
 function eligibleServerRows(

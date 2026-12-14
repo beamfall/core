@@ -4,7 +4,9 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaCredit } from "@/lib/graphql/types";
+import { I18nProvider } from "@/lib/i18n";
 import { AudioStage } from "./AudioStage";
+import { NowPlayingDetails } from "./NowPlayingDetails";
 import { resetTrackChangeMotionForTest, setTrackChangeMotion } from "./trackChangeMotion";
 
 const credit = (title: string, archetype: string): MediaCredit => ({
@@ -83,6 +85,50 @@ describe("AudioStage (CORE-1143)", () => {
     expect(
       container.querySelector(".bf-audio-stage")?.getAttribute("data-playlist-pinned"),
     ).toBeNull();
+  });
+
+  it("tracks mouse pointer tilt and glint CSS vars on artwork hover and resets on leave", () => {
+    const { container } = render(<AudioStage title="Song" artworkURL="/art.jpg" credits={[]} />);
+    const artwork = container.querySelector<HTMLElement>(".bf-audio-artwork")!;
+    expect(artwork.querySelector(".bf-audio-art-sheen")).toBeTruthy();
+    vi.spyOn(artwork, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 50,
+      width: 200,
+      height: 200,
+      right: 300,
+      bottom: 250,
+      x: 100,
+      y: 50,
+      toJSON: () => ({}),
+    });
+
+    fireEvent(
+      artwork,
+      Object.assign(new MouseEvent("pointermove", { bubbles: true, clientX: 300, clientY: 50 }), {
+        pointerType: "touch",
+      }),
+    );
+    expect(artwork.getAttribute("data-hovering")).toBeNull();
+
+    fireEvent(
+      artwork,
+      Object.assign(new MouseEvent("pointermove", { bubbles: true, clientX: 300, clientY: 50 }), {
+        pointerType: "mouse",
+      }),
+    );
+    expect(artwork.getAttribute("data-hovering")).toBe("true");
+    expect(artwork.style.getPropertyValue("--bf-tilt-x")).toBe("7.00deg");
+    expect(artwork.style.getPropertyValue("--bf-tilt-y")).toBe("7.00deg");
+    expect(artwork.style.getPropertyValue("--bf-tilt-x-n")).toBe("3.50");
+    expect(artwork.style.getPropertyValue("--bf-tilt-y-n")).toBe("3.50");
+    expect(artwork.style.getPropertyValue("--bf-glint-x")).toBe("100.0%");
+    expect(artwork.style.getPropertyValue("--bf-glint-y")).toBe("0.0%");
+
+    fireEvent.pointerLeave(artwork);
+    expect(artwork.getAttribute("data-hovering")).toBeNull();
+    expect(artwork.style.getPropertyValue("--bf-tilt-x")).toBe("");
+    expect(artwork.style.getPropertyValue("--bf-glint-x")).toBe("");
   });
 });
 
@@ -270,6 +316,7 @@ describe("AudioStage track change (CORE-2218)", () => {
     const artistNode = container.querySelector(".bf-audio-people");
     const albumNode = container.querySelector(".bf-audio-collections");
     const genreNode = container.querySelector(".bf-audio-others");
+    const positionNode = container.querySelector(".bf-audio-position");
 
     rerender(
       <AudioStage
@@ -285,11 +332,9 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(container.querySelector(".bf-audio-collections")).toBe(albumNode);
     expect(container.querySelector(".bf-audio-others")).toBe(genreNode);
     expect(container.querySelectorAll(".bf-audio-meta-layer")).toHaveLength(2);
-    expect(
-      [...container.querySelectorAll<HTMLElement>(".bf-audio-position")].map(
-        (el) => el.textContent,
-      ),
-    ).toEqual(["1 of 11", "2 of 11"]);
+    expect(container.querySelectorAll(".bf-audio-position")).toHaveLength(1);
+    expect(container.querySelector(".bf-audio-position")).toBe(positionNode);
+    expect(positionNode?.textContent).toBe("2 of 11");
 
     act(() => vi.advanceTimersByTime(320));
     expect(container.querySelector(".bf-audio-people")).toBe(artistNode);
@@ -404,7 +449,12 @@ describe("AudioStage track change (CORE-2218)", () => {
 
     const group = container.querySelector<HTMLElement>(".bf-audio-queue-segments");
     expect(group?.getAttribute("role")).toBe("group");
+    expect(group?.getAttribute("aria-label")).toBe("2 of 3");
     expect(group?.getAttribute("aria-hidden")).toBeNull();
+    const hiddenPos = container.querySelector<HTMLElement>(".bf-audio-position");
+    expect(hiddenPos?.textContent).toBe("2 of 3");
+    expect(hiddenPos?.classList.contains("sr-only")).toBe(true);
+    expect(hiddenPos?.closest(".bf-audio-line")?.classList.contains("sr-only")).toBe(true);
 
     const buttons = [
       ...container.querySelectorAll<HTMLButtonElement>(".bf-audio-queue-segment-btn"),
@@ -449,6 +499,33 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(container.querySelector(".bf-audio-queue-segments")?.getAttribute("aria-hidden")).toBe(
       "true",
     );
+    const visiblePos = container.querySelector<HTMLElement>(".bf-audio-position");
+    expect(visiblePos?.textContent).toBe("2 of 3");
+    expect(visiblePos?.classList.contains("sr-only")).toBe(false);
+
+    // Keeps X of Y visible when total > 24 (continuous bar) even with queueItems and onPickQueueItem.
+    const longQueue = Array.from({ length: 25 }, (_, i) => ({
+      id: `m${i + 1}`,
+      title: `Song ${i + 1}`,
+      mediaClass: "audio",
+    }));
+    rerender(
+      <AudioStage
+        title="Song 5"
+        trackKey="m5"
+        queuePosition="5 of 25"
+        queueIndex={4}
+        queueTotal={25}
+        queueItems={longQueue}
+        onPickQueueItem={onPickQueueItem}
+        artworkURL=""
+        credits={[]}
+      />,
+    );
+    const continuousPos = container.querySelector<HTMLElement>(".bf-audio-position");
+    expect(continuousPos?.textContent).toBe("5 of 25");
+    expect(continuousPos?.classList.contains("sr-only")).toBe(false);
+    expect(container.querySelector(".bf-audio-queue-bar")).toBeTruthy();
   });
 
   it("updates the words in place when the same item's credits arrive", () => {
@@ -462,22 +539,59 @@ describe("AudioStage track change (CORE-2218)", () => {
     expect(screen.getByText("Ann")).toBeTruthy();
   });
 
-  it("re-mounts details on track change so quality badge and Up Next animate in", () => {
+  it("keeps details mounted across track changes and only re-keys quality when its label changes", () => {
+    const flac16 = {
+      codec: "flac",
+      bitDepth: 16,
+      sampleRate: 44100,
+      lossless: true,
+      delivery: "direct",
+    };
+    const mp3 = {
+      codec: "mp3",
+      sampleRate: 44100,
+      lossless: false,
+      delivery: "direct",
+    };
+    const upNext = [
+      { id: "c", title: "C" },
+      { id: "d", title: "D" },
+    ];
     const { container, rerender } = render(
-      <AudioStage title="A" trackKey="a" artworkURL="" credits={[]}>
-        <span data-testid="details-probe">detail</span>
-      </AudioStage>,
+      <I18nProvider initialLocale="en">
+        <AudioStage title="A" trackKey="a" artworkURL="" credits={[]}>
+          <NowPlayingDetails quality={flac16} upNext={upNext} />
+        </AudioStage>
+      </I18nProvider>,
     );
-    const first = container.querySelector(".bf-audio-details");
-    expect(first).not.toBeNull();
+    const firstDetails = container.querySelector(".bf-audio-details");
+    const firstQuality = container.querySelector(".bf-audio-quality");
+    expect(firstDetails).not.toBeNull();
+    expect(firstQuality).not.toBeNull();
+
     rerender(
-      <AudioStage title="B" trackKey="b" artworkURL="" credits={[]}>
-        <span data-testid="details-probe">detail</span>
-      </AudioStage>,
+      <I18nProvider initialLocale="en">
+        <AudioStage title="B" trackKey="b" artworkURL="" credits={[]}>
+          <NowPlayingDetails quality={{ ...flac16 }} upNext={upNext} />
+        </AudioStage>
+      </I18nProvider>,
     );
-    const second = container.querySelector(".bf-audio-details");
-    expect(second).not.toBeNull();
-    expect(second).not.toBe(first);
+    const secondDetails = container.querySelector(".bf-audio-details");
+    const secondQuality = container.querySelector(".bf-audio-quality");
+    expect(secondDetails).toBe(firstDetails);
+    expect(secondQuality).toBe(firstQuality);
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <AudioStage title="C" trackKey="c" artworkURL="" credits={[]}>
+          <NowPlayingDetails quality={mp3} upNext={upNext.slice(1)} />
+        </AudioStage>
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".bf-audio-details")).toBe(firstDetails);
+    const thirdQuality = container.querySelector(".bf-audio-quality");
+    expect(thirdQuality).not.toBeNull();
+    expect(thirdQuality).not.toBe(firstQuality);
   });
 });
 

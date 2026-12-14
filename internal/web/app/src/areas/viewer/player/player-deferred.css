@@ -1343,11 +1343,53 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     color-mix(in oklab, var(--on-scrim) 14%, var(--scrim)),
     var(--scrim)
   );
-  box-shadow: 0 24px 64px color-mix(in oklab, var(--shadow-color) 55%, transparent);
+  box-shadow: 0 16px 36px color-mix(in oklab, var(--shadow-color) 42%, transparent);
+  transform-style: preserve-3d;
   transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
     height 320ms cubic-bezier(0.22, 1, 0.36, 1),
     width 320ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity var(--motion-normal) var(--ease-standard);
+}
+
+.bf-audio-art-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    circle at var(--bf-glint-x, 50%) var(--bf-glint-y, 50%),
+    color-mix(in oklab, var(--on-scrim) 24%, transparent),
+    transparent 62%
+  );
+  transition: opacity 200ms var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bf-audio-artwork {
+    pointer-events: auto;
+  }
+
+  .bf-audio-stage .bf-audio-artwork[data-hovering="true"],
+  .bf-audio-artwork[data-hovering="true"] {
+    transform: perspective(900px) rotateX(var(--bf-tilt-x, 0deg)) rotateY(var(--bf-tilt-y, 0deg))
+      scale(1.028);
+    box-shadow: calc(var(--bf-tilt-y-n, 0) * -2.5px) calc(18px + var(--bf-tilt-x-n, 0) * 2px) 44px
+      color-mix(in oklab, var(--shadow-color) 56%, transparent);
+    transition:
+      transform 90ms ease-out,
+      box-shadow 90ms ease-out,
+      height 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity var(--motion-normal) var(--ease-standard);
+  }
+
+  .bf-audio-artwork[data-hovering="true"] .bf-audio-art-sheen {
+    opacity: 1;
+  }
 }
 
 .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
@@ -3515,7 +3557,6 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 
 /* Stage transitions for live customization */
 .bf-audio-stage .bf-audio-card,
-.bf-audio-stage .bf-audio-artwork,
 .bf-audio-stage .bf-audio-info,
 .bf-audio-stage .bf-audio-title,
 .bf-audio-stage .bf-audio-backdrop,
@@ -3528,6 +3569,17 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     width 240ms var(--ease-standard),
     height 240ms var(--ease-standard),
     font-size 200ms var(--ease-standard);
+}
+
+.bf-audio-stage .bf-audio-artwork {
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 240ms var(--ease-standard),
+    background-color 240ms var(--ease-standard),
+    opacity 240ms var(--ease-standard),
+    width 240ms var(--ease-standard),
+    height 240ms var(--ease-standard);
 }
 
 /* Vertical alignment */
@@ -4218,6 +4270,16 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   .bf-transport-bottom,
   .bf-customizer-tab,
   .bf-customizer-preset {
+    transition: none;
+  }
+
+  .bf-audio-stage .bf-audio-artwork[data-hovering="true"],
+  .bf-audio-artwork[data-hovering="true"] {
+    transform: none;
+  }
+
+  .bf-audio-art-sheen {
+    display: none;
     transition: none;
   }
 

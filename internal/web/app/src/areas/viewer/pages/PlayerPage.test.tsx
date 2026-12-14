@@ -3488,6 +3488,72 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("holds the previous quality badge while advancing until the next playback-info settles", async () => {
+    const flac16 = {
+      codec: "flac",
+      bitDepth: 16,
+      sampleRate: 44100,
+      lossless: true,
+      delivery: "direct",
+    };
+    const mp3 = {
+      codec: "mp3",
+      sampleRate: 44100,
+      lossless: false,
+      delivery: "direct",
+    };
+    const stream = { kind: "direct" as const, url: "/a.flac", mimeType: "audio/flac" };
+    states["media-alpha"] = playerState({
+      phase: "playing",
+      mediaID: "media-alpha",
+      stream,
+      info: {
+        mediaClass: "audio",
+        audioQuality: flac16,
+        streams: [stream],
+      } as PlayerState["info"],
+    });
+    const rerender = renderAdvance();
+    const stage = await advanceFromFirstTrack();
+
+    // While media-next is still loading (advancing = infoPending && audioStageUp),
+    // the previous quality badge stays mounted and steady instead of dropping to null.
+    const badgeWhileAdvancing = stage.querySelector(".bf-audio-quality");
+    expect(badgeWhileAdvancing).not.toBeNull();
+    expect(badgeWhileAdvancing).toHaveTextContent("FLAC");
+
+    // Settling on the same format keeps the exact same .bf-audio-quality node.
+    states["media-next"] = playerState({
+      phase: "playing",
+      mediaID: "media-next",
+      stream,
+      info: {
+        mediaClass: "audio",
+        audioQuality: { ...flac16 },
+        streams: [stream],
+      } as PlayerState["info"],
+    });
+    rerender();
+    expect(stage.querySelector(".bf-audio-quality")).toBe(badgeWhileAdvancing);
+
+    // Settling on a different format updates and re-keys the badge.
+    states["media-next"] = playerState({
+      phase: "playing",
+      mediaID: "media-next",
+      stream,
+      info: {
+        mediaClass: "audio",
+        audioQuality: mp3,
+        streams: [stream],
+      } as PlayerState["info"],
+    });
+    rerender();
+    const changedBadge = stage.querySelector(".bf-audio-quality");
+    expect(changedBadge).not.toBeNull();
+    expect(changedBadge).not.toBe(badgeWhileAdvancing);
+    expect(changedBadge).toHaveTextContent("MP3");
+  });
+
   it("swaps when the next item starts playing before its media read answers", async () => {
     const rerender = renderAdvance();
     const stage = await advanceFromFirstTrack();

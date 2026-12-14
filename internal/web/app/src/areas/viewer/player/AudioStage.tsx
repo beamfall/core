@@ -2,6 +2,7 @@ import { Music } from "lucide-react";
 import {
   type CSSProperties,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
   useRef,
@@ -103,17 +104,53 @@ export function AudioStage({
   const reducedMotion = usePrefersReducedMotion();
   const motion = motionForChange(changeKey, useTrackChangeMotion(), reducedMotion);
   const cardRef = useRef<HTMLDivElement>(null);
+  const artworkRef = useRef<HTMLDivElement>(null);
   useAmbientMotion(cardRef, ambient && ambientIdle, reducedMotion);
+
+  const handleArtworkPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || reducedMotion) return;
+    const el = artworkRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    el.style.setProperty("--bf-tilt-x", `${((0.5 - ny) * 14).toFixed(2)}deg`);
+    el.style.setProperty("--bf-tilt-y", `${((nx - 0.5) * 14).toFixed(2)}deg`);
+    el.style.setProperty("--bf-tilt-x-n", ((0.5 - ny) * 7).toFixed(2));
+    el.style.setProperty("--bf-tilt-y-n", ((nx - 0.5) * 7).toFixed(2));
+    el.style.setProperty("--bf-glint-x", `${(nx * 100).toFixed(1)}%`);
+    el.style.setProperty("--bf-glint-y", `${(ny * 100).toFixed(1)}%`);
+    el.setAttribute("data-hovering", "true");
+  };
+
+  const handleArtworkPointerLeave = () => {
+    const el = artworkRef.current;
+    if (!el) return;
+    el.removeAttribute("data-hovering");
+    el.style.removeProperty("--bf-tilt-x");
+    el.style.removeProperty("--bf-tilt-y");
+    el.style.removeProperty("--bf-tilt-x-n");
+    el.style.removeProperty("--bf-tilt-y-n");
+    el.style.removeProperty("--bf-glint-x");
+    el.style.removeProperty("--bf-glint-y");
+  };
 
   const position = queuePosition ?? "";
   const queueProgress = resolveQueueProgress(position, queueIndex, queueTotal);
+  const interactiveSegments = Boolean(
+    queueProgress &&
+      queueProgress.total <= 24 &&
+      queueItems &&
+      onPickQueueItem &&
+      queueItems.length === queueProgress.total,
+  );
   const peopleKey = creditGroupKey(people);
   const collectionsKey = creditGroupKey(collections);
   const othersKey = creditGroupKey(others);
 
-  // Key counter, artist, album/categories and title independently so unchanged
+  // Key artist, album/categories and title independently so unchanged
   // Artist and Album lines stay rock-steady across tracks in the same album.
-  const positionLayers = useLayers(position, position, META_LEAVE_MS, undefined, 1);
   const peopleLayers = useLayers(peopleKey, people, META_LEAVE_MS, undefined, 1);
   const collectionsLayers = useLayers(collectionsKey, collections, META_LEAVE_MS, undefined, 1);
   const othersLayers = useLayers(othersKey, others, META_LEAVE_MS, undefined, 1);
@@ -157,26 +194,31 @@ export function AudioStage({
       </div>
       <div ref={cardRef} className={`bf-audio-card${lyrics ? " has-lyrics" : ""}`}>
         {look.showArtwork && (
-          <div className="bf-audio-artwork" data-art={motion.art}>
+          <div
+            ref={artworkRef}
+            className="bf-audio-artwork"
+            data-art={motion.art}
+            onPointerMove={handleArtworkPointerMove}
+            onPointerLeave={handleArtworkPointerLeave}
+          >
             <ArtworkLayers url={art} leaveMs={ART_LEAVE_MS} onError={setFailedURL} placeholder />
+            <span className="bf-audio-art-sheen" aria-hidden="true" />
           </div>
         )}
         <div className="bf-audio-info">
           {/* One polite region: each incoming item is announced once, as whole
             words; leaving words and per-letter pieces are hidden from it. */}
           <div className="bf-audio-meta" data-words={motion.words} aria-live="polite">
-            {look.showQueueProgress && (position || positionLayers.length > 0 || queueProgress) && (
+            {look.showQueueProgress && (position || queueProgress) && (
               <div className="bf-audio-position-row flex items-center gap-2.5">
-                {positionLayers.length > 0 && (
-                  <MetaSlot layers={positionLayers}>
-                    {(pos) =>
-                      pos ? (
-                        <Line beat={0} className="bf-audio-position">
-                          {pos}
-                        </Line>
-                      ) : null
-                    }
-                  </MetaSlot>
+                {position && (
+                  <Line
+                    beat={0}
+                    wrapperClassName={interactiveSegments ? "sr-only" : undefined}
+                    className={`bf-audio-position${interactiveSegments ? " sr-only" : ""}`}
+                  >
+                    {position}
+                  </Line>
                 )}
                 {queueProgress && (
                   <QueueProgressBar
@@ -258,11 +300,7 @@ export function AudioStage({
               ),
             })}
           </div>
-          {children && (
-            <div key={changeKey} className="bf-audio-details">
-              {children}
-            </div>
-          )}
+          {children && <div className="bf-audio-details">{children}</div>}
         </div>
         {lyrics && <div className="bf-audio-lyrics">{lyrics}</div>}
       </div>
@@ -440,19 +478,22 @@ function MetaSlot<T>({
 function Line({
   beat,
   className,
+  wrapperClassName,
   spoken,
   to,
   children,
 }: {
   beat: number;
   className: string;
+  wrapperClassName?: string;
   spoken?: string;
   to?: string;
   children: ReactNode;
 }) {
+  const lineClass = wrapperClassName ? `bf-audio-line ${wrapperClassName}` : "bf-audio-line";
   if (to) {
     return (
-      <div className="bf-audio-line" style={{ "--bf-line": beat } as CSSProperties}>
+      <div className={lineClass} style={{ "--bf-line": beat } as CSSProperties}>
         <p className={className}>
           <Link to={to} className="bf-audio-link" aria-label={spoken}>
             <span aria-hidden={spoken ? true : undefined}>{children}</span>
@@ -462,7 +503,7 @@ function Line({
     );
   }
   return (
-    <div className="bf-audio-line" style={{ "--bf-line": beat } as CSSProperties}>
+    <div className={lineClass} style={{ "--bf-line": beat } as CSSProperties}>
       {spoken && <span className="sr-only">{spoken}</span>}
       <p className={className} aria-hidden={spoken ? true : undefined}>
         {children}

@@ -67,7 +67,7 @@ export function NowPlayingDetails({
   return (
     <>
       {showQuality && (
-        <p className="bf-audio-quality">
+        <p key={label} className="bf-audio-quality">
           <span className="sr-only">{t("nowPlayingQuality", { quality: label })}</span>
           <span aria-hidden="true">{label}</span>
         </p>
