@@ -16,9 +16,9 @@ import (
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	archive "github.com/beamfall/plugin-archive"
 	tagFolderPlugin "github.com/beamfall/plugin-audiobook"
 	enrichment "github.com/beamfall/plugin-enrichment"
-	familyarchive "github.com/beamfall/plugin-familyarchive"
 	filmtv "github.com/beamfall/plugin-filmtv"
 	karaoke "github.com/beamfall/plugin-karaoke"
 	music "github.com/beamfall/plugin-music"
@@ -86,8 +86,8 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 		}
 		addBookPackResolvers(&hooks)
 	}
-	if active[familyarchive.PluginID] {
-		hooks.Parsers[familyarchive.PluginID] = familyarchive.New()
+	if active[archive.PluginID] {
+		hooks.Parsers[archive.PluginID] = archive.New()
 	}
 	if active[karaoke.PluginID] {
 		hooks.Parsers[karaoke.PluginID] = karaoke.New()

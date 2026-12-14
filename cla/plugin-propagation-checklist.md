@@ -18,7 +18,7 @@ Initial target set:
 - beamfall-plugin-sdk
 - beamfall-plugin-audiobook
 - beamfall-plugin-enrichment
-- beamfall-plugin-familyarchive
+- beamfall-plugin-archive
 - beamfall-plugin-filmtv
 - beamfall-plugin-music
 - beamfall-plugin-photos

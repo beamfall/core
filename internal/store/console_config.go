@@ -806,6 +806,7 @@ const (
 )
 
 func pluginScopedConfigPrefix(pluginID string, scope PluginConfigScope, scopeID string) (string, error) {
+	pluginID = CanonicalPluginID(pluginID)
 	if !pluginConfigKeyPartPattern.MatchString(pluginID) {
 		return "", ValidationError("pluginID must be a lowercase slug")
 	}
@@ -844,6 +845,7 @@ func pluginScopedConfigKey(pluginID string, scope PluginConfigScope, scopeID, na
 // PluginConfigValues reads the persisted server-scoped non-secret config values
 // for one plugin. Scoped overrides use dotted sub-prefixes and are excluded.
 func (s *Store) PluginConfigValues(ctx context.Context, pluginID string) (map[string]string, error) {
+	pluginID = CanonicalPluginID(pluginID)
 	if !pluginConfigKeyPartPattern.MatchString(pluginID) {
 		return nil, ValidationError("pluginID must be a lowercase slug")
 	}
@@ -884,6 +886,7 @@ func (s *Store) PluginScopedConfigValues(ctx context.Context, pluginID string, s
 // EffectivePluginConfigValues partitions persisted config rows for pluginID into
 // server, optional library, and optional profile override maps in one read.
 func (s *Store) EffectivePluginConfigValues(ctx context.Context, pluginID, libraryID, profileID string) (serverVals, libraryVals, profileVals map[string]string, err error) {
+	pluginID = CanonicalPluginID(pluginID)
 	if !pluginConfigKeyPartPattern.MatchString(pluginID) {
 		return nil, nil, nil, ValidationError("pluginID must be a lowercase slug")
 	}
@@ -1048,6 +1051,7 @@ func (s *Store) clearServerConfigValues(ctx context.Context, keys []string) erro
 // active = 0 deactivates it. The caller resolves which plugins exist from the
 // registry; this only reports the Console's override.
 func (s *Store) PluginActivation(ctx context.Context, pluginID string) (bool, error) {
+	pluginID = CanonicalPluginID(pluginID)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -1101,13 +1105,20 @@ func (s *Store) PluginActivations(ctx context.Context) (map[string]bool, error) 
 	}
 	defer rows.Close()
 	out := map[string]bool{}
+	hasCanonical := map[string]bool{}
 	for rows.Next() {
 		var id string
 		var active int
 		if err := rows.Scan(&id, &active); err != nil {
 			return nil, err
 		}
-		out[id] = active != 0
+		canonical := CanonicalPluginID(id)
+		if canonical == id {
+			out[canonical] = active != 0
+			hasCanonical[canonical] = true
+		} else if !hasCanonical[canonical] {
+			out[canonical] = active != 0
+		}
 	}
 	return out, rows.Err()
 }
@@ -1116,6 +1127,7 @@ func (s *Store) PluginActivations(ctx context.Context) (map[string]bool, error) 
 // plugin. Membership validation (is this a real plugin?) belongs to the caller,
 // which holds the registry; the store only persists the override.
 func (s *Store) SetPluginActivation(ctx context.Context, pluginID string, active bool, now time.Time) error {
+	pluginID = CanonicalPluginID(pluginID)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {

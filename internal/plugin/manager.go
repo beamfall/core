@@ -628,7 +628,7 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 		}
 		for j := range avail.Entries {
 			candidate := avail.Entries[j]
-			if candidate.PluginID != pluginID {
+			if candidate.PluginID != pluginID && CanonicalID(ID(candidate.PluginID)) != CanonicalID(ID(pluginID)) {
 				continue
 			}
 			if version != "" && candidate.Version != version {
@@ -637,7 +637,9 @@ func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts C
 			chosenSrc = &src
 			entryCopy := cloneCatalogEntry(&candidate)
 			chosenEntry = entryCopy
-			break
+			if candidate.PluginID == pluginID {
+				break
+			}
 		}
 		if chosenEntry != nil {
 			break

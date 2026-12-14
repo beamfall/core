@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A self-hosted media server for everything you own, in one Go binary.</strong><br>
-  Films and shows, music, podcasts, audiobooks, photos, family archives, and karaoke,
+  Films and shows, music, podcasts, audiobooks, photos, archives, and karaoke,
   streamed to any browser, with no account, no cloud, and no telemetry.
 </p>
 
@@ -43,7 +43,7 @@
 | | |
 |---|---|
 | **Playback that adapts** | Direct play when the device can handle the file. Otherwise Core remuxes or transcodes to HLS, using Intel Quick Sync, VA-API, NVIDIA NVENC, or Apple VideoToolbox when present, and tone-maps HDR for SDR screens when the FFmpeg build supports it and tone mapping is on in the Console (Dolby Vision profile 5 is refused). |
-| **Seven library types** | Film and TV, music, podcasts, audiobooks, photos, family archive, and karaoke (MP3+G with CD+G rendering, and timed LRC lyrics). Activate only the ones you need. |
+| **Seven library types** | Film and TV, music, podcasts, audiobooks, photos, archive, and karaoke (MP3+G with CD+G rendering, and timed LRC lyrics). Activate only the ones you need. |
 | **Bring your history** | Importers for Plex, Emby, Jellyfin, Trakt, and NFO sidecars; Last.fm, ListenBrainz, and Navidrome; OPML, Overcast, and AntennaPod; Audiobookshelf; and Immich. |
 | **Watch comfortably** | Intro, recap, and credits skip detection; trickplay scrubbing previews; styled ASS subtitles rendered with libass; preferred audio and subtitle languages per Profile; Chromecast from Chromium browsers over HTTPS. |
 | **A household of Profiles** | Each Profile has its own library access, content-rating ceilings, stream limit, and transcode permission, all enforced by the server. A PIN guards restricted content. |

@@ -30,7 +30,7 @@ type PluginWorkerStateEntry struct {
 }
 
 func validatePluginWorkerStateKey(pluginID, key string) (string, string, error) {
-	pid := strings.TrimSpace(pluginID)
+	pid := CanonicalPluginID(strings.TrimSpace(pluginID))
 	k := strings.TrimSpace(key)
 	if !pluginConfigKeyPartPattern.MatchString(pid) {
 		return "", "", ValidationError("pluginID must be a lowercase slug")
@@ -141,7 +141,7 @@ func (s *Store) DeletePluginWorkerState(ctx context.Context, pluginID, key strin
 
 // ListPluginWorkerState lists plugin-scoped state entries ordered newest first.
 func (s *Store) ListPluginWorkerState(ctx context.Context, pluginID, prefix string, limit int) ([]PluginWorkerStateEntry, error) {
-	pid := strings.TrimSpace(pluginID)
+	pid := CanonicalPluginID(strings.TrimSpace(pluginID))
 	if !pluginConfigKeyPartPattern.MatchString(pid) {
 		return nil, ValidationError("pluginID must be a lowercase slug")
 	}

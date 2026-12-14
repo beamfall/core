@@ -97,7 +97,7 @@ func TestCatalogConsumerRequestIsConstantAndIdentifierFree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := signedCatalog(t, private, 1, "familyarchive")
+	raw := signedCatalog(t, private, 1, "photos")
 	consumer := NewCatalogConsumer(filepath.Join(t.TempDir(), "catalog.json"), PluginTrustRoots{
 		Registries: map[string]RegistryTrustRoot{"test": {PublicKey: public}},
 	})
@@ -108,13 +108,13 @@ func TestCatalogConsumerRequestIsConstantAndIdentifierFree(t *testing.T) {
 		}
 		header, _ := json.Marshal(req.Header)
 		request := req.Method + " " + req.URL.String() + " " + string(header) + string(body)
-		if req.URL.String() != CatalogURL || req.URL.RawQuery != "" || strings.Contains(request, "familyarchive") {
+		if req.URL.String() != CatalogURL || req.URL.RawQuery != "" || strings.Contains(request, "photos") {
 			t.Fatalf("request disclosed state or changed URL: %q", request)
 		}
 		return catalogResponse(raw), nil
 	})}
 
-	got, err := consumer.Check(context.Background(), []ID{"familyarchive"})
+	got, err := consumer.Check(context.Background(), []ID{"photos"})
 	if err != nil || len(got.Entries) != 1 {
 		t.Fatalf("Check = %#v, %v", got, err)
 	}

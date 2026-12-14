@@ -16,10 +16,16 @@ func allowedPluginIDLiteral(path, value string) bool {
 	case "internal/app/app.go", "internal/store/store.go":
 		// "adult" is ProfileKind policy vocabulary in core, not a plugin id.
 		return value == "adult"
+	case "internal/backup/set_fs.go":
+		// "archive" is backup archive stage vocabulary in core, not a plugin id.
+		return value == "archive"
+	case "internal/plugin/plugin.go", "internal/store/plugin_alias.go":
+		// Legacy upgrade alias mapping "familyarchive" -> "archive" (plugin-archive v0.2.0).
+		return value == "familyarchive" || value == "archive"
 	case "internal/conformance/exemptions.go":
-		// This definition must spell the ProfileKind policy literal it exempts;
+		// This definition must spell the policy/alias literals it exempts;
 		// self-allowing keeps the firewall's own source from tripping the scan.
-		return value == "adult"
+		return value == "adult" || value == "familyarchive" || value == "archive"
 	default:
 		return false
 	}

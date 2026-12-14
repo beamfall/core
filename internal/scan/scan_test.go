@@ -1646,13 +1646,13 @@ func (ordinalParser) PartMarkerTitle(path string, _ ParseProbe) string {
 	return stem
 }
 
-type familyArchiveParser struct{}
+type archiveParser struct{}
 
-func (familyArchiveParser) Parse(string, ParseProbe) (ParsedMedia, bool) {
+func (archiveParser) Parse(string, ParseProbe) (ParsedMedia, bool) {
 	return ParsedMedia{Title: "First Steps", Class: "home-video", Year: 2017}, true
 }
 
-func (familyArchiveParser) ParseTypedMediaFields(_ string, _ ParseProbe) []ParsedField {
+func (archiveParser) ParseTypedMediaFields(_ string, _ ParseProbe) []ParsedField {
 	return []ParsedField{
 		{Name: "source-folder", Text: "Summer Picnic"},
 		{Name: "sidecar-title", Text: "First Steps"},
@@ -1898,17 +1898,17 @@ func TestScanPersistsParsedStructuralFieldsOffline(t *testing.T) {
 	assertProvenance(mediaByPath[filmPath], "year", store.MutationSourceOperator)
 }
 
-func TestScanFamilyArchiveLibraryPersistsLocalHintsAndReachesManualQueuePath(t *testing.T) {
+func TestScanArchiveLibraryPersistsLocalHintsAndReachesManualQueuePath(t *testing.T) {
 	root := t.TempDir()
-	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("family archive bytes"))
+	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("archive bytes"))
 	st := storetest.Open(t)
-	library, err := st.CreateLibrary(context.Background(), "Family Archive", false, "familyarchive", "profile-default")
+	library, err := st.CreateLibrary(context.Background(), "Archive", false, "archive", "profile-default")
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
 	identifier := &recordingIdentifier{}
 
-	result, err := Scan(context.Background(), st, nil, nil, map[string]FilenameParser{"familyarchive": familyArchiveParser{}}, nil, identifier, Request{
+	result, err := Scan(context.Background(), st, nil, nil, map[string]FilenameParser{"archive": archiveParser{}}, nil, identifier, Request{
 		LibraryID: library.ID,
 		Root:      root,
 	})
@@ -1949,7 +1949,7 @@ func TestScanFamilyArchiveLibraryPersistsLocalHintsAndReachesManualQueuePath(t *
 	if field := got["capture-date"]; field.Type != store.EntityFieldDate || field.Date.Format("2006-01-02") != "2017-08-19" {
 		t.Fatalf("capture-date field = %#v, want date 2017-08-19", field)
 	}
-	if identifier.calls != 1 || identifier.pluginID != "familyarchive" || identifier.mediaID != media.ID {
+	if identifier.calls != 1 || identifier.pluginID != "archive" || identifier.mediaID != media.ID {
 		t.Fatalf("identifier = calls:%d plugin:%q media:%q", identifier.calls, identifier.pluginID, identifier.mediaID)
 	}
 	if identifier.parsed.Title != "First Steps" || identifier.parsed.Class != "home-video" {

@@ -170,7 +170,7 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 		}
 		return h.associateImportUnmatchedRecord(ctx, scope, mediaID, recordID, importRunID)
 	}
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	scraperID := trimmedVariable(req, "scraperID")
 	candidateID := trimmedVariable(req, "candidateID")
 	if mediaID == "" || pluginID == "" || scraperID == "" || candidateID == "" {
@@ -608,7 +608,7 @@ type FixMatchCandidateInfo struct {
 // Library gated on mediaID exactly like identifySearch — a hidden item's
 // fingerprints must not seed an outbound query.
 func (h *Handler) fixMatchCandidates(ctx context.Context, scope auth.Scope, req request) ([]FixMatchCandidateInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	scraperID := trimmedVariable(req, "scraperID")
 	mediaID := trimmedVariable(req, "mediaID")
 	query, err := boundedSearchQuery(stringVar(req, "query"))
@@ -666,7 +666,7 @@ func (h *Handler) fixMatchChildren(ctx context.Context, scope auth.Scope, req re
 	if level != nil {
 		levelNumber = *level
 	}
-	rows, err := h.identify.ListChildren(ctx, trimmedVariable(req, "pluginID"), trimmedVariable(req, "scraperID"), candidateID, levelNumber, parentKey)
+	rows, err := h.identify.ListChildren(ctx, pluginIDVariable(req), trimmedVariable(req, "scraperID"), candidateID, levelNumber, parentKey)
 	return rows, fixMatchChildError(err)
 }
 
@@ -760,7 +760,7 @@ func candidateReason(decision identify.MatchDecision, soleTop bool) string {
 // then flows through the same preview-then-apply path as a searched one. Read-
 // only and reveal-gated on the optional mediaID like identifySearch.
 func (h *Handler) identifyLookup(ctx context.Context, scope auth.Scope, req request) (IdentifyCandidate, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	scraperID := trimmedVariable(req, "scraperID")
 	candidateID := trimmedVariable(req, "candidateID")
 	mediaID := trimmedVariable(req, "mediaID")
@@ -805,7 +805,7 @@ type FixMatchFieldDiff struct {
 // happens. Manager-gated and reveal-and-Library filtered like fixMatch itself.
 func (h *Handler) fixMatchPreview(ctx context.Context, scope auth.Scope, req request) ([]FixMatchFieldDiff, error) {
 	mediaID := trimmedVariable(req, "mediaID")
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	scraperID := trimmedVariable(req, "scraperID")
 	candidateID := trimmedVariable(req, "candidateID")
 	if mediaID == "" || pluginID == "" || scraperID == "" || candidateID == "" {
@@ -1061,7 +1061,7 @@ type fixMatchPlanIntent struct {
 func fixMatchPlanIntentFrom(req request) (fixMatchPlanIntent, error) {
 	intent := fixMatchPlanIntent{
 		MediaID:     trimmedVariable(req, "mediaID"),
-		PluginID:    trimmedVariable(req, "pluginID"),
+		PluginID:    pluginIDVariable(req),
 		ScraperID:   trimmedVariable(req, "scraperID"),
 		CandidateID: trimmedVariable(req, "candidateID"),
 	}

@@ -199,7 +199,9 @@ func validateRegistryEndpointURL(raw string) (string, error) {
 func filterCatalog(index catalogindex.Index, installed []ID, stale bool) CatalogAvailability {
 	ids := make(map[string]struct{}, len(installed))
 	for _, id := range installed {
-		ids[string(id)] = struct{}{}
+		for _, alias := range IDAliases(id) {
+			ids[string(alias)] = struct{}{}
+		}
 	}
 	return CatalogAvailability{Entries: catalogindex.Filter(index, ids), Stale: stale}
 }

@@ -134,7 +134,7 @@ func (h *Handler) pluginSurfaceQuery(ctx context.Context, scope auth.Scope, req 
 	if h.pluginSurfaceService == nil {
 		return pluginsurface.QueryResponse{}, clientError("plugin surfaces unavailable")
 	}
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	surfaceID := trimmedVariable(req, "surfaceID")
 	if pluginID == "" || surfaceID == "" {
 		return pluginsurface.QueryResponse{}, clientError("pluginID and surfaceID are required")
@@ -177,7 +177,7 @@ func (h *Handler) invokePluginSurfaceAction(ctx context.Context, scope auth.Scop
 	if h.pluginSurfaceService == nil {
 		return pluginsurface.ActionResponse{}, clientError("plugin surfaces unavailable")
 	}
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	surfaceID := trimmedVariable(req, "surfaceID")
 	actionID := trimmedVariable(req, "actionID")
 	if pluginID == "" || surfaceID == "" || actionID == "" {

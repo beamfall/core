@@ -351,6 +351,9 @@ func (s *Store) migrateAndSeed(ctx context.Context, opts Options, logger *slog.L
 	if catalogApplied+eventsApplied > 0 {
 		logger.InfoContext(ctx, "applied migrations", "catalog", catalogApplied, "events", eventsApplied)
 	}
+	if err := migrateLegacyPluginIDs(ctx, s.catalogW, s.now().UTC()); err != nil {
+		return err
+	}
 	if profile := opts.resolvedSeedProfile(); profile != "" {
 		if err := s.seedData(ctx, profile); err != nil {
 			return err
@@ -1666,7 +1669,8 @@ func scanLibrary(rows *sql.Rows, extra ...any) (Library, error) {
 		return Library{}, err
 	}
 	if plugin.Valid {
-		library.PluginID = &plugin.String
+		canonical := CanonicalPluginID(plugin.String)
+		library.PluginID = &canonical
 	}
 	library.IsRestricted = restricted != 0
 	library.PreviewClips = previewClips != 0

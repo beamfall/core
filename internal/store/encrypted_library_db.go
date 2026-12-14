@@ -422,7 +422,10 @@ func migrateEncryptedLibrary(ctx context.Context, logger *slog.Logger, db *sql.D
 		func(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, backupDir string) error {
 			return backupEncryptedLibraryCiphertext(ctx, logger, ciphertextPath, name, backupDir)
 		})
-	return err
+	if err != nil {
+		return err
+	}
+	return migrateLegacyEncryptedLibraryPluginIDs(ctx, db)
 }
 
 func backupEncryptedLibraryCiphertext(ctx context.Context, logger *slog.Logger, ciphertextPath, name, backupDir string) error {

@@ -18,6 +18,7 @@ func TestCoreHasNoFirstPartyPluginIDStringLiterals(t *testing.T) {
 		"podcasts":      true,
 		"photos":        true,
 		"audiobook":     true,
+		"archive":       true,
 		"familyarchive": true,
 		"enrichment":    true,
 	}
