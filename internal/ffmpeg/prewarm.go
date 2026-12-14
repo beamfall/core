@@ -4,12 +4,20 @@ import (
 	"context"
 )
 
-var (
-	prewarmIdentityKey    = currentFFmpegIdentityKey
-	prewarmProbeDevice    = ProbeDeviceDecode
-	prewarmProbeToneMap   = ProbeToneMap
-	prewarmProbeSDRDecode = ProbeSDRDeviceDecode
-)
+type prewarmHooks struct {
+	identityKey    func(context.Context) (string, error)
+	probeDevice    func(context.Context, DeviceDecodeOptions) ToneMapProbe
+	probeToneMap   func(context.Context, ToneMapOptions) ToneMapProbe
+	probeSDRDecode func(context.Context, HWAccel, string) HWAccelStatus
+	onDone         func()
+}
+
+var defaultPrewarmHooks = prewarmHooks{
+	identityKey:    currentFFmpegIdentityKey,
+	probeDevice:    ProbeDeviceDecode,
+	probeToneMap:   ProbeToneMap,
+	probeSDRDecode: ProbeSDRDeviceDecode,
+}
 
 // PrewarmHardwareProbes populates the in-memory tone-map and device-decode
 // capability caches asynchronously after startup so the first live playback
@@ -19,31 +27,43 @@ func PrewarmHardwareProbes(ctx context.Context, hw HardwareEncode, policy Encode
 	if !ToneMapEnabled() || policy.SoftwareOnly || hw.Accel == "" {
 		return
 	}
+	// Snapshot hooks before launching the goroutine so tests restoring
+	// defaultPrewarmHooks in t.Cleanup never race with background probes.
+	hooks := defaultPrewarmHooks
 	go func() {
+		if hooks.onDone != nil {
+			defer hooks.onDone()
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		identity, err := prewarmIdentityKey(ctx)
+		identity, err := hooks.identityKey(ctx)
 		if err != nil || ctx.Err() != nil {
 			return
 		}
 		if hw.Accel == HWAccelVAAPI || hw.Accel == HWAccelQSV {
-			prewarmDeviceDecode(ctx, hw.Accel, TransferClassPQ, identity)
-			prewarmDeviceDecode(ctx, hw.Accel, TransferClassHLG, identity)
+			prewarmDeviceDecode(ctx, hooks.probeDevice, hw.Accel, TransferClassPQ, identity)
+			prewarmDeviceDecode(ctx, hooks.probeDevice, hw.Accel, TransferClassHLG, identity)
 		}
-		prewarmToneMap(ctx, hw.Accel, TransferClassPQ, identity)
-		prewarmToneMap(ctx, hw.Accel, TransferClassHLG, identity)
-		prewarmSDRDecode(ctx, hw.Accel, "h264", identity)
-		prewarmSDRDecode(ctx, hw.Accel, "hevc", identity)
-		prewarmSDRDecode(ctx, hw.Accel, "av1", identity)
+		prewarmToneMap(ctx, hooks.probeToneMap, hw.Accel, TransferClassPQ, identity)
+		prewarmToneMap(ctx, hooks.probeToneMap, hw.Accel, TransferClassHLG, identity)
+		prewarmSDRDecode(ctx, hooks.probeSDRDecode, hw.Accel, "h264", identity)
+		prewarmSDRDecode(ctx, hooks.probeSDRDecode, hw.Accel, "hevc", identity)
+		prewarmSDRDecode(ctx, hooks.probeSDRDecode, hw.Accel, "av1", identity)
 	}()
 }
 
-func prewarmDeviceDecode(ctx context.Context, backend HWAccel, class TransferClass, identity string) {
+func prewarmDeviceDecode(
+	ctx context.Context,
+	probe func(context.Context, DeviceDecodeOptions) ToneMapProbe,
+	backend HWAccel,
+	class TransferClass,
+	identity string,
+) {
 	if ctx.Err() != nil {
 		return
 	}
-	verdict := prewarmProbeDevice(ctx, DeviceDecodeOptions{
+	verdict := probe(ctx, DeviceDecodeOptions{
 		ToneMapOptions: ToneMapOptions{Backend: backend, Class: class},
 	})
 	if ctx.Err() != nil {
@@ -60,11 +80,17 @@ func prewarmDeviceDecode(ctx context.Context, backend HWAccel, class TransferCla
 	_, _ = entry.wait(ctx, func() (ToneMapProbe, error) { return verdict, nil })
 }
 
-func prewarmToneMap(ctx context.Context, backend HWAccel, class TransferClass, identity string) {
+func prewarmToneMap(
+	ctx context.Context,
+	probe func(context.Context, ToneMapOptions) ToneMapProbe,
+	backend HWAccel,
+	class TransferClass,
+	identity string,
+) {
 	if ctx.Err() != nil {
 		return
 	}
-	verdict := prewarmProbeToneMap(ctx, ToneMapOptions{Backend: backend, Class: class})
+	verdict := probe(ctx, ToneMapOptions{Backend: backend, Class: class})
 	if ctx.Err() != nil {
 		return
 	}
@@ -72,11 +98,16 @@ func prewarmToneMap(ctx context.Context, backend HWAccel, class TransferClass, i
 	_, _ = entry.wait(ctx, func() (ToneMapProbe, error) { return verdict, nil })
 }
 
-func prewarmSDRDecode(ctx context.Context, backend HWAccel, codec, identity string) {
+func prewarmSDRDecode(
+	ctx context.Context,
+	probe func(context.Context, HWAccel, string) HWAccelStatus,
+	backend HWAccel,
+	codec, identity string,
+) {
 	if ctx.Err() != nil {
 		return
 	}
-	status := prewarmProbeSDRDecode(ctx, backend, codec)
+	status := probe(ctx, backend, codec)
 	if ctx.Err() != nil {
 		return
 	}

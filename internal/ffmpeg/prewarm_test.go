@@ -35,50 +35,42 @@ func TestEncodeThreadsForCPU(t *testing.T) {
 }
 
 func TestPrewarmHardwareProbesIncludesHLG(t *testing.T) {
-	origID := prewarmIdentityKey
-	origDevice := prewarmProbeDevice
-	origTone := prewarmProbeToneMap
-	origSDR := prewarmProbeSDRDecode
+	orig := defaultPrewarmHooks
 	t.Cleanup(func() {
-		prewarmIdentityKey = origID
-		prewarmProbeDevice = origDevice
-		prewarmProbeToneMap = origTone
-		prewarmProbeSDRDecode = origSDR
+		defaultPrewarmHooks = orig
 	})
 
 	var mu sync.Mutex
 	var deviceClasses []TransferClass
 	var toneClasses []TransferClass
+	var sdrCodecs []string
 	done := make(chan struct{})
-	signalDone := func() {
-		if len(deviceClasses) >= 2 && len(toneClasses) >= 2 {
-			select {
-			case <-done:
-			default:
-				close(done)
-			}
-		}
-	}
 
-	prewarmIdentityKey = func(context.Context) (string, error) {
-		return "test-prewarm-identity", nil
-	}
-	prewarmProbeDevice = func(_ context.Context, opts DeviceDecodeOptions) ToneMapProbe {
-		mu.Lock()
-		deviceClasses = append(deviceClasses, opts.Class)
-		signalDone()
-		mu.Unlock()
-		return ToneMapProbe{Status: ToneMapWorking}
-	}
-	prewarmProbeToneMap = func(_ context.Context, opts ToneMapOptions) ToneMapProbe {
-		mu.Lock()
-		toneClasses = append(toneClasses, opts.Class)
-		signalDone()
-		mu.Unlock()
-		return ToneMapProbe{Status: ToneMapWorking}
-	}
-	prewarmProbeSDRDecode = func(_ context.Context, _ HWAccel, _ string) HWAccelStatus {
-		return HWAccelWorking
+	defaultPrewarmHooks = prewarmHooks{
+		identityKey: func(context.Context) (string, error) {
+			return "test-prewarm-identity", nil
+		},
+		probeDevice: func(_ context.Context, opts DeviceDecodeOptions) ToneMapProbe {
+			mu.Lock()
+			deviceClasses = append(deviceClasses, opts.Class)
+			mu.Unlock()
+			return ToneMapProbe{Status: ToneMapWorking}
+		},
+		probeToneMap: func(_ context.Context, opts ToneMapOptions) ToneMapProbe {
+			mu.Lock()
+			toneClasses = append(toneClasses, opts.Class)
+			mu.Unlock()
+			return ToneMapProbe{Status: ToneMapWorking}
+		},
+		probeSDRDecode: func(_ context.Context, _ HWAccel, codec string) HWAccelStatus {
+			mu.Lock()
+			sdrCodecs = append(sdrCodecs, codec)
+			mu.Unlock()
+			return HWAccelWorking
+		},
+		onDone: func() {
+			close(done)
+		},
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -88,7 +80,9 @@ func TestPrewarmHardwareProbesIncludesHLG(t *testing.T) {
 	select {
 	case <-done:
 	case <-ctx.Done():
-		t.Fatalf("timed out waiting for prewarm probes: device=%v tone=%v", deviceClasses, toneClasses)
+		mu.Lock()
+		defer mu.Unlock()
+		t.Fatalf("timed out waiting for prewarm probes: device=%v tone=%v sdr=%v", deviceClasses, toneClasses, sdrCodecs)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -97,5 +91,10 @@ func TestPrewarmHardwareProbesIncludesHLG(t *testing.T) {
 	}
 	if !slices.Contains(toneClasses, TransferClassPQ) || !slices.Contains(toneClasses, TransferClassHLG) {
 		t.Fatalf("tone-map prewarm classes = %v, want PQ and HLG", toneClasses)
+	}
+	for _, codec := range []string{"h264", "hevc", "av1"} {
+		if !slices.Contains(sdrCodecs, codec) {
+			t.Fatalf("sdr decode prewarm codecs = %v, want %q", sdrCodecs, codec)
+		}
 	}
 }
