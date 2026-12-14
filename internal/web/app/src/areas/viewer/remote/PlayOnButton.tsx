@@ -1,6 +1,7 @@
 import { Cast } from "lucide-react";
 import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import {
   commandPlayerDisplay,
   controlSession,
@@ -62,11 +63,13 @@ export function PlayOnButton({
   mediaID,
   title,
   positionSeconds,
+  iconOnly = false,
 }: {
   mediaID: string;
   title: string;
   /** Where to start; the resume point when the item is part-watched. */
   positionSeconds?: number;
+  iconOnly?: boolean;
 }) {
   const t = useT();
   const menuID = useId();
@@ -164,21 +167,33 @@ export function PlayOnButton({
               ? status.text
               : "";
 
+  const label = t("playOn");
+  const triggerButton = (
+    <Button
+      ref={trigger}
+      variant="ghost"
+      size={iconOnly ? "icon-sm" : "lg"}
+      className={iconOnly ? undefined : "bf-detail-secondary"}
+      aria-label={t("playOnLabel", { title })}
+      title={iconOnly ? label : undefined}
+      aria-expanded={open}
+      aria-controls={menuID}
+      onClick={toggle}
+    >
+      <Cast aria-hidden />
+      {!iconOnly && label}
+    </Button>
+  );
+
   return (
     <div className="bf-play-on" onKeyDown={onKeyDown}>
-      <Button
-        ref={trigger}
-        variant="ghost"
-        size="lg"
-        className="bf-detail-secondary"
-        aria-label={t("playOnLabel", { title })}
-        aria-expanded={open}
-        aria-controls={menuID}
-        onClick={toggle}
-      >
-        <Cast aria-hidden />
-        {t("playOn")}
-      </Button>
+      {iconOnly ? (
+        <ActionTooltip label={label} disabled={open}>
+          {triggerButton}
+        </ActionTooltip>
+      ) : (
+        triggerButton
+      )}
       {open && status.kind === "idle" && (devices.length > 0 || displays.length > 0) && (
         <div id={menuID} className="bf-play-on-menu">
           {devices.length > 0 && (

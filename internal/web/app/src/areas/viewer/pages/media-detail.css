@@ -541,8 +541,8 @@
 /* Media detail reading order (CORE-2930). Scoped to the media page: the Entity
  * page shares the stage but keeps its own facts chips. Back sits inside the
  * stage, the poster tops out with the copy, the facts read as one quiet line,
- * the categories as linked text, and the actions settle into three groups:
- * playback, track pickers, then the Profile's own controls. */
+ * the categories as linked text, and the actions settle into two rows:
+ * playback with track pickers, then engagement and manager controls. */
 [data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] {
   padding-top: clamp(16px, 3vw, 32px);
 }
@@ -670,12 +670,17 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 16px;
+  gap: 12px;
   margin-top: 4px;
 }
 
 [data-register="viewer"] .bf-media-detail .bf-detail-actions {
-  gap: 4px 8px;
+  gap: 8px;
+}
+
+[data-register="viewer"] .bf-media-detail .bf-detail-tracks {
+  align-items: center;
+  gap: 8px 12px;
 }
 
 /* Resume carries the progress along its bottom edge, inside its corners. */
@@ -760,9 +765,18 @@
   [data-register="viewer"] .bf-media-detail .bf-detail-resume .bf-detail-play {
     flex: 1 1 auto;
   }
-  /* Watch together, Play on and More share one row under Play. */
+  /* Compact secondary actions share one row under Play without stretching icon buttons. */
+  [data-register="viewer"]
+    .bf-media-detail
+    .bf-detail-actions
+    > :not(.bf-detail-more, .bf-detail-resume, .bf-detail-tracks) {
+    flex: 0 0 auto;
+  }
   [data-register="viewer"] .bf-media-detail .bf-detail-actions .bf-detail-secondary {
     padding-inline: 8px;
+  }
+  [data-register="viewer"] .bf-media-detail .bf-detail-tracks {
+    flex: 1 1 100%;
   }
   [data-register="viewer"] .bf-media-detail .bf-detail-track {
     flex: 1 1 100%;

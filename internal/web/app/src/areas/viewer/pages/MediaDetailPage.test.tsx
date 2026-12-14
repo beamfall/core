@@ -972,7 +972,7 @@ describe("MediaDetailPage", () => {
     expect(filled[0]).toHaveClass("h-11");
     expect(
       screen.getByRole("button", { name: "Start Server title from the beginning" }),
-    ).toHaveClass("h-11");
+    ).toHaveClass("size-8");
   });
 
   it("offers Watch together as a ghost secondary on the home network only", async () => {
@@ -987,7 +987,7 @@ describe("MediaDetailPage", () => {
     const { container } = renderAt(["/media/m1"]);
     await act(async () => {});
     const together = screen.getByRole("button", { name: "Watch Server title together" });
-    expect(together).toHaveClass("h-11");
+    expect(together).toHaveClass("size-8");
     expect(container.querySelectorAll(".bg-primary-action")).toHaveLength(1);
   });
 

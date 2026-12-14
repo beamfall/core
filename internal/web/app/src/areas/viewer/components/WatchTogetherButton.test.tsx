@@ -23,7 +23,7 @@ function PlayerProbe() {
   return <output aria-label="player">{JSON.stringify(location.state)}</output>;
 }
 
-async function renderButton(positionSeconds?: number) {
+async function renderButton(positionSeconds?: number, iconOnly = false) {
   render(
     <I18nProvider>
       <MemoryRouter initialEntries={["/media/m1"]}>
@@ -35,6 +35,7 @@ async function renderButton(positionSeconds?: number) {
                 mediaID="m1"
                 title="Lake Day"
                 positionSeconds={positionSeconds}
+                iconOnly={iconOnly}
               />
             }
           />
@@ -77,6 +78,14 @@ describe("WatchTogetherButton", () => {
     await renderButton();
     expect(screen.getByRole("button", { name: "Watch Lake Day together" })).toBeInTheDocument();
     expect(calibrateWatchPartyClock).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a compact icon-only trigger with accessible name and title when iconOnly is set", async () => {
+    await renderButton(undefined, true);
+    const button = screen.getByRole("button", { name: "Watch Lake Day together" });
+    expect(button).toHaveTextContent("");
+    expect(button).toHaveAttribute("title", "Watch together");
+    expect(button.className).toContain("size-8");
   });
 
   it("is not offered while a party is already running", async () => {

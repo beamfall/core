@@ -769,15 +769,17 @@ export function MediaDetailPage() {
                     </>
                   )}
                   {progress && !askOnly && (
-                    <button
-                      type="button"
-                      className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
-                      aria-label={t("mediaDetailStartOverLabel", { title })}
-                      onClick={() => watch(true)}
-                    >
-                      <RotateCcw aria-hidden />
-                      {t("mediaDetailStartOver")}
-                    </button>
+                    <ActionTooltip label={t("mediaDetailStartOver")}>
+                      <button
+                        type="button"
+                        className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+                        aria-label={t("mediaDetailStartOverLabel", { title })}
+                        title={t("mediaDetailStartOver")}
+                        onClick={() => watch(true)}
+                      >
+                        <RotateCcw aria-hidden />
+                      </button>
+                    </ActionTooltip>
                   )}
                   {next && !askOnly && (
                     <Link
@@ -798,6 +800,7 @@ export function MediaDetailPage() {
                       mediaID={mediaId}
                       title={title}
                       positionSeconds={progress?.positionSeconds}
+                      iconOnly
                     />
                   )}
                   {mediaId && !askOnly && (
@@ -805,6 +808,7 @@ export function MediaDetailPage() {
                       mediaID={mediaId}
                       title={title}
                       positionSeconds={progress?.positionSeconds}
+                      iconOnly
                     />
                   )}
                   {mediaId && (
@@ -820,63 +824,70 @@ export function MediaDetailPage() {
                       onEdited={() => setAttempt((n) => n + 1)}
                     />
                   )}
-                </div>
-                {canEditArtwork && media && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ActionTooltip label={t("assignEditMetadata")}>
-                      <Link
-                        className={buttonVariants({ variant: "outline", size: "icon-sm" })}
-                        to={`/manage/items/${encodeURIComponent(mediaId)}`}
-                        aria-label={t("assignEditMetadata")}
-                        title={t("assignEditMetadata")}
-                      >
-                        <Pencil aria-hidden />
-                      </Link>
-                    </ActionTooltip>
-                    <ActionTooltip label={t("markersEdit")}>
-                      <Link
-                        className={buttonVariants({ variant: "outline", size: "icon-sm" })}
-                        to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
-                        aria-label={t("markersEdit")}
-                        title={t("markersEdit")}
-                      >
-                        <SlidersHorizontal aria-hidden />
-                      </Link>
-                    </ActionTooltip>
-                    <AssignDialog
-                      key={mediaId}
-                      selection={[{ mediaID: mediaId, title, year: media.year }]}
-                      iconOnly
-                      onChanged={() => setAttempt((n) => n + 1)}
-                    />
-                    <RefreshMetadataButton
-                      key={`refresh-${mediaId}`}
+                  {media && (
+                    <MediaTrackPickers
                       mediaID={mediaId}
-                      iconOnly
-                      onRefreshed={() => setAttempt((n) => n + 1)}
+                      versions={versions}
+                      picks={trackPicks}
+                      onPick={setTrackPicks}
                     />
+                  )}
+                </div>
+                {(mediaId || (canEditArtwork && media)) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* The Profile's own state for this item (CORE-2436), keyed so a
+                        route change to another item starts from that item's state. */}
+                    {mediaId && (
+                      <ItemActions
+                        key={mediaId}
+                        target={{ mediaID: mediaId }}
+                        isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
+                        className="bf-detail-item-actions"
+                        favorite={!!media}
+                        favorited={media?.favorited}
+                        onWatched={onWatched}
+                      />
+                    )}
+                    {mediaId && canEditArtwork && media && (
+                      <span aria-hidden className="mx-1 h-5 w-px bg-border/60" />
+                    )}
+                    {canEditArtwork && media && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <ActionTooltip label={t("assignEditMetadata")}>
+                          <Link
+                            className={buttonVariants({ variant: "outline", size: "icon-sm" })}
+                            to={`/manage/items/${encodeURIComponent(mediaId)}`}
+                            aria-label={t("assignEditMetadata")}
+                            title={t("assignEditMetadata")}
+                          >
+                            <Pencil aria-hidden />
+                          </Link>
+                        </ActionTooltip>
+                        <ActionTooltip label={t("markersEdit")}>
+                          <Link
+                            className={buttonVariants({ variant: "outline", size: "icon-sm" })}
+                            to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
+                            aria-label={t("markersEdit")}
+                            title={t("markersEdit")}
+                          >
+                            <SlidersHorizontal aria-hidden />
+                          </Link>
+                        </ActionTooltip>
+                        <AssignDialog
+                          key={mediaId}
+                          selection={[{ mediaID: mediaId, title, year: media.year }]}
+                          iconOnly
+                          onChanged={() => setAttempt((n) => n + 1)}
+                        />
+                        <RefreshMetadataButton
+                          key={`refresh-${mediaId}`}
+                          mediaID={mediaId}
+                          iconOnly
+                          onRefreshed={() => setAttempt((n) => n + 1)}
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
-                {media && (
-                  <MediaTrackPickers
-                    mediaID={mediaId}
-                    versions={versions}
-                    picks={trackPicks}
-                    onPick={setTrackPicks}
-                  />
-                )}
-                {/* The Profile's own state for this item (CORE-2436), keyed so a
-                    route change to another item starts from that item's state. */}
-                {mediaId && (
-                  <ItemActions
-                    key={mediaId}
-                    target={{ mediaID: mediaId }}
-                    isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
-                    className="bf-detail-item-actions"
-                    favorite={!!media}
-                    favorited={media?.favorited}
-                    onWatched={onWatched}
-                  />
                 )}
               </div>
               {status === "failed" && !media && retry}
