@@ -99,6 +99,7 @@ import {
   queueWindow,
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
+import { nextUnskippedIndex, useAlwaysSkipTracks } from "../player/alwaysSkip";
 import { preloadPlayer } from "../player/preload";
 import "./media-detail.css";
 import "./entity-detail.css";
@@ -143,6 +144,7 @@ export function EntityPage() {
   const location = useLocation();
   const { manifest, revealed } = useSession();
   const identity = useViewerIdentity();
+  const { skippedIDs } = useAlwaysSkipTracks(identity);
   const displayLocale = useDisplayLocale();
   const t = useT();
   const navigate = useNavigate();
@@ -610,28 +612,38 @@ export function EntityPage() {
   // Plays or resumes the next-up child with the container's order as the queue.
   function playNext() {
     if (!nextUp) return;
-    const { item } = nextUp;
-    const state: PlayerNavState = { ...navTitleState(identity, item.title) };
     // A relation-ordered listing's Media plays alone; the one-item queue also
     // ends an earlier Play all queue, so it never runs on (ADR-0055 §2.4).
-    const queue = relationOrdered ? playQueueOf([item]) : fallbackQueue;
+    const queue = relationOrdered ? playQueueOf([nextUp.item]) : fallbackQueue;
+    let target: { id: string; title: string } = nextUp.item;
+    if (isAudio && !relationOrdered && queue && queue.length > 0 && skippedIDs.has(target.id)) {
+      const startIdx = Math.max(
+        0,
+        queue.findIndex((entry) => entry.id === target.id),
+      );
+      const unskippedIdx = nextUnskippedIndex(queue, startIdx, 1, skippedIDs);
+      if (unskippedIdx >= 0) target = queue[unskippedIdx]!;
+    }
+    const state: PlayerNavState = { ...navTitleState(identity, target.title) };
     if (identity && queue && queue.length > 0) {
-      const windowed = queueWindow(queue, item.id);
+      const windowed = queueWindow(queue, target.id);
       const catalogKey = rememberFullCatalogQueue(identity, windowed, queue);
       state.queue = windowed;
       state.queueIdentity = identity;
       if (!relationOrdered) state.explicitQueue = true;
       if (catalogKey) state.catalogKey = catalogKey;
     }
-    navigate(mediaPath("watch", item.id), { state });
+    navigate(mediaPath("watch", target.id), { state });
   }
 
   // Plays every listed track in a fresh random order (CORE-2362).
   function shuffleAll() {
     if (!listeningTracks || listeningTracks.length === 0) return;
     const order = shuffled(listeningTracks);
-    navigate(mediaPath("watch", order[0].id), {
-      state: playState(identity, audioQueue(order), order[0]),
+    const firstIdx = nextUnskippedIndex(order, 0, 1, skippedIDs);
+    const first = firstIdx >= 0 ? order[firstIdx]! : order[0]!;
+    navigate(mediaPath("watch", first.id), {
+      state: playState(identity, audioQueue(order), first),
     });
   }
 

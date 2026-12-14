@@ -2919,6 +2919,82 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   color: var(--accent);
 }
 
+.bf-queue-drawer-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bf-queue-drawer-item .bf-queue-drawer-row {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+}
+
+.bf-queue-drawer-item[data-skipped="true"] .bf-queue-drawer-title {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.bf-queue-drawer-skip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: color-mix(in oklab, var(--on-scrim) 65%, var(--on-scrim-muted));
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 160ms var(--ease-standard),
+    color 160ms var(--ease-standard),
+    background-color 160ms var(--ease-standard);
+}
+
+.bf-queue-drawer-skip svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bf-queue-drawer-item:hover .bf-queue-drawer-skip,
+.bf-queue-drawer-item:focus-within .bf-queue-drawer-skip,
+.bf-queue-drawer-skip[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.bf-queue-drawer-skip[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.bf-queue-drawer-skip:hover,
+.bf-queue-drawer-skip:focus-visible {
+  background: color-mix(in oklab, var(--on-scrim) 12%, transparent);
+  color: var(--on-scrim);
+}
+
+.bf-queue-drawer-skip[aria-pressed="true"]:hover,
+.bf-queue-drawer-skip[aria-pressed="true"]:focus-visible {
+  color: var(--accent);
+}
+
+.bf-queue-drawer-skip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (hover: none) {
+  .bf-queue-drawer-skip {
+    opacity: 0.72;
+  }
+}
+
 /* When pinned on desktop, shift the stage content left beside the Playlist panel. */
 @media (min-width: 960px) {
   .bf-audio-stage[data-playlist-pinned="true"] {
@@ -3064,6 +3140,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   .bf-audio-artwork,
   .bf-queue-drawer-active-pill,
   .bf-queue-drawer-row,
+  .bf-queue-drawer-skip,
   .bf-audio-stage.is-ambient .bf-audio-card,
   .bf-player-stage.is-ambient-idle .bf-transport,
   .bf-player-stage.is-ambient-idle .bf-queue-drawer {

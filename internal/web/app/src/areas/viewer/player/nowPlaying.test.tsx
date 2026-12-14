@@ -230,6 +230,40 @@ describe("UpNextDrawer", () => {
     expect(unpinBtn).toHaveAttribute("aria-pressed", "true");
     expect(unpinBtn).toHaveAttribute("title", "Unpin playlist");
   });
+
+  it("renders per-row always-skip toggles, marks skipped rows, and lets skipped rows be clicked", () => {
+    const onPick = vi.fn();
+    const onToggleSkip = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <UpNextDrawer
+          items={items}
+          currentID="1"
+          skippedIDs={new Set(["2"])}
+          onToggleSkip={onToggleSkip}
+          onPick={onPick}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    const skippedBtn = screen.getByRole("button", { name: "Stop skipping Two" });
+    expect(skippedBtn).toHaveAttribute("aria-pressed", "true");
+    expect(skippedBtn).toHaveAttribute("title", "Stop skipping");
+    expect(skippedBtn.closest("li")).toHaveAttribute("data-skipped", "true");
+
+    const unskippedBtn = screen.getByRole("button", { name: "Always skip Three" });
+    expect(unskippedBtn).toHaveAttribute("aria-pressed", "false");
+    expect(unskippedBtn).toHaveAttribute("title", "Always skip");
+    expect(unskippedBtn.closest("li")).not.toHaveAttribute("data-skipped");
+
+    fireEvent.click(unskippedBtn);
+    expect(onToggleSkip).toHaveBeenCalledWith(items[2]);
+
+    // Clicking a skipped track row still plays it on demand.
+    fireEvent.click(screen.getByRole("button", { name: "Two" }));
+    expect(onPick).toHaveBeenCalledWith(items[1]);
+  });
 });
 
 describe("UpNextDrawer play order", () => {

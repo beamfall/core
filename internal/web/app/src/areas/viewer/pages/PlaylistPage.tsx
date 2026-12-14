@@ -22,6 +22,7 @@ import {
 } from "../lib/playlists";
 import { formatDuration, playState } from "../lib/trackList";
 import type { PlayQueueItem } from "../lib/watchQueue";
+import { nextUnskippedIndex, useAlwaysSkipTracks } from "../player/alwaysSkip";
 import "../components/listening.css";
 
 // One playlist (CORE-1635): its members in stored order, Play all, and on a
@@ -39,6 +40,7 @@ export function PlaylistPage() {
   const { manifest, isManager, session } = useSession();
   const profileID = session?.profileID;
   const identity = useViewerIdentity();
+  const { skippedIDs } = useAlwaysSkipTracks(identity);
   const libraryKey = (manifest?.libraries ?? []).map((library) => library.id).join("\n");
   const [playlist, setPlaylist] = useState<CollectionInfo | null | undefined>(undefined);
   const [rows, setRows] = useState<Record<string, GenericMediaInfo>>({});
@@ -99,10 +101,13 @@ export function PlaylistPage() {
   const playable = (id: string): boolean => locks instanceof Map && locks.get(id) === false;
   const queue = listed.filter((entry) => playable(entry.id));
 
-  function play(entry: PlayQueueItem) {
+  function play(entry: PlayQueueItem, allowSkipped = false) {
     const inQueue = queue.some((item) => item.id === entry.id);
     navigate(mediaPath("watch", entry.id), {
-      state: playState(identity, inQueue ? queue : [], entry),
+      state: {
+        ...playState(identity, inQueue ? queue : [], entry),
+        ...(allowSkipped && skippedIDs.has(entry.id) ? { allowSkipped: true } : {}),
+      },
     });
   }
 
@@ -130,7 +135,13 @@ export function PlaylistPage() {
               {t("playlistTrackCount", { count: playlist.memberCount })}
             </p>
             {queue.length > 0 && (
-              <Button className="self-start" onClick={() => play(queue[0])}>
+              <Button
+                className="self-start"
+                onClick={() => {
+                  const firstIdx = nextUnskippedIndex(queue, 0, 1, skippedIDs);
+                  play(firstIdx >= 0 ? queue[firstIdx]! : queue[0]!, false);
+                }}
+              >
                 <Play aria-hidden size={16} />
                 {t("playlistPlayAll")}
               </Button>
@@ -174,7 +185,7 @@ export function PlaylistPage() {
                       className="bf-track-row"
                       aria-label={t("trackPlay", { title: entry.title })}
                       disabled={!playable(entry.id)}
-                      onClick={() => play(entry)}
+                      onClick={() => play(entry, true)}
                     >
                       <span className="bf-track-number">{index + 1}</span>
                       <span className="bf-track-copy">
@@ -202,7 +213,7 @@ export function PlaylistPage() {
                           ).href
                         }
                         target={{ mediaID: entry.id }}
-                        onPrimary={lockState === "unlocked" ? () => play(entry) : undefined}
+                        onPrimary={lockState === "unlocked" ? () => play(entry, true) : undefined}
                         onDetails={openDetails}
                       />
                     </div>
