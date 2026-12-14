@@ -20699,6 +20699,7 @@
                     "nullable": true,
                     "elem": {
                       "kind": "map",
+                      "nullable": true,
                       "elem": {
                         "kind": "scalar"
                       }
@@ -20750,6 +20751,7 @@
                   "nullable": true,
                   "elem": {
                     "kind": "map",
+                    "nullable": true,
                     "elem": {
                       "kind": "scalar"
                     }
@@ -23675,7 +23677,8 @@
                           "optional": true,
                           "nullable": true,
                           "elem": {
-                            "kind": "scalar"
+                            "kind": "scalar",
+                            "nullable": true
                           }
                         },
                         {
@@ -23910,7 +23913,8 @@
                         "optional": true,
                         "nullable": true,
                         "elem": {
-                          "kind": "scalar"
+                          "kind": "scalar",
+                          "nullable": true
                         }
                       },
                       {
@@ -24255,7 +24259,8 @@
                         "optional": true,
                         "nullable": true,
                         "elem": {
-                          "kind": "scalar"
+                          "kind": "scalar",
+                          "nullable": true
                         }
                       },
                       {
@@ -24490,7 +24495,8 @@
                       "optional": true,
                       "nullable": true,
                       "elem": {
-                        "kind": "scalar"
+                        "kind": "scalar",
+                        "nullable": true
                       }
                     },
                     {
@@ -24723,7 +24729,8 @@
                                 "kind": "map",
                                 "nullable": true,
                                 "elem": {
-                                  "kind": "scalar"
+                                  "kind": "scalar",
+                                  "nullable": true
                                 }
                               },
                               {
@@ -24823,7 +24830,8 @@
                               "kind": "map",
                               "nullable": true,
                               "elem": {
-                                "kind": "scalar"
+                                "kind": "scalar",
+                                "nullable": true
                               }
                             },
                             {
@@ -25004,7 +25012,8 @@
                               "kind": "map",
                               "nullable": true,
                               "elem": {
-                                "kind": "scalar"
+                                "kind": "scalar",
+                                "nullable": true
                               }
                             },
                             {
@@ -25104,7 +25113,8 @@
                             "kind": "map",
                             "nullable": true,
                             "elem": {
-                              "kind": "scalar"
+                              "kind": "scalar",
+                              "nullable": true
                             }
                           },
                           {
@@ -25343,7 +25353,8 @@
                               "kind": "map",
                               "nullable": true,
                               "elem": {
-                                "kind": "scalar"
+                                "kind": "scalar",
+                                "nullable": true
                               }
                             },
                             {
@@ -25443,7 +25454,8 @@
                             "kind": "map",
                             "nullable": true,
                             "elem": {
-                              "kind": "scalar"
+                              "kind": "scalar",
+                              "nullable": true
                             }
                           },
                           {
@@ -25624,7 +25636,8 @@
                             "kind": "map",
                             "nullable": true,
                             "elem": {
-                              "kind": "scalar"
+                              "kind": "scalar",
+                              "nullable": true
                             }
                           },
                           {
@@ -25724,7 +25737,8 @@
                           "kind": "map",
                           "nullable": true,
                           "elem": {
-                            "kind": "scalar"
+                            "kind": "scalar",
+                            "nullable": true
                           }
                         },
                         {
@@ -30328,7 +30342,8 @@
                           "optional": true,
                           "nullable": true,
                           "elem": {
-                            "kind": "scalar"
+                            "kind": "scalar",
+                            "nullable": true
                           }
                         },
                         {
@@ -30563,7 +30578,8 @@
                         "optional": true,
                         "nullable": true,
                         "elem": {
-                          "kind": "scalar"
+                          "kind": "scalar",
+                          "nullable": true
                         }
                       },
                       {
@@ -30908,7 +30924,8 @@
                         "optional": true,
                         "nullable": true,
                         "elem": {
-                          "kind": "scalar"
+                          "kind": "scalar",
+                          "nullable": true
                         }
                       },
                       {
@@ -31143,7 +31160,8 @@
                       "optional": true,
                       "nullable": true,
                       "elem": {
-                        "kind": "scalar"
+                        "kind": "scalar",
+                        "nullable": true
                       }
                     },
                     {
@@ -31376,7 +31394,8 @@
                                 "kind": "map",
                                 "nullable": true,
                                 "elem": {
-                                  "kind": "scalar"
+                                  "kind": "scalar",
+                                  "nullable": true
                                 }
                               },
                               {
@@ -31476,7 +31495,8 @@
                               "kind": "map",
                               "nullable": true,
                               "elem": {
-                                "kind": "scalar"
+                                "kind": "scalar",
+                                "nullable": true
                               }
                             },
                             {
@@ -31657,7 +31677,8 @@
                               "kind": "map",
                               "nullable": true,
                               "elem": {
-                                "kind": "scalar"
+                                "kind": "scalar",
+                                "nullable": true
                               }
                             },
                             {
@@ -31757,7 +31778,8 @@
                             "kind": "map",
                             "nullable": true,
                             "elem": {
-                              "kind": "scalar"
+                              "kind": "scalar",
+                              "nullable": true
                             }
                           },
                           {
@@ -31996,7 +32018,8 @@
                               "kind": "map",
                               "nullable": true,
                               "elem": {
-                                "kind": "scalar"
+                                "kind": "scalar",
+                                "nullable": true
                               }
                             },
                             {
@@ -32096,7 +32119,8 @@
                             "kind": "map",
                             "nullable": true,
                             "elem": {
-                              "kind": "scalar"
+                              "kind": "scalar",
+                              "nullable": true
                             }
                           },
                           {
@@ -32277,7 +32301,8 @@
                             "kind": "map",
                             "nullable": true,
                             "elem": {
-                              "kind": "scalar"
+                              "kind": "scalar",
+                              "nullable": true
                             }
                           },
                           {
@@ -32377,7 +32402,8 @@
                           "kind": "map",
                           "nullable": true,
                           "elem": {
-                            "kind": "scalar"
+                            "kind": "scalar",
+                            "nullable": true
                           }
                         },
                         {
@@ -32574,6 +32600,7 @@
           "nullable": true,
           "elem": {
             "kind": "map",
+            "nullable": true,
             "elem": {
               "kind": "scalar"
             }
@@ -32645,6 +32672,7 @@
               "nullable": true,
               "elem": {
                 "kind": "map",
+                "nullable": true,
                 "elem": {
                   "kind": "scalar"
                 }
@@ -57266,12 +57294,29 @@
           "kind": "scalar"
         },
         {
+          "name": "libraryDefaults",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "Icon",
+              "kind": "scalar"
+            },
+            {
+              "name": "Restricted",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "mediaClassLabels",
           "kind": "map",
           "optional": true,
           "nullable": true,
           "elem": {
             "kind": "map",
+            "nullable": true,
             "elem": {
               "kind": "scalar"
             }
@@ -58410,6 +58455,177 @@
     {
       "field": "previewhomeshelf",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "limit",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "shelf",
+          "kind": "object",
+          "fields": [
+            {
+              "name": "display",
+              "kind": "object",
+              "fields": [
+                {
+                  "name": "artworkSlot",
+                  "kind": "string"
+                },
+                {
+                  "name": "limit",
+                  "kind": "int"
+                },
+                {
+                  "name": "style",
+                  "kind": "string"
+                }
+              ]
+            },
+            {
+              "name": "hidden",
+              "kind": "boolean"
+            },
+            {
+              "name": "hideWhenEmpty",
+              "kind": "boolean"
+            },
+            {
+              "name": "id",
+              "kind": "string"
+            },
+            {
+              "name": "source",
+              "kind": "object",
+              "fields": [
+                {
+                  "name": "builtinKind",
+                  "kind": "string",
+                  "optional": true
+                },
+                {
+                  "name": "collectionID",
+                  "kind": "string",
+                  "optional": true
+                },
+                {
+                  "name": "entityID",
+                  "kind": "string",
+                  "optional": true
+                },
+                {
+                  "name": "entityKind",
+                  "kind": "string",
+                  "optional": true
+                },
+                {
+                  "name": "entityName",
+                  "kind": "string",
+                  "optional": true
+                },
+                {
+                  "name": "libraryIDs",
+                  "kind": "list",
+                  "optional": true,
+                  "elem": {
+                    "kind": "string"
+                  }
+                },
+                {
+                  "name": "playlistID",
+                  "kind": "string",
+                  "optional": true
+                },
+                {
+                  "name": "rollUpContainers",
+                  "kind": "boolean",
+                  "optional": true
+                },
+                {
+                  "name": "rules",
+                  "kind": "object",
+                  "optional": true,
+                  "fields": [
+                    {
+                      "name": "conditions",
+                      "kind": "list",
+                      "elem": {
+                        "kind": "object",
+                        "fields": [
+                          {
+                            "name": "field",
+                            "kind": "string",
+                            "optional": true
+                          },
+                          {
+                            "name": "group",
+                            "kind": "object",
+                            "optional": true,
+                            "recursive": true
+                          },
+                          {
+                            "name": "op",
+                            "kind": "string",
+                            "optional": true
+                          },
+                          {
+                            "name": "value",
+                            "kind": "scalar",
+                            "optional": true
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "match",
+                      "kind": "string",
+                      "enum": [
+                        "all",
+                        "any",
+                        "none"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "name": "savedFilterID",
+                  "kind": "string",
+                  "optional": true
+                },
+                {
+                  "name": "sort",
+                  "kind": "object",
+                  "optional": true,
+                  "fields": [
+                    {
+                      "name": "by",
+                      "kind": "string"
+                    },
+                    {
+                      "name": "desc",
+                      "kind": "boolean"
+                    },
+                    {
+                      "name": "randomSeedMode",
+                      "kind": "string",
+                      "optional": true
+                    }
+                  ]
+                },
+                {
+                  "name": "type",
+                  "kind": "string"
+                }
+              ]
+            },
+            {
+              "name": "title",
+              "kind": "string"
+            }
+          ]
+        }
+      ],
       "children": [
         {
           "name": "items",
@@ -63640,6 +63856,7 @@
           "nullable": true,
           "elem": {
             "kind": "map",
+            "nullable": true,
             "elem": {
               "kind": "scalar"
             }
@@ -64018,6 +64235,7 @@
           "nullable": true,
           "elem": {
             "kind": "map",
+            "nullable": true,
             "elem": {
               "kind": "scalar"
             }
@@ -65570,6 +65788,329 @@
     {
       "field": "savedefaulthometemplate",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "config",
+          "kind": "object",
+          "fields": [
+            {
+              "name": "hero",
+              "kind": "object",
+              "fields": [
+                {
+                  "name": "enabled",
+                  "kind": "boolean"
+                },
+                {
+                  "name": "mode",
+                  "kind": "string",
+                  "enum": [
+                    "auto",
+                    "shelf"
+                  ]
+                },
+                {
+                  "name": "source",
+                  "kind": "object",
+                  "optional": true,
+                  "fields": [
+                    {
+                      "name": "builtinKind",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "collectionID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "entityID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "entityKind",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "entityName",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "libraryIDs",
+                      "kind": "list",
+                      "optional": true,
+                      "elem": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "playlistID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "rollUpContainers",
+                      "kind": "boolean",
+                      "optional": true
+                    },
+                    {
+                      "name": "rules",
+                      "kind": "object",
+                      "optional": true,
+                      "fields": [
+                        {
+                          "name": "conditions",
+                          "kind": "list",
+                          "elem": {
+                            "kind": "object",
+                            "fields": [
+                              {
+                                "name": "field",
+                                "kind": "string",
+                                "optional": true
+                              },
+                              {
+                                "name": "group",
+                                "kind": "object",
+                                "optional": true,
+                                "recursive": true
+                              },
+                              {
+                                "name": "op",
+                                "kind": "string",
+                                "optional": true
+                              },
+                              {
+                                "name": "value",
+                                "kind": "scalar",
+                                "optional": true
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "name": "match",
+                          "kind": "string",
+                          "enum": [
+                            "all",
+                            "any",
+                            "none"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "savedFilterID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "sort",
+                      "kind": "object",
+                      "optional": true,
+                      "fields": [
+                        {
+                          "name": "by",
+                          "kind": "string"
+                        },
+                        {
+                          "name": "desc",
+                          "kind": "boolean"
+                        },
+                        {
+                          "name": "randomSeedMode",
+                          "kind": "string",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "type",
+                      "kind": "string"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "shelves",
+              "kind": "list",
+              "elem": {
+                "kind": "object",
+                "fields": [
+                  {
+                    "name": "display",
+                    "kind": "object",
+                    "fields": [
+                      {
+                        "name": "artworkSlot",
+                        "kind": "string"
+                      },
+                      {
+                        "name": "limit",
+                        "kind": "int"
+                      },
+                      {
+                        "name": "style",
+                        "kind": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "hidden",
+                    "kind": "boolean"
+                  },
+                  {
+                    "name": "hideWhenEmpty",
+                    "kind": "boolean"
+                  },
+                  {
+                    "name": "id",
+                    "kind": "string"
+                  },
+                  {
+                    "name": "source",
+                    "kind": "object",
+                    "fields": [
+                      {
+                        "name": "builtinKind",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "collectionID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "entityID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "entityKind",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "entityName",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "libraryIDs",
+                        "kind": "list",
+                        "optional": true,
+                        "elem": {
+                          "kind": "string"
+                        }
+                      },
+                      {
+                        "name": "playlistID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "rollUpContainers",
+                        "kind": "boolean",
+                        "optional": true
+                      },
+                      {
+                        "name": "rules",
+                        "kind": "object",
+                        "optional": true,
+                        "fields": [
+                          {
+                            "name": "conditions",
+                            "kind": "list",
+                            "elem": {
+                              "kind": "object",
+                              "fields": [
+                                {
+                                  "name": "field",
+                                  "kind": "string",
+                                  "optional": true
+                                },
+                                {
+                                  "name": "group",
+                                  "kind": "object",
+                                  "optional": true,
+                                  "recursive": true
+                                },
+                                {
+                                  "name": "op",
+                                  "kind": "string",
+                                  "optional": true
+                                },
+                                {
+                                  "name": "value",
+                                  "kind": "scalar",
+                                  "optional": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "name": "match",
+                            "kind": "string",
+                            "enum": [
+                              "all",
+                              "any",
+                              "none"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "savedFilterID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "sort",
+                        "kind": "object",
+                        "optional": true,
+                        "fields": [
+                          {
+                            "name": "by",
+                            "kind": "string"
+                          },
+                          {
+                            "name": "desc",
+                            "kind": "boolean"
+                          },
+                          {
+                            "name": "randomSeedMode",
+                            "kind": "string",
+                            "optional": true
+                          }
+                        ]
+                      },
+                      {
+                        "name": "type",
+                        "kind": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "title",
+                    "kind": "string"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "version",
+              "kind": "int",
+              "optional": true
+            }
+          ]
+        }
+      ],
       "children": [
         {
           "name": "canEditTemplate",
@@ -66172,6 +66713,329 @@
     {
       "field": "savehomeconfig",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "config",
+          "kind": "object",
+          "fields": [
+            {
+              "name": "hero",
+              "kind": "object",
+              "fields": [
+                {
+                  "name": "enabled",
+                  "kind": "boolean"
+                },
+                {
+                  "name": "mode",
+                  "kind": "string",
+                  "enum": [
+                    "auto",
+                    "shelf"
+                  ]
+                },
+                {
+                  "name": "source",
+                  "kind": "object",
+                  "optional": true,
+                  "fields": [
+                    {
+                      "name": "builtinKind",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "collectionID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "entityID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "entityKind",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "entityName",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "libraryIDs",
+                      "kind": "list",
+                      "optional": true,
+                      "elem": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "playlistID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "rollUpContainers",
+                      "kind": "boolean",
+                      "optional": true
+                    },
+                    {
+                      "name": "rules",
+                      "kind": "object",
+                      "optional": true,
+                      "fields": [
+                        {
+                          "name": "conditions",
+                          "kind": "list",
+                          "elem": {
+                            "kind": "object",
+                            "fields": [
+                              {
+                                "name": "field",
+                                "kind": "string",
+                                "optional": true
+                              },
+                              {
+                                "name": "group",
+                                "kind": "object",
+                                "optional": true,
+                                "recursive": true
+                              },
+                              {
+                                "name": "op",
+                                "kind": "string",
+                                "optional": true
+                              },
+                              {
+                                "name": "value",
+                                "kind": "scalar",
+                                "optional": true
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "name": "match",
+                          "kind": "string",
+                          "enum": [
+                            "all",
+                            "any",
+                            "none"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "name": "savedFilterID",
+                      "kind": "string",
+                      "optional": true
+                    },
+                    {
+                      "name": "sort",
+                      "kind": "object",
+                      "optional": true,
+                      "fields": [
+                        {
+                          "name": "by",
+                          "kind": "string"
+                        },
+                        {
+                          "name": "desc",
+                          "kind": "boolean"
+                        },
+                        {
+                          "name": "randomSeedMode",
+                          "kind": "string",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "name": "type",
+                      "kind": "string"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "shelves",
+              "kind": "list",
+              "elem": {
+                "kind": "object",
+                "fields": [
+                  {
+                    "name": "display",
+                    "kind": "object",
+                    "fields": [
+                      {
+                        "name": "artworkSlot",
+                        "kind": "string"
+                      },
+                      {
+                        "name": "limit",
+                        "kind": "int"
+                      },
+                      {
+                        "name": "style",
+                        "kind": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "hidden",
+                    "kind": "boolean"
+                  },
+                  {
+                    "name": "hideWhenEmpty",
+                    "kind": "boolean"
+                  },
+                  {
+                    "name": "id",
+                    "kind": "string"
+                  },
+                  {
+                    "name": "source",
+                    "kind": "object",
+                    "fields": [
+                      {
+                        "name": "builtinKind",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "collectionID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "entityID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "entityKind",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "entityName",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "libraryIDs",
+                        "kind": "list",
+                        "optional": true,
+                        "elem": {
+                          "kind": "string"
+                        }
+                      },
+                      {
+                        "name": "playlistID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "rollUpContainers",
+                        "kind": "boolean",
+                        "optional": true
+                      },
+                      {
+                        "name": "rules",
+                        "kind": "object",
+                        "optional": true,
+                        "fields": [
+                          {
+                            "name": "conditions",
+                            "kind": "list",
+                            "elem": {
+                              "kind": "object",
+                              "fields": [
+                                {
+                                  "name": "field",
+                                  "kind": "string",
+                                  "optional": true
+                                },
+                                {
+                                  "name": "group",
+                                  "kind": "object",
+                                  "optional": true,
+                                  "recursive": true
+                                },
+                                {
+                                  "name": "op",
+                                  "kind": "string",
+                                  "optional": true
+                                },
+                                {
+                                  "name": "value",
+                                  "kind": "scalar",
+                                  "optional": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "name": "match",
+                            "kind": "string",
+                            "enum": [
+                              "all",
+                              "any",
+                              "none"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "savedFilterID",
+                        "kind": "string",
+                        "optional": true
+                      },
+                      {
+                        "name": "sort",
+                        "kind": "object",
+                        "optional": true,
+                        "fields": [
+                          {
+                            "name": "by",
+                            "kind": "string"
+                          },
+                          {
+                            "name": "desc",
+                            "kind": "boolean"
+                          },
+                          {
+                            "name": "randomSeedMode",
+                            "kind": "string",
+                            "optional": true
+                          }
+                        ]
+                      },
+                      {
+                        "name": "type",
+                        "kind": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "title",
+                    "kind": "string"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "version",
+              "kind": "int",
+              "optional": true
+            }
+          ]
+        }
+      ],
       "children": [
         {
           "name": "canEditTemplate",
@@ -68418,11 +69282,6 @@
                 "optional": true
               },
               {
-                "name": "mediaClass",
-                "kind": "scalar",
-                "optional": true
-              },
-              {
                 "name": "mode",
                 "kind": "scalar"
               },
@@ -68482,11 +69341,6 @@
               {
                 "name": "title",
                 "kind": "scalar"
-              },
-              {
-                "name": "year",
-                "kind": "scalar",
-                "optional": true
               },
               {
                 "name": "year",
@@ -68675,11 +69529,6 @@
               "optional": true
             },
             {
-              "name": "mediaClass",
-              "kind": "scalar",
-              "optional": true
-            },
-            {
               "name": "mode",
               "kind": "scalar"
             },
@@ -68739,11 +69588,6 @@
             {
               "name": "title",
               "kind": "scalar"
-            },
-            {
-              "name": "year",
-              "kind": "scalar",
-              "optional": true
             },
             {
               "name": "year",
@@ -74516,6 +75360,7 @@
           "nullable": true,
           "elem": {
             "kind": "map",
+            "nullable": true,
             "elem": {
               "kind": "scalar"
             }

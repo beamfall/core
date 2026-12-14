@@ -622,16 +622,19 @@ var fieldArguments = map[string][]NestedArgument{
 	"revokewatchpartyjoincode": {
 		{Name: "partyID", Kind: "string"},
 	},
-	"homelayout":         {{Name: "timeZone", Kind: "string", Optional: true}},
-	"manifest":           {{Name: "timeZone", Kind: "string", Optional: true}},
-	"navigationmanifest": {{Name: "timeZone", Kind: "string", Optional: true}},
-	"savehomefocus":      homeFocusSaveArguments(),
-	"switchhomefocus":    {{Name: "modeID", Kind: "string"}, {Name: "timeZone", Kind: "string", Optional: true}},
-	"sethomemediaview":   {{Name: "timeZone", Kind: "string", Optional: true}, {Name: "view", Kind: "string", Enum: []string{manifest.HomeMediaAll, manifest.HomeMediaListen, manifest.HomeMediaWatch}}},
-	"clearmediaordinal":  {{Name: "mediaID", Kind: "string"}},
-	"setmediaordinal":    {{Name: "index", Kind: "int", Optional: true}, {Name: "mediaID", Kind: "string"}, {Name: "sequence", Kind: "string", Optional: true}},
-	"ambientqueue":       sourceArguments(),
-	"entitiesformedia":   {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
+	"homelayout":              {{Name: "timeZone", Kind: "string", Optional: true}},
+	"manifest":                {{Name: "timeZone", Kind: "string", Optional: true}},
+	"navigationmanifest":      {{Name: "timeZone", Kind: "string", Optional: true}},
+	"savehomefocus":           homeFocusSaveArguments(),
+	"savehomeconfig":          {homeConfigArgument()},
+	"savedefaulthometemplate": {homeConfigArgument()},
+	"previewhomeshelf":        {{Name: "limit", Kind: "int", Optional: true}, {Name: "shelf", Kind: "object", Fields: homeShelfFields()}},
+	"switchhomefocus":         {{Name: "modeID", Kind: "string"}, {Name: "timeZone", Kind: "string", Optional: true}},
+	"sethomemediaview":        {{Name: "timeZone", Kind: "string", Optional: true}, {Name: "view", Kind: "string", Enum: []string{manifest.HomeMediaAll, manifest.HomeMediaListen, manifest.HomeMediaWatch}}},
+	"clearmediaordinal":       {{Name: "mediaID", Kind: "string"}},
+	"setmediaordinal":         {{Name: "index", Kind: "int", Optional: true}, {Name: "mediaID", Kind: "string"}, {Name: "sequence", Kind: "string", Optional: true}},
+	"ambientqueue":            sourceArguments(),
+	"entitiesformedia":        {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
 	"entitysearch": {
 		{Name: "kind", Kind: "string"},
 		{Name: "limit", Kind: "int", Optional: true},
@@ -1097,20 +1100,148 @@ func init() {
 }
 
 func checkArgumentNodes(field string, args []NestedArgument) {
+	checkArgumentNodesWithAncestors(field, args, nil)
+}
+
+func checkArgumentNodesWithAncestors(field string, args []NestedArgument, objectAncestors []NestedArgument) {
 	if !slices.IsSortedFunc(args, func(a, b NestedArgument) int {
 		return strings.Compare(a.Name, b.Name)
 	}) {
 		panic("graph: fieldArguments are not sorted for field: " + field)
 	}
 	for _, arg := range args {
+		if !validArgumentKind(arg.Kind) {
+			panic("graph: fieldArguments invalid kind " + arg.Kind + " for field: " + field)
+		}
 		if !slices.IsSorted(arg.Enum) {
 			panic("graph: fieldArguments enum is not sorted for field: " + field)
 		}
-		if arg.Elem != nil {
-			checkArgumentNodes(field, []NestedArgument{*arg.Elem})
+		if !slices.IsSorted(arg.Prefixes) {
+			panic("graph: fieldArguments prefixes are not sorted for field: " + field)
 		}
-		checkArgumentNodes(field, arg.AnyOf)
-		checkArgumentNodes(field, arg.Fields)
+		if arg.Recursive {
+			if arg.Kind != "object" && arg.Kind != "list" && arg.Kind != "map" {
+				panic("graph: fieldArguments recursive node has non-composite kind for field: " + field)
+			}
+			if arg.Elem != nil || len(arg.AnyOf) > 0 || len(arg.Fields) > 0 {
+				panic("graph: fieldArguments recursive node must not declare inline children for field: " + field)
+			}
+			if arg.Kind == "object" && (arg.RecursiveUp < 0 || arg.RecursiveUp >= len(objectAncestors)) {
+				panic("graph: fieldArguments recursive object has no matching ancestor for field: " + field)
+			}
+		}
+		nextAncestors := objectAncestors
+		if arg.Kind == "object" && len(arg.Fields) > 0 {
+			nextAncestors = append(slices.Clone(objectAncestors), arg)
+		}
+		if arg.Elem != nil {
+			checkArgumentNodesWithAncestors(field, []NestedArgument{*arg.Elem}, nextAncestors)
+		}
+		checkArgumentNodesWithAncestors(field, arg.AnyOf, nextAncestors)
+		checkArgumentNodesWithAncestors(field, arg.Fields, nextAncestors)
+	}
+}
+
+func validArgumentKind(kind string) bool {
+	switch kind {
+	case "boolean", "int", "number", "string", "scalar", "list", "map", "object", "union":
+		return true
+	default:
+		return false
+	}
+}
+
+func smartRuleGroupArgument(name string, optional bool) NestedArgument {
+	return NestedArgument{
+		Name:     name,
+		Kind:     "object",
+		Optional: optional,
+		Fields: []NestedArgument{
+			{Name: "conditions", Kind: "list", Elem: &NestedArgument{
+				Kind: "object",
+				Fields: []NestedArgument{
+					{Name: "field", Kind: "string", Optional: true},
+					{Name: "group", Kind: "object", Optional: true, Recursive: true, RecursiveUp: 1},
+					{Name: "op", Kind: "string", Optional: true},
+					{Name: "value", Kind: "scalar", Optional: true},
+				},
+			}},
+			{Name: "match", Kind: "string", Enum: []string{"all", "any", "none"}},
+		},
+	}
+}
+
+func homeShelfSortArgument() NestedArgument {
+	return NestedArgument{
+		Name:     "sort",
+		Kind:     "object",
+		Optional: true,
+		Fields: []NestedArgument{
+			{Name: "by", Kind: "string"},
+			{Name: "desc", Kind: "boolean"},
+			{Name: "randomSeedMode", Kind: "string", Optional: true},
+		},
+	}
+}
+
+func homeShelfSourceArgument(name string, optional bool) NestedArgument {
+	return NestedArgument{
+		Name:     name,
+		Kind:     "object",
+		Optional: optional,
+		Fields: []NestedArgument{
+			{Name: "builtinKind", Kind: "string", Optional: true},
+			{Name: "collectionID", Kind: "string", Optional: true},
+			{Name: "entityID", Kind: "string", Optional: true},
+			{Name: "entityKind", Kind: "string", Optional: true},
+			{Name: "entityName", Kind: "string", Optional: true},
+			{Name: "libraryIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
+			{Name: "playlistID", Kind: "string", Optional: true},
+			{Name: "rollUpContainers", Kind: "boolean", Optional: true},
+			smartRuleGroupArgument("rules", true),
+			{Name: "savedFilterID", Kind: "string", Optional: true},
+			homeShelfSortArgument(),
+			{Name: "type", Kind: "string"},
+		},
+	}
+}
+
+func homeShelfFields() []NestedArgument {
+	return []NestedArgument{
+		{Name: "display", Kind: "object", Fields: []NestedArgument{
+			{Name: "artworkSlot", Kind: "string"},
+			{Name: "limit", Kind: "int"},
+			{Name: "style", Kind: "string"},
+		}},
+		{Name: "hidden", Kind: "boolean"},
+		{Name: "hideWhenEmpty", Kind: "boolean"},
+		{Name: "id", Kind: "string"},
+		homeShelfSourceArgument("source", false),
+		{Name: "title", Kind: "string"},
+	}
+}
+
+func homeHeroConfigArgument() NestedArgument {
+	return NestedArgument{
+		Name: "hero",
+		Kind: "object",
+		Fields: []NestedArgument{
+			{Name: "enabled", Kind: "boolean"},
+			{Name: "mode", Kind: "string", Enum: []string{"auto", "shelf"}},
+			homeShelfSourceArgument("source", true),
+		},
+	}
+}
+
+func homeConfigArgument() NestedArgument {
+	return NestedArgument{
+		Name: "config",
+		Kind: "object",
+		Fields: []NestedArgument{
+			homeHeroConfigArgument(),
+			{Name: "shelves", Kind: "list", Elem: &NestedArgument{Kind: "object", Fields: homeShelfFields()}},
+			{Name: "version", Kind: "int", Optional: true},
+		},
 	}
 }
 
@@ -1120,14 +1251,16 @@ func checkArgumentNodes(field string, args []NestedArgument) {
 // forms beside the enum: a value that is a prefix followed by a name the
 // server validates at request time (libraryItems' "field:<name>" sort).
 type NestedArgument struct {
-	Name     string           `json:"name,omitempty"`
-	Kind     string           `json:"kind"`
-	Optional bool             `json:"optional,omitempty"`
-	Enum     []string         `json:"enum,omitempty"`
-	Prefixes []string         `json:"prefixes,omitempty"`
-	Elem     *NestedArgument  `json:"elem,omitempty"`
-	AnyOf    []NestedArgument `json:"anyOf,omitempty"`
-	Fields   []NestedArgument `json:"fields,omitempty"`
+	Name        string           `json:"name,omitempty"`
+	Kind        string           `json:"kind"`
+	Optional    bool             `json:"optional,omitempty"`
+	Recursive   bool             `json:"recursive,omitempty"`
+	RecursiveUp int              `json:"-"`
+	Enum        []string         `json:"enum,omitempty"`
+	Prefixes    []string         `json:"prefixes,omitempty"`
+	Elem        *NestedArgument  `json:"elem,omitempty"`
+	AnyOf       []NestedArgument `json:"anyOf,omitempty"`
+	Fields      []NestedArgument `json:"fields,omitempty"`
 }
 
 // NestedField is one node in the nested schema tree (H23-B): a JSON field name,
@@ -1137,12 +1270,13 @@ type NestedField = graphshape.Field
 // NestedSchemaField is one top-level entry: a dispatchable field with its
 // reflected result shape. resultTypes stores the ELEMENT type for list-valued
 // fields (e.g. sourceItems → SourceItem), so Kind here describes one item — it
-// is "object" (Children is the selection set, sorted by Name) or "scalar" (a
-// bare value with no selectable nested fields). Scalar-only object results
-// (deleteLibrary → boolean) report "object" with an empty Children set: they
-// accept no nested selection. Whether a top-level field returns one item or an
-// array is the H23-A manifest/dispatcher's concern; this artifact captures the
-// nested SHAPE clients select on.
+// is "object" (Children is the selection set, sorted by Name), "list" (Elem
+// describes the element shape and Children mirrors Elem.Children when object),
+// or "scalar" (a bare value with no selectable nested fields). Scalar-only object
+// results (deleteLibrary → boolean) report "object" with an empty Children set:
+// they accept no nested selection. Whether a top-level field returns one item
+// or an array is the H23-A manifest/dispatcher's concern; this artifact
+// captures the nested SHAPE clients select on.
 type NestedSchemaField struct {
 	Field     string           `json:"field"`
 	Kind      string           `json:"kind"`

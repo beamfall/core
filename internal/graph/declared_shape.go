@@ -83,18 +83,29 @@ func validateDeclaredArguments(field, wireName string, arguments map[string]any)
 // It checks only names: a value of the wrong kind is left to the resolver's
 // own validation, and an object declared without Fields stays free-form.
 func validateDeclaredInput(wireName, path string, argument NestedArgument, value any) error {
+	return validateDeclaredInputWithAncestors(wireName, path, argument, value, nil)
+}
+
+func validateDeclaredInputWithAncestors(wireName, path string, argument NestedArgument, value any, objectAncestors []NestedArgument) error {
+	if argument.Recursive && argument.Kind == "object" && len(argument.Fields) == 0 {
+		targetIndex := len(objectAncestors) - 1 - argument.RecursiveUp
+		if targetIndex >= 0 && targetIndex < len(objectAncestors) {
+			argument = objectAncestors[targetIndex]
+		}
+	}
 	switch argument.Kind {
 	case "object":
 		object, ok := value.(map[string]any)
 		if !ok || len(argument.Fields) == 0 {
 			return nil
 		}
+		nextAncestors := append(slices.Clone(objectAncestors), argument)
 		for _, name := range slices.Sorted(maps.Keys(object)) {
 			field, ok := declaredArgument(argument.Fields, name)
 			if !ok {
 				return clientError(fmt.Sprintf("undeclared input field %q in argument %q on field %q", name, path, wireName))
 			}
-			if err := validateDeclaredInput(wireName, path+"."+name, field, object[name]); err != nil {
+			if err := validateDeclaredInputWithAncestors(wireName, path+"."+name, field, object[name], nextAncestors); err != nil {
 				return err
 			}
 		}
@@ -104,7 +115,17 @@ func validateDeclaredInput(wireName, path string, argument NestedArgument, value
 			return nil
 		}
 		for _, item := range items {
-			if err := validateDeclaredInput(wireName, path, *argument.Elem, item); err != nil {
+			if err := validateDeclaredInputWithAncestors(wireName, path, *argument.Elem, item, objectAncestors); err != nil {
+				return err
+			}
+		}
+	case "map":
+		object, ok := value.(map[string]any)
+		if !ok || argument.Elem == nil {
+			return nil
+		}
+		for _, key := range slices.Sorted(maps.Keys(object)) {
+			if err := validateDeclaredInputWithAncestors(wireName, path+"."+key, *argument.Elem, object[key], objectAncestors); err != nil {
 				return err
 			}
 		}
@@ -114,7 +135,7 @@ func validateDeclaredInput(wireName, path string, argument NestedArgument, value
 			if !unionAlternativeMatches(alternative, value) {
 				continue
 			}
-			err := validateDeclaredInput(wireName, path, alternative, value)
+			err := validateDeclaredInputWithAncestors(wireName, path, alternative, value, objectAncestors)
 			if err == nil {
 				return nil
 			}

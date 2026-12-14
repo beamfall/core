@@ -205,10 +205,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"homefilterschema": {
 		{Name: "libraryIDs", Kind: "list", Optional: true},
 	},
-	"previewhomeshelf": {
-		{Name: "limit", Kind: "int", Optional: true},
-		{Name: "shelf", Kind: "object"},
-	},
+	"previewhomeshelf": fieldArguments["previewhomeshelf"],
 	"collections": {
 		{Name: "includeTrashed", Kind: "boolean", Optional: true},
 		{Name: "libraryID", Kind: "string"},
@@ -1293,19 +1290,24 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "hiddenSectionIDs", Kind: "list", Optional: true},
 		{Name: "sectionOrder", Kind: "list", Optional: true},
 	},
-	"savehomeconfig": {
-		{Name: "config", Kind: "object"},
-	},
-	"resethomeconfig": {},
-	"savedefaulthometemplate": {
-		{Name: "config", Kind: "object"},
-	},
+	"savehomeconfig":           fieldArguments["savehomeconfig"],
+	"resethomeconfig":          {},
+	"savedefaulthometemplate":  fieldArguments["savedefaulthometemplate"],
 	"resetdefaulthometemplate": {},
 	"setnavoverride": {
-		{Name: "hiddenNodeIDs", Kind: "list", Optional: true},
-		{Name: "layoutSectionOverrides", Kind: "object", Optional: true},
-		{Name: "nodeLabelOverrides", Kind: "map", Optional: true},
-		{Name: "nodeOrder", Kind: "list", Optional: true},
+		{Name: "hiddenNodeIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
+		{Name: "layoutSectionOverrides", Kind: "map", Optional: true, Elem: &NestedArgument{
+			Kind: "object",
+			Fields: []NestedArgument{
+				{Name: "hiddenSectionIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
+				{Name: "sectionOrder", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
+			},
+		}},
+		{Name: "nodeLabelOverrides", Kind: "map", Optional: true, Elem: &NestedArgument{
+			Kind: "map",
+			Elem: &NestedArgument{Kind: "string"},
+		}},
+		{Name: "nodeOrder", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 		{Name: "themeAccentColor", Kind: "string", Optional: true},
 	},
 	"setpluginactive": {
@@ -1579,7 +1581,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "positionMS", Kind: "number", Optional: true},
 		{Name: "slideAction", Kind: "string", Optional: true},
 		{Name: "slideIndex", Kind: "number", Optional: true},
-		{Name: "slideItems", Kind: "object", Optional: true},
+		{Name: "slideItems", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 		{Name: "fadeMS", Kind: "number", Optional: true},
 		{Name: "intervalMS", Kind: "number", Optional: true},
 		{Name: "paused", Kind: "boolean", Optional: true},
