@@ -4757,6 +4757,14 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
     border-color var(--duration-fast) var(--ease-standard);
 }
 
+.bf-item-action.bf-item-action-icon {
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+}
+
 .bf-item-action svg,
 .bf-item-star svg {
   width: 16px;

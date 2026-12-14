@@ -1,7 +1,9 @@
+import { FolderInput } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchMedia } from "@/areas/viewer/lib/mediaDetail";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { fixMatchCurrent, fixMatchSources } from "@/lib/graphql";
 import type { FixMatchSourceInfo } from "@/lib/graphql/manage";
 import { useT } from "@/lib/i18n";
@@ -62,11 +64,13 @@ export function AssignDialog({
   selection,
   disabled,
   label,
+  iconOnly = false,
   onChanged,
 }: {
   selection: readonly Selection[];
   disabled?: boolean;
   label?: string;
+  iconOnly?: boolean;
   onChanged?: () => void;
 }) {
   const t = useT();
@@ -108,16 +112,33 @@ export function AssignDialog({
         }
       }}
     >
-      <DialogTrigger asChild>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={disabled || selection.length === 0}
-        >
-          {label ?? t("assignAction")}
-        </Button>
-      </DialogTrigger>
+      {iconOnly ? (
+        <ActionTooltip label={label ?? t("assignAction")} disabled={opened !== null}>
+          <DialogTrigger asChild>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              aria-label={label ?? t("assignAction")}
+              title={label ?? t("assignAction")}
+              disabled={disabled || selection.length === 0}
+            >
+              <FolderInput aria-hidden />
+            </Button>
+          </DialogTrigger>
+        </ActionTooltip>
+      ) : (
+        <DialogTrigger asChild>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={disabled || selection.length === 0}
+          >
+            {label ?? t("assignAction")}
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent
         className={`max-h-[85dvh] overflow-y-auto sm:max-w-xl ${
           assignment?.sources.some((source) => source.supportsChildren) ? "lg:max-w-5xl" : ""

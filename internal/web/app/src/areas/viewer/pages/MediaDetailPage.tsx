@@ -1,10 +1,19 @@
-import { ArrowLeft, ChevronRight, ImageUp, Play, RotateCcw } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  ImageUp,
+  Pencil,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+} from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { AssignDialog } from "@/components/assign/AssignDialog";
 import { AppShell } from "@/components/chrome/AppShell";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { isAuthRejection } from "@/lib/api";
 import { displayString } from "@/lib/display";
 import { fetchSourceItems, fetchSubscriptionEntries, fetchSubscriptionFollow } from "@/lib/graphql";
@@ -814,26 +823,36 @@ export function MediaDetailPage() {
                 </div>
                 {canEditArtwork && media && (
                   <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                      to={`/manage/items/${encodeURIComponent(mediaId)}`}
-                    >
-                      {t("assignEditMetadata")}
-                    </Link>
-                    <Link
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                      to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
-                    >
-                      {t("markersEdit")}
-                    </Link>
+                    <ActionTooltip label={t("assignEditMetadata")}>
+                      <Link
+                        className={buttonVariants({ variant: "outline", size: "icon-sm" })}
+                        to={`/manage/items/${encodeURIComponent(mediaId)}`}
+                        aria-label={t("assignEditMetadata")}
+                        title={t("assignEditMetadata")}
+                      >
+                        <Pencil aria-hidden />
+                      </Link>
+                    </ActionTooltip>
+                    <ActionTooltip label={t("markersEdit")}>
+                      <Link
+                        className={buttonVariants({ variant: "outline", size: "icon-sm" })}
+                        to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
+                        aria-label={t("markersEdit")}
+                        title={t("markersEdit")}
+                      >
+                        <SlidersHorizontal aria-hidden />
+                      </Link>
+                    </ActionTooltip>
                     <AssignDialog
                       key={mediaId}
                       selection={[{ mediaID: mediaId, title, year: media.year }]}
+                      iconOnly
                       onChanged={() => setAttempt((n) => n + 1)}
                     />
                     <RefreshMetadataButton
                       key={`refresh-${mediaId}`}
                       mediaID={mediaId}
+                      iconOnly
                       onRefreshed={() => setAttempt((n) => n + 1)}
                     />
                   </div>

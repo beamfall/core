@@ -11,6 +11,12 @@ import { useManifest } from "@/lib/sessionContext";
 import { itemTargetFor } from "../actions";
 import { activateLink } from "../lib/activateLink";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
+import {
+  deleteCachedArtworkURL,
+  getCachedArtworkURL,
+  loadArtworkBlobURL,
+  shouldPrefetchArtwork,
+} from "../lib/artworkCache";
 import { artFrameClass } from "../lib/cardArt";
 import { cardPreviewAllowed } from "../lib/cardPreview";
 import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
@@ -174,6 +180,15 @@ export function MediaItemCard({
           : "");
   const frameClass = wide ? "bf-poster bf-poster-wide" : artFrameClass(item);
   const showArtwork = poster && failedPoster !== poster;
+  const isHomePoster = focusAnchor?.navigation === "home";
+  const targetBucket =
+    typeof window !== "undefined" && window.devicePixelRatio > 1 ? "w640" : "w320";
+  const cacheableArtworkURL = poster ? artworkBucketURL(poster, targetBucket) : "";
+  const browserArtworkCache = shouldPrefetchArtwork();
+  const cachedPosterURL =
+    showArtwork && !isTable && browserArtworkCache && cacheableArtworkURL
+      ? getCachedArtworkURL(cacheableArtworkURL)
+      : undefined;
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewRequestRef = useRef(0);
@@ -190,6 +205,19 @@ export function MediaItemCard({
     previewRequestRef.current += 1;
     setPreviewClip("");
   }, [clearPreviewTimer]);
+
+  useEffect(() => {
+    if (
+      !showArtwork ||
+      isTable ||
+      !browserArtworkCache ||
+      !cacheableArtworkURL ||
+      cachedPosterURL
+    ) {
+      return;
+    }
+    void loadArtworkBlobURL(cacheableArtworkURL);
+  }, [showArtwork, isTable, browserArtworkCache, cacheableArtworkURL, cachedPosterURL]);
 
   useEffect(() => {
     return () => {
@@ -422,12 +450,17 @@ export function MediaItemCard({
               <img
                 key={poster}
                 alt=""
-                loading="lazy"
+                loading={isHomePoster ? "eager" : "lazy"}
                 decoding="async"
-                src={artworkBucketURL(poster, "w320")}
-                srcSet={artworkSrcSet(poster, CARD_BUCKETS)}
-                sizes={cardImageSizes}
-                onError={() => setFailedPoster(poster)}
+                src={cachedPosterURL ?? artworkBucketURL(poster, "w320")}
+                srcSet={cachedPosterURL ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}
+                sizes={cachedPosterURL ? undefined : cardImageSizes}
+                onError={() => {
+                  if (cachedPosterURL) {
+                    deleteCachedArtworkURL(cacheableArtworkURL);
+                  }
+                  setFailedPoster(poster);
+                }}
               />
             ) : (
               <PosterGlyph mediaClass={item.mediaClass} clip={isClip} icon={item.placeholderIcon} />
