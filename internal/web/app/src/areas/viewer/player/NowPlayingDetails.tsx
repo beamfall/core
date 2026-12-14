@@ -3,6 +3,7 @@ import { type CSSProperties, useEffect, useState } from "react";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import type { AudioQuality } from "../lib/playback";
 import { audioQualityLabel } from "./nowPlaying";
+import { PLAYER_LOOK_PRESETS, type PlayerLookConfig } from "./playerLook";
 
 export interface UpNextItem {
   id: string;
@@ -20,11 +21,14 @@ const PROMOTE_RESET_MS = 320;
 export function NowPlayingDetails({
   quality,
   upNext,
+  look = PLAYER_LOOK_PRESETS.studio,
   onPlay,
   onSeeAll,
 }: {
   quality?: AudioQuality | null;
   upNext: readonly UpNextItem[];
+  /** Per-library-type appearance configuration. */
+  look?: PlayerLookConfig;
   /** Absent while a Watch Party leads: the items show but do not play. */
   onPlay?: (item: UpNextItem) => void;
   /** Opens the full queue drawer; present only when the drawer is available. */
@@ -51,7 +55,9 @@ export function NowPlayingDetails({
     : "";
   const titled = upNext.filter((item) => item.title);
   const items = onSeeAll ? titled.slice(0, UP_NEXT_GLANCE) : titled;
-  if (!label && items.length === 0) return null;
+  const showQuality = look.showQualityBadge && Boolean(label);
+  const showUpNext = look.showUpNextGlance && items.length > 0;
+  if (!showQuality && !showUpNext) return null;
 
   const handlePlay = (item: UpNextItem) => {
     setPromotingId(item.id);
@@ -60,13 +66,13 @@ export function NowPlayingDetails({
 
   return (
     <>
-      {label && (
+      {showQuality && (
         <p className="bf-audio-quality">
           <span className="sr-only">{t("nowPlayingQuality", { quality: label })}</span>
           <span aria-hidden="true">{label}</span>
         </p>
       )}
-      {items.length > 0 && (
+      {showUpNext && (
         <section className="bf-audio-upnext" aria-labelledby="bf-audio-upnext-heading">
           <h3 id="bf-audio-upnext-heading">
             {onSeeAll ? (

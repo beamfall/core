@@ -1,5 +1,6 @@
 import { listeningControlsStrings } from "./listening-controls";
 import { nowPlayingStrings } from "./now-playing";
+import { playerCustomizerStyleStrings } from "./player-customizer-style";
 
 // Docked mini player copy: audio keeps playing while the listener browses (CORE-1633).
 // The audio Now Playing (CORE-1637) and listening controls (CORE-2960) copy rides
@@ -11,6 +12,7 @@ export const miniPlayerStrings = {
     miniPlayerClose: "Stop and close player",
     ...nowPlayingStrings.en,
     ...listeningControlsStrings.en,
+    ...playerCustomizerStyleStrings.en,
   },
   fr: {
     miniPlayerRegion: "Lecture en cours",
@@ -18,6 +20,7 @@ export const miniPlayerStrings = {
     miniPlayerClose: "Arrêter et fermer le lecteur",
     ...nowPlayingStrings.fr,
     ...listeningControlsStrings.fr,
+    ...playerCustomizerStyleStrings.fr,
   },
   de: {
     miniPlayerRegion: "Wird gerade wiedergegeben",
@@ -25,6 +28,7 @@ export const miniPlayerStrings = {
     miniPlayerClose: "Stoppen und Player schließen",
     ...nowPlayingStrings.de,
     ...listeningControlsStrings.de,
+    ...playerCustomizerStyleStrings.de,
   },
   es: {
     miniPlayerRegion: "Reproduciendo",
@@ -32,6 +36,7 @@ export const miniPlayerStrings = {
     miniPlayerClose: "Detener y cerrar el reproductor",
     ...nowPlayingStrings.es,
     ...listeningControlsStrings.es,
+    ...playerCustomizerStyleStrings.es,
   },
   pt: {
     miniPlayerRegion: "A reproduzir",
@@ -39,5 +44,6 @@ export const miniPlayerStrings = {
     miniPlayerClose: "Parar e fechar o leitor",
     ...nowPlayingStrings.pt,
     ...listeningControlsStrings.pt,
+    ...playerCustomizerStyleStrings.pt,
   },
 } as const;

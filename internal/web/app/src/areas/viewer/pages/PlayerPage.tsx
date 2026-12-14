@@ -22,6 +22,7 @@ import type {
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { useManifest } from "@/lib/sessionContext";
 import { ExtensionRequestControl } from "../components/ExtensionRequestControl";
 import { RadioTuning } from "../components/StartRadio";
 import {
@@ -148,6 +149,13 @@ import { type HostedPlayerProps, usePlayerHost, type WatchEntry } from "../playe
 import { PlayerTransport } from "../player/PlayerTransport";
 import { PlayingNextCard } from "../player/PlayingNextCard";
 import { PrePlayStage } from "../player/PrePlayStage";
+import {
+  clampPlayerLook,
+  playerLookAttributes,
+  playerLookCapabilitiesFor,
+  resolvePlayerLibraryType,
+  usePlayerLook,
+} from "../player/playerLook";
 import { applyPlayerVolume } from "../player/playerVolume";
 import { SkippedOverlay } from "../player/SkippedOverlay";
 import { StillWatchingPrompt } from "../player/StillWatchingPrompt";
@@ -333,7 +341,9 @@ function FeaturePlayer({
   const navigate = useNavigate();
   const location = useLocation();
   const mediaId = entry.mediaId;
-  const { revealed, session } = useSession();
+  const { revealed, session, manifest: sessionManifest } = useSession();
+  const contextManifest = useManifest();
+  const manifest = sessionManifest ?? contextManifest;
   const profileID = session?.profileID;
   const identity = useViewerIdentity();
   const epoch = getIdentityEpochSignal();
@@ -912,6 +922,41 @@ function FeaturePlayer({
   const advancing = infoPending && audioStageUp;
   const showAudioStage = itemShowsAudioStage || advancing;
   const credits = media?.credits ?? NO_CREDITS;
+  const itemLibrary = media?.libraryID
+    ? manifest?.libraries?.find((lib) => lib.id === media.libraryID)
+    : undefined;
+  const libraryType = useMemo(
+    () =>
+      karaokeSong && !itemLibrary?.pluginID
+        ? "karaoke"
+        : resolvePlayerLibraryType({
+            pluginID: itemLibrary?.pluginID,
+            libraryIcon: itemLibrary?.icon,
+            credits,
+            isAudio: isAudio || showAudioStage,
+          }),
+    [karaokeSong, itemLibrary?.pluginID, itemLibrary?.icon, credits, isAudio, showAudioStage],
+  );
+  const storeLookPrefRef = useRef<(entries: ClientPref[]) => void>(() => {});
+  const persistLookPref = useCallback(
+    (key: string, value: string) => storeLookPrefRef.current([{ key, value }]),
+    [],
+  );
+  const {
+    look: rawLook,
+    updateLook,
+    applyPreset,
+    resetLook,
+    isCustomized: lookCustomized,
+  } = usePlayerLook(libraryType, clientPrefs, persistLookPref);
+  const lookCapabilities = useMemo(
+    () => playerLookCapabilitiesFor(libraryType, showAudioStage),
+    [libraryType, showAudioStage],
+  );
+  const look = useMemo(
+    () => clampPlayerLook(rawLook, lookCapabilities),
+    [rawLook, lookCapabilities],
+  );
   // The per-collection skip interval belongs to the item's container Entity
   // (the show, the album …), named by its title; an item with none has no row.
   const collection = credits.find((credit) => credit.archetype === "container");
@@ -1043,7 +1088,7 @@ function FeaturePlayer({
   const { chromeHidden, reveal } = useChromeAutoHide({
     stageRef,
     videoRef,
-    menuOpen: menuOpen || partyOpen,
+    menuOpen: menuOpen || partyOpen || look.chromeBehavior === "always-visible",
     mounted: stageMounted,
   });
   // A karaoke picture sits above the transport, never under it (CORE-3373).
@@ -2206,6 +2251,7 @@ function FeaturePlayer({
     },
     [editedKeys],
   );
+  storeLookPrefRef.current = storePrefs;
   const setShowSkipInterval = useCallback(
     (value: SkipInterval | "") => {
       if (!collectionID) return;
@@ -2418,7 +2464,7 @@ function FeaturePlayer({
               onChange={adjust}
             />
           ) : null}
-          {mediaId && (
+          {mediaId && look.showWatchPartyButton && (
             <WatchPartyPanel
               party={watchParty.party}
               open={partyOpen}
@@ -2485,6 +2531,7 @@ function FeaturePlayer({
             id={docked ? undefined : MAIN_CONTENT_ID}
             tabIndex={-1}
             data-playlist-pinned={playlistPinnedActive ? "true" : undefined}
+            {...playerLookAttributes(look)}
             className={
               "bf-player-stage" +
               idleChromeClass({
@@ -2540,25 +2587,31 @@ function FeaturePlayer({
                 }
                 mediaID={stage.mediaID}
                 playlistPinned={playlistPinnedActive}
+                look={look}
               >
                 <NowPlayingDetails
                   quality={infoIsCurrent ? activeQuality(state.info, state.stream) : null}
                   upNext={playlistPinnedActive ? NO_UP_NEXT : upNextItems}
+                  look={look}
                   onPlay={partyLeads ? undefined : playUpNext}
                   onSeeAll={drawerQueue ? () => setUpNextOpen(true) : undefined}
                 />
               </AudioStage>
             )}
-            {showAudioStage && playingNext.visible && announcesNext && nextTitle && (
-              <PlayingNextCard
-                title={nextTitle}
-                artist={nextArtist}
-                artworkURL={nextArtworkURL}
-                remaining={playingNext.remaining}
-                onPlay={playNow}
-                onDismiss={playingNext.dismiss}
-              />
-            )}
+            {look.showFloatingUpNext &&
+              showAudioStage &&
+              playingNext.visible &&
+              announcesNext &&
+              nextTitle && (
+                <PlayingNextCard
+                  title={nextTitle}
+                  artist={nextArtist}
+                  artworkURL={nextArtworkURL}
+                  remaining={playingNext.remaining}
+                  onPlay={playNow}
+                  onDismiss={playingNext.dismiss}
+                />
+              )}
             {playlistDrawerOpen && drawerQueue && (
               <UpNextDrawer
                 items={drawerQueue}
@@ -2670,12 +2723,13 @@ function FeaturePlayer({
                           sleepRemaining={sleep.remaining}
                           canSleepAtChapter={hasChapters(state.markers)}
                           onSleep={chooseSleep}
+                          showSleepTimer={look.showSleepTimer}
                         />
                       )
                     : undefined
                 }
                 sleepTimer={
-                  sleepAvailable && !listening
+                  look.showSleepTimer && sleepAvailable && !listening
                     ? (container, side) => (
                         <SleepTimerMenu
                           container={container}
@@ -2782,9 +2836,16 @@ function FeaturePlayer({
                 onRenegotiate={retry}
                 onMenuOpenChange={setMenuOpen}
                 followerLocked={watchPartyFollower}
+                look={look}
+                libraryType={libraryType}
+                lookCapabilities={lookCapabilities}
+                lookCustomized={lookCustomized}
+                onLookChange={updateLook}
+                onApplyLookPreset={applyPreset}
+                onResetLook={resetLook}
               />
             )}
-            {playing && upNext.visible && (
+            {look.showFloatingUpNext && playing && upNext.visible && (
               <UpNextCard
                 title={upNext.title}
                 countdown={upNext.countdown}
@@ -2792,7 +2853,7 @@ function FeaturePlayer({
                 onDismiss={upNext.dismiss}
               />
             )}
-            {playing && sequenceNext && showSequenceNext && (
+            {look.showFloatingUpNext && playing && sequenceNext && showSequenceNext && (
               <NextInSequenceCard
                 next={sequenceNext}
                 identity={identity}

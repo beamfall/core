@@ -11,6 +11,7 @@ import { Link, useInRouterContext } from "react-router";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { mediaPath } from "../lib/mediaAddress";
 import type { PlaybackStream } from "../lib/playback";
+import { PLAYER_LOOK_PRESETS, type PlayerLookConfig, playerLookAttributes } from "./playerLook";
 import {
   type ChangeMotion,
   motionForChange,
@@ -48,6 +49,7 @@ export function AudioStage({
   reason = "",
   mediaID = "",
   playlistPinned = false,
+  look = PLAYER_LOOK_PRESETS.studio,
   children,
 }: {
   title: string;
@@ -76,6 +78,8 @@ export function AudioStage({
   mediaID?: string;
   /** Whether the right-side Playlist drawer is pinned open beside the stage. */
   playlistPinned?: boolean;
+  /** Per-library-type appearance configuration. */
+  look?: PlayerLookConfig;
   /** Shown under the words: Up Next and the quality badge. */
   children?: ReactNode;
 }) {
@@ -124,6 +128,7 @@ export function AudioStage({
         (ambient && ambientIdle ? " is-ambient-idle" : "")
       }
       data-playlist-pinned={playlistPinned ? "true" : undefined}
+      {...playerLookAttributes(look)}
     >
       <div aria-hidden="true" className="bf-audio-backdrop">
         <ArtworkLayers url={art} leaveMs={BACKDROP_LEAVE_MS} />
@@ -144,14 +149,16 @@ export function AudioStage({
         )}
       </div>
       <div ref={cardRef} className={`bf-audio-card${lyrics ? " has-lyrics" : ""}`}>
-        <div className="bf-audio-artwork" data-art={motion.art}>
-          <ArtworkLayers url={art} leaveMs={ART_LEAVE_MS} onError={setFailedURL} placeholder />
-        </div>
+        {look.showArtwork && (
+          <div className="bf-audio-artwork" data-art={motion.art}>
+            <ArtworkLayers url={art} leaveMs={ART_LEAVE_MS} onError={setFailedURL} placeholder />
+          </div>
+        )}
         <div className="bf-audio-info">
           {/* One polite region: each incoming item is announced once, as whole
             words; leaving words and per-letter pieces are hidden from it. */}
           <div className="bf-audio-meta" data-words={motion.words} aria-live="polite">
-            {(position || positionLayers.length > 0) && (
+            {look.showQueueProgress && (position || positionLayers.length > 0) && (
               <div className="bf-audio-position-row flex items-center gap-2.5">
                 {positionLayers.length > 0 && (
                   <MetaSlot layers={positionLayers}>
@@ -169,63 +176,74 @@ export function AudioStage({
                 )}
               </div>
             )}
-            {peopleLayers.length > 0 && (
-              <MetaSlot layers={peopleLayers}>
-                {(list, leaving) =>
-                  list.length > 0 ? (
-                    <Line beat={1} className="bf-audio-people">
-                      <Credits credits={list} separator=", " linked={linked && !leaving} />
-                    </Line>
-                  ) : null
-                }
-              </MetaSlot>
-            )}
-            {collectionsLayers.length > 0 && (
-              <MetaSlot layers={collectionsLayers}>
-                {(list, leaving) =>
-                  list.length > 0 ? (
-                    <Line beat={2} className="bf-audio-collections">
-                      <Credits credits={list} separator=" · " linked={linked && !leaving} />
-                    </Line>
-                  ) : null
-                }
-              </MetaSlot>
-            )}
-            {othersLayers.length > 0 && (
-              <MetaSlot layers={othersLayers}>
-                {(list, leaving) =>
-                  list.length > 0 ? (
-                    <Line beat={2} className="bf-audio-others">
-                      <Credits credits={list} separator=" · " linked={linked && !leaving} />
-                    </Line>
-                  ) : null
-                }
-              </MetaSlot>
-            )}
-            <MetaSlot layers={titleLayers} layerClass="bf-audio-meta-layer">
-              {(m, leaving) => (
-                <>
-                  <Line
-                    beat={3}
-                    className="bf-audio-title"
-                    spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
-                    // A held title never links to the next item, and an empty one is no link.
-                    to={
-                      linked && !leaving && m.mediaID && m.title
-                        ? mediaPath("media", m.mediaID)
-                        : undefined
+            {renderOrderedMetaSlots({
+              fieldOrder: look.fieldOrder,
+              artistNode:
+                look.showArtist && peopleLayers.length > 0 ? (
+                  <MetaSlot key="artist" layers={peopleLayers}>
+                    {(list, leaving) =>
+                      list.length > 0 ? (
+                        <Line beat={1} className="bf-audio-people">
+                          <Credits credits={list} separator=", " linked={linked && !leaving} />
+                        </Line>
+                      ) : null
                     }
-                  >
-                    {leaving ? m.title : <Letters text={m.title} motion={motion} />}
-                  </Line>
-                  {m.reason && (
-                    <Line beat={3} className="bf-audio-reason">
-                      {m.reason}
-                    </Line>
+                  </MetaSlot>
+                ) : null,
+              albumNode:
+                (look.showAlbum && collectionsLayers.length > 0) || othersLayers.length > 0 ? (
+                  <div key="album" className="contents">
+                    {look.showAlbum && collectionsLayers.length > 0 && (
+                      <MetaSlot layers={collectionsLayers}>
+                        {(list, leaving) =>
+                          list.length > 0 ? (
+                            <Line beat={2} className="bf-audio-collections">
+                              <Credits credits={list} separator=" · " linked={linked && !leaving} />
+                            </Line>
+                          ) : null
+                        }
+                      </MetaSlot>
+                    )}
+                    {othersLayers.length > 0 && (
+                      <MetaSlot layers={othersLayers}>
+                        {(list, leaving) =>
+                          list.length > 0 ? (
+                            <Line beat={2} className="bf-audio-others">
+                              <Credits credits={list} separator=" · " linked={linked && !leaving} />
+                            </Line>
+                          ) : null
+                        }
+                      </MetaSlot>
+                    )}
+                  </div>
+                ) : null,
+              titleNode: (
+                <MetaSlot key="title" layers={titleLayers} layerClass="bf-audio-meta-layer">
+                  {(m, leaving) => (
+                    <>
+                      <Line
+                        beat={3}
+                        className="bf-audio-title"
+                        spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
+                        // A held title never links to the next item, and an empty one is no link.
+                        to={
+                          linked && !leaving && m.mediaID && m.title
+                            ? mediaPath("media", m.mediaID)
+                            : undefined
+                        }
+                      >
+                        {leaving ? m.title : <Letters text={m.title} motion={motion} />}
+                      </Line>
+                      {m.reason && (
+                        <Line beat={3} className="bf-audio-reason">
+                          {m.reason}
+                        </Line>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </MetaSlot>
+                </MetaSlot>
+              ),
+            })}
           </div>
           {children && (
             <div key={changeKey} className="bf-audio-details">
@@ -237,6 +255,45 @@ export function AudioStage({
       </div>
     </div>
   );
+}
+
+function renderOrderedMetaSlots({
+  fieldOrder,
+  artistNode,
+  albumNode,
+  titleNode,
+}: {
+  fieldOrder: PlayerLookConfig["fieldOrder"];
+  artistNode: ReactNode;
+  albumNode: ReactNode;
+  titleNode: ReactNode;
+}) {
+  switch (fieldOrder) {
+    case "title-artist-album":
+      return (
+        <>
+          {titleNode}
+          {artistNode}
+          {albumNode}
+        </>
+      );
+    case "album-artist-title":
+      return (
+        <>
+          {albumNode}
+          {artistNode}
+          {titleNode}
+        </>
+      );
+    default:
+      return (
+        <>
+          {artistNode}
+          {albumNode}
+          {titleNode}
+        </>
+      );
+  }
 }
 
 // Track-change motion (CORE-2218). The durations match the CSS transitions in

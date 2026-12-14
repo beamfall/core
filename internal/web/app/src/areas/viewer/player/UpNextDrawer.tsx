@@ -87,13 +87,26 @@ export function UpNextDrawer({
   }, [rows]);
 
   useEffect(() => {
+    const list = listRef.current;
     const row = activeRowRef.current;
-    if (!row) return;
+    if (!list || !row) return;
+    const rowTop = row.offsetTop;
+    const rowBottom = rowTop + row.offsetHeight;
+    const viewTop = list.scrollTop;
+    const viewBottom = viewTop + list.clientHeight;
+    let targetTop: number | null = null;
+    if (rowTop < viewTop) {
+      targetTop = rowTop;
+    } else if (rowBottom > viewBottom) {
+      targetTop = rowBottom - list.clientHeight;
+    }
+    if (targetTop === null) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    row.scrollIntoView?.({
-      behavior: reduced ? "auto" : "smooth",
-      block: "nearest",
-    });
+    if (typeof list.scrollTo === "function") {
+      list.scrollTo({ top: targetTop, behavior: reduced ? "auto" : "smooth" });
+    } else {
+      list.scrollTop = targetTop;
+    }
   }, [currentID]);
 
   const pinLabel = pinned ? t("unpinPlaylist") : t("pinPlaylist");
