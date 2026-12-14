@@ -35,6 +35,7 @@ type Handler struct {
 	tokens                *streamtoken.Service
 	artwork               *artwork.Service
 	hls                   *playback.Sessions
+	playback              *playback.Service
 	assets                *genassets.Service
 	artworkCandidateFetch ArtworkCandidateFetcher
 	providerSubtitles     *ProviderSubtitleFetcher
@@ -58,6 +59,7 @@ type Handler struct {
 	proxyArchiveRoot   string
 	renditionUseMu     sync.Mutex
 	renditionUseAt     map[store.PlaybackRenditionID]time.Time
+	prewarmWG          sync.WaitGroup
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -330,6 +332,11 @@ func NewHandler(st *store.Store, authService *auth.Service, tokens *streamtoken.
 		hls:           hls,
 		mediaResolver: st.Media,
 	}
+}
+
+// SetPlayback wires the playback negotiation service used by pre-warm.
+func (h *Handler) SetPlayback(service *playback.Service) {
+	h.playback = service
 }
 
 // SetAssets wires the Generated Assets service so the assets route can

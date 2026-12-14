@@ -470,6 +470,45 @@ export async function fetchPreviewInfo(mediaID: string): Promise<PreviewInfo> {
   return postJSON<PreviewInfo>("/api/preview-info", { mediaID });
 }
 
+const PREWARM_COOLDOWN_MS = 30_000;
+const prewarmCooldowns = new Map<string, number>();
+
+/** Clears the client-side prewarm deduplication cache (tests only). */
+export function resetPrewarmCooldownForTest(): void {
+  prewarmCooldowns.clear();
+}
+
+/**
+ * Fire-and-forget POST /api/playback-prewarm for speculative playback warming,
+ * deduplicated per `(mediaID, mode)` with a 30s client-side cooldown.
+ */
+export function prewarmPlayback(mediaID: string, mode: "metadata" | "transcode"): void {
+  if (!mediaID) return;
+  const now = Date.now();
+  const key = `${mediaID}:${mode}`;
+  const last = prewarmCooldowns.get(key);
+  if (last !== undefined && now - last < PREWARM_COOLDOWN_MS) return;
+  if (prewarmCooldowns.size >= 256) {
+    for (const [k, at] of prewarmCooldowns) {
+      if (now - at >= PREWARM_COOLDOWN_MS) prewarmCooldowns.delete(k);
+    }
+    if (prewarmCooldowns.size >= 256) prewarmCooldowns.clear();
+  }
+  prewarmCooldowns.set(key, now);
+  void (async () => {
+    try {
+      const capability = withQualityCeiling(await probeCapabilityProfile());
+      await postJSON("/api/playback-prewarm", {
+        mediaID,
+        capability,
+        mode,
+      });
+    } catch {
+      // Fire-and-forget: swallow network/abort errors cleanly.
+    }
+  })();
+}
+
 export { ApiError };
 
 /** The playback-info `reason` the server leaves on a composed-picture decision (ADR-0057). */

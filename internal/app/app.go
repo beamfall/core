@@ -1091,6 +1091,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	mediaHTTP.SetPlayback(playbackInfo)
 	managedSubtitles.handler.Store(mediaHTTP)
 	mediaHTTP.SetSelectors(partSelectors)
 	mediaHTTP.SetAssets(assetService)

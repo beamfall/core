@@ -120,10 +120,11 @@ const (
 	// it has produced encodeAheadHighWater segments past the client's playhead
 	// with no waiting requests, and resume when the playhead approaches within
 	// encodeAheadLowWater segments of the produced frontier.
-	encodeAheadHighWater = 16
-	encodeAheadLowWater  = 6
-	sessionIdleTimeout   = 5 * time.Minute
-	fileWaitTimeout      = 15 * time.Second
+	encodeAheadHighWater          = 16
+	encodeAheadLowWater           = 6
+	sessionIdleTimeout            = 5 * time.Minute
+	speculativeSessionIdleTimeout = 60 * time.Second
+	fileWaitTimeout               = 15 * time.Second
 	// safetyPollInterval is the coarse re-check cadence in the event-driven
 	// waitForFile: long enough that it is not a busy-poll (the old loop spun at
 	// 100ms), short enough that a missed/coalesced fsnotify event still resolves
@@ -489,6 +490,11 @@ var ErrSessionEvicted = errors.New("playback session evicted")
 type Priority int
 
 const (
+	// PrioritySpeculative ranks a background speculative pre-warm strictly below
+	// any real viewer stream. It is always immediately preemptable by
+	// PriorityNormal or PriorityForeground (bypassing the idle grace window) and
+	// never preempts a real session.
+	PrioritySpeculative Priority = -1
 	// PriorityNormal is the default rank for an ordinary viewer stream.
 	PriorityNormal Priority = 0
 	// PriorityForeground ranks a stream the server must protect over an
@@ -1277,12 +1283,19 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 			// the newcomer would launch while that process still held the slot.
 			continue
 		}
+		isSpec := session.priority == PrioritySpeculative
+		if priority == PrioritySpeculative && !isSpec {
+			continue // speculative pre-warm never evicts a real viewer session
+		}
 		idle := session.lastAccess.Before(cutoff)
 		outranked := session.priority < priority
-		if !idle && !outranked {
+		// Any speculative session is immediately preemptable by PriorityNormal or
+		// PriorityForeground without waiting for preemptIdleAfter.
+		if !idle && !outranked && !(isSpec && priority > PrioritySpeculative) {
 			continue // active and of equal-or-higher rank: protected
 		}
-		if victim == nil || session.lastAccess.Before(oldest) {
+		victimSpec := victim != nil && victim.priority == PrioritySpeculative
+		if victim == nil || (isSpec && !victimSpec) || (isSpec == victimSpec && session.lastAccess.Before(oldest)) {
 			oldest = session.lastAccess
 			victim = session
 		}
@@ -1498,6 +1511,17 @@ func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, 
 	defer release()
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
+	}
+	if priority >= PriorityNormal {
+		now := s.now()
+		s.mu.Lock()
+		if b.session != nil && b.session.state < sessionRevoking {
+			if b.session.priority < priority {
+				b.session.priority = priority
+			}
+			b.session.lastAccess = now
+		}
+		s.mu.Unlock()
 	}
 	if shape.Encrypted != nil && shape.Encrypted.Fingerprint == "" {
 		return nil, nil, ErrEncryptedLiveUnavailable
@@ -2019,6 +2043,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	key, src := binding.session.key, source.path
 	sourceInfo, sourceGeneration := source.info, source.generation
 	var discard, predecessor *sessionTeardown
+	var specTeardowns []*sessionTeardown
 	s.mu.Lock()
 	defer func() {
 		s.mu.Unlock()
@@ -2028,6 +2053,10 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		if predecessor != nil {
 			s.signalTeardowns([]*sessionTeardown{predecessor})
 			go s.joinTeardown(predecessor)
+		}
+		if len(specTeardowns) > 0 {
+			s.signalTeardowns(specTeardowns)
+			go s.joinTeardowns(specTeardowns)
 		}
 	}()
 	if !binding.validLocked() {
@@ -2112,7 +2141,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	setupCtx, cancelSetup := context.WithCancel(ctx)
 	defer cancelSetup()
-	allocation := &scratchAllocation{key: key, device: binding.device, library: library, cancel: cancelSetup}
+	allocation := &scratchAllocation{key: key, device: binding.device, library: library, profile: binding.profile, priority: priority, cancel: cancelSetup}
 	if s.allocations == nil {
 		s.allocations = make(map[*scratchAllocation]struct{})
 	}
@@ -2260,6 +2289,13 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		allocation.published, session.revokeDone = session, revokeDone
 	}
 	s.transitionLocked(session, publishSession{composed: picture, picture: preparedPicture})
+	if priority == PrioritySpeculative {
+		for otherKey, other := range s.sessions {
+			if other != session && otherKey != key && other.profile == binding.profile && other.priority == PrioritySpeculative && other.state < sessionRevoking {
+				specTeardowns = append(specTeardowns, s.transitionLocked(other, detachSession{cleanupOnRelease: true}).teardown)
+			}
+		}
+	}
 	scratch.allocating = false
 	return session, scratch, nil
 }
@@ -3423,11 +3459,17 @@ func (s *Sessions) Run(ctx context.Context) {
 }
 
 func (s *Sessions) reap() {
-	cutoff := s.now().Add(-sessionIdleTimeout)
+	now := s.now()
+	cutoff := now.Add(-sessionIdleTimeout)
+	specCutoff := now.Add(-speculativeSessionIdleTimeout)
 	s.mu.Lock()
 	var teardowns []*sessionTeardown
 	for _, session := range s.sessions {
-		if session.state == sessionRunning && session.lastAccess.Before(cutoff) {
+		limit := cutoff
+		if session.priority == PrioritySpeculative {
+			limit = specCutoff
+		}
+		if session.state == sessionRunning && session.lastAccess.Before(limit) {
 			teardowns = append(teardowns, s.transitionLocked(session, detachSession{cleanupOnRelease: true}).teardown)
 		}
 	}

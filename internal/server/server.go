@@ -322,6 +322,9 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	if playbackInfo != nil && authService != nil {
 		playbackInfo.SetAuth(authService)
 	}
+	if mediaHandler != nil && playbackInfo != nil {
+		mediaHandler.SetPlayback(playbackInfo)
+	}
 	s := &Server{
 		mux:             http.NewServeMux(),
 		accessClasses:   make(map[string]AccessClass),
@@ -406,6 +409,7 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodGet, "/api/manifest", reveal.ContentJSON, s.manifestDocument)
 	s.handle(http.MethodGet, subscriptionExportPath, reveal.ContentBytes, s.exportSubscriptions)
 	s.handle(http.MethodPost, "/api/playback-info", reveal.ContentJSON, s.playbackInfo)
+	s.handle(http.MethodPost, "/api/playback-prewarm", reveal.ContentJSON, s.playbackPrewarm)
 	s.handle(http.MethodPost, "/api/preview-info", reveal.ContentJSON, s.previewInfo)
 	s.handle(http.MethodPost, "/api/player-spec/resolve", reveal.ContentJSON, s.resolvePlayerSpec)
 	s.handle(http.MethodPost, "/api/beam/offers", reveal.ContentJSON, s.createBeamOffer)
@@ -1574,6 +1578,24 @@ func (s *Server) playbackInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, PlaybackInfoResponse{
 		InfoResponse:            resp,
 		SystemSurfaceDisclosure: s.mediaSystemSurfaceDisclosure(r.Context(), scope, store.MediaID(req.MediaID)),
+	})
+}
+
+func (s *Server) playbackPrewarm(w http.ResponseWriter, r *http.Request) {
+	if s.media == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "playback prewarm unavailable")
+		return
+	}
+	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
+	if err != nil {
+		writePlaybackScopeError(w, r, err)
+		return
+	}
+	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
+		return
+	}
+	s.media.ServePlaybackPrewarm(w, r, scope, !requestIsLAN(r), func(mediaID store.MediaID) bool {
+		return !scope.IsPlayerBound() || scope.WalkUpEnabled || s.playerCommandedAllowed(r.Context(), scope, mediaID)
 	})
 }
 

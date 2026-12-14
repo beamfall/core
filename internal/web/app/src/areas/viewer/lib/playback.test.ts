@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setExpectedProfile } from "@/lib/api";
 import { playerRecoveryStrings } from "@/strings/player-recovery";
 import {
@@ -6,6 +6,8 @@ import {
   fetchPlaybackInfo,
   hasPicture,
   isComposedPictureServed,
+  prewarmPlayback,
+  resetPrewarmCooldownForTest,
   serverErrorReason,
   songSecondsPerStreamSecond,
   UNAVAILABLE_REASONS,
@@ -298,5 +300,70 @@ describe("hasPicture (CORE-1656)", () => {
       }),
     ).toBe(true);
     expect(isComposedPictureServed({ streams: [{ renditions: [{ height: 0 }] }] })).toBe(false);
+  });
+});
+
+describe("prewarmPlayback", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-14T00:00:00Z"));
+    resetPrewarmCooldownForTest();
+    postJSON.mockReset();
+    postJSON.mockResolvedValue({ status: "warming" });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("deduplicates repeated calls within the 30s cooldown per (mediaID, mode)", async () => {
+    prewarmPlayback("media-1", "metadata");
+    prewarmPlayback("media-1", "metadata");
+    prewarmPlayback("media-1", "transcode");
+    prewarmPlayback("media-2", "metadata");
+
+    await vi.runAllTicks();
+    await Promise.resolve();
+
+    expect(postJSON).toHaveBeenCalledTimes(3);
+    expect(postJSON).toHaveBeenNthCalledWith(
+      1,
+      "/api/playback-prewarm",
+      expect.objectContaining({ mediaID: "media-1", mode: "metadata" }),
+    );
+    expect(postJSON).toHaveBeenNthCalledWith(
+      2,
+      "/api/playback-prewarm",
+      expect.objectContaining({ mediaID: "media-1", mode: "transcode" }),
+    );
+    expect(postJSON).toHaveBeenNthCalledWith(
+      3,
+      "/api/playback-prewarm",
+      expect.objectContaining({ mediaID: "media-2", mode: "metadata" }),
+    );
+
+    vi.advanceTimersByTime(29_999);
+    prewarmPlayback("media-1", "metadata");
+    await Promise.resolve();
+    expect(postJSON).toHaveBeenCalledTimes(3);
+
+    vi.advanceTimersByTime(1);
+    prewarmPlayback("media-1", "metadata");
+    await Promise.resolve();
+    expect(postJSON).toHaveBeenCalledTimes(4);
+  });
+
+  it("swallows network and abort errors cleanly (fire-and-forget)", async () => {
+    postJSON.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+    expect(() => prewarmPlayback("media-err", "transcode")).not.toThrow();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(postJSON).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores empty mediaID", async () => {
+    prewarmPlayback("", "metadata");
+    await Promise.resolve();
+    expect(postJSON).not.toHaveBeenCalled();
   });
 });
