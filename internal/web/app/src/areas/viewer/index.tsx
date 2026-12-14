@@ -31,6 +31,9 @@ import { LazyLivePlayerPage } from "./live/LazyLivePlayerPage";
 import { BrowsePage } from "./pages/BrowsePage";
 import { LazyPlayerPage } from "./player/LazyPlayerPage";
 import { PlayerHost } from "./player/PlayerHost";
+import "./pages/collection-grid.css";
+import "./pages/entity-detail.css";
+import "./pages/media-detail.css";
 import "./player/player-deferred.css";
 import { RemoteMessage, useRemoteReceiver } from "./remote/RemoteReceiver";
 

@@ -1504,8 +1504,6 @@
  * opacity-only so it survives reduce-motion). */
 [data-register="viewer"] .bf-section {
   animation: bf-section-fade var(--duration-normal) var(--ease-standard);
-  content-visibility: auto;
-  contain-intrinsic-size: auto 280px;
 }
 
 @keyframes bf-section-fade {
