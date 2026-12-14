@@ -72,6 +72,7 @@ export const VIEWER_ROUTES = Object.freeze([
 export const MANAGE_ROUTES = Object.freeze([
   "libraries",
   "convert",
+  "media-manager",
   "rename",
   "upload",
   "trash",
