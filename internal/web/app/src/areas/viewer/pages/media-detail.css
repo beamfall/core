@@ -17,8 +17,9 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 4px 12px 4px 8px;
-  border: 1px solid var(--border-control);
+  padding: 4px 10px 4px 4px;
+  margin-left: -4px;
+  border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
@@ -53,20 +54,24 @@
 [data-register="viewer"] .bf-detail-stage {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
-  border-radius: var(--radius-card);
-  padding: clamp(16px, 4vw, 32px);
-  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }
 
 [data-register="viewer"] .bf-detail-stage[data-backdrop] {
-  padding-top: clamp(24px, 12vw, 160px);
+  padding: 0 0 clamp(16px, 4vw, 32px);
 }
 
 [data-register="viewer"] .bf-detail-backdrop {
   position: absolute;
   inset: 0;
   z-index: -1;
+  overflow: hidden;
+  border-radius: var(--radius-card);
 }
 
 [data-register="viewer"] .bf-detail-backdrop img {
@@ -107,6 +112,15 @@
   grid-template-columns: minmax(144px, 240px) minmax(0, 1fr);
   align-items: end;
   gap: 24px;
+}
+
+[data-register="viewer"] .bf-detail-stage > .bf-detail-lockup {
+  margin-top: 24px;
+}
+
+/* Over a backdrop, leave the artwork room to show above the lockup. */
+[data-register="viewer"] .bf-detail-stage[data-backdrop] > .bf-detail-lockup {
+  margin-top: clamp(24px, 8vw, 120px);
 }
 
 /* An ordered item leads with its wide still (CORE-2469). */
@@ -269,6 +283,12 @@
   gap: 8px;
 }
 
+[data-register="viewer"] .bf-detail-play {
+  padding-inline: 20px;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+}
+
 [data-register="viewer"] .bf-detail-play,
 [data-register="viewer"] .bf-detail-secondary {
   gap: 8px;
@@ -357,8 +377,9 @@
   [data-register="viewer"] .bf-detail {
     gap: 16px;
   }
-  [data-register="viewer"] .bf-detail-stage[data-backdrop] {
-    padding-top: 16px;
+  [data-register="viewer"] .bf-detail-stage > .bf-detail-lockup,
+  [data-register="viewer"] .bf-detail-stage[data-backdrop] > .bf-detail-lockup {
+    margin-top: 16px;
   }
   [data-register="viewer"] .bf-detail-lockup {
     grid-template-columns: minmax(0, 1fr);
@@ -540,28 +561,9 @@
 
 /* Media detail reading order (CORE-2930). Scoped to the media page: the Entity
  * page shares the stage but keeps its own facts chips. Back sits inside the
- * stage, the poster tops out with the copy, the facts read as one quiet line,
- * the categories as linked text, and the actions settle into three groups:
- * playback, track pickers, then the Profile's own controls. */
-[data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] {
-  padding-top: clamp(16px, 3vw, 32px);
-}
-
-[data-register="viewer"] .bf-media-detail .bf-detail-stage > .bf-detail-back {
-  margin-bottom: 24px;
-  border-color: transparent;
-  background: color-mix(in oklab, var(--bg-root) 55%, transparent);
-}
-
-/* Over a backdrop, Back leaves the artwork room to show above the lockup. */
-[data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] > .bf-detail-back {
-  margin-bottom: clamp(24px, 8vw, 120px);
-}
-
-[data-register="viewer"] .bf-media-detail .bf-detail-stage > .bf-detail-back:hover {
-  background: var(--control-bg-hover);
-}
-
+ * stage at the top-left corner, the poster tops out with the copy, the facts
+ * read as one quiet line, the categories as linked text, and the actions settle
+ * into two rows: playback, then engagement, track pickers, and manager controls. */
 [data-register="viewer"] .bf-media-detail .bf-detail-lockup {
   align-items: start;
   gap: clamp(20px, 3vw, 40px);
@@ -670,31 +672,47 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 16px;
+  gap: 12px;
   margin-top: 4px;
 }
 
 [data-register="viewer"] .bf-media-detail .bf-detail-actions {
-  gap: 4px 8px;
+  gap: 8px;
 }
 
-/* Resume carries the progress along its bottom edge, inside its corners. */
+[data-register="viewer"] .bf-media-detail .bf-detail-tracks {
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* Resume carries the progress along its bottom edge, clipped to its corners. */
 [data-register="viewer"] .bf-detail-resume {
   position: relative;
   display: inline-flex;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+}
+
+[data-register="viewer"] .bf-detail-resume:has(.bf-detail-play:focus-visible) {
+  outline: var(--focus-ring-width, 2px) var(--focus-ring-style, solid) var(--focus-ring);
+  outline-offset: 2px;
+}
+
+[data-register="viewer"] .bf-detail-resume[data-progress] .bf-detail-play {
+  padding-bottom: 2px;
 }
 
 [data-register="viewer"] .bf-detail-resume .bf-detail-progress-track {
   position: absolute;
-  inset: auto 10px 5px;
+  inset: auto 0 0 0;
   height: 3px;
-  background: color-mix(in oklab, var(--bg-root) 35%, transparent);
+  border-radius: 0;
+  background: color-mix(in oklab, var(--bg-root) 18%, transparent);
   pointer-events: none;
 }
 
 [data-register="viewer"] .bf-detail-resume .bf-detail-progress-fill {
-  background: currentColor;
-  color: var(--bg-root);
+  background: var(--bg-root);
 }
 
 /* Play on keeps its menu under the trigger; an idle status takes no room but
@@ -711,21 +729,22 @@
 [data-register="viewer"] .bf-media-detail .bf-detail-track {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* The Profile's own controls: present, quieter than playback. */
-[data-register="viewer"] .bf-detail-item-actions .bf-item-action {
+[data-register="viewer"]
+  .bf-detail-item-actions
+  .bf-item-action:not(.bf-item-action-icon, .bf-item-action-ghost) {
   min-height: 36px;
   padding: 0 12px;
   border-color: var(--border-control);
 }
 
 @media (max-width: 640px) {
-  [data-register="viewer"] .bf-media-detail .bf-detail-stage > .bf-detail-back,
-  [data-register="viewer"] .bf-media-detail .bf-detail-stage[data-backdrop] > .bf-detail-back {
-    margin-bottom: 16px;
-  }
   [data-register="viewer"] .bf-media-detail .bf-detail-copy {
     gap: 16px;
   }
@@ -756,9 +775,18 @@
   [data-register="viewer"] .bf-media-detail .bf-detail-resume .bf-detail-play {
     flex: 1 1 auto;
   }
-  /* Watch together, Play on and More share one row under Play. */
+  /* Compact secondary actions share one row under Play without stretching icon buttons. */
+  [data-register="viewer"]
+    .bf-media-detail
+    .bf-detail-actions
+    > :not(.bf-detail-more, .bf-detail-resume) {
+    flex: 0 0 auto;
+  }
   [data-register="viewer"] .bf-media-detail .bf-detail-actions .bf-detail-secondary {
     padding-inline: 8px;
+  }
+  [data-register="viewer"] .bf-media-detail .bf-detail-tracks {
+    flex: 1 1 100%;
   }
   [data-register="viewer"] .bf-media-detail .bf-detail-track {
     flex: 1 1 100%;

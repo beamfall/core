@@ -2128,3 +2128,210 @@ describe("EntityPage child search", () => {
     expect(await screen.findByText("Child One")).toBeInTheDocument();
   });
 });
+
+describe("EntityPage two-pane master-detail browse", () => {
+  it("renders compact category header, 2:3 posters, filter toolbar, and live detail inspector for a Genre entity with 6+ items", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchEntity).mockResolvedValue({
+      id: "e1",
+      kind: "genre",
+      kindDisplayName: { en: "Genre" },
+      archetype: "category",
+      title: "Documentary",
+      artworkSlots: { poster: "/art/doc-collage" },
+      fields: [],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      {
+        id: "m1",
+        kind: "media",
+        title: "First Doc",
+        year: 2022,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc1" },
+        engagement: { completed: true },
+      },
+      {
+        id: "m2",
+        kind: "media",
+        title: "Second Doc",
+        year: 2024,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc2" },
+        engagement: { positionSeconds: 120, durationSeconds: 1800 },
+      },
+      {
+        id: "m3",
+        kind: "media",
+        title: "Third Doc",
+        year: 2021,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc3" },
+      },
+      {
+        id: "m4",
+        kind: "media",
+        title: "Fourth Doc",
+        year: 2020,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc4" },
+      },
+      {
+        id: "m5",
+        kind: "media",
+        title: "Fifth Doc",
+        year: 2019,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc5" },
+      },
+      {
+        id: "m6",
+        kind: "media",
+        title: "Sixth Doc",
+        year: 2018,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc6" },
+      },
+    ]);
+
+    const { container } = renderEntity();
+    const grid = await screen.findByRole("list", { name: "In Documentary" });
+    expect(container.querySelector(".bf-children")).toBeNull();
+    expect(within(grid).getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getByRole("searchbox", { name: "Filter items" })).toBeInTheDocument();
+
+    // Compact category header bar
+    const stage = container.querySelector(".bf-detail-stage");
+    expect(stage).toHaveAttribute("data-compact-header", "true");
+    expect(stage).toHaveClass("bf-entity-hero-compact");
+    expect(stage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
+    expect(stage?.querySelector(":scope > .bf-entity-compact-row")).not.toBeNull();
+    expect(stage?.querySelector(".bf-entity-compact-thumb")).toHaveAttribute(
+      "src",
+      "/art/doc-collage?bucket=w320",
+    );
+    expect(stage?.querySelector(".bf-detail-facts")).toBeNull();
+    expect(screen.getByText("Genre")).toBeInTheDocument();
+    expect(screen.getByText("6")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume Second Doc" })).toBeInTheDocument();
+    expect(screen.getByText("Next up: Second Doc")).toBeInTheDocument();
+    expect(within(stage as HTMLElement).getByTestId("item-actions")).toHaveAttribute(
+      "data-watch-actions",
+      "false",
+    );
+
+    const inspector = screen.getByRole("complementary", { name: "Item details" });
+    expect(within(inspector).getByRole("heading", { name: "First Doc" })).toBeInTheDocument();
+
+    await user.click(within(grid).getByRole("link", { name: /Second Doc/ }));
+    expect(within(inspector).getByRole("heading", { name: "Second Doc" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "detail" })).toBeNull();
+  });
+
+  it("uses compact person header without boxed Person badge and omits filter toolbar for < 6 items", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({
+      id: "e1",
+      kind: "person",
+      kindDisplayName: { en: "Person" },
+      archetype: "person",
+      title: "Ada Lovelace",
+      artworkSlots: { poster: "/art/ada" },
+      fields: [
+        { name: "summary", type: "text", value: "Mathematician and writer.", label: { en: "Bio" } },
+        { name: "birth_place", type: "text", value: "London", label: { en: "Birthplace" } },
+      ],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { id: "m1", kind: "media", title: "Analytical Film", year: 2020, mediaClass: "video" },
+    ]);
+
+    const { container } = renderEntity();
+    const heading = await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+    const stage = container.querySelector(".bf-detail-stage");
+    expect(stage).toHaveAttribute("data-person-header", "true");
+    expect(stage).not.toHaveAttribute("data-compact-header");
+    expect(stage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
+    expect(stage?.querySelector(".bf-detail-facts")).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Filter items" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Item details" })).toBeNull();
+
+    const bio = screen.getByText("Mathematician and writer.");
+    const facts = screen.getByText("London");
+    const play = screen.getByRole("button", { name: "Play Analytical Film" });
+    expect(screen.getByText("Next up: Analytical Film")).toBeInTheDocument();
+    expect(heading.compareDocumentPosition(bio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bio.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(facts.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("routes 6+ TV Shows under a Genre entity through master-detail browse and counts them in the compact header", async () => {
+    const shows: SourceItem[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `show-${index + 1}`,
+      kind: "entity",
+      title: `Doc Series ${index + 1}`,
+      year: 2020 + index,
+      artworkSlots: { poster: `/art/show-${index + 1}` },
+      engagement: { totalCount: 8, remainingCount: index === 0 ? 0 : 4 },
+    }));
+    vi.mocked(fetchEntity).mockImplementation(async (id) => {
+      if (id === "e1") {
+        return {
+          id: "e1",
+          kind: "genre",
+          kindDisplayName: { en: "Genre" },
+          archetype: "category",
+          title: "Documentary",
+          fields: [],
+          relatedEntities: [
+            {
+              kind: "show",
+              kindDisplayName: { en: "Show" },
+              kindPluralDisplayName: { en: "Shows" },
+              archetype: "container",
+              items: shows,
+            },
+          ],
+        };
+      }
+      return {
+        id,
+        kind: "show",
+        kindDisplayName: { en: "Show" },
+        archetype: "container",
+        title: "Doc Series 1",
+        fields: [{ name: "summary", type: "text", value: "Detailed doc series overview." }],
+      };
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      {
+        id: "m-one",
+        kind: "media",
+        title: "Single Feature Doc",
+        year: 2023,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/m-one" },
+      },
+    ]);
+
+    const { container } = renderEntity();
+
+    const showsGrid = await screen.findByRole("list", { name: "Shows" });
+    expect(within(showsGrid).getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getByRole("heading", { level: 2, name: "Shows" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Filter items" })).toBeInTheDocument();
+
+    // Compact header counts both the 6 Shows in groups.containers and the 1 direct media item (= 7).
+    const meta = container.querySelector(".bf-entity-compact-meta");
+    expect(meta).toHaveTextContent("Genre · 7");
+
+    // Inspector renders for the selected TV Show with Open link.
+    const inspector = screen.getByRole("complementary", { name: "Item details" });
+    expect(within(inspector).getByRole("heading", { name: "Doc Series 1" })).toBeInTheDocument();
+    expect(await within(inspector).findByText("Detailed doc series overview.")).toBeInTheDocument();
+    expect(within(inspector).getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/entity/show-1",
+    );
+  });
+});

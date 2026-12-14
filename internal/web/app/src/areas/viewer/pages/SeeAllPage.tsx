@@ -1,4 +1,4 @@
-import { ChevronLeft, LayoutGrid } from "lucide-react";
+import { ArrowLeft, LayoutGrid } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
@@ -39,6 +39,7 @@ import {
 } from "../lib/sections";
 import type { HomeLibrarySeeAllState, SeeAllContext } from "../lib/seeall";
 import { playQueueOf, sectionQueue } from "../lib/watchQueue";
+import "./media-detail.css";
 
 type ResolvedSeeAllContext = SeeAllContext & { homeLibraryShelf?: true };
 type PageContext = ResolvedSeeAllContext & { grid?: SectionFetchContext["grid"] };
@@ -330,15 +331,10 @@ function SeeAllResults({
     return (
       <AppShell actions={<ViewerActions />}>
         <div className="flex flex-col gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ml-2 self-start"
-            onClick={() => navigate("/")}
-          >
-            <ChevronLeft aria-hidden />
+          <button type="button" className="bf-detail-back" onClick={() => navigate("/")}>
+            <ArrowLeft aria-hidden />
             {t("back")}
-          </Button>
+          </button>
           <div className="bf-empty flex flex-col gap-2" role="status">
             <p className="text-sm text-[var(--text-secondary)]">{t("libraryEmptyLead")}</p>
           </div>
@@ -351,10 +347,10 @@ function SeeAllResults({
     <AppShell actions={<ViewerActions />}>
       <div className="flex flex-col gap-6">
         <div className="flex flex-col items-start gap-1">
-          <Button variant="ghost" size="sm" className="-ml-2" onClick={goBack}>
-            <ChevronLeft aria-hidden />
+          <button type="button" className="bf-detail-back" onClick={goBack}>
+            <ArrowLeft aria-hidden />
             {t("back")}
-          </Button>
+          </button>
           {title && <IconHeading icon={LayoutGrid} title={displayString(title, displayLocale)} />}
         </div>
         {controls}

@@ -3,8 +3,8 @@ import { useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { useExperienceLens } from "@/components/chrome/experienceLens";
-import { ModeLensPill } from "@/components/chrome/ModeLensPill";
 import { Button } from "@/components/ui/button";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { displayString } from "@/lib/display";
 import type { NavigationNode, Section } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -119,24 +119,27 @@ export function BrowsePage() {
       )}
       {home && !editingHome && (
         // Each Profile orders and hides its own Home shelves (CORE-1972).
-        <div
-          className={
-            "flex flex-wrap items-center gap-3 pb-4 " +
-            (showModePill ? "justify-between" : "justify-end")
-          }
-        >
-          <HomeMediaViewControl
-            key={`media:${manifest?.profileID}`}
-            view={layout?.focus?.mediaView ?? "all"}
-          />
+        <div className="flex flex-wrap items-center justify-end gap-3 pb-4">
+          {!showModePill && (
+            <HomeMediaViewControl
+              key={`media:${manifest?.profileID}`}
+              view={layout?.focus?.mediaView ?? "all"}
+            />
+          )}
           {layout?.focus && layout.focus.modes.length > 0 && (
             <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />
           )}
-          {showModePill && !layout?.focus?.activeMode && <ModeLensPill variant="inline" />}
-          <Button variant="ghost" size="sm" onClick={() => setEditingHome(true)}>
-            <Pencil aria-hidden />
-            {t("homeEdit")}
-          </Button>
+          <ActionTooltip label={t("homeEdit")}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("homeEdit")}
+              title={t("homeEdit")}
+              onClick={() => setEditingHome(true)}
+            >
+              <Pencil aria-hidden />
+            </Button>
+          </ActionTooltip>
         </div>
       )}
       {home && editingHome ? (

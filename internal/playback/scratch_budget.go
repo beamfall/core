@@ -298,11 +298,17 @@ func (s *Sessions) scratchVictimTeardownLocked(h *hlsSession, now time.Time) (*s
 	for _, other := range s.sessions {
 		if other == h || other.proc == nil || !other.charged || other.start != nil ||
 			other.scratch == nil || other.scratch.reservedBytes == 0 ||
-			other.priority >= h.priority || !other.lastAccess.Before(cutoff) {
+			other.priority >= h.priority {
 			continue
 		}
-		if victim == nil || other.priority < victim.priority ||
-			(other.priority == victim.priority && other.lastAccess.Before(victim.lastAccess)) {
+		isSpec := other.priority == PrioritySpeculative
+		if !isSpec && !other.lastAccess.Before(cutoff) {
+			continue
+		}
+		victimSpec := victim != nil && victim.priority == PrioritySpeculative
+		if victim == nil || (isSpec && !victimSpec) ||
+			(isSpec == victimSpec && (other.priority < victim.priority ||
+				(other.priority == victim.priority && other.lastAccess.Before(victim.lastAccess)))) {
 			victim = other
 		}
 	}

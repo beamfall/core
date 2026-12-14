@@ -1,3 +1,5 @@
+import { Play } from "lucide-react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import type { AudioQuality } from "../lib/playback";
 import { audioQualityLabel } from "./nowPlaying";
@@ -13,6 +15,7 @@ export interface UpNextItem {
 // onSeeAll the list is only a glance (the next few) and its heading opens the
 // Up next drawer, the one full queue view (CORE-3233).
 export const UP_NEXT_GLANCE = 3;
+const PROMOTE_RESET_MS = 320;
 
 export function NowPlayingDetails({
   quality,
@@ -29,6 +32,14 @@ export function NowPlayingDetails({
 }) {
   const t = useT();
   const locale = useDisplayLocale();
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!promotingId) return;
+    const timer = window.setTimeout(() => setPromotingId(null), PROMOTE_RESET_MS);
+    return () => window.clearTimeout(timer);
+  }, [promotingId]);
+
   const rate = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const label = quality
     ? audioQualityLabel(quality, {
@@ -41,6 +52,12 @@ export function NowPlayingDetails({
   const titled = upNext.filter((item) => item.title);
   const items = onSeeAll ? titled.slice(0, UP_NEXT_GLANCE) : titled;
   if (!label && items.length === 0) return null;
+
+  const handlePlay = (item: UpNextItem) => {
+    setPromotingId(item.id);
+    onPlay?.(item);
+  };
+
   return (
     <>
       {label && (
@@ -61,18 +78,20 @@ export function NowPlayingDetails({
             )}
           </h3>
           <ol>
-            {items.map((item) => (
-              <li key={item.id}>
+            {items.map((item, index) => (
+              <li key={item.id} style={{ "--bf-upnext-index": index } as CSSProperties}>
                 {onPlay ? (
                   <button
                     type="button"
-                    onClick={() => onPlay(item)}
+                    className={`bf-audio-upnext-item${promotingId === item.id ? " is-promoting" : ""}`}
+                    onClick={() => handlePlay(item)}
                     aria-label={t("nowPlayingPlayItem", { title: item.title })}
                   >
-                    {item.title}
+                    <Play aria-hidden="true" className="bf-audio-upnext-play" fill="currentColor" />
+                    <span className="bf-audio-upnext-title">{item.title}</span>
                   </button>
                 ) : (
-                  item.title
+                  <span className="bf-audio-upnext-title">{item.title}</span>
                 )}
               </li>
             ))}

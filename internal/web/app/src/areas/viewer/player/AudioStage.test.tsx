@@ -71,6 +71,19 @@ describe("AudioStage (CORE-1143)", () => {
     expect(slot?.childElementCount).toBe(0);
     expect(container.querySelector("canvas")).toBeNull();
   });
+
+  it("sets data-playlist-pinned when playlistPinned is true", () => {
+    const { container, rerender } = render(
+      <AudioStage title="Song" artworkURL="" credits={[]} playlistPinned />,
+    );
+    expect(container.querySelector(".bf-audio-stage")?.getAttribute("data-playlist-pinned")).toBe(
+      "true",
+    );
+    rerender(<AudioStage title="Song" artworkURL="" credits={[]} />);
+    expect(
+      container.querySelector(".bf-audio-stage")?.getAttribute("data-playlist-pinned"),
+    ).toBeNull();
+  });
 });
 
 describe("AudioStage visualizer layout", () => {
@@ -250,6 +263,24 @@ describe("AudioStage track change (CORE-2218)", () => {
     );
     expect(container.querySelectorAll(".bf-audio-meta-layer")).toHaveLength(1);
     expect(screen.getByText("Ann")).toBeTruthy();
+  });
+
+  it("re-mounts details on track change so quality badge and Up Next animate in", () => {
+    const { container, rerender } = render(
+      <AudioStage title="A" trackKey="a" artworkURL="" credits={[]}>
+        <span data-testid="details-probe">detail</span>
+      </AudioStage>,
+    );
+    const first = container.querySelector(".bf-audio-details");
+    expect(first).not.toBeNull();
+    rerender(
+      <AudioStage title="B" trackKey="b" artworkURL="" credits={[]}>
+        <span data-testid="details-probe">detail</span>
+      </AudioStage>,
+    );
+    const second = container.querySelector(".bf-audio-details");
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
   });
 });
 

@@ -401,7 +401,9 @@ describe("See All rendering contract", () => {
     expect(screen.queryByText("Old library title")).toBeNull();
     await screen.findByRole("heading", { name: "Current library title" });
     await screen.findByRole("link", { name: "Item 0" });
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    const backBtn = screen.getByRole("button", { name: "Back" });
+    expect(backBtn).toHaveClass("bf-detail-back");
+    await user.click(backBtn);
 
     identity = "relocked";
     await user.click(screen.getByRole("button", { name: "Browser back" }));

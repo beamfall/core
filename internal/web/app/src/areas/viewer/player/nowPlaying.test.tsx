@@ -142,23 +142,93 @@ describe("UpNextDrawer", () => {
     { id: "4", title: "Four" },
   ];
 
-  it("lists played before, playing now and the rows still to come", () => {
+  it("renders one fixed ordered playlist with before/now/next rows, track numbers, and replayable played rows", () => {
     const onPick = vi.fn();
     const onClose = vi.fn();
-    render(
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { rerender } = render(
+        <I18nProvider initialLocale="en">
+          <UpNextDrawer items={items} currentID="3" onPick={onPick} onClose={onClose} />
+        </I18nProvider>,
+      );
+      const drawer = screen.getByRole("complementary", { name: "Up next list" });
+      expect(screen.getByRole("heading", { name: "Playlist" })).toBeInTheDocument();
+      expect(drawer).not.toHaveTextContent("Played before");
+      expect(drawer).not.toHaveTextContent("Playing now");
+      expect(drawer.querySelector(".bf-queue-drawer-active-pill")).not.toBeNull();
+
+      const rowButtons = [...drawer.querySelectorAll<HTMLButtonElement>(".bf-queue-drawer-row")];
+      expect(rowButtons.map((b) => b.dataset.state)).toEqual(["before", "before", "now", "next"]);
+      expect(
+        [...drawer.querySelectorAll(".bf-queue-drawer-num")].map((n) => n.textContent),
+      ).toEqual(["1", "2", "3", "4"]);
+
+      const nowBtn = screen.getByRole("button", { name: "Three" });
+      expect(nowBtn).toHaveAttribute("aria-current", "true");
+      expect(nowBtn).toBeDisabled();
+
+      // Played tracks remain clickable to replay.
+      fireEvent.click(screen.getByRole("button", { name: "One" }));
+      expect(onPick).toHaveBeenCalledWith(items[0]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Four" }));
+      expect(onPick).toHaveBeenCalledWith(items[3]);
+
+      expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus();
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
+
+      rerender(
+        <I18nProvider initialLocale="en">
+          <UpNextDrawer items={items} currentID="4" onPick={onPick} onClose={onClose} />
+        </I18nProvider>,
+      );
+      expect(screen.getByRole("button", { name: "Four" })).toHaveAttribute("aria-current", "true");
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+      fireEvent.keyDown(drawer, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("renders a pin toggle with aria-pressed and invokes onPinToggle", () => {
+    const onPinToggle = vi.fn();
+    const { rerender } = render(
       <I18nProvider initialLocale="en">
-        <UpNextDrawer items={items} currentID="2" onPick={onPick} onClose={onClose} />
+        <UpNextDrawer
+          items={items}
+          currentID="2"
+          pinned={false}
+          onPinToggle={onPinToggle}
+          onPick={vi.fn()}
+          onClose={vi.fn()}
+        />
       </I18nProvider>,
     );
-    const drawer = screen.getByRole("complementary", { name: "Up next list" });
-    expect(drawer).toHaveTextContent("Played before");
-    expect(screen.getByRole("button", { name: "Two" })).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("button", { name: "Two" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Four" }));
-    expect(onPick).toHaveBeenCalledWith(items[3]);
-    expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus();
-    fireEvent.keyDown(drawer, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledOnce();
+    const pinBtn = screen.getByRole("button", { name: "Pin playlist" });
+    expect(pinBtn).toHaveAttribute("aria-pressed", "false");
+    expect(pinBtn).toHaveAttribute("title", "Pin playlist");
+    fireEvent.click(pinBtn);
+    expect(onPinToggle).toHaveBeenCalledOnce();
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <UpNextDrawer
+          items={items}
+          currentID="2"
+          pinned
+          onPinToggle={onPinToggle}
+          onPick={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    const unpinBtn = screen.getByRole("button", { name: "Unpin playlist" });
+    expect(unpinBtn).toHaveAttribute("aria-pressed", "true");
+    expect(unpinBtn).toHaveAttribute("title", "Unpin playlist");
   });
 });
 

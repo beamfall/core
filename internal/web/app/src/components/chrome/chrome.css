@@ -4147,6 +4147,95 @@
   pointer-events: none;
 }
 
+/* Hover/focus interval selector pill above the Skip Back and Skip Forward buttons. */
+.bf-skip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bf-skip-pill {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 6;
+  display: inline-flex;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 18%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--scrim) 92%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 12px 32px color-mix(in oklab, var(--shadow-color) 50%, transparent);
+  transform: translateX(-50%);
+  animation: bf-skip-pill-in 140ms var(--ease-standard);
+}
+
+.bf-skip-pill[hidden] {
+  display: none;
+}
+
+/* Seamless hover bridge between the skip button and the floating pill above it. */
+.bf-skip-pill::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: -4px;
+  right: -4px;
+  height: 12px;
+}
+
+.bf-skip-pill-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: color-mix(in oklab, var(--on-scrim) 78%, var(--on-scrim-muted));
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--ease-standard),
+    color 120ms var(--ease-standard);
+}
+
+.bf-skip-pill-option:hover {
+  background: color-mix(in oklab, var(--on-scrim) 14%, transparent);
+  color: var(--on-scrim);
+}
+
+.bf-skip-pill-option.is-active {
+  background: var(--on-scrim);
+  color: var(--scrim);
+}
+
+.bf-skip-pill-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@keyframes bf-skip-pill-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+
 /* Play/pause is the one lit control: a flat beam disc. No blurred glow: its
  * antialiased edge rasterized two ways at fractional offsets (CORE-1376). */
 .bf-transport .bf-control.is-primary {
@@ -4208,7 +4297,10 @@
   .bf-volume-control,
   .bf-transport .bf-control,
   .bf-transport .bf-control::before,
-  .bf-transport .bf-settings-button svg {
+  .bf-transport .bf-settings-button svg,
+  .bf-skip-pill,
+  .bf-skip-pill-option {
+    animation: none;
     transition: none;
   }
 }
@@ -4643,7 +4735,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 .bf-item-action {
@@ -4666,20 +4758,68 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
     border-color var(--duration-fast) var(--ease-standard);
 }
 
+.bf-item-action.bf-item-action-icon,
+.bf-action-toggle {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  justify-content: center;
+  gap: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.bf-item-action.bf-item-action-ghost {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.bf-item-action.bf-item-action-ghost:hover:not(:disabled),
+.bf-item-action.bf-item-action-ghost[aria-pressed="true"] {
+  color: var(--text-primary);
+  border-color: transparent;
+  background: var(--control-bg-hover);
+}
+
 .bf-item-action svg,
 .bf-item-star svg {
   width: 16px;
   height: 16px;
 }
 
-.bf-item-action:hover:not(:disabled),
-.bf-item-action[aria-pressed="true"] {
+.bf-item-action:not(.bf-item-action-icon):hover:not(:disabled),
+.bf-item-action:not(.bf-item-action-icon)[aria-pressed="true"] {
   color: var(--text-primary);
   border-color: currentColor;
 }
 
-.bf-item-action[aria-pressed="true"] {
+.bf-item-action:not(.bf-item-action-icon)[aria-pressed="true"] {
   background: color-mix(in oklab, var(--text) 8%, transparent);
+}
+
+.bf-item-action.bf-item-action-icon:hover:not(:disabled),
+.bf-action-toggle:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--control-bg-hover);
+}
+
+.bf-item-action.bf-item-action-icon[aria-pressed="true"],
+.bf-action-toggle[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: transparent;
+}
+
+.bf-item-action.bf-item-action-icon[aria-pressed="true"]:hover:not(:disabled),
+.bf-action-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--accent-text);
+  background: var(--control-bg-hover);
 }
 
 .bf-item-rating {
@@ -4687,7 +4827,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   align-items: center;
   min-width: 0;
   margin: 0;
-  padding: 0 4px;
+  padding: 0 2px;
   border: 0;
 }
 
@@ -4695,9 +4835,10 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 36px;
+  width: 28px;
+  height: 32px;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -4977,9 +5118,9 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--border-control);
+  border: 0;
   border-radius: 9999px;
-  background: var(--bg-surface);
+  background: color-mix(in oklab, var(--bg-surface) 70%, transparent);
 }
 
 .bf-lens-pill.is-sidebar {
@@ -4994,10 +5135,6 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   gap: 2px;
   padding: 3px;
   border-radius: 10px;
-}
-
-.bf-lens-pill.is-sidebar .bf-lens-segment {
-  border: 1px solid transparent;
 }
 
 .bf-lens-pill.is-sidebar:not(.is-rail) .bf-lens-segment {
@@ -5048,7 +5185,6 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
@@ -5061,7 +5197,7 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .bf-lens-segment:hover {
-  background: var(--control-bg-hover);
+  background: color-mix(in oklab, var(--bg-raised) 55%, transparent);
   color: var(--text-primary);
 }
 
@@ -5071,18 +5207,13 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
 }
 
 .bf-lens-segment.is-active {
-  background: var(--accent-fill);
-  color: var(--accent-ink);
+  border: 0;
+  background: var(--control-bg-hover);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
-.bf-lens-pill.is-sidebar .bf-lens-segment.is-active {
-  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
-  background: color-mix(in oklab, var(--accent) 12%, var(--bg-raised));
-  color: var(--text-primary);
-}
-
-.bf-lens-pill.is-sidebar .bf-lens-segment.is-active .bf-lens-icon {
+.bf-lens-segment.is-active .bf-lens-icon {
   color: var(--accent-text);
 }
 

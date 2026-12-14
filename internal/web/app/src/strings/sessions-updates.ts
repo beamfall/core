@@ -37,6 +37,21 @@ export const sessionUpdateStrings = {
     prePlayClipsSaved: "Clips saved",
     prePlayClipsUnavailable: "Could not load intro clips.",
     prePlayClipsSaveFailed: "Could not save intro clips.",
+    prewarmConfigHeading: "Speculative pre-warm",
+    prewarmConfigLead:
+      "Pre-warm disks, embedded subtitles, and initial stream segments when browsing titles or nearing the end of playback.",
+    prewarmDefaultModeLabel: "Default mode",
+    prewarmDefaultModeHelp:
+      "Controls speculative pre-warming across all libraries unless overridden per plugin.",
+    prewarmModeOff: "Off",
+    prewarmModeMetadata: "Disk & subtitles only",
+    prewarmModeTranscode: "Full pre-warm",
+    prewarmModeInherit: "Inherit default",
+    prewarmPluginOverridesHeading: "Per-plugin overrides",
+    prewarmEnvOverrideNote: "BEAMFALL_PREWARM_MODE overrides the default mode ({mode}).",
+    prewarmConfigUnavailable: "Could not load speculative pre-warm settings.",
+    prewarmConfigSaveFailed: "Could not save speculative pre-warm settings.",
+    prewarmConfigSaved: "Speculative pre-warm settings saved",
   },
   fr: {
     transcodeConfigHeading: "Transcodage matériel",
@@ -76,6 +91,21 @@ export const sessionUpdateStrings = {
     prePlayClipsSaved: "Clips enregistrés",
     prePlayClipsUnavailable: "Impossible de charger les clips d’introduction.",
     prePlayClipsSaveFailed: "Impossible d’enregistrer les clips d’introduction.",
+    prewarmConfigHeading: "Pré-chargement spéculatif",
+    prewarmConfigLead:
+      "Pré-charge les disques, les sous-titres intégrés et les premiers segments lors de la navigation ou en fin de lecture.",
+    prewarmDefaultModeLabel: "Mode par défaut",
+    prewarmDefaultModeHelp:
+      "Contrôle le pré-chargement spéculatif pour toutes les bibliothèques sauf surcharge par plugin.",
+    prewarmModeOff: "Désactivé",
+    prewarmModeMetadata: "Disque et sous-titres uniquement",
+    prewarmModeTranscode: "Pré-chargement complet",
+    prewarmModeInherit: "Hériter du réglage par défaut",
+    prewarmPluginOverridesHeading: "Surcharges par plugin",
+    prewarmEnvOverrideNote: "BEAMFALL_PREWARM_MODE remplace le mode par défaut ({mode}).",
+    prewarmConfigUnavailable: "Impossible de charger les réglages de pré-chargement spéculatif.",
+    prewarmConfigSaveFailed: "Impossible d’enregistrer les réglages de pré-chargement spéculatif.",
+    prewarmConfigSaved: "Réglages de pré-chargement spéculatif enregistrés",
   },
   de: {
     transcodeConfigHeading: "Hardware-Transcodierung",
@@ -116,6 +146,23 @@ export const sessionUpdateStrings = {
     prePlayClipsSaved: "Clips gespeichert",
     prePlayClipsUnavailable: "Intro-Clips konnten nicht geladen werden.",
     prePlayClipsSaveFailed: "Intro-Clips konnten nicht gespeichert werden.",
+    prewarmConfigHeading: "Spekulatives Vorladen",
+    prewarmConfigLead:
+      "Weckt Datenträger, extrahiert eingebettete Untertitel und bereitet erste Stream-Segmente beim Stöbern oder vor Ende der Wiedergabe vor.",
+    prewarmDefaultModeLabel: "Standardmodus",
+    prewarmDefaultModeHelp:
+      "Steuert das spekulative Vorladen für alle Mediatheken, sofern kein Plugin-Override gesetzt ist.",
+    prewarmModeOff: "Aus",
+    prewarmModeMetadata: "Nur Datenträger & Untertitel",
+    prewarmModeTranscode: "Vollständiges Vorladen",
+    prewarmModeInherit: "Standard übernehmen",
+    prewarmPluginOverridesHeading: "Plugin-Überschreibungen",
+    prewarmEnvOverrideNote: "BEAMFALL_PREWARM_MODE überschreibt den Standardmodus ({mode}).",
+    prewarmConfigUnavailable:
+      "Einstellungen für spekulatives Vorladen konnten nicht geladen werden.",
+    prewarmConfigSaveFailed:
+      "Einstellungen für spekulatives Vorladen konnten nicht gespeichert werden.",
+    prewarmConfigSaved: "Einstellungen für spekulatives Vorladen gespeichert",
   },
   es: {
     transcodeConfigHeading: "Transcodificación por hardware",
@@ -155,6 +202,21 @@ export const sessionUpdateStrings = {
     prePlayClipsSaved: "Clips guardados",
     prePlayClipsUnavailable: "No se pudieron cargar los clips de introducción.",
     prePlayClipsSaveFailed: "No se pudieron guardar los clips de introducción.",
+    prewarmConfigHeading: "Precarga especulativa",
+    prewarmConfigLead:
+      "Precalienta discos, subtítulos integrados y segmentos iniciales al explorar títulos o acercarse al final de la reproducción.",
+    prewarmDefaultModeLabel: "Modo predeterminado",
+    prewarmDefaultModeHelp:
+      "Controla la precarga especulativa en todas las bibliotecas salvo que se anule por plugin.",
+    prewarmModeOff: "Desactivado",
+    prewarmModeMetadata: "Solo disco y subtítulos",
+    prewarmModeTranscode: "Precarga completa",
+    prewarmModeInherit: "Heredar predeterminado",
+    prewarmPluginOverridesHeading: "Anulaciones por plugin",
+    prewarmEnvOverrideNote: "BEAMFALL_PREWARM_MODE anula el modo predeterminado ({mode}).",
+    prewarmConfigUnavailable: "No se pudieron cargar los ajustes de precarga especulativa.",
+    prewarmConfigSaveFailed: "No se pudieron guardar los ajustes de precarga especulativa.",
+    prewarmConfigSaved: "Ajustes de precarga especulativa guardados",
   },
   pt: {
     transcodeConfigHeading: "Transcodificação por hardware",
@@ -195,5 +257,22 @@ export const sessionUpdateStrings = {
     prePlayClipsSaved: "Clipes salvos",
     prePlayClipsUnavailable: "Não foi possível carregar os clipes de introdução.",
     prePlayClipsSaveFailed: "Não foi possível salvar os clipes de introdução.",
+    prewarmConfigHeading: "Pré-aquecimento especulativo",
+    prewarmConfigLead:
+      "Prepara discos, legendas incorporadas e segmentos iniciais ao navegar pelos títulos ou perto do fim da reprodução.",
+    prewarmDefaultModeLabel: "Modo padrão",
+    prewarmDefaultModeHelp:
+      "Controla o pré-aquecimento especulativo em todas as bibliotecas, salvo substituição por plugin.",
+    prewarmModeOff: "Desativado",
+    prewarmModeMetadata: "Somente disco e legendas",
+    prewarmModeTranscode: "Pré-aquecimento completo",
+    prewarmModeInherit: "Herdar padrão",
+    prewarmPluginOverridesHeading: "Substituições por plugin",
+    prewarmEnvOverrideNote: "BEAMFALL_PREWARM_MODE substitui o modo padrão ({mode}).",
+    prewarmConfigUnavailable:
+      "Não foi possível carregar as configurações de pré-aquecimento especulativo.",
+    prewarmConfigSaveFailed:
+      "Não foi possível salvar as configurações de pré-aquecimento especulativo.",
+    prewarmConfigSaved: "Configurações de pré-aquecimento especulativo salvas",
   },
 } as const;

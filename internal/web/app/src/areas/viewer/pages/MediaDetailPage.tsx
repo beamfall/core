@@ -1,10 +1,19 @@
-import { ArrowLeft, ChevronRight, ImageUp, Play, RotateCcw } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  ImageUp,
+  Pencil,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+} from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { AssignDialog } from "@/components/assign/AssignDialog";
 import { AppShell } from "@/components/chrome/AppShell";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { isAuthRejection } from "@/lib/api";
 import { displayString } from "@/lib/display";
 import { fetchSourceItems, fetchSubscriptionEntries, fetchSubscriptionFollow } from "@/lib/graphql";
@@ -34,6 +43,7 @@ import { MediaDetailMoreMenu } from "../components/MediaDetailMoreMenu";
 import { MediaMoreRows } from "../components/MediaMoreRows";
 import { MediaRelationRows } from "../components/MediaRelationRows";
 import {
+  hasTrackChoices,
   MediaTrackPickers,
   shownVersion,
   useMediaTracks,
@@ -71,6 +81,7 @@ import {
   resumeProgress,
 } from "../lib/mediaDetail";
 import { castHasDetail, creditsWithJob } from "../lib/people";
+import { prewarmPlayback } from "../lib/playback";
 import { secondsLeft, sequenceLabel, sequencePosition } from "../lib/relationOrder";
 import { streamFacts } from "../lib/streamFacts";
 import { containerTrackRows } from "../lib/trackList";
@@ -206,6 +217,41 @@ export function MediaDetailPage() {
   const current = detail?.media.id === mediaId ? detail : null;
   const media = current?.media;
   useCanonicalMediaAddress("media", media ?? null, confirmed);
+
+  // Trigger 1: speculatively warm file metadata immediately on mount for
+  // playable non-locked media, and warm transcode after a 1500ms dwell timer.
+  const canPrewarmOnMount = !!mediaId && !!media && !media.locked && media.mediaClass !== "image";
+  useEffect(() => {
+    if (!canPrewarmOnMount) return;
+    prewarmPlayback(mediaId, "metadata");
+    const timer = window.setTimeout(() => {
+      prewarmPlayback(mediaId, "transcode");
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [canPrewarmOnMount, mediaId]);
+
+  const playPrewarmTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (playPrewarmTimerRef.current !== null) {
+        window.clearTimeout(playPrewarmTimerRef.current);
+        playPrewarmTimerRef.current = null;
+      }
+    },
+    [],
+  );
+  const schedulePlayPrewarm = useCallback(() => {
+    const mediaClass = media?.mediaClass ?? card?.mediaClass;
+    const isLocked = media ? media.locked === true : card?.locked === true;
+    if (!mediaId || isLocked || mediaClass === "image") return;
+    if (playPrewarmTimerRef.current !== null) {
+      window.clearTimeout(playPrewarmTimerRef.current);
+    }
+    playPrewarmTimerRef.current = window.setTimeout(() => {
+      playPrewarmTimerRef.current = null;
+      prewarmPlayback(mediaId, "transcode");
+    }, 150);
+  }, [mediaId, media, card]);
   const context = useContainerContext(media, mediaId);
   const feedSubscriptionID =
     feedPreview?.subscriptionID ||
@@ -362,8 +408,13 @@ export function MediaDetailPage() {
     // item whose detail has not loaded yet, since it decides whether it is
     // one; the one-item queue also ends an earlier Play all.
     const alone = !media || !!media.playsAlone || !!series;
-    const { queue, catalogKey } = alone
-      ? { queue: [{ id: previewID, title }], catalogKey: undefined }
+    const { queue, catalogKey, explicitQueue, queueScope } = alone
+      ? {
+          queue: [{ id: previewID, title }],
+          catalogKey: undefined,
+          explicitQueue: undefined,
+          queueScope: undefined,
+        }
       : readPlayerNavState(location.state, identity);
     // Every Play or Start over is its own start, so pressing one while the
     // mini player already plays this Media starts it again with these picks.
@@ -372,6 +423,8 @@ export function MediaDetailPage() {
       state.queue = queue;
       state.queueIdentity = identity;
       if (catalogKey) state.catalogKey = catalogKey;
+      if (explicitQueue) state.explicitQueue = true;
+      if (queueScope) state.queueScope = queueScope;
     }
     if (
       trackPicks?.mediaID === mediaId &&
@@ -508,6 +561,7 @@ export function MediaDetailPage() {
     ...(feedAvailabilityKey ? [{ key: "availability", text: t(feedAvailabilityKey) }] : []),
   ].filter((item) => item.text !== "");
   const version = shownVersion(versions, trackPicks, profileID, mediaId);
+  const showTrackPickers = !!media && hasTrackChoices(versions, trackPicks, profileID, mediaId);
   const streamBadges = streamFacts(version, {
     mono: t("trackChannelsMono"),
     stereo: t("trackChannelsStereo"),
@@ -710,7 +764,7 @@ export function MediaDetailPage() {
                     <>
                       {/* The one accent-filled action on the page; Resume carries
                       the progress along its bottom edge (CORE-2930). */}
-                      <span className="bf-detail-resume">
+                      <span className="bf-detail-resume" data-progress={progress ? "" : undefined}>
                         <button
                           type="button"
                           className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
@@ -722,7 +776,11 @@ export function MediaDetailPage() {
                           )}
                           onClick={() => watch(false)}
                           onPointerEnter={preloadPlayer}
-                          onFocus={preloadPlayer}
+                          onMouseEnter={schedulePlayPrewarm}
+                          onFocus={() => {
+                            preloadPlayer();
+                            schedulePlayPrewarm();
+                          }}
                         >
                           <Play aria-hidden />
                           {progress
@@ -753,15 +811,17 @@ export function MediaDetailPage() {
                     </>
                   )}
                   {progress && !askOnly && (
-                    <button
-                      type="button"
-                      className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
-                      aria-label={t("mediaDetailStartOverLabel", { title })}
-                      onClick={() => watch(true)}
-                    >
-                      <RotateCcw aria-hidden />
-                      {t("mediaDetailStartOver")}
-                    </button>
+                    <ActionTooltip label={t("mediaDetailStartOver")}>
+                      <button
+                        type="button"
+                        className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+                        aria-label={t("mediaDetailStartOverLabel", { title })}
+                        title={t("mediaDetailStartOver")}
+                        onClick={() => watch(true)}
+                      >
+                        <RotateCcw aria-hidden />
+                      </button>
+                    </ActionTooltip>
                   )}
                   {next && !askOnly && (
                     <Link
@@ -782,6 +842,7 @@ export function MediaDetailPage() {
                       mediaID={mediaId}
                       title={title}
                       positionSeconds={progress?.positionSeconds}
+                      iconOnly
                     />
                   )}
                   {mediaId && !askOnly && (
@@ -789,6 +850,7 @@ export function MediaDetailPage() {
                       mediaID={mediaId}
                       title={title}
                       positionSeconds={progress?.positionSeconds}
+                      iconOnly
                     />
                   )}
                   {mediaId && (
@@ -805,52 +867,72 @@ export function MediaDetailPage() {
                     />
                   )}
                 </div>
-                {canEditArtwork && media && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                      to={`/manage/items/${encodeURIComponent(mediaId)}`}
-                    >
-                      {t("assignEditMetadata")}
-                    </Link>
-                    <Link
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                      to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
-                    >
-                      {t("markersEdit")}
-                    </Link>
-                    <AssignDialog
-                      key={mediaId}
-                      selection={[{ mediaID: mediaId, title, year: media.year }]}
-                      onChanged={() => setAttempt((n) => n + 1)}
-                    />
-                    <RefreshMetadataButton
-                      key={`refresh-${mediaId}`}
-                      mediaID={mediaId}
-                      onRefreshed={() => setAttempt((n) => n + 1)}
-                    />
+                {(mediaId || showTrackPickers || (canEditArtwork && media)) && (
+                  <div className="bf-detail-secondary-row flex flex-wrap items-center gap-2">
+                    {/* The Profile's own state for this item (CORE-2436), keyed so a
+                        route change to another item starts from that item's state. */}
+                    {mediaId && (
+                      <ItemActions
+                        key={mediaId}
+                        target={{ mediaID: mediaId }}
+                        isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
+                        className="bf-detail-item-actions"
+                        favorite={!!media}
+                        favorited={media?.favorited}
+                        onWatched={onWatched}
+                      />
+                    )}
+                    {mediaId && showTrackPickers && (
+                      <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
+                    )}
+                    {media && (
+                      <MediaTrackPickers
+                        mediaID={mediaId}
+                        versions={versions}
+                        picks={trackPicks}
+                        onPick={setTrackPicks}
+                      />
+                    )}
+                    {(mediaId || showTrackPickers) && canEditArtwork && media && (
+                      <span aria-hidden className="mx-1 h-4 w-px bg-border/50" />
+                    )}
+                    {canEditArtwork && media && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <ActionTooltip label={t("assignEditMetadata")}>
+                          <Link
+                            className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
+                            to={`/manage/items/${encodeURIComponent(mediaId)}`}
+                            aria-label={t("assignEditMetadata")}
+                            title={t("assignEditMetadata")}
+                          >
+                            <Pencil aria-hidden />
+                          </Link>
+                        </ActionTooltip>
+                        <ActionTooltip label={t("markersEdit")}>
+                          <Link
+                            className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} text-muted-foreground hover:text-foreground`}
+                            to={`/manage/markers?media=${encodeURIComponent(mediaId)}`}
+                            aria-label={t("markersEdit")}
+                            title={t("markersEdit")}
+                          >
+                            <SlidersHorizontal aria-hidden />
+                          </Link>
+                        </ActionTooltip>
+                        <AssignDialog
+                          key={mediaId}
+                          selection={[{ mediaID: mediaId, title, year: media.year }]}
+                          iconOnly
+                          onChanged={() => setAttempt((n) => n + 1)}
+                        />
+                        <RefreshMetadataButton
+                          key={`refresh-${mediaId}`}
+                          mediaID={mediaId}
+                          iconOnly
+                          onRefreshed={() => setAttempt((n) => n + 1)}
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
-                {media && (
-                  <MediaTrackPickers
-                    mediaID={mediaId}
-                    versions={versions}
-                    picks={trackPicks}
-                    onPick={setTrackPicks}
-                  />
-                )}
-                {/* The Profile's own state for this item (CORE-2436), keyed so a
-                    route change to another item starts from that item's state. */}
-                {mediaId && (
-                  <ItemActions
-                    key={mediaId}
-                    target={{ mediaID: mediaId }}
-                    isAudio={(media?.mediaClass ?? card?.mediaClass) === "audio"}
-                    className="bf-detail-item-actions"
-                    favorite={!!media}
-                    favorited={media?.favorited}
-                    onWatched={onWatched}
-                  />
                 )}
               </div>
               {status === "failed" && !media && retry}

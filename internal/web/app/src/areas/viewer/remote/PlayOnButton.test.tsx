@@ -20,10 +20,15 @@ vi.mock("@/lib/graphql", () => ({
 
 const FUTURE = "2999-01-01T00:00:00Z";
 
-function renderButton(positionSeconds?: number) {
+function renderButton(positionSeconds?: number, iconOnly = false) {
   return render(
     <I18nProvider>
-      <PlayOnButton mediaID="m1" title="Sample Feature" positionSeconds={positionSeconds} />
+      <PlayOnButton
+        mediaID="m1"
+        title="Sample Feature"
+        positionSeconds={positionSeconds}
+        iconOnly={iconOnly}
+      />
     </I18nProvider>,
   );
 }
@@ -176,5 +181,17 @@ describe("PlayOnButton", () => {
       await userEvent.click(await screen.findByRole("button", { name: /Den TV/ }));
       expect(await screen.findByRole("status")).toHaveTextContent("Den TV went offline.");
     });
+  });
+
+  it("renders an icon-only trigger with accessible name, title and focus return when iconOnly is set", async () => {
+    renderButton(undefined, true);
+    const toggle = screen.getByRole("button", { name: "Play Sample Feature on another device" });
+    expect(toggle).toHaveTextContent("");
+    expect(toggle).toHaveAttribute("title", "Play on…");
+    expect(toggle.className).toContain("size-8");
+    await userEvent.click(toggle);
+    (await screen.findByRole("button", { name: "Lounge" })).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(toggle).toHaveFocus();
   });
 });

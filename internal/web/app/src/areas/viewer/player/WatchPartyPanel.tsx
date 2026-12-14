@@ -126,18 +126,28 @@ export function WatchPartyPanel({
           ? t("watchPartyLeaveError")
           : "";
 
+  const partyLabel =
+    active && party.members.length > 0
+      ? `${t("watchPartyButton")} · ${party.members.length}`
+      : t("watchPartyButton");
+
   return (
     <div className="relative ml-auto">
       <Button
         variant={active ? "default" : "outline"}
-        size="sm"
+        size={active && party.members.length > 0 ? "sm" : "icon-sm"}
+        aria-label={partyLabel}
+        title={partyLabel}
         aria-expanded={open}
         aria-controls={panelID}
         onClick={() => onOpenChange(!open)}
       >
         <Users aria-hidden className="size-4" />
-        {t("watchPartyButton")}
-        {active && party.members.length > 0 ? ` · ${party.members.length}` : ""}
+        {active && party.members.length > 0 && (
+          <span aria-hidden="true" className="tabular-nums">
+            {party.members.length}
+          </span>
+        )}
       </Button>
       {open && (
         <section

@@ -43,12 +43,19 @@ import {
 import { createPortal } from "react-dom";
 import { DirectionProvider, Slider } from "@/components/ui/astryx-primitives";
 import { NativeSelect } from "@/components/ui/select";
+import { getExpectedProfile } from "@/lib/api";
 import type { MetadataAttribution } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { songSecondsPerStreamSecond } from "../lib/playback";
 import { compiledPreset, type PlayerSpecRender } from "../lib/playerSpec";
-import { SKIP_INTERVALS, type SkipInterval } from "../lib/preferences";
+import {
+  loadStoredSkipInterval,
+  SKIP_INTERVALS,
+  type SkipDirection,
+  type SkipInterval,
+  saveStoredSkipInterval,
+} from "../lib/preferences";
 import {
   SUBTITLE_APPEARANCE_DEFAULTS,
   type SubtitleAppearance,
@@ -92,7 +99,7 @@ import { fadeBaseVolume } from "./trackFade";
 import { useAudioDelay } from "./useAudioDelay";
 import { useLiveTracks } from "./useLiveTracks";
 import type { PlayerState, SwitchResult } from "./usePlayer";
-import { usePlayerShortcuts } from "./usePlayerShortcuts";
+import { toggleVideoPlayback, usePlayerShortcuts } from "./usePlayerShortcuts";
 import { useSubtitleAppearance } from "./useSubtitleAppearance";
 import { useSubtitleStyling } from "./useSubtitleStyling";
 import { useWaveform } from "./useWaveform";
@@ -151,6 +158,8 @@ export function PlayerTransport({
   stageRef,
   skipBack = VIDEO_SKIP.back,
   skipForward = VIDEO_SKIP.forward,
+  onSkipBackChange,
+  onSkipForwardChange,
   specInputs,
   showSkipInterval = "",
   showSkipIntervalLabel = "",
@@ -190,6 +199,7 @@ export function PlayerTransport({
   onSelectVersion,
   onRenegotiate,
   onMenuOpenChange,
+  followerLocked = false,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   hlsRef: React.RefObject<Hls | null>;
@@ -207,6 +217,9 @@ export function PlayerTransport({
   /** Seconds used by the transport's back/forward skip controls. */
   skipBack?: number;
   skipForward?: number;
+  /** Updates the Profile's back/forward skip intervals from the transport hover selector. */
+  onSkipBackChange?: (interval: SkipInterval) => void;
+  onSkipForwardChange?: (interval: SkipInterval) => void;
   /**
    * The rendered Player Spec's ← / → actions, with the chrome hidden and on the focused scrubber
    * (ADR-0246 §6.2). Unset, the arrows skip and the focused scrubber scrubs.
@@ -295,6 +308,8 @@ export function PlayerTransport({
   onRenegotiate?: (options: { paused: boolean }) => void;
   /** Reports whether any menu/overlay is open (drives auto-hide suppression). */
   onMenuOpenChange?: (open: boolean) => void;
+  /** True when following a Watch Party lead screen, locking local play/pause. */
+  followerLocked?: boolean;
 }) {
   const t = useT();
   // An audio session has no subtitles, video renditions or skip intervals to
@@ -304,6 +319,123 @@ export function PlayerTransport({
   // time divided by the applied tempo (CORE-1659).
   const songScale = songSecondsPerStreamSecond(state.info);
   const { multipart } = state;
+  const effectiveProfileID = profileID || getExpectedProfile() || "";
+  const [localSkipBack, setLocalSkipBack] = useState<SkipInterval | "">(() =>
+    onSkipBackChange ? "" : loadStoredSkipInterval(effectiveProfileID, "back"),
+  );
+  const [localSkipForward, setLocalSkipForward] = useState<SkipInterval | "">(() =>
+    onSkipForwardChange ? "" : loadStoredSkipInterval(effectiveProfileID, "forward"),
+  );
+  useEffect(() => {
+    setLocalSkipBack(onSkipBackChange ? "" : loadStoredSkipInterval(effectiveProfileID, "back"));
+    setLocalSkipForward(
+      onSkipForwardChange ? "" : loadStoredSkipInterval(effectiveProfileID, "forward"),
+    );
+  }, [effectiveProfileID, onSkipBackChange, onSkipForwardChange]);
+  const activeSkipBack = onSkipBackChange
+    ? skipBack
+    : localSkipBack
+      ? Number(localSkipBack)
+      : skipBack;
+  const activeSkipForward = onSkipForwardChange
+    ? skipForward
+    : localSkipForward
+      ? Number(localSkipForward)
+      : skipForward;
+  const [openSkipMenu, setOpenSkipMenu] = useState<SkipDirection | null>(null);
+  const skipTouchRef = useRef(false);
+  const skipBackButtonRef = useRef<HTMLButtonElement | null>(null);
+  const skipForwardButtonRef = useRef<HTMLButtonElement | null>(null);
+  const selectSkipInterval = useCallback(
+    (direction: SkipDirection, interval: SkipInterval) => {
+      saveStoredSkipInterval(effectiveProfileID, direction, interval);
+      if (direction === "back") {
+        if (onSkipBackChange) onSkipBackChange(interval);
+        else setLocalSkipBack(interval);
+      } else {
+        if (onSkipForwardChange) onSkipForwardChange(interval);
+        else setLocalSkipForward(interval);
+      }
+      setOpenSkipMenu(null);
+    },
+    [effectiveProfileID, onSkipBackChange, onSkipForwardChange],
+  );
+  const renderSkipControl = (direction: SkipDirection) => {
+    const isBack = direction === "back";
+    const seconds = isBack ? activeSkipBack : activeSkipForward;
+    const label = isBack ? skipBackLabel : skipForwardLabel;
+    const buttonRef = isBack ? skipBackButtonRef : skipForwardButtonRef;
+    const Icon = isBack ? RotateCcw : RotateCw;
+    const isOpen = openSkipMenu === direction;
+    return (
+      <div
+        className="bf-skip-wrap"
+        onPointerDown={(e) => {
+          skipTouchRef.current = e.pointerType === "touch";
+        }}
+        onMouseEnter={() => {
+          if (skipTouchRef.current) {
+            skipTouchRef.current = false;
+            return;
+          }
+          setOpenSkipMenu(direction);
+        }}
+        onMouseLeave={() => setOpenSkipMenu((prev) => (prev === direction ? null : prev))}
+        onFocus={() => setOpenSkipMenu(direction)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) {
+            setOpenSkipMenu((prev) => (prev === direction ? null : prev));
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && isOpen) {
+            e.stopPropagation();
+            setOpenSkipMenu(null);
+            buttonRef.current?.focus();
+          }
+        }}
+      >
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={() => seekBy(isBack ? -seconds : seconds)}
+          onMouseEnter={() => {
+            if (!skipTouchRef.current) setOpenSkipMenu(direction);
+          }}
+          aria-label={label}
+          className="bf-control is-icon is-seek"
+        >
+          <Icon aria-hidden="true" />
+          <span aria-hidden="true" className="bf-seek-amount">
+            {seconds}
+          </span>
+          <span className="sr-only">{label}</span>
+        </button>
+        <div
+          role="group"
+          aria-label={t(isBack ? "skipBackIntervalSelect" : "skipForwardIntervalSelect")}
+          hidden={!isOpen}
+          className={`bf-skip-pill${isOpen ? " is-open" : ""}`}
+        >
+          {SKIP_INTERVALS.map((interval) => {
+            const active = seconds === Number(interval);
+            return (
+              <button
+                key={interval}
+                type="button"
+                aria-pressed={active}
+                aria-label={t("secondsShort", { seconds: interval })}
+                onClick={() => selectSkipInterval(direction, interval)}
+                className={`bf-skip-pill-option${active ? " is-active" : ""}`}
+              >
+                {interval}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
   const [current, setCurrent] = useState(0);
   // The position a pointer drag on the scrubber previews; null when not dragging.
   const [scrubValue, setScrubValue] = useState<number | null>(null);
@@ -316,6 +448,8 @@ export function PlayerTransport({
     const cancel = () => {
       pendingScrubRef.current = null;
       setScrubValue(null);
+      setTrickplay(null);
+      setHover(null);
     };
     document.addEventListener("pointerup", commit);
     document.addEventListener("touchend", commit);
@@ -707,7 +841,7 @@ export function PlayerTransport({
       const side = currentPointer.right ? "right" : "left";
       const now = Date.now();
       if (lastTap && lastTap.side === side && now - lastTap.time <= 350) {
-        const amount = side === "left" ? -skipBack : skipForward;
+        const amount = side === "left" ? -activeSkipBack : activeSkipForward;
         seekBy(amount);
         showGestureFeedback({ kind: "seek", side, amount: Math.abs(amount) });
       }
@@ -729,17 +863,20 @@ export function PlayerTransport({
       stage.removeEventListener("pointercancel", cancel);
       if (gestureTimerRef.current) window.clearTimeout(gestureTimerRef.current);
     };
-  }, [seekBy, setVolume, showGestureFeedback, skipBack, skipForward, stageRef, videoRef]);
+  }, [
+    activeSkipBack,
+    activeSkipForward,
+    seekBy,
+    setVolume,
+    showGestureFeedback,
+    stageRef,
+    videoRef,
+  ]);
 
   const togglePlay = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      video.play().catch(() => {});
-    } else {
-      video.pause();
-    }
-  }, [videoRef]);
+    if (followerLocked) return;
+    toggleVideoPlayback(videoRef.current);
+  }, [followerLocked, videoRef]);
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
@@ -763,8 +900,8 @@ export function PlayerTransport({
   const visualControls = audioStage && canVisualize();
   usePlayerShortcuts({
     videoRef,
-    skipBack,
-    skipForward,
+    skipBack: activeSkipBack,
+    skipForward: activeSkipForward,
     ...(specInputs && { horizontal: specInputs.chromeHidden }),
     speeds: SPEEDS,
     setSpeed: onSpeed,
@@ -830,8 +967,8 @@ export function PlayerTransport({
     // Under skip-interval-scrubber the focused scrubber skips (ADR-0246 §6.2).
     const input = specInputs?.scrubberFocused[e.key === "ArrowLeft" ? "left" : "right"];
     if (input?.action === "none") return;
-    if (input?.action === "skip-back") return seekBy(-skipBack);
-    if (input?.action === "skip-forward") return seekBy(skipForward);
+    if (input?.action === "skip-back") return seekBy(-activeSkipBack);
+    if (input?.action === "skip-forward") return seekBy(activeSkipForward);
     const amount = e.shiftKey ? 30 : 5;
     seekBy(e.key === "ArrowLeft" ? -amount : amount);
   }
@@ -848,11 +985,13 @@ export function PlayerTransport({
     }
     pendingScrubRef.current = value;
     setScrubValue(value);
-    if (duration > 0) previewAt(value / duration);
+    if (duration > 0) previewAt(Math.max(0, Math.min(1, value / duration)));
   }
 
   function commitScrub() {
     const value = pendingScrubRef.current;
+    setTrickplay(null);
+    setHover(null);
     if (value === null) return;
     pendingScrubRef.current = null;
     setScrubValue(null);
@@ -860,8 +999,12 @@ export function PlayerTransport({
   }
   commitScrubRef.current = commitScrub;
 
-  // Trickplay preview on scrubber hover, ported from updateTrickplayPreview.
+  // Trickplay preview on scrubber hover (and keep synced during drag), ported from updateTrickplayPreview.
   function onScrubberPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    if (pendingScrubRef.current !== null) {
+      if (duration > 0) previewAt(Math.max(0, Math.min(1, pendingScrubRef.current / duration)));
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     previewAt(Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(rect.width, 1))));
   }
@@ -904,8 +1047,10 @@ export function PlayerTransport({
     durationSeconds: duration,
   });
   const showChaptersDrawerButton = audioStage && !onUpNextToggle && chapters.length > 0;
-  const skipBackLabel = t("seekBackSeconds", { seconds: skipBack });
-  const skipForwardLabel = t("seekForwardSeconds", { seconds: skipForward });
+  const chapterTransportControls =
+    !audioStage && !onPreviousInQueue && !onNextInQueue && chapters.length > 0;
+  const skipBackLabel = t("seekBackSeconds", { seconds: activeSkipBack });
+  const skipForwardLabel = t("seekForwardSeconds", { seconds: activeSkipForward });
 
   function seekTo(seconds: number | null) {
     const video = videoRef.current;
@@ -1004,6 +1149,7 @@ export function PlayerTransport({
                   className="bf-slider-control"
                   onPointerMove={onScrubberPointerMove}
                   onPointerLeave={() => {
+                    if (pendingScrubRef.current !== null) return;
                     setTrickplay(null);
                     setHover(null);
                   }}
@@ -1102,7 +1248,7 @@ export function PlayerTransport({
                 {shuffle.on && <span aria-hidden="true" className="bf-control-dot" />}
               </button>
             )}
-            {onPreviousInQueue && (
+            {onPreviousInQueue ? (
               <span className="bf-neighbour">
                 <button
                   type="button"
@@ -1120,19 +1266,22 @@ export function PlayerTransport({
                   <NeighbourTip eyebrow={t("previousInQueue")} title={previousTitle} />
                 )}
               </span>
+            ) : (
+              chapterTransportControls && (
+                <button
+                  type="button"
+                  onClick={() => seekTo(previousChapter)}
+                  disabled={previousChapter === null}
+                  aria-label={t("previousChapter")}
+                  title={t("previousChapter")}
+                  className="bf-control is-icon"
+                >
+                  <SkipBack aria-hidden="true" />
+                  <span className="sr-only">{t("previousChapter")}</span>
+                </button>
+              )
             )}
-            <button
-              type="button"
-              onClick={() => seekBy(-skipBack)}
-              aria-label={skipBackLabel}
-              className="bf-control is-icon is-seek"
-            >
-              <RotateCcw aria-hidden="true" />
-              <span aria-hidden="true" className="bf-seek-amount">
-                {skipBack}
-              </span>
-              <span className="sr-only">{skipBackLabel}</span>
-            </button>
+            {renderSkipControl("back")}
             <button
               type="button"
               onClick={togglePlay}
@@ -1142,19 +1291,8 @@ export function PlayerTransport({
               {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
               <span className="sr-only">{paused ? t("play") : t("pause")}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => seekBy(skipForward)}
-              aria-label={skipForwardLabel}
-              className="bf-control is-icon is-seek"
-            >
-              <RotateCw aria-hidden="true" />
-              <span aria-hidden="true" className="bf-seek-amount">
-                {skipForward}
-              </span>
-              <span className="sr-only">{skipForwardLabel}</span>
-            </button>
-            {onNextInQueue && (
+            {renderSkipControl("forward")}
+            {onNextInQueue ? (
               <span className="bf-neighbour">
                 <button
                   type="button"
@@ -1168,6 +1306,20 @@ export function PlayerTransport({
                 </button>
                 {nextTitle && <NeighbourTip eyebrow={t("nextInQueue")} title={nextTitle} />}
               </span>
+            ) : (
+              chapterTransportControls && (
+                <button
+                  type="button"
+                  onClick={() => seekTo(nextChapter)}
+                  disabled={nextChapter === null}
+                  aria-label={t("nextChapter")}
+                  title={t("nextChapter")}
+                  className="bf-control is-icon"
+                >
+                  <SkipForward aria-hidden="true" />
+                  <span className="sr-only">{t("nextChapter")}</span>
+                </button>
+              )
             )}
             {repeat && (
               <button
@@ -1188,26 +1340,30 @@ export function PlayerTransport({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => seekTo(previousChapter)}
-            disabled={previousChapter === null}
-            aria-label={t("previousChapter")}
-            className="bf-control is-icon is-chapter"
-          >
-            <ChevronsLeft aria-hidden="true" />
-            <span className="sr-only">{t("previousChapter")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => seekTo(nextChapter)}
-            disabled={nextChapter === null}
-            aria-label={t("nextChapter")}
-            className="bf-control is-icon is-chapter"
-          >
-            <ChevronsRight aria-hidden="true" />
-            <span className="sr-only">{t("nextChapter")}</span>
-          </button>
+          {!chapterTransportControls && (
+            <>
+              <button
+                type="button"
+                onClick={() => seekTo(previousChapter)}
+                disabled={previousChapter === null}
+                aria-label={t("previousChapter")}
+                className="bf-control is-icon is-chapter"
+              >
+                <ChevronsLeft aria-hidden="true" />
+                <span className="sr-only">{t("previousChapter")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => seekTo(nextChapter)}
+                disabled={nextChapter === null}
+                aria-label={t("nextChapter")}
+                className="bf-control is-icon is-chapter"
+              >
+                <ChevronsRight aria-hidden="true" />
+                <span className="sr-only">{t("nextChapter")}</span>
+              </button>
+            </>
+          )}
           {!showChaptersDrawerButton && (
             <ChapterList
               chapters={chapters}
@@ -1620,8 +1776,8 @@ export function PlayerTransport({
         open={openKey === "shortcuts"}
         onOpenChange={(open) => setOpen("shortcuts", open)}
         container={layerRef}
-        skipBack={skipBack}
-        skipForward={skipForward}
+        skipBack={activeSkipBack}
+        skipForward={activeSkipForward}
         audioStage={!!audioStage}
       />
       {subtitleSearchOpen && (

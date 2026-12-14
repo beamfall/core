@@ -52,10 +52,11 @@ type reapEncoder struct {
 }
 
 type transitionResult struct {
-	accepted  bool
-	teardown  *sessionTeardown
-	lowered   bool
-	failedNow bool
+	accepted         bool
+	teardown         *sessionTeardown
+	lowered          bool
+	failedNow        bool
+	softwareFallback bool
 }
 
 // transitionLocked owns session and encoder state under Sessions.mu. A key
@@ -163,6 +164,12 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 					session.transcodeFailed = true
 					result.failedNow = true
 				}
+			}
+			if !session.transcodeFailed &&
+				(change.outcome == exitCrashed || (change.outcome == exitStalled && !change.wroteSegment)) &&
+				s.rungUsesHardwareLocked(session, change.rung) {
+				session.forceSoftware.Store(true)
+				result.softwareFallback = true
 			}
 			if change.sourceEnd >= 0 && session.currentSourceLocked() {
 				result.lowered = session.noteSourceEndLocked(session.segmentStart(change.rung, change.sourceEnd))

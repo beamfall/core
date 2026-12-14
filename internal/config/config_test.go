@@ -376,6 +376,42 @@ func TestLoadRejectsInvalidOperatorLogLevelEnv(t *testing.T) {
 	}
 }
 
+func TestLoadPrewarmModeEnv(t *testing.T) {
+	none := func(string) (string, bool) { return "", false }
+	cfg, err := Load([]string{"--data-dir", t.TempDir()}, none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PrewarmMode != "" {
+		t.Fatalf("default PrewarmMode = %q, want empty", cfg.PrewarmMode)
+	}
+
+	for _, want := range []string{"off", "metadata", "transcode"} {
+		cfg, err := Load([]string{"--data-dir", t.TempDir()}, func(name string) (string, bool) {
+			if name == "BEAMFALL_PREWARM_MODE" {
+				return " " + strings.ToUpper(want) + " ", true
+			}
+			return "", false
+		})
+		if err != nil {
+			t.Fatalf("valid %q: %v", want, err)
+		}
+		if cfg.PrewarmMode != want {
+			t.Fatalf("PrewarmMode = %q, want %q", cfg.PrewarmMode, want)
+		}
+	}
+
+	_, err = Load([]string{"--data-dir", t.TempDir()}, func(name string) (string, bool) {
+		if name == "BEAMFALL_PREWARM_MODE" {
+			return "bogus", true
+		}
+		return "", false
+	})
+	if err == nil {
+		t.Fatal("Load accepted invalid BEAMFALL_PREWARM_MODE")
+	}
+}
+
 func TestLoadRejectsInvalidTranscodeScratchDir(t *testing.T) {
 	_, err := Load([]string{"--data-dir", t.TempDir(), "--transcode-tmp", filepath.Join(t.TempDir(), "missing")}, func(string) (string, bool) { return "", false })
 	if err == nil {

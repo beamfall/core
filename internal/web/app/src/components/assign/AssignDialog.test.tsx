@@ -966,4 +966,17 @@ describe("Assign catalog children", () => {
       expected,
     );
   });
+
+  it("opens from an icon-only trigger while preserving its accessible name", async () => {
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <AssignDialog selection={[movie]} iconOnly />
+      </I18nProvider>,
+    );
+    const trigger = await screen.findByRole("button", { name: "Assign…" });
+    expect(trigger).toHaveTextContent("");
+    await user.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Assign metadata" })).toBeInTheDocument();
+  });
 });

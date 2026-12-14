@@ -16,8 +16,8 @@ import {
  * request never ends on its own.
  */
 export const CAPTION_LOAD_TIMEOUT_MS = 30_000;
-/** How many times a track the server is still extracting is fetched again. */
-export const CAPTION_MAX_RETRIES = 6;
+/** How many times a track the server is still extracting is fetched again (~100s at 5s Retry-After). */
+export const CAPTION_MAX_RETRIES = 20;
 /** The wait when the server's 503 names no usable Retry-After. */
 const DEFAULT_RETRY_AFTER_SECONDS = 5;
 const MAX_RETRY_AFTER_SECONDS = 30;

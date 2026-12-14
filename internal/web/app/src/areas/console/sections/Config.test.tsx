@@ -15,7 +15,13 @@ import {
 } from "@/lib/graphql";
 import type { ConsoleConfigInfo, FolderEntryInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
+import { fetchPrewarmConfig, savePrewarmConfig } from "@/lib/prewarmConfig";
 import { Config } from "./Config";
+
+vi.mock("@/lib/prewarmConfig", () => ({
+  fetchPrewarmConfig: vi.fn(),
+  savePrewarmConfig: vi.fn(),
+}));
 
 vi.mock("@/lib/graphql", () => ({
   MAX_PRE_PLAY_CLIPS: 2,
@@ -69,6 +75,7 @@ beforeEach(() => {
   vi.mocked(fetchConsoleConfig).mockResolvedValue(savedConsole);
   vi.mocked(fetchTranscodeConfig).mockResolvedValue(savedTranscode);
   vi.mocked(fetchPrePlayClips).mockResolvedValue({ items: [] });
+  vi.mocked(fetchPrewarmConfig).mockResolvedValue({ mode: "transcode", pluginModes: {} });
 });
 
 afterEach(() => {
@@ -81,6 +88,8 @@ afterEach(() => {
   vi.mocked(fetchPrePlayClips).mockReset();
   vi.mocked(setPrePlayClips).mockReset();
   vi.mocked(search).mockReset();
+  vi.mocked(fetchPrewarmConfig).mockReset();
+  vi.mocked(savePrewarmConfig).mockReset();
 });
 
 // The codec, quality and cap controls are listbox selects: open one and pick an option.
@@ -422,5 +431,94 @@ describe("pre-play clips", () => {
     renderConfig();
     expect(await screen.findByText("Could not load intro clips.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save clips" })).toBeNull();
+  });
+});
+
+describe("speculative pre-warm", () => {
+  const testPlugin = (id: string, name: string, active = true) => ({
+    id,
+    displayName: { text: name, locale: "en", source: "declared" as const },
+    active,
+    config: [],
+    permissions: [],
+    status: [],
+    actions: [],
+    scrapers: [],
+  });
+
+  it("loads global default and saves global + per-plugin overrides for active plugins", async () => {
+    vi.mocked(fetchConsoleConfig).mockResolvedValue({
+      ...savedConsole,
+      plugins: [
+        testPlugin("movies", "Movies", true),
+        testPlugin("music", "Music", true),
+        testPlugin("podcasts", "Podcasts", false),
+      ],
+    });
+    vi.mocked(fetchPrewarmConfig).mockResolvedValue({
+      mode: "transcode",
+      pluginModes: { movies: "metadata" },
+    });
+    vi.mocked(savePrewarmConfig).mockImplementation(async (payload) => payload);
+    const user = userEvent.setup();
+    renderConfig();
+
+    const defaultSelect = await screen.findByRole("combobox", { name: "Default mode" });
+    await waitFor(() => expect(defaultSelect).toHaveValue("transcode"));
+
+    // Active plugins appear; inactive plugin is omitted.
+    const moviesSelect = screen.getByRole("combobox", { name: "Movies" });
+    const musicSelect = screen.getByRole("combobox", { name: "Music" });
+    expect(moviesSelect).toHaveValue("metadata");
+    expect(musicSelect).toHaveValue("__inherit");
+    expect(screen.queryByRole("combobox", { name: "Podcasts" })).toBeNull();
+
+    // Update global default.
+    await user.selectOptions(defaultSelect, "metadata");
+    await waitFor(() =>
+      expect(savePrewarmConfig).toHaveBeenCalledWith({
+        mode: "metadata",
+        pluginModes: { movies: "metadata" },
+      }),
+    );
+    expect(await screen.findByText("Speculative pre-warm settings saved")).toBeInTheDocument();
+
+    // Override music to off.
+    await user.selectOptions(musicSelect, "off");
+    await waitFor(() =>
+      expect(savePrewarmConfig).toHaveBeenLastCalledWith({
+        mode: "metadata",
+        pluginModes: { movies: "metadata", music: "off" },
+      }),
+    );
+
+    // Reset movies back to inherit default.
+    await user.selectOptions(moviesSelect, "__inherit");
+    await waitFor(() =>
+      expect(savePrewarmConfig).toHaveBeenLastCalledWith({
+        mode: "metadata",
+        pluginModes: { music: "off" },
+      }),
+    );
+  });
+
+  it("shows environment override notice and save failure message", async () => {
+    vi.mocked(fetchPrewarmConfig).mockResolvedValue({
+      mode: "transcode",
+      pluginModes: {},
+      envOverride: "off",
+    });
+    vi.mocked(savePrewarmConfig).mockRejectedValue(new Error("boom"));
+    const user = userEvent.setup();
+    renderConfig();
+
+    expect(
+      await screen.findByText(/BEAMFALL_PREWARM_MODE overrides the default mode \(off\)/),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Default mode" }), "metadata");
+    expect(
+      await screen.findByText("Could not save speculative pre-warm settings."),
+    ).toBeInTheDocument();
   });
 });

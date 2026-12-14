@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Type } from "lucide-react";
-import { useRef } from "react";
+import { type CSSProperties, useRef } from "react";
 import { Dialog } from "@/components/ui/astryx-primitives";
 import { NativeSelect } from "@/components/ui/select";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -13,6 +13,7 @@ import {
 } from "../lib/subtitleAppearance";
 import { formatSync, SUBTITLE_OFFSET_LIMIT } from "./playbackSync";
 import { SyncNudger } from "./SyncNudger";
+import { subtitleStageVars } from "./useSubtitleAppearance";
 
 // The subtitle styling/sync panel, ported from renderSubtitleStylePanel
 // (app.js): a role="dialog" with one select per appearance field (size,
@@ -110,6 +111,16 @@ export function SubtitleStylePanel({
                 <ChevronLeft aria-hidden="true" />
               </Dialog.Close>
               <Dialog.Title render={<h3 />}>{t("subtitleStyling")}</Dialog.Title>
+            </div>
+
+            <div
+              className="bf-subtitle-preview"
+              data-testid="subtitle-style-preview"
+              data-bg={appearance.background}
+              data-position={appearance.position}
+              style={subtitleStageVars(appearance) as CSSProperties}
+            >
+              <span className="bf-subtitle-preview-cue">{t("subtitlePreviewSample")}</span>
             </div>
 
             {SUBTITLE_APPEARANCE_FIELDS.map((field) => (

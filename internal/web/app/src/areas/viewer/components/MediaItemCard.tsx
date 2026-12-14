@@ -11,6 +11,12 @@ import { useManifest } from "@/lib/sessionContext";
 import { itemTargetFor } from "../actions";
 import { activateLink } from "../lib/activateLink";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
+import {
+  deleteCachedArtworkURL,
+  getCachedArtworkURL,
+  loadArtworkBlobURL,
+  shouldPrefetchArtwork,
+} from "../lib/artworkCache";
 import { artFrameClass } from "../lib/cardArt";
 import { cardPreviewAllowed } from "../lib/cardPreview";
 import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
@@ -27,6 +33,7 @@ import {
   navTitleState,
   type PlayerNavState,
   type PlayQueueItem,
+  playQueueOf,
   queueWindow,
   rememberFullCatalogQueue,
 } from "../lib/watchQueue";
@@ -61,6 +68,7 @@ export function MediaItemCard({
   setSize,
   focusAnchor,
   queue,
+  explicitQueue = false,
   playOnActivate,
   showPlayButton = false,
   showYear = false,
@@ -78,6 +86,8 @@ export function MediaItemCard({
   focusAnchor?: RenderFocusAnchor;
   /** The playable siblings this card is shown with, handed to the player as its queue. */
   queue?: PlayQueueItem[];
+  /** True when `queue` is an explicit playlist or collection rather than a discovery shelf. */
+  explicitQueue?: boolean;
   /** A list row plays at once; a poster opens the Media detail page (CORE-1144). */
   playOnActivate?: boolean;
   /** Child Media have a Play button alongside the detail link. */
@@ -170,6 +180,30 @@ export function MediaItemCard({
           : "");
   const frameClass = wide ? "bf-poster bf-poster-wide" : artFrameClass(item);
   const showArtwork = poster && failedPoster !== poster;
+  const isHomePoster = focusAnchor?.navigation === "home";
+  const targetBucket =
+    typeof window !== "undefined" && window.devicePixelRatio > 1 ? "w640" : "w320";
+  const cacheableArtworkURL = poster ? artworkBucketURL(poster, targetBucket) : "";
+  const browserArtworkCache = shouldPrefetchArtwork();
+  const cacheKey =
+    showArtwork && !isTable && browserArtworkCache && cacheableArtworkURL
+      ? cacheableArtworkURL
+      : "";
+  const [cachedSrcState, setCachedSrcState] = useState<{
+    key: string;
+    src: string | undefined;
+  }>(() => ({
+    key: cacheKey,
+    src: cacheKey ? getCachedArtworkURL(cacheKey) : undefined,
+  }));
+  if (cachedSrcState.key !== cacheKey) {
+    setCachedSrcState({
+      key: cacheKey,
+      src: cacheKey ? getCachedArtworkURL(cacheKey) : undefined,
+    });
+  }
+  const cachedSrc = cachedSrcState.src;
+  const setCachedSrc = (src: string | undefined) => setCachedSrcState({ key: cacheKey, src });
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewRequestRef = useRef(0);
@@ -186,6 +220,13 @@ export function MediaItemCard({
     previewRequestRef.current += 1;
     setPreviewClip("");
   }, [clearPreviewTimer]);
+
+  useEffect(() => {
+    if (!cacheKey || cachedSrc) {
+      return;
+    }
+    void loadArtworkBlobURL(cacheKey);
+  }, [cacheKey, cachedSrc]);
 
   useEffect(() => {
     return () => {
@@ -236,14 +277,22 @@ export function MediaItemCard({
   // The siblings as the player's queue (previous/next and the pre-minted next
   // stream), bound to the viewer identity. A one-item queue still goes, so it
   // ends an earlier Play all queue. The detail page forwards it to its Play.
-  function queueState(): Pick<PlayerNavState, "queue" | "queueIdentity" | "catalogKey"> {
-    if (!identity || !queue || queue.length === 0) return {};
-    const windowed = queueWindow(queue, item.id);
-    const catalogKey = rememberFullCatalogQueue(identity, windowed, queue);
+  function queueState(): Pick<
+    PlayerNavState,
+    "queue" | "queueIdentity" | "catalogKey" | "explicitQueue" | "queueScope"
+  > {
+    const effectiveQueue =
+      !explicitQueue && item.kind === "media" && item.mediaClass === "video" && !item.container
+        ? playQueueOf([item])
+        : queue;
+    if (!identity || !effectiveQueue || effectiveQueue.length === 0) return {};
+    const windowed = queueWindow(effectiveQueue, item.id);
+    const catalogKey = rememberFullCatalogQueue(identity, windowed, effectiveQueue);
     return {
       queue: windowed,
       queueIdentity: identity,
       ...(catalogKey ? { catalogKey } : {}),
+      ...(explicitQueue ? { explicitQueue: true } : { queueScope: "shelf" as const }),
     };
   }
 
@@ -410,12 +459,19 @@ export function MediaItemCard({
               <img
                 key={poster}
                 alt=""
-                loading="lazy"
+                loading={isHomePoster ? "eager" : "lazy"}
                 decoding="async"
-                src={artworkBucketURL(poster, "w320")}
-                srcSet={artworkSrcSet(poster, CARD_BUCKETS)}
-                sizes={cardImageSizes}
-                onError={() => setFailedPoster(poster)}
+                src={cachedSrc ?? artworkBucketURL(poster, "w320")}
+                srcSet={cachedSrc ? undefined : artworkSrcSet(poster, CARD_BUCKETS)}
+                sizes={cachedSrc ? undefined : cardImageSizes}
+                onError={() => {
+                  if (cachedSrc) {
+                    deleteCachedArtworkURL(cacheableArtworkURL);
+                    setCachedSrc(undefined);
+                    return;
+                  }
+                  setFailedPoster(poster);
+                }}
               />
             ) : (
               <PosterGlyph mediaClass={item.mediaClass} clip={isClip} icon={item.placeholderIcon} />

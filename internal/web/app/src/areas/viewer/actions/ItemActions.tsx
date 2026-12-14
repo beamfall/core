@@ -1,14 +1,6 @@
-import {
-  Bookmark,
-  BookmarkCheck,
-  Circle,
-  CircleCheck,
-  Eye,
-  EyeOff,
-  Heart,
-  Star,
-} from "lucide-react";
+import { Bookmark, Eye, EyeOff, Heart, Star } from "lucide-react";
 import { useEffect } from "react";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import type { ItemTarget } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useItemHide } from "./hiddenItems";
@@ -94,32 +86,43 @@ function WatchActions({
         ? t(watched ? "itemMarkUnplayed" : "itemMarkPlayed")
         : t(watched ? "itemMarkUnwatched" : "itemMarkWatched");
   const watchlisted = state?.watchlisted ?? false;
+  const watchlistLabel = watchlisted ? t("itemWatchlistRemove") : t("itemWatchlistAdd");
   const stars = Math.ceil((state?.rating ?? 0) / 2);
 
   return (
     <div className={`bf-item-actions ${className}`.trim()} aria-busy={pending}>
-      <button
-        type="button"
-        className="bf-item-action"
-        aria-pressed={watched}
-        disabled={disabled}
-        onClick={() => void setWatched(!watched)}
-      >
-        {watched ? <CircleCheck aria-hidden="true" /> : <Circle aria-hidden="true" />}
-        {watchedLabel}
-      </button>
-      {!isAudio && (
+      <ActionTooltip label={watchedLabel}>
         <button
           type="button"
-          className="bf-item-action"
-          aria-pressed={watchlisted}
+          className="bf-item-action bf-item-action-icon bf-action-toggle"
+          aria-label={watchedLabel}
+          title={watchedLabel}
+          aria-pressed={watched}
           disabled={disabled}
-          onClick={() => void setWatchlisted(!watchlisted)}
+          onClick={() => void setWatched(!watched)}
         >
-          {watchlisted ? <BookmarkCheck aria-hidden="true" /> : <Bookmark aria-hidden="true" />}
-          {watchlisted ? t("itemWatchlistRemove") : t("itemWatchlistAdd")}
+          <Eye aria-hidden="true" />
         </button>
+      </ActionTooltip>
+      {!isAudio && (
+        <ActionTooltip label={watchlistLabel}>
+          <button
+            type="button"
+            className="bf-item-action bf-item-action-icon bf-action-toggle"
+            aria-label={watchlistLabel}
+            title={watchlistLabel}
+            aria-pressed={watchlisted}
+            disabled={disabled}
+            onClick={() => void setWatchlisted(!watchlisted)}
+          >
+            <Bookmark aria-hidden="true" fill={watchlisted ? "currentColor" : "none"} />
+          </button>
+        </ActionTooltip>
       )}
+      {favorite && "mediaID" in target && (
+        <FavoriteButton mediaID={target.mediaID} known={favorited} />
+      )}
+      <span aria-hidden="true" className="mx-1 h-4 w-px bg-border/50" />
       <fieldset className="bf-item-rating" disabled={disabled}>
         <legend className="sr-only">{t("itemYourRating")}</legend>
         {STARS.map((star) => (
@@ -138,9 +141,6 @@ function WatchActions({
           </button>
         ))}
       </fieldset>
-      {favorite && "mediaID" in target && (
-        <FavoriteButton mediaID={target.mediaID} known={favorited} />
-      )}
       {hideTitle !== undefined && <HideButton target={target} title={hideTitle} />}
       {failed && (
         <span role="status" className="bf-item-actions-error">
@@ -159,18 +159,22 @@ function WatchActions({
 function FavoriteButton({ mediaID, known }: { mediaID: string; known?: boolean }) {
   const t = useT();
   const { favorited, pending, failed, toggle } = useMediaFavorite(mediaID, { known });
+  const label = t(favorited ? "imageViewerUnfavorite" : "imageViewerFavorite");
   return (
     <>
-      <button
-        type="button"
-        className="bf-item-action"
-        aria-pressed={favorited ?? false}
-        disabled={pending || favorited === null}
-        onClick={() => void toggle()}
-      >
-        <Heart aria-hidden="true" fill={favorited ? "currentColor" : "none"} />
-        {t(favorited ? "imageViewerUnfavorite" : "imageViewerFavorite")}
-      </button>
+      <ActionTooltip label={label}>
+        <button
+          type="button"
+          className="bf-item-action bf-item-action-icon bf-action-toggle"
+          aria-label={label}
+          title={label}
+          aria-pressed={favorited ?? false}
+          disabled={pending || favorited === null}
+          onClick={() => void toggle()}
+        >
+          <Heart aria-hidden="true" fill={favorited ? "currentColor" : "none"} />
+        </button>
+      </ActionTooltip>
       {failed && (
         <span role="status" className="bf-item-actions-error">
           {t("itemActionFailed")}
@@ -187,7 +191,7 @@ function HideButton({ target, title }: { target: ItemTarget; title: string }) {
     <>
       <button
         type="button"
-        className="bf-item-action"
+        className="bf-item-action bf-item-action-ghost"
         aria-pressed={hidden ?? false}
         disabled={pending || hidden === null}
         onClick={() => void toggle()}

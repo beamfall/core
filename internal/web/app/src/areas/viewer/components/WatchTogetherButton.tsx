@@ -2,6 +2,7 @@ import { Users } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { buttonVariants } from "@/components/ui/button";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import { mediaPath } from "../lib/mediaAddress";
@@ -17,10 +18,12 @@ export function WatchTogetherButton({
   mediaID,
   title,
   positionSeconds,
+  iconOnly = false,
 }: {
   mediaID: string;
   title: string;
   positionSeconds?: number;
+  iconOnly?: boolean;
 }) {
   const t = useT();
   const navigate = useNavigate();
@@ -52,19 +55,29 @@ export function WatchTogetherButton({
     navigate(mediaPath("watch", mediaID), { state });
   }
 
+  const label = t("mediaDetailWatchTogether");
+  const button = (
+    <button
+      type="button"
+      className={
+        iconOnly
+          ? buttonVariants({ variant: "ghost", size: "icon-sm" })
+          : `${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`
+      }
+      aria-label={t("mediaDetailWatchTogetherLabel", { title })}
+      title={iconOnly ? label : undefined}
+      aria-busy={busy || undefined}
+      disabled={busy}
+      onClick={() => void start()}
+    >
+      <Users aria-hidden />
+      {!iconOnly && label}
+    </button>
+  );
+
   return (
     <>
-      <button
-        type="button"
-        className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
-        aria-label={t("mediaDetailWatchTogetherLabel", { title })}
-        aria-busy={busy || undefined}
-        disabled={busy}
-        onClick={() => void start()}
-      >
-        <Users aria-hidden />
-        {t("mediaDetailWatchTogether")}
-      </button>
+      {iconOnly ? <ActionTooltip label={label}>{button}</ActionTooltip> : button}
       {failed && (
         <p className="bf-detail-notice" role="alert">
           {t(

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -563,5 +564,118 @@ func TestEnsureRungFollowDoesNotReplaceLiveEncoder(t *testing.T) {
 	}
 	if got := g.ActiveTranscodes(); got != 1 {
 		t.Fatalf("ActiveTranscodes = %d, want 1", got)
+	}
+}
+
+type hardwareScriptedTranscoder struct {
+	scriptedTranscoder
+	rendMu     sync.Mutex
+	renditions []ffmpeg.Rendition
+	policy     ffmpeg.EncodePolicy
+}
+
+func (h *hardwareScriptedTranscoder) EncodePolicy() ffmpeg.EncodePolicy {
+	return h.policy
+}
+
+func (h *hardwareScriptedTranscoder) SupportsTranscodeCodecUnder(policy ffmpeg.EncodePolicy, codec string) bool {
+	return codec == "hevc" && !policy.SoftwareOnly && !policy.H264Only
+}
+
+func (h *hardwareScriptedTranscoder) SoftwareH264Under(policy ffmpeg.EncodePolicy) bool {
+	return policy.SoftwareOnly
+}
+
+func (h *hardwareScriptedTranscoder) StartHLS(ctx context.Context, src, dir string, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
+	return h.StartHLSSegments(ctx, src, dir, 0, segmentSeconds, rendition)
+}
+
+func (h *hardwareScriptedTranscoder) StartHLSSegments(ctx context.Context, src, dir string, startSegment, segmentSecs int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
+	h.rendMu.Lock()
+	h.renditions = append(h.renditions, rendition)
+	h.rendMu.Unlock()
+	return h.scriptedTranscoder.StartHLSSegments(ctx, src, dir, startSegment, segmentSecs, rendition)
+}
+
+type captureWarnHandler struct {
+	mu       sync.Mutex
+	warnings []string
+}
+
+func (c *captureWarnHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelWarn
+}
+
+func (c *captureWarnHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Level == slog.LevelWarn {
+		c.mu.Lock()
+		c.warnings = append(c.warnings, r.Message)
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+func (c *captureWarnHandler) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *captureWarnHandler) WithGroup(string) slog.Handler      { return c }
+
+func TestHardwareCrashFallsBackToSoftwareOnImmediateRestart(t *testing.T) {
+	prevLogger := slog.Default()
+	capture := &captureWarnHandler{}
+	slog.SetDefault(slog.New(capture))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	transcoder := &hardwareScriptedTranscoder{}
+	transcoder.start = func(n int, dir string, startSegment int) []string {
+		if n == 0 {
+			return []string{"sh", "-c", "echo 'vf#0:0 enc0:0:h264_qsv crash' >&2; exit 254"}
+		}
+		writeArtifact(t, dir, "init.mp4", []byte("init"))
+		writeArtifact(t, dir, fmt.Sprintf("seg%05d.m4s", startSegment), mediaSegment())
+		return []string{"sleep", "60"}
+	}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	defer sessions.Close()
+	key := SessionKey{SessionID: "session-hw-fallback", MediaID: "media-hw-fallback"}
+
+	path, err := filePath720(sessions, key, "720p/seg00000.m4s")
+	if err != nil {
+		t.Fatalf("seg00000 after hardware crash: %v", err)
+	}
+	if filepath.Base(path) != "seg00000.m4s" {
+		t.Fatalf("path = %q, want seg00000.m4s", path)
+	}
+
+	// A later far seek on the same session stays in software.
+	if _, err := filePath720(sessions, key, "720p/seg00020.m4s"); err != nil {
+		t.Fatalf("seg00020 seek after fallback: %v", err)
+	}
+
+	transcoder.rendMu.Lock()
+	renditions := append([]ffmpeg.Rendition(nil), transcoder.renditions...)
+	transcoder.rendMu.Unlock()
+	if len(renditions) != 3 {
+		t.Fatalf("starts = %d, want 3 (crashed hw attempt 0, sw restart attempt 1, sw seek)", len(renditions))
+	}
+	if p0, ok := renditions[0].PinnedEncodePolicy(); !ok || p0.SoftwareOnly || renditions[0].SoftwareForced() {
+		t.Fatalf("attempt 0 = SoftwareForced=%v policy=%+v (%v), want hardware-enabled start", renditions[0].SoftwareForced(), p0, ok)
+	}
+	for i := 1; i < len(renditions); i++ {
+		p, ok := renditions[i].PinnedEncodePolicy()
+		if !renditions[i].SoftwareForced() || renditions[i].HWAccel() != "" || !ok || !p.SoftwareOnly {
+			t.Fatalf("attempt %d = SoftwareForced=%v hwAccel=%q policy=%+v (%v), want pure software", i, renditions[i].SoftwareForced(), renditions[i].HWAccel(), p, ok)
+		}
+	}
+
+	capture.mu.Lock()
+	warnings := append([]string(nil), capture.warnings...)
+	capture.mu.Unlock()
+	fallbackLogs := 0
+	for _, msg := range warnings {
+		if msg == "hardware live transcode failed; falling back to software encode" {
+			fallbackLogs++
+		}
+	}
+	if fallbackLogs != 1 {
+		t.Fatalf("fallback warning logs = %d (%v), want 1", fallbackLogs, warnings)
 	}
 }

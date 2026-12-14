@@ -158,6 +158,42 @@ describe("useCaptionLoad (CORE-2315)", () => {
     expect(status()).toBe("failed");
   });
 
+  it("keeps retrying across ~90s of 503 Retry-After responses under the default retry limit", async () => {
+    probeAnswer = 5;
+    function DefaultHarness() {
+      const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+      const { status: currentStatus } = useCaptionLoad(video, { probe });
+      return (
+        <>
+          <video ref={setVideo} />
+          <output data-testid="default-status">{currentStatus}</output>
+        </>
+      );
+    }
+    const { container } = render(<DefaultHarness />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    attachCaptionElements(
+      video,
+      [{ id: "en", format: "subrip", language: "en", url: "/api/media/subtitle/en" }],
+      "en",
+    );
+    act(() => showCaptionElement(video, "en"));
+
+    // Simulate 12 consecutive 5s Retry-After polls (60s elapsed, well past the old 6-retry cap).
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await act(async () => {
+        captionElement(video, "en")?.dispatchEvent(new Event("error"));
+      });
+      expect(screen.getByTestId("default-status").textContent).toBe("preparing");
+      act(() => vi.advanceTimersByTime(5000));
+    }
+
+    act(() => {
+      captionElement(video, "en")?.dispatchEvent(new Event("load"));
+    });
+    expect(screen.getByTestId("default-status").textContent).toBe("loaded");
+  });
+
   it("drops a pending retry when the viewer picks another track", async () => {
     probeAnswer = 5;
     const video = setup();

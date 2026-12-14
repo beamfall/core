@@ -1,3 +1,4 @@
+import { entityBrowseStrings } from "./entity-browse";
 import { imageViewerStrings } from "./image-viewer";
 import { karaokeStrings } from "./karaoke";
 import { libraryTimelineStrings } from "./library-timeline";
@@ -11,6 +12,7 @@ import { slideshowStrings } from "./slideshow";
 export const mediaPageStrings = {
   en: {
     ...mediaDetailStrings.en,
+    ...entityBrowseStrings.en,
     ...karaokeStrings.en,
     ...imageViewerStrings.en,
     ...slideshowStrings.en,
@@ -19,6 +21,7 @@ export const mediaPageStrings = {
   },
   fr: {
     ...mediaDetailStrings.fr,
+    ...entityBrowseStrings.fr,
     ...karaokeStrings.fr,
     ...imageViewerStrings.fr,
     ...slideshowStrings.fr,
@@ -27,6 +30,7 @@ export const mediaPageStrings = {
   },
   de: {
     ...mediaDetailStrings.de,
+    ...entityBrowseStrings.de,
     ...karaokeStrings.de,
     ...imageViewerStrings.de,
     ...slideshowStrings.de,
@@ -35,6 +39,7 @@ export const mediaPageStrings = {
   },
   es: {
     ...mediaDetailStrings.es,
+    ...entityBrowseStrings.es,
     ...karaokeStrings.es,
     ...imageViewerStrings.es,
     ...slideshowStrings.es,
@@ -43,6 +48,7 @@ export const mediaPageStrings = {
   },
   pt: {
     ...mediaDetailStrings.pt,
+    ...entityBrowseStrings.pt,
     ...karaokeStrings.pt,
     ...imageViewerStrings.pt,
     ...slideshowStrings.pt,

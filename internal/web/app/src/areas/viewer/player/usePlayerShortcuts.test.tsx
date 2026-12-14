@@ -38,10 +38,18 @@ function Probe(props: Overrides) {
     ...props,
   });
   return (
-    <>
-      <video data-testid="video" ref={videoRef} />
+    <div data-testid="stage" tabIndex={-1}>
+      <video data-testid="video" ref={videoRef} tabIndex={-1} />
       <input aria-label="Search" />
-    </>
+      <input type="range" aria-label="Scrubber" min={0} max={100} defaultValue={50} />
+      <div role="slider" aria-label="Volume" aria-valuenow={50} tabIndex={0} />
+      <button type="button">Play</button>
+      <input type="checkbox" aria-label="Captions" />
+      <textarea aria-label="Notes" />
+      <select aria-label="Quality">
+        <option value="auto">Auto</option>
+      </select>
+    </div>
   );
 }
 
@@ -331,5 +339,80 @@ describe("usePlayerShortcuts (CORE-1682)", () => {
     expect(video.currentTime).toBe(30);
     expect(video.playbackRate).toBe(1);
     expect(onHelp).toHaveBeenCalledOnce();
+  });
+
+  it("toggles play/pause on Space when focused on body, video, stage, or range/slider controls", () => {
+    const togglePlay = vi.fn();
+    const { video } = setup({ togglePlay });
+    const stage = screen.getByTestId("stage");
+    const range = screen.getByRole("slider", { name: "Scrubber" });
+    const roleSlider = screen.getByRole("slider", { name: "Volume" });
+
+    (document.body as HTMLElement).focus();
+    expect(press(" ", { code: "Space" }).defaultPrevented).toBe(true);
+    expect(togglePlay).toHaveBeenCalledTimes(1);
+
+    video.focus();
+    expect(press("", { code: "Space" }).defaultPrevented).toBe(true);
+    expect(togglePlay).toHaveBeenCalledTimes(2);
+
+    stage.focus();
+    expect(press(" ").defaultPrevented).toBe(true);
+    expect(togglePlay).toHaveBeenCalledTimes(3);
+
+    range.focus();
+    expect(press(" ", { code: "Space" }).defaultPrevented).toBe(true);
+    expect(togglePlay).toHaveBeenCalledTimes(4);
+    expect(press("ArrowRight").defaultPrevented).toBe(false);
+
+    roleSlider.focus();
+    expect(press(" ", { code: "Space" }).defaultPrevented).toBe(true);
+    expect(togglePlay).toHaveBeenCalledTimes(5);
+    expect(press("ArrowUp").defaultPrevented).toBe(false);
+  });
+
+  it("keeps Space native on buttons, checkboxes, text inputs, textareas, selects, contenteditable, and open dialogs/menus", () => {
+    const togglePlay = vi.fn();
+    setup({ togglePlay });
+
+    for (const control of [
+      screen.getByRole("button", { name: "Play" }),
+      screen.getByRole("checkbox", { name: "Captions" }),
+      screen.getByRole("textbox", { name: "Search" }),
+      screen.getByRole("textbox", { name: "Notes" }),
+      screen.getByRole("combobox", { name: "Quality" }),
+    ]) {
+      control.focus();
+      expect(press(" ", { code: "Space" }).defaultPrevented).toBe(false);
+    }
+
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    editable.tabIndex = 0;
+    document.body.append(editable);
+    editable.focus();
+    expect(press(" ", { code: "Space" }).defaultPrevented).toBe(false);
+    editable.remove();
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    const dialogRange = document.createElement("input");
+    dialogRange.type = "range";
+    dialog.append(dialogRange);
+    document.body.append(dialog);
+    dialogRange.focus();
+    expect(press(" ", { code: "Space" }).defaultPrevented).toBe(false);
+    (document.body as HTMLElement).focus();
+    expect(press(" ", { code: "Space" }).defaultPrevented).toBe(false);
+    dialog.remove();
+
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    document.body.append(menu);
+    expect(press(" ", { code: "Space" }).defaultPrevented).toBe(false);
+    menu.remove();
+
+    expect(togglePlay).not.toHaveBeenCalled();
   });
 });

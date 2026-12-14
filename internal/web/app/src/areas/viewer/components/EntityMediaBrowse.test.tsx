@@ -452,3 +452,45 @@ describe("EntityMediaBrowse person filmography (CORE-2406)", () => {
     expect(within(grid).queryByText("Test Show")).toBeNull();
   });
 });
+
+describe("EntityMediaBrowse entity poster lists", () => {
+  const genre: EntityInfo = {
+    id: "genre-doc",
+    kind: "genre",
+    archetype: "category",
+    title: "Documentary",
+    fields: [],
+  };
+
+  it("routes 6+ non-audio entity items through EntityMasterDetailBrowse", () => {
+    const shows: SourceItem[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `show-${index + 1}`,
+      kind: "entity",
+      title: `Show ${index + 1}`,
+      year: 2020 + index,
+    }));
+    renderBrowse(genre, shows);
+
+    expect(screen.getByRole("searchbox", { name: "Filter items" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Item details" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("list", { name: "Children" })).getAllByRole("listitem"),
+    ).toHaveLength(6);
+  });
+
+  it("keeps audio entity lists as a plain poster grid without master-detail toolbar", () => {
+    const albums: SourceItem[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `album-${index + 1}`,
+      kind: "entity",
+      title: `Album ${index + 1}`,
+      mediaClass: "audio",
+    }));
+    renderBrowse(genre, albums);
+
+    expect(screen.queryByRole("searchbox", { name: "Filter items" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Item details" })).toBeNull();
+    expect(
+      within(screen.getByRole("list", { name: "Children" })).getAllByRole("listitem"),
+    ).toHaveLength(6);
+  });
+});

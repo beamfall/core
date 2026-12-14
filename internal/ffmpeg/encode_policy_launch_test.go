@@ -189,3 +189,68 @@ func TestQualityReachesEncryptedAndComposedEncodes(t *testing.T) {
 		}
 	}
 }
+
+func TestRenditionForceSoftwareClearsHardwarePipeline(t *testing.T) {
+	withToneMapSupport(t, true)
+	withHardwareToneMap(t)
+	shim, invocations := fakeShim(t)
+	fakeFFmpegOnPath(t)
+	src := filepath.Join(t.TempDir(), "in.mkv")
+	if err := os.WriteFile(src, []byte("media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := New()
+	pinSpawnPlatform(t, "linux")
+	runner.SetHardeningShim(shim)
+	runner.SetHardwareEncode(HardwareEncode{Accel: HWAccelQSV, HEVC: true, LowPower: true})
+	runner.SetEncodePolicy(EncodePolicy{Quality: QualityHigh})
+
+	hdr := Rendition{
+		Height:              720,
+		VideoCodec:          "h264",
+		VideoKbps:           4000,
+		ColorTransfer:       "smpte2084",
+		ColorPrimaries:      "bt2020",
+		SourceVideoCodec:    "hevc",
+		SourceVideoBitDepth: 10,
+		SourceVideoProfile:  "Main 10",
+	}.WithEncodePolicy(runner.EncodePolicy()).
+		withHWAccel(HWAccelQSV).
+		withToneMapAccel(HWAccelQSV).
+		withDeviceDecode(true).
+		withSDRDeviceDecode(true).
+		ForceSoftware()
+
+	if !hdr.SoftwareForced() {
+		t.Fatal("SoftwareForced() = false after ForceSoftware()")
+	}
+	if hdr.HWAccel() != "" || hdr.hwLowPower || hdr.toneMapAccel != "" || hdr.deviceDecode || hdr.sdrDeviceDecode {
+		t.Fatalf("ForceSoftware() left hardware state set: %+v", hdr)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	prepared := runner.launchRendition(ctx, hdr)
+	if !prepared.SoftwareForced() || prepared.HWAccel() != "" || prepared.hwLowPower || prepared.toneMapAccel != "" || prepared.deviceDecode || prepared.sdrDeviceDecode {
+		t.Fatalf("launchRendition re-enabled hardware on ForceSoftware rendition: %+v", prepared)
+	}
+
+	proc, err := runner.StartHLSSegments(ctx, src, t.TempDir(), 0, 4, hdr)
+	if err != nil {
+		t.Fatalf("StartHLSSegments: %v", err)
+	}
+	_ = proc.Wait()
+	call := lastShimCall(t, invocations)
+	if slices.Contains(call, "--dri") || slices.Contains(call, "--nvidia") {
+		t.Fatalf("software-forced call granted GPU device: %q", call)
+	}
+	target := shimTarget(t, call)
+	if !containsArgPair(target, "-c:v", "libx264") || !containsArgPair(target, "-crf", "20") {
+		t.Fatalf("argv = %q, want libx264 at CRF 20", target)
+	}
+	for _, hw := range []string{"-hwaccel", "-init_hw_device", "-vaapi_device", "h264_qsv", "-low_power"} {
+		if slices.Contains(target, hw) {
+			t.Fatalf("software-forced argv contains hardware arg %s: %q", hw, target)
+		}
+	}
+}

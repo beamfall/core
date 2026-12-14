@@ -1576,6 +1576,57 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     expect(screen.getByText("3 of 3")).toBeInTheDocument();
   });
 
+  it("persists pinned playlist state, shifts audio stage, hides inline up next, and unpins on close", async () => {
+    window.localStorage.setItem("beamfall.player.playlistPinned", "true");
+    try {
+      renderPlayer(playerState({ phase: "playing", info: audioInfo() }), {
+        title: "Alpha",
+        queue: [
+          { id: "media-prev", title: "Before", mediaClass: "audio" },
+          { id: "media-alpha", title: "Alpha", mediaClass: "audio" },
+          { id: "media-next", title: "After", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+      });
+
+      const drawer = screen.getByRole("complementary", { name: "Up next list" });
+      expect(drawer).toHaveAttribute("data-pinned", "true");
+      expect(document.querySelector(".bf-player-stage")).toHaveAttribute(
+        "data-playlist-pinned",
+        "true",
+      );
+      expect(document.querySelector(".bf-audio-stage")).toHaveAttribute(
+        "data-playlist-pinned",
+        "true",
+      );
+      expect(document.querySelector(".bf-audio-upnext")).toBeNull();
+
+      // Remains open and pinned across track changes.
+      act(() => lastTransportProps()?.onNextInQueue?.());
+      await waitFor(() => expect(lastPlayedID()).toBe("media-next"));
+      expect(screen.getByRole("complementary", { name: "Up next list" })).toHaveAttribute(
+        "data-pinned",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: "After" })).toHaveAttribute("aria-current", "true");
+
+      // Clicking × unpins and closes the drawer, restoring the inline Up next glance.
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      console.log(
+        "STORAGE AFTER CLICK:",
+        window.localStorage.getItem("beamfall.player.playlistPinned"),
+      );
+      expect(screen.queryByRole("complementary", { name: "Up next list" })).toBeNull();
+      expect(window.localStorage.getItem("beamfall.player.playlistPinned")).toBeNull();
+      expect(document.querySelector(".bf-player-stage")).not.toHaveAttribute(
+        "data-playlist-pinned",
+      );
+      expect(document.querySelector(".bf-audio-stage")).not.toHaveAttribute("data-playlist-pinned");
+    } finally {
+      window.localStorage.removeItem("beamfall.player.playlistPinned");
+    }
+  });
+
   it("drops the declared next item once playback-info reports it is a video", async () => {
     renderPlayer(
       playerState({
@@ -6971,6 +7022,300 @@ describe("PlayerPage identity-bound navState title (CORE-0975)", () => {
 
     await waitFor(() =>
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Show · Episode 1"),
+    );
+  });
+});
+
+describe("PlayerPage video click-to-play/pause", () => {
+  afterEach(() => {
+    resetWatchPartyForTest();
+    window.sessionStorage.clear();
+    vi.restoreAllMocks();
+    vi.mocked(calibrateWatchPartyClock).mockRejectedValue(new Error("not on the home network"));
+    vi.mocked(acceptWatchParty).mockReset();
+  });
+
+  function stubVideoPlayback(video: HTMLVideoElement, initialPaused = true) {
+    let paused = initialPaused;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    const play = vi.spyOn(video, "play").mockImplementation(async () => {
+      paused = false;
+      fireEvent.play(video);
+    });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {
+      paused = true;
+      fireEvent.pause(video);
+    });
+    return { play, pause, isPaused: () => paused };
+  }
+
+  it("toggles play and pause when clicking the video element", () => {
+    renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause, isPaused } = stubVideoPlayback(video, true);
+
+    fireEvent.click(video);
+    expect(play).toHaveBeenCalledOnce();
+    expect(isPaused()).toBe(false);
+
+    fireEvent.click(video);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(isPaused()).toBe(true);
+  });
+
+  it("ignores touch taps on video so stage touch gestures and tap-to-reveal stay intact", () => {
+    renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause } = stubVideoPlayback(video, false);
+
+    const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    Object.defineProperty(down, "pointerType", { value: "touch" });
+    fireEvent(video, down);
+    const up = new MouseEvent("pointerup", { bubbles: true, cancelable: true });
+    Object.defineProperty(up, "pointerType", { value: "touch" });
+    fireEvent(video, up);
+    fireEvent.click(video);
+
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+
+    // A subsequent mouse click still toggles normally.
+    const mouseDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    Object.defineProperty(mouseDown, "pointerType", { value: "mouse" });
+    fireEvent(video, mouseDown);
+    fireEvent.click(video);
+    expect(pause).toHaveBeenCalledOnce();
+  });
+
+  it("does not toggle play/pause when clicking video while a panel or menu is open, or on audio stage", () => {
+    const view = renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause } = stubVideoPlayback(video, false);
+
+    // Open Watch Party panel -> clicking video stays ignored.
+    fireEvent.click(screen.getByRole("button", { name: "Watch Party" }));
+    fireEvent.click(video);
+    expect(pause).not.toHaveBeenCalled();
+
+    // Close Watch Party panel -> clicking video works again.
+    fireEvent.click(screen.getByRole("button", { name: "Watch Party" }));
+    fireEvent.click(video);
+    expect(pause).toHaveBeenCalledOnce();
+
+    // A menu/dialog dismissed during pointerdown must not also toggle playback on click.
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "dialog");
+    document.body.append(menu);
+    const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    Object.defineProperty(down, "pointerType", { value: "mouse" });
+    fireEvent(video, down);
+    menu.remove();
+    fireEvent.click(video);
+    expect(play).not.toHaveBeenCalled();
+
+    view.unmount();
+
+    // Audio stage does not treat background clicks as video play/pause.
+    renderPlayer(
+      playerState({ phase: "playing", info: { mediaClass: "audio" } as PlayerState["info"] }),
+    );
+    const audioVideo = stageVideo();
+    const audioPlayback = stubVideoPlayback(audioVideo, false);
+    fireEvent.click(audioVideo);
+    expect(audioPlayback.pause).not.toHaveBeenCalled();
+  });
+
+  it("does not toggle play/pause on video click when locked as a Watch Party follower", async () => {
+    const stream = vi.spyOn(api, "subscribeEvents").mockReturnValue(() => {});
+    vi.mocked(calibrateWatchPartyClock).mockResolvedValueOnce({ offsetMS: 0, roundTripMS: 1 });
+    vi.mocked(acceptWatchParty).mockImplementationOnce(async () => ({
+      partyID: "p-follow",
+      item: "media-alpha",
+      positionMS: 1000,
+      presentAtMS: Date.now(),
+    }));
+    await joinWatchParty("p-follow", { lead: true });
+    stream.mock.lastCall?.[0](
+      new MessageEvent("group.sync", {
+        data: JSON.stringify({
+          payload: {
+            groupID: "p-follow",
+            signal: "roster",
+            item: "media-alpha",
+            positionMS: 1000,
+            presentAtMS: Date.now(),
+            paused: false,
+            lead: true,
+          },
+        }),
+      }),
+    );
+
+    renderPlayer(playerState({ phase: "playing" }));
+    const video = presentFirstFrame();
+    const { play, pause } = stubVideoPlayback(video, false);
+
+    fireEvent.click(video);
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+  });
+});
+
+describe("PlayerPage standalone movie queue suppression and skip interval persistence", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport).mockClear();
+    vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
+    vi.mocked(fetchClientPrefs).mockReset().mockResolvedValue([]);
+    vi.mocked(setClientPref).mockReset().mockResolvedValue({ key: "" });
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("drops unrelated shelf items from Next/upNext when playing a standalone movie", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Musk",
+      mediaClass: "video",
+      favorited: false,
+      credits: [],
+    });
+    const shelfQueue = [
+      { id: "media-alpha", title: "Musk", mediaClass: "video" },
+      { id: "media-ep1", title: "TV Episode 1", mediaClass: "video" },
+    ];
+    renderPlayer(
+      playerState({
+        mediaID: "media-alpha",
+        phase: "playing",
+        info: {
+          mediaClass: "video",
+          next: {
+            mediaID: "media-ep1",
+            title: "TV Episode 1",
+            mediaClass: "video",
+            streams: [{ kind: "direct-play", url: "/api/media/ep1" }],
+          },
+        } as PlayerState["info"],
+      }),
+      {
+        title: "Musk",
+        queue: shelfQueue,
+        queueIdentity: "viewer-1",
+        queueScope: "shelf",
+      },
+    );
+
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[3]).toBe(""));
+    const props = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+    expect(props?.onNextInQueue).toBeUndefined();
+    expect(props?.onPreviousInQueue).toBeUndefined();
+    expect(props?.nextTitle).toBeUndefined();
+  });
+
+  it("keeps explicit playlist/collection queues and TV episodes advancing to Next", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Musk",
+      mediaClass: "video",
+      favorited: false,
+      credits: [],
+    });
+    const explicit = renderPlayer(
+      playerState({
+        mediaID: "media-alpha",
+        phase: "playing",
+        info: { mediaClass: "video" } as PlayerState["info"],
+      }),
+      {
+        title: "Musk",
+        queue: [
+          { id: "media-alpha", title: "Musk", mediaClass: "video" },
+          { id: "media-next", title: "Second Film", mediaClass: "video" },
+        ],
+        queueIdentity: "viewer-1",
+        explicitQueue: true,
+      },
+    );
+
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.nextTitle).toBe("Second Film"),
+    );
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onNextInQueue).toBeTypeOf("function");
+    explicit.unmount();
+
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Episode 1",
+      mediaClass: "video",
+      favorited: false,
+      credits: [
+        {
+          entityID: "series-1",
+          title: "Show One",
+          kind: "series",
+          archetype: "container",
+          relation: "episode",
+        },
+      ],
+    });
+    renderPlayer(
+      playerState({
+        mediaID: "media-alpha",
+        phase: "playing",
+        info: { mediaClass: "video" } as PlayerState["info"],
+      }),
+      {
+        title: "Episode 1",
+        queue: [
+          { id: "media-alpha", title: "Episode 1", mediaClass: "video" },
+          { id: "media-ep2", title: "Episode 2", mediaClass: "video" },
+        ],
+        queueIdentity: "viewer-1",
+        queueScope: "shelf",
+      },
+    );
+
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.nextTitle).toBe("Episode 2"),
+    );
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onNextInQueue).toBeTypeOf("function");
+  });
+
+  it("persists skip interval selections to localStorage per profile and Core clientPrefs across reloads", async () => {
+    const view = renderPlayer(
+      playerState({ phase: "playing", info: { mediaClass: "video" } as PlayerState["info"] }),
+    );
+    await act(async () => {
+      vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onSkipBackChange?.("30");
+      vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onSkipForwardChange?.("45");
+    });
+
+    expect(setClientPref).toHaveBeenCalledWith("playback.skip-back", "30");
+    expect(setClientPref).toHaveBeenCalledWith("playback.skip-forward", "45");
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]).toMatchObject({
+      skipBack: 30,
+      skipForward: 45,
+    });
+
+    view.unmount();
+
+    // Reload with empty server clientPrefs still restores from per-profile localStorage.
+    renderPlayer(
+      playerState({ phase: "playing", info: { mediaClass: "video" } as PlayerState["info"] }),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]).toMatchObject({
+        skipBack: 30,
+        skipForward: 45,
+      }),
     );
   });
 });

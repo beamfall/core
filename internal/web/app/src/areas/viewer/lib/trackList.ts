@@ -348,5 +348,5 @@ export function playState(
   const titleState = navTitleState(identity, item.title);
   if (!identity || queue.length === 0) return titleState;
   const merged = applyStagedPlayNext(identity, queue, item, options?.consumeStaged === true);
-  return { ...titleState, ...windowedQueueState(identity, merged, item.id) };
+  return { ...titleState, ...windowedQueueState(identity, merged, item.id), explicitQueue: true };
 }

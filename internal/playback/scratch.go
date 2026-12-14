@@ -60,10 +60,12 @@ type scratchPath struct {
 // scratchAllocation is the unpublished setup owner through commit or discard.
 // Sessions.mu protects its revocation.
 type scratchAllocation struct {
-	key     SessionKey
-	device  store.DeviceID
-	library store.LibraryID
-	revoked bool
+	key      SessionKey
+	device   store.DeviceID
+	library  store.LibraryID
+	profile  store.ProfileID
+	priority Priority
+	revoked  bool
 	// cancel stops the setup's own long work (styled subtitle and font
 	// extraction) when a drain, Close or device revocation detaches it.
 	cancel context.CancelFunc

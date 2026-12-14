@@ -35,6 +35,7 @@ type Handler struct {
 	tokens                *streamtoken.Service
 	artwork               *artwork.Service
 	hls                   *playback.Sessions
+	playback              *playback.Service
 	assets                *genassets.Service
 	artworkCandidateFetch ArtworkCandidateFetcher
 	providerSubtitles     *ProviderSubtitleFetcher
@@ -49,6 +50,7 @@ type Handler struct {
 	encryptedSubtitles EncryptedSubtitleExtractor
 	encryptedObjects   EncryptedObjectWriter
 	hotSegments        *hotSegmentCache
+	artworkCache       *artworkCache
 	sealed             SealedPredicate
 	liveRevocation     func(store.LibraryID) <-chan struct{}
 	encryptedBytes     EncryptedByteDecryptor
@@ -58,6 +60,8 @@ type Handler struct {
 	proxyArchiveRoot   string
 	renditionUseMu     sync.Mutex
 	renditionUseAt     map[store.PlaybackRenditionID]time.Time
+	prewarmWG          sync.WaitGroup
+	prewarmEnvMode     string
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -89,6 +93,12 @@ func (h *Handler) SetSelectors(selectors *playback.SelectorService) {
 // can open them rooted on it (CORE-3652). "" (the default) serves none.
 func (h *Handler) SetProxyArchiveRoot(dir string) {
 	h.proxyArchiveRoot = dir
+}
+
+// SetPrewarmEnvMode sets an optional bootstrap environment override for the
+// global speculative pre-warm mode ("off", "metadata", or "transcode").
+func (h *Handler) SetPrewarmEnvMode(mode string) {
+	h.prewarmEnvMode = mode
 }
 
 // EncryptedByteDecryptor decrypts one encrypted-Library ciphertext object after
@@ -328,8 +338,14 @@ func NewHandler(st *store.Store, authService *auth.Service, tokens *streamtoken.
 		tokens:        tokens,
 		artwork:       artworkService,
 		hls:           hls,
+		artworkCache:  newArtworkCache(defaultArtworkCacheMaxBytes),
 		mediaResolver: st.Media,
 	}
+}
+
+// SetPlayback wires the playback negotiation service used by pre-warm.
+func (h *Handler) SetPlayback(service *playback.Service) {
+	h.playback = service
 }
 
 // SetAssets wires the Generated Assets service so the assets route can
@@ -1650,17 +1666,36 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 	}
 	var opened openedArtwork
 	var encryptedObjectID string
+	var served string
 	var version string
 	var versionOK bool
-	if validators := r.Header.Values("If-None-Match"); !library.Encrypted && len(validators) != 0 && r.URL.Query().Get("v") != "" {
-		if served, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
+	if !library.Encrypted {
+		if resolved, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
+			served = resolved
 			version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
 		}
-		if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
-			return
+		if validators := r.Header.Values("If-None-Match"); len(validators) != 0 && r.URL.Query().Get("v") != "" {
+			if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
+				return
+			}
+		}
+		if served != "" && versionOK && version != "" && h.artworkCache != nil {
+			if entry, hit := h.artworkCache.get(artworkCacheKey{
+				kind:    "media",
+				id:      string(artMedia.ID),
+				slot:    served,
+				bucket:  bucket,
+				version: version,
+			}); hit {
+				if !artworkNotModified(w, r, version, versionOK) {
+					entry.serve(w, r)
+				}
+				return
+			}
 		}
 	}
-	err = h.artwork.WithArtworkDerivative(r.Context(), artMedia.ID, artMedia.ID, library.ID, library.Encrypted, slot, bucket, func(served, path string) error {
+	err = h.artwork.WithArtworkDerivative(r.Context(), artMedia.ID, artMedia.ID, library.ID, library.Encrypted, slot, bucket, func(resolvedSlot, path string) error {
+		served = resolvedSlot
 		version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
 		var err error
 		encryptedObjectID = artwork.EncryptedSlotObjectID(artMedia.ID, served)
@@ -1686,7 +1721,11 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 		opened.reader = bytes.NewReader(plain)
 	}
 	if !artworkNotModified(w, r, version, versionOK) {
-		opened.serve(w, r)
+		if library.Encrypted {
+			opened.serve(w, r)
+			return
+		}
+		h.serveAndCacheArtwork(w, r, "media", string(artMedia.ID), served, bucket, version, versionOK, opened)
 	}
 }
 
@@ -1757,9 +1796,25 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version, versionOK := h.artwork.EntityArtworkVersion(store.EntityID(entityID), served)
-	if validators := r.Header.Values("If-None-Match"); !library.Encrypted && len(validators) != 0 && r.URL.Query().Get("v") != "" {
-		if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
-			return
+	if !library.Encrypted {
+		if validators := r.Header.Values("If-None-Match"); len(validators) != 0 && r.URL.Query().Get("v") != "" {
+			if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
+				return
+			}
+		}
+		if versionOK && version != "" && h.artworkCache != nil {
+			if entry, hit := h.artworkCache.get(artworkCacheKey{
+				kind:    "entity",
+				id:      entityID,
+				slot:    served,
+				bucket:  bucket,
+				version: version,
+			}); hit {
+				if !artworkNotModified(w, r, version, versionOK) {
+					entry.serve(w, r)
+				}
+				return
+			}
 		}
 	}
 	path, err := h.artwork.EntityArtworkDerivative(r.Context(), store.EntityID(entityID), served, bucket)
@@ -1768,7 +1823,17 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !artworkNotModified(w, r, version, versionOK) {
-		h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
+		if library.Encrypted {
+			h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
+			return
+		}
+		opened, err := openArtwork(path)
+		if err != nil {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+		defer opened.file.Close()
+		h.serveAndCacheArtwork(w, r, "entity", entityID, served, bucket, version, versionOK, opened)
 	}
 }
 
@@ -1879,16 +1944,41 @@ func openArtwork(path string) (openedArtwork, error) {
 }
 
 func (art openedArtwork) serve(w http.ResponseWriter, r *http.Request) {
-	contentType := "image/jpeg"
-	if filepath.Ext(art.path) == ".png" {
-		contentType = "image/png"
-	}
-	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Type", artworkContentType(art.path))
 	modTime := art.info.ModTime()
 	if _, _, _, bound := CompatBindingFromContext(r.Context()); bound {
 		modTime = time.Unix(0, 0)
 	}
 	http.ServeContent(w, r, filepath.Base(art.path), modTime, art.reader)
+}
+
+func (h *Handler) serveAndCacheArtwork(w http.ResponseWriter, r *http.Request, kind, id, served, bucket, version string, versionOK bool, opened openedArtwork) {
+	if h.artworkCache != nil && versionOK && version != "" && opened.info.Size() > 0 && opened.info.Size() <= maxArtworkCacheEntryBytes {
+		data, err := io.ReadAll(io.LimitReader(opened.file, maxArtworkCacheEntryBytes+1))
+		if err == nil && len(data) > 0 && int64(len(data)) <= maxArtworkCacheEntryBytes {
+			entry := artworkCacheEntry{
+				key: artworkCacheKey{
+					kind:    kind,
+					id:      id,
+					slot:    served,
+					bucket:  bucket,
+					version: version,
+				},
+				data:        data,
+				name:        filepath.Base(opened.path),
+				contentType: artworkContentType(opened.path),
+				modTime:     opened.info.ModTime(),
+			}
+			h.artworkCache.put(entry)
+			entry.serve(w, r)
+			return
+		}
+		if _, seekErr := opened.file.Seek(0, io.SeekStart); seekErr != nil {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+	}
+	opened.serve(w, r)
 }
 
 // artworkNotModified applies the content-addressed cache contract for an
