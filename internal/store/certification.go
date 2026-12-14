@@ -354,6 +354,71 @@ func certificationFilterSQL(constraints []CertificationConstraint, playbackGate 
 	return clause.String(), args
 }
 
+// certificationFilterPredicate is the static SQL equivalent of
+// certificationFilterSQL, taking (constraintsJSON, grantedMediaIDsJSON) from
+// certificationFilterArgs as bound parameters so queries using it require no
+// runtime SQL string concatenation.
+const certificationFilterPredicate = `
+	AND NOT EXISTS (
+		SELECT 1 FROM json_each(?) AS c
+		WHERE m.library_id IN (SELECT id FROM library WHERE plugin_id = json_extract(c.value, '$.plugin_id'))
+		  AND NOT EXISTS (
+			SELECT 1 FROM media_field_text cf
+			WHERE cf.media_id = m.id
+			  AND cf.field = '` + certificationField + `'
+			  AND cf.value IN (SELECT value FROM json_each(c.value, '$.allowed'))
+		  )
+		  AND NOT (
+			json_extract(c.value, '$.allow_unrated') = 1
+			AND NOT EXISTS (
+				SELECT 1 FROM media_field_text cf
+				WHERE cf.media_id = m.id AND cf.field = '` + certificationField + `'
+			)
+		  )
+		  AND m.id NOT IN (SELECT value FROM json_each(?))
+	)`
+
+type certificationFilterJSON struct {
+	PluginID     string   `json:"plugin_id"`
+	Allowed      []string `json:"allowed"`
+	AllowUnrated bool     `json:"allow_unrated"`
+}
+
+// certificationFilterArgs encodes active certification constraints and granted
+// media IDs as JSON arrays for certificationFilterPredicate.
+func certificationFilterArgs(constraints []CertificationConstraint, playbackGate bool, grantedIDs []MediaID) (constraintsJSON, grantedJSON string) {
+	var active []certificationFilterJSON
+	for _, c := range constraints {
+		if c.Locked && !playbackGate {
+			continue
+		}
+		allowed := c.Allowed
+		if allowed == nil {
+			allowed = []string{}
+		}
+		active = append(active, certificationFilterJSON{
+			PluginID:     c.PluginID,
+			Allowed:      allowed,
+			AllowUnrated: c.AllowUnrated,
+		})
+	}
+	if len(active) == 0 {
+		return "[]", "[]"
+	}
+	sort.Slice(active, func(i, j int) bool { return active[i].PluginID < active[j].PluginID })
+	encodedConstraints, err := json.Marshal(active)
+	if err != nil {
+		return "[]", "[]"
+	}
+	grantedJSON = "[]"
+	if len(grantedIDs) > 0 {
+		if encodedGranted, err := json.Marshal(grantedIDs); err == nil {
+			grantedJSON = string(encodedGranted)
+		}
+	}
+	return string(encodedConstraints), grantedJSON
+}
+
 // grantedMediaClause renders the AccessGrant escape hatch of a certification
 // clause. The granted ids bind as one JSON array read through json_each, so a
 // Profile with any number of grants stays under SQLite's bound-variable limit

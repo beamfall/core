@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/livesource"
@@ -547,21 +546,14 @@ func (s *Store) LiveSourcesPage(ctx context.Context, filter LibraryFilter, libra
 	} else if err != nil {
 		return LiveSourcePage{}, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args := []any{libraryID}
-	keyset := ""
+	certJSON, grantedJSON := certificationFilterArgs(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	query := liveSourcesFirstPageQuery
+	args := []any{libraryID, certJSON, grantedJSON, limit + 1}
 	if afterID != "" {
-		keyset = " AND (ls.position > ? OR (ls.position = ? AND ls.media_id > ?))"
-		args = append(args, afterPosition, afterPosition, afterID)
+		query = liveSourcesAfterPageQuery
+		args = []any{libraryID, afterPosition, afterPosition, afterID, certJSON, grantedJSON, limit + 1}
 	}
-	args = append(args, certArgs...)
-	args = append(args, limit+1)
-	// #nosec G202 -- keyset and certification predicates are closed SQL fragments; every value is bound.
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT ls.media_id, ls.library_id, ls.source_key, ls.display_number, m.title, ls.artwork_ref, ls.max_tunes, ls.position
-		FROM live_source ls JOIN media m ON m.id = ls.media_id
-		WHERE ls.library_id = ? AND m.trashed_at_ms IS NULL`+keyset+certClause+`
-		ORDER BY ls.position, ls.media_id LIMIT ?`, args...)
+	rows, err := s.catalogR.QueryContext(ctx, query, args...)
 	if err != nil {
 		return LiveSourcePage{}, err
 	}
@@ -603,14 +595,8 @@ func (s *Store) liveSourcesLocked(ctx context.Context, filter LibraryFilter, lib
 	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
 		return nil, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args := append([]any{libraryID}, certArgs...)
-	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT ls.media_id, ls.library_id, ls.source_key, ls.display_number, m.title, ls.artwork_ref, ls.max_tunes, ls.position
-		FROM live_source ls JOIN media m ON m.id = ls.media_id
-		WHERE ls.library_id = ? AND m.trashed_at_ms IS NULL`+certClause+`
-		ORDER BY ls.position, ls.media_id`, args...)
+	certJSON, grantedJSON := certificationFilterArgs(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	rows, err := s.catalogR.QueryContext(ctx, liveSourcesAllQuery, libraryID, certJSON, grantedJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -680,13 +666,9 @@ func (s *Store) LiveSourceTuning(ctx context.Context, filter LibraryFilter, medi
 
 // liveTuningLocked is LiveSourceTuning for a caller that holds s.mu.
 func (s *Store) liveTuningLocked(ctx context.Context, filter LibraryFilter, mediaID MediaID) (LiveTuning, error) {
-	certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
-	args := append([]any{mediaID}, certArgs...)
+	certJSON, grantedJSON := certificationFilterArgs(filter.Certification, true, filter.GrantedMediaIDs)
 	tuning := LiveTuning{MediaID: mediaID}
-	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
-	err := s.catalogR.QueryRowContext(ctx, `
-		SELECT ls.library_id, ls.locator, ls.max_tunes FROM live_source ls JOIN media m ON m.id = ls.media_id
-		WHERE ls.media_id = ? AND m.trashed_at_ms IS NULL`+certClause, args...).Scan(&tuning.LibraryID, &tuning.Locator, &tuning.MaxTunes)
+	err := s.catalogR.QueryRowContext(ctx, liveTuningQuery, mediaID, certJSON, grantedJSON).Scan(&tuning.LibraryID, &tuning.Locator, &tuning.MaxTunes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return LiveTuning{}, ErrLiveSourceNotFound
 	}
@@ -720,13 +702,8 @@ func (s *Store) ScheduleSlots(ctx context.Context, filter LibraryFilter, library
 	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
 		return nil, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args := append([]any{libraryID, from.UnixMilli(), to.UnixMilli()}, certArgs...)
-	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT `+scheduleSlotColumns+` FROM schedule_slot ss JOIN media m ON m.id = ss.media_id
-		WHERE ss.library_id = ? AND ss.end_ms > ? AND ss.start_ms < ? AND m.trashed_at_ms IS NULL`+certClause+`
-		ORDER BY ss.start_ms, ss.media_id`, args...)
+	certJSON, grantedJSON := certificationFilterArgs(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	rows, err := s.catalogR.QueryContext(ctx, scheduleSlotsQuery, libraryID, from.UnixMilli(), to.UnixMilli(), certJSON, grantedJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -775,28 +752,23 @@ func (s *Store) ScheduleSlotsPage(ctx context.Context, filter LibraryFilter, lib
 	if only != nil && len(only) == 0 {
 		return page, nil
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args := []any{libraryID, from.UnixMilli(), to.UnixMilli()}
-	idClause := ""
+	onlyJSON := "[]"
 	if len(only) > 0 {
-		idClause = " AND ss.media_id IN (?" + strings.Repeat(",?", len(only)-1) + ")"
-		for _, id := range only {
-			args = append(args, id)
+		encodedOnly, err := json.Marshal(only)
+		if err != nil {
+			return ScheduleSlotPage{}, err
 		}
+		onlyJSON = string(encodedOnly)
 	}
-	keyset := ""
+	certJSON, grantedJSON := certificationFilterArgs(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	query := scheduleSlotsFirstPageQuery
+	args := []any{libraryID, from.UnixMilli(), to.UnixMilli(), len(only), onlyJSON, certJSON, grantedJSON, limit + 1}
 	if afterID != "" {
-		keyset = " AND (ss.start_ms > ? OR (ss.start_ms = ? AND ss.media_id > ?))"
+		query = scheduleSlotsAfterPageQuery
 		startMillis := afterStart.UnixMilli()
-		args = append(args, startMillis, startMillis, afterID)
+		args = []any{libraryID, from.UnixMilli(), to.UnixMilli(), len(only), onlyJSON, startMillis, startMillis, afterID, certJSON, grantedJSON, limit + 1}
 	}
-	args = append(args, certArgs...)
-	args = append(args, limit+1)
-	// #nosec G202 -- ID, keyset and certification predicates contain only fixed placeholders/closed fragments; values are bound.
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT `+scheduleSlotColumns+` FROM schedule_slot ss JOIN media m ON m.id = ss.media_id
-		WHERE ss.library_id = ? AND ss.end_ms > ? AND ss.start_ms < ? AND m.trashed_at_ms IS NULL`+idClause+keyset+certClause+`
-		ORDER BY ss.start_ms, ss.media_id LIMIT ?`, args...)
+	rows, err := s.catalogR.QueryContext(ctx, query, args...)
 	if err != nil {
 		return ScheduleSlotPage{}, err
 	}
@@ -867,21 +839,12 @@ func (s *Store) LiveNowNextForSources(ctx context.Context, filter LibraryFilter,
 	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
 		return nil, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args := []any{libraryID, at.UnixMilli()}
-	idClause := " AND media_id IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
-	for _, id := range ids {
-		args = append(args, id)
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
 	}
-	args = append(args, certArgs...)
-	// #nosec G202 -- idClause is a bounded list of placeholders and certClause is closed; values are bound.
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT `+scheduleSlotColumns+` FROM (
-			SELECT *, ROW_NUMBER() OVER (PARTITION BY media_id ORDER BY start_ms) AS rn
-			FROM schedule_slot WHERE library_id = ? AND end_ms > ?`+idClause+`
-		) ss JOIN media m ON m.id = ss.media_id
-		WHERE ss.rn <= 2 AND m.trashed_at_ms IS NULL`+certClause+`
-		ORDER BY ss.media_id, ss.start_ms`, args...)
+	certJSON, grantedJSON := certificationFilterArgs(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	rows, err := s.catalogR.QueryContext(ctx, liveNowNextForSourcesQuery, libraryID, at.UnixMilli(), string(idsJSON), certJSON, grantedJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -1033,6 +996,58 @@ func (s *Store) slotWithholderLocked(ctx context.Context, filter LibraryFilter, 
 }
 
 const scheduleSlotColumns = `ss.media_id, ss.library_id, ss.start_ms, ss.end_ms, ss.title, ss.subtitle, ss.summary, ss.tags_json, ss.artwork_ref, ss.rating`
+
+const (
+	liveSourcesFirstPageQuery = `
+		SELECT ls.media_id, ls.library_id, ls.source_key, ls.display_number, m.title, ls.artwork_ref, ls.max_tunes, ls.position
+		FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.library_id = ? AND m.trashed_at_ms IS NULL` + certificationFilterPredicate + `
+		ORDER BY ls.position, ls.media_id LIMIT ?`
+
+	liveSourcesAfterPageQuery = `
+		SELECT ls.media_id, ls.library_id, ls.source_key, ls.display_number, m.title, ls.artwork_ref, ls.max_tunes, ls.position
+		FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND (ls.position > ? OR (ls.position = ? AND ls.media_id > ?))` + certificationFilterPredicate + `
+		ORDER BY ls.position, ls.media_id LIMIT ?`
+
+	liveSourcesAllQuery = `
+		SELECT ls.media_id, ls.library_id, ls.source_key, ls.display_number, m.title, ls.artwork_ref, ls.max_tunes, ls.position
+		FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.library_id = ? AND m.trashed_at_ms IS NULL` + certificationFilterPredicate + `
+		ORDER BY ls.position, ls.media_id`
+
+	liveTuningQuery = `
+		SELECT ls.library_id, ls.locator, ls.max_tunes FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.media_id = ? AND m.trashed_at_ms IS NULL` + certificationFilterPredicate
+
+	scheduleSlotsQuery = `
+		SELECT ` + scheduleSlotColumns + ` FROM schedule_slot ss JOIN media m ON m.id = ss.media_id
+		WHERE ss.library_id = ? AND ss.end_ms > ? AND ss.start_ms < ? AND m.trashed_at_ms IS NULL` + certificationFilterPredicate + `
+		ORDER BY ss.start_ms, ss.media_id`
+
+	scheduleSlotsFirstPageQuery = `
+		SELECT ` + scheduleSlotColumns + ` FROM schedule_slot ss JOIN media m ON m.id = ss.media_id
+		WHERE ss.library_id = ? AND ss.end_ms > ? AND ss.start_ms < ? AND m.trashed_at_ms IS NULL
+		  AND (? = 0 OR ss.media_id IN (SELECT value FROM json_each(?)))` + certificationFilterPredicate + `
+		ORDER BY ss.start_ms, ss.media_id LIMIT ?`
+
+	scheduleSlotsAfterPageQuery = `
+		SELECT ` + scheduleSlotColumns + ` FROM schedule_slot ss JOIN media m ON m.id = ss.media_id
+		WHERE ss.library_id = ? AND ss.end_ms > ? AND ss.start_ms < ? AND m.trashed_at_ms IS NULL
+		  AND (? = 0 OR ss.media_id IN (SELECT value FROM json_each(?)))
+		  AND (ss.start_ms > ? OR (ss.start_ms = ? AND ss.media_id > ?))` + certificationFilterPredicate + `
+		ORDER BY ss.start_ms, ss.media_id LIMIT ?`
+
+	liveNowNextForSourcesQuery = `
+		SELECT ` + scheduleSlotColumns + ` FROM (
+			SELECT *, ROW_NUMBER() OVER (PARTITION BY media_id ORDER BY start_ms) AS rn
+			FROM schedule_slot WHERE library_id = ? AND end_ms > ?
+			  AND media_id IN (SELECT value FROM json_each(?))
+		) ss JOIN media m ON m.id = ss.media_id
+		WHERE ss.rn <= 2 AND m.trashed_at_ms IS NULL` + certificationFilterPredicate + `
+		ORDER BY ss.media_id, ss.start_ms`
+)
 
 func scanScheduleSlot(rows *sql.Rows) (ScheduleSlot, error) {
 	var slot ScheduleSlot
