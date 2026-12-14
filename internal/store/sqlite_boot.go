@@ -2,15 +2,30 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"path/filepath"
 	"strings"
 
-	_ "modernc.org/sqlite"
+	sqlite "modernc.org/sqlite"
 )
+
+func init() {
+	// beamfall_seed_hash(seed, media_id) computes the deterministic 32-byte
+	// SHA-256 permutation key in SQLite so random source / browse queries
+	// sort and page with LIMIT/OFFSET inside SQLite without fetching or
+	// sorting the entire catalog in Go memory.
+	sqlite.MustRegisterDeterministicScalarFunction("beamfall_seed_hash", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		seed, _ := args[0].(string)
+		id, _ := args[1].(string)
+		sum := sha256.Sum256([]byte(seed + "\x00" + id))
+		return sum[:], nil
+	})
+}
 
 // openSQLiteWriter returns the single-writer handle for one database file
 // (ADR-0011 §1: one write connection, BEGIN IMMEDIATE, WAL).
@@ -43,6 +58,7 @@ func openSQLiteWriterHandle(path string, pragmas []string, name string, health *
 		PRAGMA journal_mode = WAL;
 		PRAGMA synchronous = FULL;
 		PRAGMA wal_autocheckpoint = 1000;
+		PRAGMA journal_size_limit = 67108864;
 		PRAGMA busy_timeout = 10000;
 	`); err != nil {
 		_ = db.Close()

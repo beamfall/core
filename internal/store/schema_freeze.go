@@ -219,7 +219,9 @@ package store
 // only by the Profile's own channel lineup, off the entity-query hot path.
 // Events 0042 (CORE-3752) adds version_merge_undo_queue, the persisted queue
 // moves of a Version merge undo, settled by owner recovery.
+// Encrypted-library 0042 mirrors catalog 0024's partial (library_id, title COLLATE NOCASE, id)
+// index on media WHERE trashed_at_ms IS NULL.
 const (
 	schemaFreezeEventsMigrations           = 42
-	schemaFreezeEncryptedLibraryMigrations = 41
+	schemaFreezeEncryptedLibraryMigrations = 42
 )

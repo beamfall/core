@@ -11,7 +11,7 @@ Member: GCR-037-C, ADR-0167 §3 and §4.
 `Expires` counts from the build date, so a server left on an old release reports its contact
 data as stale rather than claiming it was checked today.
 
-Checks (wsl-lanes, `GOWORK=off`, `-race -short`): `./internal/server -run
+Checks (Linux, `GOWORK=off`, `-race -short`): `./internal/server -run
 'SecurityTxt|TestRoutesAreRecorded|TestEveryMountedRouteIsClassified|TestAccessClassPolicy'`,
 `./internal/app -run TestAppWiresRoutesAndSurfaces`, `./internal/conformance -run
 'TestEveryRouteRegistered|TestCompatRouteInventory|TestEveryCommandRoute|Seam'`; `gofmt -l`;

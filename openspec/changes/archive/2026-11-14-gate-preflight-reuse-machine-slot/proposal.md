@@ -55,7 +55,7 @@ matches preflights, and lets two sessions start in the same gap.
   command from any checkout; apple, apple-ui, android, kit, web and the plugin repositories adopt
   it in their own tickets, as does running the apple gates' cheap checks first.
 - Sharing reuse records between machines. Records live under the common Git directory, so a
-  preflight on `wsl-lanes` saves nothing on the Mac.
+  preflight on Linux saves nothing on the Mac.
 - Holding the slot through the pre-coordinator checks in `tools/gate/gate-entry.sh` (the seeded-red
   canary controls and freshness proofs). They run before the coordinator, as they do for capacity.
 - Raising the Corvint Tasks gate timeout. A queue wait inside `make gate` counts against it; wrap

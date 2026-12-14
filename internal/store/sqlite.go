@@ -220,6 +220,9 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 		if err := recoverRestorePublish(dataDir); err != nil {
 			return nil, fmt.Errorf("recover interrupted restore publish: %w", err)
 		}
+		if err := sweepInterruptedRestoreTempDirs(dataDir); err != nil {
+			return nil, fmt.Errorf("clean interrupted restore temp dirs: %w", err)
+		}
 	} else if err := refuseInterruptedRestorePublish(dataDir); err != nil {
 		return nil, err
 	}
@@ -4900,11 +4903,8 @@ func rollUpApplies(rollUp *ContainerRollUp) bool {
 // randomItemsSQL backs the "random" Source kind: a seeded shuffle
 // rail over the visible catalog. It rides the exact reveal/cert/extras filtering
 // allItemsSQL uses — the candidate set is the same set those feeds expose — and
-// then orders it by a stable permutation keyed on (seed, media_id). The order is
-// computed in Go (modernc.org/sqlite registers no hashing UDF) so it stays pure:
-// the same seed always yields the same order, different seeds reorder, and the
-// result never depends on time, rand, or row-storage order. Offset/limit are
-// applied AFTER the permutation so paging a shuffle is stable for one seed.
+// orders it inside SQLite via the deterministic beamfall_seed_hash(seed, id)
+// UDF with LIMIT/OFFSET, avoiding a full-library fetch and Go sort per load.
 func (s *Store) randomItemsSQL(ctx context.Context, filter LibraryFilter, seed string, limit, offset int) ([]SourceItem, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
@@ -4920,28 +4920,28 @@ func (s *Store) randomItemsSQL(ctx context.Context, filter LibraryFilter, seed s
 		return []SourceItem{}, nil
 	}
 	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible))
+	args := make([]any, 0, len(visible)+4)
 	for i, id := range visible {
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	args = append(args, certArgs...)
+	args = append(args, seed, limit, offset)
+	// #nosec G202 -- interpolated fragments are generated placeholders and closed certification SQL.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds
 		FROM media m
 		WHERE m.library_id IN (`+strings.Join(placeholders, ", ")+`)
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+certClause+`
+		ORDER BY beamfall_seed_hash(?, m.id), m.id
+		LIMIT ? OFFSET ?
 	`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	type candidate struct {
-		item SourceItem
-		key  [sha256.Size]byte
-	}
-	candidates := []candidate{}
+	items := []SourceItem{}
 	for rows.Next() {
 		var id MediaID
 		var title string
@@ -4950,41 +4950,16 @@ func (s *Store) randomItemsSQL(ctx context.Context, filter LibraryFilter, seed s
 		if err := rows.Scan(&id, &title, &libraryID, &durationSeconds); err != nil {
 			return nil, err
 		}
-		candidates = append(candidates, candidate{
-			item: SourceItem{
-				ID:        id,
-				Kind:      "media",
-				Title:     title,
-				LibraryID: libraryID,
-				Summary:   mediaDurationSummary(durationSeconds),
-			},
-			// sha256("<seed>\x00<media_id>") — a stable permutation key. The NUL
-			// separator keeps (seed,id) pairs unambiguous; the digest re-seeds the
-			// whole order when seed changes, so two seeds shuffle independently.
-			key: sha256.Sum256([]byte(seed + "\x00" + string(id))),
+		items = append(items, SourceItem{
+			ID:        id,
+			Kind:      "media",
+			Title:     title,
+			LibraryID: libraryID,
+			Summary:   mediaDurationSummary(durationSeconds),
 		})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if c := bytes.Compare(candidates[i].key[:], candidates[j].key[:]); c != 0 {
-			return c < 0
-		}
-		// Hash ties (astronomically unlikely) fall back to media_id so the order
-		// stays total and deterministic.
-		return candidates[i].item.ID < candidates[j].item.ID
-	})
-	if offset >= len(candidates) {
-		return []SourceItem{}, nil
-	}
-	end := offset + limit
-	if end > len(candidates) {
-		end = len(candidates)
-	}
-	items := make([]SourceItem, 0, end-offset)
-	for _, c := range candidates[offset:end] {
-		items = append(items, c.item)
 	}
 	return items, nil
 }

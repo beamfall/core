@@ -4,7 +4,7 @@ Ticket: CORE-2992 (`queue:core:main`), PHOTOS-MANUAL-ALBUMS-1.
 
 ## Why
 
-The photos design (core-private `docs/design/photos.md` §5.2) asks for manual albums "as core
+The photos design (`docs/design/photos.md` §5.2) asks for manual albums "as core
 collections over Media": a Profile creates an album, adds and removes items, reorders them and
 picks a cover. Today every Collection is household-shared and only a manager Device may edit
 one, so a Profile cannot keep a private album, and a phone or TV with the viewer role cannot

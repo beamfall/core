@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -619,6 +620,157 @@ func (s *Store) ResolveCollectionMembers(ctx context.Context, collectionID Colle
 		}
 	}
 	return out, nil
+}
+
+// ResolveCollectionsBatch resolves ordered visible membership and visible
+// cover Media for a Library's Collections in O(1) queries, avoiding 2N+1
+// per-Collection queries when listing Collections.
+func (s *Store) ResolveCollectionsBatch(ctx context.Context, libraryID LibraryID, collections []Collection, filter LibraryFilter) (map[CollectionID][]CollectionMember, map[CollectionID]MediaID, error) {
+	membersByCol := make(map[CollectionID][]CollectionMember, len(collections))
+	coversByCol := make(map[CollectionID]MediaID, len(collections))
+	if len(collections) == 0 {
+		return membersByCol, coversByCol, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, nil, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if errors.Is(err, ErrEncryptedLibraryDBDisabled) {
+		return membersByCol, coversByCol, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var shareCheckIDs []CollectionID
+	for _, c := range collections {
+		if c.OwnerProfileID != "" && filter.ViewerProfileID != "" && (filter.SharedScreen || c.OwnerProfileID != filter.ViewerProfileID) {
+			shareCheckIDs = append(shareCheckIDs, c.ID)
+		}
+	}
+	ambientShared := make(map[CollectionID]bool)
+	profileShared := make(map[CollectionID]bool)
+	if len(shareCheckIDs) > 0 {
+		encodedIDs, err := json.Marshal(shareCheckIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows, err := plane.reader.QueryContext(ctx, `
+			SELECT collection_id, grantee_kind, grantee_profile_id
+			FROM collection_share
+			WHERE collection_id IN (SELECT value FROM json_each(?))
+		`, string(encodedIDs))
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var colID CollectionID
+			var kind string
+			var grantee ProfileID
+			if err := rows.Scan(&colID, &kind, &grantee); err != nil {
+				_ = rows.Close()
+				return nil, nil, err
+			}
+			if kind == collectionShareAmbient {
+				ambientShared[colID] = true
+			} else if kind == collectionShareProfile && grantee == filter.ViewerProfileID {
+				profileShared[colID] = true
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	viewableCols := make([]Collection, 0, len(collections))
+	viewableIDs := make([]CollectionID, 0, len(collections))
+	for _, c := range collections {
+		viewable := false
+		switch {
+		case c.OwnerProfileID == "":
+			viewable = true
+		case filter.ViewerProfileID == "":
+			viewable = false
+		case !filter.SharedScreen && c.OwnerProfileID == filter.ViewerProfileID:
+			viewable = true
+		case !filter.SharedScreen:
+			viewable = profileShared[c.ID]
+		default:
+			viewable = ambientShared[c.ID] && (!filter.PersonalScreen || c.OwnerProfileID == filter.ViewerProfileID || profileShared[c.ID])
+		}
+		if viewable {
+			viewableCols = append(viewableCols, c)
+			viewableIDs = append(viewableIDs, c.ID)
+		}
+	}
+	if len(viewableIDs) == 0 {
+		return membersByCol, coversByCol, nil
+	}
+
+	encodedViewable, err := json.Marshal(viewableIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
+		SELECT collection_id, media_id, sort_order, added_at_ms
+		FROM collection_media
+		WHERE collection_id IN (SELECT value FROM json_each(?))
+		ORDER BY collection_id, sort_order, media_id
+	`, string(encodedViewable))
+	if err != nil {
+		return nil, nil, err
+	}
+	rawMembers := make(map[CollectionID][]CollectionMember, len(viewableIDs))
+	seenMedia := make(map[MediaID]struct{})
+	uniqueMedia := make([]MediaID, 0)
+	addMedia := func(id MediaID) {
+		if id == "" {
+			return
+		}
+		if _, ok := seenMedia[id]; !ok {
+			seenMedia[id] = struct{}{}
+			uniqueMedia = append(uniqueMedia, id)
+		}
+	}
+	for rows.Next() {
+		var m CollectionMember
+		var addedAtMS int64
+		if err := rows.Scan(&m.CollectionID, &m.MediaID, &m.SortOrder, &addedAtMS); err != nil {
+			_ = rows.Close()
+			return nil, nil, err
+		}
+		m.AddedAt = time.UnixMilli(addedAtMS).UTC()
+		rawMembers[m.CollectionID] = append(rawMembers[m.CollectionID], m)
+		addMedia(m.MediaID)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, nil, err
+	}
+	for _, c := range viewableCols {
+		addMedia(c.CoverMediaID)
+	}
+	if len(uniqueMedia) == 0 {
+		return membersByCol, coversByCol, nil
+	}
+	visible, err := s.visibleMediaIDsSQL(ctx, uniqueMedia, filter)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range viewableCols {
+		if c.CoverMediaID != "" {
+			if _, ok := visible[c.CoverMediaID]; ok {
+				coversByCol[c.ID] = c.CoverMediaID
+			}
+		}
+		for _, m := range rawMembers[c.ID] {
+			if _, ok := visible[m.MediaID]; ok {
+				membersByCol[c.ID] = append(membersByCol[c.ID], m)
+			}
+		}
+	}
+	return membersByCol, coversByCol, nil
 }
 
 // CollectionMemberMediaIDs returns just the ordered, visibility-filtered MediaIDs

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 const (
@@ -316,6 +317,55 @@ func recoverRestorePublish(dataDir string) error {
 		return fmt.Errorf("unknown restore publish state %q", journal.State)
 	}
 	return finishRestorePublish(dataDir, &journal, nil)
+}
+
+// sweepInterruptedRestoreTempDirs removes leftover staging, decryption, and
+// rollback temp directories created by an interrupted RestoreBackupWithOptions
+// or RollbackMigrationSnapshot before the server booted.
+func sweepInterruptedRestoreTempDirs(dataDir string) error {
+	if err := sweepTempDirPrefixes(dataDir, []string{".rollback-db-"}); err != nil {
+		return err
+	}
+	base := filepath.Base(dataDir)
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return nil
+	}
+	parent := filepath.Dir(dataDir)
+	return sweepTempDirPrefixes(parent, []string{
+		"." + base + ".restore-",
+		"." + base + ".decrypt-",
+	})
+}
+
+func sweepTempDirPrefixes(dir string, prefixes []string) error {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		matched := false
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(name, prefix) {
+				matched = true
+				break
+			}
+		}
+		if !matched || name != filepath.Base(name) {
+			continue
+		}
+		// #nosec G703 -- name is a single ReadDir entry matching a fixed restore temp prefix inside dir.
+		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func rollbackRestorePublish(dataDir string, journal restorePublishJournal) error {

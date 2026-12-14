@@ -1,6 +1,6 @@
 # Web image viewer: image Media opens in a viewer, not the video player
 
-Tickets: CORE-0542, CORE-2978 (`queue:core:main`). Design: `core-private/docs/design/photos.md` §3.1 W3.
+Tickets: CORE-0542, CORE-2978 (`queue:core:main`). Design: photos design §3.1 W3.
 
 ## Why
 

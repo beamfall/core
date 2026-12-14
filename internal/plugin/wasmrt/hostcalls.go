@@ -86,6 +86,12 @@ type WASMSecretStore interface {
 	ResolveSecret(ctx context.Context, pluginID sdk.ID, ref string) (string, error)
 }
 
+// WASMSecretAuthorizer is an optional pre-check interface evaluated BEFORE
+// secret resolution to enforce operator PermPluginSecret grant approval.
+type WASMSecretAuthorizer interface {
+	AuthorizeSecret(ctx context.Context, pluginID sdk.ID) error
+}
+
 // WASMStateStore reads and mutates plugin-scoped KV JSON records on the host.
 type WASMStateStore interface {
 	GetPluginState(ctx context.Context, pluginID, key string) (pluginsurface.StateEntry, bool, error)
@@ -94,9 +100,9 @@ type WASMStateStore interface {
 	ListPluginState(ctx context.Context, pluginID, prefix string, limit int) ([]pluginsurface.StateEntry, error)
 }
 
-// WASMExternalIDLookup performs Reveal-filtered catalog lookups bound to a Profile.
+// WASMExternalIDLookup performs grant-checked, Reveal-filtered catalog lookups bound to a Profile.
 type WASMExternalIDLookup interface {
-	LookupExternalIDs(ctx context.Context, profileID string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error)
+	LookupExternalIDs(ctx context.Context, pluginID sdk.ID, profileID string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error)
 }
 
 // CatalogMediaItem is a Reveal-filtered Media projection exposed to read-catalog WASM addons.
@@ -663,8 +669,16 @@ func handleHostHTTPRequest(ctx context.Context, inv *invocationContext, payload 
 
 	var injectedSecrets []string
 	if len(in.SecretHeaders) > 0 || len(in.SecretQuery) > 0 {
+		if !inv.caps["plugin-secret"] {
+			return nil, fmt.Errorf("%w: %s requires %q capability for outbound secrets", ErrCapabilityDenied, inv.pluginID, "plugin-secret")
+		}
 		if inv.host.opts.Secrets == nil {
 			return nil, errors.New("secret store is not configured")
+		}
+		if authz, ok := inv.host.opts.Secrets.(WASMSecretAuthorizer); ok {
+			if err := authz.AuthorizeSecret(ctx, inv.pluginID); err != nil {
+				return nil, err
+			}
 		}
 		for headerName, rawRef := range in.SecretHeaders {
 			ref, err := validateSecretRef(rawRef)
@@ -934,7 +948,7 @@ func handleHostCatalogLookupExternalIDs(ctx context.Context, inv *invocationCont
 	if len(in.Queries) > maxLookupQueries {
 		return nil, fmt.Errorf("catalog lookup supports at most %d queries per call", maxLookupQueries)
 	}
-	matches, err := inv.host.opts.ExternalIDLookup.LookupExternalIDs(ctx, inv.profileID, in.Queries)
+	matches, err := inv.host.opts.ExternalIDLookup.LookupExternalIDs(ctx, inv.pluginID, inv.profileID, in.Queries)
 	if err != nil {
 		return nil, err
 	}

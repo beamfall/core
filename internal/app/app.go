@@ -83,6 +83,7 @@ import (
 	"github.com/beamfall/core/internal/webhook"
 	"github.com/beamfall/core/internal/workflow/convert"
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
+	"golang.org/x/net/http2"
 )
 
 var (
@@ -947,6 +948,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// generation can still be executing, so every convert staging entry is
 	// residue by construction; recovery always re-encodes from source.
 	if _, err := st.SweepConvertStaging(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	if err := st.SweepBackupUploads(ctx, time.Now().UTC()); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
@@ -2780,6 +2785,10 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	if a.portMapping != nil {
 		carrierTLS = a.portMapping.responder.WrapTLSConfig(carrierTLS)
 	}
+	if !slices.Contains(carrierTLS.NextProtos, "h2") {
+		carrierTLS = carrierTLS.Clone()
+		carrierTLS.NextProtos = append([]string{"h2", "http/1.1"}, carrierTLS.NextProtos...)
+	}
 
 	httpServer := &http.Server{
 		Handler:           handler,
@@ -2794,6 +2803,9 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		// mediahttp (http.ServeContent/ServeFile) and a blanket write deadline
 		// would truncate long downloads.
 		IdleTimeout: 120 * time.Second,
+	}
+	if err := http2.ConfigureServer(httpServer, &http2.Server{}); err != nil { //nolint:staticcheck // explicit HTTP/2 registration for TLSMuxListener.Serve
+		return err
 	}
 	httpServer.RegisterOnShutdown(a.server.CloseEventStreams)
 
@@ -2887,35 +2899,40 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 				ReadTimeout:       60 * time.Second,
 				IdleTimeout:       120 * time.Second,
 			}
-			bsrv.RegisterOnShutdown(a.server.CloseEventStreams)
-			jobsDone.Add(1)
-			go func() {
-				defer jobsDone.Done()
-				errc := make(chan error, 1)
+			if herr := http2.ConfigureServer(bsrv, &http2.Server{}); herr != nil { //nolint:staticcheck // explicit HTTP/2 registration for relayBackendListener.Serve
+				_ = backendLn.Close()
+				a.logger.Warn("relay carrier backend HTTP/2 configuration failed", "error", herr)
+			} else {
+				bsrv.RegisterOnShutdown(a.server.CloseEventStreams)
+				jobsDone.Add(1)
 				go func() {
-					err := bsrv.Serve(backendLn)
-					if errors.Is(err, http.ErrServerClosed) {
-						err = nil
+					defer jobsDone.Done()
+					errc := make(chan error, 1)
+					go func() {
+						err := bsrv.Serve(backendLn)
+						if errors.Is(err, http.ErrServerClosed) {
+							err = nil
+						}
+						errc <- err
+					}()
+					select {
+					case <-jobsCtx.Done():
+						if _, err := drainHTTPServer(bsrv, errc, httpDrainBound); err != nil {
+							a.logger.Warn("relay carrier backend stopped", "error", err)
+						}
+					case err := <-errc:
+						if err != nil {
+							a.logger.Warn("relay carrier backend stopped", "error", errors.Join(err, bsrv.Close()))
+						}
 					}
-					errc <- err
 				}()
-				select {
-				case <-jobsCtx.Done():
-					if _, err := drainHTTPServer(bsrv, errc, httpDrainBound); err != nil {
-						a.logger.Warn("relay carrier backend stopped", "error", err)
-					}
-				case err := <-errc:
-					if err != nil {
-						a.logger.Warn("relay carrier backend stopped", "error", errors.Join(err, bsrv.Close()))
-					}
-				}
-			}()
-			a.relay.SetBackendAddr(backendLn.Addr().String())
-			jobsDone.Add(1)
-			go func() {
-				defer jobsDone.Done()
-				a.runRelayCarrier(jobsCtx)
-			}()
+				a.relay.SetBackendAddr(backendLn.Addr().String())
+				jobsDone.Add(1)
+				go func() {
+					defer jobsDone.Done()
+					a.runRelayCarrier(jobsCtx)
+				}()
+			}
 		}
 	}
 

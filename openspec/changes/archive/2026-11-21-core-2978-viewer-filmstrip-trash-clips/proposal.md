@@ -1,7 +1,7 @@
 # Web image viewer: filmstrip, trash with undo, inline clips
 
 Tickets: CORE-2978 (web photo viewer), CORE-2977 (camera-roll clips), CORE-0542 (favourite race
-follow-up) (`queue:core:main`). Design: `core-private/docs/design/photos.md` §3.1 W1 and W3, §5.2.
+follow-up) (`queue:core:main`). Design: photos design §3.1 W1 and W3, §5.2.
 Builds on `core-0542-web-image-viewer`.
 
 ## Why

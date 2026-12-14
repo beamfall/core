@@ -300,6 +300,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"ResetUnmatchedSuppression":               {},
 	"ResolveAccessRequest":                    {},
 	"ResolveCollectionMembers":                {},
+	"ResolveCollectionsBatch":                 {},
 	"ResolveUnmatchedRecord":                  {},
 	"RespondExtensionRequest":                 {},
 	"RestoreCollection":                       {},

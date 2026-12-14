@@ -43,7 +43,7 @@ the script and runs in `make gate`.
 
 ## 3. Verify
 
-- `go test ./internal/l10n/...` (on wsl-lanes: `GOWORK=off nice go test`), and in
+- `go test ./internal/l10n/...` (`GOWORK=off go test`), and in
   `internal/web/app`: `npx vitest run src/l10n src/strings.test.ts`. These check declaration
   shape, vendored copies, catalog and key parity.
 - Look at it: run the web app with the locale selected via a development override, check long

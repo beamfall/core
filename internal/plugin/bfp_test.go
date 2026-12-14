@@ -273,6 +273,7 @@ func TestBuildBFPWithOptionsAndValidation(t *testing.T) {
 		"metadata",
 		"outbound",
 		"parser",
+		"plugin-secret",
 		"read-catalog",
 		"read-playback-state",
 		"schedule",

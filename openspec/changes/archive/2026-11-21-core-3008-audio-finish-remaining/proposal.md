@@ -1,6 +1,6 @@
 # Resume-eligible audio finishes on remaining time
 
-Ticket: CORE-3008 (`queue:core:main`). Design: `core-private/docs/design/audiobooks.md` §5.1;
+Ticket: CORE-3008 (`queue:core:main`). Design: audiobooks design §5.1;
 ADR-0055 amendment A.
 
 ## Why

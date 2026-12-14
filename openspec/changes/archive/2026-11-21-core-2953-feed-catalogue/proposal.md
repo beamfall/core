@@ -2,7 +2,7 @@
 
 Tickets: CORE-2953 (download policy and file-less catalogue), CORE-2954 (play a not-downloaded
 Media through proxy-tee), CORE-2955 (feed health), CORE-2957 (web follow flow and feed home), all
-`queue:core:main`. Decided in ADR-0238; the feed strategy is `core-private/docs/design/podcasts.md`
+`queue:core:main`. Decided in ADR-0238; the feed strategy is podcasts design
 §3.0.
 
 ## Why

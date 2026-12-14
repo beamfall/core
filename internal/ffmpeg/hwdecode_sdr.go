@@ -11,16 +11,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 func encodeThreads(hw HWAccel) string {
-	if hw == "" {
-		return "4"
+	return encodeThreadsForCPU(hw, runtime.NumCPU())
+}
+
+func encodeThreadsForCPU(hw HWAccel, cpus int) string {
+	if cpus < 1 {
+		cpus = 1
 	}
-	return "2"
+	if hw == "" {
+		return strconv.Itoa(min(max(cpus/2, min(cpus, 4)), 8))
+	}
+	return strconv.Itoa(max(1, min(cpus/2, 4)))
 }
 
 func (r Rendition) withSDRDeviceDecode(on bool) Rendition {

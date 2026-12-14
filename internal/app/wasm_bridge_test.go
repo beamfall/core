@@ -273,6 +273,8 @@ func TestWASMOutboundAdapterEnforcesApprovedOrigins(t *testing.T) {
 }
 
 func TestWASMSecretAdapterResolvesOnlyScopedRefs(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
 	dir := t.TempDir()
 	scoped := plugin.ScopedCredentialRef(wasmTestPluginID, "api-key")
 	if scoped == "" {
@@ -282,16 +284,39 @@ func TestWASMSecretAdapterResolvesOnlyScopedRefs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, scoped), []byte("test-value\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := wasmSecretAdapter{secrets: secretFiles{dir: dir}}
-	got, err := a.ResolveSecret(t.Context(), wasmTestPluginID, "api-key")
+	if _, err := (wasmSecretAdapter{secrets: secretFiles{dir: dir}}).ResolveSecret(ctx, wasmTestPluginID, "api-key"); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("nil-store ResolveSecret = %v, want permission denied", err)
+	}
+	a := wasmSecretAdapter{secrets: secretFiles{dir: dir}, st: st}
+	if _, err := a.ResolveSecret(ctx, wasmTestPluginID, "api-key"); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("ungranted ResolveSecret = %v, want permission denied", err)
+	}
+	if err := st.SetPluginGrant(ctx, store.PluginGrantRow{
+		PluginID: wasmTestPluginID,
+		Kind:     integrationhost.PermPluginSecret,
+		Approved: false,
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ResolveSecret(ctx, wasmTestPluginID, "api-key"); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("unapproved ResolveSecret = %v, want permission denied", err)
+	}
+	if err := st.SetPluginGrant(ctx, store.PluginGrantRow{
+		PluginID: wasmTestPluginID,
+		Kind:     integrationhost.PermPluginSecret,
+		Approved: true,
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.ResolveSecret(ctx, wasmTestPluginID, "api-key")
 	if err != nil || got != "test-value" {
 		t.Fatalf("ResolveSecret = %q, %v", got, err)
 	}
 	// Another plugin cannot read the same ref name.
-	if _, err := a.ResolveSecret(t.Context(), "other-plugin", "api-key"); err == nil {
+	if _, err := a.ResolveSecret(ctx, "other-plugin", "api-key"); err == nil {
 		t.Fatal("ResolveSecret crossed plugin scope")
 	}
-	if _, err := a.ResolveSecret(t.Context(), wasmTestPluginID, "../escape"); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+	if _, err := a.ResolveSecret(ctx, wasmTestPluginID, "../escape"); !errors.Is(err, integrationhost.ErrPermissionDenied) {
 		t.Fatalf("ResolveSecret(invalid ref) = %v, want permission denied", err)
 	}
 }
@@ -357,12 +382,6 @@ func TestWASMExternalIDLookupIsRevealAndProfileFiltered(t *testing.T) {
 		}
 	}
 
-	empty, err := wasmExternalIDLookupAdapter{}.LookupExternalIDs(ctx, "", []pluginsurface.ExternalIDQuery{{Scheme: "imdb", Value: "tt0000001"}})
-	if err != nil || len(empty) != 0 {
-		t.Fatalf("nil-store lookup = %v, %v", empty, err)
-	}
-
-	a := wasmExternalIDLookupAdapter{st: f.st}
 	queries := []pluginsurface.ExternalIDQuery{
 		{Scheme: " IMDB ", Value: "TT0000001"},
 		{Scheme: "imdb", Value: "tt0000002"},
@@ -370,29 +389,46 @@ func TestWASMExternalIDLookupIsRevealAndProfileFiltered(t *testing.T) {
 		{Scheme: "imdb", Value: "tt9999999"},
 		{Scheme: "", Value: "tt0000001"},
 	}
-	bound, err := a.LookupExternalIDs(ctx, string(f.profile.ID), queries)
+	if _, err := (wasmExternalIDLookupAdapter{}).LookupExternalIDs(ctx, wasmTestPluginID, string(f.profile.ID), queries); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("nil-store lookup = %v, want permission denied", err)
+	}
+
+	a := wasmExternalIDLookupAdapter{st: f.st}
+	if _, err := a.LookupExternalIDs(ctx, wasmTestPluginID, "", queries); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("empty profile lookup = %v, want permission denied", err)
+	}
+	if _, err := a.LookupExternalIDs(ctx, wasmTestPluginID, string(f.profile.ID), queries); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("ungranted lookup = %v, want permission denied", err)
+	}
+
+	f.grant(t, integrationhost.PermReadCatalog, true, f.profile.ID, false)
+	bound, err := a.LookupExternalIDs(ctx, wasmTestPluginID, string(f.profile.ID), queries)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(bound) != 1 || bound["imdb:tt0000001"] != string(f.media.ID) {
 		t.Fatalf("profile-bound lookup = %v, want only the bound Library's media", bound)
 	}
+	if !f.hasActivity(t, store.ActivityPluginCatalogRead) {
+		t.Fatal("external ID lookup was not audited")
+	}
 
-	all, err := a.LookupExternalIDs(ctx, "", queries)
+	f.grant(t, integrationhost.PermReadCatalog, true, "", true)
+	allLibScoped, err := a.LookupExternalIDs(ctx, wasmTestPluginID, string(f.profile.ID), queries)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all["imdb:tt0000001"] != string(f.media.ID) || all["imdb:tt0000002"] != string(f.otherMedia.ID) {
-		t.Fatalf("server-scope lookup = %v", all)
+	if len(allLibScoped) != 1 || allLibScoped["imdb:tt0000001"] != string(f.media.ID) {
+		t.Fatalf("all-libraries grant narrowed by profile = %v", allLibScoped)
 	}
-	if _, leaked := all["imdb:tt0000003"]; leaked {
-		t.Fatalf("restricted media leaked through lookup: %v", all)
+	if _, leaked := allLibScoped["imdb:tt0000003"]; leaked {
+		t.Fatalf("restricted media leaked through lookup: %v", allLibScoped)
 	}
-	none, err := a.LookupExternalIDs(ctx, "", nil)
+	none, err := a.LookupExternalIDs(ctx, wasmTestPluginID, string(f.profile.ID), nil)
 	if err != nil || len(none) != 0 {
 		t.Fatalf("empty query lookup = %v, %v", none, err)
 	}
-	if _, err := a.LookupExternalIDs(ctx, "no-such-profile", queries); err == nil {
+	if _, err := a.LookupExternalIDs(ctx, wasmTestPluginID, "no-such-profile", queries); err == nil {
 		t.Fatal("unknown profile lookup succeeded")
 	}
 	if _, err := profileUnrevealedFilter(ctx, nil, ""); err == nil {

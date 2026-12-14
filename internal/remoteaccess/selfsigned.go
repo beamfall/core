@@ -293,6 +293,7 @@ func (s *SelfSignedIdentity) TLSConfig() *tls.Config {
 		s.conf = &tls.Config{
 			Certificates: []tls.Certificate{s.cert},
 			MinVersion:   tls.VersionTLS12,
+			NextProtos:   []string{"h2", "http/1.1"},
 		}
 	}
 	return s.conf
@@ -324,6 +325,7 @@ func (s *SelfSignedIdentity) ComposeWithACME(acmeConf *tls.Config, directDomain 
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"h2", "http/1.1"},
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			if strings.ToLower(hello.ServerName) == domain {
 				return acmeConf, nil

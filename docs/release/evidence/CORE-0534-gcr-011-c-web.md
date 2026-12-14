@@ -1,7 +1,7 @@
 # CORE-0534 GCR-011-C-WEB: STRESS pseudo-locale browser gate
 
 Date: 2026-12-11
-Status: built; the gate passed once on wsl-lanes (Linux, Chromium) from a pre-rebase snapshot.
+Status: built; the gate passed once on Linux (Chromium) from a pre-rebase snapshot.
 It has not yet run on a release head, in the release workflow or on macOS.
 
 ## Run

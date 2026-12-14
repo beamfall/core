@@ -1,6 +1,6 @@
 # Web slideshow: a full-screen, engagement-silent slideshow over existing Sources
 
-Ticket: CORE-2981 (`queue:core:main`), web leg. Design: `core-private/docs/design/photos.md` §2.4,
+Ticket: CORE-2981 (`queue:core:main`), web leg. Design: photos design §2.4,
 §3.1 W7 and §5.2 (PHOTOS-AMBIENT-1).
 
 ## Why

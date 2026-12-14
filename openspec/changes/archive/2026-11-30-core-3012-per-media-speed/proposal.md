@@ -1,6 +1,6 @@
 # Per-book speed across devices
 
-Ticket: CORE-3012 (`queue:core:main`). Design: `core-private/docs/design/audiobooks.md` §5.3,
+Ticket: CORE-3012 (`queue:core:main`). Design: audiobooks design §5.3,
 §8.2 (NEW-AB05) and §9 decision 4. Extends CORE-2960's speed store.
 
 ## Why

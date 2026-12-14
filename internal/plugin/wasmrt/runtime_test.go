@@ -879,7 +879,7 @@ type testExternalLookup struct {
 	matches map[string]string
 }
 
-func (l testExternalLookup) LookupExternalIDs(_ context.Context, _ string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error) {
+func (l testExternalLookup) LookupExternalIDs(_ context.Context, _ sdk.ID, _ string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error) {
 	out := map[string]string{}
 	for _, q := range queries {
 		key := q.Scheme + ":" + q.Value

@@ -12,7 +12,7 @@ policy layer. Planted defects (reverted): turning off private-ui `requireCookieC
 sweep on every private-ui mutation, and widening `tokenByteGETPath` to `/api/manifest` failed
 it on that route.
 
-Checks (wsl-lanes, `GOWORK=off`): `go test -race -short ./internal/server -run
+Checks (Linux, `GOWORK=off`): `go test -race -short ./internal/server -run
 'TestEveryMountedRouteEnforcesItsAccessPolicy|TestEveryMountedRouteIsClassified|TestAccessClassPolicy'`;
 `gofmt -l`; `golangci-lint run --new-from-rev b8caafd6b` (stack-10): 0 issues. No gate run.
 

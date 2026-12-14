@@ -226,7 +226,7 @@ func initWASMHost(
 			return out, nil
 		},
 		OutboundHTTP:     wasmOutboundAdapter{deps: deps, st: st},
-		Secrets:          wasmSecretAdapter{secrets: secrets},
+		Secrets:          wasmSecretAdapter{secrets: secrets, st: st},
 		State:            wasmStateAdapter{store: integrationStateStore{st: st}},
 		ExternalIDLookup: wasmExternalIDLookupAdapter{st: st},
 		Catalog:          &wasmCatalogAdapter{st: st, deps: deps},
@@ -348,9 +348,37 @@ func (a wasmOutboundAdapter) RequestOutbound(ctx context.Context, pluginID strin
 
 type wasmSecretAdapter struct {
 	secrets secretFiles
+	st      *store.Store
 }
 
-func (a wasmSecretAdapter) ResolveSecret(_ context.Context, pluginID sdk.ID, ref string) (string, error) {
+func (a wasmSecretAdapter) AuthorizeSecret(ctx context.Context, pluginID sdk.ID) error {
+	if a.st == nil {
+		return fmt.Errorf("%w: store unavailable", integrationhost.ErrPermissionDenied)
+	}
+	pid := string(pluginID)
+	active, err := a.st.PluginActivation(ctx, pid)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return fmt.Errorf("%w: plugin %s deactivated", integrationhost.ErrPluginDeactivated, pid)
+	}
+	grants, err := a.st.PluginGrants(ctx, pid)
+	if err != nil {
+		return err
+	}
+	for _, g := range grants {
+		if g.Kind == integrationhost.PermPluginSecret && g.Approved {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: grant %q not approved for %s", integrationhost.ErrPermissionDenied, integrationhost.PermPluginSecret, pid)
+}
+
+func (a wasmSecretAdapter) ResolveSecret(ctx context.Context, pluginID sdk.ID, ref string) (string, error) {
+	if err := a.AuthorizeSecret(ctx, pluginID); err != nil {
+		return "", err
+	}
 	scoped := plugin.ScopedCredentialRef(pluginID, ref)
 	if scoped == "" {
 		return "", fmt.Errorf("%w: invalid plugin credential ref", integrationhost.ErrPermissionDenied)
@@ -390,15 +418,64 @@ type wasmExternalIDLookupAdapter struct {
 	st *store.Store
 }
 
-func (a wasmExternalIDLookupAdapter) LookupExternalIDs(ctx context.Context, profileID string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error) {
+func (a wasmExternalIDLookupAdapter) LookupExternalIDs(ctx context.Context, pluginID sdk.ID, profileID string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error) {
 	if a.st == nil {
-		return map[string]string{}, nil
+		return nil, fmt.Errorf("%w: store unavailable", integrationhost.ErrPermissionDenied)
 	}
-	filter, err := profileUnrevealedFilter(ctx, a.st, profileID)
+	pid := store.ProfileID(strings.TrimSpace(profileID))
+	if pid == "" {
+		return nil, fmt.Errorf("%w: catalog lookup requires profile scope", integrationhost.ErrPermissionDenied)
+	}
+	grantFilter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermReadCatalog)
 	if err != nil {
 		return nil, err
 	}
-	return integrationExternalIDLookup(a).LookupExternalIDs(ctx, filter, queries)
+	if boundProfile != "" && boundProfile != pid {
+		return nil, fmt.Errorf("%w: read-catalog grant is bound to a different profile", integrationhost.ErrPermissionDenied)
+	}
+	profileFilter, err := profileUnrevealedFilter(ctx, a.st, string(pid))
+	if err != nil {
+		return nil, err
+	}
+	effectiveFilter := intersectLibraryFilters(grantFilter, profileFilter)
+	effectiveFilter.ViewerProfileID = pid
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, pid, ""); err != nil {
+		return nil, err
+	}
+	if len(queries) == 0 {
+		return map[string]string{}, nil
+	}
+	return integrationExternalIDLookup(a).LookupExternalIDs(ctx, effectiveFilter, queries)
+}
+
+func intersectLibraryFilters(a, b store.LibraryFilter) store.LibraryFilter {
+	if a.AllLibraries && b.AllLibraries {
+		return store.LibraryFilter{AllLibraries: true, Revealed: false}
+	}
+	if a.AllLibraries {
+		out := append([]store.LibraryID(nil), b.AllowedIDs...)
+		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+		return store.LibraryFilter{AllowedIDs: out, Revealed: false}
+	}
+	if b.AllLibraries {
+		out := append([]store.LibraryID(nil), a.AllowedIDs...)
+		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+		return store.LibraryFilter{AllowedIDs: out, Revealed: false}
+	}
+	allowedA := make(map[store.LibraryID]bool, len(a.AllowedIDs))
+	for _, id := range a.AllowedIDs {
+		allowedA[id] = true
+	}
+	seen := make(map[store.LibraryID]bool)
+	var out []store.LibraryID
+	for _, id := range b.AllowedIDs {
+		if allowedA[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return store.LibraryFilter{AllowedIDs: out, Revealed: false}
 }
 
 func profileUnrevealedFilter(ctx context.Context, st *store.Store, profileID string) (store.LibraryFilter, error) {

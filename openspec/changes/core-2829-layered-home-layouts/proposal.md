@@ -1,6 +1,6 @@
 # Layered Home and Library layouts
 
-Ticket: CORE-2829 (design). Decision record: ADR-0251 in core-private
+Ticket: CORE-2829 (design). Decision record: ADR-0251
 (`docs/adr/0251-layered-home-and-library-layouts.md`). Build tickets:
 CORE-4190 to CORE-4200.
 

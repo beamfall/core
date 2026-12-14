@@ -64,6 +64,7 @@ var (
 		"metadata",
 		"outbound",
 		"parser",
+		"plugin-secret",
 		"read-catalog",
 		"read-playback-state",
 		"schedule",

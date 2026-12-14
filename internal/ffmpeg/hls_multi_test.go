@@ -23,7 +23,7 @@ func TestMultiSegmentArgsSnapshot(t *testing.T) {
 	}, [][]string{first.segmentOutputArgs(), pair.segmentOutputArgs()}, 3, 4)
 	output := func(label, kbps, bufsize, dir string) []string {
 		out := []string{
-			"-map", label, "-map", "0:a:0?", "-threads", "4",
+			"-map", label, "-map", "0:a:0?", "-threads", encodeThreads(""),
 			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.2", "-a53cc", "0",
 			"-force_key_frames", "expr:gte(t,n_forced*4)",
 			"-maxrate", kbps, "-bufsize", bufsize,

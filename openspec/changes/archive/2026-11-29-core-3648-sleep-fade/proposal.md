@@ -1,6 +1,6 @@
 # Match the web sleep fade to the shared design
 
-Ticket: CORE-3648 (`queue:core:main`). Design: `core-private/docs/design/audiobooks.md` §9, decision 5.
+Ticket: CORE-3648 (`queue:core:main`). Design: audiobooks design §9, decision 5.
 
 ## Why
 

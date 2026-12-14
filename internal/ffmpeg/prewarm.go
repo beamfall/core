@@ -4,6 +4,13 @@ import (
 	"context"
 )
 
+var (
+	prewarmIdentityKey    = currentFFmpegIdentityKey
+	prewarmProbeDevice    = ProbeDeviceDecode
+	prewarmProbeToneMap   = ProbeToneMap
+	prewarmProbeSDRDecode = ProbeSDRDeviceDecode
+)
+
 // PrewarmHardwareProbes populates the in-memory tone-map and device-decode
 // capability caches asynchronously after startup so the first live playback
 // request does not pay cold-start probe latency. All probes run under ctx so a
@@ -16,14 +23,16 @@ func PrewarmHardwareProbes(ctx context.Context, hw HardwareEncode, policy Encode
 		if ctx.Err() != nil {
 			return
 		}
-		identity, err := currentFFmpegIdentityKey(ctx)
+		identity, err := prewarmIdentityKey(ctx)
 		if err != nil || ctx.Err() != nil {
 			return
 		}
 		if hw.Accel == HWAccelVAAPI || hw.Accel == HWAccelQSV {
 			prewarmDeviceDecode(ctx, hw.Accel, TransferClassPQ, identity)
+			prewarmDeviceDecode(ctx, hw.Accel, TransferClassHLG, identity)
 		}
 		prewarmToneMap(ctx, hw.Accel, TransferClassPQ, identity)
+		prewarmToneMap(ctx, hw.Accel, TransferClassHLG, identity)
 		prewarmSDRDecode(ctx, hw.Accel, "h264", identity)
 		prewarmSDRDecode(ctx, hw.Accel, "hevc", identity)
 		prewarmSDRDecode(ctx, hw.Accel, "av1", identity)
@@ -34,7 +43,7 @@ func prewarmDeviceDecode(ctx context.Context, backend HWAccel, class TransferCla
 	if ctx.Err() != nil {
 		return
 	}
-	verdict := ProbeDeviceDecode(ctx, DeviceDecodeOptions{
+	verdict := prewarmProbeDevice(ctx, DeviceDecodeOptions{
 		ToneMapOptions: ToneMapOptions{Backend: backend, Class: class},
 	})
 	if ctx.Err() != nil {
@@ -55,7 +64,7 @@ func prewarmToneMap(ctx context.Context, backend HWAccel, class TransferClass, i
 	if ctx.Err() != nil {
 		return
 	}
-	verdict := ProbeToneMap(ctx, ToneMapOptions{Backend: backend, Class: class})
+	verdict := prewarmProbeToneMap(ctx, ToneMapOptions{Backend: backend, Class: class})
 	if ctx.Err() != nil {
 		return
 	}
@@ -67,7 +76,7 @@ func prewarmSDRDecode(ctx context.Context, backend HWAccel, codec, identity stri
 	if ctx.Err() != nil {
 		return
 	}
-	status := ProbeSDRDeviceDecode(ctx, backend, codec)
+	status := prewarmProbeSDRDecode(ctx, backend, codec)
 	if ctx.Err() != nil {
 		return
 	}

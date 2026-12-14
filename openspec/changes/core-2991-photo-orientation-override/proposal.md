@@ -1,6 +1,6 @@
 # Rotate a photo without touching the original file
 
-Ticket: CORE-2991 (`queue:core:main`). Design: `core-private/docs/design/photos.md` §5.2.
+Ticket: CORE-2991 (`queue:core:main`). Design: photos design §5.2.
 
 ## Why
 

@@ -1,6 +1,6 @@
 # Web listening controls for audio
 
-Ticket: CORE-2960 (`queue:core:main`). Design: `core-private/docs/design/podcasts.md` §8.2
+Ticket: CORE-2960 (`queue:core:main`). Design: podcasts design §8.2
 (NEW-PC08), W5 and §9; ADR-0030 §6; reused by audiobooks (CORE-3012, audiobooks.md §5.3, §5.4).
 
 ## Why

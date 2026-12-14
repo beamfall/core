@@ -328,6 +328,13 @@ func (s *Store) libraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		if ok {
 			return result, nil
 		}
+		result, ok, err = s.libraryBrowseSQLLocked(ctx, filter, query, limit, offset)
+		if err != nil {
+			return empty, err
+		}
+		if ok {
+			return result, nil
+		}
 	}
 
 	set, err := s.libraryVisibleSetLocked(ctx, filter, "")

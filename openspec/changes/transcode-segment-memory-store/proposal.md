@@ -38,5 +38,4 @@ disk.
 
 ## ADR
 
-Draft ADR-0249 "Live transcode segment store: in-process memory with disk fallback" in
-`core-private/docs/adr-drafts/`.
+Draft ADR-0249 "Live transcode segment store: in-process memory with disk fallback".

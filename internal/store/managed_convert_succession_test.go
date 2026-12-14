@@ -495,8 +495,8 @@ func TestYieldWithoutCheckpointPreservesJournal(t *testing.T) {
 	}
 }
 
-// TestSweepConvertStagingFiltersSuffix: the startup sweep removes ONLY
-// convert-job staging; an import's staging in the same directory survives.
+// TestSweepConvertStagingFiltersSuffix: the startup sweep removes convert and
+// import staging residue while leaving unrelated entries intact.
 func TestSweepConvertStagingFiltersSuffix(t *testing.T) {
 	dataDir := t.TempDir()
 	st := storetest.OpenAt(t, dataDir)
@@ -506,7 +506,8 @@ func TestSweepConvertStagingFiltersSuffix(t *testing.T) {
 	}
 	convertResidue := filepath.Join(stagingDir, "h264-mp4-aa.convert-tmp")
 	importStaging := filepath.Join(stagingDir, "import-bb.import-tmp")
-	for _, path := range []string{convertResidue, importStaging} {
+	unrelatedFile := filepath.Join(stagingDir, "unrelated.keep")
+	for _, path := range []string{convertResidue, importStaging, unrelatedFile} {
 		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -515,13 +516,16 @@ func TestSweepConvertStagingFiltersSuffix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if removed != 1 {
-		t.Fatalf("sweep removed %d entries, want 1", removed)
+	if removed != 2 {
+		t.Fatalf("sweep removed %d entries, want 2", removed)
 	}
 	if _, err := os.Stat(convertResidue); !os.IsNotExist(err) {
 		t.Fatalf("convert staging survived the sweep: %v", err)
 	}
-	if _, err := os.Stat(importStaging); err != nil {
-		t.Fatalf("import staging was swept: %v", err)
+	if _, err := os.Stat(importStaging); !os.IsNotExist(err) {
+		t.Fatalf("import staging survived the sweep: %v", err)
+	}
+	if _, err := os.Stat(unrelatedFile); err != nil {
+		t.Fatalf("unrelated entry was swept: %v", err)
 	}
 }

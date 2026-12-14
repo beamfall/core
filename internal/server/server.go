@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"math/rand/v2"
@@ -1446,12 +1447,89 @@ func loopbackRemote(remoteAddr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+var graphQLGzipPool = sync.Pool{
+	New: func() any {
+		return gzip.NewWriter(io.Discard)
+	},
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	zw          *gzip.Writer
+	wroteHeader bool
+	skip        bool
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	if g.wroteHeader {
+		return
+	}
+	g.wroteHeader = true
+	if code == http.StatusNoContent || code == http.StatusNotModified || g.Header().Get("Content-Encoding") != "" {
+		g.skip = true
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	g.Header().Del("Content-Length")
+	g.Header().Set("Content-Encoding", "gzip")
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipResponseWriter) Write(p []byte) (int, error) {
+	if !g.wroteHeader {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.skip {
+		return g.ResponseWriter.Write(p)
+	}
+	if g.zw == nil {
+		zw := graphQLGzipPool.Get().(*gzip.Writer)
+		zw.Reset(g.ResponseWriter)
+		g.zw = zw
+	}
+	return g.zw.Write(p)
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if g.zw != nil {
+		_ = g.zw.Flush()
+	}
+	if f, ok := g.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
+func (g *gzipResponseWriter) Close() {
+	if g.zw == nil && g.wroteHeader && !g.skip {
+		zw := graphQLGzipPool.Get().(*gzip.Writer)
+		zw.Reset(g.ResponseWriter)
+		g.zw = zw
+	}
+	if g.zw != nil {
+		_ = g.zw.Close()
+		g.zw.Reset(io.Discard)
+		graphQLGzipPool.Put(g.zw)
+		g.zw = nil
+	}
+}
+
 func (s *Server) graphQL(w http.ResponseWriter, r *http.Request) {
 	// Household-only surfaces (Watch Party, CORE-0531) refuse a caller that is
 	// not on the home network; the LAN test lives here at the edge, so the
 	// graph reads only the marker.
 	if !requestIsLAN(r) {
 		r = r.WithContext(auth.WithRemoteOrigin(r.Context()))
+	}
+	w.Header().Add("Vary", "Accept-Encoding")
+	if acceptsGzip(r) {
+		gzw := &gzipResponseWriter{ResponseWriter: w}
+		defer gzw.Close()
+		s.graph.ServeHTTP(gzw, r)
+		return
 	}
 	s.graph.ServeHTTP(w, r)
 }

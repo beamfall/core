@@ -22,7 +22,7 @@ func TestPipeSpriteSheetsPadLongGOP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	// The production pipe argv sets the HTTP protocol's -max_redirects, which
-	// older FFmpeg builds (8.0.1 on wsl-lanes) reject as an unknown option.
+	// older FFmpeg builds (such as 8.0.1) reject as an unknown option.
 	// #nosec G204 -- resolved FFmpeg with fixed help arguments.
 	help, err := exec.CommandContext(ctx, binary, "-hide_banner", "-h", "protocol=http").CombinedOutput()
 	if err != nil || !bytes.Contains(help, []byte("max_redirects")) {

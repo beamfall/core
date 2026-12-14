@@ -1,6 +1,6 @@
 # Web screensaver: an idle browser opens the photo slideshow
 
-Ticket: CORE-2981 (`queue:core:main`), web leg. Design: `core-private/docs/design/photos.md` §3.1
+Ticket: CORE-2981 (`queue:core:main`), web leg. Design: photos design §3.1
 ("Dark Room … can be set as the Beamfall screensaver") and §5.2 (PHOTOS-AMBIENT-1). The tvOS leg
 built the same hook on Home (`TVScreensaver`); this brings it to the web client.
 

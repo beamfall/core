@@ -2197,7 +2197,7 @@ func (s *Store) Close() error {
 	}
 	s.closed = true
 	var err error
-	for _, db := range []*sql.DB{s.catalogR, s.eventsR, s.catalogW, s.eventsW} {
+	for _, db := range []*sql.DB{s.catalogR, s.eventsR} {
 		if db != nil {
 			err = errors.Join(err, db.Close())
 		}
@@ -2205,11 +2205,26 @@ func (s *Store) Close() error {
 	for _, db := range s.encryptedDBs {
 		if db.reader != nil {
 			err = errors.Join(err, db.reader.Close())
+			db.reader = nil
 		}
+	}
+	healthy := s.health == nil || s.health.corruption() == nil
+	for _, db := range []*sql.DB{s.catalogW, s.eventsW} {
+		if db != nil {
+			if healthy {
+				_, _ = db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+			}
+			err = errors.Join(err, db.Close())
+		}
+	}
+	for _, db := range s.encryptedDBs {
 		if db.writer != nil {
+			if healthy {
+				_, _ = db.writer.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+			}
 			err = errors.Join(err, db.writer.Close())
 		}
-		db.reader, db.writer = nil, nil
+		db.writer = nil
 	}
 	s.catalogW, s.catalogR, s.eventsW, s.eventsR = nil, nil, nil, nil
 	return err

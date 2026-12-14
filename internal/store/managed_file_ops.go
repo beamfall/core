@@ -101,20 +101,20 @@ func verifyManagedDirUnreplaced(root *os.Root, name string) error {
 	return nil
 }
 
-// convertStagingSuffix names convert-job staging artifacts inside the shared
-// staging root. Import staging (".import-tmp") shares the same directory, so
-// every convert-side sweep MUST filter on this suffix and never wipe the
-// directory wholesale.
-const convertStagingSuffix = ".convert-tmp"
+// convertStagingSuffix and importStagingSuffix name managed-file staging
+// artifacts inside the shared staging root. Every startup sweep filters on
+// these suffixes and never wipes unrelated entries in the directory wholesale.
+const (
+	convertStagingSuffix = ".convert-tmp"
+	importStagingSuffix  = ".import-tmp"
+)
 
-// SweepConvertStaging removes convert-job staging residue left by generations
-// that died before their admission (ADR-0174 ownership succession: a staged
-// artifact belongs to exactly one lease generation, and after a restart no
-// prior generation can still be executing, so every ".convert-tmp" entry is a
-// dead generation's residue by construction). It runs once at startup, BEFORE
-// job workers begin, and touches ONLY the convert suffix — an import's
-// ".import-tmp" staging in the same directory is never removed. A missing
-// staging root (fresh data dir) is a no-op.
+// SweepConvertStaging removes convert-job and import staging residue left by
+// generations that died before admission (ADR-0174 ownership succession: a
+// staged artifact belongs to one lease generation, and after a restart no prior
+// generation can still be executing). It runs once at startup, BEFORE job
+// workers begin, and removes ONLY entries ending in ".convert-tmp" or
+// ".import-tmp". A missing staging root (fresh data dir) is a no-op.
 func (s *Store) SweepConvertStaging() (removed int, err error) {
 	if s.dataDir == "" {
 		return 0, nil
@@ -128,10 +128,11 @@ func (s *Store) SweepConvertStaging() (removed int, err error) {
 		return 0, err
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), convertStagingSuffix) {
+		name := entry.Name()
+		if entry.IsDir() || (!strings.HasSuffix(name, convertStagingSuffix) && !strings.HasSuffix(name, importStagingSuffix)) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(root, entry.Name())); err != nil {
+		if err := os.Remove(filepath.Join(root, name)); err != nil {
 			return removed, err
 		}
 		removed++

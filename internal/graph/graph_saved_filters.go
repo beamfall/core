@@ -117,8 +117,7 @@ func collectionInfo(ctx context.Context, h *Handler, scope auth.Scope, c store.C
 }
 
 // collectionInfoWithFilter is collectionInfo with the sealed filter already
-// resolved, so list callers compute it once instead of once per Collection
-// (sealedFilter issues a Libraries scan when encryption is wired).
+// resolved, so single-collection callers compute it once.
 func collectionInfoWithFilter(ctx context.Context, h *Handler, c store.Collection, filter store.LibraryFilter) (CollectionInfo, error) {
 	members, err := h.store.ResolveCollectionMembers(ctx, c.ID, filter)
 	if err != nil {
@@ -128,6 +127,10 @@ func collectionInfoWithFilter(ctx context.Context, h *Handler, c store.Collectio
 	if err != nil {
 		return CollectionInfo{}, err
 	}
+	return buildCollectionInfo(c, filter, members, cover), nil
+}
+
+func buildCollectionInfo(c store.Collection, filter store.LibraryFilter, members []store.CollectionMember, cover store.MediaID) CollectionInfo {
 	info := CollectionInfo{
 		ID:           string(c.ID),
 		LibraryID:    string(c.LibraryID),
@@ -153,7 +156,7 @@ func collectionInfoWithFilter(ctx context.Context, h *Handler, c store.Collectio
 			AddedAt:   formatOptionalTime(member.AddedAt),
 		}
 	}
-	return info, nil
+	return info
 }
 
 // savedFilters returns the current Profile's saved filters for a Library.
@@ -283,17 +286,21 @@ func (h *Handler) collections(ctx context.Context, scope auth.Scope, req request
 	if err != nil {
 		return nil, err
 	}
-	infos := make([]CollectionInfo, 0, len(collections))
+	visibleCols := make([]store.Collection, 0, len(collections))
 	for _, c := range collections {
 		if c.TrashedAt != nil && collectionSharedWithViewer(c, filter) {
 			// The owner's trash is theirs alone.
 			continue
 		}
-		info, err := collectionInfoWithFilter(ctx, h, c, filter)
-		if err != nil {
-			return nil, err
-		}
-		infos = append(infos, info)
+		visibleCols = append(visibleCols, c)
+	}
+	membersByCol, coversByCol, err := h.store.ResolveCollectionsBatch(ctx, store.LibraryID(libraryID), visibleCols, filter)
+	if err != nil {
+		return nil, err
+	}
+	infos := make([]CollectionInfo, 0, len(visibleCols))
+	for _, c := range visibleCols {
+		infos = append(infos, buildCollectionInfo(c, filter, membersByCol[c.ID], coversByCol[c.ID]))
 	}
 	return infos, nil
 }

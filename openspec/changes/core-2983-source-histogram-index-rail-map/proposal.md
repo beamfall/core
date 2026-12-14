@@ -1,6 +1,6 @@
 # Source and Section vocabulary: date-histogram, index-rail, and map
 
-Ticket: CORE-2983 (`queue:core:main`), ratified in ADR-0245 (core-private) (amending ADR-0003, ADR-0014, and ADR-0043).
+Ticket: CORE-2983 (`queue:core:main`), ratified in ADR-0245 (amending ADR-0003, ADR-0014, and ADR-0043).
 
 ## Why
 
