@@ -834,7 +834,7 @@ func (h *Handler) disableScraperCredential(ctx context.Context, scope auth.Scope
 // plugin this server ships, loaded or deactivated — an unknown id is a client error, so the
 // override table can never carry a phantom plugin.
 func (h *Handler) setPluginActive(ctx context.Context, scope auth.Scope, req request) (ConsoleConfigInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return ConsoleConfigInfo{}, clientError("pluginID is required")
 	}
@@ -878,7 +878,7 @@ func (h *Handler) setPluginActive(ctx context.Context, scope auth.Scope, req req
 // SDK mismatch, so its declared Entity Kinds are resolvable; it may already be
 // deactivated. Admin-Session-gated in execute.
 func (h *Handler) uninstallPluginData(ctx context.Context, scope auth.Scope, req request) (UninstallPluginDataResult, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return UninstallPluginDataResult{}, clientError("pluginID is required")
 	}
@@ -948,7 +948,7 @@ func (h *Handler) uninstallPluginData(ctx context.Context, scope auth.Scope, req
 }
 
 func (h *Handler) pluginConfig(ctx context.Context, req request) (PluginScopedConfigInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return PluginScopedConfigInfo{}, clientError("pluginID is required")
 	}
@@ -992,7 +992,7 @@ func (h *Handler) pluginConfig(ctx context.Context, req request) (PluginScopedCo
 }
 
 func (h *Handler) setPluginConfig(ctx context.Context, scope auth.Scope, req request) (ConsoleConfigInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return ConsoleConfigInfo{}, clientError("pluginID is required")
 	}

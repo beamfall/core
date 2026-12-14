@@ -187,6 +187,7 @@ func boolPointer(v sql.NullInt64) *bool {
 // An override with every field nil deletes the row: the Profile follows the
 // media again (reset). Values outside the §3.3 bounds are refused.
 func (s *Store) SetPlayerSpecOverride(ctx context.Context, o PlayerSpecOverride, now time.Time) error {
+	o.PluginID = CanonicalPluginID(o.PluginID)
 	if err := validatePlayerSpecOverride(o); err != nil {
 		return err
 	}
@@ -255,6 +256,7 @@ func (s *Store) PlayerSpecOverrides(ctx context.Context, profileID ProfileID) ([
 		if err := rows.Scan(&o.PluginID, &o.SpecID, &back, &forward, &speed, &autoplay, &autoSkip, &updatedMS); err != nil {
 			return nil, err
 		}
+		o.PluginID = CanonicalPluginID(o.PluginID)
 		o.SkipBack, o.SkipForward = intPointer(back), intPointer(forward)
 		o.SpeedDefault = floatPointer(speed)
 		o.AutoplayNext, o.AutoSkipIntro = boolPointer(autoplay), boolPointer(autoSkip)

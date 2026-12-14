@@ -200,7 +200,7 @@ type migrationJobPayload struct {
 // never overwrite) are the plugin handler's responsibility; Core's job is the
 // shell. The selected categories default to the importer's full declared set.
 func (h *Handler) runImport(ctx context.Context, scope auth.Scope, req request) (JobInfo, error) {
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	importerID := trimmedVariable(req, "importerID")
 	if pluginID == "" || importerID == "" {
 		return JobInfo{}, clientError("pluginID and importerID are required")
@@ -441,7 +441,7 @@ func (h *Handler) scanEstimate(ctx context.Context, scope auth.Scope, req reques
 	switch {
 	case root != "":
 		roots = []string{root}
-		pluginID = trimmedVariable(req, "pluginID")
+		pluginID = pluginIDVariable(req)
 	case libraryID != "":
 		// Resolve an existing Library's roots, but only one the scope can see —
 		// the same visibility gate scanLibrary applies before touching

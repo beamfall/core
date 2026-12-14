@@ -23,8 +23,8 @@ import (
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/foreignimport/foreignimporttest"
 	"github.com/beamfall/core/internal/store/storetest"
+	archive "github.com/beamfall/plugin-archive"
 	books "github.com/beamfall/plugin-audiobook"
-	familyarchive "github.com/beamfall/plugin-familyarchive"
 	filmtv "github.com/beamfall/plugin-filmtv"
 	karaoke "github.com/beamfall/plugin-karaoke"
 	music "github.com/beamfall/plugin-music"
@@ -68,11 +68,11 @@ func assertExactPluginDependencyModules(t *testing.T, tags string, want []string
 
 func TestFirstPartyParserHooksHaveExactPluginIdentities(t *testing.T) {
 	want := map[string]reflect.Type{
-		books.PluginID:         reflect.TypeOf(audiobookScanParser{}),
-		familyarchive.PluginID: reflect.TypeOf(familyarchive.New()),
-		filmtv.PluginID:        reflect.TypeOf(filmtv.New()),
-		karaoke.PluginID:       reflect.TypeOf(karaoke.New()),
-		music.PluginID:         reflect.TypeOf(musicScanParser{}),
+		books.PluginID:   reflect.TypeOf(audiobookScanParser{}),
+		archive.PluginID: reflect.TypeOf(archive.New()),
+		filmtv.PluginID:  reflect.TypeOf(filmtv.New()),
+		karaoke.PluginID: reflect.TypeOf(karaoke.New()),
+		music.PluginID:   reflect.TypeOf(musicScanParser{}),
 	}
 	hooks := firstPartyHooks()
 	if len(hooks.Parsers) != len(want) {

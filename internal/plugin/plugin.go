@@ -18,6 +18,36 @@ import (
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+var legacyIDAliases = map[ID]ID{
+	"familyarchive": "archive",
+}
+
+// CanonicalID resolves a legacy plugin ID alias (such as "familyarchive" ->
+// "archive" from plugin-archive v0.2.0) to its canonical ID, returning id
+// unchanged when no alias applies.
+func CanonicalID(id ID) ID {
+	if canonical, ok := legacyIDAliases[id]; ok {
+		return canonical
+	}
+	return id
+}
+
+// IDAliases returns id plus any legacy aliases that map to it (and its
+// canonical ID if id is itself a legacy alias).
+func IDAliases(id ID) []ID {
+	canonical := CanonicalID(id)
+	out := []ID{canonical}
+	for legacy, target := range legacyIDAliases {
+		if target == canonical && legacy != canonical {
+			out = append(out, legacy)
+		}
+	}
+	if id != canonical && !slices.Contains(out, id) {
+		out = append(out, id)
+	}
+	return out
+}
+
 // ValidID reports whether id is a valid lowercase plugin identifier slug.
 func ValidID(id string) bool {
 	return id != "" && len(id) <= 128 && slugPattern.MatchString(id)
@@ -230,12 +260,27 @@ func newRegistryWithPaths(bundles []Bundle, pathFor func(ID) pluginLoadPath) (*R
 	return r, nil
 }
 
+func (r *Registry) resolveID(id ID) ID {
+	if r == nil {
+		return id
+	}
+	if _, ok := r.bundles[id]; ok {
+		return id
+	}
+	if canonical := CanonicalID(id); canonical != id {
+		if _, ok := r.bundles[canonical]; ok {
+			return canonical
+		}
+	}
+	return id
+}
+
 // Bundle returns an activated bundle by ID.
 func (r *Registry) Bundle(id ID) (Bundle, bool) {
 	if r == nil {
 		return Bundle{}, false
 	}
-	bundle, ok := r.bundles[id]
+	bundle, ok := r.bundles[r.resolveID(id)]
 	if !ok {
 		return Bundle{}, false
 	}
@@ -252,7 +297,7 @@ func (r *Registry) Standing(id ID) (PluginStanding, bool) {
 	if r == nil {
 		return PluginStanding{}, false
 	}
-	standing, ok := r.standing[id]
+	standing, ok := r.standing[r.resolveID(id)]
 	return standing, ok
 }
 
@@ -263,7 +308,7 @@ func (r *Registry) Builtin(id ID) bool {
 	if r == nil {
 		return false
 	}
-	return r.executable[id]
+	return r.executable[r.resolveID(id)]
 }
 
 // IsOfficialSigned reports whether an activated plugin has verified official
@@ -274,11 +319,12 @@ func (r *Registry) IsOfficialSigned(id ID) bool {
 	if r == nil {
 		return false
 	}
-	standing, ok := r.standing[id]
+	resolved := r.resolveID(id)
+	standing, ok := r.standing[resolved]
 	if !ok || standing.Provenance != ProvenanceFirstParty {
 		return false
 	}
-	return r.executable[id] || standing.TrustState == PluginTrusted
+	return r.executable[resolved] || standing.TrustState == PluginTrusted
 }
 
 func cloneBundle(bundle Bundle) (Bundle, error) {

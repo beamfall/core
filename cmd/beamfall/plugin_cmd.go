@@ -457,7 +457,7 @@ func pluginInstallCommand(ctx context.Context, args []string, stdout io.Writer) 
 	if fs.NArg() != 1 {
 		return errors.New("plugin ID argument is required")
 	}
-	pluginID := strings.TrimSpace(fs.Arg(0))
+	pluginID := string(plugin.CanonicalID(plugin.ID(strings.TrimSpace(fs.Arg(0)))))
 	mgr, err := openCLIAddonManager(dataDir)
 	if err != nil {
 		return err
@@ -527,7 +527,7 @@ func pluginRemoveCommand(args []string, stdout io.Writer) error {
 	if fs.NArg() != 1 {
 		return errors.New("plugin ID argument is required")
 	}
-	pluginID := strings.TrimSpace(fs.Arg(0))
+	pluginID := string(plugin.CanonicalID(plugin.ID(strings.TrimSpace(fs.Arg(0)))))
 	mgr, err := openCLIAddonManager(dataDir)
 	if err != nil {
 		return err
@@ -634,9 +634,10 @@ func pluginExportBuiltinCommand(args []string, stdout io.Writer) error {
 	if pluginID == "" || outPath == "" {
 		return errors.New("--id and --out are required")
 	}
+	canonicalID := string(plugin.CanonicalID(plugin.ID(pluginID)))
 	var selected *plugin.Bundle
 	for _, b := range firstPartyBundles() {
-		if string(b.ID) == pluginID {
+		if string(b.ID) == pluginID || string(b.ID) == canonicalID {
 			copyBundle := b
 			selected = &copyBundle
 			break

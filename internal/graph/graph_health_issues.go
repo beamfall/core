@@ -27,7 +27,7 @@ func (h *Handler) libraryHealthIssues(ctx context.Context, scope auth.Scope, req
 	if !kind.Valid() {
 		return LibraryHealthIssuePageInfo{}, clientError("invalid library health issue kind")
 	}
-	pluginID := trimmedVariable(req, "pluginID")
+	pluginID := pluginIDVariable(req)
 	if pluginID == "" {
 		return LibraryHealthIssuePageInfo{}, clientError("pluginID is required")
 	}

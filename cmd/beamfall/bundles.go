@@ -2,8 +2,8 @@ package main
 
 import (
 	"github.com/beamfall/core/internal/plugin"
+	archive "github.com/beamfall/plugin-archive"
 	audiobook "github.com/beamfall/plugin-audiobook"
-	familyarchive "github.com/beamfall/plugin-familyarchive"
 	filmtv "github.com/beamfall/plugin-filmtv"
 	karaoke "github.com/beamfall/plugin-karaoke"
 	music "github.com/beamfall/plugin-music"
@@ -23,7 +23,7 @@ func firstPartyBundles() []plugin.Bundle {
 		podcasts.Bundle(),
 		photos.Bundle(),
 		audiobook.Bundle(),
-		familyarchive.Bundle(),
+		archive.Bundle(),
 		karaoke.Bundle(),
 	}
 	return append(bundles, optionalFirstPartyBundles()...)

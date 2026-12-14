@@ -254,9 +254,10 @@ func (i *Inventory) StageRemove(id ID) error {
 	}
 	filtered := make([]InventoryEntry, 0, len(target.Entries))
 	removed := false
+	canonicalTarget := CanonicalID(id)
 	for _, entry := range target.Entries {
 		bundle, err := decodeInventoryBundle(entry.Artifact)
-		if err == nil && bundle.ID == id {
+		if err == nil && (bundle.ID == id || CanonicalID(bundle.ID) == canonicalTarget) {
 			removed = true
 			continue
 		}

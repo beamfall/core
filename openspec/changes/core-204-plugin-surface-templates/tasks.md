@@ -19,7 +19,7 @@
 
 ## 4. Plugin migrations
 
-- [ ] 4.1 Migrate Film & TV, Music, Podcasts, Photos, Audiobooks, Family Archive and Karaoke
+- [ ] 4.1 Migrate Film & TV, Music, Podcasts, Photos, Audiobooks, Archive and Karaoke
 - [ ] 4.2 Migrate Adult, Live TV and Requests before compiling/activating them in Core
 - [ ] 4.3 Bind Enrichment as a child provider rather than an independent Library surface
 - [ ] 4.4 Remove client branches on plugin IDs after parity and fallback tests pass

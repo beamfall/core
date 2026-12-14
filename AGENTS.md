@@ -2,7 +2,7 @@
 
 The Beamfall media server: a generic, domain-agnostic media platform written from scratch in Go,
 licensed under the GNU AGPL v3. Domain behavior (film and TV, music, podcasts, photos, audiobooks,
-family archives, karaoke) lives in plugins built on
+archives, karaoke) lives in plugins built on
 [`github.com/beamfall/plugin-sdk`](https://github.com/beamfall/plugin-sdk).
 
 > **This file is canonical.** `CLAUDE.md` is a symlink to it — edit `AGENTS.md`, never maintain a

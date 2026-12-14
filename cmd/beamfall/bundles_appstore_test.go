@@ -13,7 +13,7 @@ func TestAppStoreFirstPartyBundles(t *testing.T) {
 	for _, bundle := range bundles {
 		ids = append(ids, string(bundle.ID))
 	}
-	const wantIDs = "filmtv,music,podcasts,photos,audiobook,familyarchive,karaoke"
+	const wantIDs = "filmtv,music,podcasts,photos,audiobook,archive,karaoke"
 	if joined := strings.Join(ids, ","); joined != wantIDs {
 		t.Fatalf("App Store bundle IDs = %q, want exactly %q", joined, wantIDs)
 	}
@@ -62,9 +62,9 @@ func TestAppStoreHooksHaveBundledOwners(t *testing.T) {
 
 func TestAppStoreDependencyClosureHasExactCompiledModules(t *testing.T) {
 	assertExactPluginDependencyModules(t, "beamfall_appstore", []string{
+		"plugin-archive",
 		"plugin-audiobook",
 		"plugin-enrichment",
-		"plugin-familyarchive",
 		"plugin-filmtv",
 		"plugin-karaoke",
 		"plugin-music",

@@ -91,7 +91,7 @@
       "producer": "beamfall-plugin-sdk",
       "artifact": "https://github.com/beamfall/plugin-sdk/tree/v0.5.0/sdktest",
       "version": "0.5.0",
-      "consumers": ["filmtv", "music", "podcasts", "audiobook", "photos", "familyarchive", "beamfall"],
+      "consumers": ["filmtv", "music", "podcasts", "audiobook", "photos", "archive", "beamfall"],
       "conformanceTest": "sdktest.RunConformance",
       "knownDrift": []
     },

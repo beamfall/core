@@ -68,7 +68,8 @@ const PLUGIN_ICON_NAMES: Record<string, string> = {
   podcasts: "broadcast",
   photos: "camera",
   audiobook: "headphones",
-  familyarchive: "people",
+  archive: "people",
+  familyarchive: "people", // legacy upgrade alias
   karaoke: "mic",
 };
 

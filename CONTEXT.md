@@ -9,7 +9,7 @@ before using a term in code or docs.
 
 - [Core Platform entities](#core-platform-entities): Media · Media File · Edition · Extra · Library · Scanned Library · External Library · Custodial Library · Encrypted Library · Recovery Key · Sealed · Unsealed · Zero-Knowledge Backup · Folder · Tag · Marker · Skip-segment · Auto-skip · Skip-segment detection · Collection · Sub-collection · Saved Filter · Artwork Slot · Generated Asset · Entity · Entity Kind · Archetype
 - [Platform extension](#platform-extension): Compatibility Handshake · Client Contract · Compatibility Decision · Plugin · Plugin Use-Case Parity · Domain Plugin · Integration Plugin · Domain Hook Provider · Provider Group · Transcode Provider · External Library Provider · Intelligence Provider · Secret Custody Provider · Export Destination Provider · Observability Sink Provider · Integration Plugin Permission · Plugin Lifecycle Action · Plugin Update Source · Plugin Trust State · Plugin Provenance · Plugin Surface · Plugin Action Descriptor · Plugin Control Policy · Integration Worker Artifact · Integration Host API · Enrichment Plugin · Companion Plugin · Extension Point · Scraper · External ID · Navigation Manifest · Section · Layout · Motion Preview Surface · Source · Theme Token · Core Platform · Identification · Incoming Folder · Parse Hint
-- [Family Archive Plugin vocabulary](#family-archive-plugin-vocabulary): Family Archive Plugin · Event · Trip · Person · Place
+- [Archive Plugin vocabulary](#archive-plugin-vocabulary): Archive Plugin · Event · Trip · Person · Place
 - [Film & TV Plugin vocabulary](#film--tv-plugin-vocabulary): Film & TV Plugin · Show · Season · Film Series · Certification · Score · User Rating · Favorite · Organized · Person · Studio · Genre
 - [Music Plugin vocabulary](#music-plugin-vocabulary): Music Plugin · Beamfall Music · Artist · Album · Genre · Playlist · Play Queue · Station
 - [Podcast Plugin vocabulary](#podcast-plugin-vocabulary): Podcast Plugin · Podcast · Episode · Subscription vs Follow · Stream-first archive-always · Provisional vs Archived Episode · Discover Editions
@@ -27,9 +27,9 @@ Definitions moved to [`docs/glossary/core-platform-entities.md`](docs/glossary/c
 
 Definitions moved to [`docs/glossary/platform-extension.md`](docs/glossary/platform-extension.md). Open only named terms from that file.
 
-## Family Archive Plugin vocabulary
+## Archive Plugin vocabulary
 
-Definitions moved to [`docs/glossary/family-archive-plugin.md`](docs/glossary/family-archive-plugin.md). Open only named terms from that file.
+Definitions moved to [`docs/glossary/archive-plugin.md`](docs/glossary/archive-plugin.md). Open only named terms from that file.
 
 ## Film & TV Plugin vocabulary
 

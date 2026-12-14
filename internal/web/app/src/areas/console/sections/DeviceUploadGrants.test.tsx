@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.mocked(fetchLibraries).mockResolvedValue([
     {
       id: "lib-archive",
-      title: "Family Archive",
+      title: "Archive",
       pluginID: null,
       roots: ["/archive"],
       restricted: false,
@@ -82,7 +82,7 @@ describe("DeviceUploadGrants (CORE-4272)", () => {
     const row = (await screen.findByText("Alex’s Phone")).closest("tr")!;
     expect(within(row).getByText("ID …123456")).toBeInTheDocument();
     expect(within(row).getByText("Alex")).toBeInTheDocument();
-    expect(within(row).getByText("Family Archive")).toBeInTheDocument();
+    expect(within(row).getByText("Archive")).toBeInTheDocument();
 
     const times = row.querySelectorAll("time");
     expect(times).toHaveLength(2);

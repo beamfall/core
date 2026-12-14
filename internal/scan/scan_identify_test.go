@@ -122,9 +122,9 @@ func TestScanTriggersIdentificationAndPinSurvivesRescan(t *testing.T) {
 
 func TestRescanRetriesAutoIdentifyUntilTheItemIsIdentified(t *testing.T) {
 	root := t.TempDir()
-	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("family archive bytes"))
+	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("archive bytes"))
 	st := storetest.Open(t)
-	library, err := st.CreateLibrary(context.Background(), "Family Archive", false, "familyarchive", "profile-default")
+	library, err := st.CreateLibrary(context.Background(), "Archive", false, "archive", "profile-default")
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestRescanRetriesAutoIdentifyUntilTheItemIsIdentified(t *testing.T) {
 	identifier := &recordingIdentifier{}
 	scan := func() Result {
 		t.Helper()
-		result, err := Scan(context.Background(), st, nil, nil, map[string]FilenameParser{"familyarchive": familyArchiveParser{}}, nil, identifier, Request{
+		result, err := Scan(context.Background(), st, nil, nil, map[string]FilenameParser{"archive": archiveParser{}}, nil, identifier, Request{
 			LibraryID: library.ID,
 			Root:      root,
 		})
@@ -175,14 +175,14 @@ func TestRescanRetryRecoversEmbeddedSearchHints(t *testing.T) {
 	root := t.TempDir()
 	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("archive bytes"))
 	st := storetest.Open(t)
-	library, err := st.CreateLibrary(ctx, "Archive", false, "familyarchive", "profile-default")
+	library, err := st.CreateLibrary(ctx, "Archive", false, "archive", "profile-default")
 	if err != nil {
 		t.Fatal(err)
 	}
 	prober := poolProbeFunc(func(context.Context, string) (ffmpeg.Probe, error) {
 		return ffmpeg.Probe{HasVideo: true, DurationSeconds: 30, Tags: map[string]string{"collection_tag": "Summer"}}, nil
 	})
-	parsers := map[string]FilenameParser{"familyarchive": familyArchiveParser{}}
+	parsers := map[string]FilenameParser{"archive": archiveParser{}}
 	for _, wantUnchanged := range []bool{false, true} {
 		identifier := &searchHintIdentifier{}
 		result, err := Scan(ctx, st, prober, nil, parsers, nil, identifier, Request{LibraryID: library.ID, Root: root})
@@ -223,14 +223,14 @@ func TestRescanRetryScoresTheProbedTitle(t *testing.T) {
 	root := t.TempDir()
 	writeScanFile(t, root, "Concert/01 - Opening Light.mov", []byte("concert bytes"))
 	st := storetest.Open(t)
-	library, err := st.CreateLibrary(ctx, "Archive", false, "familyarchive", "profile-default")
+	library, err := st.CreateLibrary(ctx, "Archive", false, "archive", "profile-default")
 	if err != nil {
 		t.Fatal(err)
 	}
 	prober := poolProbeFunc(func(context.Context, string) (ffmpeg.Probe, error) {
 		return ffmpeg.Probe{HasVideo: true, DurationSeconds: 30, Tags: map[string]string{"title": "Opening Light (Live)", "collection_tag": "Concert"}}, nil
 	})
-	parsers := map[string]FilenameParser{"familyarchive": tagTitleParser{}}
+	parsers := map[string]FilenameParser{"archive": tagTitleParser{}}
 	for _, wantUnchanged := range []bool{false, true} {
 		identifier := &titleRecordingIdentifier{}
 		result, err := Scan(ctx, st, prober, nil, parsers, nil, identifier, Request{LibraryID: library.ID, Root: root})
@@ -254,16 +254,16 @@ func TestRescanRetryScoresTheProbedTitle(t *testing.T) {
 func TestRetryUnmatchedRescanRescoresQueuedItems(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("family archive bytes"))
+	writeScanFile(t, root, "Summer Picnic/clip01.mov", []byte("archive bytes"))
 	st := storetest.Open(t)
-	library, err := st.CreateLibrary(ctx, "Family Archive", false, "familyarchive", "profile-default")
+	library, err := st.CreateLibrary(ctx, "Archive", false, "archive", "profile-default")
 	if err != nil {
 		t.Fatal(err)
 	}
 	identifier := &recordingIdentifier{}
 	scan := func(retry bool) {
 		t.Helper()
-		if _, err := Scan(ctx, st, nil, nil, map[string]FilenameParser{"familyarchive": familyArchiveParser{}}, nil, identifier, Request{
+		if _, err := Scan(ctx, st, nil, nil, map[string]FilenameParser{"archive": archiveParser{}}, nil, identifier, Request{
 			LibraryID: library.ID, Root: root, RetryUnmatched: retry,
 		}); err != nil {
 			t.Fatalf("Scan(retry=%t): %v", retry, err)
@@ -274,7 +274,7 @@ func TestRetryUnmatchedRescanRescoresQueuedItems(t *testing.T) {
 		t.Fatalf("identifier calls after first scan = %d, want 1", identifier.calls)
 	}
 	if err := st.QueueUnmatched(ctx, store.UnmatchedItem{
-		MediaID: identifier.mediaID, PluginID: "familyarchive", ScraperID: "archive-search",
+		MediaID: identifier.mediaID, PluginID: "archive", ScraperID: "archive-search",
 		Confidence: 0.53, Threshold: 0.75, CandidateTitle: "Summer Picnic",
 	}); err != nil {
 		t.Fatal(err)
