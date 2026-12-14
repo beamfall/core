@@ -648,6 +648,9 @@ type hlsSession struct {
 	// encoderMaxFailedRuns.
 	failedRuns      int
 	transcodeFailed bool
+	// forceSoftware latches pure software fallback for the rest of the
+	// session once a hardware-accelerated live transcode fails unexpectedly.
+	forceSoftware atomic.Bool
 	// sourceEnd is an upper bound on where the source's media ends, known
 	// once an encoder hit end of input early or produced a segment with no
 	// media (a truncated file whose probed duration overstates it). It only
@@ -778,7 +781,14 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		rendition = rendition.WithComposedPicture(*h.picture)
 	}
 	if h.encodePolicy != nil {
-		rendition = rendition.WithEncodePolicy(*h.encodePolicy)
+		policy := *h.encodePolicy
+		if h.forceSoftware.Load() {
+			policy.SoftwareOnly = true
+		}
+		rendition = rendition.WithEncodePolicy(policy)
+	}
+	if h.forceSoftware.Load() {
+		rendition = rendition.ForceSoftware()
 	}
 	return rendition.WithAudioAdjust(h.adjust)
 }
@@ -2968,7 +2978,41 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 			slog.Error("live transcode keeps crashing or stalling without output; failing the session",
 				append(attrs, "failed_runs", encoderMaxFailedRuns)...)
 		}
+		if result.softwareFallback {
+			slog.Warn("hardware live transcode failed; falling back to software encode", attrs...)
+		}
 	}()
+}
+
+// rungUsesHardwareLocked reports whether a live transcode run for rung on
+// session uses hardware acceleration under the session's policy and transcoder.
+// Callers hold s.mu.
+func (s *Sessions) rungUsesHardwareLocked(session *hlsSession, rung Rung) bool {
+	if session == nil || session.forceSoftware.Load() || session.secure != nil || session.picture != nil {
+		return false
+	}
+	if rung.CopyVideo || rung.AudioOnly {
+		return false
+	}
+	source, ok := s.transcoder.(encodePolicySource)
+	if !ok {
+		return false
+	}
+	var policy ffmpeg.EncodePolicy
+	if session.encodePolicy != nil {
+		policy = *session.encodePolicy
+	} else {
+		policy = source.EncodePolicy()
+	}
+	if policy.SoftwareOnly {
+		return false
+	}
+	switch rung.Codec {
+	case "hevc", "av1":
+		return source.SupportsTranscodeCodecUnder(policy, rung.Codec)
+	default:
+		return !source.SoftwareH264Under(policy)
+	}
 }
 
 // settleStagedExit runs a staged run's final drain once its encoder exited,

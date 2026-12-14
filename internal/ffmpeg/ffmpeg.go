@@ -390,7 +390,7 @@ func (r *Runner) withQuality(rendition Rendition) Rendition {
 // Console's software-only policy gives every rendition none (CORE-2452).
 func (r *Runner) renditionHWAccel(rendition Rendition, policy EncodePolicy) HWAccel {
 	switch {
-	case policy.SoftwareOnly,
+	case policy.SoftwareOnly, rendition.forceSoftware,
 		rendition.VideoCodec == "hevc" && !r.hwHEVC,
 		rendition.VideoCodec == "av1" && !r.hwAV1:
 		return ""
@@ -421,6 +421,9 @@ func (r *Runner) launchRendition(ctx context.Context, rendition Rendition) Rendi
 	rendition = r.hardwareRendition(rendition)
 	if r.renditionPolicy(rendition).SoftwareOnly {
 		return rendition
+	}
+	if rendition.forceSoftware {
+		return rendition.ForceSoftware()
 	}
 	rendition = rendition.withToneMapAccel(selectRenditionToneMapBackend(ctx, rendition))
 	rendition = rendition.withDeviceDecode(selectRenditionDeviceDecode(ctx, rendition))
@@ -1773,6 +1776,9 @@ type Rendition struct {
 	// policy is the encode policy snapshot the rendition's session started
 	// under (WithEncodePolicy); nil takes the runner's current policy.
 	policy *EncodePolicy
+	// forceSoftware latches pure software encode/decode/tone-map after a
+	// live hardware run fails, overriding the session's policy and runner.
+	forceSoftware bool
 	// toneMapAccel is the accelerator the HDR→SDR transform itself runs on.
 	// It is NOT hwAccel: the encoder may be hardware while the tone-map is
 	// software (that is the shipped behaviour), and ADR-0075 Amendment
@@ -1933,6 +1939,31 @@ func (r Rendition) burnsSubtitle() (int, bool) {
 // BurnSubtitleIndex reports the selected subtitle burn-in stream, if any.
 func (r Rendition) BurnSubtitleIndex() (int, bool) {
 	return r.burnsSubtitle()
+}
+
+// ForceSoftware returns a copy that disables hardware encoding, hardware
+// tone-mapping and device decode so the encode runs in pure software even when
+// the runner or session policy enables hardware.
+func (r Rendition) ForceSoftware() Rendition {
+	r.forceSoftware = true
+	r.hwAccel = ""
+	r.hwLowPower = false
+	r.toneMapAccel = ""
+	r.deviceDecode = false
+	r.sdrDeviceDecode = false
+	return r
+}
+
+// SoftwareForced reports whether ForceSoftware disabled hardware acceleration
+// and device pipelines on this rendition.
+func (r Rendition) SoftwareForced() bool {
+	return r.forceSoftware
+}
+
+// HWAccel reports the hardware encoder accelerator currently selected on this
+// rendition, or "" when using software.
+func (r Rendition) HWAccel() HWAccel {
+	return r.hwAccel
 }
 
 func (r Rendition) withHWAccel(accel HWAccel) Rendition {

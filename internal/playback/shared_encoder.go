@@ -94,6 +94,7 @@ func (s *Sessions) sharedKeyFor(h *hlsSession, rung Rung) (sharedEncoderKey, boo
 		h264Only = h.encodePolicy.H264Only
 		quality = h.encodePolicy.Quality
 	}
+	swOnly = swOnly || h.forceSoftware.Load()
 	return sharedEncoderKey{
 		scopeKey:          scopeKey,
 		libraryID:         h.library,
@@ -257,6 +258,7 @@ func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSess
 	newL.frontier = oldL.frontier
 	newL.requestedFrontier = oldL.requestedFrontier
 	newL.started = oldL.started
+	newL.forceSoftware.Store(oldL.forceSoftware.Load())
 	newL.transcodeLease = oldL.transcodeLease
 	if newL.run != nil {
 		newL.run.session = newL
