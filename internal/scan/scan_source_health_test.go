@@ -95,7 +95,7 @@ func TestHandlerWithSourceHealth(t *testing.T) {
 	}
 
 	// 4. Recreate directory and advance clock past NextRetry -> inner called, tracker Healthy with LastSuccess set.
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	if err := os.MkdirAll(root, 0o750); err != nil {
 		t.Fatalf("MkdirAll root: %v", err)
 	}
 	now = secondNextRetry.Add(time.Second)
