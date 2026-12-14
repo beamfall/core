@@ -446,4 +446,9 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"PreviewManagedMediaMove":      {},
 	"FolderMetadata":               {},
 	"SetFolderMetadata":            {},
+	// Read-only visibility-filtered Station ranking & Smart Station signal queries.
+	"MediaEmbeddings":    {},
+	"MediaNumericFields": {},
+	"ProfilePlayedMedia": {},
+	"StationEngagement":  {},
 }
