@@ -2128,3 +2128,77 @@ describe("EntityPage child search", () => {
     expect(await screen.findByText("Child One")).toBeInTheDocument();
   });
 });
+
+describe("EntityPage two-pane master-detail browse", () => {
+  it("renders 2:3 posters, in-page filter toolbar, and live detail inspector for a Genre entity", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchEntity).mockResolvedValue({
+      id: "e1",
+      kind: "genre",
+      archetype: "category",
+      title: "Documentary",
+      fields: [],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      {
+        id: "m1",
+        kind: "media",
+        title: "First Doc",
+        year: 2022,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc1" },
+        engagement: { completed: true },
+      },
+      {
+        id: "m2",
+        kind: "media",
+        title: "Second Doc",
+        year: 2024,
+        mediaClass: "video",
+        artworkSlots: { poster: "/art/doc2" },
+      },
+    ]);
+
+    const { container } = renderEntity();
+    const grid = await screen.findByRole("list", { name: "In Documentary" });
+    expect(container.querySelector(".bf-children")).toBeNull();
+    expect(within(grid).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("searchbox", { name: "Filter items" })).toBeInTheDocument();
+
+    const inspector = screen.getByRole("complementary", { name: "Item details" });
+    expect(within(inspector).getByRole("heading", { name: "First Doc" })).toBeInTheDocument();
+
+    await user.click(within(grid).getByRole("link", { name: /Second Doc/ }));
+    expect(within(inspector).getByRole("heading", { name: "Second Doc" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "detail" })).toBeNull();
+  });
+
+  it("places Back inside the hero stage and orders Title, Overview, Facts, Actions like MediaDetailPage", async () => {
+    vi.mocked(fetchEntity).mockResolvedValue({
+      id: "e1",
+      kind: "person",
+      archetype: "person",
+      title: "Ada Lovelace",
+      artworkSlots: { poster: "/art/ada" },
+      fields: [
+        { name: "summary", type: "text", value: "Mathematician and writer.", label: { en: "Bio" } },
+        { name: "birth_place", type: "text", value: "London", label: { en: "Birthplace" } },
+      ],
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      { id: "m1", kind: "media", title: "Analytical Film", year: 2020, mediaClass: "video" },
+    ]);
+
+    const { container } = renderEntity();
+    const heading = await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+    const stage = container.querySelector(".bf-detail-stage");
+    expect(stage?.querySelector(":scope > .bf-detail-back")).not.toBeNull();
+
+    const bio = screen.getByText("Mathematician and writer.");
+    const facts = screen.getByText("London");
+    const play = screen.getByRole("button", { name: "Play Analytical Film" });
+    expect(heading.compareDocumentPosition(bio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bio.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(facts.compareDocumentPosition(play) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

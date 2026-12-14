@@ -19,6 +19,7 @@ import {
 } from "../lib/trackList";
 import { listsPlaysAlone, playQueueOf } from "../lib/watchQueue";
 import { ContainerChildren } from "./ContainerChildren";
+import { EntityMasterDetailBrowse, usesMasterDetailBrowse } from "./EntityMasterDetailBrowse";
 import { MediaItemCard } from "./MediaItemCard";
 import { ContainerTracks, TrackList } from "./TrackList";
 import type { ListingRows } from "./useListingRows";
@@ -72,6 +73,8 @@ export function EntityMediaBrowse({
   // as a filmography, anything else in the server's order, one queue per card.
   // A rolled-up list keeps its container cards (CORE-3058).
   if (listsPlaysAlone(items)) {
+    if (usesMasterDetailBrowse(entity, items) && !(rows && isAudioListing(items, rows)))
+      return <EntityMasterDetailBrowse entity={entity} items={items} label={label} />;
     if (entity?.archetype === "person") return <PosterGrid items={items} byYear />;
     if (items.some((item) => item.kind === "entity"))
       return <PosterGrid items={items} label={label} />;
@@ -81,6 +84,8 @@ export function EntityMediaBrowse({
   if (tracks) return <ContainerTracks tracks={tracks} />;
   if (entity && rows && entity.archetype === "person" && isAudioListing(items, rows))
     return <PersonListening entity={entity} items={items} rows={rows} />;
+  if (usesMasterDetailBrowse(entity, items))
+    return <EntityMasterDetailBrowse entity={entity} items={items} label={label} />;
   if (entity?.archetype === "person") return <PosterGrid items={items} byYear />;
   // A rolled-up list stands its containers' Media in as container cards
   // (CORE-3058), which open their Entity page rather than play.

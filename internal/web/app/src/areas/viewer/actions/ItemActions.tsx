@@ -191,7 +191,7 @@ function HideButton({ target, title }: { target: ItemTarget; title: string }) {
     <>
       <button
         type="button"
-        className="bf-item-action"
+        className="bf-item-action bf-item-action-ghost"
         aria-pressed={hidden ?? false}
         disabled={pending || hidden === null}
         onClick={() => void toggle()}

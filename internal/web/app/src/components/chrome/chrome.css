@@ -4771,6 +4771,22 @@ main:has(> .bf-player-stage.is-chrome-hidden) > .bf-player-bar {
   color: var(--text-muted);
 }
 
+.bf-item-action.bf-item-action-ghost {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.bf-item-action.bf-item-action-ghost:hover:not(:disabled),
+.bf-item-action.bf-item-action-ghost[aria-pressed="true"] {
+  color: var(--text-primary);
+  border-color: transparent;
+  background: var(--control-bg-hover);
+}
+
 .bf-item-action svg,
 .bf-item-star svg {
   width: 16px;

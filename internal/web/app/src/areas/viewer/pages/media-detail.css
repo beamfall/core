@@ -740,7 +740,9 @@
 }
 
 /* The Profile's own controls: present, quieter than playback. */
-[data-register="viewer"] .bf-detail-item-actions .bf-item-action:not(.bf-item-action-icon) {
+[data-register="viewer"]
+  .bf-detail-item-actions
+  .bf-item-action:not(.bf-item-action-icon, .bf-item-action-ghost) {
   min-height: 36px;
   padding: 0 12px;
   border-color: var(--border-control);
