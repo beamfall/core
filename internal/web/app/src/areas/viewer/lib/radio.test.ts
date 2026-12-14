@@ -3,10 +3,19 @@ import { ApiError, graphql, setIdentityEpochSignal } from "@/lib/api";
 import { playOrder } from "../player/nowPlaying";
 import {
   activeRadio,
+  deleteSavedStation,
+  fetchSavedStations,
+  keepDiscoveryTrack,
   libraryOffersStations,
   radioNeedsTopUp,
+  recordEarlySkip,
+  saveStation,
+  saveStationPlaylist,
+  serializeTuning,
   startRadio,
+  steerActiveRadio,
   stopRadio,
+  swapDiscoveryTrack,
   topUpRadio,
 } from "./radio";
 
@@ -444,13 +453,13 @@ describe("startRadio refusal detection", () => {
 });
 
 describe("radioNeedsTopUp", () => {
-  const rows = queued(...Array.from({ length: 12 }, (_, i) => `m${i}`));
+  const rows = queued(...Array.from({ length: 16 }, (_, i) => `m${i}`));
   const always = () => true;
   const inOrder = { shuffle: false, seed: 0, anchor: "" };
 
-  it("counts the playable items after the current one in server order", () => {
-    expect(radioNeedsTopUp(rows, "m6", inOrder, always)).toBe(false);
-    expect(radioNeedsTopUp(rows, "m7", inOrder, always)).toBe(true);
+  it("counts the playable items after the current one in server order (< 10 triggers)", () => {
+    expect(radioNeedsTopUp(rows, "m5", inOrder, always)).toBe(false);
+    expect(radioNeedsTopUp(rows, "m6", inOrder, always)).toBe(true);
     expect(radioNeedsTopUp(rows, "m1", inOrder, (row) => row.id < "m3")).toBe(true);
     expect(radioNeedsTopUp(rows, "gone", inOrder, always)).toBe(false);
   });
@@ -465,7 +474,7 @@ describe("radioNeedsTopUp", () => {
     for (let seed = 1; seed < 100 && !picked; seed++) {
       const modes = { shuffle: true, seed, anchor: "m0" };
       const second = playOrder(rows, { ...modes, repeat: "off" })[1]!.id;
-      if (serverIndex(second) >= 8) picked = { modes, id: second };
+      if (serverIndex(second) >= 12) picked = { modes, id: second };
     }
     if (!picked) throw new Error("no seed shuffles a late item early");
     const order = playOrder(rows, { ...picked.modes, repeat: "off" }).map((row) => row.id);
@@ -497,5 +506,117 @@ describe("libraryOffersStations (CORE-3115)", () => {
     expect(libraryOffersStations(manifest, plugins, undefined)).toBe(false);
     expect(libraryOffersStations(manifest, [], "lib-stations")).toBe(false);
     expect(libraryOffersStations(null, plugins, "lib-stations")).toBe(false);
+  });
+});
+
+describe("Smart Radio tuning, live steering, early skips, and saved stations", () => {
+  it("serializes Live Vibe Tuner, multi-seed, Sonic Adventure, and Guest DJ tuning cleanly", () => {
+    expect(serializeTuning({})).toBe("");
+    expect(
+      serializeTuning({ familiarity: "balanced", energy: "balanced", spread: "balanced" }),
+    ).toBe("");
+    const encoded = JSON.parse(
+      serializeTuning({
+        familiarity: "discovery",
+        energy: "energetic",
+        spread: "wild",
+        extraSeeds: [
+          { kind: "entity", id: "e1" },
+          { kind: "entity", id: "e2" },
+          { kind: "entity", id: "e3" },
+          { kind: "entity", id: "e4" },
+        ],
+        destinationSeed: { kind: "media", id: "dest-1" },
+        guestDJ: "twofer",
+        shuffleMode: "discovery",
+      }),
+    );
+    expect(encoded.extraSeeds).toHaveLength(3);
+    expect(encoded.destinationSeed).toEqual({ kind: "media", id: "dest-1" });
+    expect(encoded.guestDJ).toBe("twofer");
+    expect(encoded.shuffleMode).toBe("discovery");
+  });
+
+  it("steers upcoming tracks without interrupting current playback and records <20s early skips", async () => {
+    const station = await started("a", "b", "c");
+    expect(activeRadio("p1")).toBe(station);
+    vi.mocked(graphql)
+      .mockResolvedValueOnce({
+        stationGenerate: {
+          candidates: candidates("d", "e", "f"),
+          explanation: "",
+        },
+      })
+      .mockResolvedValueOnce({ queueRemove: { id: "b" } })
+      .mockResolvedValueOnce({ queueRemove: { id: "c" } })
+      .mockResolvedValueOnce({ queueAddMany: { currentEntryID: "entry-a" } });
+
+    const ok = await steerActiveRadio(
+      station,
+      { energy: "chill", preferMediaIDs: ["a"] },
+      ["b", "c"],
+      "a",
+    );
+    expect(ok).toBe(true);
+    expect(activeRadio("p1")?.tuning?.energy).toBe("chill");
+    expect(activeRadio("p1")?.reasons).toMatchObject({ d: "Why d", e: "Why e" });
+
+    // Early skip >= 20s does not trigger negative signal; < 20s does.
+    expect(await recordEarlySkip(activeRadio("p1")!, "a", 25, ["d"], "a")).toBe(false);
+
+    vi.mocked(graphql)
+      .mockResolvedValueOnce({
+        stationGenerate: { candidates: candidates("g", "h"), explanation: "" },
+      })
+      .mockResolvedValueOnce({ queueRemove: { id: "d" } })
+      .mockResolvedValueOnce({ queueAddMany: { currentEntryID: "entry-a" } });
+    expect(await recordEarlySkip(activeRadio("p1")!, "x", 8, ["d"], "a")).toBe(true);
+    expect(activeRadio("p1")?.tuning?.earlySkipMediaIDs).toContain("x");
+
+    keepDiscoveryTrack(activeRadio("p1")!, "g");
+    expect(activeRadio("p1")?.tuning?.preferMediaIDs).toContain("g");
+
+    vi.mocked(graphql)
+      .mockResolvedValueOnce({
+        stationGenerate: { candidates: candidates("i", "j"), explanation: "" },
+      })
+      .mockResolvedValueOnce({ queueRemove: { id: "g" } })
+      .mockResolvedValueOnce({ queueAddMany: { currentEntryID: "entry-a" } });
+    expect(await swapDiscoveryTrack(activeRadio("p1")!, "h", ["g"], "a")).toBe(true);
+    expect(activeRadio("p1")?.tuning?.avoidMediaIDs).toContain("h");
+  });
+
+  it("saves stations, deletes stations, and materializes a station as a playlist", async () => {
+    vi.mocked(graphql)
+      .mockResolvedValueOnce({
+        stationSave: {
+          id: "st-1",
+          profileID: "p1",
+          libraryID: "lib-1",
+          name: "Night Mix",
+          seedJSON: '{"kind":"preset","id":"time-of-day"}',
+          rulesJSON: "{}",
+          tuningJSON: '{"energy":"chill"}',
+        },
+      })
+      .mockResolvedValueOnce({
+        stations: [{ id: "st-1", profileID: "p1", libraryID: "lib-1", name: "Night Mix" }],
+      })
+      .mockResolvedValueOnce({ stationDelete: { id: "st-1" } })
+      .mockResolvedValueOnce({ createCollection: { id: "col-9", name: "My Mix" } })
+      .mockResolvedValueOnce({ addCollectionMedia: { id: "col-9", memberCount: 2 } });
+
+    const saved = await saveStation({
+      libraryID: "lib-1",
+      name: "Night Mix",
+      seedKind: "preset",
+      seedID: "time-of-day",
+      tuning: { energy: "chill" },
+    });
+    expect(saved.id).toBe("st-1");
+    expect(await fetchSavedStations("lib-1")).toHaveLength(1);
+    await deleteSavedStation("st-1");
+    const colID = await saveStationPlaylist("lib-1", "My Mix", ["m1", "m2", "m1"]);
+    expect(colID).toBe("col-9");
   });
 });

@@ -38,6 +38,9 @@ import (
 // materializes a bounded rolling window (ADR-0098 §Stations).
 const stationWindowSize = 50
 
+// stationMaxExtraSeeds bounds how many extra seeds can be blended with the primary seed.
+const stationMaxExtraSeeds = 3
+
 // stationSeedKinds is the closed set of seed kinds (ADR-0098 §Stations: Track,
 // Artist, Album, Genre, or Collection). Track is a Media id; Artist/Album/Genre
 // are Music Plugin Entity ids; Collection is a Collection id. The names are
@@ -45,9 +48,10 @@ const stationWindowSize = 50
 // spellings of a Media and an Entity seed, so a client never has to name a
 // plugin's Entity kind (CORE-2772). "sonic" (CORE-3074) is a Media id whose
 // Station is the Media that sound most like it, in similarity order.
+// "preset" resolves one of the zero-setup Auto-Curated Smart Stations.
 var stationSeedKinds = map[string]bool{
 	"track": true, "artist": true, "album": true, "genre": true, "collection": true,
-	"media": true, "entity": true, "sonic": true,
+	"media": true, "entity": true, "sonic": true, "preset": true,
 }
 
 // stationSonicPool is how many similar Media a sonic seed reads before the
@@ -58,6 +62,12 @@ const stationSonicPool = store.MaxSimilarMediaLimit
 type stationSeed struct {
 	kind string
 	id   string
+}
+
+// stationSeedRef is a JSON-encoded seed reference for extraSeeds and destinationSeed.
+type stationSeedRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
 }
 
 // StationCandidate is the wire shape for one generated Station item. It is a
@@ -83,11 +93,14 @@ type StationGenerateResult struct {
 }
 
 // generateStation runs the generator: subtract Sealed/non-music Libraries, then
-// collect → hard-filter → rank → window. It is the single code path both
-// stationGenerate (preview) and stationStart (materialize) consume, so a
-// previewed window and a started window are produced identically. rules and
-// tuning are the parsed (executing) Source filter and ranking hints.
+// collect -> hard-filter -> rank/sequence -> window. It is the single code path
+// both stationGenerate (preview) and stationStart (materialize) consume, so a
+// previewed window and a started window are produced identically.
 func (h *Handler) generateStation(ctx context.Context, scope auth.Scope, seed stationSeed, rules stationRules, tuning stationTuning, rankSeed uint64) ([]StationCandidate, string, error) {
+	return h.generateStationAt(ctx, scope, seed, rules, tuning, rankSeed, time.Now().UTC())
+}
+
+func (h *Handler) generateStationAt(ctx context.Context, scope auth.Scope, seed stationSeed, rules stationRules, tuning stationTuning, rankSeed uint64, now time.Time) ([]StationCandidate, string, error) {
 	locale := l10n.FromContext(ctx)
 	// 1. Sealed + non-music subtraction FIRST: build a filter scoped
 	//    to the caller's visible, music-plugin, NON-Sealed Libraries only.
@@ -95,55 +108,72 @@ func (h *Handler) generateStation(ctx context.Context, scope auth.Scope, seed st
 	if err != nil {
 		return nil, "", err
 	}
+	if rules.LibraryID != "" {
+		targetLib := store.LibraryID(strings.TrimSpace(rules.LibraryID))
+		if !slices.Contains(filter.AllowedIDs, targetLib) {
+			return []StationCandidate{}, stationScarcityExplanation(locale, 0), nil
+		}
+		filter.AllowedIDs = []store.LibraryID{targetLib}
+	}
 	if len(filter.AllowedIDs) == 0 {
 		// No music Library is currently both visible and unsealed — the Station
 		// has no candidate space. Empty window, scarcity explanation; reveals no
 		// Library name.
 		return []StationCandidate{}, stationScarcityExplanation(locale, 0), nil
 	}
-	// 2. Collect candidates for the seed through reveal-filtered store reads,
-	//    each constrained to the sealed-free music filter: the seed's own Media,
-	//    then Media sharing an Entity with them (CORE-2772). Candidates are full
-	//    Media rows so the hard filter + ranking can read real fields.
-	//    Media already queued are left out when the rules ask, before any
-	//    sampling, so each top-up reaches past the last one.
+
+	// 2. Collect candidates for the seed (plus up to 3 extraSeeds and optional
+	//    destinationSeed for Sonic Adventure) through reveal-filtered store reads,
+	//    each constrained to the sealed-free music filter.
 	queued, err := h.stationQueued(ctx, scope, filter, rules)
 	if err != nil {
 		return nil, "", err
 	}
-	pool, err := h.collectStationCandidates(ctx, scope, filter, seed, rules, queued, rankSeed)
+	for _, id := range rules.ExcludeMediaIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			queued[store.MediaID(trimmed)] = true
+		}
+	}
+	pool, destMediaIDs, err := h.collectStationPool(ctx, scope, filter, seed, rules, tuning, queued, rankSeed, now)
 	if err != nil {
 		return nil, "", err
 	}
+
 	// 3. Hard Source filters BEFORE ranking. rules.admits is the hard
 	//    predicate: an item it rejects is removed from the candidate set here, so
-	//    it can never appear in the window or an explanation. (The SEALED / HIDDEN
-	//    / RESTRICTED / non-music suppression is an additional hard filter already
-	//    enforced upstream by sealedFreeStationFilter + the per-read LibraryFilter.)
+	//    it can never appear in the window or an explanation.
 	candidates := make([]store.Media, 0, len(pool.candidates))
 	for _, m := range pool.candidates {
 		if !queued[m.ID] && rules.admits(m, pool.links[m.ID]) {
 			candidates = append(candidates, m)
 		}
 	}
-	// 4. Rank: deterministic given rankSeed (debug reproducibility). A track
-	//    seed leads, tuning hints bias the order, similarity orders the rest.
-	//    Tuning is RANKING-ONLY — it reorders the post-filter set and can never
-	//    admit an item rule.admits already rejected.
+
+	// 4. Score & sequence: deterministic given rankSeed. Tuning is
+	//    RANKING-ONLY — it reorders the post-filter set and can never admit an
+	//    item rules.admits already rejected.
 	played := h.stationPlayed(ctx, scope, filter, candidates)
 	scored := scoreStationCandidates(pool, candidates, played, rankSeed)
-	rankStationCandidates(scored, tuning)
+	if pool.seed.kind == "sonic" && !tuning.hasExtendedDJ() {
+		rankStationCandidates(scored, tuning)
+	} else {
+		sig := h.loadStationSignals(ctx, scope, filter, pool, candidates, tuning, destMediaIDs, now)
+		applyStationDJTuning(scored, pool, sig, tuning)
+		scored = orderStationCandidates(scored, pool, sig, tuning, rankSeed)
+	}
+
 	// 5. Rolling window.
 	if len(scored) > stationWindowSize {
 		scored = scored[:stationWindowSize]
 	}
 	out := make([]StationCandidate, len(scored))
 	for i, c := range scored {
+		reason := c.reason.withFallbackPreset(pool, c.item)
 		out[i] = StationCandidate{
 			MediaID:     string(c.item.ID),
 			LibraryID:   string(c.item.LibraryID),
 			Title:       c.item.Title,
-			Explanation: c.reason.text(locale),
+			Explanation: reason.text(locale),
 		}
 	}
 	return out, stationScarcityExplanation(locale, len(out)), nil
@@ -171,9 +201,7 @@ func (h *Handler) stationQueued(ctx context.Context, scope auth.Scope, filter st
 // This single chokepoint enforces three ADR-0098 constraints at once: Stations
 // never cross ineligible Libraries; Sealed Library IDs are subtracted before
 // candidate collection; and hidden / restricted-unrevealed Libraries are already
-// excluded because the enumeration runs through scope.LibraryFilter(). When the
-// libEncrypt seam is absent (no encrypted-library key model wired) no Library is
-// Sealed, so only the station-capable plugin filter applies.
+// excluded because the enumeration runs through scope.LibraryFilter().
 func (h *Handler) sealedFreeStationFilter(ctx context.Context, scope auth.Scope) (store.LibraryFilter, error) {
 	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
 	if err != nil {
@@ -193,11 +221,6 @@ func (h *Handler) sealedFreeStationFilter(ctx context.Context, scope auth.Scope)
 		}
 		allowed = append(allowed, lib.ID)
 	}
-	// AllLibraries is deliberately false: the Station only ever sees the explicit
-	// sealed-free music set, never the AllLibraries sentinel. Certification bounds
-	// from the caller's scope are preserved and enforced as playback enforces
-	// them: a locked item is never picked, and an item the managed Profile was
-	// granted is (CORE-2772).
 	return store.LibraryFilter{
 		AllowedIDs:      allowed,
 		AllLibraries:    false,
@@ -205,110 +228,293 @@ func (h *Handler) sealedFreeStationFilter(ctx context.Context, scope auth.Scope)
 		Certification:   scope.Certification,
 		GrantedMediaIDs: scope.GrantedMediaIDs,
 		PlaybackGate:    true,
-		// A Collection seed resolves through the same share rules as every
-		// other Collection read (CORE-2992 owner, CORE-2988 shares).
 		ViewerProfileID: scope.ProfileID,
 		SharedScreen:    scope.IsPlayerBound() || scope.AmbientPosture,
 		PersonalScreen:  scope.AmbientPosture && !scope.IsPlayerBound(),
 	}, nil
 }
 
-// Similarity bounds (CORE-2772). The generator reads only catalog data the
-// store already holds — Entity links (credits, containers, categories), release
-// year and the acting Profile's play history. Audio similarity is the separate
-// sonic-mixes work and never happens here.
+// Similarity bounds (CORE-2772).
 const (
-	// stationSeedMediaCap bounds how many of a large seed's Media (a genre
-	// with thousands of items) feed the seed profile.
-	stationSeedMediaCap = 200
-	// stationExpandEntities is how many of the seed profile's strongest
-	// Entities are expanded into candidates.
-	stationExpandEntities = 12
-	// stationPerEntityCap bounds how many Media one expanded Entity adds.
-	stationPerEntityCap = 100
-	// stationEntityReadPage is the Source's largest page; stationEntityReadCap
-	// bounds how many of one Entity's matching Media are kept before sampling,
-	// and stationEntityScanCap how many are read to find them.
-	stationEntityReadPage = 200
-	stationEntityReadCap  = 2000
-	stationEntityScanCap  = 50000
-	// stationSeedEntityWeight keeps an Entity seed at the top of its own
-	// profile, so its Media are always expanded and ranked strongly.
+	stationSeedMediaCap     = 200
+	stationExpandEntities   = 12
+	stationPerEntityCap     = 100
+	stationEntityReadPage   = 200
+	stationEntityReadCap    = 2000
+	stationEntityScanCap    = 50000
 	stationSeedEntityWeight = 10
 )
 
 // stationPool is the collected candidate space plus the seed profile the
 // ranker scores it against.
 type stationPool struct {
-	seed       stationSeed
-	seedMedia  map[store.MediaID]bool
-	seedEntity store.EntityID
-	// profile weighs each Entity linked to the seed's Media by archetype.
-	profile    map[store.EntityID]float64
-	archetypes map[store.EntityID]string
-	seedYear   int
-	candidates []store.Media
-	links      map[store.MediaID][]store.MediaEntityLink
+	seed              stationSeed
+	seedMedia         map[store.MediaID]bool
+	seedEntity        store.EntityID
+	profile           map[store.EntityID]float64
+	archetypes        map[store.EntityID]string
+	seedYear          int
+	candidates        []store.Media
+	links             map[store.MediaID][]store.MediaEntityLink
+	presetKind        string
+	presetSlot        string
+	presetPriority    map[store.MediaID]float64
+	neighborhoodTitle string
 }
 
-// collectStationCandidates gathers candidate Media (full rows, so the hard
-// filter + ranking can read real fields) for the seed: the seed's own Media,
-// then Media sharing the seed profile's strongest Entities, plus Media of any
-// Entity a rule requires. Every id is resolved through the sealed-free music
-// filter so no Sealed/hidden/non-music Media can enter the pool. Duplicate ids
-// are collapsed keeping first appearance.
-func (h *Handler) collectStationCandidates(ctx context.Context, scope auth.Scope, filter store.LibraryFilter, seed stationSeed, rules stationRules, queued map[store.MediaID]bool, rankSeed uint64) (stationPool, error) {
-	pool := stationPool{seed: seed, seedMedia: map[store.MediaID]bool{}, profile: map[store.EntityID]float64{}, archetypes: map[store.EntityID]string{}}
-	if seed.kind == "sonic" {
-		return h.collectSonicStationCandidates(ctx, filter, pool)
+func newStationPool(seed stationSeed) stationPool {
+	return stationPool{
+		seed:           seed,
+		seedMedia:      map[store.MediaID]bool{},
+		profile:        map[store.EntityID]float64{},
+		archetypes:     map[store.EntityID]string{},
+		presetPriority: map[store.MediaID]float64{},
 	}
+}
+
+func (h *Handler) collectStationPool(
+	ctx context.Context,
+	scope auth.Scope,
+	filter store.LibraryFilter,
+	seed stationSeed,
+	rules stationRules,
+	tuning stationTuning,
+	queued map[store.MediaID]bool,
+	rankSeed uint64,
+	now time.Time,
+) (stationPool, []store.MediaID, error) {
+	if seed.kind == "preset" {
+		pool, err := h.collectPresetStationCandidates(ctx, scope, filter, seed, rules, tuning, queued, rankSeed, now)
+		if err != nil {
+			return pool, nil, err
+		}
+		return h.mergeSupplementalSeeds(ctx, scope, filter, pool, rules, tuning, queued, rankSeed)
+	}
+	pool, err := h.collectStationCandidates(ctx, scope, filter, seed, rules, queued, rankSeed)
+	if err != nil {
+		return pool, nil, err
+	}
+	return h.mergeSupplementalSeeds(ctx, scope, filter, pool, rules, tuning, queued, rankSeed)
+}
+
+func (h *Handler) mergeSupplementalSeeds(
+	ctx context.Context,
+	scope auth.Scope,
+	filter store.LibraryFilter,
+	pool stationPool,
+	rules stationRules,
+	tuning stationTuning,
+	queued map[store.MediaID]bool,
+	rankSeed uint64,
+) (stationPool, []store.MediaID, error) {
+	var extraIDs []store.MediaID
+	extraCount := 0
+	for _, ref := range tuning.ExtraSeeds {
+		if extraCount >= stationMaxExtraSeeds {
+			break
+		}
+		parsed := stationSeed{
+			kind: strings.ToLower(strings.TrimSpace(ref.Kind)),
+			id:   strings.TrimSpace(ref.ID),
+		}
+		if parsed.kind == "" || parsed.id == "" || !stationSeedKinds[parsed.kind] || parsed.kind == "preset" {
+			continue
+		}
+		if parsed.kind == pool.seed.kind && parsed.id == pool.seed.id {
+			continue
+		}
+		seedMedia, seedEntity, err := h.resolveSeedMediaIDs(ctx, scope, filter, parsed)
+		if err != nil || len(seedMedia) == 0 {
+			continue
+		}
+		extraCount++
+		if seedEntity != "" {
+			pool.profile[seedEntity] += stationSeedEntityWeight * 0.75
+		}
+		seedMedia = sampleStationIDs(seedMedia, stationSeedMediaCap/2, rankSeed^uint64(extraCount))
+		extraIDs = append(extraIDs, seedMedia...)
+	}
+
+	var destMediaIDs []store.MediaID
+	if tuning.DestinationSeed != nil {
+		dest := stationSeed{
+			kind: strings.ToLower(strings.TrimSpace(tuning.DestinationSeed.Kind)),
+			id:   strings.TrimSpace(tuning.DestinationSeed.ID),
+		}
+		if dest.kind != "" && dest.id != "" && stationSeedKinds[dest.kind] && dest.kind != "preset" {
+			ids, destEnt, err := h.resolveSeedMediaIDs(ctx, scope, filter, dest)
+			if err == nil && len(ids) > 0 {
+				destMediaIDs = sampleStationIDs(ids, 20, rankSeed^0x55aa)
+				extraIDs = append(extraIDs, destMediaIDs...)
+				if destEnt != "" {
+					if items, err := h.stationEntityMedia(ctx, scope, filter, destEnt, func(it store.SourceItem) bool {
+						return !queued[it.ID] && rules.admitsFields(it.Year, it.DurationSeconds)
+					}); err == nil {
+						for i, it := range items {
+							if i >= stationPerEntityCap/2 {
+								break
+							}
+							extraIDs = append(extraIDs, it.ID)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(extraIDs) == 0 && (!tuning.hasExtendedDJ() || pool.seed.kind != "sonic") {
+		return pool, destMediaIDs, nil
+	}
+
+	// Blend sonic neighbors from all active seeds + destination for smooth bridges.
+	var sonicSeeds []store.MediaID
+	for id := range pool.seedMedia {
+		sonicSeeds = append(sonicSeeds, id)
+	}
+	sonicSeeds = append(sonicSeeds, extraIDs...)
+	if len(sonicSeeds) > 0 && len(sonicSeeds) <= store.MaxSimilarMediaSeeds {
+		if similar, err := h.store.SimilarMedia(ctx, filter, store.SonicEmbeddingKind, sonicSeeds, stationSonicPool); err == nil {
+			for _, r := range similar {
+				extraIDs = append(extraIDs, r.MediaID)
+			}
+		}
+	}
+
+	// Expand entity neighbors for extra seeds as well.
+	if len(extraIDs) > 0 {
+		extraLinks, err := h.store.MediaEntityLinks(ctx, extraIDs)
+		if err == nil {
+			archetypeOf := h.stationArchetypeLookup(ctx)
+			extraProfile := map[store.EntityID]float64{}
+			for _, id := range extraIDs {
+				for _, link := range extraLinks[id] {
+					arch := archetypeOf(link.LibraryID, link.Kind)
+					pool.archetypes[link.EntityID] = arch
+					w := stationArchetypeWeight(arch)
+					extraProfile[link.EntityID] += w
+					pool.profile[link.EntityID] += w * 0.75
+				}
+			}
+			for _, entID := range strongestStationEntities(extraProfile, 6) {
+				items, err := h.stationEntityMedia(ctx, scope, filter, entID, func(it store.SourceItem) bool {
+					return !queued[it.ID] && rules.admitsFields(it.Year, it.DurationSeconds)
+				})
+				if err != nil {
+					continue
+				}
+				rel := make([]store.MediaID, 0, len(items))
+				for _, it := range items {
+					rel = append(rel, it.ID)
+				}
+				extraIDs = append(extraIDs, sampleStationIDs(rel, stationPerEntityCap/2, rankSeed)...)
+			}
+		}
+	}
+
+	if len(extraIDs) == 0 {
+		return pool, destMediaIDs, nil
+	}
+	visible, err := h.store.MediaByIDs(ctx, extraIDs, filter)
+	if err != nil {
+		return pool, destMediaIDs, err
+	}
+	seen := make(map[store.MediaID]bool, len(pool.candidates)+len(extraIDs))
+	for _, m := range pool.candidates {
+		seen[m.ID] = true
+	}
+	var added []store.MediaID
+	for _, id := range extraIDs {
+		if seen[id] {
+			continue
+		}
+		if m, ok := visible[id]; ok {
+			seen[id] = true
+			pool.candidates = append(pool.candidates, m)
+			added = append(added, id)
+		}
+	}
+	if len(added) > 0 {
+		if moreLinks, err := h.store.MediaEntityLinks(ctx, added); err == nil {
+			if pool.links == nil {
+				pool.links = map[store.MediaID][]store.MediaEntityLink{}
+			}
+			archetypeOf := h.stationArchetypeLookup(ctx)
+			for id, links := range moreLinks {
+				pool.links[id] = links
+				for _, link := range links {
+					if _, ok := pool.archetypes[link.EntityID]; !ok {
+						pool.archetypes[link.EntityID] = archetypeOf(link.LibraryID, link.Kind)
+					}
+				}
+			}
+		}
+	}
+	return pool, destMediaIDs, nil
+}
+
+func (h *Handler) resolveSeedMediaIDs(ctx context.Context, scope auth.Scope, filter store.LibraryFilter, seed stationSeed) ([]store.MediaID, store.EntityID, error) {
 	var seedIDs []store.MediaID
 	switch seed.kind {
-	case "track", "media":
-		// Resolve the seed itself through the sealed-free music filter: a seed
-		// Media outside that scope is "unknown" — never an oracle for a hidden/
-		// sealed/non-music id.
+	case "track", "media", "sonic":
 		media, err := h.store.Media(ctx, store.MediaID(seed.id), filter)
 		if err != nil {
-			return pool, clientError("unknown station seed")
+			return nil, "", clientError("unknown station seed")
 		}
 		seedIDs = append(seedIDs, media.ID)
+		return seedIDs, "", nil
 	case "artist", "album", "genre", "entity":
 		items, err := h.stationEntityMedia(ctx, scope, filter, store.EntityID(seed.id), nil)
 		if err != nil {
-			return pool, clientError("unknown station seed")
+			return nil, "", clientError("unknown station seed")
 		}
 		for _, it := range items {
 			seedIDs = append(seedIDs, it.ID)
 		}
-		pool.seedEntity = store.EntityID(seed.id)
+		return seedIDs, store.EntityID(seed.id), nil
 	case "collection":
-		// MUSIC-4's canonical ordered-membership read (ADR-0098 area 4): it returns
-		// the ordered static membership with Reveal/Sealed visibility already
-		// applied under the sealed-free MUSIC filter, so non-music / Sealed / hidden
-		// members are dropped (never gapped) before they can enter the candidate
-		// pool. The MediaByIDs batch below re-resolves the same filter to fetch full
-		// Media rows for the hard filter + ranking.
 		members, err := h.store.ResolveCollectionMembers(ctx, store.CollectionID(seed.id), filter)
 		if err != nil {
-			return pool, clientError("unknown station seed")
+			return nil, "", clientError("unknown station seed")
 		}
 		for _, m := range members {
 			seedIDs = append(seedIDs, m.MediaID)
 		}
+		return seedIDs, "", nil
 	default:
-		return pool, clientError("seedKind must be one of media, entity, collection, track, artist, album, genre, sonic")
+		return nil, "", clientError("seedKind must be one of media, entity, collection, track, artist, album, genre, sonic, preset")
 	}
+}
+
+// collectStationCandidates gathers candidate Media for a primary seed.
+func (h *Handler) collectStationCandidates(ctx context.Context, scope auth.Scope, filter store.LibraryFilter, seed stationSeed, rules stationRules, queued map[store.MediaID]bool, rankSeed uint64) (stationPool, error) {
+	pool := newStationPool(seed)
+	if seed.kind == "sonic" {
+		return h.collectSonicStationCandidates(ctx, filter, pool)
+	}
+	seedIDs, seedEntity, err := h.resolveSeedMediaIDs(ctx, scope, filter, seed)
+	if err != nil {
+		return pool, err
+	}
+	pool.seedEntity = seedEntity
 	// A large seed samples from what is not queued yet, so top-ups reach the
-	// members an earlier sample left out. A fully queued seed still shapes the
-	// profile; the hard filter drops its members.
+	// members an earlier sample left out.
 	if unqueued := slices.DeleteFunc(slices.Clone(seedIDs), func(id store.MediaID) bool { return queued[id] }); len(unqueued) > 0 {
 		seedIDs = unqueued
 	}
 	seedIDs = sampleStationIDs(seedIDs, stationSeedMediaCap, rankSeed)
+	return h.populateStationPoolFromSeedIDs(ctx, scope, filter, pool, seedIDs, rules, queued, rankSeed)
+}
 
-	// The seed profile: every Entity linked to a visible seed Media, weighed by
-	// its archetype, plus the median release year.
+func (h *Handler) populateStationPoolFromSeedIDs(
+	ctx context.Context,
+	scope auth.Scope,
+	filter store.LibraryFilter,
+	pool stationPool,
+	seedIDs []store.MediaID,
+	rules stationRules,
+	queued map[store.MediaID]bool,
+	rankSeed uint64,
+) (stationPool, error) {
 	seedRows, err := h.store.MediaByIDs(ctx, seedIDs, filter)
 	if err != nil {
 		return pool, err
@@ -346,9 +552,6 @@ func (h *Handler) collectStationCandidates(ctx context.Context, scope auth.Scope
 		pool.profile[pool.seedEntity] += stationSeedEntityWeight
 	}
 
-	// Expand the strongest Entities. A rule naming Entities expands only those:
-	// every candidate must be linked to one, and a genre rule must find that
-	// genre's Media even when the seed never touched it.
 	expand := strongestStationEntities(pool.profile, stationExpandEntities)
 	if len(rules.AnyEntityIDs) > 0 {
 		expand = expand[:0]
@@ -363,15 +566,10 @@ func (h *Handler) collectStationCandidates(ctx context.Context, scope auth.Scope
 			continue
 		}
 		expanded[entityID] = true
-		// The year and length rules and the queued exclusion apply while
-		// reading, before sampling, so a large Entity's few matching Media are
-		// never sampled away.
 		items, err := h.stationEntityMedia(ctx, scope, filter, entityID, func(it store.SourceItem) bool {
 			return !queued[it.ID] && rules.admitsFields(it.Year, it.DurationSeconds)
 		})
 		if err != nil {
-			// An Entity this scope cannot see adds nothing; it never errors the
-			// Station, so a rule naming one is not an oracle either.
 			continue
 		}
 		related := make([]store.MediaID, 0, len(items))
@@ -381,10 +579,6 @@ func (h *Handler) collectStationCandidates(ctx context.Context, scope auth.Scope
 		ids = append(ids, sampleStationIDs(related, stationPerEntityCap, rankSeed)...)
 	}
 
-	// One batch read resolves every candidate id to a full Media row through the
-	// sealed-free MUSIC filter. A CollectionMembers list may mix non-music Media
-	// (it carries no library-kind); resolving through this filter drops every
-	// non-music / Sealed / hidden member (ADR-0098: never cross those Libraries).
 	visible, err := h.store.MediaByIDs(ctx, ids, filter)
 	if err != nil {
 		return pool, err
@@ -448,10 +642,7 @@ func (h *Handler) collectSonicStationCandidates(ctx context.Context, filter stor
 	return pool, err
 }
 
-// stationEntityMedia reads an Entity's Media through the entity-media Source
-// with the acting Profile, the read Related Media and browse take, so Mute
-// suppression and the Library, Reveal and certification filter apply as they do
-// there. Extras are left out, and at most stationEntityReadCap Media are read.
+// stationEntityMedia reads an Entity's Media through the entity-media Source.
 func (h *Handler) stationEntityMedia(ctx context.Context, scope auth.Scope, filter store.LibraryFilter, entityID store.EntityID, keep func(store.SourceItem) bool) ([]store.SourceItem, error) {
 	var out []store.SourceItem
 	for offset := 0; len(out) < stationEntityReadCap && offset < stationEntityScanCap; offset += stationEntityReadPage {
@@ -478,9 +669,7 @@ func (h *Handler) stationEntityMedia(ctx context.Context, scope auth.Scope, filt
 	return out, nil
 }
 
-// stationArchetypeLookup maps an Entity kind to its plugin-declared archetype
-// (person, container, category, ...), caching each Library's bundle. Core
-// reasons about archetypes, never plugin kind names.
+// stationArchetypeLookup maps an Entity kind to its plugin-declared archetype.
 func (h *Handler) stationArchetypeLookup(ctx context.Context) func(store.LibraryID, string) string {
 	byLibrary := map[store.LibraryID]map[string]string{}
 	return func(libraryID store.LibraryID, kind string) string {
@@ -498,9 +687,6 @@ func (h *Handler) stationArchetypeLookup(ctx context.Context) func(store.Library
 	}
 }
 
-// stationArchetypeWeight is how strongly sharing an Entity of an archetype
-// ties two Media together: a shared credit (person) most, a shared container
-// next, a shared category (genre, mood) least.
 func stationArchetypeWeight(archetype string) float64 {
 	switch archetype {
 	case "person":
@@ -513,8 +699,6 @@ func stationArchetypeWeight(archetype string) float64 {
 	return 1
 }
 
-// strongestStationEntities returns up to n profile Entities, strongest first,
-// ties broken by id so the order is stable.
 func strongestStationEntities(profile map[store.EntityID]float64, n int) []store.EntityID {
 	ids := make([]store.EntityID, 0, len(profile))
 	for id := range profile {
@@ -532,8 +716,6 @@ func strongestStationEntities(profile map[store.EntityID]float64, n int) []store
 	return ids
 }
 
-// sampleStationIDs keeps at most n ids, chosen deterministically for the rank
-// seed so a large Entity contributes a different-but-reproducible slice.
 func sampleStationIDs(ids []store.MediaID, n int, rankSeed uint64) []store.MediaID {
 	if len(ids) <= n {
 		return ids
@@ -545,8 +727,6 @@ func sampleStationIDs(ids []store.MediaID, n int, rankSeed uint64) []store.Media
 	return sampled[:n]
 }
 
-// stationPlayed returns the candidates the acting Profile has finished: a
-// light familiarity signal from its own play history, never another Profile's.
 func (h *Handler) stationPlayed(ctx context.Context, scope auth.Scope, filter store.LibraryFilter, candidates []store.Media) map[store.MediaID]bool {
 	played := map[store.MediaID]bool{}
 	if len(candidates) == 0 {
@@ -556,8 +736,6 @@ func (h *Handler) stationPlayed(ctx context.Context, scope auth.Scope, filter st
 	for i, m := range candidates {
 		items[i] = store.SourceItem{ID: m.ID, Kind: "media"}
 	}
-	// Play history only nudges the order; a failed read leaves it out rather
-	// than failing the Station.
 	if err := h.store.AnnotateEngagement(ctx, scope.ProfileID, filter, items, nil); err != nil {
 		return played
 	}
@@ -569,7 +747,6 @@ func (h *Handler) stationPlayed(ctx context.Context, scope auth.Scope, filter st
 	return played
 }
 
-// stationScored is one ranked candidate with the reason it was picked.
 type stationScored struct {
 	item   store.Media
 	lead   bool
@@ -578,16 +755,9 @@ type stationScored struct {
 	reason stationReason
 }
 
-// scoreStationCandidates scores each admitted candidate against the seed
-// profile: shared Entities by archetype, the seed Entity itself, closeness to
-// the seed's era and the Profile's play history, plus a small rank-seed jitter
-// so consecutive generations vary. A track seed leads its own window.
 func scoreStationCandidates(pool stationPool, candidates []store.Media, played map[store.MediaID]bool, rankSeed uint64) []stationScored {
 	out := make([]stationScored, len(candidates))
 	if pool.seed.kind == "sonic" {
-		// A sonic Station keeps similarity order: the seed leads, the score is
-		// the neighbour's position, so tuning biases neighbours but never
-		// displaces the seed, and there is no jitter.
 		for i, m := range candidates {
 			out[i] = stationScored{
 				item:   m,
@@ -661,9 +831,6 @@ func abs(n int) int {
 	return n
 }
 
-// stationReason is a candidate's localized, product-safe explanation: it names
-// the seed, a visible Entity the candidate shares with it, an era or the
-// listener's own history — never a Library, another Profile or a score.
 type stationReason struct {
 	key  l10n.Key
 	args l10n.Args
@@ -671,11 +838,6 @@ type stationReason struct {
 
 func (r stationReason) text(locale string) string { return l10n.Text(locale, r.key, r.args) }
 
-// rankStationCandidates orders candidates deterministically for a given
-// rankSeed (same seed → same order: debug reproducibility, ADR-0098). A track
-// seed leads; then the tuning bias; then the similarity score; then the rank
-// key. Tuning reorders the post-filter set ONLY and can never admit a filtered
-// item (the rejected items are already removed before this runs).
 func rankStationCandidates(candidates []stationScored, tuning stationTuning) {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
@@ -683,7 +845,6 @@ func rankStationCandidates(candidates []stationScored, tuning stationTuning) {
 			return a.lead
 		}
 		if ba, bb := tuning.bias(a.item), tuning.bias(b.item); ba != bb {
-			// Higher bias ranks earlier.
 			return ba > bb
 		}
 		if a.score != b.score {
@@ -703,11 +864,7 @@ func stationRankKey(id store.MediaID, rankSeed uint64) uint64 {
 }
 
 // stationRules is the parsed, EXECUTING hard Source filter (ADR-0098: hard
-// filters apply before ranking). Year and duration read fields present on every
-// Media; Decades keeps candidates whose year falls in a listed decade (1990
-// means 1990–1999); AnyEntityIDs keeps candidates linked to at least one listed
-// Entity — how a client asks for a genre or mood without naming plugin kinds
-// (CORE-2772). A nil/zero field means "no constraint on that axis".
+// filters apply before ranking).
 type stationRules struct {
 	MinYear            int      `json:"minYear"`
 	MaxYear            int      `json:"maxYear"`
@@ -715,14 +872,13 @@ type stationRules struct {
 	MaxDurationSeconds int      `json:"maxDurationSeconds"`
 	Decades            []int    `json:"decades"`
 	AnyEntityIDs       []string `json:"anyEntityIDs"`
+	LibraryID          string   `json:"libraryID,omitempty"`
+	ExcludeMediaIDs    []string `json:"excludeMediaIDs,omitempty"`
 	// ExcludeQueued drops Media already in the acting Profile's Play Queue, so
 	// a top-up reaches past what the Station already queued.
 	ExcludeQueued bool `json:"excludeQueued"`
 }
 
-// admits reports whether a Media, with its Entity links, passes every hard
-// filter. An item it rejects is removed from the candidate set before ranking,
-// so it can never reach the window or an explanation.
 func (r stationRules) admits(m store.Media, links []store.MediaEntityLink) bool {
 	if len(r.AnyEntityIDs) > 0 && !slices.ContainsFunc(links, func(link store.MediaEntityLink) bool {
 		return slices.Contains(r.AnyEntityIDs, string(link.EntityID))
@@ -732,7 +888,6 @@ func (r stationRules) admits(m store.Media, links []store.MediaEntityLink) bool 
 	return r.admitsFields(m.Year, m.DurationSeconds)
 }
 
-// admitsFields applies the rules that read only a Media's year and length.
 func (r stationRules) admitsFields(year, durationSeconds int) bool {
 	if len(r.Decades) > 0 && (year == 0 || !slices.Contains(r.Decades, year/10*10)) {
 		return false
@@ -753,15 +908,32 @@ func (r stationRules) admitsFields(year, durationSeconds int) bool {
 }
 
 // stationTuning is the parsed, EXECUTING ranking hint set. Tuning is
-// ranking-only: bias() returns a per-item score that reorders the post-filter
-// candidate set; it never includes or excludes an item. PreferRecent biases
-// newer releases earlier (using the Media year already present today).
+// ranking-only: it reorders the post-filter candidate set and never includes or
+// excludes an item.
 type stationTuning struct {
-	PreferRecent bool `json:"preferRecent"`
+	PreferRecent      bool             `json:"preferRecent,omitempty"`
+	Familiarity       string           `json:"familiarity,omitempty"`
+	Energy            string           `json:"energy,omitempty"`
+	Spread            string           `json:"spread,omitempty"`
+	ExtraSeeds        []stationSeedRef `json:"extraSeeds,omitempty"`
+	DestinationSeed   *stationSeedRef  `json:"destinationSeed,omitempty"`
+	GuestDJ           string           `json:"guestDJ,omitempty"`
+	ShuffleMode       string           `json:"shuffleMode,omitempty"`
+	PreferMediaIDs    []string         `json:"preferMediaIDs,omitempty"`
+	AvoidMediaIDs     []string         `json:"avoidMediaIDs,omitempty"`
+	EarlySkipMediaIDs []string         `json:"earlySkipMediaIDs,omitempty"`
+	SessionDepth      int              `json:"sessionDepth,omitempty"`
+	HourOfDay         *int             `json:"hourOfDay,omitempty"`
 }
 
-// bias returns a ranking score for a Media. Higher ranks earlier. Zero is the
-// neutral score, so an empty tuning leaves the deterministic base order intact.
+func (t stationTuning) hasExtendedDJ() bool {
+	return t.Familiarity != "" || t.Energy != "" || t.Spread != "" ||
+		len(t.ExtraSeeds) > 0 || t.DestinationSeed != nil ||
+		t.GuestDJ != "" || t.ShuffleMode != "" ||
+		len(t.PreferMediaIDs) > 0 || len(t.AvoidMediaIDs) > 0 ||
+		len(t.EarlySkipMediaIDs) > 0 || t.SessionDepth > 0 || t.HourOfDay != nil
+}
+
 func (t stationTuning) bias(m store.Media) int {
 	if t.PreferRecent {
 		return m.Year
@@ -769,9 +941,6 @@ func (t stationTuning) bias(m store.Media) int {
 	return 0
 }
 
-// parseStationRules / parseStationTuning decode the opaque JSON inputs. Unknown
-// fields are ignored (forward-compatible with MUSIC-1's richer vocabulary);
-// malformed JSON yields a client error.
 func parseStationRules(raw string) (stationRules, error) {
 	var r stationRules
 	if strings.TrimSpace(raw) == "" {
@@ -794,9 +963,6 @@ func parseStationTuning(raw string) (stationTuning, error) {
 	return t, nil
 }
 
-// stationScarcityExplanation is the Station-level explanation. When few items
-// survived filtering it says so generically, never disclosing which Libraries
-// were Sealed/hidden or why an item was dropped.
 func stationScarcityExplanation(locale string, n int) string {
 	if n == 0 {
 		return l10n.Text(locale, l10n.StationEmpty, nil)
@@ -807,11 +973,6 @@ func stationScarcityExplanation(locale string, n int) string {
 	return ""
 }
 
-// stationRankSeedFor derives the ranking seed. A client-supplied debug seed
-// (server-local diagnostic / test reproducibility) pins the order; otherwise the
-// seed is time-based so a fresh start re-shuffles. The seed flows from
-// stationGenerate to stationStart unchanged, so a previewed window can be
-// committed identically by passing the same seed.
 func stationRankSeedFor(req request) uint64 {
 	if raw := strings.TrimSpace(trimmedVariable(req, "seed")); raw != "" {
 		hsh := fnv.New64a()
@@ -821,7 +982,6 @@ func stationRankSeedFor(req request) uint64 {
 	return uint64(time.Now().UnixNano())
 }
 
-// parseStationSeed reads + validates the seed variables.
 func parseStationSeed(req request) (stationSeed, error) {
 	kind := strings.ToLower(strings.TrimSpace(trimmedVariable(req, "seedKind")))
 	id := strings.TrimSpace(trimmedVariable(req, "seedID"))
@@ -829,14 +989,11 @@ func parseStationSeed(req request) (stationSeed, error) {
 		return stationSeed{}, clientError("seedKind and seedID are required")
 	}
 	if !stationSeedKinds[kind] {
-		return stationSeed{}, clientError("seedKind must be one of media, entity, collection, track, artist, album, genre, sonic")
+		return stationSeed{}, clientError("seedKind must be one of media, entity, collection, track, artist, album, genre, sonic, preset")
 	}
 	return stationSeed{kind: kind, id: id}, nil
 }
 
-// stationGenerate is the READ-ONLY generation preview (no queue mutation): it
-// returns the rolling window the client can preview before the user commits to
-// replacing their queue.
 func (h *Handler) stationGenerate(ctx context.Context, scope auth.Scope, req request) (StationGenerateResult, error) {
 	seed, rules, tuning, err := parseStationRequest(req)
 	if err != nil {
@@ -849,8 +1006,6 @@ func (h *Handler) stationGenerate(ctx context.Context, scope auth.Scope, req req
 	return StationGenerateResult{Candidates: candidates, Explanation: explanation}, nil
 }
 
-// parseStationRequest reads the seed + opaque rules/tuning JSON inputs shared by
-// the generate-preview and start resolvers.
 func parseStationRequest(req request) (stationSeed, stationRules, stationTuning, error) {
 	seed, err := parseStationSeed(req)
 	if err != nil {
@@ -867,15 +1022,7 @@ func parseStationRequest(req request) (stationSeed, stationRules, stationTuning,
 	return seed, rules, tuning, nil
 }
 
-// stationStart generates a window and MATERIALIZES it into the Play Queue,
-// replacing the visible queue. Replacing a non-empty visible queue (user-added
-// items present) requires confirmReplace=true; otherwise it makes no change and
-// returns a client-safe needs-confirmation error so the client can prompt
-// (ADR-0098 §Stations). Hidden queue entries are preserved by the store. Passing
-// the same `seed` the preview used commits the identical window.
 func (h *Handler) stationStart(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
-	// Refuse a write made for another Profile before resolving its seed, which
-	// may be visible only to that Profile (CORE-2177).
 	expected, err := checkExpectedProfile(scope, req)
 	if err != nil {
 		return nil, err
@@ -906,9 +1053,7 @@ func (h *Handler) stationStart(ctx context.Context, scope auth.Scope, req reques
 	return h.queueItems(ctx, committed)
 }
 
-// SavedStationInfo is the wire shape for one saved Station (ADR-0098 area 5). It
-// carries the generation INPUTS only (seed/rules/tuning) — never a generated
-// track order, which a Station never stores.
+// SavedStationInfo is the wire shape for one saved Station (ADR-0098 area 5).
 type SavedStationInfo struct {
 	ID         string `json:"id"`
 	ProfileID  string `json:"profileID"`
@@ -933,7 +1078,6 @@ func savedStationInfo(st store.SavedStation) SavedStationInfo {
 	}
 }
 
-// stations returns the current Profile's saved Stations for a visible Library.
 func (h *Handler) stations(ctx context.Context, scope auth.Scope, req request) ([]SavedStationInfo, error) {
 	libraryID := trimmedVariable(req, "libraryID")
 	if libraryID == "" {
@@ -957,8 +1101,6 @@ func (h *Handler) stations(ctx context.Context, scope auth.Scope, req request) (
 	return infos, nil
 }
 
-// stationSave persists a saved Station for the current Profile and a visible
-// Library. Stores seed/rules/tuning; never a generated order.
 func (h *Handler) stationSave(ctx context.Context, scope auth.Scope, req request) (SavedStationInfo, error) {
 	libraryID := trimmedVariable(req, "libraryID")
 	name := stringVar(req, "name")
@@ -989,7 +1131,6 @@ func (h *Handler) stationSave(ctx context.Context, scope auth.Scope, req request
 	return savedStationInfo(st), nil
 }
 
-// stationDelete removes a saved Station owned by the current Profile.
 func (h *Handler) stationDelete(ctx context.Context, scope auth.Scope, req request) (SavedStationInfo, error) {
 	id := trimmedVariable(req, "id")
 	if id == "" {

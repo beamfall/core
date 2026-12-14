@@ -20,8 +20,10 @@ import { LayoutView } from "../components/LayoutView";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import type { SeeAllTarget } from "../components/SectionView";
+import { SmartStationsShelf } from "../components/SmartStationsShelf";
 import { ViewerActions } from "../components/ViewerActions";
 import { isKaraokeLibrary } from "../lib/karaoke";
+import { libraryOffersStations } from "../lib/radio";
 import { type HomeLibrarySeeAllState, seeAllTargetFor } from "../lib/seeall";
 import { LiveTvView } from "../live/LiveTvView";
 import { isLiveLibrary } from "../live/liveGuide";
@@ -144,17 +146,25 @@ export function BrowsePage() {
       ) : live ? (
         <LiveTvView libraryID={libraryID} />
       ) : (
-        <LayoutView
-          layout={layout}
-          libraryID={libraryID}
-          home={home}
-          buildSeeAll={buildSeeAll}
-          navigationID={node?.id || HOME_NODE_ID}
-          onEmptyChange={(empty) => {
-            const id = node?.id ?? null;
-            setEmptyNode((current) => (empty ? id : current === id ? null : current));
-          }}
-        />
+        <>
+          {node &&
+            libraryID &&
+            emptyNode !== node.id &&
+            libraryOffersStations(manifest, plugins, libraryID) && (
+              <SmartStationsShelf libraryID={libraryID} />
+            )}
+          <LayoutView
+            layout={layout}
+            libraryID={libraryID}
+            home={home}
+            buildSeeAll={buildSeeAll}
+            navigationID={node?.id || HOME_NODE_ID}
+            onEmptyChange={(empty) => {
+              const id = node?.id ?? null;
+              setEmptyNode((current) => (empty ? id : current === id ? null : current));
+            }}
+          />
+        </>
       )}
     </AppShell>
   );

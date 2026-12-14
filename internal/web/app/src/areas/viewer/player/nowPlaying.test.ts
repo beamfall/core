@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   audioQualityLabel,
   DEFAULT_PLAY_MODES,
+  discoveryShuffleOrder,
+  evenIntervalArtistShuffle,
   modeNeighbours,
   nextRepeat,
+  nextShuffleMode,
   type PlayModes,
   playOrder,
   upcomingItems,
@@ -174,5 +177,43 @@ describe("play modes", () => {
         .slice(0, 2)
         .map((item) => item.id),
     ).toEqual(["A", "D"]);
+  });
+
+  it("cycles 3-state shuffle off -> smart -> discovery -> off", () => {
+    expect(nextShuffleMode("off")).toBe("smart");
+    expect(nextShuffleMode("smart")).toBe("discovery");
+    expect(nextShuffleMode("discovery")).toBe("off");
+  });
+
+  it("evenIntervalArtistShuffle spreads dominant artists evenly with zero back-to-back repeats", () => {
+    const items = [
+      ...Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, artistKey: "artist-a" })),
+      ...Array.from({ length: 4 }, (_, i) => ({ id: `b${i}`, artistKey: "artist-b" })),
+      ...Array.from({ length: 4 }, (_, i) => ({ id: `c${i}`, artistKey: "artist-c" })),
+    ];
+    const ordered = evenIntervalArtistShuffle(items, 17);
+    expect(ordered).toHaveLength(16);
+    for (let i = 1; i < ordered.length; i++) {
+      expect(ordered[i]!.artistKey).not.toBe(ordered[i - 1]!.artistKey);
+    }
+    const aPositions = ordered
+      .map((item, idx) => (item.artistKey === "artist-a" ? idx : -1))
+      .filter((idx) => idx >= 0);
+    expect(aPositions[aPositions.length - 1]! - aPositions[0]!).toBeGreaterThanOrEqual(10);
+  });
+
+  it("discoveryShuffleOrder places unplayed discovery items at 1-in-3 intervals", () => {
+    const items = [
+      { id: "p1", artistKey: "a", played: true },
+      { id: "p2", artistKey: "b", played: true },
+      { id: "p3", artistKey: "c", played: true },
+      { id: "p4", artistKey: "d", played: true },
+      { id: "d1", artistKey: "e", played: false },
+      { id: "d2", artistKey: "f", played: false },
+    ];
+    const { items: ordered, discoveryIDs } = discoveryShuffleOrder(items, 5, "p1");
+    expect(ordered[0]?.id).toBe("p1");
+    expect(discoveryIDs.has(ordered[2]!.id)).toBe(true);
+    expect(ordered[2]?.played).toBe(false);
   });
 });

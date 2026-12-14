@@ -6,9 +6,11 @@ import type { AudioQuality } from "../lib/playback";
 // it, never hold a second list.
 
 export type RepeatMode = "off" | "all" | "one";
+export type ShuffleMode = "off" | "smart" | "discovery";
 
 export interface PlayModes {
   shuffle: boolean;
+  shuffleMode?: ShuffleMode;
   repeat: RepeatMode;
   /** Fixed when shuffle turns on, so the shuffled order stays put as items change. */
   seed: number;
@@ -24,9 +26,21 @@ export const DEFAULT_PLAY_MODES: PlayModes = {
 };
 
 const REPEAT_CYCLE: readonly RepeatMode[] = ["off", "all", "one"];
+const SHUFFLE_CYCLE: readonly ShuffleMode[] = ["off", "smart", "discovery"];
 
 export function nextRepeat(mode: RepeatMode): RepeatMode {
   return REPEAT_CYCLE[(REPEAT_CYCLE.indexOf(mode) + 1) % REPEAT_CYCLE.length] ?? "off";
+}
+
+export function nextShuffleMode(mode: ShuffleMode): ShuffleMode {
+  return SHUFFLE_CYCLE[(SHUFFLE_CYCLE.indexOf(mode) + 1) % SHUFFLE_CYCLE.length] ?? "off";
+}
+
+export function effectiveShuffleMode(
+  modes: Pick<PlayModes, "shuffle" | "shuffleMode">,
+): ShuffleMode {
+  if (modes.shuffleMode) return modes.shuffleMode;
+  return modes.shuffle ? "smart" : "off";
 }
 
 /** Whether the modes change which item comes before or after another. */
@@ -83,18 +97,119 @@ function shuffleInPlace<T>(items: T[], random: () => number): void {
 }
 
 /**
+ * Even-interval artist merge-shuffle: groups non-anchor items by artistKey (or
+ * unique item id when absent), places each artist's `k` tracks at `(i + jitter) / k`
+ * on `[0, 1]`, and merge-sorts so artists stay evenly spread from start to finish.
+ */
+export function evenIntervalArtistShuffle<T extends { id: string; artistKey?: string }>(
+  items: readonly T[],
+  seed: number,
+  anchorID = "",
+): T[] {
+  const random = mulberry32(seed);
+  const anchor = anchorID ? items.find((item) => item.id === anchorID) : undefined;
+  const rest = anchor ? items.filter((item) => item.id !== anchorID) : [...items];
+  const groups = new Map<string, T[]>();
+  for (const item of rest) {
+    const key = item.artistKey?.trim() || `__unique:${item.id}`;
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
+  }
+  const placed: Array<{ pos: number; tie: number; item: T }> = [];
+  for (const group of groups.values()) {
+    shuffleInPlace(group, random);
+    const k = group.length;
+    for (let i = 0; i < k; i++) {
+      const jitter = 0.15 + random() * 0.7;
+      placed.push({ pos: (i + jitter) / k, tie: random(), item: group[i]! });
+    }
+  }
+  placed.sort((a, b) => (a.pos !== b.pos ? a.pos - b.pos : a.tie - b.tie));
+  const merged = placed.map((entry) => entry.item);
+  // Anti-clump pass: avoid back-to-back identical artistKey when a swap or relocation exists.
+  for (let i = 1; i < merged.length; i++) {
+    const prevArtist = merged[i - 1]?.artistKey?.trim();
+    const curArtist = merged[i]?.artistKey?.trim();
+    if (prevArtist && curArtist && prevArtist === curArtist) {
+      let resolved = false;
+      for (let j = i + 1; j < merged.length; j++) {
+        const candArtist = merged[j]?.artistKey?.trim();
+        if (candArtist === prevArtist) continue;
+        const jPrev = merged[j - 1]?.artistKey?.trim();
+        const jNext = merged[j + 1]?.artistKey?.trim();
+        if (jPrev !== curArtist && jNext !== curArtist) {
+          [merged[i], merged[j]] = [merged[j]!, merged[i]!];
+          resolved = true;
+          break;
+        }
+      }
+      if (!resolved) {
+        for (let j = 0; j < merged.length; j++) {
+          if (j === i || j === i - 1) continue;
+          const candArtist = merged[j]?.artistKey?.trim();
+          if (!candArtist || candArtist === prevArtist) continue;
+          const jPrev = j > 0 ? merged[j - 1]?.artistKey?.trim() : "";
+          const jNext = j + 1 < merged.length ? merged[j + 1]?.artistKey?.trim() : "";
+          if (jPrev && jNext && jPrev === jNext) continue;
+          const [moved] = merged.splice(j, 1);
+          merged.splice(j < i ? i - 1 : i, 0, moved!);
+          break;
+        }
+      }
+    }
+  }
+  return anchor ? [anchor, ...merged] : merged;
+}
+
+/**
+ * 3-State Discovery Shuffle: orders with Even-Interval Artist Merge-Shuffle and
+ * ensures every 3rd slot (indices 2, 5, 8, ...) highlights a discovery track
+ * (`played === false` or `discovery === true`) when available.
+ */
+export function discoveryShuffleOrder<
+  T extends { id: string; artistKey?: string; played?: boolean; discovery?: boolean },
+>(items: readonly T[], seed: number, anchorID = ""): { items: T[]; discoveryIDs: Set<string> } {
+  const ordered = evenIntervalArtistShuffle(items, seed, anchorID);
+  const discoveryIDs = new Set<string>();
+  const isDiscovery = (item: T) => item.discovery === true || item.played === false;
+  for (let slot = 2; slot < ordered.length; slot += 3) {
+    if (isDiscovery(ordered[slot]!)) {
+      discoveryIDs.add(ordered[slot]!.id);
+      continue;
+    }
+    const prevArtist = ordered[slot - 1]?.artistKey?.trim();
+    let pickIdx = -1;
+    for (let j = slot + 1; j < ordered.length; j++) {
+      const cand = ordered[j]!;
+      if (!isDiscovery(cand)) continue;
+      if (prevArtist && cand.artistKey?.trim() === prevArtist) continue;
+      pickIdx = j;
+      break;
+    }
+    if (pickIdx > slot) {
+      const [picked] = ordered.splice(pickIdx, 1);
+      ordered.splice(slot, 0, picked!);
+      discoveryIDs.add(picked!.id);
+    }
+  }
+  return { items: ordered, discoveryIDs };
+}
+
+/**
  * The order the queue plays in: as given, or shuffled by the seed with the
  * anchor first, so turning shuffle on keeps the playing item and plays every
  * other one once before any repeats. When the queue grows (a radio top-up,
  * CORE-3177), the already-played prefix through the current item stays put and
  * only the new items shuffle into the unplayed remainder.
  */
-export function playOrder<T extends { id: string }>(
+export function playOrder<T extends { id: string; artistKey?: string; played?: boolean }>(
   queue: readonly T[],
   modes: PlayModes,
   currentID?: string,
 ): readonly T[] {
-  if (!modes.shuffle || queue.length < 2) return queue;
+  const shuffleMode = effectiveShuffleMode(modes);
+  if (shuffleMode === "off" || queue.length < 2) return queue;
   const byID = new Map(queue.map((item) => [item.id, item]));
   const inputIDs = queue.map((item) => item.id);
   const session = activeShuffle;
@@ -106,11 +221,20 @@ export function playOrder<T extends { id: string }>(
     session.orderIDs.every((id) => byID.has(id));
 
   if (!canExtend) {
-    const rest = queue.filter((item) => item.id !== modes.anchor);
+    const hasArtistMetadata = queue.some((item) => Boolean(item.artistKey));
+    let ordered: T[];
+    if (shuffleMode === "discovery") {
+      ordered = discoveryShuffleOrder(queue, modes.seed, modes.anchor).items;
+    } else if (hasArtistMetadata) {
+      ordered = evenIntervalArtistShuffle(queue, modes.seed, modes.anchor);
+    } else {
+      const rest = queue.filter((item) => item.id !== modes.anchor);
+      const random = mulberry32(modes.seed);
+      shuffleInPlace(rest, random);
+      const anchor = queue.find((item) => item.id === modes.anchor);
+      ordered = anchor ? [anchor, ...rest] : rest;
+    }
     const random = mulberry32(modes.seed);
-    shuffleInPlace(rest, random);
-    const anchor = queue.find((item) => item.id === modes.anchor);
-    const ordered = anchor ? [anchor, ...rest] : rest;
     const orderIDs = ordered.map((item) => item.id);
     const cursor = currentID ? orderIDs.indexOf(currentID) : 0;
     const newSession: ShuffleSession = {
@@ -256,8 +380,12 @@ export function readPlayModes(): PlayModes {
     const raw = window.localStorage.getItem(MODES_KEY);
     if (!raw) return DEFAULT_PLAY_MODES;
     const parsed = JSON.parse(raw) as Partial<PlayModes>;
+    const shuffleMode = SHUFFLE_CYCLE.includes(parsed.shuffleMode as ShuffleMode)
+      ? (parsed.shuffleMode as ShuffleMode)
+      : undefined;
     return {
-      shuffle: parsed.shuffle === true,
+      shuffle: parsed.shuffle === true || (shuffleMode !== undefined && shuffleMode !== "off"),
+      ...(shuffleMode ? { shuffleMode } : {}),
       repeat: REPEAT_CYCLE.includes(parsed.repeat as RepeatMode)
         ? (parsed.repeat as RepeatMode)
         : "off",

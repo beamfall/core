@@ -274,7 +274,7 @@ export function PlayerTransport({
   /** Toggles the lyrics view; the control shows only on the audio stage. */
   onLyricsOpenChange?: (open: boolean) => void;
   /** Shuffle over the playing queue (CORE-1637); the button is hidden when absent. */
-  shuffle?: { on: boolean; onToggle: () => void };
+  shuffle?: { on: boolean; onToggle: () => void; label?: string };
   /** The listening controls' speed setter (CORE-2960): the speed shortcuts store through it. */
   onSpeed?: (speed: number) => void;
   /** Repeat off, all or one (CORE-1637); the button is hidden when absent. */
@@ -1094,8 +1094,8 @@ export function PlayerTransport({
                 type="button"
                 onClick={shuffle.onToggle}
                 aria-pressed={shuffle.on}
-                aria-label={t("playerShuffle")}
-                title={shuffle.on ? t("playerShuffleOn") : t("playerShuffleOff")}
+                aria-label={shuffle.label ?? t("playerShuffle")}
+                title={shuffle.label ?? (shuffle.on ? t("playerShuffleOn") : t("playerShuffleOff"))}
                 className="bf-control is-icon"
               >
                 <Shuffle aria-hidden="true" />
