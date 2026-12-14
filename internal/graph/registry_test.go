@@ -545,6 +545,12 @@ var originalScopedFields = []string{
 	"itemreports",
 	"commentitemreport",
 	"setitemreportstatus",
+	"foldermetadata",
+	"mediamanagerfoldertree",
+	"mediamanageritems",
+	"previewmanagedmediamove",
+	"movemanagedmedia",
+	"setfoldermetadata",
 }
 
 // TestActionRegistryMatchesDispatch is the self-check for the registry split:

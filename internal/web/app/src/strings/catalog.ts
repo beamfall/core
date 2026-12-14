@@ -27,6 +27,7 @@ import { liveSourceSetupStrings } from "./live-source-setup";
 import { managedFileStrings } from "./managed-files";
 import { managedFileLibrariesStrings } from "./managed-files-libraries";
 import { managedFileOptionsStrings } from "./managed-files-options";
+import { mediaManagerStrings } from "./media-manager";
 import { mediaPageStrings } from "./media-pages";
 import { mediaUploadStrings } from "./media-upload";
 import { metadataManagementStrings } from "./metadata-management";
@@ -154,6 +155,7 @@ export const en = {
   ...profileSearchStrings.en,
   ...profileSearchLibraryStrings.en,
   ...powerToolStrings.en,
+  ...mediaManagerStrings.en,
   ...mediaUploadStrings.en,
   ...itemActionStrings.en,
   ...playerRecoveryStrings.en,
@@ -250,6 +252,7 @@ export const fr = {
   ...profileSearchStrings.fr,
   ...profileSearchLibraryStrings.fr,
   ...powerToolStrings.fr,
+  ...mediaManagerStrings.fr,
   ...mediaUploadStrings.fr,
   ...itemActionStrings.fr,
   ...playerRecoveryStrings.fr,
@@ -346,6 +349,7 @@ export const de = {
   ...profileSearchStrings.de,
   ...profileSearchLibraryStrings.de,
   ...powerToolStrings.de,
+  ...mediaManagerStrings.de,
   ...mediaUploadStrings.de,
   ...itemActionStrings.de,
   ...playerRecoveryStrings.de,
@@ -442,6 +446,7 @@ export const es = {
   ...profileSearchStrings.es,
   ...profileSearchLibraryStrings.es,
   ...powerToolStrings.es,
+  ...mediaManagerStrings.es,
   ...mediaUploadStrings.es,
   ...itemActionStrings.es,
   ...playerRecoveryStrings.es,
@@ -538,6 +543,7 @@ export const pt = {
   ...profileSearchStrings.pt,
   ...profileSearchLibraryStrings.pt,
   ...powerToolStrings.pt,
+  ...mediaManagerStrings.pt,
   ...mediaUploadStrings.pt,
   ...itemActionStrings.pt,
   ...playerRecoveryStrings.pt,

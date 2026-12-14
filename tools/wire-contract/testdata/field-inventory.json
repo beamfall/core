@@ -1671,6 +1671,24 @@
       ]
     },
     {
+      "field": "foldermetadata",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "coverURL",
+        "fieldLocks",
+        "libraryID",
+        "path",
+        "relativePath",
+        "sortTitle",
+        "summary",
+        "tags",
+        "title",
+        "updatedAt",
+        "year"
+      ]
+    },
+    {
       "field": "foldertree",
       "effect": "read",
       "tier": "session",
@@ -2585,6 +2603,32 @@
       ]
     },
     {
+      "field": "mediamanagerfoldertree",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "children",
+        "itemCount",
+        "metadata",
+        "missingArtworkCount",
+        "modifiedAt",
+        "name",
+        "path",
+        "relativePath",
+        "size",
+        "unmatchedCount"
+      ]
+    },
+    {
+      "field": "mediamanageritems",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "items",
+        "total"
+      ]
+    },
+    {
       "field": "mediametadata",
       "effect": "read",
       "tier": "session",
@@ -2670,6 +2714,16 @@
         "mediaLinks",
         "relations",
         "schema"
+      ]
+    },
+    {
+      "field": "movemanagedmedia",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "items",
+        "movedCount",
+        "sidecarCount"
       ]
     },
     {
@@ -3899,6 +3953,19 @@
       "children": [
         "items",
         "totalCount"
+      ]
+    },
+    {
+      "field": "previewmanagedmediamove",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "destinationFolder",
+        "destinationLibraryID",
+        "hasConflicts",
+        "items",
+        "sidecarCount",
+        "sourceLibraryID"
       ]
     },
     {
@@ -5668,6 +5735,24 @@
         "directoryCredentialSupported",
         "directoryProvider",
         "viewerFollowAllowed"
+      ]
+    },
+    {
+      "field": "setfoldermetadata",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "coverURL",
+        "fieldLocks",
+        "libraryID",
+        "path",
+        "relativePath",
+        "sortTitle",
+        "summary",
+        "tags",
+        "title",
+        "updatedAt",
+        "year"
       ]
     },
     {

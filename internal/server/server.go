@@ -134,6 +134,7 @@ type Server struct {
 	knownProxies       *KnownProxies
 	artworkImport      ArtworkImporter
 	artworkApply       artworkApplyStore
+	folderArtwork      folderArtworkStore
 	mediaUploadPlanner MediaUploadPlanner
 	mediaUploads       mediaUploadStore
 	subscriptionExport subscriptionExportStore
@@ -370,6 +371,9 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	if applyStore, ok := jobStats.(artworkApplyStore); ok {
 		s.artworkApply = applyStore
 	}
+	if faStore, ok := jobStats.(folderArtworkStore); ok {
+		s.folderArtwork = faStore
+	}
 	if subscriptions, ok := jobStats.(subscriptionExportStore); ok {
 		s.subscriptionExport = subscriptions
 	}
@@ -448,6 +452,8 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	// like the other web-Console write routes; the multipart body is excluded
 	// from the JSON-Content-Type check below, mirroring "/v1/backups/media".
 	s.handle(http.MethodPost, artworkUploadPattern, reveal.ContentJSON, s.uploadArtwork)
+	s.handle(http.MethodPost, folderArtworkUploadPattern, reveal.ContentJSON, s.uploadFolderArtwork)
+	s.handle(http.MethodGet, folderArtworkServePattern, reveal.ContentBytes, s.serveFolderArtwork)
 	s.registerMediaUploadRoutes()
 	s.registerDeviceUploadGrantRoutes()
 	s.handle(http.MethodPost, profilePictureUploadPattern, reveal.ContentJSON, s.uploadProfilePicture)
@@ -1130,6 +1136,7 @@ func (s *Server) handle(method, pattern string, class reveal.SurfaceClass, h htt
 		multipartRequest := pattern == "/v1/backups/media" ||
 			pattern == createMediaArtworkRoutePattern ||
 			pattern == artworkUploadPattern ||
+			pattern == folderArtworkUploadPattern ||
 			pattern == profilePictureUploadPattern
 		if method == http.MethodPost && class == reveal.ContentJSON && !multipartRequest && !requireJSONContentType(w, r) {
 			return

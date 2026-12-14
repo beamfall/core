@@ -25,6 +25,7 @@ import (
 const (
 	mediaUploadsPattern         = "/api/media/uploads"
 	mediaUploadPattern          = "/api/media/uploads/{id}"
+	mediaUploadPlanPattern      = "/api/media/uploads/plan"
 	mediaUploadProposalsPattern = "/api/media/uploads/proposals"
 	mediaUploadTargetsPattern   = "/api/media/uploads/targets"
 	mediaUploadCommitPattern    = "/api/media/uploads/commit"
@@ -71,9 +72,32 @@ type MediaUploadProposal struct {
 	Conflict bool              `json:"conflict"`
 }
 
+// MediaUploadPlanInput describes a dropped file/folder item before or during
+// staged upload so the server can compute an editable canonical destination
+// path and collision check.
+type MediaUploadPlanInput struct {
+	ClientID    string `json:"clientID"`
+	FileName    string `json:"fileName"`
+	RelativeDir string `json:"relativeDir"`
+}
+
+// MediaUploadPlan is the pre-upload smart placement recommendation for one
+// dropped item.
+type MediaUploadPlan struct {
+	ClientID      string             `json:"clientID"`
+	FileName      string             `json:"fileName"`
+	RelativeDir   string             `json:"relativeDir"`
+	Parsed        *MediaUploadParse  `json:"parsed,omitempty"`
+	Target        *MediaUploadTarget `json:"target,omitempty"`
+	Destination   string             `json:"destination"`
+	PlacementKind string             `json:"placementKind"` // "matched", "title-year", "sequence", "folder"
+	Conflict      bool               `json:"conflict"`
+}
+
 // MediaUploadPlanner proposes assignments and searches targets with the
 // library's plugins, and starts the scan after a commit.
 type MediaUploadPlanner interface {
+	PlanMediaUploads(ctx context.Context, filter store.LibraryFilter, libraryID store.LibraryID, targetFolder, mode string, items []MediaUploadPlanInput) ([]MediaUploadPlan, error)
 	ProposeMediaUploads(ctx context.Context, filter store.LibraryFilter, libraryID store.LibraryID, uploads []store.MediaUpload) ([]MediaUploadProposal, error)
 	SearchMediaUploadTargets(ctx context.Context, filter store.LibraryFilter, libraryID store.LibraryID, query string) ([]MediaUploadTarget, error)
 	MediaUploadCommitted(ctx context.Context, libraryID store.LibraryID, root string) error
@@ -99,6 +123,7 @@ func (s *Server) registerMediaUploadRoutes() {
 	s.handle(http.MethodGet, mediaUploadPattern, reveal.ContentJSON, s.mediaUploadStatus)
 	s.handle(http.MethodPut, mediaUploadPattern, reveal.ContentJSON, s.appendMediaUpload)
 	s.handle(http.MethodDelete, mediaUploadPattern, reveal.ContentJSON, s.cancelMediaUpload)
+	s.handle(http.MethodPost, mediaUploadPlanPattern, reveal.ContentJSON, s.planMediaUploads)
 	s.handle(http.MethodPost, mediaUploadProposalsPattern, reveal.ContentJSON, s.proposeMediaUploads)
 	s.handle(http.MethodPost, mediaUploadTargetsPattern, reveal.ContentJSON, s.searchMediaUploadTargets)
 	s.handle(http.MethodPost, mediaUploadCommitPattern, reveal.ContentJSON, s.commitMediaUploads)
@@ -315,6 +340,49 @@ func (s *Server) cancelMediaUpload(w http.ResponseWriter, r *http.Request) {
 		s.deviceGrants.release(access.grant.id, id)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
+}
+
+func (s *Server) planMediaUploads(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	access, ok := s.mediaUploadGrantScope(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		LibraryID    string                 `json:"libraryID"`
+		TargetFolder string                 `json:"targetFolder"`
+		Mode         string                 `json:"mode"`
+		Items        []MediaUploadPlanInput `json:"items"`
+	}
+	if !decodeMediaUploadJSON(w, r, &req) {
+		return
+	}
+	if len(req.Items) == 0 || len(req.Items) > maxMediaUploadBatch {
+		writeError(w, r, http.StatusBadRequest, "items must list 1 to 200 uploads")
+		return
+	}
+	if s.mediaUploadPlanner == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "media upload planning unavailable")
+		return
+	}
+	libraryID := store.LibraryID(strings.TrimSpace(req.LibraryID))
+	if access.grant != nil && libraryID != access.grant.libraryID {
+		writeError(w, r, http.StatusForbidden, "upload grant is for another library")
+		return
+	}
+	plans, err := s.mediaUploadPlanner.PlanMediaUploads(
+		r.Context(),
+		access.scope.LibraryFilter(),
+		libraryID,
+		req.TargetFolder,
+		req.Mode,
+		req.Items,
+	)
+	if err != nil {
+		writeMediaUploadError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plans": plans})
 }
 
 func (s *Server) proposeMediaUploads(w http.ResponseWriter, r *http.Request) {

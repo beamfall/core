@@ -698,6 +698,12 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"fixmatchpreview":                    newFieldHandler("fixMatchPreview", "fixMatchPreview", fieldRead, roleSession|roleManager, 60),
 	"fixmatchsources":                    newFieldHandler("fixMatchSources", "fixMatchSources", fieldRead, roleSession|roleManager, 60),
 	"foldertree":                         newFieldHandler("folderTree", "folderTree", fieldRead, roleSession|roleManager, 110),
+	"foldermetadata":                     newFieldHandler("folderMetadata", "folderMetadata", fieldRead, roleSession|roleManager, 110),
+	"mediamanagerfoldertree":             newFieldHandler("mediaManagerFolderTree", "mediaManagerFolderTree", fieldRead, roleSession|roleManager, 110),
+	"mediamanageritems":                  newFieldHandler("mediaManagerItems", "mediaManagerItems", fieldRead, roleSession|roleManager, 110),
+	"previewmanagedmediamove":            newFieldHandler("previewManagedMediaMove", "previewManagedMediaMove", fieldRead, roleSession|roleManager, 110),
+	"movemanagedmedia":                   newFieldHandler("moveManagedMedia", "moveManagedMedia", fieldMutation, roleSession|roleManager, 110),
+	"setfoldermetadata":                  newFieldHandler("setFolderMetadata", "setFolderMetadata", fieldMutation, roleSession|roleManager|roleAdultProfile, 110),
 	"formgroup":                          newFieldHandler("formGroup", "formGroup", fieldMutation, roleSession, 131),
 	"identifyapply":                      newFieldHandler("identifyApply", "identifyApply", fieldMutation, roleSession|roleManager, 60),
 	"identifylookup":                     newFieldHandler("identifyLookup", "identifyLookup", fieldRead, roleSession|roleManager, 60),
@@ -4067,7 +4073,9 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 	// operations over Library roots and Media, sharing the dry-run /
 	// batch-undo envelope where writes apply. Manager-role gated like the other
 	// Console curation controls. Self-contained group.
-	if fields["foldertree"] || fields["createmanagedfolder"] || fields["renamemanagedpath"] || fields["batchrenamemanagedpaths"] ||
+	if fields["foldertree"] || fields["foldermetadata"] || fields["mediamanagerfoldertree"] || fields["mediamanageritems"] ||
+		fields["previewmanagedmediamove"] || fields["movemanagedmedia"] || fields["setfoldermetadata"] ||
+		fields["createmanagedfolder"] || fields["renamemanagedpath"] || fields["batchrenamemanagedpaths"] ||
 		fields["movemanagedpath"] || fields["deletemanagedpath"] || fields["restoremanagedpath"] ||
 		fields["bulkeditpreview"] || fields["bulkeditapply"] ||
 		fields["batcheditpreview"] || fields["batcheditapply"] ||
@@ -4077,6 +4085,42 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 		if fields["foldertree"] {
 			tree, err := h.folderTree(ctx, scope, req)
 			if resp := resolveField(dispatch, "foldertree", tree, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["mediamanagerfoldertree"] {
+			tree, err := h.mediaManagerFolderTree(ctx, scope, req)
+			if resp := resolveField(dispatch, "mediamanagerfoldertree", tree, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["mediamanageritems"] {
+			items, err := h.mediaManagerItems(ctx, scope, req)
+			if resp := resolveField(dispatch, "mediamanageritems", items, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["foldermetadata"] {
+			meta, err := h.folderMetadata(ctx, scope, req)
+			if resp := resolveField(dispatch, "foldermetadata", meta, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setfoldermetadata"] {
+			meta, err := h.setFolderMetadata(ctx, scope, req)
+			if resp := resolveField(dispatch, "setfoldermetadata", meta, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["previewmanagedmediamove"] {
+			plan, err := h.previewManagedMediaMove(ctx, scope, req)
+			if resp := resolveField(dispatch, "previewmanagedmediamove", plan, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["movemanagedmedia"] {
+			res, err := h.moveManagedMedia(ctx, scope, req)
+			if resp := resolveField(dispatch, "movemanagedmedia", res, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

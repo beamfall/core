@@ -8287,10 +8287,14 @@ var queryFields = map[string]bool{
 	"stations":        true,
 	"stationgenerate": true,
 	// Manage curation helpers: bounded reads and dry-run previews.
-	"foldertree":       true,
-	"batcheditpreview": true,
-	"bulkeditpreview":  true,
-	"organizepreview":  true,
+	"foldertree":              true,
+	"foldermetadata":          true,
+	"mediamanagerfoldertree":  true,
+	"mediamanageritems":       true,
+	"previewmanagedmediamove": true,
+	"batcheditpreview":        true,
+	"bulkeditpreview":         true,
+	"organizepreview":         true,
 	// Setup folder picker: manager-gated, non-Library-scoped server
 	// filesystem browse for the first-run wizard's root field.
 	"browseserverfolders": true,
@@ -8433,6 +8437,8 @@ var mutationFields = map[string]bool{
 	"renamemanagedpath":                  true,
 	"batchrenamemanagedpaths":            true,
 	"movemanagedpath":                    true,
+	"movemanagedmedia":                   true,
+	"setfoldermetadata":                  true,
 	"deletemanagedpath":                  true,
 	"restoremanagedpath":                 true,
 	"organizeapply":                      true,

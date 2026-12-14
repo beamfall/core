@@ -36,10 +36,12 @@ var adminAuditedRoutes = map[string]bool{
 	// Manager data exports and library writes.
 	"GET " + subscriptionExportPath:       true,
 	"POST " + artworkUploadPattern:        true,
+	"POST " + folderArtworkUploadPattern:  true,
 	"POST " + mediaUploadsPattern:         true,
 	"GET " + mediaUploadPattern:           true,
 	"PUT " + mediaUploadPattern:           true,
 	"DELETE " + mediaUploadPattern:        true,
+	"POST " + mediaUploadPlanPattern:      true,
 	"POST " + mediaUploadProposalsPattern: true,
 	"POST " + mediaUploadTargetsPattern:   true,
 	"POST " + mediaUploadCommitPattern:    true,

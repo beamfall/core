@@ -24,6 +24,24 @@ type fakeMediaUploadPlanner struct {
 	committed []string
 }
 
+func (f *fakeMediaUploadPlanner) PlanMediaUploads(_ context.Context, _ store.LibraryFilter, _ store.LibraryID, targetFolder, mode string, items []MediaUploadPlanInput) ([]MediaUploadPlan, error) {
+	base := f.root
+	if targetFolder != "" {
+		base = targetFolder
+	}
+	out := make([]MediaUploadPlan, 0, len(items))
+	for _, item := range items {
+		out = append(out, MediaUploadPlan{
+			ClientID:      item.ClientID,
+			FileName:      item.FileName,
+			RelativeDir:   item.RelativeDir,
+			Destination:   filepath.Join(base, "Proposed"),
+			PlacementKind: "folder",
+		})
+	}
+	return out, nil
+}
+
 func (f *fakeMediaUploadPlanner) ProposeMediaUploads(_ context.Context, _ store.LibraryFilter, _ store.LibraryID, uploads []store.MediaUpload) ([]MediaUploadProposal, error) {
 	out := make([]MediaUploadProposal, 0, len(uploads))
 	for _, u := range uploads {
@@ -215,5 +233,90 @@ func TestMediaUploadChunkOutlivesServerReadTimeout(t *testing.T) {
 	}
 	if status.Offset != int64(len(data)) {
 		t.Fatalf("offset = %d, want %d", status.Offset, len(data))
+	}
+}
+
+func TestMediaUploadPlanRoute(t *testing.T) {
+	srv, st := newTestServerWithStore(t)
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	canonical, _ := filepath.EvalSymlinks(root)
+	srv.mediaUploadPlanner = &fakeMediaUploadPlanner{root: canonical}
+
+	body, _ := json.Marshal(map[string]any{
+		"libraryID":    "library-local",
+		"targetFolder": canonical,
+		"mode":         "auto",
+		"items": []map[string]any{
+			{"clientID": "c1", "fileName": "Blade Runner (1982).mkv", "relativeDir": "Movies"},
+		},
+	})
+
+	req := mediaUploadRequest(t, http.MethodPost, "/api/media/uploads/plan", body, 0)
+	authorizeViewer(req)
+	serveMediaUpload(t, srv, req, http.StatusForbidden, nil)
+
+	req = mediaUploadRequest(t, http.MethodPost, "/api/media/uploads/plan", body, 0)
+	authorizeManager(req)
+	var res struct {
+		Plans []MediaUploadPlan `json:"plans"`
+	}
+	serveMediaUpload(t, srv, req, http.StatusOK, &res)
+	if len(res.Plans) != 1 || res.Plans[0].ClientID != "c1" || res.Plans[0].Destination == "" {
+		t.Fatalf("plans = %#v, want 1 non-empty plan", res.Plans)
+	}
+}
+
+func TestFolderArtworkUploadAndServeRoutes(t *testing.T) {
+	srv, st := newArtworkUploadTestServer(t)
+	root := t.TempDir()
+	sub := filepath.Join(root, "Sci-Fi")
+	if err := os.MkdirAll(sub, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+
+	png := pngArtwork(t, 24, 24)
+	body, ct := backupMultipartBody(
+		t,
+		map[string]string{"libraryID": "library-local", "folderPath": sub},
+		"cover.png",
+		png,
+		"image/png",
+	)
+	req := httptest.NewRequest(http.MethodPost, "/api/media/folder-artwork/upload", bytes.NewReader(body))
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set(auth.CSRFHeader, "1")
+	authorizeManager(req)
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("folder artwork upload status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Uploaded bool   `json:"uploaded"`
+		CoverURL string `json:"coverURL"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Uploaded || !strings.HasPrefix(out.CoverURL, "/api/media/folder-artwork/") {
+		t.Fatalf("unexpected upload response: %#v", out)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, out.CoverURL, nil)
+	authorizeManager(getReq)
+	getRec := httptest.NewRecorder()
+	srv.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d, want 200: %s", out.CoverURL, getRec.Code, getRec.Body.String())
+	}
+	if !bytes.Equal(getRec.Body.Bytes(), png) {
+		t.Fatalf("served cover bytes mismatch: got %d bytes, want %d", getRec.Body.Len(), len(png))
 	}
 }

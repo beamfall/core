@@ -1236,6 +1236,12 @@ func (s *Store) renameManagedPathLocked(ctx context.Context, tx *sql.Tx, live Li
 			return ManagedPath{}, err
 		}
 	}
+	if source.Kind == "folder" {
+		if err := s.migrateFolderMetadataOnMoveTx(ctx, tx, libraryID, libraryID, root, root, source.Path, target, time.Now().UTC()); err != nil {
+			_ = executeManagedMove(move, target, source.Path)
+			return ManagedPath{}, err
+		}
+	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		_ = executeManagedMove(move, target, source.Path)
 		return ManagedPath{}, err
