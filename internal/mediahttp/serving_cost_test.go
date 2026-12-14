@@ -147,3 +147,101 @@ func TestDirectPlainPathHandsTheFileToSendfileAndStopsOnFailedWrite(t *testing.T
 		t.Fatalf("copy read %d bytes past a failed write, want it to stop", size-remaining)
 	}
 }
+
+func TestArtworkConditionalRevalidationSkipsMutationLockOnUnencryptedLibrary(t *testing.T) {
+	handler, svc, _ := newCountingArtworkHandler(t)
+	writeTestPoster(t, svc, "media-alpha")
+	version, ok := svc.ArtworkVersion("media-alpha", artwork.SlotPoster)
+	if !ok {
+		t.Fatal("ArtworkVersion = absent, want poster version")
+	}
+
+	holding := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.WithMediaArtworkMutation(t.Context(), "media-alpha", func(context.Context) error {
+			close(holding)
+			<-release
+			return nil
+		})
+	}()
+	<-holding
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatalf("WithMediaArtworkMutation: %v", err)
+		}
+	}()
+
+	result := make(chan int, 1)
+	go func() {
+		cond := artworkRequest("media-alpha", "poster?bucket=w320&v="+version)
+		cond.Header.Set("If-None-Match", `"`+version+`"`)
+		rec := httptest.NewRecorder()
+		handler.Artwork(rec, cond)
+		result <- rec.Code
+	}()
+
+	select {
+	case code := <-result:
+		if code != http.StatusNotModified {
+			t.Fatalf("conditional status = %d, want 304", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("conditional Artwork revalidation blocked on mutation lock")
+	}
+}
+
+func TestEntityArtworkVersionedRequestCachesHardAndHonorsETag(t *testing.T) {
+	handler, svc, _ := newCountingArtworkHandler(t)
+	upsertTestEntity(t, handler, "library-local", "entity-maker")
+	writeTestEntityPoster(t, svc, "entity-maker")
+	version, ok := svc.EntityArtworkVersion("entity-maker", artwork.SlotPoster)
+	if !ok {
+		t.Fatal("EntityArtworkVersion = absent, want poster version")
+	}
+
+	bare := httptest.NewRecorder()
+	handler.EntityArtwork(bare, entityArtworkRequest("entity-maker", "poster"))
+	if bare.Code != http.StatusOK {
+		t.Fatalf("bare status = %d, want 200: %s", bare.Code, bare.Body.String())
+	}
+	if got := bare.Header().Get("Cache-Control"); got != "" {
+		t.Fatalf("bare Cache-Control = %q, want absent", got)
+	}
+
+	rec := httptest.NewRecorder()
+	handler.EntityArtwork(rec, entityArtworkRequest("entity-maker", "poster?v="+version))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("versioned status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=31536000, immutable" {
+		t.Fatalf("Cache-Control = %q, want private immutable long-cache", got)
+	}
+	if got, want := rec.Header().Get("ETag"), `"`+version+`"`; got != want {
+		t.Fatalf("ETag = %q, want %q", got, want)
+	}
+
+	cond := entityArtworkRequest("entity-maker", "poster?v="+version)
+	cond.Header.Set("If-None-Match", `"`+version+`"`)
+	condRec := httptest.NewRecorder()
+	handler.EntityArtwork(condRec, cond)
+	if condRec.Code != http.StatusNotModified {
+		t.Fatalf("conditional status = %d, want 304", condRec.Code)
+	}
+	if condRec.Body.Len() != 0 {
+		t.Fatalf("304 body = %q, want empty", condRec.Body.String())
+	}
+
+	stale := entityArtworkRequest("entity-maker", "poster?v=stale")
+	stale.Header.Set("If-None-Match", `"stale"`)
+	staleRec := httptest.NewRecorder()
+	handler.EntityArtwork(staleRec, stale)
+	if staleRec.Code != http.StatusOK {
+		t.Fatalf("stale version status = %d, want 200", staleRec.Code)
+	}
+	if got := staleRec.Header().Get("Cache-Control"); got != "" {
+		t.Fatalf("stale Cache-Control = %q, want absent", got)
+	}
+}

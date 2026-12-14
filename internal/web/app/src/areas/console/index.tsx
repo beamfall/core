@@ -25,7 +25,7 @@ import {
   Users,
   Webhook,
 } from "lucide-react";
-import { type ComponentType, type ReactElement, useEffect, useState } from "react";
+import { type ComponentType, type ReactElement, Suspense, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import {
   fetchLibraryRootProblems,
@@ -41,6 +41,7 @@ import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { fetchBackupKeyStatus, fetchLibraryHealth, fetchSetupState } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { jobKindLabel, jobTargetDetail } from "@/lib/jobDisplay";
+import { lazyRoute } from "@/lib/lazyRoute";
 import { useManageCapabilities } from "@/lib/manageCapabilities";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
@@ -48,8 +49,6 @@ import { APP_STORE_FIREWALL_PATHS } from "@/lib/settingsIndex";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 import { enrollPathFor, enrollReturnPath } from "../enroll/returnTo";
-import { BackupExportPage } from "../manage/pages/BackupExportPage";
-import { OperationsPage } from "../manage/pages/OperationsPage";
 import { AdminGate } from "./AdminGate";
 import { AdminSessionBadge, type AdminSessionState } from "./AdminSessionBadge";
 import { fetchConsoleJobs, redactJobLogPayload, unresolvedFailedJobs } from "./lib/jobQueue";
@@ -58,34 +57,136 @@ import { PairingRequestsProvider } from "./lib/pairingRequests";
 import { OwnerTasks } from "./OwnerTasks";
 import { PairingPrompt } from "./PairingPrompt";
 import { Section } from "./Section";
-import { AccessAdmin, ScheduleAdmin } from "./sections/AccessAdmin";
-import { ActivityLog } from "./sections/ActivityLog";
-import { ApiCredentials } from "./sections/ApiCredentials";
-import { AudiobookHealth } from "./sections/AudiobookHealth";
-import { Capabilities } from "./sections/Capabilities";
-import { Config } from "./sections/Config";
-import { HostGraphs, LiveSessionCount, LiveSessions } from "./sections/Dashboard";
-import { Health } from "./sections/Health";
-import { ItemReports } from "./sections/ItemReports";
-import { JellyfinCompat } from "./sections/JellyfinCompat";
-import { Libraries } from "./sections/Libraries";
-import { UpdateAwareness } from "./sections/Operations";
-import { OperationsControls } from "./sections/OperationsControls";
-import { PlaybackStalls } from "./sections/PlaybackStalls";
-import { PlayHistory } from "./sections/PlayHistory";
-import { PluginStore } from "./sections/PluginStore";
-import { Plugins } from "./sections/Plugins";
-import { MigrationWizard, RemoteAccess } from "./sections/RemoteAccess";
-import { Retention } from "./sections/Retention";
-import { ServerLogs } from "./sections/ServerLogs";
+import { HostGraphs, LiveSessionCount } from "./sections/Dashboard";
+import { RemoteAccess } from "./sections/RemoteAccess";
 import {
   fetchHasBrowsableContent,
   firstValueOpen,
   SetupChecklist,
 } from "./sections/SetupChecklist";
-import { Webhooks } from "./sections/Webhooks";
 import { useAsync } from "./useAsync";
 import "./console.css";
+
+const BackupExportPage = lazyRoute(() =>
+  import("../manage/pages/BackupExportPage").then((m) => ({
+    default: m.BackupExportPage as ComponentType<never>,
+  })),
+);
+const OperationsPage = lazyRoute(() =>
+  import("../manage/pages/OperationsPage").then((m) => ({
+    default: m.OperationsPage as ComponentType<never>,
+  })),
+);
+const AccessAdmin = lazyRoute(() =>
+  import("./sections/AccessAdmin").then((m) => ({
+    default: m.AccessAdmin as ComponentType<never>,
+  })),
+);
+const ScheduleAdmin = lazyRoute(() =>
+  import("./sections/AccessAdmin").then((m) => ({
+    default: m.ScheduleAdmin as ComponentType<never>,
+  })),
+);
+const ActivityLog = lazyRoute(() =>
+  import("./sections/ActivityLog").then((m) => ({
+    default: m.ActivityLog as ComponentType<never>,
+  })),
+);
+const ApiCredentials = lazyRoute(() =>
+  import("./sections/ApiCredentials").then((m) => ({
+    default: m.ApiCredentials as ComponentType<never>,
+  })),
+);
+const AudiobookHealth = lazyRoute(() =>
+  import("./sections/AudiobookHealth").then((m) => ({
+    default: m.AudiobookHealth as ComponentType<never>,
+  })),
+);
+const Capabilities = lazyRoute(() =>
+  import("./sections/Capabilities").then((m) => ({
+    default: m.Capabilities as ComponentType<never>,
+  })),
+);
+const Config = lazyRoute(() =>
+  import("./sections/Config").then((m) => ({
+    default: m.Config as ComponentType<never>,
+  })),
+);
+const LiveSessions = lazyRoute(() =>
+  import("./sections/Dashboard").then((m) => ({
+    default: m.LiveSessions as ComponentType<never>,
+  })),
+);
+const Health = lazyRoute(() =>
+  import("./sections/Health").then((m) => ({
+    default: m.Health as ComponentType<never>,
+  })),
+);
+const ItemReports = lazyRoute(() =>
+  import("./sections/ItemReports").then((m) => ({
+    default: m.ItemReports as ComponentType<never>,
+  })),
+);
+const JellyfinCompat = lazyRoute(() =>
+  import("./sections/JellyfinCompat").then((m) => ({
+    default: m.JellyfinCompat as ComponentType<never>,
+  })),
+);
+const Libraries = lazyRoute(() =>
+  import("./sections/Libraries").then((m) => ({
+    default: m.Libraries as ComponentType<never>,
+  })),
+);
+const UpdateAwareness = lazyRoute(() =>
+  import("./sections/Operations").then((m) => ({
+    default: m.UpdateAwareness as ComponentType<never>,
+  })),
+);
+const OperationsControls = lazyRoute(() =>
+  import("./sections/OperationsControls").then((m) => ({
+    default: m.OperationsControls as ComponentType<never>,
+  })),
+);
+const PlaybackStalls = lazyRoute(() =>
+  import("./sections/PlaybackStalls").then((m) => ({
+    default: m.PlaybackStalls as ComponentType<never>,
+  })),
+);
+const PlayHistory = lazyRoute(() =>
+  import("./sections/PlayHistory").then((m) => ({
+    default: m.PlayHistory as ComponentType<never>,
+  })),
+);
+const PluginStore = lazyRoute(() =>
+  import("./sections/PluginStore").then((m) => ({
+    default: m.PluginStore as ComponentType<never>,
+  })),
+);
+const Plugins = lazyRoute(() =>
+  import("./sections/Plugins").then((m) => ({
+    default: m.Plugins as ComponentType<never>,
+  })),
+);
+const MigrationWizard = lazyRoute(() =>
+  import("./sections/RemoteAccess").then((m) => ({
+    default: m.MigrationWizard as ComponentType<never>,
+  })),
+);
+const Retention = lazyRoute(() =>
+  import("./sections/Retention").then((m) => ({
+    default: m.Retention as ComponentType<never>,
+  })),
+);
+const ServerLogs = lazyRoute(() =>
+  import("./sections/ServerLogs").then((m) => ({
+    default: m.ServerLogs as ComponentType<never>,
+  })),
+);
+const Webhooks = lazyRoute(() =>
+  import("./sections/Webhooks").then((m) => ({
+    default: m.Webhooks as ComponentType<never>,
+  })),
+);
 
 // The Console section nav (ADR-0007 §4 enumeration), grouped into operator
 // clusters: getting the server set up, the content plane, who can see it, what
@@ -687,19 +788,23 @@ export function ConsoleArea() {
                 </SectionMenu>
                 <div className="console-content">
                   <RevealSetting />
-                  <Routes>
-                    {allItems.map((item) => (
-                      <Route key={item.path} path={item.path} element={item.element} />
-                    ))}
-                    {ROUTE_ALIASES.map((route) => (
-                      <Route
-                        key={route.path}
-                        path={route.path}
-                        element={<Navigate to={route.to} replace />}
-                      />
-                    ))}
-                    <Route path="*" element={<Navigate to="/console" replace />} />
-                  </Routes>
+                  <Suspense
+                    fallback={<p className="text-sm text-muted-foreground">{t("loading")}</p>}
+                  >
+                    <Routes>
+                      {allItems.map((item) => (
+                        <Route key={item.path} path={item.path} element={item.element} />
+                      ))}
+                      {ROUTE_ALIASES.map((route) => (
+                        <Route
+                          key={route.path}
+                          path={route.path}
+                          element={<Navigate to={route.to} replace />}
+                        />
+                      ))}
+                      <Route path="*" element={<Navigate to="/console" replace />} />
+                    </Routes>
+                  </Suspense>
                 </div>
                 <PairingPrompt />
               </div>

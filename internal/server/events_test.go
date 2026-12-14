@@ -414,3 +414,40 @@ func lastEventID(t *testing.T, body string) string {
 	}
 	return id
 }
+
+type singleWriteCounterRecorder struct {
+	*httptest.ResponseRecorder
+	writes int
+}
+
+func (w *singleWriteCounterRecorder) Write(p []byte) (int, error) {
+	w.writes++
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestWriteSSEEventFramesInSingleWriteWithPooledBuffer(t *testing.T) {
+	rec := &singleWriteCounterRecorder{ResponseRecorder: httptest.NewRecorder()}
+	occurred := time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC)
+	event := store.OutboxEvent{
+		Seq:           42,
+		Kind:          "media.updated",
+		AggregateType: store.OutboxAggregateMedia,
+		AggregateID:   "media-alpha",
+		OccurredAt:    occurred,
+	}
+
+	if err := writeSSEEvent(rec, event); err != nil {
+		t.Fatalf("writeSSEEvent: %v", err)
+	}
+	if rec.writes != 1 {
+		t.Fatalf("Write calls = %d, want 1 single buffered write", rec.writes)
+	}
+	got := rec.Body.String()
+	wantPrefix := "id: 42\nevent: media.updated\ndata: "
+	if !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, "\n\n") {
+		t.Fatalf("SSE frame = %q, want prefix %q and trailing blank line", got, wantPrefix)
+	}
+	if !strings.Contains(got, `"payload":{}`) {
+		t.Fatalf("SSE frame = %q, want empty payload default {}", got)
+	}
+}

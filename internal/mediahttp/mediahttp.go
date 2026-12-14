@@ -1653,20 +1653,11 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 	var version string
 	var versionOK bool
 	if validators := r.Header.Values("If-None-Match"); !library.Encrypted && len(validators) != 0 && r.URL.Query().Get("v") != "" {
-		err := h.artwork.WithMediaArtworkMutation(store.WithArtworkOwner(r.Context(), library.ID), artMedia.ID, func(ctx context.Context) error {
-			return h.store.WithPlaintextMediaArtwork(ctx, artMedia.ID, library.ID, func() error {
-				if served, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
-					version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
-				}
-				return nil
-			})
-		})
-		if err == nil && versionOK && r.URL.Query().Get("v") == version {
-			_, etag := versionedCacheHeaders(r.Context(), version, true)
-			if etag != "" && ifNoneMatchMatches(validators, etag) {
-				artworkNotModified(w, r, version, true)
-				return
-			}
+		if served, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
+			version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
+		}
+		if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
+			return
 		}
 	}
 	err = h.artwork.WithArtworkDerivative(r.Context(), artMedia.ID, artMedia.ID, library.ID, library.Encrypted, slot, bucket, func(served, path string) error {
@@ -1755,26 +1746,30 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
+	library, err := h.mediaLibrary(r.Context(), entity.LibraryID, scope.PlaybackFilter())
+	if err != nil {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
 	served, ok := h.artwork.ResolveEntitySlot(store.EntityID(entityID), slot)
 	if !ok {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
 	version, versionOK := h.artwork.EntityArtworkVersion(store.EntityID(entityID), served)
-	if artworkNotModified(w, r, version, versionOK) {
-		return
+	if validators := r.Header.Values("If-None-Match"); !library.Encrypted && len(validators) != 0 && r.URL.Query().Get("v") != "" {
+		if artworkIfNoneMatchShortCircuit(w, r, validators, version, versionOK) {
+			return
+		}
 	}
 	path, err := h.artwork.EntityArtworkDerivative(r.Context(), store.EntityID(entityID), served, bucket)
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	library, err := h.mediaLibrary(r.Context(), entity.LibraryID, scope.PlaybackFilter())
-	if err != nil {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
+	if !artworkNotModified(w, r, version, versionOK) {
+		h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
 	}
-	h.serveArtworkFile(w, r, library, path, "artwork/entity/"+entityID+"/"+served+"/"+bucket)
 }
 
 // ArtworkCandidate serves a token-gated candidate preview. The raw candidate
@@ -1910,6 +1905,18 @@ func (art openedArtwork) serve(w http.ResponseWriter, r *http.Request) {
 // directive, so a response authorised under one decision never satisfies a
 // request made under another. A bound request whose decision cannot be
 // established fails closed to no-store instead of the immutable default.
+func artworkIfNoneMatchShortCircuit(w http.ResponseWriter, r *http.Request, validators []string, version string, versionOK bool) bool {
+	if !versionOK || r.URL.Query().Get("v") != version {
+		return false
+	}
+	_, etag := versionedCacheHeaders(r.Context(), version, true)
+	if etag == "" || !ifNoneMatchMatches(validators, etag) {
+		return false
+	}
+	artworkNotModified(w, r, version, true)
+	return true
+}
+
 func artworkNotModified(w http.ResponseWriter, r *http.Request, currentVersion string, ok bool) bool {
 	if !ok || r.URL.Query().Get("v") != currentVersion {
 		currentVersion = ""

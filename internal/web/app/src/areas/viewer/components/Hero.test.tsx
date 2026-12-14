@@ -144,4 +144,54 @@ describe("Hero entity navigation", () => {
       summary: null,
     });
   });
+
+  it("paints the hero container and copy immediately before artwork loads and fades the image in on load", () => {
+    const section = { title: "Featured" } as unknown as Section;
+    const item = {
+      id: "m3",
+      kind: "media",
+      title: "Immediate LCP Film",
+      summary: "Synopsis ready immediately.",
+      artworkSlots: { backdrop: "/art/backdrop.jpg" },
+    } as unknown as SourceItem;
+    const onLoad = vi.fn();
+    const onError = vi.fn();
+
+    const { container, rerender } = render(
+      <I18nProvider>
+        <MemoryRouter>
+          <Hero
+            section={section}
+            item={item}
+            artwork={{ url: "/art/backdrop.jpg", ready: false, onLoad, onError }}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const sectionEl = container.querySelector(".bf-section");
+    expect(sectionEl).not.toHaveAttribute("hidden");
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Immediate LCP Film");
+    expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+    const img = container.querySelector("img") as HTMLImageElement;
+    expect(img).toHaveStyle({ opacity: "0" });
+    expect(img).not.toBeVisible();
+
+    fireEvent.load(img);
+    expect(onLoad).toHaveBeenCalledOnce();
+
+    rerender(
+      <I18nProvider>
+        <MemoryRouter>
+          <Hero
+            section={section}
+            item={item}
+            artwork={{ url: "/art/backdrop.jpg", ready: true, onLoad, onError }}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(img).toHaveStyle({ opacity: "1" });
+    expect(img).toBeVisible();
+  });
 });

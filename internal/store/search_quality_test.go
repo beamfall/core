@@ -420,3 +420,92 @@ func TestSearchEntitiesUsesUnsealedCatalogAndReveal(t *testing.T) {
 		t.Fatalf("search after sealing: %+v, %v", items, err)
 	}
 }
+
+func TestSearchSkipsFuzzyFullScanWhenFTSSatisfiesLimit(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	registerWidgetIndexes(t, st)
+
+	tx, err := st.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := range 10 {
+		mediaID := MediaID(fmt.Sprintf("media-fts-exact-%02d", i))
+		title := fmt.Sprintf("Beacon Exact %02d", i)
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class) VALUES (?, 'library-local', ?, 60, 'mkv', 'h264', 'video')`,
+			mediaID, title); err != nil {
+			t.Fatal(err)
+		}
+		entityID := EntityID(fmt.Sprintf("entity-fts-exact-%02d", i))
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO entity(id, library_id, kind, title) VALUES (?, 'library-local', 'widget', ?)`,
+			entityID, title); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO entity_fts(entity_id, title, fields) VALUES (?, ?, '')`,
+			entityID, title); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Typo-only candidates that only the unindexed fallback scan can match.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class) VALUES ('media-fuzzy-only', 'library-local', 'Beakon', 60, 'mkv', 'h264', 'video')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO entity(id, library_id, kind, title) VALUES ('entity-fuzzy-only', 'library-local', 'widget', 'Beakon')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO entity_fts(entity_id, title, fields) VALUES ('entity-fuzzy-only', 'Beakon', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	filter := LibraryFilter{AllLibraries: true}
+
+	// When FTS5 satisfies limit=5, the unindexed scan is skipped cleanly.
+	mediaHits, err := st.SearchMedia(ctx, filter, "beacon", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mediaHits) != 5 || sourceItemsContain(mediaHits, "media-fuzzy-only") {
+		t.Fatalf("SearchMedia(limit=5) = %v, want 5 FTS hits without fuzzy scan", sourceItemIDs(mediaHits))
+	}
+	archiveHits, err := st.SourceItems(ctx, filter, SourceQuery{Kind: "all-items", Query: "beacon", Limit: 5, Offset: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archiveHits) != 5 || sourceItemsContain(archiveHits, "media-fuzzy-only") {
+		t.Fatalf("archive search(limit=5) = %v, want 5 FTS hits without fuzzy scan", sourceItemIDs(archiveHits))
+	}
+	entityHits, err := st.SearchEntities(ctx, filter, "beacon", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entityHits) != 5 || sourceItemsContain(entityHits, "entity-fuzzy-only") {
+		t.Fatalf("SearchEntities(limit=5) = %v, want 5 FTS hits without unindexed scan", sourceItemIDs(entityHits))
+	}
+
+	// When FTS5 has fewer than limit hits (10 < 15), the fallback scan runs.
+	mediaAll, err := st.SearchMedia(ctx, filter, "beacon", 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mediaAll) != 11 || !sourceItemsContain(mediaAll, "media-fuzzy-only") {
+		t.Fatalf("SearchMedia(limit=15) = %v, want 11 hits including fuzzy fallback", sourceItemIDs(mediaAll))
+	}
+	entityAll, err := st.SearchEntities(ctx, filter, "beacon", 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entityAll) != 11 || !sourceItemsContain(entityAll, "entity-fuzzy-only") {
+		t.Fatalf("SearchEntities(limit=15) = %v, want 11 hits including unindexed fallback", sourceItemIDs(entityAll))
+	}
+}

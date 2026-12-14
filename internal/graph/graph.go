@@ -2,6 +2,7 @@
 package graph
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9074,24 +9075,26 @@ type QueueAddReceipt struct {
 	Position    *int          `json:"position,omitempty"`
 }
 
+type wireResponse struct {
+	Data       *map[string]any            `json:"data,omitempty"`
+	Errors     []graphError               `json:"errors,omitempty"`
+	Extensions *GraphQLResponseExtensions `json:"extensions,omitempty"`
+}
+
+func (r response) wire() wireResponse {
+	wire := wireResponse{Errors: r.Errors, Extensions: r.Extensions}
+	if r.Data != nil {
+		data := r.Data
+		wire.Data = &data
+	}
+	return wire
+}
+
 // MarshalJSON distinguishes an intentionally empty successful data object
 // (all selections excluded by directives) from an errors-only mutation, whose
 // data member must be absent.
 func (r response) MarshalJSON() ([]byte, error) {
-	type wireResponse struct {
-		Data       json.RawMessage            `json:"data,omitempty"`
-		Errors     []graphError               `json:"errors,omitempty"`
-		Extensions *GraphQLResponseExtensions `json:"extensions,omitempty"`
-	}
-	wire := wireResponse{Errors: r.Errors, Extensions: r.Extensions}
-	if r.Data != nil {
-		data, err := json.Marshal(r.Data)
-		if err != nil {
-			return nil, err
-		}
-		wire.Data = data
-	}
-	return json.Marshal(wire)
+	return json.Marshal(r.wire())
 }
 
 type graphError struct {
@@ -9108,10 +9111,31 @@ func writeGraphError(w http.ResponseWriter, status int, code ErrorCode, message 
 	writeJSON(w, status, response{Errors: []graphError{newGraphError(code, message)}})
 }
 
+const maxPooledJSONBufferBytes = 256 << 10
+
+var graphJSONBufferPool = sync.Pool{
+	New: func() any {
+		return new(bytes.Buffer)
+	},
+}
+
 func writeJSON(w http.ResponseWriter, status int, value any) {
+	if resp, ok := value.(response); ok {
+		value = resp.wire()
+	}
+	buf := graphJSONBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledJSONBufferBytes {
+			buf.Reset()
+			graphJSONBufferPool.Put(buf)
+		}
+	}()
+	if err := json.NewEncoder(buf).Encode(value); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(value); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	_, _ = w.Write(buf.Bytes())
 }

@@ -251,4 +251,67 @@ describe("probeCapabilityProfile", () => {
       resetCapabilityProbeCache();
     }
   });
+
+  it("rejects unsmooth software-decoded 4K AV1/HEVC while allowing smooth 1080p", async () => {
+    const profile = await probeCapabilityProfile({
+      video: fakeVideo(["avc1", "hev1", "av01"]),
+      clientPrefs: [],
+      mediaCapabilities: {
+        decodingInfo: async (configuration: MediaDecodingConfiguration) => {
+          const contentType = configuration.video?.contentType ?? "";
+          const height = configuration.video?.height ?? 0;
+          const is4k = height >= 2160;
+          const isAv1OrHevc = contentType.includes("av01") || contentType.includes("hev1");
+          return {
+            supported: Boolean(configuration.video && !configuration.video.transferFunction),
+            smooth: !(is4k && isAv1OrHevc),
+            powerEfficient: true,
+            keySystemAccess: null,
+            configuration,
+          };
+        },
+        encodingInfo: async () => ({
+          supported: false,
+          smooth: false,
+          powerEfficient: false,
+          keySystemAccess: null,
+          configuration: { type: "record" },
+        }),
+      } as MediaCapabilities,
+    });
+
+    expect(profile.videoCodecs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ codec: "h264", maxHeight: 2160 }),
+        expect.objectContaining({ codec: "hevc", maxHeight: 1080 }),
+        expect.objectContaining({ codec: "av1", maxHeight: 1080 }),
+      ]),
+    );
+  });
+
+  it("excludes codecs that report supported=true but smooth=false at both 4K and 1080p", async () => {
+    const profile = await probeCapabilityProfile({
+      video: fakeVideo(["av01"]),
+      clientPrefs: [],
+      mediaCapabilities: {
+        decodingInfo: async (configuration: MediaDecodingConfiguration) => ({
+          supported: Boolean(configuration.video?.contentType.includes("av01")),
+          smooth: false,
+          powerEfficient: false,
+          keySystemAccess: null,
+          configuration,
+        }),
+        encodingInfo: async () => ({
+          supported: false,
+          smooth: false,
+          powerEfficient: false,
+          keySystemAccess: null,
+          configuration: { type: "record" },
+        }),
+      } as MediaCapabilities,
+    });
+
+    expect(profile.videoCodecs).toEqual([]);
+    expect(profile.directCodecs).toEqual([]);
+  });
 });

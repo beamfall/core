@@ -87,6 +87,10 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 	if err != nil {
 		return nil, err
 	}
+	ranked = dedupeRankedSourceItems(ranked)
+	if limit > 0 && len(ranked) >= limit {
+		return finishRankedSourceItems(ranked, 0, limit), nil
+	}
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	activeEncrypted := make([]LibraryID, 0, len(visible))
 	for _, libraryID := range visible {
@@ -176,16 +180,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 			Summary:   mediaDurationSummary(candidate.durationSeconds),
 		}})
 	}
-	ranked = dedupeRankedSourceItems(ranked)
-	sortRankedSourceItems(ranked)
-	if len(ranked) > limit {
-		ranked = ranked[:limit]
-	}
-	items := make([]SourceItem, len(ranked))
-	for i, item := range ranked {
-		items[i] = item.item
-	}
-	return items, nil
+	return finishRankedSourceItems(dedupeRankedSourceItems(ranked), 0, limit), nil
 }
 
 // archiveSearchScope carries the Section predicates. Its zero value preserves
@@ -233,6 +228,10 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 	ranked, err = s.appendIndexedMediaTitlesLocked(ctx, filter, matcher, libraries, scope, true, indexedSearchWindow(limit, offset), ranked)
 	if err != nil {
 		return nil, err
+	}
+	ranked = dedupeRankedSourceItems(ranked)
+	if limit > 0 && offset >= 0 && limit <= SearchCandidateLimit-offset && len(ranked) >= offset+limit {
+		return finishRankedSourceItems(ranked, offset, limit), nil
 	}
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	sectionClause, sectionArgs := scope.catalogPredicate(visible)
@@ -318,18 +317,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 			}
 		}
 	}
-	ranked = dedupeRankedSourceItems(ranked)
-	sortRankedSourceItems(ranked)
-	if offset >= len(ranked) {
-		return []SourceItem{}, nil
-	}
-	end := min(len(ranked), offset+limit)
-	ranked = ranked[offset:end]
-	items := make([]SourceItem, len(ranked))
-	for i, item := range ranked {
-		items[i] = item.item
-	}
-	return items, nil
+	return finishRankedSourceItems(dedupeRankedSourceItems(ranked), offset, limit), nil
 }
 
 // fuzzySearchEntitiesLocked runs the ranked, reveal-annotated Entity FTS scan.
@@ -423,17 +411,14 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 		for _, items := range byPlane {
 			ranked = append(ranked, items...)
 		}
+		if indexed && limit > 0 {
+			ranked = dedupeRankedSourceItems(ranked)
+			if len(ranked) >= limit {
+				break
+			}
+		}
 	}
-	ranked = dedupeRankedSourceItems(ranked)
-	sortRankedSourceItems(ranked)
-	if len(ranked) > limit {
-		ranked = ranked[:limit]
-	}
-	items := make([]SourceItem, len(ranked))
-	for i, item := range ranked {
-		items[i] = item.item
-	}
-	return items, nil
+	return finishRankedSourceItems(dedupeRankedSourceItems(ranked), 0, limit), nil
 }
 
 func queryRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryID, kind, hiddenClause string, hiddenArgs []any, filterJoins string, filterArgs []any, restricted map[LibraryID]bool, matcher searchMatcher, match string, indexed bool, offset, window int) (searchPlanePage[rankedSourceItem], error) {
@@ -447,7 +432,7 @@ func queryRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryI
 	libraryArgs = append(libraryArgs, hiddenArgs...)
 	if indexed {
 		// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
-		rows, err := reader.QueryContext(ctx, `SELECT e.id, e.title, e.library_id, entity_fts.fields FROM entity_fts CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+` WHERE entity_fts MATCH ? AND `+predicate+` ORDER BY entity_fts.rowid LIMIT ? OFFSET ?`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{window, offset})...)
+		rows, err := reader.QueryContext(ctx, `SELECT e.id, e.title, e.library_id, entity_fts.fields FROM entity_fts CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+` WHERE entity_fts MATCH ? AND `+predicate+` ORDER BY entity_fts.rank, entity_fts.rowid LIMIT ? OFFSET ?`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{window, offset})...)
 		if err != nil {
 			return searchPlanePage[rankedSourceItem]{}, err
 		}
@@ -486,6 +471,23 @@ func scanRankedEntityPage(rows *sql.Rows, matcher searchMatcher, restricted map[
 		}
 	}
 	return page, rows.Err()
+}
+
+func finishRankedSourceItems(ranked []rankedSourceItem, offset, limit int) []SourceItem {
+	sortRankedSourceItems(ranked)
+	if offset >= len(ranked) || limit <= 0 {
+		return []SourceItem{}
+	}
+	end := len(ranked)
+	if limit <= SearchCandidateLimit-offset {
+		end = min(end, offset+limit)
+	}
+	ranked = ranked[offset:end]
+	items := make([]SourceItem, len(ranked))
+	for i, item := range ranked {
+		items[i] = item.item
+	}
+	return items
 }
 
 func sortRankedSourceItems(items []rankedSourceItem) {

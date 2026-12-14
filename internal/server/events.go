@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -861,33 +862,43 @@ func writeFullRefreshEvent(w http.ResponseWriter) error {
 	return err
 }
 
+const maxPooledSSEBufferBytes = 256 << 10
+
+var sseEventBufferPool = sync.Pool{
+	New: func() any {
+		return new(bytes.Buffer)
+	},
+}
+
 func writeSSEEvent(w http.ResponseWriter, event store.OutboxEvent) error {
 	payload := event.Payload
 	if len(payload) == 0 {
 		payload = []byte("{}")
 	}
-	data, err := json.Marshal(sseEventEnvelope{
+	buf := sseEventBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledSSEBufferBytes {
+			buf.Reset()
+			sseEventBufferPool.Put(buf)
+		}
+	}()
+	buf.WriteString("id: ")
+	var seqBuf [20]byte
+	buf.Write(strconv.AppendInt(seqBuf[:0], event.Seq, 10))
+	buf.WriteString("\nevent: ")
+	buf.WriteString(event.Kind)
+	buf.WriteString("\ndata: ")
+	if err := json.NewEncoder(buf).Encode(sseEventEnvelope{
 		Kind:          event.Kind,
 		AggregateType: event.AggregateType,
 		AggregateID:   event.AggregateID,
 		OccurredAt:    event.OccurredAt,
 		Payload:       json.RawMessage(payload),
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	if _, err := w.Write([]byte("id: " + strconv.FormatInt(event.Seq, 10) + "\n")); err != nil {
-		return err
-	}
-	if _, err := w.Write([]byte("event: " + event.Kind + "\n")); err != nil {
-		return err
-	}
-	if _, err := w.Write([]byte("data: ")); err != nil {
-		return err
-	}
-	if _, err := w.Write(data); err != nil {
-		return err
-	}
-	_, err = w.Write([]byte("\n\n"))
+	buf.WriteByte('\n')
+	_, err := w.Write(buf.Bytes())
 	return err
 }
