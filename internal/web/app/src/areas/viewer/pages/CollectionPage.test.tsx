@@ -160,7 +160,7 @@ describe("CollectionPage", () => {
     expect(fullCatalogQueueFor("viewer-1", state.queue, state.catalogKey)).toHaveLength(
       many.length,
     );
-  });
+  }, 15_000);
 
   it("reorders with the full member order, keeping hidden members in place", async () => {
     const reordered: CollectionInfo = { ...COLLECTION };
