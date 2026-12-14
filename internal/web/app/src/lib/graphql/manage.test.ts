@@ -302,9 +302,10 @@ describe("manage mutation request recording", () => {
     expect(recorded[0].variables).toEqual({ libraryID: "library-1", enabled: false });
   });
 
-  it("fetchLibraries reads each Library's showOnHome (CORE-2360)", async () => {
+  it("fetchLibraries reads each Library's showOnHome (CORE-2360) and sourceHealth (CORE-4556)", async () => {
     await fetchLibraries();
     expect(recorded[0].query).toMatch(/libraries \{[^}]*\bshowOnHome\b/);
+    expect(recorded[0].query).toMatch(/libraries \{[^}]*\bsourceHealth \{ state lastSuccessAt \}/);
   });
 
   it("createTag sends CreateTag(name, parentTagID)", async () => {
