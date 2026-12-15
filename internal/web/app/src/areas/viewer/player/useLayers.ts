@@ -38,7 +38,11 @@ export function useLayers<T>(
 
   let current = state;
   if (key !== state.key) {
-    const leaving = state.layers.map((l) => ({ ...l, leaving: true })).slice(-maxLeaving);
+    // Prefer layers that have finished loading so rapid changes never drop the
+    // visible picture underneath for an unshown intermediate layer.
+    const readyLayers = state.layers.filter((l) => isReady(l.id));
+    const source = readyLayers.length > 0 ? readyLayers : state.layers;
+    const leaving = source.map((l) => ({ ...l, leaving: true })).slice(-maxLeaving);
     current = {
       key,
       layers: key ? [...leaving, { id: state.next, value, leaving: false }] : leaving,

@@ -124,6 +124,14 @@
       "availability": "shipped"
     },
     {
+      "id": "viewer.gaplessPlayback",
+      "surface": "core-web",
+      "category": "playback",
+      "scope": "profile",
+      "storageClass": "profile_client_prefs",
+      "availability": "shipped"
+    },
+    {
       "id": "viewer.smartRewind",
       "surface": "core-web",
       "category": "playback",

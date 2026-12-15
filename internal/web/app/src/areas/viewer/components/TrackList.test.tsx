@@ -5,25 +5,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
 import { setExpectedProfile } from "@/lib/api";
 import {
+  fetchClientPrefs,
   fetchCollections,
   fetchItemState,
   fetchMedia,
   fetchMutes,
   fetchTagAssignments,
+  setClientPref,
 } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { resetQueueCoordinatorForTest } from "../lib/musicQueue";
 import { resetPlayNextForTest, setActivePlayingMediaID } from "../lib/watchQueue";
+import { resetAlwaysSkipForTest } from "../player/alwaysSkip";
 import { TrackList } from "./TrackList";
 
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
+  fetchClientPrefs: vi.fn(),
   fetchCollections: vi.fn(),
   fetchItemState: vi.fn(),
   fetchMedia: vi.fn(),
   fetchMutes: vi.fn(),
   fetchTagAssignments: vi.fn(),
+  setClientPref: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({
@@ -44,6 +49,10 @@ function makeTrack(id: string, title: string, locked = false): SourceItem {
 
 describe("TrackList queue actions (CORE-2845)", () => {
   beforeEach(() => {
+    window.localStorage.clear();
+    resetAlwaysSkipForTest();
+    vi.mocked(fetchClientPrefs).mockResolvedValue([]);
+    vi.mocked(setClientPref).mockResolvedValue({ key: "player.alwaysSkipTracks" });
     vi.mocked(fetchMedia).mockResolvedValue(null);
     vi.mocked(fetchItemState).mockResolvedValue({
       id: "t1",
@@ -64,6 +73,8 @@ describe("TrackList queue actions (CORE-2845)", () => {
 
   afterEach(() => {
     cleanup();
+    resetAlwaysSkipForTest();
+    window.localStorage.clear();
     resetPlayNextForTest();
     resetQueueCoordinatorForTest();
     setExpectedProfile(undefined);
@@ -138,5 +149,51 @@ describe("TrackList queue actions (CORE-2845)", () => {
 
     holdWrite();
     expect(await screen.findByRole("status")).toHaveTextContent("Track Two added to the queue.");
+  });
+
+  it("toggles Always skip per track, marks skipped rows, and persists to clientPrefs", async () => {
+    vi.mocked(fetchClientPrefs).mockResolvedValue([
+      { key: "player.alwaysSkipTracks", value: '["t1"]' },
+    ]);
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <TrackList
+            label="Album tracks"
+            queue={[
+              { id: "t1", title: "Track One", mediaClass: "audio" },
+              { id: "t2", title: "Track Two", mediaClass: "audio" },
+            ]}
+            rows={[
+              { number: 1, item: makeTrack("t1", "Track One"), durationSeconds: 180 },
+              { number: 2, item: makeTrack("t2", "Track Two"), durationSeconds: 200 },
+              { number: 3, item: makeTrack("t3", "Locked Track", true), durationSeconds: 150 },
+            ]}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const stopBtn = await screen.findByRole("button", { name: "Stop skipping Track One" });
+    expect(stopBtn).toHaveAttribute("aria-pressed", "true");
+    expect(stopBtn).toHaveAttribute("title", "Stop skipping");
+    expect(stopBtn.closest("li")).toHaveAttribute("data-skipped", "true");
+
+    // Locked track exposes no always-skip button.
+    expect(screen.queryByRole("button", { name: /Locked Track/ })).toBeNull();
+
+    const skipTwo = screen.getByRole("button", { name: "Always skip Track Two" });
+    expect(skipTwo).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(skipTwo);
+
+    expect(screen.getByRole("button", { name: "Stop skipping Track Two" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(skipTwo.closest("li")).toHaveAttribute("data-skipped", "true");
+    await vi.waitFor(() =>
+      expect(setClientPref).toHaveBeenCalledWith("player.alwaysSkipTracks", '["t1","t2"]'),
+    );
   });
 });

@@ -1,4 +1,4 @@
-import { Pin, PinOff, X } from "lucide-react";
+import { Ban, Pin, PinOff, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import type { PlayQueueItem } from "../lib/watchQueue";
@@ -11,6 +11,8 @@ export function UpNextDrawer({
   upcoming: playOrder,
   currentID,
   pinned = false,
+  skippedIDs,
+  onToggleSkip,
   onPinToggle,
   onPick,
   onClose,
@@ -20,6 +22,8 @@ export function UpNextDrawer({
   upcoming?: readonly PlayQueueItem[];
   currentID: string;
   pinned?: boolean;
+  skippedIDs?: ReadonlySet<string>;
+  onToggleSkip?: (item: PlayQueueItem) => void;
   onPinToggle?: () => void;
   onPick: (item: PlayQueueItem) => void;
   onClose: () => void;
@@ -87,13 +91,26 @@ export function UpNextDrawer({
   }, [rows]);
 
   useEffect(() => {
+    const list = listRef.current;
     const row = activeRowRef.current;
-    if (!row) return;
+    if (!list || !row) return;
+    const rowTop = row.offsetTop;
+    const rowBottom = rowTop + row.offsetHeight;
+    const viewTop = list.scrollTop;
+    const viewBottom = viewTop + list.clientHeight;
+    let targetTop: number | null = null;
+    if (rowTop < viewTop) {
+      targetTop = rowTop;
+    } else if (rowBottom > viewBottom) {
+      targetTop = rowBottom - list.clientHeight;
+    }
+    if (targetTop === null) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    row.scrollIntoView?.({
-      behavior: reduced ? "auto" : "smooth",
-      block: "nearest",
-    });
+    if (typeof list.scrollTo === "function") {
+      list.scrollTo({ top: targetTop, behavior: reduced ? "auto" : "smooth" });
+    } else {
+      list.scrollTop = targetTop;
+    }
   }, [currentID]);
 
   const pinLabel = pinned ? t("unpinPlaylist") : t("pinPlaylist");
@@ -148,24 +165,47 @@ export function UpNextDrawer({
           />
         )}
         <ol className="bf-queue-drawer-list">
-          {rows.map(({ item, state, number }) => (
-            <li key={item.id}>
-              <button
-                ref={state === "now" ? activeRowRef : undefined}
-                type="button"
-                className="bf-queue-drawer-row"
-                data-state={state}
-                aria-current={state === "now" ? "true" : undefined}
-                disabled={state === "now"}
-                onClick={() => onPick(item)}
+          {rows.map(({ item, state, number }) => {
+            const skipped = skippedIDs?.has(item.id) ?? false;
+            const skipTitle = skipped ? t("stopSkipping") : t("alwaysSkip");
+            const skipLabel = skipped
+              ? t("stopSkippingTrack", { title: item.title })
+              : t("alwaysSkipTrack", { title: item.title });
+            return (
+              <li
+                key={item.id}
+                className="bf-queue-drawer-item"
+                data-skipped={skipped ? "true" : undefined}
               >
-                <span className="bf-queue-drawer-num" aria-hidden="true">
-                  {number}
-                </span>
-                <span className="bf-queue-drawer-title">{item.title}</span>
-              </button>
-            </li>
-          ))}
+                <button
+                  ref={state === "now" ? activeRowRef : undefined}
+                  type="button"
+                  className="bf-queue-drawer-row"
+                  data-state={state}
+                  aria-current={state === "now" ? "true" : undefined}
+                  disabled={state === "now"}
+                  onClick={() => onPick(item)}
+                >
+                  <span className="bf-queue-drawer-num" aria-hidden="true">
+                    {number}
+                  </span>
+                  <span className="bf-queue-drawer-title">{item.title}</span>
+                </button>
+                {onToggleSkip && (
+                  <button
+                    type="button"
+                    className="bf-queue-drawer-skip"
+                    aria-pressed={skipped}
+                    aria-label={skipLabel}
+                    title={skipTitle}
+                    onClick={() => onToggleSkip(item)}
+                  >
+                    <Ban aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ol>
       </div>
     </aside>

@@ -3,6 +3,7 @@ import { compiledPreset } from "./playerSpec";
 import {
   DOWNSTREAM_AUDIO_DEFAULT,
   encodeBool,
+  encodeGaplessPlayback,
   PLAYBACK_SPEED_DEFAULT,
   PRE_PLAY_EXTRAS_DEFAULT,
   PREF_KEYS,
@@ -29,6 +30,7 @@ describe("resolvePreferences", () => {
       reduceMotion: false,
       playbackSpeed: PLAYBACK_SPEED_DEFAULT,
       trimSilence: false,
+      gaplessPlayback: true,
       skipBack: SKIP_INTERVAL_DEFAULT,
       skipForward: SKIP_INTERVAL_DEFAULT,
       smartRewind: true,
@@ -173,6 +175,17 @@ describe("resolvePreferences", () => {
   ])("resolves smart rewind value %s", (value, enabled) => {
     expect(resolvePreferences([{ key: PREF_KEYS.smartRewind, value }]).smartRewind).toBe(enabled);
   });
+
+  it.each([
+    ["off", false],
+    ["on", true],
+    ["", true],
+    ["bad value", true],
+  ])("resolves gapless playback value %s", (value, enabled) => {
+    expect(resolvePreferences([{ key: PREF_KEYS.gaplessPlayback, value }]).gaplessPlayback).toBe(
+      enabled,
+    );
+  });
 });
 
 describe("parseStillWatchingAfter", () => {
@@ -212,5 +225,12 @@ describe("encodeBool", () => {
   it("encodes true as 'on' and false as '' (clear)", () => {
     expect(encodeBool(true)).toBe("on");
     expect(encodeBool(false)).toBe("");
+  });
+});
+
+describe("encodeGaplessPlayback", () => {
+  it("encodes true as '' (clear) and false as 'off'", () => {
+    expect(encodeGaplessPlayback(true)).toBe("");
+    expect(encodeGaplessPlayback(false)).toBe("off");
   });
 });

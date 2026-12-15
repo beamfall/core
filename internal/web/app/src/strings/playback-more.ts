@@ -50,6 +50,7 @@ export const playbackMoreStrings = {
     visualSwitchBeatIris: "Beat iris",
     lyrics: "Lyrics",
     lyricsNone: "No lyrics",
+    playerGaplessPlayback: "Gapless playback",
   },
   fr: {
     mute: "Couper le son",
@@ -102,6 +103,7 @@ export const playbackMoreStrings = {
     visualSwitchBeatIris: "Iris rythmé",
     lyrics: "Paroles",
     lyricsNone: "Pas de paroles",
+    playerGaplessPlayback: "Lecture sans interruption",
   },
   de: {
     mute: "Stummschalten",
@@ -154,6 +156,7 @@ export const playbackMoreStrings = {
     visualSwitchBeatIris: "Beat-Iris",
     lyrics: "Songtext",
     lyricsNone: "Kein Songtext",
+    playerGaplessPlayback: "Lückenlose Wiedergabe",
   },
   es: {
     mute: "Silenciar",
@@ -206,6 +209,7 @@ export const playbackMoreStrings = {
     visualSwitchBeatIris: "Iris al ritmo",
     lyrics: "Letra",
     lyricsNone: "Sin letra",
+    playerGaplessPlayback: "Reproducción sin pausas",
   },
   pt: {
     mute: "Silenciar",
@@ -258,5 +262,6 @@ export const playbackMoreStrings = {
     visualSwitchBeatIris: "Íris ao ritmo",
     lyrics: "Letra",
     lyricsNone: "Sem letra",
+    playerGaplessPlayback: "Reprodução contínua",
   },
 } as const;

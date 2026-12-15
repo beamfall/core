@@ -37,6 +37,7 @@ export const PREF_KEYS = {
   recommendOptIn: "recommend.opt-in",
   playbackSpeedDefault: "playback.speed-default",
   trimSilence: "playback.trim-silence",
+  gaplessPlayback: "playback.gapless",
   skipInterval: "playback.skip-interval", // Legacy symmetric choice and collection overrides.
   skipBack: "playback.skip-back",
   skipForward: "playback.skip-forward",
@@ -71,6 +72,8 @@ export const PREF_KEYS = {
   // Experience Lens startup behavior and last active mode per Profile.
   experienceLaunch: "web.experience-launch",
   experienceLastMode: "web.experience-last-mode",
+  // Track IDs marked "Always skip" for automatic queue skipping (per-Profile).
+  alwaysSkipTracks: "player.alwaysSkipTracks",
 } as const;
 
 export type PrefKey = (typeof PREF_KEYS)[keyof typeof PREF_KEYS];
@@ -179,6 +182,7 @@ export interface ViewerPreferences {
   offlinePackReclaimWatched: boolean;
   playbackSpeed: PlaybackSpeed;
   trimSilence: boolean;
+  gaplessPlayback: boolean;
   skipBack: SkipChoice;
   skipForward: SkipChoice;
   smartRewind: boolean;
@@ -293,6 +297,7 @@ export function resolvePreferences(prefs: ClientPref[]): ViewerPreferences {
     offlinePackReclaimWatched: bool(map, PREF_KEYS.offlinePackReclaimWatched),
     playbackSpeed: speed(map),
     trimSilence: bool(map, PREF_KEYS.trimSilence),
+    gaplessPlayback: map.get(PREF_KEYS.gaplessPlayback) !== "off",
     skipBack: skipChoice(map.get(PREF_KEYS.skipBack), legacySkip),
     skipForward: skipChoice(map.get(PREF_KEYS.skipForward), legacySkip),
     smartRewind: map.get(PREF_KEYS.smartRewind) !== "off",
@@ -324,4 +329,9 @@ export function resolveSkipIntervals(
 /** Encode a boolean preference to its stored value ("on" or "" to clear). */
 export function encodeBool(on: boolean): string {
   return on ? PREF_ON : "";
+}
+
+/** Encode an opt-out boolean preference ("off" when disabled, "" to clear at default true). */
+export function encodeGaplessPlayback(on: boolean): string {
+  return on ? "" : "off";
 }

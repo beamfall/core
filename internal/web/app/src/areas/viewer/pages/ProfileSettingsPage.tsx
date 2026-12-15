@@ -58,6 +58,7 @@ import {
   DOWNSTREAM_AUDIO_MODES,
   type DownstreamAudioMode,
   encodeBool,
+  encodeGaplessPlayback,
   PLAYBACK_SPEEDS,
   PRE_PLAY_EXTRAS,
   PREF_KEYS,
@@ -535,6 +536,21 @@ export function ProfileSettingsPage() {
                       </Select>
                     </div>
                   ) : null}
+                </div>
+
+                <div className="settings-row flex flex-col gap-1">
+                  <ToggleRow
+                    labelKey="profileSettingsGaplessPlayback"
+                    checked={prefs.gaplessPlayback}
+                    onChange={(on) =>
+                      persist(PREF_KEYS.gaplessPlayback, encodeGaplessPlayback(on), {
+                        gaplessPlayback: on,
+                      })
+                    }
+                  />
+                  <span className="text-sm text-[var(--text-muted)]">
+                    {t("profileSettingsGaplessPlaybackHint")}
+                  </span>
                 </div>
 
                 <Advanced keep={prefs.trimSilence}>

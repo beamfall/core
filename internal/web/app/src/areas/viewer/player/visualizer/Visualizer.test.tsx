@@ -2,6 +2,8 @@ import { act, render, renderHook } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AudioStage } from "../AudioStage";
+import * as gapless from "../useGaplessAudio";
+import * as analysis from "./analysis";
 import { easeFrame, silentFrame } from "./analysis";
 import {
   backingSize,
@@ -56,6 +58,7 @@ function withWebGL2() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.localStorage.clear();
   resetVisualChoiceForTest();
 });
@@ -172,6 +175,37 @@ describe("Visualizer (CORE-1309)", () => {
       expect(container.querySelector("canvas")).toBeNull();
       unmount();
     }
+  });
+
+  it("activates decoded-track fallback only on native-HLS browsers when decodedSound is null", async () => {
+    withWebGL2();
+    const decodeSpy = vi.spyOn(analysis, "decodeTrack").mockResolvedValue(null);
+
+    // Non-native-HLS browser (canPlayType returns ""): never fetches/decodes.
+    const nonSafariVideo = document.createElement("video");
+    const nonSafariRef = { current: nonSafariVideo };
+    const { unmount: unmountNonSafari } = render(
+      <Visualizer videoRef={nonSafariRef} stream={direct} trackKey="m1" />,
+    );
+    expect(decodeSpy).not.toHaveBeenCalled();
+    unmountNonSafari();
+
+    // Native-HLS browser (Safari): decodes when decodedSound is null.
+    const safariVideo = document.createElement("video");
+    safariVideo.canPlayType = () => "maybe";
+    const safariRef = { current: safariVideo };
+    const { unmount: unmountSafari } = render(
+      <Visualizer videoRef={safariRef} stream={direct} trackKey="m1" />,
+    );
+    expect(decodeSpy).toHaveBeenCalledTimes(1);
+    expect(decodeSpy.mock.calls[0]?.[0]).toBe(direct.url);
+    unmountSafari();
+
+    // Native-HLS browser when decodedSound is already active: does not decode.
+    decodeSpy.mockClear();
+    vi.spyOn(gapless, "decodedSound").mockReturnValue({} as AudioNode);
+    render(<Visualizer videoRef={safariRef} stream={direct} trackKey="m2" />);
+    expect(decodeSpy).not.toHaveBeenCalled();
   });
 });
 

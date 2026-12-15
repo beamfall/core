@@ -87,6 +87,10 @@ body:has(.bf-mini-player) .bf-sidebar:not(.is-drawer) {
   filter: none;
 }
 
+.bf-mini-progress.has-waveform .bf-waveform-layer.is-glow {
+  display: none;
+}
+
 .bf-mini-progress-fill {
   height: 100%;
   background: var(--accent);

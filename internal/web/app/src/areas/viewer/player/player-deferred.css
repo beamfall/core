@@ -1091,6 +1091,9 @@
 }
 
 .bf-transport,
+.bf-transport .bf-scrub-row,
+.bf-transport .bf-controls,
+.bf-transport .bf-player-meta,
 .bf-up-next {
   transition: opacity 140ms var(--ease-standard);
 }
@@ -1101,6 +1104,9 @@
   .bf-player-stage.is-chrome-hidden .bf-transport,
   .bf-player-stage.is-chrome-hidden .bf-up-next,
   .bf-transport,
+  .bf-transport .bf-scrub-row,
+  .bf-transport .bf-controls,
+  .bf-transport .bf-player-meta,
   .bf-up-next {
     transition: none;
   }
@@ -1124,8 +1130,11 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
         [aria-expanded="true"]
       )
   ) {
-  --bf-idle-chrome: 0.15;
-  --bf-idle-card: 0.45;
+  --bf-idle-chrome: 0.04;
+  --bf-idle-card: 0.82;
+  --bf-idle-timeline: 0.48;
+  --bf-idle-secondary: 0;
+  --bf-idle-backdrop: none;
   --bf-idle-fade: 800ms;
 }
 
@@ -1138,13 +1147,26 @@ main:has(> .bf-player-stage.is-chrome-dim):not(
     ) {
     --bf-idle-chrome: initial;
     --bf-idle-card: initial;
+    --bf-idle-timeline: initial;
+    --bf-idle-secondary: initial;
+    --bf-idle-backdrop: initial;
     --bf-idle-fade: initial;
   }
 }
 
-main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
-.bf-player-stage.is-chrome-dim .bf-transport {
-  opacity: var(--bf-idle-chrome, 1);
+main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar {
+  opacity: var(--bf-idle-secondary, 1);
+  transition: opacity var(--bf-idle-fade, 140ms) var(--ease-standard);
+}
+
+.bf-player-stage.is-chrome-dim .bf-transport .bf-scrub-row {
+  opacity: var(--bf-idle-timeline, 1);
+  transition: opacity var(--bf-idle-fade, 140ms) var(--ease-standard);
+}
+
+.bf-player-stage.is-chrome-dim .bf-transport .bf-controls,
+.bf-player-stage.is-chrome-dim .bf-transport .bf-player-meta {
+  opacity: var(--bf-idle-secondary, 1);
   transition: opacity var(--bf-idle-fade, 140ms) var(--ease-standard);
 }
 
@@ -1154,10 +1176,43 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   transition: opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
 }
 
+.bf-player-stage.is-chrome-dim .bf-audio-position-row,
+.bf-player-stage.is-chrome-dim .bf-audio-collections,
+.bf-player-stage.is-chrome-dim .bf-audio-others,
+.bf-player-stage.is-chrome-dim .bf-audio-details,
+.bf-player-stage.is-chrome-dim .bf-audio-details > * {
+  opacity: var(--bf-idle-secondary, 1);
+  transition: opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
+}
+
+/* Over a live visualizer, clear the scrim plate while dimmed so Artwork,
+   Title, and Artist float cleanly without a ghosty gray box. */
+.bf-player-stage.is-chrome-dim .bf-audio-stage:has(.bf-audio-visualizer-canvas) .bf-audio-info {
+  background: color-mix(
+    in oklab,
+    var(--scrim) calc(78% * var(--bf-idle-secondary, 1)),
+    transparent
+  );
+  border-color: transparent;
+  -webkit-backdrop-filter: var(--bf-idle-backdrop, blur(24px));
+  backdrop-filter: var(--bf-idle-backdrop, blur(24px));
+  box-shadow: 0 24px 64px
+    color-mix(in oklab, var(--shadow-color) calc(45% * var(--bf-idle-secondary, 1)), transparent);
+  transition:
+    opacity var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    background-color var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard),
+    box-shadow var(--bf-idle-fade, var(--motion-normal)) var(--ease-standard);
+}
+
 /* Activity brings the artwork and words back quickly (the transport and bar
    already fade back over 140ms). */
 .bf-audio-artwork,
-.bf-audio-info {
+.bf-audio-info,
+.bf-audio-position-row,
+.bf-audio-collections,
+.bf-audio-others,
+.bf-audio-details,
+.bf-audio-details > * {
   transition: opacity var(--motion-normal) var(--ease-standard);
 }
 
@@ -1206,10 +1261,24 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 @media (prefers-reduced-motion: reduce) {
   main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   .bf-player-stage.is-chrome-dim .bf-transport,
+  .bf-player-stage.is-chrome-dim .bf-transport .bf-scrub-row,
+  .bf-player-stage.is-chrome-dim .bf-transport .bf-controls,
+  .bf-player-stage.is-chrome-dim .bf-transport .bf-player-meta,
   .bf-player-stage.is-chrome-dim .bf-audio-artwork,
   .bf-player-stage.is-chrome-dim .bf-audio-info,
+  .bf-player-stage.is-chrome-dim .bf-audio-position-row,
+  .bf-player-stage.is-chrome-dim .bf-audio-collections,
+  .bf-player-stage.is-chrome-dim .bf-audio-others,
+  .bf-player-stage.is-chrome-dim .bf-audio-details,
+  .bf-player-stage.is-chrome-dim .bf-audio-details > *,
+  .bf-player-stage.is-chrome-dim .bf-audio-stage:has(.bf-audio-visualizer-canvas) .bf-audio-info,
   .bf-audio-artwork,
-  .bf-audio-info {
+  .bf-audio-info,
+  .bf-audio-position-row,
+  .bf-audio-collections,
+  .bf-audio-others,
+  .bf-audio-details,
+  .bf-audio-details > * {
     transition: none;
   }
 }
@@ -1220,6 +1289,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
  * native TextTracks by default, so the rules reach both routes. The values
  * below are the defaults before the hook runs. */
 .bf-player-stage {
+  --bf-subtitle-base-size: clamp(16px, 4.8vh, 68px);
   --bf-subtitle-size-scale: 1;
   --bf-subtitle-color: var(--on-scrim);
   --bf-subtitle-font: system-ui, sans-serif;
@@ -1227,7 +1297,10 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 }
 
 .bf-player-stage video::cue {
-  font-size: calc(1em * var(--bf-subtitle-size-scale));
+  font-size: calc(
+    var(--bf-subtitle-base-size, clamp(16px, 4.8vh, 68px)) *
+    var(--bf-subtitle-size-scale)
+  );
   font-family: var(--bf-subtitle-font);
   line-height: 1.3;
   color: var(--bf-subtitle-color);
@@ -1326,10 +1399,15 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   height: 100%;
 }
 
+.bf-audio-card:not(.has-lyrics) {
+  align-items: flex-start;
+  height: min(100%, 420px, 42vw, 48vh);
+}
+
 .bf-audio-artwork {
   position: relative;
   flex: none;
-  height: min(100%, 420px, 42vw);
+  height: min(100%, 420px, 42vw, 48vh);
   aspect-ratio: 1;
   overflow: hidden;
   border-radius: var(--radius-card);
@@ -1338,11 +1416,57 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     color-mix(in oklab, var(--on-scrim) 14%, var(--scrim)),
     var(--scrim)
   );
-  box-shadow: 0 24px 64px color-mix(in oklab, var(--shadow-color) 55%, transparent);
+  box-shadow: 0 16px 36px color-mix(in oklab, var(--shadow-color) 42%, transparent);
+  transform-style: preserve-3d;
   transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
     height 320ms cubic-bezier(0.22, 1, 0.36, 1),
     width 320ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity var(--motion-normal) var(--ease-standard);
+}
+
+.bf-audio-art-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: soft-light;
+  background: radial-gradient(
+    circle at var(--bf-glint-x, 50%) var(--bf-glint-y, 50%),
+    color-mix(in oklab, var(--on-scrim) 10%, transparent),
+    transparent 68%
+  );
+  transition: opacity 200ms var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bf-audio-artwork {
+    pointer-events: auto;
+  }
+
+  .bf-audio-stage .bf-audio-artwork[data-hovering="true"],
+  .bf-audio-artwork[data-hovering="true"] {
+    transform: perspective(900px) rotateX(var(--bf-tilt-x, 0deg)) rotateY(var(--bf-tilt-y, 0deg))
+      scale(1.028);
+    box-shadow: calc(var(--bf-tilt-y-n, 0) * -2.5px) calc(18px + var(--bf-tilt-x-n, 0) * 2px) 44px
+      color-mix(in oklab, var(--shadow-color) 56%, transparent);
+    transition:
+      transform 90ms ease-out,
+      box-shadow 90ms ease-out,
+      height 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity var(--motion-normal) var(--ease-standard);
+  }
+
+  .bf-audio-artwork[data-hovering="true"] .bf-audio-art-sheen {
+    opacity: 1;
+  }
+}
+
+.bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
+  height: 100%;
 }
 
 /* Track-change motion (CORE-2218, styles CORE-2331/CORE-2332). Artwork layers
@@ -1464,27 +1588,34 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   --bf-meta-pad-y: 0px;
   --bf-meta-pad-x: 0px;
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
   color: var(--on-scrim);
 }
 
-.bf-audio-meta-layer {
+.bf-audio-slot {
+  position: relative;
+}
+
+.bf-audio-meta-layer,
+.bf-audio-slot-layer {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
 /* The words arrive in sequence with a GPU-accelerated upward spring reveal:
-   the title, then who made it, then what it belongs to, counter and quality
-   badge (each line's --bf-line beat). The outgoing layer lies over the
-   incoming one, so the card never grows. Outgoing motion ends within
-   META_LEAVE_MS. */
-.bf-audio-meta-layer[data-state="in"] .bf-audio-line {
+   counter, artist, album, title, and quality badge (each line's --bf-line beat).
+   The outgoing layer lies over the incoming one, so the card never grows.
+   Outgoing motion ends within META_LEAVE_MS. */
+:is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"] .bf-audio-line {
   animation: bf-audio-line-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: calc(min(var(--bf-line, 0), 2) * 40ms);
 }
 
-.bf-audio-meta-layer[data-state="out"] {
+:is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="out"] {
   position: absolute;
   top: var(--bf-meta-pad-y);
   left: var(--bf-meta-pad-x);
@@ -1504,28 +1635,33 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   display: inline-block;
 }
 
-.bf-audio-meta-layer[data-state="in"] .bf-audio-line:has(.bf-audio-letters) {
+:is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+  .bf-audio-line:has(.bf-audio-letters) {
   animation: none;
 }
 
-.bf-audio-meta-layer[data-state="in"] .bf-audio-char {
+:is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"] .bf-audio-char {
   animation: bf-audio-char-rise 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: min(var(--bf-char, 0) * 14ms, 160ms);
 }
 
 /* flap: letters and lines roll down into place like a split-flap board. */
-.bf-audio-meta[data-words="flap"] .bf-audio-meta-layer[data-state="in"] .bf-audio-line {
+.bf-audio-meta[data-words="flap"] :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+  .bf-audio-line {
   transform-origin: 50% 0;
   animation-name: bf-audio-line-flap;
 }
 
-.bf-audio-meta[data-words="flap"] .bf-audio-meta-layer[data-state="in"] .bf-audio-char {
+.bf-audio-meta[data-words="flap"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+  .bf-audio-char {
   animation-name: bf-audio-char-flap;
   animation-duration: 440ms;
   animation-delay: calc(220ms + min(var(--bf-char, 0) * 22ms, 360ms));
 }
 
-.bf-audio-meta[data-words="flap"] .bf-audio-meta-layer[data-state="out"] {
+.bf-audio-meta[data-words="flap"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="out"] {
   transform-origin: 50% 100%;
   animation-name: bf-audio-meta-flap-out;
 }
@@ -1537,34 +1673,47 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   overflow: hidden;
 }
 
-.bf-audio-meta[data-words="wipe"] .bf-audio-meta-layer[data-state="in"] .bf-audio-line {
+.bf-audio-meta[data-words="wipe"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+  .bf-audio-line {
   animation-name: bf-audio-wipe-mask;
 }
 
-.bf-audio-meta[data-words="wipe"] .bf-audio-meta-layer[data-state="in"] .bf-audio-line > * {
+.bf-audio-meta[data-words="wipe"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+  .bf-audio-line
+  > * {
   animation: bf-audio-wipe-words 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: inherit;
 }
 
-.bf-audio-meta[data-words="wipe"] .bf-audio-meta-layer[data-state="out"] {
+.bf-audio-meta[data-words="wipe"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="out"] {
   animation-name: bf-audio-hold;
 }
 
-.bf-audio-meta[data-words="wipe"] .bf-audio-meta-layer[data-state="out"] .bf-audio-line {
+.bf-audio-meta[data-words="wipe"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="out"]
+  .bf-audio-line {
   animation: bf-audio-wipe-mask-out 280ms var(--ease-standard) both;
 }
 
-.bf-audio-meta[data-words="wipe"] .bf-audio-meta-layer[data-state="out"] .bf-audio-line > * {
+.bf-audio-meta[data-words="wipe"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="out"]
+  .bf-audio-line
+  > * {
   animation: bf-audio-wipe-words-out 280ms var(--ease-standard) both;
 }
 
 /* fade: the reduced-motion crossfade, opacity only. */
-.bf-audio-meta[data-words="fade"] .bf-audio-meta-layer[data-state="in"] .bf-audio-line {
+.bf-audio-meta[data-words="fade"] :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
+  .bf-audio-line {
   animation: bf-audio-fade-in 400ms var(--ease-standard) both;
   animation-delay: 160ms;
 }
 
-.bf-audio-meta[data-words="fade"] .bf-audio-meta-layer[data-state="out"] {
+.bf-audio-meta[data-words="fade"]
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="out"] {
   animation: bf-audio-fade-out 280ms var(--ease-standard) both;
 }
 
@@ -1657,13 +1806,199 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   }
 }
 
+.bf-audio-position-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
 .bf-audio-position {
+  margin: 0;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: color-mix(
     in oklab,
     color-mix(in oklab, var(--on-scrim) 52%, var(--on-scrim-muted)) 70%,
     transparent
   );
+}
+
+.bf-audio-queue-segments {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: min(140px, 100%);
+  height: 3px;
+  border-radius: 9999px;
+  pointer-events: auto;
+}
+
+.bf-audio-queue-segments[data-dense="true"] {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bf-audio-queue-segment {
+  flex: 1 1 0%;
+  width: 100%;
+  height: 3px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--on-scrim) 18%, transparent);
+  transform-origin: center;
+  transition:
+    background-color 260ms var(--ease-standard),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bf-audio-queue-segment[data-state="before"] {
+  background: color-mix(in oklab, var(--on-scrim) 44%, transparent);
+}
+
+.bf-audio-queue-segment[data-state="now"] {
+  background: var(--accent-text);
+}
+
+.bf-audio-queue-segment-btn {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  appearance: none;
+}
+
+.bf-audio-queue-segments[data-dense="true"] .bf-audio-queue-segment-btn,
+.bf-audio-queue-segments[data-dense="true"] > .bf-audio-queue-segment {
+  flex: 1 1 0;
+  min-width: 3px;
+}
+
+.bf-audio-queue-segment-btn[data-state="now"],
+.bf-audio-queue-segment-btn:disabled {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.bf-audio-queue-segment-btn:hover .bf-audio-queue-segment,
+.bf-audio-queue-segment-btn:focus-visible .bf-audio-queue-segment {
+  transform: scaleY(2.2);
+  background: color-mix(in oklab, var(--on-scrim) 96%, transparent);
+}
+
+.bf-audio-queue-segment-btn[data-state="now"]:hover .bf-audio-queue-segment,
+.bf-audio-queue-segment-btn[data-state="now"]:focus-visible .bf-audio-queue-segment {
+  background: var(--accent-text);
+}
+
+.bf-audio-queue-segment-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: 9999px;
+}
+
+.bf-audio-queue-tip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  z-index: 6;
+  max-width: min(260px, 56vw);
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--scrim) 94%, transparent);
+  box-shadow: 0 8px 24px color-mix(in oklab, var(--shadow-color) 50%, transparent);
+  color: color-mix(in oklab, var(--on-scrim) 96%, var(--on-scrim-muted));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.bf-audio-queue-segment-btn:hover .bf-audio-queue-tip,
+.bf-audio-queue-segment-btn:focus-visible .bf-audio-queue-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.bf-audio-queue-bar {
+  position: relative;
+  overflow: hidden;
+  width: min(140px, 100%);
+  height: 3px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--on-scrim) 18%, transparent);
+}
+
+.bf-audio-queue-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--accent-text);
+  transition: width 260ms var(--ease-standard);
+}
+
+.bf-audio-queue-bar-interactive {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(220px, 100%);
+  padding: 8px 0;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.bf-audio-queue-bar-interactive:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: 9999px;
+}
+
+.bf-audio-queue-bar-interactive .bf-audio-queue-bar {
+  width: 100%;
+  height: 4px;
+  transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bf-audio-queue-bar-interactive:hover .bf-audio-queue-bar,
+.bf-audio-queue-bar-interactive:focus-visible .bf-audio-queue-bar {
+  height: 6px;
+}
+
+.bf-audio-queue-bar-hover {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 3px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--on-scrim) 96%, transparent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.bf-audio-queue-bar-interactive .bf-audio-queue-tip {
+  bottom: calc(100% + 2px);
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 .bf-audio-title {
@@ -1697,9 +2032,15 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
    one column. The stage takes no pointer input; its links and buttons do. */
 .bf-audio-info {
   display: flex;
+  flex: 1 1 0%;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+.bf-audio-card:not(.has-lyrics) .bf-audio-info {
+  align-self: start;
+  padding-top: 6px;
 }
 
 .bf-audio-link {
@@ -2332,16 +2673,20 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
    height the words leave, so a short window shrinks it instead of clipping it
    under the top bar or the transport. */
 @media (max-width: 640px) {
-  .bf-audio-card {
+  .bf-audio-card,
+  .bf-audio-card:not(.has-lyrics) {
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     justify-items: center;
+    align-items: initial;
     align-content: center;
     gap: clamp(12px, 3vh, 24px);
+    height: 100%;
     text-align: center;
   }
 
-  .bf-audio-artwork {
+  .bf-audio-artwork,
+  .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
     height: min(100%, 64vw);
     width: auto;
     min-height: 0;
@@ -2374,9 +2719,16 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     max-width: 100%;
   }
 
-  .bf-audio-info {
+  .bf-audio-position-row {
+    justify-content: center;
+  }
+
+  .bf-audio-info,
+  .bf-audio-card:not(.has-lyrics) .bf-audio-info {
+    align-self: stretch;
     align-items: center;
     max-width: 100%;
+    padding-top: 0;
     gap: 10px;
   }
 
@@ -2437,17 +2789,34 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     filter: none !important;
   }
 
-  .bf-audio-meta-layer :is(.bf-audio-line, .bf-audio-line > *, .bf-audio-char) {
+  :is(.bf-audio-meta-layer, .bf-audio-slot-layer)
+    :is(.bf-audio-line, .bf-audio-line > *, .bf-audio-char) {
     transform: none !important;
     filter: none !important;
   }
 
   .bf-audio-meta[data-words]:not([data-words="fade"])
-    .bf-audio-meta-layer[data-state="in"]
+    :is(.bf-audio-meta-layer, .bf-audio-slot-layer)[data-state="in"]
     :is(.bf-audio-line, .bf-audio-line > *, .bf-audio-char),
   .bf-audio-quality,
   .bf-audio-upnext li {
     animation: none;
+  }
+
+  .bf-audio-queue-segment,
+  .bf-audio-queue-tip,
+  .bf-audio-queue-bar-fill,
+  .bf-audio-queue-bar-interactive .bf-audio-queue-bar {
+    transition: none;
+  }
+
+  .bf-audio-queue-segment-btn:hover .bf-audio-queue-segment,
+  .bf-audio-queue-segment-btn:focus-visible .bf-audio-queue-segment {
+    transform: none;
+  }
+
+  .bf-audio-queue-tip {
+    transform: translate(-50%, 0);
   }
 
   .bf-audio-upnext .bf-audio-upnext-item,
@@ -2638,7 +3007,9 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   top: 64px;
   right: clamp(12px, 2vw, 24px);
   bottom: clamp(168px, 25vh, 232px);
-  z-index: 4;
+  z-index: 6;
+  isolation: isolate;
+  will-change: opacity;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2647,7 +3018,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   overflow: hidden;
   border: 1px solid color-mix(in oklab, var(--on-scrim-muted) 24%, transparent);
   border-radius: var(--radius-card);
-  background: color-mix(in oklab, var(--scrim) 92%, transparent);
+  background: color-mix(in oklab, var(--scrim) 94%, transparent);
   box-shadow: 0 20px 48px color-mix(in oklab, var(--shadow-color) 55%, transparent);
   color: color-mix(in oklab, var(--on-scrim) 96%, var(--on-scrim-muted));
   animation: bf-queue-drawer-in 280ms var(--ease-standard);
@@ -2707,7 +3078,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 
 .bf-queue-drawer-tracklist {
   position: relative;
-  flex: 1 1 0%;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -2729,6 +3100,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
 }
 
 .bf-queue-drawer-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2811,22 +3183,112 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   color: var(--accent);
 }
 
-/* When pinned on desktop, shift the stage content left beside the Playlist panel. */
-@media (min-width: 960px) {
+.bf-queue-drawer-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bf-queue-drawer-item .bf-queue-drawer-row {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+}
+
+.bf-queue-drawer-item[data-skipped="true"] .bf-queue-drawer-title {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.bf-queue-drawer-skip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: color-mix(in oklab, var(--on-scrim) 65%, var(--on-scrim-muted));
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 160ms var(--ease-standard),
+    color 160ms var(--ease-standard),
+    background-color 160ms var(--ease-standard);
+}
+
+.bf-queue-drawer-skip svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bf-queue-drawer-item:hover .bf-queue-drawer-skip,
+.bf-queue-drawer-item:focus-within .bf-queue-drawer-skip,
+.bf-queue-drawer-skip[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.bf-queue-drawer-skip[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.bf-queue-drawer-skip:hover,
+.bf-queue-drawer-skip:focus-visible {
+  background: color-mix(in oklab, var(--on-scrim) 12%, transparent);
+  color: var(--on-scrim);
+}
+
+.bf-queue-drawer-skip[aria-pressed="true"]:hover,
+.bf-queue-drawer-skip[aria-pressed="true"]:focus-visible {
+  color: var(--accent);
+}
+
+.bf-queue-drawer-skip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (hover: none) {
+  .bf-queue-drawer-skip {
+    opacity: 0.72;
+  }
+}
+
+/* Wide desktop (>= 1200px): keep side-by-side card beside pinned Playlist drawer. */
+@media (min-width: 1200px) {
   .bf-audio-stage[data-playlist-pinned="true"] {
-    padding-inline: clamp(16px, 3vw, 48px) calc(320px + clamp(28px, 3vw, 48px));
+    padding-left: clamp(16px, 3vw, 48px);
+    padding-right: calc(var(--bf-playlist-width, 320px) + 32px);
   }
 
   .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card {
     max-width: none;
   }
 
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card:not(.has-lyrics) {
+    height: min(100%, 320px, 24vw, 44vh);
+  }
+
   .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-artwork {
-    height: min(100%, 360px, 28vw);
+    height: min(100%, 320px, 24vw, 44vh);
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
+    height: 100%;
   }
 
   .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card.has-lyrics .bf-audio-artwork {
-    width: min(320px, 24vw, max(160px, calc(100dvh - 72px - clamp(176px, 26vh, 240px) - 140px)));
+    width: min(
+      320px,
+      24vw,
+      44vh,
+      max(160px, calc(100dvh - 72px - clamp(176px, 26vh, 240px) - 140px))
+    );
     height: auto;
   }
 
@@ -2836,7 +3298,122 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   }
 
   .bf-player-stage[data-playlist-pinned="true"] .bf-playing-next {
-    left: calc((100% - 344px) / 2);
+    left: calc((100% - var(--bf-playlist-width, 320px) - 32px) / 2);
+  }
+}
+
+/* Medium / square viewports (760px .. 1199px): widen the pinned drawer slightly and stack
+   the right-aligned audio card toward the Playlist so artwork, copy and badges stay balanced. */
+@media (min-width: 760px) and (max-width: 1199px) {
+  .bf-player-stage[data-playlist-pinned="true"] .bf-queue-drawer {
+    width: min(380px, 44vw);
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] {
+    justify-content: flex-end;
+    align-items: center;
+    padding-left: clamp(16px, 3vw, 32px);
+    padding-right: calc(min(380px, 44vw) + 40px);
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card {
+    width: min(100%, 380px);
+    max-width: none;
+    margin-inline: auto 0;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card.has-lyrics {
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card:not(.has-lyrics) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    justify-items: end;
+    align-content: center;
+    gap: clamp(12px, 2.2vh, 20px);
+    height: auto;
+    max-height: 100%;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"][data-look-align="center"]
+    .bf-audio-card:not(.has-lyrics) {
+    justify-items: center;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
+    width: min(300px, 34vh, 100%);
+    height: auto;
+    max-height: min(300px, 34vh);
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card.has-lyrics .bf-audio-artwork {
+    width: min(300px, 24vw, 34vh);
+    height: auto;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-info {
+    width: 100%;
+    min-width: 0;
+    padding-top: 0;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-info {
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-position-row {
+    justify-content: flex-end;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-quality {
+    align-self: flex-end;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"]
+    :where(.bf-audio-card:not(.has-lyrics))
+    .bf-audio-upnext
+    .bf-audio-upnext-item {
+    justify-content: flex-end;
+  }
+
+  .bf-player-stage[data-playlist-pinned="true"] .bf-playing-next {
+    left: calc((100% - min(380px, 44vw) - 40px) / 2);
+  }
+}
+
+/* Small viewports (< 760px): full-width stage with compact stacked artwork and overlay drawer. */
+@media (max-width: 759px) {
+  .bf-audio-stage[data-playlist-pinned="true"] {
+    padding-right: 0;
+  }
+
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card {
+    padding-right: clamp(16px, 5vw, 24px);
+  }
+
+  .bf-audio-card:not(.has-lyrics) .bf-audio-artwork,
+  .bf-audio-stage[data-playlist-pinned="true"] .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
+    height: min(200px, 32vh, 72vw);
+    width: auto;
+  }
+
+  .bf-queue-drawer {
+    top: 64px;
+    right: 12px;
+    left: 12px;
+    bottom: clamp(168px, 25vh, 232px);
+    z-index: 6;
+    width: auto;
   }
 }
 
@@ -2948,6 +3525,7 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
   .bf-audio-artwork,
   .bf-queue-drawer-active-pill,
   .bf-queue-drawer-row,
+  .bf-queue-drawer-skip,
   .bf-audio-stage.is-ambient .bf-audio-card,
   .bf-player-stage.is-ambient-idle .bf-transport,
   .bf-player-stage.is-ambient-idle .bf-queue-drawer {
@@ -3071,5 +3649,779 @@ main:has(> .bf-player-stage.is-chrome-dim) > .bf-player-bar,
     background: var(--scrim);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+}
+
+/* ============================================================ *
+ *  Per-library-type Player Appearance Customizer
+ * ============================================================ */
+
+/* Accent overrides via theme/design-system token variables only. */
+:is(.bf-player-stage, .bf-audio-stage, .bf-transport)[data-look-accent="gold"] {
+  --accent: var(--beam-gold-500);
+  --accent-text: var(--beam-gold-500);
+  --accent-fill: var(--beam-gold-500);
+}
+
+:is(.bf-player-stage, .bf-audio-stage, .bf-transport)[data-look-accent="ice"] {
+  --accent: color-mix(in oklab, var(--remote-blue-500) 76%, var(--on-scrim));
+  --accent-text: var(--accent);
+  --accent-fill: var(--accent);
+}
+
+:is(.bf-player-stage, .bf-audio-stage, .bf-transport)[data-look-accent="emerald"] {
+  --accent: var(--green-500);
+  --accent-text: var(--green-500);
+  --accent-fill: var(--green-500);
+}
+
+:is(.bf-player-stage, .bf-audio-stage, .bf-transport)[data-look-accent="rose"] {
+  --accent: color-mix(in oklab, var(--red-500) 72%, var(--iris-500));
+  --accent-text: var(--accent);
+  --accent-fill: var(--accent);
+}
+
+:is(.bf-player-stage, .bf-audio-stage, .bf-transport)[data-look-accent="violet"] {
+  --accent: var(--iris-500);
+  --accent-text: var(--iris-500);
+  --accent-fill: var(--iris-500);
+}
+
+:is(.bf-player-stage, .bf-audio-stage, .bf-transport)[data-look-accent="mono"] {
+  --accent: var(--on-scrim);
+  --accent-text: var(--on-scrim);
+  --accent-fill: var(--on-scrim);
+}
+
+/* Stage transitions for live customization */
+.bf-audio-stage .bf-audio-card,
+.bf-audio-stage .bf-audio-info,
+.bf-audio-stage .bf-audio-title,
+.bf-audio-stage .bf-audio-backdrop,
+.bf-transport-bottom {
+  transition:
+    border-radius 240ms var(--ease-standard),
+    background-color 240ms var(--ease-standard),
+    opacity 240ms var(--ease-standard),
+    gap 240ms var(--ease-standard),
+    width 240ms var(--ease-standard),
+    height 240ms var(--ease-standard),
+    font-size 200ms var(--ease-standard);
+}
+
+.bf-audio-stage .bf-audio-artwork {
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 240ms var(--ease-standard),
+    background-color 240ms var(--ease-standard),
+    opacity 240ms var(--ease-standard),
+    width 240ms var(--ease-standard),
+    height 240ms var(--ease-standard);
+}
+
+/* Vertical alignment */
+.bf-audio-stage[data-look-valign="top"] {
+  align-items: flex-start;
+}
+
+.bf-audio-stage[data-look-valign="bottom"] {
+  align-items: flex-end;
+}
+
+/* Text alignment */
+.bf-audio-stage[data-look-align="center"] .bf-audio-info {
+  align-items: center;
+  text-align: center;
+}
+
+.bf-audio-stage[data-look-align="center"] .bf-audio-position-row {
+  justify-content: center;
+}
+
+.bf-audio-stage[data-look-align="center"] .bf-audio-quality {
+  align-self: center;
+}
+
+.bf-audio-stage[data-look-align="center"] .bf-audio-upnext .bf-audio-upnext-item {
+  justify-content: center;
+}
+
+.bf-audio-stage[data-look-align="right"] .bf-audio-info {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.bf-audio-stage[data-look-align="right"] .bf-audio-position-row {
+  justify-content: flex-end;
+}
+
+.bf-audio-stage[data-look-align="right"] .bf-audio-quality {
+  align-self: flex-end;
+}
+
+.bf-audio-stage[data-look-align="right"] .bf-audio-upnext .bf-audio-upnext-item {
+  justify-content: flex-end;
+}
+
+/* Stage layouts */
+@media (min-width: 641px) {
+  .bf-audio-stage[data-look-layout="artwork-right"] .bf-audio-card:not(.has-lyrics) {
+    flex-direction: row-reverse;
+  }
+
+  .bf-audio-stage[data-look-layout="centered"] .bf-audio-card:not(.has-lyrics) {
+    flex-direction: column;
+    align-items: center;
+    height: auto;
+    max-height: 100%;
+    gap: clamp(16px, 2.5vh, 28px);
+  }
+
+  .bf-audio-stage[data-look-layout="centered"] .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
+    height: min(44vh, 320px, 34vw);
+    width: auto;
+  }
+
+  .bf-audio-stage[data-look-layout="centered"] .bf-audio-card:not(.has-lyrics) .bf-audio-info {
+    align-self: center;
+    max-width: min(640px, 100%);
+    padding-top: 0;
+  }
+
+  .bf-audio-stage[data-look-layout="compact"] .bf-audio-card:not(.has-lyrics) {
+    height: min(100%, 280px, 32vw);
+    gap: clamp(14px, 2.4vw, 28px);
+  }
+
+  .bf-audio-stage[data-look-layout="compact"] .bf-audio-info {
+    gap: 10px;
+  }
+}
+
+/* Artwork size variants */
+.bf-audio-stage[data-look-art-size="sm"] .bf-audio-card:not(.has-lyrics) {
+  height: min(100%, 260px, 28vw);
+}
+
+.bf-audio-stage[data-look-art-size="sm"] .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
+  height: min(100%, 260px, 28vw);
+}
+
+.bf-audio-stage[data-look-art-size="lg"] .bf-audio-card:not(.has-lyrics) {
+  height: min(100%, 500px, 48vw);
+}
+
+.bf-audio-stage[data-look-art-size="lg"] .bf-audio-card:not(.has-lyrics) .bf-audio-artwork {
+  height: min(100%, 500px, 48vw);
+}
+
+@media (min-width: 641px) {
+  .bf-audio-stage[data-look-layout="centered"][data-look-art-size="sm"]
+    .bf-audio-card:not(.has-lyrics)
+    .bf-audio-artwork {
+    height: min(32vh, 220px, 26vw);
+  }
+
+  .bf-audio-stage[data-look-layout="centered"][data-look-art-size="lg"]
+    .bf-audio-card:not(.has-lyrics)
+    .bf-audio-artwork {
+    height: min(50vh, 380px, 40vw);
+  }
+}
+
+/* Artwork shapes */
+.bf-audio-stage[data-look-art-shape="sharp"] .bf-audio-artwork {
+  border-radius: 0;
+}
+
+.bf-audio-stage[data-look-art-shape="vinyl"] .bf-audio-artwork {
+  border-radius: 50%;
+  border: 2px solid color-mix(in oklab, var(--on-scrim) 18%, transparent);
+}
+
+.bf-audio-stage[data-look-art-shape="vinyl"] .bf-audio-artwork::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  width: 16%;
+  height: 16%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--scrim);
+  border: 2px solid color-mix(in oklab, var(--on-scrim) 28%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--scrim) 45%, transparent);
+  pointer-events: none;
+}
+
+/* Backdrop styles */
+.bf-audio-stage[data-look-backdrop="solid"] .bf-audio-backdrop {
+  opacity: 0;
+}
+
+.bf-audio-stage[data-look-backdrop="solid"] {
+  background: var(--bg-surface);
+}
+
+.bf-audio-stage[data-look-backdrop="oled"] .bf-audio-backdrop {
+  opacity: 0;
+}
+
+.bf-audio-stage[data-look-backdrop="oled"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  filter: brightness(0);
+}
+
+/* Title scale */
+:is(.bf-player-stage, .bf-audio-stage)[data-look-scale="compact"] .bf-audio-title {
+  font-size: clamp(20px, 2.6vw, 32px);
+}
+
+:is(.bf-player-stage, .bf-audio-stage)[data-look-scale="large"] .bf-audio-title {
+  font-size: clamp(28px, 4.6vw, 56px);
+}
+
+:is(.bf-player-stage, .bf-transport)[data-look-scale="compact"] .bf-player-meta h2 {
+  font-size: clamp(15px, 1.3vw + 6px, 20px);
+}
+
+:is(.bf-player-stage, .bf-transport)[data-look-scale="large"] .bf-player-meta h2 {
+  font-size: clamp(22px, 2vw + 10px, 34px);
+}
+
+/* Scrubber styles */
+:is(.bf-player-stage, .bf-transport)[data-look-scrubber="minimal"] .bf-slider-track {
+  height: 2px;
+  background: color-mix(in oklab, var(--on-scrim) 24%, transparent);
+}
+
+:is(.bf-player-stage, .bf-transport)[data-look-scrubber="minimal"] .bf-slider-indicator {
+  background: color-mix(in oklab, var(--on-scrim) 78%, transparent);
+  box-shadow: none;
+}
+
+:is(.bf-player-stage, .bf-transport)[data-look-scrubber="minimal"]
+  .bf-scrub-wrap:hover
+  .bf-slider-track,
+:is(.bf-player-stage, .bf-transport)[data-look-scrubber="minimal"]
+  .bf-scrub-wrap:has(:focus-visible)
+  .bf-slider-track {
+  height: 4px;
+}
+
+/* Transport alignment */
+@media (min-width: 641px) {
+  :is(.bf-player-stage, .bf-transport)[data-look-transport="centered"] .bf-transport-row {
+    justify-content: center;
+    gap: 6px;
+  }
+
+  :is(.bf-player-stage, .bf-transport)[data-look-transport="centered"] .bf-transport-spacer {
+    flex: 0 0 10px;
+  }
+
+  :is(.bf-player-stage, .bf-transport)[data-look-transport="compact"] .bf-transport-row {
+    justify-content: flex-start;
+    gap: 2px;
+  }
+
+  :is(.bf-player-stage, .bf-transport)[data-look-transport="compact"] .bf-transport-spacer {
+    flex: 0 0 8px;
+  }
+
+  :is(.bf-player-stage, .bf-transport)[data-look-transport="compact"] .bf-volume-control {
+    width: 68px;
+  }
+}
+
+/* Floating capsule chrome */
+:is(.bf-player-stage, .bf-transport)[data-look-chrome="floating"] .bf-transport-scrim {
+  opacity: 0;
+}
+
+:is(.bf-player-stage, .bf-transport)[data-look-chrome="floating"] .bf-transport-bottom {
+  width: min(860px, calc(100% - 24px));
+  margin: 0 auto round(clamp(10px, 2vw, 22px), 1px);
+  padding: 12px 18px;
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 14%, transparent);
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--scrim) 84%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--on-scrim) 10%, transparent),
+    0 24px 60px color-mix(in oklab, var(--shadow-color) 65%, transparent);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :is(.bf-player-stage, .bf-transport)[data-look-chrome="floating"] .bf-transport-bottom {
+    background: var(--scrim);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ============================================================ *
+ *  Live Player Customizer Floating Side Panel
+ * ============================================================ */
+.bf-customizer-panel {
+  position: absolute;
+  top: 64px;
+  right: clamp(12px, 2vw, 24px);
+  bottom: clamp(168px, 25vh, 228px);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100% - 24px));
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 16%, transparent);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--scrim-raised) 92%, transparent);
+  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  backdrop-filter: blur(28px) saturate(145%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--on-scrim) 12%, transparent),
+    0 28px 70px -16px color-mix(in oklab, var(--shadow-color) 75%, transparent);
+  color: var(--on-scrim);
+  pointer-events: auto;
+  animation: bf-customizer-in 220ms var(--ease-standard);
+}
+
+@keyframes bf-customizer-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+
+.bf-customizer-panel:focus {
+  outline: none;
+}
+
+.bf-customizer-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 10px 14px;
+  border-bottom: 1px solid color-mix(in oklab, var(--on-scrim) 10%, transparent);
+}
+
+.bf-customizer-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bf-customizer-head-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.bf-customizer-title {
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-customizer-scope {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in oklab, var(--accent) 42%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.bf-customizer-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.bf-customizer-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-scrim);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.bf-customizer-reset svg {
+  width: 13px;
+  height: 13px;
+}
+
+.bf-customizer-reset:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--on-scrim) 10%, transparent);
+}
+
+.bf-customizer-reset:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bf-customizer-reset:focus-visible,
+.bf-customizer-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.bf-customizer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-scrim);
+  cursor: pointer;
+}
+
+.bf-customizer-close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.bf-customizer-close:hover {
+  background: color-mix(in oklab, var(--on-scrim) 10%, transparent);
+}
+
+.bf-customizer-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid color-mix(in oklab, var(--on-scrim) 10%, transparent);
+}
+
+.bf-customizer-tab {
+  flex: 1 1 0%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-scrim-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard);
+}
+
+.bf-customizer-tab:hover {
+  color: var(--on-scrim);
+  background: color-mix(in oklab, var(--on-scrim) 8%, transparent);
+}
+
+.bf-customizer-tab.is-active {
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  color: var(--on-scrim);
+}
+
+.bf-customizer-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.bf-customizer-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px 16px;
+}
+
+.bf-customizer-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bf-customizer-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--on-scrim) 4%, transparent);
+  color: var(--on-scrim);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color 140ms var(--ease-standard),
+    background-color 140ms var(--ease-standard);
+}
+
+.bf-customizer-preset:hover {
+  background: color-mix(in oklab, var(--on-scrim) 9%, transparent);
+}
+
+.bf-customizer-preset.is-active {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+}
+
+.bf-customizer-preset:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.bf-customizer-preset-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bf-customizer-preset-name {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.bf-customizer-preset-check {
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
+
+.bf-customizer-preset-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--on-scrim-muted);
+}
+
+.bf-customizer-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bf-customizer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bf-customizer-group-label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--on-scrim-muted);
+}
+
+.bf-customizer-segmented {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+  gap: 6px;
+}
+
+.bf-customizer-segmented[data-columns="1"] {
+  grid-template-columns: 1fr;
+}
+
+.bf-customizer-seg-btn {
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-scrim-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  text-align: center;
+  cursor: pointer;
+}
+
+.bf-customizer-seg-btn:hover {
+  color: var(--on-scrim);
+  background: color-mix(in oklab, var(--on-scrim) 8%, transparent);
+}
+
+.bf-customizer-seg-btn.is-active {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 20%, transparent);
+  color: var(--on-scrim);
+  font-weight: 650;
+}
+
+.bf-customizer-seg-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.bf-customizer-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bf-customizer-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 2px;
+}
+
+.bf-customizer-toggle-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--on-scrim);
+  cursor: pointer;
+}
+
+.bf-customizer-swatches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bf-customizer-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-scrim);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.bf-customizer-swatch:hover {
+  background: color-mix(in oklab, var(--on-scrim) 8%, transparent);
+}
+
+.bf-customizer-swatch.is-active {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  font-weight: 650;
+}
+
+.bf-customizer-swatch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.bf-customizer-swatch-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bf-swatch, var(--accent));
+  border: 1px solid color-mix(in oklab, var(--on-scrim) 26%, transparent);
+}
+
+[data-swatch-accent="theme"] {
+  --bf-swatch: var(--theme-dark-accent);
+}
+
+[data-swatch-accent="gold"] {
+  --bf-swatch: var(--beam-gold-500);
+}
+
+[data-swatch-accent="ice"] {
+  --bf-swatch: color-mix(in oklab, var(--remote-blue-500) 76%, var(--on-scrim));
+}
+
+[data-swatch-accent="emerald"] {
+  --bf-swatch: var(--green-500);
+}
+
+[data-swatch-accent="rose"] {
+  --bf-swatch: color-mix(in oklab, var(--red-500) 72%, var(--iris-500));
+}
+
+[data-swatch-accent="violet"] {
+  --bf-swatch: var(--iris-500);
+}
+
+[data-swatch-accent="mono"] {
+  --bf-swatch: var(--on-scrim);
+}
+
+@media (max-width: 640px) {
+  .bf-customizer-panel {
+    inset: auto 8px max(8px, env(safe-area-inset-bottom));
+    width: auto;
+    max-height: min(68vh, 520px);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .bf-customizer-panel {
+    background: var(--scrim);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-audio-stage .bf-audio-card,
+  .bf-audio-stage .bf-audio-artwork,
+  .bf-audio-stage .bf-audio-info,
+  .bf-audio-stage .bf-audio-title,
+  .bf-audio-stage .bf-audio-backdrop,
+  .bf-transport-bottom,
+  .bf-customizer-tab,
+  .bf-customizer-preset {
+    transition: none;
+  }
+
+  .bf-audio-stage .bf-audio-artwork[data-hovering="true"],
+  .bf-audio-artwork[data-hovering="true"] {
+    transform: none;
+  }
+
+  .bf-audio-art-sheen {
+    display: none;
+    transition: none;
+  }
+
+  .bf-customizer-panel {
+    animation: none;
   }
 }

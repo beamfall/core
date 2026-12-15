@@ -2,6 +2,7 @@ import { listeningStrings } from "./listening";
 import { playbackStrings } from "./playback";
 import { playbackChapterStrings } from "./playback-chapters";
 import { playbackMoreStrings } from "./playback-more";
+import { playerCustomizerStrings } from "./player-customizer";
 import { playbackInfoOverlayStrings } from "./player-playback-info";
 import { playerShortcutStrings } from "./player-shortcuts";
 import { subtitleAppearanceStrings } from "./subtitle-appearance";
@@ -38,6 +39,7 @@ export const playerSurfaceStrings = {
     ...trackMenuStrings.en,
     ...subtitleSearchStrings.en,
     ...playbackInfoOverlayStrings.en,
+    ...playerCustomizerStrings.en,
   },
   fr: {
     extensionRequestAsk: "Demander plus de temps",
@@ -65,6 +67,7 @@ export const playerSurfaceStrings = {
     ...trackMenuStrings.fr,
     ...subtitleSearchStrings.fr,
     ...playbackInfoOverlayStrings.fr,
+    ...playerCustomizerStrings.fr,
   },
   de: {
     extensionRequestAsk: "Um mehr Zeit bitten",
@@ -92,6 +95,7 @@ export const playerSurfaceStrings = {
     ...trackMenuStrings.de,
     ...subtitleSearchStrings.de,
     ...playbackInfoOverlayStrings.de,
+    ...playerCustomizerStrings.de,
   },
   es: {
     extensionRequestAsk: "Pedir más tiempo",
@@ -119,6 +123,7 @@ export const playerSurfaceStrings = {
     ...trackMenuStrings.es,
     ...subtitleSearchStrings.es,
     ...playbackInfoOverlayStrings.es,
+    ...playerCustomizerStrings.es,
   },
   pt: {
     extensionRequestAsk: "Pedir mais tempo",
@@ -146,5 +151,6 @@ export const playerSurfaceStrings = {
     ...trackMenuStrings.pt,
     ...subtitleSearchStrings.pt,
     ...playbackInfoOverlayStrings.pt,
+    ...playerCustomizerStrings.pt,
   },
 } as const;

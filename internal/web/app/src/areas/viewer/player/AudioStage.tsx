@@ -2,6 +2,7 @@ import { Music } from "lucide-react";
 import {
   type CSSProperties,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
   useRef,
@@ -11,6 +12,8 @@ import { Link, useInRouterContext } from "react-router";
 import type { MediaCredit } from "@/lib/graphql/types";
 import { mediaPath } from "../lib/mediaAddress";
 import type { PlaybackStream } from "../lib/playback";
+import type { PlayQueueItem } from "../lib/watchQueue";
+import { PLAYER_LOOK_PRESETS, type PlayerLookConfig, playerLookAttributes } from "./playerLook";
 import {
   type ChangeMotion,
   motionForChange,
@@ -18,7 +21,7 @@ import {
   useTrackChangeMotion,
 } from "./trackChangeMotion";
 import { useAmbientMotion } from "./useAmbient";
-import { useLayers } from "./useLayers";
+import { type Layer, useLayers } from "./useLayers";
 import { Visualizer } from "./visualizer/Visualizer";
 import { useVisualChoice } from "./visualizer/visualChoice";
 
@@ -37,6 +40,10 @@ export function AudioStage({
   artworkURL,
   credits,
   queuePosition,
+  queueIndex,
+  queueTotal,
+  queueItems,
+  onPickQueueItem,
   videoRef,
   stream = null,
   trackKey = "",
@@ -46,6 +53,7 @@ export function AudioStage({
   reason = "",
   mediaID = "",
   playlistPinned = false,
+  look = PLAYER_LOOK_PRESETS.studio,
   children,
 }: {
   title: string;
@@ -53,6 +61,14 @@ export function AudioStage({
   credits: readonly MediaCredit[];
   /** "3 of 12" when the item plays from a queue. */
   queuePosition?: string;
+  /** Zero-based position in the queue, when known. */
+  queueIndex?: number;
+  /** Total items in the queue, when known. */
+  queueTotal?: number;
+  /** Queue items for interactive segment scrubbing, when available. */
+  queueItems?: readonly PlayQueueItem[];
+  /** Called when the listener picks a track from the segment bar. */
+  onPickQueueItem?: (item: PlayQueueItem) => void;
   /** The playing element and its stream, which the visualizer analyses. */
   videoRef?: RefObject<HTMLVideoElement | null>;
   stream?: PlaybackStream | null;
@@ -70,6 +86,8 @@ export function AudioStage({
   mediaID?: string;
   /** Whether the right-side Playlist drawer is pinned open beside the stage. */
   playlistPinned?: boolean;
+  /** Per-library-type appearance configuration. */
+  look?: PlayerLookConfig;
   /** Shown under the words: Up Next and the quality badge. */
   children?: ReactNode;
 }) {
@@ -86,18 +104,57 @@ export function AudioStage({
   const reducedMotion = usePrefersReducedMotion();
   const motion = motionForChange(changeKey, useTrackChangeMotion(), reducedMotion);
   const cardRef = useRef<HTMLDivElement>(null);
+  const artworkRef = useRef<HTMLDivElement>(null);
   useAmbientMotion(cardRef, ambient && ambientIdle, reducedMotion);
-  const meta = {
-    position: queuePosition ?? "",
-    title,
-    mediaID,
-    people,
-    collections,
-    others,
-    reason,
+
+  const handleArtworkPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || reducedMotion) return;
+    const el = artworkRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    el.style.setProperty("--bf-tilt-x", `${((0.5 - ny) * 14).toFixed(2)}deg`);
+    el.style.setProperty("--bf-tilt-y", `${((nx - 0.5) * 14).toFixed(2)}deg`);
+    el.style.setProperty("--bf-tilt-x-n", ((0.5 - ny) * 7).toFixed(2));
+    el.style.setProperty("--bf-tilt-y-n", ((nx - 0.5) * 7).toFixed(2));
+    el.style.setProperty("--bf-glint-x", `${(nx * 100).toFixed(1)}%`);
+    el.style.setProperty("--bf-glint-y", `${(ny * 100).toFixed(1)}%`);
+    el.setAttribute("data-hovering", "true");
   };
-  // A further change cancels an unfinished one: only the latest outgoing words stay.
-  const metaLayers = useLayers(changeKey, meta, META_LEAVE_MS, undefined, 1);
+
+  const handleArtworkPointerLeave = () => {
+    const el = artworkRef.current;
+    if (!el) return;
+    el.removeAttribute("data-hovering");
+    el.style.removeProperty("--bf-tilt-x");
+    el.style.removeProperty("--bf-tilt-y");
+    el.style.removeProperty("--bf-tilt-x-n");
+    el.style.removeProperty("--bf-tilt-y-n");
+    el.style.removeProperty("--bf-glint-x");
+    el.style.removeProperty("--bf-glint-y");
+  };
+
+  const position = queuePosition ?? "";
+  const queueProgress = resolveQueueProgress(position, queueIndex, queueTotal);
+  const interactiveSegments = Boolean(
+    queueProgress &&
+      queueProgress.total <= 24 &&
+      queueItems &&
+      onPickQueueItem &&
+      queueItems.length === queueProgress.total,
+  );
+  const peopleKey = creditGroupKey(people);
+  const collectionsKey = creditGroupKey(collections);
+  const othersKey = creditGroupKey(others);
+
+  // Key artist, album/categories and title independently so unchanged
+  // Artist and Album lines stay rock-steady across tracks in the same album.
+  const peopleLayers = useLayers(peopleKey, people, META_LEAVE_MS, undefined, 1);
+  const collectionsLayers = useLayers(collectionsKey, collections, META_LEAVE_MS, undefined, 1);
+  const othersLayers = useLayers(othersKey, others, META_LEAVE_MS, undefined, 1);
+  const titleLayers = useLayers(changeKey, { title, mediaID, reason }, META_LEAVE_MS, undefined, 1);
   const art = showArtwork ? artworkURL : "";
   // Tracks of one album name the same picture by different URLs: the visual keeps the first,
   // so it neither reloads the image nor switches visuals between them.
@@ -115,6 +172,7 @@ export function AudioStage({
         (ambient && ambientIdle ? " is-ambient-idle" : "")
       }
       data-playlist-pinned={playlistPinned ? "true" : undefined}
+      {...playerLookAttributes(look)}
     >
       <div aria-hidden="true" className="bf-audio-backdrop">
         <ArtworkLayers url={art} leaveMs={BACKDROP_LEAVE_MS} />
@@ -135,71 +193,158 @@ export function AudioStage({
         )}
       </div>
       <div ref={cardRef} className={`bf-audio-card${lyrics ? " has-lyrics" : ""}`}>
-        <div className="bf-audio-artwork" data-art={motion.art}>
-          <ArtworkLayers url={art} leaveMs={ART_LEAVE_MS} onError={setFailedURL} placeholder />
-        </div>
+        {look.showArtwork && (
+          <div
+            ref={artworkRef}
+            className="bf-audio-artwork"
+            data-art={motion.art}
+            onPointerMove={handleArtworkPointerMove}
+            onPointerLeave={handleArtworkPointerLeave}
+          >
+            <ArtworkLayers url={art} leaveMs={ART_LEAVE_MS} onError={setFailedURL} placeholder />
+            <span className="bf-audio-art-sheen" aria-hidden="true" />
+          </div>
+        )}
         <div className="bf-audio-info">
           {/* One polite region: each incoming item is announced once, as whole
             words; leaving words and per-letter pieces are hidden from it. */}
           <div className="bf-audio-meta" data-words={motion.words} aria-live="polite">
-            {metaLayers.map(({ id, value: m, leaving }) => (
-              <div
-                key={id}
-                className="bf-audio-meta-layer"
-                data-state={leaving ? "out" : "in"}
-                aria-hidden={leaving || undefined}
-              >
-                {m.position && (
-                  <Line beat={3} className="bf-audio-position">
-                    {m.position}
+            {look.showQueueProgress && (position || queueProgress) && (
+              <div className="bf-audio-position-row flex items-center gap-2.5">
+                {position && (
+                  <Line
+                    beat={0}
+                    wrapperClassName={interactiveSegments ? "sr-only" : undefined}
+                    className={`bf-audio-position${interactiveSegments ? " sr-only" : ""}`}
+                  >
+                    {position}
                   </Line>
                 )}
-                <Line
-                  beat={0}
-                  className="bf-audio-title"
-                  spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
-                  // A held title never links to the next item, and an empty one is no link.
-                  to={
-                    linked && !leaving && m.mediaID && m.title
-                      ? mediaPath("media", m.mediaID)
-                      : undefined
-                  }
-                >
-                  {leaving ? m.title : <Letters text={m.title} motion={motion} />}
-                </Line>
-                {m.people.length > 0 && (
-                  <Line beat={1} className="bf-audio-people">
-                    <Credits credits={m.people} separator=", " linked={linked && !leaving} />
-                  </Line>
-                )}
-                {m.collections.length > 0 && (
-                  <Line beat={2} className="bf-audio-collections">
-                    <Credits credits={m.collections} separator=" · " linked={linked && !leaving} />
-                  </Line>
-                )}
-                {m.others.length > 0 && (
-                  <Line beat={3} className="bf-audio-others">
-                    <Credits credits={m.others} separator=" · " linked={linked && !leaving} />
-                  </Line>
-                )}
-                {m.reason && (
-                  <Line beat={3} className="bf-audio-reason">
-                    {m.reason}
-                  </Line>
+                {queueProgress && (
+                  <QueueProgressBar
+                    index={queueProgress.index}
+                    total={queueProgress.total}
+                    label={position}
+                    items={queueItems}
+                    onPick={onPickQueueItem}
+                  />
                 )}
               </div>
-            ))}
+            )}
+            {renderOrderedMetaSlots({
+              fieldOrder: look.fieldOrder,
+              artistNode:
+                look.showArtist && peopleLayers.length > 0 ? (
+                  <MetaSlot key="artist" layers={peopleLayers}>
+                    {(list, leaving) =>
+                      list.length > 0 ? (
+                        <Line beat={1} className="bf-audio-people">
+                          <Credits credits={list} separator=", " linked={linked && !leaving} />
+                        </Line>
+                      ) : null
+                    }
+                  </MetaSlot>
+                ) : null,
+              albumNode:
+                (look.showAlbum && collectionsLayers.length > 0) || othersLayers.length > 0 ? (
+                  <div key="album" className="contents">
+                    {look.showAlbum && collectionsLayers.length > 0 && (
+                      <MetaSlot layers={collectionsLayers}>
+                        {(list, leaving) =>
+                          list.length > 0 ? (
+                            <Line beat={2} className="bf-audio-collections">
+                              <Credits credits={list} separator=" · " linked={linked && !leaving} />
+                            </Line>
+                          ) : null
+                        }
+                      </MetaSlot>
+                    )}
+                    {othersLayers.length > 0 && (
+                      <MetaSlot layers={othersLayers}>
+                        {(list, leaving) =>
+                          list.length > 0 ? (
+                            <Line beat={2} className="bf-audio-others">
+                              <Credits credits={list} separator=" · " linked={linked && !leaving} />
+                            </Line>
+                          ) : null
+                        }
+                      </MetaSlot>
+                    )}
+                  </div>
+                ) : null,
+              titleNode: (
+                <MetaSlot key="title" layers={titleLayers} layerClass="bf-audio-meta-layer">
+                  {(m, leaving) => (
+                    <>
+                      <Line
+                        beat={3}
+                        className="bf-audio-title"
+                        spoken={!leaving && splitsLetters(m.title, motion) ? m.title : undefined}
+                        // A held title never links to the next item, and an empty one is no link.
+                        to={
+                          linked && !leaving && m.mediaID && m.title
+                            ? mediaPath("media", m.mediaID)
+                            : undefined
+                        }
+                      >
+                        {leaving ? m.title : <Letters text={m.title} motion={motion} />}
+                      </Line>
+                      {m.reason && (
+                        <Line beat={3} className="bf-audio-reason">
+                          {m.reason}
+                        </Line>
+                      )}
+                    </>
+                  )}
+                </MetaSlot>
+              ),
+            })}
           </div>
-          {children && (
-            <div key={changeKey} className="bf-audio-details">
-              {children}
-            </div>
-          )}
+          {children && <div className="bf-audio-details">{children}</div>}
         </div>
         {lyrics && <div className="bf-audio-lyrics">{lyrics}</div>}
       </div>
     </div>
   );
+}
+
+function renderOrderedMetaSlots({
+  fieldOrder,
+  artistNode,
+  albumNode,
+  titleNode,
+}: {
+  fieldOrder: PlayerLookConfig["fieldOrder"];
+  artistNode: ReactNode;
+  albumNode: ReactNode;
+  titleNode: ReactNode;
+}) {
+  switch (fieldOrder) {
+    case "title-artist-album":
+      return (
+        <>
+          {titleNode}
+          {artistNode}
+          {albumNode}
+        </>
+      );
+    case "album-artist-title":
+      return (
+        <>
+          {albumNode}
+          {artistNode}
+          {titleNode}
+        </>
+      );
+    default:
+      return (
+        <>
+          {artistNode}
+          {albumNode}
+          {titleNode}
+        </>
+      );
+  }
 }
 
 // Track-change motion (CORE-2218). The durations match the CSS transitions in
@@ -208,28 +353,238 @@ const ART_LEAVE_MS = 700;
 const BACKDROP_LEAVE_MS = 900;
 const META_LEAVE_MS = 320;
 
+function creditGroupKey(credits: readonly MediaCredit[]): string {
+  return credits.map((credit) => `${credit.entityID}\0${credit.title}`).join("\n");
+}
+
+function resolveQueueProgress(
+  queuePosition: string,
+  queueIndex?: number,
+  queueTotal?: number,
+): { index: number; total: number } | null {
+  if (
+    typeof queueIndex === "number" &&
+    typeof queueTotal === "number" &&
+    queueTotal >= 2 &&
+    queueIndex >= 0 &&
+    queueIndex < queueTotal
+  ) {
+    return { index: queueIndex, total: queueTotal };
+  }
+  const match = /^(\d+)\D+(\d+)$/.exec(queuePosition.trim());
+  if (!match) return null;
+  const index = Number(match[1]) - 1;
+  const total = Number(match[2]);
+  if (!Number.isInteger(index) || !Number.isInteger(total) || total < 2) return null;
+  if (index < 0 || index >= total) return null;
+  return { index, total };
+}
+
+const MAX_QUEUE_SEGMENTS = 60;
+const DENSE_QUEUE_SEGMENTS_AFTER = 24;
+
+function QueueProgressBar({
+  index,
+  total,
+  label,
+  items,
+  onPick,
+}: {
+  index: number;
+  total: number;
+  label?: string;
+  items?: readonly PlayQueueItem[];
+  onPick?: (item: PlayQueueItem) => void;
+}) {
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+
+  if (total <= MAX_QUEUE_SEGMENTS) {
+    const dense = total > DENSE_QUEUE_SEGMENTS_AFTER ? "true" : undefined;
+    const interactive = Boolean(items && onPick && items.length === total);
+    if (interactive && items && onPick) {
+      return (
+        <div
+          className="bf-audio-queue-segments"
+          data-dense={dense}
+          role="group"
+          aria-label={label || undefined}
+        >
+          {items.map((item, i) => {
+            const state = i < index ? "before" : i === index ? "now" : "next";
+            const tip = `${i + 1} · ${item.title}`;
+            return (
+              <button
+                key={`${item.id}-${i}`}
+                type="button"
+                className="bf-audio-queue-segment-btn"
+                data-state={state}
+                aria-label={tip}
+                aria-current={state === "now" ? "true" : undefined}
+                disabled={state === "now"}
+                onClick={() => {
+                  if (state !== "now") onPick(item);
+                }}
+              >
+                <span className="bf-audio-queue-segment" data-state={state} />
+                <span className="bf-audio-queue-tip" aria-hidden="true">
+                  {tip}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+    return (
+      <div className="bf-audio-queue-segments" data-dense={dense} aria-hidden="true">
+        {Array.from({ length: total }, (_, i) => (
+          <span
+            key={i}
+            className="bf-audio-queue-segment"
+            data-state={i < index ? "before" : i === index ? "now" : "next"}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  const pct = ((index + 1) / total) * 100;
+  const interactive = Boolean(items && onPick && items.length === total);
+  if (!interactive || !items || !onPick) {
+    return (
+      <div className="bf-audio-queue-bar" aria-hidden="true">
+        <div className="bf-audio-queue-bar-fill" style={{ width: `${pct}%` }} />
+      </div>
+    );
+  }
+
+  const activeHoverIndex =
+    hoverIndex !== null && hoverIndex >= 0 && hoverIndex < total ? hoverIndex : null;
+  const hoveredItem = activeHoverIndex !== null ? items[activeHoverIndex] : undefined;
+  const hoverLeft =
+    activeHoverIndex !== null ? `${((activeHoverIndex + 0.5) / total) * 100}%` : undefined;
+
+  const indexFromClientX = (clientX: number): number | null => {
+    if (!Number.isFinite(clientX)) return null;
+    const el = barRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (!(rect.width > 0)) return null;
+    return Math.max(
+      0,
+      Math.min(total - 1, Math.floor(((clientX - rect.left) / rect.width) * total)),
+    );
+  };
+
+  return (
+    <div
+      ref={barRef}
+      className="bf-audio-queue-bar-interactive"
+      role="slider"
+      tabIndex={0}
+      aria-label={label || "Queue position"}
+      aria-valuemin={1}
+      aria-valuemax={total}
+      aria-valuenow={index + 1}
+      aria-valuetext={`${index + 1} · ${items[index]?.title ?? ""}`}
+      onPointerMove={(e) => {
+        const next = indexFromClientX(e.clientX);
+        if (next !== null) setHoverIndex(next);
+      }}
+      onPointerLeave={() => setHoverIndex(null)}
+      onClick={(e) => {
+        const fromPointer =
+          e.detail === 0 && e.clientX === 0 && e.clientY === 0 && activeHoverIndex !== null
+            ? activeHoverIndex
+            : indexFromClientX(e.clientX);
+        const pickedIndex = fromPointer ?? activeHoverIndex;
+        if (pickedIndex !== null && pickedIndex !== index) {
+          const item = items[pickedIndex];
+          if (item) onPick(item);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          if (index > 0) {
+            const item = items[index - 1];
+            if (item) onPick(item);
+          }
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          if (index < total - 1) {
+            const item = items[index + 1];
+            if (item) onPick(item);
+          }
+        }
+      }}
+    >
+      <div className="bf-audio-queue-bar" aria-hidden="true">
+        <div className="bf-audio-queue-bar-fill" style={{ width: `${pct}%` }} />
+        {hoveredItem && hoverLeft && (
+          <div className="bf-audio-queue-bar-hover" style={{ left: hoverLeft }} />
+        )}
+      </div>
+      {hoveredItem && activeHoverIndex !== null && hoverLeft && (
+        <span className="bf-audio-queue-tip" aria-hidden="true" style={{ left: hoverLeft }}>
+          {`${activeHoverIndex + 1} · ${hoveredItem.title}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function MetaSlot<T>({
+  layers,
+  layerClass = "bf-audio-slot-layer",
+  children,
+}: {
+  layers: readonly Layer<T>[];
+  layerClass?: string;
+  children: (value: T, leaving: boolean) => ReactNode;
+}) {
+  return (
+    <div className="bf-audio-slot">
+      {layers.map(({ id, value, leaving }) => (
+        <div
+          key={id}
+          className={layerClass}
+          data-state={leaving ? "out" : "in"}
+          aria-hidden={leaving || undefined}
+        >
+          {children(value, leaving)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // One line of words. Its wrapper is the mask a wipe sweeps and the frame a
-// flap rolls in; the beat orders the arrival: title, then who made it, then
-// what it belongs to and the queue position (CORE-2331).
+// flap rolls in; the beat orders the arrival top-to-bottom: queue position,
+// who made it, what it belongs to, and the song title (CORE-2331).
 // A line drawn letter by letter is read from `spoken`, a visually hidden copy,
 // and its letters are hidden from assistive technology. A linked line keeps
 // the spoken copy inside its link, so the link has a name.
 function Line({
   beat,
   className,
+  wrapperClassName,
   spoken,
   to,
   children,
 }: {
   beat: number;
   className: string;
+  wrapperClassName?: string;
   spoken?: string;
   to?: string;
   children: ReactNode;
 }) {
+  const lineClass = wrapperClassName ? `bf-audio-line ${wrapperClassName}` : "bf-audio-line";
   if (to) {
     return (
-      <div className="bf-audio-line" style={{ "--bf-line": beat } as CSSProperties}>
+      <div className={lineClass} style={{ "--bf-line": beat } as CSSProperties}>
         <p className={className}>
           <Link to={to} className="bf-audio-link" aria-label={spoken}>
             <span aria-hidden={spoken ? true : undefined}>{children}</span>
@@ -239,7 +594,7 @@ function Line({
     );
   }
   return (
-    <div className="bf-audio-line" style={{ "--bf-line": beat } as CSSProperties}>
+    <div className={lineClass} style={{ "--bf-line": beat } as CSSProperties}>
       {spoken && <span className="sr-only">{spoken}</span>}
       <p className={className} aria-hidden={spoken ? true : undefined}>
         {children}

@@ -197,6 +197,8 @@ interface Bridge {
   elementPlaying: boolean;
   /** Set while the element waits for data, until it plays again. */
   stalled: boolean;
+  /** Called when a scheduled segment ends while a chained successor is already queued. */
+  onSegmentEnded?: (mediaID: string) => void;
 }
 
 const bridges = new WeakMap<HTMLMediaElement, Bridge>();
@@ -379,6 +381,14 @@ function schedule(
     bridge.segments = bridge.segments.filter((other) => other !== segment);
     release(node);
     bridge.tracks.delete(mediaID);
+    if (
+      bridge.segments.length > 0 &&
+      !video.ended &&
+      segment.duration > 0 &&
+      bridge.context.currentTime >= segment.start + segment.duration - 0.5
+    ) {
+      bridge.onSegmentEnded?.(mediaID);
+    }
     // The last decoded track is over and nothing follows it: the muted element
     // has ended too, or ends within the drift, and then gets its sound back.
     if (bridge.segments.length === 0 && (video.ended || video.paused)) handBack(video);
@@ -510,6 +520,7 @@ export function useGaplessAudio({
   advanceID,
   enabled,
   waitForAdvance = false,
+  onSegmentEnded,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   mediaID: string;
@@ -520,6 +531,7 @@ export function useGaplessAudio({
   advanceID?: string;
   enabled: boolean;
   waitForAdvance?: boolean;
+  onSegmentEnded?: (mediaID: string) => void;
 }) {
   const mediaIDRef = useRef(mediaID);
   mediaIDRef.current = mediaID;
@@ -528,6 +540,8 @@ export function useGaplessAudio({
   const confirmAdvanceRef = useRef<(id: string) => void>(null);
   const waitForAdvanceRef = useRef(waitForAdvance);
   waitForAdvanceRef.current = waitForAdvance;
+  const onSegmentEndedRef = useRef(onSegmentEnded);
+  onSegmentEndedRef.current = onSegmentEnded;
 
   // A new item: the decoded track it names carries on (the element now
   // shadows it); any other item takes the sound back.
@@ -628,15 +642,17 @@ export function useGaplessAudio({
         return;
       }
       if (!bridge.elementPlaying || video.seeking || bridge.ownSeek) return;
+      if (video.ended || !Number.isFinite(video.duration) || video.duration <= 0) return;
       const now = bridge.context.currentTime;
       if (now - bridge.steppedAt < STEP_INTERVAL_SECONDS) return;
       const segment = segmentFor(bridge, mediaIDRef.current);
       if (!segment) return;
       const heard = now - segment.start + segment.offset;
-      if (heard <= 0 || Math.abs(video.currentTime - heard) <= SYNC_TOLERANCE_SECONDS) return;
+      const target = Math.min(heard, Math.max(0, video.duration - 0.05));
+      if (target <= 0 || Math.abs(video.currentTime - target) <= SYNC_TOLERANCE_SECONDS) return;
       bridge.ownSeek = true;
       bridge.steppedAt = now;
-      video.currentTime = heard;
+      video.currentTime = target;
     };
     const onSeeked = () => {
       const bridge = bridges.get(video);
@@ -675,6 +691,13 @@ export function useGaplessAudio({
       const bridge = bridges.get(video);
       if (bridge) wake(bridge);
     };
+    const onVisibilityChange = () => {
+      if (document.hidden) return;
+      const bridge = bridges.get(video);
+      if (bridge && bridge.segments.length > 0 && muteHeld(video) && video.paused && !video.ended) {
+        void video.play().catch(() => {});
+      }
+    };
     video.addEventListener("pause", onPause);
     video.addEventListener("seeking", onSeeking);
     video.addEventListener("seeked", onSeeked);
@@ -690,6 +713,7 @@ export function useGaplessAudio({
     video.addEventListener("play", onPlay);
     document.addEventListener("pointerdown", onGesture, true);
     document.addEventListener("keydown", onGesture, true);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       video.removeEventListener("pause", onPause);
       video.removeEventListener("seeking", onSeeking);
@@ -706,6 +730,7 @@ export function useGaplessAudio({
       video.removeEventListener("play", onPlay);
       document.removeEventListener("pointerdown", onGesture, true);
       document.removeEventListener("keydown", onGesture, true);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [videoRef]);
 
@@ -758,6 +783,7 @@ export function useGaplessAudio({
     if (!enabled || !video || !leadURL) return;
     const bridge = bridgeFor(video);
     if (!bridge) return;
+    bridge.onSegmentEnded = onSegmentEndedRef.current;
     bridge.lead = { mediaID, url: leadURL, gapless: gaplessFromKey(leadTrim) };
     return () => {
       if (bridge.lead?.mediaID === mediaID) bridge.lead = null;
@@ -777,6 +803,7 @@ export function useGaplessAudio({
     if (!enabled || !video || !nextURL) return;
     const bridge = bridgeFor(video);
     if (!bridge) return;
+    bridge.onSegmentEnded = onSegmentEndedRef.current;
     wake(bridge);
     const trimFor = gaplessFromKey(nextTrim);
     const controller = new AbortController();
@@ -828,7 +855,12 @@ export function useGaplessAudio({
           video.paused ||
           video.seeking ||
           bridge.stalled ||
-          video.playbackRate !== 1)
+          video.playbackRate !== 1 ||
+          video.readyState < 2 ||
+          video.ended ||
+          !Number.isFinite(video.duration) ||
+          video.duration <= 0 ||
+          video.currentTime <= 0)
       )
         return;
       // The decoded track starts where the element's declared padding begins;
@@ -836,7 +868,7 @@ export function useGaplessAudio({
       const now = bridge.context.currentTime;
       const at = current ? current.start + current.duration : now + remaining() - padding;
       const endsIn = at - now;
-      if (!Number.isFinite(endsIn) || (!current && endsIn < JOIN_MARGIN_SECONDS)) return;
+      if (!Number.isFinite(endsIn) || endsIn < JOIN_MARGIN_SECONDS) return;
       if (!current && endsIn > JOIN_AHEAD_SECONDS) {
         clearTimeout(timer);
         timer = setTimeout(check, (endsIn - JOIN_AHEAD_SECONDS) * 1000);
@@ -885,6 +917,12 @@ export function useGaplessAudio({
       cancelNext();
     };
   }, [enabled, mediaID, videoRef, nextID, nextURL, nextTrim, padding, waitForAdvance]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const bridge = video ? bridges.get(video) : undefined;
+    if (bridge) bridge.onSegmentEnded = onSegmentEnded;
+  }, [videoRef, onSegmentEnded]);
 
   return useCallback((id: string) => confirmAdvanceRef.current?.(id), []);
 }

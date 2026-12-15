@@ -61,6 +61,8 @@ export interface ListeningControlsProps {
   /** Whether "end of this chapter" applies: the item has chapters. */
   canSleepAtChapter: boolean;
   onSleep: (choice: SleepChoice) => void;
+  /** Whether to show the sleep timer menu row (defaults to true). */
+  showSleepTimer?: boolean;
 }
 
 export type SleepChoice = "off" | "item" | "chapter" | `${(typeof SLEEP_MINUTES)[number]}`;
@@ -106,7 +108,7 @@ export function ListeningControls(props: ListeningControlsProps) {
         />
       </label>
       <BookmarksPopover {...props} />
-      <SleepTimerMenu {...props} />
+      {(props.showSleepTimer ?? true) && <SleepTimerMenu {...props} />}
     </div>
   );
 }

@@ -26,6 +26,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Timer,
   Volume1,
   Volume2,
@@ -86,10 +87,22 @@ import { MusicQueuePanel } from "./MusicQueuePanel";
 import { NeighbourTip } from "./NeighbourTip";
 import type { RepeatMode } from "./nowPlaying";
 import { PlaybackInfoOverlay, usePlaybackInfoOverlay } from "./PlaybackStartOverlay";
+import { PlayerCustomizerPanel } from "./PlayerCustomizerPanel";
 import {
   loadPlaybackInfoOverlayEnabled,
   savePlaybackInfoOverlayEnabled,
 } from "./playbackInfoOverlay";
+import {
+  clampPlayerLook,
+  type PlayerLibraryType,
+  type PlayerLookCapabilities,
+  type PlayerLookConfig,
+  type PlayerLookPatch,
+  type PlayerLookPresetId,
+  playerLookAttributes,
+  playerLookCapabilitiesFor,
+  usePlayerLook,
+} from "./playerLook";
 import { savePlayerVolume } from "./playerVolume";
 import { ShortcutHelpOverlay } from "./ShortcutHelpOverlay";
 import { SubtitleStylePanel } from "./SubtitleStylePanel";
@@ -185,6 +198,8 @@ export function PlayerTransport({
   musicQueueOpen = false,
   serverQueueNextID,
   audioStage = false,
+  gaplessPlayback = true,
+  onGaplessPlaybackChange,
   listening,
   sleepTimer,
   lyricsOpen = false,
@@ -200,6 +215,13 @@ export function PlayerTransport({
   onRenegotiate,
   onMenuOpenChange,
   followerLocked = false,
+  look,
+  libraryType,
+  lookCapabilities,
+  lookCustomized,
+  onLookChange,
+  onApplyLookPreset,
+  onResetLook,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   hlsRef: React.RefObject<Hls | null>;
@@ -264,6 +286,9 @@ export function PlayerTransport({
   serverQueueNextID?: string;
   /** The audio stage is showing: the transport carries the visualizer control (CORE-2814). */
   audioStage?: boolean;
+  /** Whether gapless audio transition pre-buffering is enabled (default true). */
+  gaplessPlayback?: boolean;
+  onGaplessPlaybackChange?: (on: boolean) => void;
   /**
    * The audio stage's listening rows (speed, long pauses, sleep timer;
    * CORE-2960), drawn at the top of the settings sheet. They portal into the
@@ -310,8 +335,55 @@ export function PlayerTransport({
   onMenuOpenChange?: (open: boolean) => void;
   /** True when following a Watch Party lead screen, locking local play/pause. */
   followerLocked?: boolean;
+  /** Effective per-library-type appearance configuration. */
+  look?: PlayerLookConfig;
+  /** Normalized library type for capability filtering and customizer scope badge. */
+  libraryType?: PlayerLibraryType;
+  /** Explicit plugin capabilities for this playback item. */
+  lookCapabilities?: PlayerLookCapabilities;
+  /** Whether the current library type has non-default look customizations. */
+  lookCustomized?: boolean;
+  onLookChange?: (patch: PlayerLookPatch) => void;
+  onApplyLookPreset?: (preset: PlayerLookPresetId) => void;
+  onResetLook?: () => void;
 }) {
   const t = useT();
+  const hasAudioStage = Boolean(audioStage || state.info?.mediaClass === "audio");
+  const resolvedLibraryType = libraryType ?? (hasAudioStage ? "music" : "default");
+  const fallbackLook = usePlayerLook(resolvedLibraryType);
+  const rawCapabilities = useMemo(
+    () => lookCapabilities ?? playerLookCapabilitiesFor(resolvedLibraryType, hasAudioStage),
+    [lookCapabilities, resolvedLibraryType, hasAudioStage],
+  );
+  const activeCapabilities = useMemo(
+    () =>
+      libraryType === undefined && lookCapabilities === undefined
+        ? {
+            ...rawCapabilities,
+            supportsQueueControls:
+              rawCapabilities.supportsQueueControls || Boolean(shuffle || repeat),
+            supportsPlaylistButton:
+              rawCapabilities.supportsPlaylistButton || Boolean(onUpNextToggle || onPlayMusicQueue),
+          }
+        : rawCapabilities,
+    [
+      libraryType,
+      lookCapabilities,
+      rawCapabilities,
+      shuffle,
+      repeat,
+      onUpNextToggle,
+      onPlayMusicQueue,
+    ],
+  );
+  const activeLook = useMemo(
+    () => clampPlayerLook(look ?? fallbackLook.look, activeCapabilities),
+    [look, fallbackLook.look, activeCapabilities],
+  );
+  const activeCustomized = lookCustomized ?? fallbackLook.isCustomized;
+  const handleLookChange = onLookChange ?? fallbackLook.updateLook;
+  const handleApplyPreset = onApplyLookPreset ?? fallbackLook.applyPreset;
+  const handleResetLook = onResetLook ?? fallbackLook.resetLook;
   // An audio session has no subtitles, video renditions or skip intervals to
   // choose, so its settings sheet leaves those rows out (CORE-2232).
   const audioOnly = state.info?.mediaClass === "audio";
@@ -473,6 +545,7 @@ export function PlayerTransport({
   const [otherOpenKey, setOtherOpenKey] = useState<Exclude<OpenKey, "musicQueue">>(null);
   const openKey = musicQueueOpen ? "musicQueue" : otherOpenKey;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [chaptersDrawerOpen, setChaptersDrawerOpen] = useState(false);
   const [buffered, setBuffered] = useState(0);
@@ -503,8 +576,10 @@ export function PlayerTransport({
 
   // Report open/closed up so the stage can keep chrome visible while a menu is up.
   useEffect(() => {
-    onMenuOpenChange?.(settingsOpen || chaptersOpen || chaptersDrawerOpen || openKey !== null);
-  }, [openKey, settingsOpen, chaptersOpen, chaptersDrawerOpen, onMenuOpenChange]);
+    onMenuOpenChange?.(
+      settingsOpen || chaptersOpen || chaptersDrawerOpen || customizerOpen || openKey !== null,
+    );
+  }, [openKey, settingsOpen, chaptersOpen, chaptersDrawerOpen, customizerOpen, onMenuOpenChange]);
 
   const closeSettings = useCallback(
     (restoreFocus: boolean) => {
@@ -1076,10 +1151,15 @@ export function PlayerTransport({
     nextMediaID: waveformNext?.mediaID,
     nextURL: waveformNext?.assets?.waveform,
   });
-  const showWaveform = !!waveform.points || waveform.pending;
+  const allowWaveform = activeCapabilities.supportsWaveform
+    ? activeLook.scrubberStyle === "waveform"
+    : libraryType === undefined &&
+      lookCapabilities === undefined &&
+      (look ?? fallbackLook.look).scrubberStyle === "waveform";
+  const showWaveform = allowWaveform && (!!waveform.points || waveform.pending);
 
   return (
-    <div className="bf-transport">
+    <div className="bf-transport" {...playerLookAttributes(activeLook)}>
       <div aria-hidden="true" className="bf-transport-scrim" />
       {gestureFeedback && (
         <div
@@ -1116,7 +1196,7 @@ export function PlayerTransport({
       <div className="bf-transport-bottom">
         <div className="bf-player-meta">
           <h2 dir="auto">{mediaTitle || t("playbackDetails")}</h2>
-          {visualControls && <VisualControls />}
+          {visualControls && activeLook.showVisualizerStrip && <VisualControls />}
         </div>
 
         {/* Media timelines run left to right in every locale (Material bidi guidance), so the
@@ -1156,7 +1236,11 @@ export function PlayerTransport({
                 >
                   <Slider.Track className="bf-slider-track">
                     {showWaveform && (
-                      <WaveformBars points={waveform.points} progressPercent={progressPercent} />
+                      <WaveformBars
+                        points={waveform.points}
+                        progressPercent={progressPercent}
+                        playing={!paused}
+                      />
                     )}
                     <span
                       aria-hidden="true"
@@ -1235,7 +1319,7 @@ export function PlayerTransport({
 
         <div className="bf-controls bf-transport-row">
           <div className="bf-primary-controls">
-            {shuffle && (
+            {shuffle && activeLook.showQueueControls && (
               <button
                 type="button"
                 onClick={shuffle.onToggle}
@@ -1248,40 +1332,41 @@ export function PlayerTransport({
                 {shuffle.on && <span aria-hidden="true" className="bf-control-dot" />}
               </button>
             )}
-            {onPreviousInQueue ? (
-              <span className="bf-neighbour">
-                <button
-                  type="button"
-                  onClick={onPreviousInQueue}
-                  aria-label={
-                    previousTitle
-                      ? t("previousInQueueNamed", { title: previousTitle })
-                      : t("previousInQueue")
-                  }
-                  className="bf-control is-icon"
-                >
-                  <SkipBack aria-hidden="true" />
-                </button>
-                {previousTitle && (
-                  <NeighbourTip eyebrow={t("previousInQueue")} title={previousTitle} />
-                )}
-              </span>
-            ) : (
-              chapterTransportControls && (
-                <button
-                  type="button"
-                  onClick={() => seekTo(previousChapter)}
-                  disabled={previousChapter === null}
-                  aria-label={t("previousChapter")}
-                  title={t("previousChapter")}
-                  className="bf-control is-icon"
-                >
-                  <SkipBack aria-hidden="true" />
-                  <span className="sr-only">{t("previousChapter")}</span>
-                </button>
-              )
-            )}
-            {renderSkipControl("back")}
+            {activeLook.showShuttleControls &&
+              (onPreviousInQueue ? (
+                <span className="bf-neighbour">
+                  <button
+                    type="button"
+                    onClick={onPreviousInQueue}
+                    aria-label={
+                      previousTitle
+                        ? t("previousInQueueNamed", { title: previousTitle })
+                        : t("previousInQueue")
+                    }
+                    className="bf-control is-icon"
+                  >
+                    <SkipBack aria-hidden="true" />
+                  </button>
+                  {previousTitle && (
+                    <NeighbourTip eyebrow={t("previousInQueue")} title={previousTitle} />
+                  )}
+                </span>
+              ) : (
+                chapterTransportControls && (
+                  <button
+                    type="button"
+                    onClick={() => seekTo(previousChapter)}
+                    disabled={previousChapter === null}
+                    aria-label={t("previousChapter")}
+                    title={t("previousChapter")}
+                    className="bf-control is-icon"
+                  >
+                    <SkipBack aria-hidden="true" />
+                    <span className="sr-only">{t("previousChapter")}</span>
+                  </button>
+                )
+              ))}
+            {activeLook.showSkipButtons && renderSkipControl("back")}
             <button
               type="button"
               onClick={togglePlay}
@@ -1291,37 +1376,38 @@ export function PlayerTransport({
               {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
               <span className="sr-only">{paused ? t("play") : t("pause")}</span>
             </button>
-            {renderSkipControl("forward")}
-            {onNextInQueue ? (
-              <span className="bf-neighbour">
-                <button
-                  type="button"
-                  onClick={onNextInQueue}
-                  aria-label={
-                    nextTitle ? t("nextInQueueNamed", { title: nextTitle }) : t("nextInQueue")
-                  }
-                  className="bf-control is-icon"
-                >
-                  <SkipForward aria-hidden="true" />
-                </button>
-                {nextTitle && <NeighbourTip eyebrow={t("nextInQueue")} title={nextTitle} />}
-              </span>
-            ) : (
-              chapterTransportControls && (
-                <button
-                  type="button"
-                  onClick={() => seekTo(nextChapter)}
-                  disabled={nextChapter === null}
-                  aria-label={t("nextChapter")}
-                  title={t("nextChapter")}
-                  className="bf-control is-icon"
-                >
-                  <SkipForward aria-hidden="true" />
-                  <span className="sr-only">{t("nextChapter")}</span>
-                </button>
-              )
-            )}
-            {repeat && (
+            {activeLook.showSkipButtons && renderSkipControl("forward")}
+            {activeLook.showShuttleControls &&
+              (onNextInQueue ? (
+                <span className="bf-neighbour">
+                  <button
+                    type="button"
+                    onClick={onNextInQueue}
+                    aria-label={
+                      nextTitle ? t("nextInQueueNamed", { title: nextTitle }) : t("nextInQueue")
+                    }
+                    className="bf-control is-icon"
+                  >
+                    <SkipForward aria-hidden="true" />
+                  </button>
+                  {nextTitle && <NeighbourTip eyebrow={t("nextInQueue")} title={nextTitle} />}
+                </span>
+              ) : (
+                chapterTransportControls && (
+                  <button
+                    type="button"
+                    onClick={() => seekTo(nextChapter)}
+                    disabled={nextChapter === null}
+                    aria-label={t("nextChapter")}
+                    title={t("nextChapter")}
+                    className="bf-control is-icon"
+                  >
+                    <SkipForward aria-hidden="true" />
+                    <span className="sr-only">{t("nextChapter")}</span>
+                  </button>
+                )
+              ))}
+            {repeat && activeLook.showQueueControls && (
               <button
                 type="button"
                 onClick={repeat.onCycle}
@@ -1340,7 +1426,7 @@ export function PlayerTransport({
             )}
           </div>
 
-          {!chapterTransportControls && (
+          {activeLook.showShuttleControls && !chapterTransportControls && (
             <>
               <button
                 type="button"
@@ -1424,7 +1510,7 @@ export function PlayerTransport({
 
           <span aria-hidden="true" className="bf-transport-spacer" />
 
-          {onUpNextToggle && (
+          {onUpNextToggle && activeLook.showPlaylistButton && (
             <button
               type="button"
               onClick={onUpNextToggle}
@@ -1457,7 +1543,7 @@ export function PlayerTransport({
               <Moon aria-hidden="true" />
             </button>
           )}
-          {audioStage && onLyricsOpenChange && (
+          {audioStage && onLyricsOpenChange && activeLook.showLyricsButton && (
             <button
               type="button"
               onClick={() => onLyricsOpenChange(!lyricsOpen)}
@@ -1469,7 +1555,7 @@ export function PlayerTransport({
               <span className="sr-only">{t("lyrics")}</span>
             </button>
           )}
-          {onPlayMusicQueue && onRetryMusicQueue && (
+          {onPlayMusicQueue && onRetryMusicQueue && activeLook.showPlaylistButton && (
             <MusicQueuePanel
               open={musicQueueOpen}
               onOpenChange={(open) => setOpen("musicQueue", open)}
@@ -1551,7 +1637,7 @@ export function PlayerTransport({
                     </NativeSelect>
                   </label>
                 )}
-                {!audioStage && sleepTimer?.(layerRef, menuSide)}
+                {!audioStage && activeLook.showSleepTimer && sleepTimer?.(layerRef, menuSide)}
                 {(!audioOnly || tracks.audioOptions.length > 1) && (
                   <TransportMenu
                     label={t("audio")}
@@ -1632,6 +1718,24 @@ export function PlayerTransport({
                 )}
                 {audioOnly && <TrackMotionSettings />}
                 {audioOnly && <VisualSettings />}
+                {audioStage && onGaplessPlaybackChange && (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={gaplessPlayback}
+                    className="bf-settings-row"
+                    data-active={gaplessPlayback ? "" : undefined}
+                    onClick={() => onGaplessPlaybackChange(!gaplessPlayback)}
+                  >
+                    <span aria-hidden="true" className="bf-settings-tile">
+                      <AudioLines />
+                    </span>
+                    <span className="bf-settings-label">{t("playerGaplessPlayback")}</span>
+                    <span className="bf-settings-value">
+                      {gaplessPlayback ? t("playbackInfoOn") : t("playbackInfoOff")}
+                    </span>
+                  </button>
+                )}
                 {!audioOnly && onShowSkipIntervalChange && showSkipIntervalLabel && (
                   <label className="bf-settings-row">
                     <span aria-hidden="true" className="bf-settings-tile">
@@ -1683,6 +1787,20 @@ export function PlayerTransport({
                     </NativeSelect>
                   </label>
                 )}
+                <button
+                  type="button"
+                  className="bf-settings-row"
+                  onClick={() => {
+                    closeSettings(false);
+                    setCustomizerOpen(true);
+                  }}
+                >
+                  <span aria-hidden="true" className="bf-settings-tile">
+                    <SlidersHorizontal />
+                  </span>
+                  <span className="bf-settings-label">{t("playerCustomizerOpen")}</span>
+                  <ChevronRight aria-hidden="true" className="bf-settings-chevron" />
+                </button>
                 <InfoOverlay
                   mediaTitle={mediaTitle}
                   mediaID={mediaID}
@@ -1715,7 +1833,7 @@ export function PlayerTransport({
             )}
           </div>
 
-          {mediaID && state.info?.mediaClass === "video" && (
+          {mediaID && state.info?.mediaClass === "video" && activeLook.showCastButton && (
             <>
               <CastControl videoRef={videoRef} mediaID={mediaID} mediaTitle={mediaTitle} />
               <AirPlayControl videoRef={videoRef} />
@@ -1724,35 +1842,39 @@ export function PlayerTransport({
           {/* A track has no picture to float or fill the screen with (CORE-1637). */}
           {!audioStage && (
             <>
-              <button
-                type="button"
-                onClick={() => void togglePictureInPicture()}
-                disabled={!pipSupported}
-                aria-label={pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
-                aria-describedby={pipStatusId}
-                className="bf-control is-icon"
-                title={!pipSupported ? t("pictureInPictureUnavailable") : undefined}
-              >
-                <PictureInPicture2 aria-hidden="true" />
-                <span className="sr-only">
-                  {pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
-                </span>
-              </button>
-              <span
-                id={pipStatusId}
-                className="bf-player-control-status"
-                role={pipFailure ? "alert" : "status"}
-              >
-                {!pipSupported
-                  ? t("pictureInPictureUnavailable")
-                  : pipFailure
-                    ? t(
-                        pipFailure === "exit"
-                          ? "pictureInPictureExitFailed"
-                          : "pictureInPictureFailed",
-                      )
-                    : ""}
-              </span>
+              {activeLook.showPiPButton && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void togglePictureInPicture()}
+                    disabled={!pipSupported}
+                    aria-label={pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
+                    aria-describedby={pipStatusId}
+                    className="bf-control is-icon"
+                    title={!pipSupported ? t("pictureInPictureUnavailable") : undefined}
+                  >
+                    <PictureInPicture2 aria-hidden="true" />
+                    <span className="sr-only">
+                      {pipActive ? t("exitPictureInPicture") : t("pictureInPicture")}
+                    </span>
+                  </button>
+                  <span
+                    id={pipStatusId}
+                    className="bf-player-control-status"
+                    role={pipFailure ? "alert" : "status"}
+                  >
+                    {!pipSupported
+                      ? t("pictureInPictureUnavailable")
+                      : pipFailure
+                        ? t(
+                            pipFailure === "exit"
+                              ? "pictureInPictureExitFailed"
+                              : "pictureInPictureFailed",
+                          )
+                        : ""}
+                  </span>
+                </>
+              )}
               <button
                 type="button"
                 onClick={toggleFullscreen}
@@ -1799,6 +1921,23 @@ export function PlayerTransport({
             chapters={chapters}
             onSeek={seekTo}
             onClose={() => setChaptersDrawerOpen(false)}
+          />,
+          (stageRef?.current ?? layerRef.current)!,
+        )}
+      {customizerOpen &&
+        (stageRef?.current ?? layerRef.current) &&
+        createPortal(
+          <PlayerCustomizerPanel
+            open={customizerOpen}
+            onClose={() => setCustomizerOpen(false)}
+            libraryType={resolvedLibraryType}
+            hasAudioStage={!!audioStage}
+            look={activeLook}
+            capabilities={activeCapabilities}
+            isCustomized={activeCustomized}
+            onUpdate={handleLookChange}
+            onApplyPreset={handleApplyPreset}
+            onReset={handleResetLook}
           />,
           (stageRef?.current ?? layerRef.current)!,
         )}

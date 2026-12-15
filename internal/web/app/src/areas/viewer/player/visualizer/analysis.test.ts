@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as osc from "../../../../../vendor/oscillux/wasm/oscillux.js";
-import { LiveAnalysis, TAP_SIZE } from "./analysis";
+import { LiveAnalysis, TAP_SIZE, TrackAnalysis } from "./analysis";
 
 osc.initSync({
   module: readFileSync(resolve(__dirname, "../../../../../vendor/oscillux/wasm/oscillux_bg.wasm")),
@@ -122,5 +122,72 @@ describe("LiveAnalysis (CORE-2209)", () => {
     expect(element.disconnect).toHaveBeenCalledTimes(1);
     expect(frames.every((f) => f !== null)).toBe(true);
     live.free();
+  });
+
+  it("connects the analyser through a zero-gain sink to destination when available, and disconnects on free or null", () => {
+    const analyserConnect = vi.fn();
+    const analyserDisconnect = vi.fn();
+    const sinkConnect = vi.fn();
+    const sinkDisconnect = vi.fn();
+    const sink = {
+      gain: { value: 1 },
+      connect: sinkConnect,
+      disconnect: sinkDisconnect,
+    };
+    const destination = {};
+    const context = {
+      sampleRate: RATE,
+      currentTime: 0,
+      destination,
+      createGain: vi.fn(() => sink),
+      createAnalyser: () => ({
+        fftSize: 2048,
+        connect: analyserConnect,
+        disconnect: analyserDisconnect,
+        getFloatTimeDomainData: vi.fn(),
+      }),
+    };
+    const source = {
+      context,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    } as unknown as AudioNode;
+
+    const live = new LiveAnalysis(osc);
+    live.sample(source, 0, false);
+    expect(context.createGain).toHaveBeenCalledTimes(1);
+    expect(sink.gain.value).toBe(0);
+    expect(analyserConnect).toHaveBeenCalledWith(sink);
+    expect(sinkConnect).toHaveBeenCalledWith(destination);
+
+    // Dropping the tap via sample(null) disconnects source, analyser, and sink.
+    expect(live.sample(null, 0, false)).toBeNull();
+    expect(source.disconnect).toHaveBeenCalledTimes(1);
+    expect(analyserDisconnect).toHaveBeenCalledTimes(1);
+    expect(sinkDisconnect).toHaveBeenCalledTimes(1);
+
+    // Re-tapping and freeing also disconnects everything cleanly.
+    live.sample(source, 0, false);
+    live.free();
+    expect(source.disconnect).toHaveBeenCalledTimes(2);
+    expect(analyserDisconnect).toHaveBeenCalledTimes(2);
+    expect(sinkDisconnect).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("TrackAnalysis (Safari native-HLS fallback)", () => {
+  it("analyses decoded PCM at the analysis rate and reacts to the signal", () => {
+    const samples = new Float32Array(24000 * 3);
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / 24000;
+      const since = t % 0.5;
+      samples[i] = Math.sin(2 * Math.PI * 60 * since) * Math.exp(-since * 20) * 0.8;
+    }
+    const track = new TrackAnalysis(osc, samples);
+    const frame = track.sample(1500);
+    expect(frame).not.toBeNull();
+    expect(frame?.values.bass).toBeGreaterThan(0);
+    expect(track.sample(-1)).toBeNull();
+    track.free();
   });
 });

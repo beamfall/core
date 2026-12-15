@@ -53,8 +53,10 @@ function wanted(video: HTMLMediaElement, seconds: number): boolean {
  * is: once the context runs. Until then it plays as before.
  */
 export function elementSound(video: HTMLMediaElement): AudioNode | null {
-  if (!tapped.has(video)) {
-    tapped.add(video);
+  const had = tapped.has(video);
+  if (!had) tapped.add(video);
+  const graph = graphs.get(video);
+  if (!graph?.source && (!had || !graph || graph.context.state === "running")) {
     appliers.get(video)?.();
   }
   return graphs.get(video)?.source ?? null;

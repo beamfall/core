@@ -11,10 +11,12 @@ import type { SubtitleAppearance } from "../lib/subtitleAppearance";
 // lineAlign and places a cue by its top edge, so there the line is raised by
 // the cue's estimated height to keep its bottom edge at the chosen point.
 
-// The cue's line-height (player-deferred.css) and the default cue font size,
-// 5% of the video's smaller dimension, which Chromium applies to the cue box.
+// The cue's line-height (player-deferred.css) and adaptive base font sizing
+// constants (4.8% of 16:9-clamped height, bounded to 16..68px).
 const CUE_LINE_HEIGHT = 1.3;
-const CUE_FONT_RATIO = 0.05;
+const SUBTITLE_HEIGHT_RATIO = 0.048;
+const SUBTITLE_MIN_BASE_PX = 16;
+const SUBTITLE_MAX_BASE_PX = 68;
 
 const FONT_STACKS: Record<SubtitleAppearance["font"], string> = {
   sans: "system-ui, sans-serif",
@@ -75,10 +77,28 @@ function hasNativeLineAlign(): boolean {
   return typeof VTTCue === "undefined" || "lineAlign" in VTTCue.prototype;
 }
 
+/**
+ * Screen-adaptive base subtitle font size in CSS pixels for a video/stage box
+ * of (width, height): 4.8% of 16:9-clamped height, bounded to [16, 68] px and
+ * rounded to 0.1px.
+ */
+export function adaptiveSubtitleBasePx(width: number, height: number): number {
+  if (!(width > 0 && height > 0)) return SUBTITLE_MIN_BASE_PX;
+  const effectiveHeight = Math.min(height, (width * 9) / 16);
+  return (
+    Math.round(
+      Math.min(
+        SUBTITLE_MAX_BASE_PX,
+        Math.max(SUBTITLE_MIN_BASE_PX, effectiveHeight * SUBTITLE_HEIGHT_RATIO),
+      ) * 10,
+    ) / 10
+  );
+}
+
 /** One rendered cue line as a percentage of the video height, for the top-edge fallback. */
 export function cueLinePercent(width: number, height: number, sizeScale: string): number {
-  if (!width || !height) return 0;
-  const fontPx = Math.min(width, height) * CUE_FONT_RATIO * Number(sizeScale);
+  if (!(width > 0 && height > 0)) return 0;
+  const fontPx = adaptiveSubtitleBasePx(width, height) * Number(sizeScale);
   return ((fontPx * CUE_LINE_HEIGHT) / height) * 100;
 }
 
@@ -118,6 +138,19 @@ export function placeCue(
   }
 }
 
+function measureSubtitleBox(
+  video: HTMLVideoElement | null,
+  stage: HTMLElement | null,
+): { width: number; height: number } {
+  if (video && video.clientWidth > 0 && video.clientHeight > 0) {
+    return { width: video.clientWidth, height: video.clientHeight };
+  }
+  if (stage && stage.clientWidth > 0 && stage.clientHeight > 0) {
+    return { width: stage.clientWidth, height: stage.clientHeight };
+  }
+  return { width: 0, height: 0 };
+}
+
 export function useSubtitleAppearance({
   stageRef,
   videoRef,
@@ -144,11 +177,48 @@ export function useSubtitleAppearance({
   const placement = useRef({ position, linePercent: undefined as number | undefined });
 
   useEffect(() => {
+    const stage = stageRef.current;
+    const video = videoRef.current;
+    const target = video ?? stage;
+    if (!target) return;
+
+    const applyAdaptiveSize = () => {
+      const { width, height } = measureSubtitleBox(video, stage);
+      const basePx = adaptiveSubtitleBasePx(width, height);
+      stage?.style.setProperty("--bf-subtitle-base-size", `${basePx}px`);
+      if (!hasNativeLineAlign()) {
+        const linePercent = cueLinePercent(width, height, size);
+        placement.current.linePercent = linePercent;
+        if (position !== "auto" && video?.textTracks) {
+          for (const track of Array.from(video.textTracks)) {
+            const cues = new Set<TextTrackCue>([
+              ...(track.cues ? Array.from(track.cues) : []),
+              ...(track.activeCues ? Array.from(track.activeCues) : []),
+            ]);
+            for (const cue of cues) {
+              placeCue(cue, position, linePercent);
+            }
+          }
+        }
+      }
+    };
+
+    applyAdaptiveSize();
+
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(applyAdaptiveSize);
+      observer.observe(target);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", applyAdaptiveSize);
+    return () => window.removeEventListener("resize", applyAdaptiveSize);
+  }, [stageRef, videoRef, tracksVersion, position, size]);
+
+  useEffect(() => {
     const video = videoRef.current;
     if (!video || !video.textTracks) return;
-    const linePercent = hasNativeLineAlign()
-      ? undefined
-      : cueLinePercent(video.clientWidth, video.clientHeight, size);
+    const { width, height } = measureSubtitleBox(video, stageRef.current);
+    const linePercent = hasNativeLineAlign() ? undefined : cueLinePercent(width, height, size);
     placement.current = { position, linePercent };
     const tracks = Array.from(video.textTracks);
     for (const track of tracks) {
@@ -168,5 +238,5 @@ export function useSubtitleAppearance({
     return () => {
       for (const track of tracks) track.removeEventListener("cuechange", onCueChange);
     };
-  }, [videoRef, tracksVersion, position, size]);
+  }, [stageRef, videoRef, tracksVersion, position, size]);
 }

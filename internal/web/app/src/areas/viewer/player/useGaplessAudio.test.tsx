@@ -208,6 +208,7 @@ function playing() {
   const element = document.createElement("video");
   element.src = "/api/media/m1/stream";
   Object.defineProperty(element, "paused", { configurable: true, get: () => false });
+  Object.defineProperty(element, "readyState", { configurable: true, get: () => 4 });
   Object.defineProperty(element, "duration", { configurable: true, get: () => 10 });
   let time = 9.2;
   Object.defineProperty(element, "currentTime", {
@@ -227,6 +228,7 @@ function starting() {
   let paused = true;
   let time = 0;
   Object.defineProperty(element, "paused", { configurable: true, get: () => paused });
+  Object.defineProperty(element, "readyState", { configurable: true, get: () => 4 });
   Object.defineProperty(element, "duration", { configurable: true, get: () => 2 });
   Object.defineProperty(element, "currentTime", {
     configurable: true,
@@ -263,13 +265,25 @@ interface Props {
   stream?: PlaybackStream;
   enabled?: boolean;
   waitForAdvance?: boolean;
+  onSegmentEnded?: (mediaID: string) => void;
 }
 
-function render(element: HTMLVideoElement, waitForAdvance = false) {
+function render(
+  element: HTMLVideoElement,
+  waitForAdvance = false,
+  onSegmentEnded?: (mediaID: string) => void,
+) {
   // Stable, as the player's own ref is.
   const videoRef = { current: element };
   return renderHook(
-    ({ mediaID, next, stream, enabled = true, waitForAdvance }: Props) =>
+    ({
+      mediaID,
+      next,
+      stream,
+      enabled = true,
+      waitForAdvance,
+      onSegmentEnded: propsOnSegmentEnded,
+    }: Props) =>
       useGaplessAudio({
         videoRef,
         mediaID,
@@ -278,6 +292,7 @@ function render(element: HTMLVideoElement, waitForAdvance = false) {
         advanceID: next.mediaID,
         enabled,
         waitForAdvance,
+        onSegmentEnded: propsOnSegmentEnded ?? onSegmentEnded,
       }),
     { initialProps: { mediaID: "m1", next: nextItem("m2"), waitForAdvance } as Props },
   );
@@ -804,5 +819,110 @@ describe("useGaplessAudio", () => {
     });
     await vi.waitFor(() => expect(sources).toHaveLength(3));
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("clamps keepInStep seeks below video.duration and skips when video.ended is true", async () => {
+    const element = playing();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    const context = contexts[0];
+    let ended = false;
+    Object.defineProperty(element, "ended", { configurable: true, get: () => ended });
+    act(() => {
+      element.dispatchEvent(new Event("ended"));
+      element.currentTime = 0;
+      element.dispatchEvent(new Event("loadstart"));
+    });
+    Object.defineProperty(element, "duration", { configurable: true, get: () => 2 });
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    // Context clock sits past the 2 s duration (join at 5.8 -> heard = 2.7 s).
+    context.currentTime = 8.5;
+    act(() => {
+      element.dispatchEvent(new Event("playing"));
+    });
+    expect(element.currentTime).toBeCloseTo(1.95, 9);
+    expect(element.currentTime).toBeLessThan(element.duration);
+
+    // Once the element itself has ended, keepInStep must not seek it again.
+    ended = true;
+    act(() => {
+      element.dispatchEvent(new Event("seeked"));
+      element.currentTime = 0;
+      context.currentTime = 10;
+      element.dispatchEvent(new Event("timeupdate"));
+    });
+    expect(element.currentTime).toBe(0);
+  });
+
+  it("notifies onSegmentEnded when a segment ends with a chained successor and !video.ended", async () => {
+    const element = playing();
+    let ended = false;
+    Object.defineProperty(element, "ended", { configurable: true, get: () => ended });
+    const onSegmentEnded = vi.fn();
+    const hook = render(element, false, onSegmentEnded);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    await vi.waitFor(() => expect(sources).toHaveLength(2));
+
+    // m2 ends on Web Audio while m3 is already chained and the video has not ended yet.
+    contexts[0].currentTime = 8;
+    act(() => sources[0].onended?.());
+    expect(onSegmentEnded).toHaveBeenCalledTimes(1);
+    expect(onSegmentEnded).toHaveBeenCalledWith("m2");
+
+    // m3 ends with no chained successor left in bridge.segments: must not notify.
+    act(() => sources[1].onended?.());
+    expect(onSegmentEnded).toHaveBeenCalledTimes(1);
+
+    // When video.ended is already true, ending a segment with a chained successor must not notify.
+    const element2 = playing();
+    let ended2 = false;
+    Object.defineProperty(element2, "ended", { configurable: true, get: () => ended2 });
+    const onSegmentEnded2 = vi.fn();
+    const hook2 = render(element2, false, onSegmentEnded2);
+    await vi.waitFor(() => expect(sources).toHaveLength(3));
+    hook2.rerender({ mediaID: "m2", next: nextItem("m3") });
+    await vi.waitFor(() => expect(sources).toHaveLength(4));
+    contexts[1].currentTime = 8;
+    ended2 = true;
+    act(() => sources[2].onended?.());
+    expect(onSegmentEnded2).not.toHaveBeenCalled();
+  });
+
+  it("ignores premature node.onended before segment.start + segment.duration - 0.5", async () => {
+    const element = playing();
+    const onSegmentEnded = vi.fn();
+    const hook = render(element, false, onSegmentEnded);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    await vi.waitFor(() => expect(sources).toHaveLength(2));
+
+    // m2 was scheduled at 5.8 with duration 2 (end = 7.8); firing onended at 5.0 is premature.
+    contexts[0].currentTime = 5;
+    act(() => sources[0].onended?.());
+    expect(onSegmentEnded).not.toHaveBeenCalled();
+  });
+
+  it("does not schedule join() when readyState < 2, currentTime === 0, or endsIn < JOIN_MARGIN_SECONDS", async () => {
+    // 1. readyState < 2
+    const notReady = playing();
+    Object.defineProperty(notReady, "readyState", { configurable: true, get: () => 1 });
+    render(notReady);
+    await settle();
+    expect(sources).toHaveLength(0);
+
+    // 2. currentTime === 0
+    const atZero = playing();
+    atZero.currentTime = 0;
+    render(atZero);
+    await settle();
+    expect(sources).toHaveLength(0);
+
+    // 3. endsIn < JOIN_MARGIN_SECONDS (remaining = 0.01 < 0.05)
+    const tooLate = playing();
+    tooLate.currentTime = 9.99;
+    render(tooLate);
+    await settle();
+    expect(sources).toHaveLength(0);
   });
 });

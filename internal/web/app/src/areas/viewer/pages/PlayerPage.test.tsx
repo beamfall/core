@@ -1703,6 +1703,51 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     await waitFor(() => expect(lastPlayedID()).toBe("media-t2"));
   });
 
+  it("ignores a premature ended event mid-song and advances once at genuine end", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      renderPlayer(
+        playerState({
+          phase: "playing",
+          info: {
+            mediaClass: "audio",
+            timeline: { durationSeconds: 200 },
+            next: {
+              mediaID: "media-t2",
+              mediaClass: "audio",
+              streams: [{ kind: "direct-play", url: "/api/media/t2" }],
+            },
+          } as PlayerState["info"],
+        }),
+        { title: "Alpha" },
+      );
+      const video = stageVideo();
+      Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+      video.currentTime = 15;
+      fireEvent.ended(video);
+      await act(async () => {});
+      expect(lastPlayedID()).toBe("media-alpha");
+      expect(warn).toHaveBeenCalledWith(
+        "[beamfall:player] ignored premature audio ended",
+        expect.objectContaining({
+          mediaId: "media-alpha",
+          currentTime: 15,
+          effectiveDuration: 200,
+          elemDuration: 200,
+        }),
+      );
+
+      video.currentTime = 199.5;
+      fireEvent.ended(video);
+      await waitFor(() => expect(lastPlayedID()).toBe("media-t2"));
+      expect(
+        vi.mocked(usePlayer).mock.calls.filter(([id]) => id === "media-t2").length,
+      ).toBeGreaterThanOrEqual(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("does not advance into an issued next once the media read says plays-alone (CORE-3147)", async () => {
     vi.mocked(fetchMedia).mockResolvedValue({
       id: "media-alpha",
@@ -2046,6 +2091,7 @@ describe("PlayerPage server Play Queue", () => {
     act(() => controls()?.onMusicQueueOpenChange?.(true));
     await waitFor(() => expect(controls()?.onNextInQueue).toBeTypeOf("function"));
     // B ends under the fade: the declined skip does not swallow the end, whose own read picks D.
+    video.currentTime = 199;
     fireEvent.ended(video);
     await waitFor(() => expect(playingID()).toBe(d.id));
     expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === c.id)).toBe(false);
@@ -3488,6 +3534,72 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("holds the previous quality badge while advancing until the next playback-info settles", async () => {
+    const flac16 = {
+      codec: "flac",
+      bitDepth: 16,
+      sampleRate: 44100,
+      lossless: true,
+      delivery: "direct",
+    };
+    const mp3 = {
+      codec: "mp3",
+      sampleRate: 44100,
+      lossless: false,
+      delivery: "direct",
+    };
+    const stream = { kind: "direct" as const, url: "/a.flac", mimeType: "audio/flac" };
+    states["media-alpha"] = playerState({
+      phase: "playing",
+      mediaID: "media-alpha",
+      stream,
+      info: {
+        mediaClass: "audio",
+        audioQuality: flac16,
+        streams: [stream],
+      } as PlayerState["info"],
+    });
+    const rerender = renderAdvance();
+    const stage = await advanceFromFirstTrack();
+
+    // While media-next is still loading (advancing = infoPending && audioStageUp),
+    // the previous quality badge stays mounted and steady instead of dropping to null.
+    const badgeWhileAdvancing = stage.querySelector(".bf-audio-quality");
+    expect(badgeWhileAdvancing).not.toBeNull();
+    expect(badgeWhileAdvancing).toHaveTextContent("FLAC");
+
+    // Settling on the same format keeps the exact same .bf-audio-quality node.
+    states["media-next"] = playerState({
+      phase: "playing",
+      mediaID: "media-next",
+      stream,
+      info: {
+        mediaClass: "audio",
+        audioQuality: { ...flac16 },
+        streams: [stream],
+      } as PlayerState["info"],
+    });
+    rerender();
+    expect(stage.querySelector(".bf-audio-quality")).toBe(badgeWhileAdvancing);
+
+    // Settling on a different format updates and re-keys the badge.
+    states["media-next"] = playerState({
+      phase: "playing",
+      mediaID: "media-next",
+      stream,
+      info: {
+        mediaClass: "audio",
+        audioQuality: mp3,
+        streams: [stream],
+      } as PlayerState["info"],
+    });
+    rerender();
+    const changedBadge = stage.querySelector(".bf-audio-quality");
+    expect(changedBadge).not.toBeNull();
+    expect(changedBadge).not.toBe(badgeWhileAdvancing);
+    expect(changedBadge).toHaveTextContent("MP3");
+  });
+
   it("swaps when the next item starts playing before its media read answers", async () => {
     const rerender = renderAdvance();
     const stage = await advanceFromFirstTrack();
@@ -3497,6 +3609,52 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     rerender();
     expect(document.querySelector(".bf-audio-stage")).toBe(stage);
     expect(within(stage).getByText("3 of 3")).toBeInTheDocument();
+  });
+
+  it("keeps AudioStage mounted and holds its artwork backdrop across manual Playlist picks", async () => {
+    window.localStorage.setItem("beamfall.player.playlistPinned", "true");
+    const rerender = renderAdvance();
+    const stage = document.querySelector<HTMLElement>(".bf-audio-stage");
+    if (!stage) throw new Error("no audio stage");
+    expect(await within(stage).findByText("Ann")).toBeInTheDocument();
+    presentFirstFrame();
+
+    const backdropImg = stage.querySelector<HTMLImageElement>(".bf-audio-backdrop img");
+    expect(backdropImg).toHaveAttribute("src", "/art/media-alpha.jpg");
+    fireEvent.load(backdropImg!);
+    fireEvent.load(stage.querySelector(".bf-audio-artwork img")!);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+
+    // Manually pick a track in the pinned Playlist drawer while fetchMedia is still pending.
+    fireEvent.click(screen.getByRole("button", { name: "After" }));
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-next"));
+    expect(document.querySelector(".bf-audio-stage")).toBe(stage);
+    expect(stage.querySelector(".bf-audio-backdrop img")).toHaveAttribute(
+      "src",
+      "/art/media-alpha.jpg",
+    );
+
+    // Playback-info arrives before fetchMedia: backdrop and artwork hold seamlessly (no black flash).
+    states["media-next"] = playerState({ phase: "playing", mediaID: "media-next", info: audio });
+    rerender();
+    expect(document.querySelector(".bf-audio-stage")).toBe(stage);
+    expect(stage.querySelector(".bf-audio-backdrop img")).toHaveAttribute(
+      "src",
+      "/art/media-alpha.jpg",
+    );
+    expect(stage.querySelector(".bf-audio-artwork img")).toHaveAttribute(
+      "src",
+      "/art/media-alpha.jpg",
+    );
+
+    // Media read resolves: previous backdrop stays underneath while the new artwork arrives.
+    await act(async () => releaseNext(track("media-next", "After", "Bo")));
+    expect(document.querySelector(".bf-audio-stage")).toBe(stage);
+    expect(
+      [...stage.querySelectorAll<HTMLImageElement>(".bf-audio-backdrop img")].map((img) =>
+        img.getAttribute("src"),
+      ),
+    ).toEqual(["/art/media-alpha.jpg", "/art/media-next.jpg"]);
   });
 
   it("drops the stage once the next item's playback-info names a video", async () => {
@@ -3528,6 +3686,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
 
   it("moves a Play now still fading out on at once, once, when the track ends under it", async () => {
     const video = await playNowAudibly();
+    video.currentTime = 199;
     act(() => {
       video.dispatchEvent(new Event("ended"));
     });
@@ -3548,6 +3707,7 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
       act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.shuffle?.onToggle());
       // A hidden tab runs no animation frames: the skip cannot wait for them.
       hidden.mockReturnValue(true);
+      video.currentTime = 199;
       act(() => {
         document.dispatchEvent(new Event("visibilitychange"));
         video.dispatchEvent(new Event("ended"));
@@ -7317,5 +7477,182 @@ describe("PlayerPage standalone movie queue suppression and skip interval persis
         skipForward: 45,
       }),
     );
+  });
+});
+
+describe("PlayerPage always-skip tracks", () => {
+  const albumQueue = [
+    { id: "media-t1", title: "Track 1", mediaClass: "audio" },
+    { id: "media-t2", title: "Track 2", mediaClass: "audio" },
+    { id: "media-t3", title: "Track 3", mediaClass: "audio" },
+    { id: "media-t4", title: "Track 4", mediaClass: "audio" },
+  ];
+
+  function setupAudioRender(
+    initialID: string,
+    skipped: string[],
+    repeat: "off" | "all" | "one" = "off",
+    extraState?: Record<string, unknown>,
+  ) {
+    window.localStorage.setItem(
+      "beamfall.player.alwaysSkipTracks.viewer-1",
+      JSON.stringify(skipped),
+    );
+    window.localStorage.setItem(
+      "beamfall.player.playModes",
+      JSON.stringify({ shuffle: false, repeat, seed: 1, anchor: "" }),
+    );
+    vi.mocked(fetchClientPrefs).mockResolvedValue(
+      skipped.length > 0
+        ? [{ key: "player.alwaysSkipTracks", value: JSON.stringify(skipped) }]
+        : [],
+    );
+    vi.mocked(setClientPref).mockResolvedValue({ key: "player.alwaysSkipTracks" });
+    vi.mocked(PlayerTransport).mockClear();
+
+    const activeState: Record<string, PlayerState> = {};
+    for (const item of albumQueue) {
+      activeState[item.id] = playerState({
+        phase: "playing",
+        mediaID: item.id,
+        stream: { kind: "direct", url: `/media/${item.id}.flac` },
+        info: {
+          mediaID: item.id,
+          mediaClass: "audio",
+          streams: [{ kind: "direct", url: `/media/${item.id}.flac` }],
+          playerSpec: {
+            skip: { back: 10, forward: 10 },
+            inputs: {},
+          },
+        } as unknown as PlayerState["info"],
+      });
+    }
+
+    const sharedVideoRef = { current: null as HTMLVideoElement | null };
+    vi.mocked(usePlayer).mockImplementation((id) => ({
+      videoRef: sharedVideoRef,
+      hlsRef: { current: null },
+      state: activeState[id] ?? activeState[initialID]!,
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjust: vi.fn(),
+      adjustment: DEFAULT_ADJUSTMENT,
+    }));
+
+    return render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter
+          initialEntries={[
+            {
+              pathname: `/watch/${initialID}`,
+              state: {
+                skipPrePlay: true,
+                title: albumQueue.find((i) => i.id === initialID)?.title ?? "",
+                titleIdentity: "viewer-1",
+                queue: albumQueue,
+                queueIdentity: "viewer-1",
+                explicitQueue: true,
+                ...extraState,
+              },
+            },
+          ]}
+        >
+          <Routes>
+            <Route path="/watch/*" element={<PlayerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+
+  afterEach(() => {
+    cleanup();
+    clearViewerCache();
+    window.localStorage.clear();
+    vi.mocked(fetchClientPrefs).mockResolvedValue([]);
+    vi.restoreAllMocks();
+  });
+
+  it("skips consecutive marked tracks on Next, Previous, and track end, and filters UP NEXT glance", async () => {
+    setupAudioRender("media-t1", ["media-t2", "media-t3"]);
+
+    // Inline UP NEXT glance skips Track 2 and Track 3, showing Track 4 directly.
+    const upNext = await screen.findByRole("region", { name: "Up next" });
+    expect(
+      within(upNext)
+        .getAllByRole("listitem")
+        .map((el) => el.textContent),
+    ).toEqual(["Track 4"]);
+
+    const transport = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+    expect(transport?.nextTitle).toBe("Track 4");
+
+    // Advancing on Next jumps straight to Track 4.
+    act(() => transport?.onNextInQueue?.());
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t4"));
+
+    // Previous from Track 4 jumps back over Track 3 & Track 2 to Track 1.
+    const transportOn4 = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+    expect(transportOn4?.previousTitle).toBe("Track 1");
+    act(() => transportOn4?.onPreviousInQueue?.());
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t1"));
+
+    // Ended on Track 1 also advances straight to Track 4.
+    const video = document.querySelector("video");
+    expect(video).not.toBeNull();
+    act(() => {
+      if (video) fireEvent.ended(video);
+    });
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t4"));
+  });
+
+  it("wraps around under repeat-all and skips marked tracks on album queue start", async () => {
+    // Starting on Track 1 when Track 1 is marked skip immediately starts on Track 2.
+    setupAudioRender("media-t1", ["media-t1", "media-t4"], "all");
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t2"));
+
+    // From Track 3 under repeat-all, Next wraps past Track 4 and Track 1 straight to Track 2.
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onNextInQueue?.());
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t3"));
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onNextInQueue?.());
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t2"));
+  });
+
+  it("plays a skipped track on demand from UpNextDrawer and advances immediately when marking the playing track", async () => {
+    setupAudioRender("media-t1", ["media-t2"]);
+
+    // Open Playlist drawer.
+    act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onUpNextToggle?.());
+    const drawer = await screen.findByRole("complementary", { name: "Up next list" });
+
+    // Clicking skipped Track 2 in the drawer plays it on demand.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Track 2" }));
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t2"));
+
+    // Marking the currently playing track (Track 1 in a fresh step) as Always skip immediately advances.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Track 1" }));
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t1"));
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Always skip Track 1" }));
+    await waitFor(() => expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[0]).toBe("media-t3"));
+  });
+
+  it("gates useGaplessAudio on playback.gapless and persists changes from PlayerTransport", async () => {
+    vi.mocked(useGaplessAudio).mockClear();
+    setupAudioRender("media-t1", []);
+
+    await waitFor(() => {
+      expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.enabled).toBe(true);
+    });
+    const transport = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+    expect(transport?.gaplessPlayback).toBe(true);
+
+    act(() => transport?.onGaplessPlaybackChange?.(false));
+    await waitFor(() => {
+      expect(setClientPref).toHaveBeenCalledWith("playback.gapless", "off");
+      expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.enabled).toBe(false);
+    });
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.gaplessPlayback).toBe(false);
   });
 });

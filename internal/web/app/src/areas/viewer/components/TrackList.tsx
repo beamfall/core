@@ -1,4 +1,4 @@
-import { Play } from "lucide-react";
+import { Ban, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { ActionTooltip } from "@/components/ui/tooltip";
@@ -17,6 +17,7 @@ import {
   trackGroups,
 } from "../lib/trackList";
 import type { PlayQueueItem } from "../lib/watchQueue";
+import { useAlwaysSkipTracks } from "../player/alwaysSkip";
 import { preloadPlayer } from "../player/preload";
 import { MediaItemCardMenu } from "./MediaItemCardMenu";
 import "./listening.css";
@@ -93,25 +94,41 @@ export function TrackList({
   const t = useT();
   const navigate = useNavigate();
   const identity = useViewerIdentity();
+  const { isSkipped, toggleAlwaysSkip } = useAlwaysSkipTracks(identity);
 
   return (
     <ol className="bf-track-list" aria-label={label}>
       {rows.map((row) => {
         const { item } = row;
+        const skipped = isSkipped(item.id);
+        const skipTitle = skipped ? t("stopSkipping") : t("alwaysSkip");
+        const skipLabel = skipped
+          ? t("stopSkippingTrack", { title: item.title })
+          : t("alwaysSkipTrack", { title: item.title });
         const rowQueue = queue ?? audioQueue([item]);
         const duration = formatDuration(row.durationSeconds);
         const path = mediaPath("media", item.id);
         const openDetails = () =>
           navigate(path, {
-            state: { ...mediaLinkState(item, identity), ...playState(identity, rowQueue, item) },
+            state: {
+              ...mediaLinkState(item, identity),
+              ...playState(identity, rowQueue, item),
+              ...(skipped ? { allowSkipped: true } : {}),
+            },
           });
         const play = () =>
-          navigate(mediaPath("watch", item.id), { state: playState(identity, rowQueue, item) });
+          navigate(mediaPath("watch", item.id), {
+            state: {
+              ...playState(identity, rowQueue, item),
+              ...(skipped ? { allowSkipped: true } : {}),
+            },
+          });
         return (
           <li
             key={item.id}
             className="bf-card-shell bf-track"
             data-current={item.id === currentID ? "" : undefined}
+            data-skipped={skipped ? "true" : undefined}
           >
             <Link
               className="bf-track-row"
@@ -158,6 +175,18 @@ export function TrackList({
                   onPrimary={play}
                   onDetails={openDetails}
                 />
+                <ActionTooltip label={skipTitle}>
+                  <button
+                    type="button"
+                    className="bf-track-skip"
+                    aria-pressed={skipped}
+                    aria-label={skipLabel}
+                    title={skipTitle}
+                    onClick={() => toggleAlwaysSkip(item.id)}
+                  >
+                    <Ban aria-hidden />
+                  </button>
+                </ActionTooltip>
               </div>
             )}
           </li>

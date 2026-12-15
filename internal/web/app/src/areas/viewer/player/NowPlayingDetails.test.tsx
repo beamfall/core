@@ -60,4 +60,44 @@ describe("NowPlayingDetails Up next (CORE-3233)", () => {
     act(() => vi.advanceTimersByTime(320));
     expect(second.classList.contains("is-promoting")).toBe(false);
   });
+
+  it("keys the quality badge by label so consecutive matching tracks stay mounted", () => {
+    const flac16 = {
+      codec: "flac",
+      bitDepth: 16,
+      sampleRate: 44100,
+      lossless: true,
+      delivery: "direct",
+    };
+    const flac24 = {
+      codec: "flac",
+      bitDepth: 24,
+      sampleRate: 96000,
+      lossless: true,
+      delivery: "direct",
+    };
+    const { container, rerender } = render(
+      <I18nProvider initialLocale="en">
+        <NowPlayingDetails quality={flac16} upNext={queue} />
+      </I18nProvider>,
+    );
+    const first = container.querySelector(".bf-audio-quality");
+    expect(first?.textContent).toContain("FLAC");
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <NowPlayingDetails quality={{ ...flac16 }} upNext={queue.slice(1)} />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".bf-audio-quality")).toBe(first);
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <NowPlayingDetails quality={flac24} upNext={queue.slice(2)} />
+      </I18nProvider>,
+    );
+    const changed = container.querySelector(".bf-audio-quality");
+    expect(changed).not.toBeNull();
+    expect(changed).not.toBe(first);
+  });
 });
