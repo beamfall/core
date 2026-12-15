@@ -86,6 +86,9 @@ export type CalendarViewMode = "agenda" | "horizontal" | "week" | "month";
 export type CalendarStatusFilter = "all" | "coming-soon" | "aired" | "unwatched";
 export type CalendarEntryStatus = "aired" | "today" | "upcoming" | "expected";
 
+export type CalendarArtworkSlot = "poster" | "square" | "thumb";
+export type CalendarCardStyle = "episode" | "release" | "event";
+
 export interface CalendarEntry {
   key: string;
   dateKey: string;
@@ -94,6 +97,9 @@ export interface CalendarEntry {
   showTitle: string;
   episodeTitle: string;
   poster: string;
+  artworkSlot: CalendarArtworkSlot;
+  cardStyle: CalendarCardStyle;
+  expectedLabel?: string;
   playable: boolean;
   openHref: string;
   playHref?: string;
@@ -146,6 +152,29 @@ function monthGridRange(d: Date): { from: string; to: string; days: Date[] } {
   };
 }
 
+function normalizeArtworkSlot(
+  slot: string | undefined,
+  mediaClass: string | undefined,
+): CalendarArtworkSlot {
+  if (slot === "square" || slot === "thumb" || slot === "poster") {
+    return slot;
+  }
+  return mediaClass === "audio" ? "square" : "poster";
+}
+
+function normalizeCardStyle(style: string | undefined): CalendarCardStyle {
+  if (style === "release" || style === "event" || style === "episode") {
+    return style;
+  }
+  return "episode";
+}
+
+function posterClassName(slot: CalendarArtworkSlot, baseClass = "bf-cal-poster"): string {
+  if (slot === "square") return `${baseClass} is-square`;
+  if (slot === "thumb") return `${baseClass} is-thumb`;
+  return baseClass;
+}
+
 /**
  * Parses `"YYYY-MM-DD|aired|upcoming|expected"` (or plain `"Jan 2, 2006"`) from
  * `SourceItem.subtitle` into a typed calendar entry.
@@ -154,6 +183,7 @@ export function parseCalendarEntry(
   item: SourceItem,
   locale: string,
   todayKey: string,
+  library?: LibrarySummary,
 ): CalendarEntry | null {
   const raw = displayString(item.subtitle, locale).trim();
   if (!raw) return null;
@@ -187,6 +217,14 @@ export function parseCalendarEntry(
     status = "aired";
   }
 
+  const cal = library?.calendar;
+  const artworkSlot = normalizeArtworkSlot(cal?.artworkSlot, item.mediaClass);
+  const cardStyle = normalizeCardStyle(cal?.cardStyle);
+  const groupByContainer = cal?.groupByContainer !== false;
+  const expectedLabelRaw = cal?.expectedLabel
+    ? displayString(cal.expectedLabel, locale).trim()
+    : "";
+
   const isMedia = item.kind === "media";
   const watched = isMedia
     ? Boolean(item.engagement?.completed)
@@ -195,19 +233,29 @@ export function parseCalendarEntry(
           (item.engagement.totalCount ?? 0) > 0 &&
           (item.engagement.remainingCount ?? 0) === 0,
       );
-  const hasContainer = Boolean(item.container?.title?.trim());
+  const hasContainer = groupByContainer && Boolean(item.container?.title?.trim());
   const showTitle = hasContainer ? (item.container?.title.trim() ?? item.title) : item.title;
   const episodeTitle = hasContainer ? item.title : "";
   const poster =
-    item.container?.artwork?.poster ||
-    artworkSlotURL(item, "poster") ||
-    artworkSlotURL(item, "thumb");
+    artworkSlot === "thumb"
+      ? artworkSlotURL(item, "thumb") ||
+        item.container?.artwork?.poster ||
+        artworkSlotURL(item, "poster")
+      : artworkSlot === "square"
+        ? artworkSlotURL(item, "square") ||
+          item.container?.artwork?.poster ||
+          artworkSlotURL(item, "poster") ||
+          artworkSlotURL(item, "thumb")
+        : item.container?.artwork?.poster ||
+          artworkSlotURL(item, "poster") ||
+          artworkSlotURL(item, "thumb");
   const playable = isMedia && (status === "aired" || status === "today") && !item.locked;
-  const openHref = item.container?.id
-    ? `/entity/${encodeURIComponent(item.container.id)}`
-    : isMedia
-      ? `/media/${encodeURIComponent(item.id)}`
-      : `/entity/${encodeURIComponent(item.id)}`;
+  const openHref =
+    groupByContainer && item.container?.id
+      ? `/entity/${encodeURIComponent(item.container.id)}`
+      : isMedia
+        ? `/media/${encodeURIComponent(item.id)}`
+        : `/entity/${encodeURIComponent(item.id)}`;
   const playHref = playable ? `/watch/${encodeURIComponent(item.id)}` : undefined;
 
   return {
@@ -218,6 +266,9 @@ export function parseCalendarEntry(
     showTitle,
     episodeTitle,
     poster,
+    artworkSlot,
+    cardStyle,
+    expectedLabel: expectedLabelRaw || undefined,
     playable,
     openHref,
     playHref,
@@ -225,11 +276,32 @@ export function parseCalendarEntry(
   };
 }
 
+export function selectableCalendarLibraries(
+  libraries: readonly LibrarySummary[],
+): readonly LibrarySummary[] {
+  const hasMetadata = libraries.some((lib) => lib.calendar !== undefined);
+  return hasMetadata ? libraries.filter((lib) => lib.calendar?.enabled) : libraries;
+}
+
 export function defaultCalendarLibraryID(
   libraries: readonly LibrarySummary[],
   locale: string,
 ): string {
-  const tv = libraries.find(
+  const hasMetadata = libraries.some((lib) => lib.calendar !== undefined);
+  const selectable = selectableCalendarLibraries(libraries);
+  if (hasMetadata) {
+    const preferred = selectable.filter((lib) => lib.calendar?.defaultSelected);
+    if (preferred.length === 0) return "";
+    if (preferred.length === 1) return preferred[0].id;
+    const tv = preferred.find(
+      (lib) =>
+        lib.id === "library-tv" ||
+        lib.icon === "tv" ||
+        /\btv\b/i.test(displayString(lib.title, locale)),
+    );
+    return tv?.id ?? preferred[0].id;
+  }
+  const tv = selectable.find(
     (lib) =>
       lib.id === "library-tv" ||
       lib.icon === "tv" ||
@@ -299,7 +371,12 @@ export function AirCalendar({
   const t = useT();
   const locale = useDisplayLocale();
   const { session, manifest, revealed } = useSession();
-  const libraries = providedLibraries ?? manifest?.libraries ?? [];
+  const allLibraries = providedLibraries ?? manifest?.libraries ?? [];
+  const libraries = useMemo(() => selectableCalendarLibraries(allLibraries), [allLibraries]);
+  const libraryByID = useMemo(
+    () => new Map(allLibraries.map((lib) => [lib.id, lib])),
+    [allLibraries],
+  );
   const waitingForManifest =
     providedItems === undefined && providedLibraries === undefined && !manifest;
 
@@ -518,11 +595,12 @@ export function AirCalendar({
       ) {
         continue;
       }
-      const parsed = parseCalendarEntry(item, locale, todayKey);
+      const lib = item.libraryID ? libraryByID.get(item.libraryID) : undefined;
+      const parsed = parseCalendarEntry(item, locale, todayKey, lib);
       if (parsed) out.push(parsed);
     }
     return out;
-  }, [rawItems, providedItems, libraryID, locale, todayKey]);
+  }, [rawItems, providedItems, libraryID, libraryByID, locale, todayKey]);
 
   const stats = useMemo(() => {
     let todayCount = 0;
@@ -643,7 +721,7 @@ export function AirCalendar({
       case "upcoming":
         return { label: t("calendarBadgeUpcoming"), tone: "remote" };
       case "expected":
-        return { label: t("calendarBadgeExpected"), tone: "warning" };
+        return { label: entry.expectedLabel ?? t("calendarBadgeExpected"), tone: "warning" };
       default:
         return { label: t("calendarBadgeAired"), tone: "neutral" };
     }
@@ -658,10 +736,16 @@ export function AirCalendar({
 
   function renderEntryCard(entry: CalendarEntry) {
     const badge = statusBadge(entry);
-    const square = entry.item.mediaClass === "audio";
+    const showWatchState =
+      entry.cardStyle !== "event" && (entry.status === "aired" || entry.status === "today");
     return (
-      <article key={entry.key} className="bf-cal-entry">
-        <div className={square ? "bf-cal-poster is-square" : "bf-cal-poster"}>
+      <article
+        key={entry.key}
+        className="bf-cal-entry"
+        data-artwork-slot={entry.artworkSlot}
+        data-card-style={entry.cardStyle}
+      >
+        <div className={posterClassName(entry.artworkSlot)}>
           {entry.poster ? (
             <img
               src={artworkBucketURL(entry.poster, "w320")}
@@ -687,7 +771,7 @@ export function AirCalendar({
               {entry.status === "expected" && <Sparkles className="size-3" aria-hidden />}
               {badge.label}
             </span>
-            {(entry.status === "aired" || entry.status === "today") && (
+            {showWatchState && (
               <span className="bf-cal-badge" data-tone={entry.watched ? "neutral" : "direct"}>
                 {entry.watched && <Check className="size-3" aria-hidden />}
                 {entry.watched ? t("calendarBadgeWatched") : t("calendarBadgeUnwatched")}
@@ -710,7 +794,9 @@ export function AirCalendar({
               className="inline-flex items-center gap-1 rounded-md border border-[var(--border-control-quiet)] bg-[var(--control-bg)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] no-underline transition-colors hover:bg-[var(--control-bg-hover)]"
             >
               <ExternalLink className="size-3" aria-hidden />
-              {entry.item.container ? t("calendarOpenShow") : t("calendarOpenDetails")}
+              {entry.cardStyle === "episode" && entry.item.container
+                ? t("calendarOpenShow")
+                : t("calendarOpenDetails")}
             </Link>
           </div>
         </div>
@@ -1024,7 +1110,10 @@ export function AirCalendar({
                                   className="flex cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left"
                                   onClick={() => setSelectedDay(key)}
                                 >
-                                  <div className="bf-cal-poster" style={{ width: 34 }}>
+                                  <div
+                                    className={posterClassName(entry.artworkSlot)}
+                                    style={{ width: entry.artworkSlot === "thumb" ? 48 : 34 }}
+                                  >
                                     {entry.poster ? (
                                       <img
                                         src={artworkBucketURL(entry.poster, "w320")}
@@ -1163,22 +1252,26 @@ export function AirCalendar({
                           <div className="bf-cal-strip-cards">
                             {dayItems.map((entry) => {
                               const badge = statusBadge(entry);
-                              const square = entry.item.mediaClass === "audio";
                               const showWatchState =
-                                entry.status === "aired" || entry.status === "today";
+                                entry.cardStyle !== "event" &&
+                                (entry.status === "aired" || entry.status === "today");
                               return (
-                                <article key={entry.key} className="bf-cal-strip-card">
+                                <article
+                                  key={entry.key}
+                                  className="bf-cal-strip-card"
+                                  data-artwork-slot={entry.artworkSlot}
+                                  data-card-style={entry.cardStyle}
+                                >
                                   <Link
                                     to={entry.openHref}
                                     className="bf-cal-strip-link"
                                     onClick={() => setSelectedDay(key)}
                                   >
                                     <div
-                                      className={
-                                        square
-                                          ? "bf-cal-poster bf-cal-strip-poster is-square"
-                                          : "bf-cal-poster bf-cal-strip-poster"
-                                      }
+                                      className={posterClassName(
+                                        entry.artworkSlot,
+                                        "bf-cal-poster bf-cal-strip-poster",
+                                      )}
                                     >
                                       {entry.poster ? (
                                         <img

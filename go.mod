@@ -6,13 +6,13 @@ require (
 	github.com/beamfall/plugin-audiobook v0.1.28
 	github.com/beamfall/plugin-enrichment v0.1.0
 	github.com/beamfall/plugin-familyarchive v0.1.21
-	github.com/beamfall/plugin-filmtv v0.1.36
+	github.com/beamfall/plugin-filmtv v0.1.38
 	github.com/beamfall/plugin-karaoke v0.1.18
 	github.com/beamfall/plugin-livetv v0.0.8
-	github.com/beamfall/plugin-music v0.1.27
+	github.com/beamfall/plugin-music v0.1.28
 	github.com/beamfall/plugin-photos v0.1.20
-	github.com/beamfall/plugin-podcasts v0.1.24
-	github.com/beamfall/plugin-sdk v0.7.8
+	github.com/beamfall/plugin-podcasts v0.1.25
+	github.com/beamfall/plugin-sdk v0.7.11
 	github.com/brutella/dnssd v1.2.14
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/hashicorp/yamux v0.1.2

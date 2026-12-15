@@ -63,6 +63,21 @@ type LibrarySummary struct {
 	// official plugin (or compiled first-party builtin) supported on mobile
 	// surfaces; omitted when the Library is not bound to an activated plugin.
 	OfficialSigned *bool `json:"officialSigned,omitempty"`
+	// Calendar forwards the bound plugin's declarative Calendar configuration;
+	// omitted when unbound or when the plugin disables Calendar.
+	Calendar *LibraryCalendarSummary `json:"calendar,omitempty"`
+}
+
+// LibraryCalendarSummary carries a Library's plugin-declared Calendar
+// configuration for clients (omitted when Calendar is nil or disabled).
+type LibraryCalendarSummary struct {
+	Enabled          bool                `json:"enabled"`
+	DefaultSelected  bool                `json:"defaultSelected,omitempty"`
+	GroupByContainer bool                `json:"groupByContainer,omitempty"`
+	ArtworkSlot      string              `json:"artworkSlot,omitempty"`
+	CardStyle        string              `json:"cardStyle,omitempty"`
+	Label            plugin.LocaleString `json:"label,omitempty"`
+	ExpectedLabel    plugin.LocaleString `json:"expectedLabel,omitempty"`
 }
 
 // NavigationNode is an allowlisted navigation entry. Title is a locale map
@@ -271,6 +286,20 @@ func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *ti
 				}
 				official := s.plugins.IsOfficialSigned(pid)
 				summary.OfficialSigned = &official
+				if bundle.Calendar != nil && bundle.Calendar.Enabled {
+					cal := &LibraryCalendarSummary{
+						Enabled:          true,
+						DefaultSelected:  bundle.Calendar.DefaultSelected,
+						GroupByContainer: bundle.Calendar.GroupByContainer,
+						ArtworkSlot:      bundle.Calendar.ArtworkSlot,
+						CardStyle:        bundle.Calendar.CardStyle,
+						Label:            bundle.Calendar.Label,
+					}
+					if bundle.Calendar.Projection != nil {
+						cal.ExpectedLabel = bundle.Calendar.Projection.ExpectedLabel
+					}
+					summary.Calendar = cal
+				}
 				declaredIcon = bundle.LibraryDefaults.Icon
 				mediaClasses = bundle.MediaClasses
 				for _, layout := range BundleLayouts(bundle) {

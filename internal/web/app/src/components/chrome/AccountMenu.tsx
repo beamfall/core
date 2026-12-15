@@ -21,6 +21,7 @@ import { ServerActivity } from "@/components/beamfall/ServerActivity";
 import { useT } from "@/lib/i18n";
 import { useLibraryRequestsStatus } from "@/lib/libraryRequests";
 import { useSession } from "@/lib/session";
+import { hasCalendarEnabled } from "./LibrarySidebar";
 
 // The avatar button and its account menu (CORE-1131): the profile, My Data,
 // Profile settings, the manager surfaces and Sign out, out of the header bar.
@@ -30,8 +31,9 @@ import { useSession } from "@/lib/session";
 export function AccountMenu({ showActivity = false }: { showActivity?: boolean } = {}) {
   const t = useT();
   const location = useLocation();
-  const { profiles, session, isManager } = useSession();
+  const { profiles, session, isManager, manifest } = useSession();
   const requestsStatus = useLibraryRequestsStatus();
+  const showCalendar = hasCalendarEnabled(manifest?.libraries);
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const signOutHintId = useId();
@@ -125,10 +127,12 @@ export function AccountMenu({ showActivity = false }: { showActivity?: boolean }
               <History aria-hidden />
               {t("historyTitle")}
             </Link>
-            <Link to="/calendar" className="bf-account-item" aria-current={current("/calendar")}>
-              <CalendarDays aria-hidden />
-              {t("calendarTitle")}
-            </Link>
+            {showCalendar && (
+              <Link to="/calendar" className="bf-account-item" aria-current={current("/calendar")}>
+                <CalendarDays aria-hidden />
+                {t("calendarTitle")}
+              </Link>
+            )}
             {requestsStatus.enabled && (
               <Link to="/requests" className="bf-account-item" aria-current={current("/requests")}>
                 <BookmarkPlus aria-hidden />

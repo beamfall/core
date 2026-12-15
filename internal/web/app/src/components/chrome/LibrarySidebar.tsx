@@ -72,6 +72,19 @@ const PERSONAL_ICONS: Record<PersonalEntry["id"], LucideIcon> = {
 
 export type SidebarGroup = "libraries" | "personal";
 
+/**
+ * Returns whether Calendar links should appear in viewer navigation.
+ * Shows when at least one library enables Calendar, or when libraries have not
+ * loaded / omit `calendar` metadata (legacy tests); hides when libraries carry
+ * `calendar` metadata and none enable it.
+ */
+export function hasCalendarEnabled(libraries: readonly LibrarySummary[] | undefined): boolean {
+  if (!libraries || libraries.length === 0) return true;
+  if (libraries.some((lib) => lib.calendar?.enabled)) return true;
+  if (libraries.some((lib) => lib.calendar !== undefined)) return false;
+  return true;
+}
+
 /** The element ID of a sidebar group (heading, tools and list), for moving focus into it. */
 export function sidebarGroupId(sidebarId: string, group: SidebarGroup): string {
   return `${sidebarId}-${group}`;
@@ -158,8 +171,11 @@ export function LibrarySidebar({
       : allLibraryNodes.filter((node) => matchesLibrary(node.libraryID ?? ""));
   const libraryIDOf = (node: NavigationNode) => node.libraryID ?? "";
   const personalIDOf = (entry: PersonalEntry) => entry.id;
+  const personalEntries = hasCalendarEnabled(libraries)
+    ? [...PERSONAL_ENTRIES]
+    : PERSONAL_ENTRIES.filter((entry) => entry.id !== "calendar");
   const personal = applySidebarPrefs(
-    [...PERSONAL_ENTRIES],
+    personalEntries,
     personalIDOf,
     prefs.personal ?? EMPTY_SIDEBAR_PREFS,
   );

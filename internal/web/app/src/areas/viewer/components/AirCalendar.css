@@ -869,6 +869,19 @@
   aspect-ratio: 1 / 1;
 }
 
+[data-register="viewer"] .bf-cal-poster.is-thumb {
+  width: 72px;
+  aspect-ratio: 16 / 9;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="featured"] .bf-cal-strip-poster.is-thumb {
+  width: 68px;
+}
+
+[data-register="viewer"] .bf-cal-strip-col[data-density="compact"] .bf-cal-strip-poster.is-thumb {
+  width: 54px;
+}
+
 [data-register="viewer"] .bf-cal-poster img {
   width: 100%;
   height: 100%;

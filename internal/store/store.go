@@ -964,6 +964,31 @@ type SourceQuery struct {
 	// Played narrows the "recently-played" and "most-played" kinds by text and
 	// last-played time (History search, CORE-3333). Ignored on every other kind.
 	Played PlayedFilter
+	// CalendarRules maps each visible LibraryID to its plugin-declared Calendar
+	// rule for the "calendar" Source kind. When non-nil, only Libraries with
+	// Enabled=true appear on the Calendar and queries use each Library's
+	// declared DateFields, EntityDateFields, and optional Projection. When nil
+	// (low-level store unit tests), legacy defaults apply.
+	CalendarRules map[LibraryID]CalendarLibraryRule
+}
+
+// CalendarLibraryRule describes one Library's plugin-declared Calendar
+// behavior: opt-in, date field lookup order, and optional recurring projection.
+type CalendarLibraryRule struct {
+	Enabled          bool
+	DateFields       []string
+	EntityDateFields []string
+	Projection       *CalendarProjectionRule
+}
+
+// CalendarProjectionRule describes how Core projects recurring future entries
+// for Libraries whose plugin declares CalendarSpec.Projection.
+type CalendarProjectionRule struct {
+	StatusField    string
+	ActiveStatuses []string
+	DateField      string
+	LookbackDays   int
+	MaxFuture      int
 }
 
 // ContainerRollUp names the plugin-declared relations an "all-items" feed

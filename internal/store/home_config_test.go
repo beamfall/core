@@ -352,3 +352,143 @@ func TestCalendarSourceItems(t *testing.T) {
 		t.Fatalf("calendar entries =\n  %+v\nwant\n  %+v", got, want)
 	}
 }
+
+func TestCalendarSourceItemsPluginRulesAndOptOut(t *testing.T) {
+	st := openSeeded(t)
+	now := time.Date(2026, time.December, 15, 12, 0, 0, 0, time.UTC)
+	st.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	libPodcast, err := st.CreateLibrary(ctx, "Podcasts", false, "podcasts", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	libPhotos, err := st.CreateLibrary(ctx, "Photos", false, "photos", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	libCustom, err := st.CreateLibrary(ctx, "Custom", false, "custom", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a podcast episode using custom date field "published-at" and a fallback "release-date",
+	// plus an ongoing series in libCustom using custom projection statusField "run-state" = "Ongoing".
+	addMedia := func(lib LibraryID, name string, fields []MediaField, relEntity EntityID) MediaID {
+		item, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: lib, Path: "/" + string(lib) + "/" + name + ".mp3", Title: name,
+			Container: "mp3", Codec: "mp3", Class: MediaClassAudio, ContentFingerprint: "fp-" + string(lib) + "-" + name,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMediaFields(ctx, item.ID, fields); err != nil {
+			t.Fatal(err)
+		}
+		if relEntity != "" {
+			if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: relEntity, Name: "holds", ToMediaID: item.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return item.ID
+	}
+
+	// Podcast 1 has both published-at (Dec 14) and release-date (Dec 10) -> first field wins (Dec 14).
+	pod1 := addMedia(libPodcast.ID, "Alpha Podcast", []MediaField{
+		{Name: "published-at", Type: EntityFieldDate, Date: time.Date(2026, time.December, 14, 0, 0, 0, 0, time.UTC)},
+		{Name: "release-date", Type: EntityFieldDate, Date: time.Date(2026, time.December, 10, 0, 0, 0, 0, time.UTC)},
+	}, "")
+	// Podcast 2 has only release-date (Dec 12) -> falls back to second DateFields entry.
+	pod2 := addMedia(libPodcast.ID, "Beta Podcast", []MediaField{
+		{Name: "release-date", Type: EntityFieldDate, Date: time.Date(2026, time.December, 12, 0, 0, 0, 0, time.UTC)},
+	}, "")
+	// Photos media has release-date (Dec 13) -> must be excluded because libPhotos is opted out.
+	_ = addMedia(libPhotos.ID, "Gamma Photo", []MediaField{
+		{Name: "release-date", Type: EntityFieldDate, Date: time.Date(2026, time.December, 13, 0, 0, 0, 0, time.UTC)},
+	}, "")
+
+	// Custom series with run-state=Ongoing and pub-date weekly cadence (Dec 8, Dec 15) -> projects MaxFuture=2 (Dec 22, Dec 29).
+	if err := st.UpsertEntity(ctx, Entity{
+		ID: "custom-series", LibraryID: libCustom.ID, Kind: "series", Title: "Weekly Feed",
+		Fields: []EntityField{{Name: "run-state", Type: EntityFieldText, Text: "Ongoing"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(ctx, Entity{
+		ID: "custom-future", LibraryID: libCustom.ID, Kind: "series", Title: "Future Event",
+		Fields: []EntityField{{Name: "event-date", Type: EntityFieldDate, Date: time.Date(2026, time.December, 19, 0, 0, 0, 0, time.UTC)}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c1 := addMedia(libCustom.ID, "Delta Issue", []MediaField{
+		{Name: "pub-date", Type: EntityFieldDate, Date: time.Date(2026, time.December, 8, 0, 0, 0, 0, time.UTC)},
+	}, "custom-series")
+	c2 := addMedia(libCustom.ID, "Epsilon Issue", []MediaField{
+		{Name: "pub-date", Type: EntityFieldDate, Date: time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC)},
+	}, "custom-series")
+
+	// Also seed a "Returning Series" show in libPodcast (Projection == nil) — must NOT project!
+	if err := st.UpsertEntity(ctx, Entity{
+		ID: "pod-show", LibraryID: libPodcast.ID, Kind: "show", Title: "No Project Show",
+		Fields: []EntityField{{Name: "status", Type: EntityFieldText, Text: "Returning Series"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	podShowEp := addMedia(libPodcast.ID, "Zeta Show Ep", []MediaField{
+		{Name: "published-at", Type: EntityFieldDate, Date: time.Date(2026, time.December, 11, 0, 0, 0, 0, time.UTC)},
+	}, "pod-show")
+
+	items, err := st.SourceItems(ctx, LibraryFilter{AllowedIDs: []LibraryID{libPodcast.ID, libPhotos.ID, libCustom.ID}}, SourceQuery{
+		Kind:      "calendar",
+		Value:     "2026-12-01..2027-01-10",
+		ProfileID: "profile-default",
+		Limit:     300,
+		CalendarRules: map[LibraryID]CalendarLibraryRule{
+			libPodcast.ID: {
+				Enabled:    true,
+				DateFields: []string{"published-at", "release-date"},
+			},
+			libPhotos.ID: {
+				Enabled: false,
+			},
+			libCustom.ID: {
+				Enabled:          true,
+				DateFields:       []string{"pub-date"},
+				EntityDateFields: []string{"event-date"},
+				Projection: &CalendarProjectionRule{
+					StatusField:    "run-state",
+					ActiveStatuses: []string{"Ongoing"},
+					DateField:      "pub-date",
+					LookbackDays:   28,
+					MaxFuture:      2,
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SourceItems(calendar): %v", err)
+	}
+
+	type entry struct {
+		id       MediaID
+		kind     string
+		subtitle string
+	}
+	var got []entry
+	for _, it := range items {
+		got = append(got, entry{id: it.ID, kind: it.Kind, subtitle: it.Subtitle["en"]})
+	}
+	want := []entry{
+		{c1, "media", "2026-12-08|aired"},
+		{podShowEp, "media", "2026-12-11|aired"},
+		{pod2, "media", "2026-12-12|aired"},
+		{pod1, "media", "2026-12-14|aired"},
+		{c2, "media", "2026-12-15|aired"},
+		{"custom-future", "entity", "2026-12-19|upcoming"},
+		{"custom-series", "entity", "2026-12-22|expected"},
+		{"custom-series", "entity", "2026-12-29|expected"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("calendar entries =\n  %+v\nwant\n  %+v", got, want)
+	}
+}

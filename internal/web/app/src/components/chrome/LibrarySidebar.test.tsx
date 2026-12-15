@@ -863,4 +863,71 @@ describe("LibrarySidebar groups and dividers", () => {
     expect(screen.queryByRole("button", { name: "New group" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Divider" })).toBeNull();
   });
+
+  it("hides Calendar in Your stuff when libraries carry calendar metadata and none are enabled", () => {
+    const disabledLibs: LibrarySummary[] = [
+      {
+        id: "a",
+        title: "Photos",
+        pluginID: "photos",
+        previewClips: false,
+        calendar: { enabled: false },
+      },
+      { id: "b", title: "Archive", pluginID: "archive", previewClips: false },
+    ];
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrarySidebar
+            id="side-cal-off"
+            navigation={navigation}
+            libraries={disabledLibs}
+            activeNodeId="home"
+            collapsed={false}
+            drawer={false}
+            showPersonal
+            onNavigate={() => {}}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("link", { name: "Playlists" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Calendar" })).toBeNull();
+  });
+
+  it("shows Calendar in Your stuff when at least one library enables calendar", () => {
+    const enabledLibs: LibrarySummary[] = [
+      {
+        id: "a",
+        title: "Photos",
+        pluginID: "photos",
+        previewClips: false,
+        calendar: { enabled: false },
+      },
+      {
+        id: "b",
+        title: "TV",
+        pluginID: "filmtv",
+        previewClips: false,
+        calendar: { enabled: true },
+      },
+    ];
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <LibrarySidebar
+            id="side-cal-on"
+            navigation={navigation}
+            libraries={enabledLibs}
+            activeNodeId="home"
+            collapsed={false}
+            drawer={false}
+            showPersonal
+            onNavigate={() => {}}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("link", { name: "Calendar" })).toBeInTheDocument();
+  });
 });

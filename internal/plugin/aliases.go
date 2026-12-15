@@ -3,51 +3,53 @@ package plugin
 import sdk "github.com/beamfall/plugin-sdk"
 
 type (
-	ID                   = sdk.ID
-	Bundle               = sdk.Bundle
-	LocaleString         = sdk.LocaleString
-	LibraryDefaults      = sdk.LibraryDefaults
-	Engagement           = sdk.Engagement
-	IdentificationPolicy = sdk.IdentificationPolicy
-	EntityKind           = sdk.EntityKind
-	FieldSpec            = sdk.FieldSpec
-	MediaSortSpec        = sdk.MediaSortSpec
-	ConfigFieldSpec      = sdk.ConfigFieldSpec
-	ConfigCondition      = sdk.ConfigCondition
-	ConfigOption         = sdk.ConfigOption
-	PermissionSpec       = sdk.PermissionSpec
-	ActionSpec           = sdk.ActionSpec
-	RelationSpec         = sdk.RelationSpec
-	LayoutSpec           = sdk.LayoutSpec
-	SectionSpec          = sdk.SectionSpec
-	FilterOption         = sdk.FilterOption
-	SourceSpec           = sdk.SourceSpec
-	CreditRoleSpec       = sdk.CreditRoleSpec
-	EntityFilter         = sdk.EntityFilter
-	MediaFieldRoute      = sdk.MediaFieldRoute
-	ScraperSpec          = sdk.ScraperSpec
-	ClientAuthSpec       = sdk.ClientAuthSpec
-	EntityEnrichmentSpec = sdk.EntityEnrichmentSpec
-	Attribution          = sdk.Attribution
-	EntityMap            = sdk.EntityMap
-	LabelMapSpec         = sdk.LabelMapSpec
-	LoginSpec            = sdk.LoginSpec
-	ImporterSpec         = sdk.ImporterSpec
-	FamilyScopeSpec      = sdk.FamilyScopeSpec
-	SurfaceSpec          = sdk.SurfaceSpec
-	SurfaceSlotBinding   = sdk.SurfaceSlotBinding
-	SurfacePresentation  = sdk.SurfacePresentation
-	SurfaceTemplateDef   = sdk.SurfaceTemplateDef
-	SurfaceSlotSchema    = sdk.SurfaceSlotSchema
-	Candidate            = sdk.Candidate
-	ParsedMedia          = sdk.ParsedMedia
-	MatchScorer          = sdk.MatchScorer
-	LiveSourceProvider   = sdk.LiveSourceProvider
-	LiveSource           = sdk.LiveSource
-	LiveOrigin           = sdk.LiveOrigin
-	OriginHeader         = sdk.OriginHeader
-	ScheduleSlot         = sdk.ScheduleSlot
-	ScheduleWindow       = sdk.ScheduleWindow
+	ID                     = sdk.ID
+	Bundle                 = sdk.Bundle
+	LocaleString           = sdk.LocaleString
+	LibraryDefaults        = sdk.LibraryDefaults
+	Engagement             = sdk.Engagement
+	IdentificationPolicy   = sdk.IdentificationPolicy
+	EntityKind             = sdk.EntityKind
+	FieldSpec              = sdk.FieldSpec
+	MediaSortSpec          = sdk.MediaSortSpec
+	ConfigFieldSpec        = sdk.ConfigFieldSpec
+	ConfigCondition        = sdk.ConfigCondition
+	ConfigOption           = sdk.ConfigOption
+	PermissionSpec         = sdk.PermissionSpec
+	ActionSpec             = sdk.ActionSpec
+	RelationSpec           = sdk.RelationSpec
+	LayoutSpec             = sdk.LayoutSpec
+	SectionSpec            = sdk.SectionSpec
+	FilterOption           = sdk.FilterOption
+	SourceSpec             = sdk.SourceSpec
+	CreditRoleSpec         = sdk.CreditRoleSpec
+	EntityFilter           = sdk.EntityFilter
+	MediaFieldRoute        = sdk.MediaFieldRoute
+	ScraperSpec            = sdk.ScraperSpec
+	ClientAuthSpec         = sdk.ClientAuthSpec
+	EntityEnrichmentSpec   = sdk.EntityEnrichmentSpec
+	Attribution            = sdk.Attribution
+	EntityMap              = sdk.EntityMap
+	LabelMapSpec           = sdk.LabelMapSpec
+	LoginSpec              = sdk.LoginSpec
+	ImporterSpec           = sdk.ImporterSpec
+	FamilyScopeSpec        = sdk.FamilyScopeSpec
+	SurfaceSpec            = sdk.SurfaceSpec
+	SurfaceSlotBinding     = sdk.SurfaceSlotBinding
+	SurfacePresentation    = sdk.SurfacePresentation
+	SurfaceTemplateDef     = sdk.SurfaceTemplateDef
+	SurfaceSlotSchema      = sdk.SurfaceSlotSchema
+	CalendarSpec           = sdk.CalendarSpec
+	CalendarProjectionSpec = sdk.CalendarProjectionSpec
+	Candidate              = sdk.Candidate
+	ParsedMedia            = sdk.ParsedMedia
+	MatchScorer            = sdk.MatchScorer
+	LiveSourceProvider     = sdk.LiveSourceProvider
+	LiveSource             = sdk.LiveSource
+	LiveOrigin             = sdk.LiveOrigin
+	OriginHeader           = sdk.OriginHeader
+	ScheduleSlot           = sdk.ScheduleSlot
+	ScheduleWindow         = sdk.ScheduleWindow
 )
 
 func ArtworkSlots() []string                 { return sdk.ArtworkSlots() }
@@ -56,6 +58,8 @@ func LayoutRoles() []string                  { return sdk.LayoutRoles() }
 func LayoutArchetypes() []string             { return sdk.LayoutArchetypes() }
 func SectionKinds() []string                 { return sdk.SectionKinds() }
 func CardStyles() []string                   { return sdk.CardStyles() }
+func CalendarArtworkSlots() []string         { return sdk.CalendarArtworkSlots() }
+func CalendarCardStyles() []string           { return sdk.CalendarCardStyles() }
 func PlaybackAffordances() []string          { return sdk.PlaybackAffordances() }
 func SourceKinds() []string                  { return sdk.SourceKinds() }
 func AvailabilityValues() []string           { return sdk.AvailabilityValues() }

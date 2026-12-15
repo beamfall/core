@@ -143,7 +143,55 @@ func (h *Handler) readSourceItems(ctx context.Context, filter store.LibraryFilte
 	// The store applies these wherever the effective Source is entity-items,
 	// including inside a smart Collection (CORE-2779).
 	query.EntityBrowseRules = h.entityBrowseRules
+	if query.Kind == "calendar" && query.CalendarRules == nil && h.plugins != nil {
+		rules, err := h.calendarLibraryRules(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		query.CalendarRules = rules
+	}
 	return h.store.SourceItems(ctx, filter, query)
+}
+
+func (h *Handler) calendarLibraryRules(ctx context.Context, filter store.LibraryFilter) (map[store.LibraryID]store.CalendarLibraryRule, error) {
+	libraries, err := h.store.Libraries(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	rules := make(map[store.LibraryID]store.CalendarLibraryRule, len(libraries))
+	for _, lib := range libraries {
+		if lib.PluginID == nil {
+			continue
+		}
+		bundle, ok := h.plugins.Bundle(plugin.ID(*lib.PluginID))
+		if !ok || bundle.Calendar == nil || !bundle.Calendar.Enabled {
+			continue
+		}
+		rule := store.CalendarLibraryRule{
+			Enabled:          true,
+			DateFields:       slices.Clone(bundle.Calendar.DateFields),
+			EntityDateFields: slices.Clone(bundle.Calendar.EntityDateFields),
+		}
+		if p := bundle.Calendar.Projection; p != nil {
+			lookback := p.LookbackDays
+			if lookback <= 0 {
+				lookback = 28
+			}
+			maxFuture := p.MaxFuture
+			if maxFuture <= 0 {
+				maxFuture = 4
+			}
+			rule.Projection = &store.CalendarProjectionRule{
+				StatusField:    p.StatusField,
+				ActiveStatuses: slices.Clone(p.ActiveStatuses),
+				DateField:      p.DateField,
+				LookbackDays:   lookback,
+				MaxFuture:      maxFuture,
+			}
+		}
+		rules[lib.ID] = rule
+	}
+	return rules, nil
 }
 
 func (h *Handler) layoutSourceOptions(settings gridSourceSettings) store.LayoutSourceOptions {

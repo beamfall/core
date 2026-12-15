@@ -3131,284 +3131,190 @@ func inferCadenceDays(pastDays []time.Time, todayUTC time.Time) (int, bool) {
 	}
 }
 
+type calEntry struct {
+	sortMS   int64
+	kindRank int
+	item     SourceItem
+}
+
+func legacyDefaultCalendarRule() CalendarLibraryRule {
+	return CalendarLibraryRule{
+		Enabled:          true,
+		DateFields:       []string{airDateField, releaseDateField},
+		EntityDateFields: []string{airDateField, "first-air-date", releaseDateField},
+		Projection: &CalendarProjectionRule{
+			StatusField:    "status",
+			ActiveStatuses: []string{"Returning Series", "In Production"},
+			DateField:      airDateField,
+			LookbackDays:   28,
+			MaxFuture:      4,
+		},
+	}
+}
+
+func dedupeStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
 func (s *Store) calendarItemsSQL(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
 		return nil, err
 	}
 	var visible []LibraryID
+	rules := make(map[LibraryID]CalendarLibraryRule, len(libraries))
 	for _, library := range libraries {
-		if libraryVisible(library, filter) {
-			visible = append(visible, library.ID)
+		if !libraryVisible(library, filter) {
+			continue
 		}
+		if query.CalendarRules == nil {
+			visible = append(visible, library.ID)
+			rules[library.ID] = legacyDefaultCalendarRule()
+			continue
+		}
+		rule, ok := query.CalendarRules[library.ID]
+		if !ok || !rule.Enabled {
+			continue
+		}
+		visible = append(visible, library.ID)
+		rules[library.ID] = rule
 	}
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
+
 	todayUTC := s.serverNow().UTC().Truncate(24 * time.Hour)
 	todayEndMS := todayUTC.Add(24*time.Hour - time.Millisecond).UnixMilli()
 	fromDay, toDay := parseCalendarRange(query.Value, todayUTC)
 	fromMS := fromDay.UnixMilli()
 	toMS := toDay.Add(24*time.Hour - time.Millisecond).UnixMilli()
 
-	placeholders := make([]string, len(visible))
-	libArgs := make([]any, len(visible))
-	for i, id := range visible {
-		placeholders[i] = "?"
-		libArgs[i] = id
-	}
-	libIn := strings.Join(placeholders, ", ")
-
-	type calEntry struct {
-		sortMS   int64
-		kindRank int
-		item     SourceItem
-	}
 	var entries []calEntry
 
-	// a) Aired & confirmed future Media (media_field_date air-date or release-date).
+	// a) Dated Media per Library group using each plugin's declared DateFields (first non-null wins).
 	filterClause, filterArgs, err := mediaFieldFilterSQL(query.FieldFilters)
 	if err != nil {
 		return nil, err
 	}
-	entityClause, entityArgs := entityRelationFilterSQL(query.EntityFilter, visible, false)
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 
-	mediaArgs := make([]any, 0, 7+len(libArgs)+len(filterArgs)+len(entityArgs)+len(certArgs))
-	mediaArgs = append(mediaArgs,
-		airDateField, fromMS, toMS,
-		releaseDateField, fromMS, toMS, airDateField,
-	)
-	mediaArgs = append(mediaArgs, libArgs...)
-	mediaArgs = append(mediaArgs, filterArgs...)
-	mediaArgs = append(mediaArgs, entityArgs...)
-	mediaArgs = append(mediaArgs, certArgs...)
-
-	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
-	mediaRows, err := s.catalogR.QueryContext(ctx, `
-		WITH dated AS (
-			SELECT media_id, value_ms FROM media_field_date
-			WHERE field = ? AND value_ms BETWEEN ? AND ?
-			UNION ALL
-			SELECT rd.media_id, rd.value_ms FROM media_field_date rd
-			WHERE rd.field = ? AND rd.value_ms BETWEEN ? AND ?
-			  AND NOT EXISTS (SELECT 1 FROM media_field_date ad WHERE ad.media_id = rd.media_id AND ad.field = ?)
-		)
-		SELECT m.id, m.title, m.library_id, m.duration_seconds, dated.value_ms AS aired_ms
-		FROM dated
-		JOIN media m ON m.id = dated.media_id
-		WHERE m.library_id IN (`+libIn+`)
-		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
-		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
-		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+filterClause+entityClause+certClause+`
-		ORDER BY aired_ms ASC, m.rowid ASC
-	`, mediaArgs...)
-	if err != nil {
-		return nil, err
+	type libGroup[T any] struct {
+		libs []LibraryID
+		spec T
 	}
-	for mediaRows.Next() {
-		var id MediaID
-		var title string
-		var libraryID LibraryID
-		var durationSeconds int
-		var airedMS int64
-		if err := mediaRows.Scan(&id, &title, &libraryID, &durationSeconds, &airedMS); err != nil {
-			_ = mediaRows.Close()
+	dateGroups := map[string]*libGroup[[]string]{}
+	var dateKeys []string
+	for _, libID := range visible {
+		fields := dedupeStrings(rules[libID].DateFields)
+		if len(fields) == 0 {
+			continue
+		}
+		key := strings.Join(fields, "\x00")
+		g, ok := dateGroups[key]
+		if !ok {
+			g = &libGroup[[]string]{spec: fields}
+			dateGroups[key] = g
+			dateKeys = append(dateKeys, key)
+		}
+		g.libs = append(g.libs, libID)
+	}
+	slices.Sort(dateKeys)
+	for _, key := range dateKeys {
+		g := dateGroups[key]
+		groupEntries, err := s.calendarMediaGroupSQL(ctx, g.libs, g.spec, fromMS, toMS, todayEndMS, query.EntityFilter, filterClause, filterArgs, certClause, certArgs)
+		if err != nil {
 			return nil, err
 		}
-		dateKey := time.UnixMilli(airedMS).UTC().Format("2006-01-02")
-		status := "aired"
-		if airedMS > todayEndMS {
-			status = "upcoming"
-		}
-		entries = append(entries, calEntry{
-			sortMS:   airedMS,
-			kindRank: 0,
-			item: SourceItem{
-				ID:        id,
-				Kind:      "media",
-				Title:     title,
-				LibraryID: libraryID,
-				Summary:   mediaDurationSummary(durationSeconds),
-				Subtitle:  map[string]string{"en": dateKey + "|" + status},
-			},
-		})
+		entries = append(entries, groupEntries...)
 	}
-	if err := mediaRows.Err(); err != nil {
-		_ = mediaRows.Close()
-		return nil, err
-	}
-	_ = mediaRows.Close()
 
-	// b) Confirmed future Entities (entity_field_date air-date / first-air-date / release-date strictly after todayEndMS).
+	// b) Confirmed future Entities per Library group using declared EntityDateFields.
 	futureLoMS := max(todayEndMS+1, fromMS)
 	if futureLoMS <= toMS {
-		entArgs := make([]any, 0, 5+len(libArgs))
-		entArgs = append(entArgs, airDateField, "first-air-date", releaseDateField, futureLoMS, toMS)
-		entArgs = append(entArgs, libArgs...)
-		// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
-		entRows, err := s.catalogR.QueryContext(ctx, `
-			SELECT e.id, e.title, e.library_id, MIN(fd.value_ms) AS air_ms
-			FROM entity e
-			JOIN entity_field_date fd ON fd.entity_id = e.id AND fd.field IN (?, ?, ?)
-			WHERE fd.value_ms BETWEEN ? AND ?
-			  AND e.library_id IN (`+libIn+`)
-			  AND e.trashed_at_ms IS NULL
-			GROUP BY e.id
-			ORDER BY air_ms ASC, e.title ASC
-		`, entArgs...)
-		if err != nil {
-			return nil, err
-		}
-		for entRows.Next() {
-			var id EntityID
-			var title string
-			var libraryID LibraryID
-			var airMS int64
-			if err := entRows.Scan(&id, &title, &libraryID, &airMS); err != nil {
-				_ = entRows.Close()
-				return nil, err
-			}
-			dateKey := time.UnixMilli(airMS).UTC().Format("2006-01-02")
-			entries = append(entries, calEntry{
-				sortMS:   airMS,
-				kindRank: 1,
-				item: SourceItem{
-					ID:        MediaID(id),
-					Kind:      "entity",
-					Title:     title,
-					LibraryID: libraryID,
-					Subtitle:  map[string]string{"en": dateKey + "|upcoming"},
-				},
-			})
-		}
-		if err := entRows.Err(); err != nil {
-			_ = entRows.Close()
-			return nil, err
-		}
-		_ = entRows.Close()
-	}
-
-	// c) Projected Coming-Soon TV Airings for Returning Series / In Production shows.
-	if toMS > todayEndMS {
-		recentLoMS := todayUTC.AddDate(0, 0, -28).UnixMilli()
-		projArgs := make([]any, 0, 3+3*len(libArgs))
-		projArgs = append(projArgs, airDateField, recentLoMS, toMS)
-		projArgs = append(projArgs, libArgs...)
-		projArgs = append(projArgs, libArgs...)
-		projArgs = append(projArgs, libArgs...)
-		// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
-		projRows, err := s.catalogR.QueryContext(ctx, `
-			WITH recent_media AS (
-				SELECT md.media_id, md.value_ms
-				FROM media_field_date md
-				JOIN media m ON m.id = md.media_id
-				WHERE md.field = ?
-				  AND md.value_ms BETWEEN ? AND ?
-				  AND m.library_id IN (`+libIn+`)
-				  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
-				  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
-				       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))
-			)
-			SELECT DISTINCT s.id, s.title, s.library_id, rm.value_ms
-			FROM recent_media rm
-			JOIN entity_relation mr ON mr.to_media_id = rm.media_id
-			JOIN entity_relation sr ON sr.from_entity_id = mr.from_entity_id AND sr.to_entity_id IS NOT NULL
-			JOIN entity s ON s.id = sr.to_entity_id
-			JOIN entity_field_text st ON st.entity_id = s.id AND st.field = 'status' AND st.value IN ('Returning Series', 'In Production')
-			WHERE s.library_id IN (`+libIn+`) AND s.trashed_at_ms IS NULL
-			UNION
-			SELECT DISTINCT s.id, s.title, s.library_id, rm.value_ms
-			FROM recent_media rm
-			JOIN entity_relation mr ON mr.to_media_id = rm.media_id
-			JOIN entity s ON s.id = mr.from_entity_id
-			JOIN entity_field_text st ON st.entity_id = s.id AND st.field = 'status' AND st.value IN ('Returning Series', 'In Production')
-			WHERE s.library_id IN (`+libIn+`) AND s.trashed_at_ms IS NULL
-			ORDER BY 1 ASC, 4 ASC
-		`, projArgs...)
-		if err != nil {
-			return nil, err
-		}
-		type showHistory struct {
-			id         EntityID
-			title      string
-			libraryID  LibraryID
-			pastSeen   map[string]bool
-			pastDays   []time.Time
-			futureSeen map[string]bool
-		}
-		shows := map[EntityID]*showHistory{}
-		var showOrder []EntityID
-		for projRows.Next() {
-			var id EntityID
-			var title string
-			var libraryID LibraryID
-			var airMS int64
-			if err := projRows.Scan(&id, &title, &libraryID, &airMS); err != nil {
-				_ = projRows.Close()
-				return nil, err
-			}
-			h, ok := shows[id]
-			if !ok {
-				h = &showHistory{
-					id:         id,
-					title:      title,
-					libraryID:  libraryID,
-					pastSeen:   map[string]bool{},
-					futureSeen: map[string]bool{},
-				}
-				shows[id] = h
-				showOrder = append(showOrder, id)
-			}
-			day := time.UnixMilli(airMS).UTC().Truncate(24 * time.Hour)
-			dayKey := day.Format("2006-01-02")
-			if airMS <= todayEndMS {
-				if !h.pastSeen[dayKey] {
-					h.pastSeen[dayKey] = true
-					h.pastDays = append(h.pastDays, day)
-				}
-			} else {
-				h.futureSeen[dayKey] = true
-			}
-		}
-		if err := projRows.Err(); err != nil {
-			_ = projRows.Close()
-			return nil, err
-		}
-		_ = projRows.Close()
-
-		for _, showID := range showOrder {
-			h := shows[showID]
-			stepDays, ok := inferCadenceDays(h.pastDays, todayUTC)
-			if !ok {
+		entGroups := map[string]*libGroup[[]string]{}
+		var entKeys []string
+		for _, libID := range visible {
+			fields := dedupeStrings(rules[libID].EntityDateFields)
+			if len(fields) == 0 {
 				continue
 			}
-			next := h.pastDays[len(h.pastDays)-1].AddDate(0, 0, stepDays)
-			for !next.After(todayUTC) {
-				next = next.AddDate(0, 0, stepDays)
+			key := strings.Join(fields, "\x00")
+			g, ok := entGroups[key]
+			if !ok {
+				g = &libGroup[[]string]{spec: fields}
+				entGroups[key] = g
+				entKeys = append(entKeys, key)
 			}
-			projected := 0
-			for !next.After(toDay) && projected < 4 {
-				dayKey := next.Format("2006-01-02")
-				if !h.futureSeen[dayKey] {
-					if !next.Before(fromDay) {
-						entries = append(entries, calEntry{
-							sortMS:   next.UnixMilli(),
-							kindRank: 2,
-							item: SourceItem{
-								ID:         MediaID(h.id),
-								Kind:       "entity",
-								Title:      h.title,
-								LibraryID:  h.libraryID,
-								MediaClass: MediaClassVideo,
-								Subtitle:   map[string]string{"en": dayKey + "|expected"},
-							},
-						})
-					}
-					projected++
-				}
-				next = next.AddDate(0, 0, stepDays)
+			g.libs = append(g.libs, libID)
+		}
+		slices.Sort(entKeys)
+		for _, key := range entKeys {
+			g := entGroups[key]
+			groupEntries, err := s.calendarEntityGroupSQL(ctx, g.libs, g.spec, futureLoMS, toMS)
+			if err != nil {
+				return nil, err
 			}
+			entries = append(entries, groupEntries...)
+		}
+	}
+
+	// c) Projected Coming-Soon entries for Libraries whose plugin declares Projection.
+	if toMS > todayEndMS {
+		projGroups := map[string]*libGroup[*CalendarProjectionRule]{}
+		var projKeys []string
+		for _, libID := range visible {
+			proj := rules[libID].Projection
+			if proj == nil || proj.StatusField == "" || len(proj.ActiveStatuses) == 0 || proj.DateField == "" {
+				continue
+			}
+			lookback := proj.LookbackDays
+			if lookback <= 0 {
+				lookback = 28
+			}
+			maxFuture := proj.MaxFuture
+			if maxFuture <= 0 {
+				maxFuture = 4
+			}
+			norm := CalendarProjectionRule{
+				StatusField:    proj.StatusField,
+				ActiveStatuses: dedupeStrings(proj.ActiveStatuses),
+				DateField:      proj.DateField,
+				LookbackDays:   lookback,
+				MaxFuture:      maxFuture,
+			}
+			if len(norm.ActiveStatuses) == 0 {
+				continue
+			}
+			key := fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s", norm.StatusField, norm.DateField, norm.LookbackDays, norm.MaxFuture, strings.Join(norm.ActiveStatuses, "\x01"))
+			g, ok := projGroups[key]
+			if !ok {
+				spec := norm
+				g = &libGroup[*CalendarProjectionRule]{spec: &spec}
+				projGroups[key] = g
+				projKeys = append(projKeys, key)
+			}
+			g.libs = append(g.libs, libID)
+		}
+		slices.Sort(projKeys)
+		for _, key := range projKeys {
+			g := projGroups[key]
+			groupEntries, err := s.calendarProjectionGroupSQL(ctx, g.libs, g.spec, todayUTC, todayEndMS, fromDay, toDay, toMS)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, groupEntries...)
 		}
 	}
 
@@ -3434,6 +3340,304 @@ func (s *Store) calendarItemsSQL(ctx context.Context, filter LibraryFilter, quer
 		items = append(items, entry.item)
 	}
 	return items, nil
+}
+
+func (s *Store) calendarMediaGroupSQL(
+	ctx context.Context,
+	libs []LibraryID,
+	dateFields []string,
+	fromMS, toMS, todayEndMS int64,
+	entityFilter *EntityFilter,
+	filterClause string,
+	filterArgs []any,
+	certClause string,
+	certArgs []any,
+) ([]calEntry, error) {
+	libIn := sqlPlaceholders(len(libs))
+	libArgs := make([]any, len(libs))
+	for i, id := range libs {
+		libArgs[i] = id
+	}
+	entityClause, entityArgs := entityRelationFilterSQL(entityFilter, libs, false)
+
+	cteParts := make([]string, len(dateFields))
+	var cteArgs []any
+	for i, field := range dateFields {
+		if i == 0 {
+			cteParts[i] = `SELECT media_id, value_ms FROM media_field_date WHERE field = ? AND value_ms BETWEEN ? AND ?`
+			cteArgs = append(cteArgs, field, fromMS, toMS)
+			continue
+		}
+		prevIn := sqlPlaceholders(i)
+		cteParts[i] = `SELECT d.media_id, d.value_ms FROM media_field_date d WHERE d.field = ? AND d.value_ms BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM media_field_date prev WHERE prev.media_id = d.media_id AND prev.field IN (` + prevIn + `))`
+		cteArgs = append(cteArgs, field, fromMS, toMS)
+		for _, prev := range dateFields[:i] {
+			cteArgs = append(cteArgs, prev)
+		}
+	}
+
+	mediaArgs := make([]any, 0, len(cteArgs)+len(libArgs)+len(filterArgs)+len(entityArgs)+len(certArgs))
+	mediaArgs = append(mediaArgs, cteArgs...)
+	mediaArgs = append(mediaArgs, libArgs...)
+	mediaArgs = append(mediaArgs, filterArgs...)
+	mediaArgs = append(mediaArgs, entityArgs...)
+	mediaArgs = append(mediaArgs, certArgs...)
+
+	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
+	mediaRows, err := s.catalogR.QueryContext(ctx, `
+		WITH dated AS (`+strings.Join(cteParts, "\n\t\t\tUNION ALL\n\t\t\t")+`)
+		SELECT m.id, m.title, m.library_id, m.duration_seconds, dated.value_ms AS aired_ms
+		FROM dated
+		JOIN media m ON m.id = dated.media_id
+		WHERE m.library_id IN (`+libIn+`)
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+filterClause+entityClause+certClause+`
+		ORDER BY aired_ms ASC, m.rowid ASC
+	`, mediaArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = mediaRows.Close() }()
+
+	var entries []calEntry
+	for mediaRows.Next() {
+		var id MediaID
+		var title string
+		var libraryID LibraryID
+		var durationSeconds int
+		var airedMS int64
+		if err := mediaRows.Scan(&id, &title, &libraryID, &durationSeconds, &airedMS); err != nil {
+			return nil, err
+		}
+		dateKey := time.UnixMilli(airedMS).UTC().Format("2006-01-02")
+		status := "aired"
+		if airedMS > todayEndMS {
+			status = "upcoming"
+		}
+		entries = append(entries, calEntry{
+			sortMS:   airedMS,
+			kindRank: 0,
+			item: SourceItem{
+				ID:        id,
+				Kind:      "media",
+				Title:     title,
+				LibraryID: libraryID,
+				Summary:   mediaDurationSummary(durationSeconds),
+				Subtitle:  map[string]string{"en": dateKey + "|" + status},
+			},
+		})
+	}
+	if err := mediaRows.Err(); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func (s *Store) calendarEntityGroupSQL(
+	ctx context.Context,
+	libs []LibraryID,
+	entityDateFields []string,
+	futureLoMS, toMS int64,
+) ([]calEntry, error) {
+	libIn := sqlPlaceholders(len(libs))
+	fieldIn := sqlPlaceholders(len(entityDateFields))
+	entArgs := make([]any, 0, len(entityDateFields)+2+len(libs))
+	for _, f := range entityDateFields {
+		entArgs = append(entArgs, f)
+	}
+	entArgs = append(entArgs, futureLoMS, toMS)
+	for _, id := range libs {
+		entArgs = append(entArgs, id)
+	}
+	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
+	entRows, err := s.catalogR.QueryContext(ctx, `
+		SELECT e.id, e.title, e.library_id, MIN(fd.value_ms) AS air_ms
+		FROM entity e
+		JOIN entity_field_date fd ON fd.entity_id = e.id AND fd.field IN (`+fieldIn+`)
+		WHERE fd.value_ms BETWEEN ? AND ?
+		  AND e.library_id IN (`+libIn+`)
+		  AND e.trashed_at_ms IS NULL
+		GROUP BY e.id
+		ORDER BY air_ms ASC, e.title ASC
+	`, entArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = entRows.Close() }()
+
+	var entries []calEntry
+	for entRows.Next() {
+		var id EntityID
+		var title string
+		var libraryID LibraryID
+		var airMS int64
+		if err := entRows.Scan(&id, &title, &libraryID, &airMS); err != nil {
+			return nil, err
+		}
+		dateKey := time.UnixMilli(airMS).UTC().Format("2006-01-02")
+		entries = append(entries, calEntry{
+			sortMS:   airMS,
+			kindRank: 1,
+			item: SourceItem{
+				ID:        MediaID(id),
+				Kind:      "entity",
+				Title:     title,
+				LibraryID: libraryID,
+				Subtitle:  map[string]string{"en": dateKey + "|upcoming"},
+			},
+		})
+	}
+	if err := entRows.Err(); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func (s *Store) calendarProjectionGroupSQL(
+	ctx context.Context,
+	libs []LibraryID,
+	proj *CalendarProjectionRule,
+	todayUTC time.Time,
+	todayEndMS int64,
+	fromDay, toDay time.Time,
+	toMS int64,
+) ([]calEntry, error) {
+	libIn := sqlPlaceholders(len(libs))
+	statusIn := sqlPlaceholders(len(proj.ActiveStatuses))
+	recentLoMS := todayUTC.AddDate(0, 0, -proj.LookbackDays).UnixMilli()
+
+	libArgs := make([]any, len(libs))
+	for i, id := range libs {
+		libArgs[i] = id
+	}
+	statusArgs := make([]any, 0, 1+len(proj.ActiveStatuses))
+	statusArgs = append(statusArgs, proj.StatusField)
+	for _, st := range proj.ActiveStatuses {
+		statusArgs = append(statusArgs, st)
+	}
+
+	projArgs := make([]any, 0, 3+3*len(libs)+2*len(statusArgs))
+	projArgs = append(projArgs, proj.DateField, recentLoMS, toMS)
+	projArgs = append(projArgs, libArgs...)
+	projArgs = append(projArgs, statusArgs...)
+	projArgs = append(projArgs, libArgs...)
+	projArgs = append(projArgs, statusArgs...)
+	projArgs = append(projArgs, libArgs...)
+
+	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.
+	projRows, err := s.catalogR.QueryContext(ctx, `
+		WITH recent_media AS (
+			SELECT md.media_id, md.value_ms
+			FROM media_field_date md
+			JOIN media m ON m.id = md.media_id
+			WHERE md.field = ?
+			  AND md.value_ms BETWEEN ? AND ?
+			  AND m.library_id IN (`+libIn+`)
+			  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+			  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
+			       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))
+		)
+		SELECT DISTINCT s.id, s.title, s.library_id, rm.value_ms
+		FROM recent_media rm
+		JOIN entity_relation mr ON mr.to_media_id = rm.media_id
+		JOIN entity_relation sr ON sr.from_entity_id = mr.from_entity_id AND sr.to_entity_id IS NOT NULL
+		JOIN entity s ON s.id = sr.to_entity_id
+		JOIN entity_field_text st ON st.entity_id = s.id AND st.field = ? AND st.value IN (`+statusIn+`)
+		WHERE s.library_id IN (`+libIn+`) AND s.trashed_at_ms IS NULL
+		UNION
+		SELECT DISTINCT s.id, s.title, s.library_id, rm.value_ms
+		FROM recent_media rm
+		JOIN entity_relation mr ON mr.to_media_id = rm.media_id
+		JOIN entity s ON s.id = mr.from_entity_id
+		JOIN entity_field_text st ON st.entity_id = s.id AND st.field = ? AND st.value IN (`+statusIn+`)
+		WHERE s.library_id IN (`+libIn+`) AND s.trashed_at_ms IS NULL
+		ORDER BY 1 ASC, 4 ASC
+	`, projArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = projRows.Close() }()
+
+	type showHistory struct {
+		id         EntityID
+		title      string
+		libraryID  LibraryID
+		pastSeen   map[string]bool
+		pastDays   []time.Time
+		futureSeen map[string]bool
+	}
+	shows := map[EntityID]*showHistory{}
+	var showOrder []EntityID
+	for projRows.Next() {
+		var id EntityID
+		var title string
+		var libraryID LibraryID
+		var airMS int64
+		if err := projRows.Scan(&id, &title, &libraryID, &airMS); err != nil {
+			return nil, err
+		}
+		h, ok := shows[id]
+		if !ok {
+			h = &showHistory{
+				id:         id,
+				title:      title,
+				libraryID:  libraryID,
+				pastSeen:   map[string]bool{},
+				futureSeen: map[string]bool{},
+			}
+			shows[id] = h
+			showOrder = append(showOrder, id)
+		}
+		day := time.UnixMilli(airMS).UTC().Truncate(24 * time.Hour)
+		dayKey := day.Format("2006-01-02")
+		if airMS <= todayEndMS {
+			if !h.pastSeen[dayKey] {
+				h.pastSeen[dayKey] = true
+				h.pastDays = append(h.pastDays, day)
+			}
+		} else {
+			h.futureSeen[dayKey] = true
+		}
+	}
+	if err := projRows.Err(); err != nil {
+		return nil, err
+	}
+
+	var entries []calEntry
+	for _, showID := range showOrder {
+		h := shows[showID]
+		stepDays, ok := inferCadenceDays(h.pastDays, todayUTC)
+		if !ok {
+			continue
+		}
+		next := h.pastDays[len(h.pastDays)-1].AddDate(0, 0, stepDays)
+		for !next.After(todayUTC) {
+			next = next.AddDate(0, 0, stepDays)
+		}
+		projected := 0
+		for !next.After(toDay) && projected < proj.MaxFuture {
+			dayKey := next.Format("2006-01-02")
+			if !h.futureSeen[dayKey] {
+				if !next.Before(fromDay) {
+					entries = append(entries, calEntry{
+						sortMS:   next.UnixMilli(),
+						kindRank: 2,
+						item: SourceItem{
+							ID:        MediaID(h.id),
+							Kind:      "entity",
+							Title:     h.title,
+							LibraryID: h.libraryID,
+							Subtitle:  map[string]string{"en": dayKey + "|expected"},
+						},
+					})
+				}
+				projected++
+			}
+			next = next.AddDate(0, 0, stepDays)
+		}
+	}
+	return entries, nil
 }
 
 func (s *Store) onThisDayItemsSQL(ctx context.Context, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {

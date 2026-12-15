@@ -1188,3 +1188,98 @@ func TestDefaultTitlesCarryEveryShippedLocale(t *testing.T) {
 		}
 	}
 }
+
+func TestLibrarySummaryCalendarDeclaration(t *testing.T) {
+	st := storetest.Open(t)
+	registry, err := plugintest.Registry([]plugin.Bundle{
+		{
+			ID:           "calon",
+			DisplayName:  plugin.L("Cal On"),
+			MediaLabel:   plugin.L("Episode"),
+			MediaClasses: []string{"video"},
+			Calendar: &plugin.CalendarSpec{
+				Enabled:          true,
+				DateFields:       []string{"air-date"},
+				DefaultSelected:  true,
+				GroupByContainer: true,
+				ArtworkSlot:      "poster",
+				CardStyle:        "episode",
+				Label:            plugin.LocaleString{"en": "Airings", "fr": "Diffusions"},
+				Projection: &plugin.CalendarProjectionSpec{
+					StatusField:    "status",
+					ActiveStatuses: []string{"Active"},
+					DateField:      "air-date",
+					ExpectedLabel:  plugin.LocaleString{"en": "Expected", "fr": "Prévu"},
+				},
+			},
+			Layouts: []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+		{
+			ID:           "caloff",
+			DisplayName:  plugin.L("Cal Off"),
+			MediaLabel:   plugin.L("Item"),
+			MediaClasses: []string{"image"},
+			Calendar:     &plugin.CalendarSpec{Enabled: false},
+			Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+		{
+			ID:           "calnil",
+			DisplayName:  plugin.L("Cal Nil"),
+			MediaLabel:   plugin.L("Item"),
+			MediaClasses: []string{"audio"},
+			Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, entry := range []struct {
+		title  string
+		plugin string
+	}{
+		{"Shows", "calon"},
+		{"Photos", "caloff"},
+		{"Audio", "calnil"},
+	} {
+		if _, err := st.CreateLibrary(ctx, entry.title, false, entry.plugin, "profile-default"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := NewService(st, func() time.Time { return time.Unix(0, 0).UTC() }, registry)
+	scope, err := auth.NewService(st).Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := service.Document(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]LibrarySummary{}
+	for _, lib := range doc.Libraries {
+		byTitle[lib.Title] = lib
+	}
+	on := byTitle["Shows"]
+	if on.Calendar == nil || !on.Calendar.Enabled || !on.Calendar.DefaultSelected || !on.Calendar.GroupByContainer {
+		t.Fatalf("Shows Calendar = %+v, want enabled/defaultSelected/groupByContainer", on.Calendar)
+	}
+	if on.Calendar.ArtworkSlot != "poster" || on.Calendar.CardStyle != "episode" {
+		t.Fatalf("Shows Calendar slot/style = %+v", on.Calendar)
+	}
+	if on.Calendar.Label.Resolve("fr") != "Diffusions" || on.Calendar.ExpectedLabel.Resolve("fr") != "Prévu" {
+		t.Fatalf("Shows Calendar labels = %+v", on.Calendar)
+	}
+	if off := byTitle["Photos"]; off.Calendar != nil {
+		t.Fatalf("Photos Calendar = %+v, want nil when Enabled=false", off.Calendar)
+	}
+	if absent := byTitle["Audio"]; absent.Calendar != nil {
+		t.Fatalf("Audio Calendar = %+v, want nil when Bundle.Calendar=nil", absent.Calendar)
+	}
+	wireOff, err := json.Marshal(byTitle["Photos"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wireOff), `"calendar"`) {
+		t.Fatalf("disabled calendar library serialized calendar key: %s", wireOff)
+	}
+}

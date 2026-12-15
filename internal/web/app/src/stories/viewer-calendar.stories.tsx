@@ -16,8 +16,38 @@ type Story = StoryObj<typeof AirCalendar>;
 const TODAY = new Date(Date.UTC(2026, 11, 15));
 
 const LIBRARIES: LibrarySummary[] = [
-  { id: "library-tv", title: "TV", pluginID: "tv", previewClips: false },
-  { id: "library-films", title: "Films", pluginID: "films", previewClips: false },
+  {
+    id: "library-tv",
+    title: "TV",
+    pluginID: "filmtv",
+    previewClips: false,
+    icon: "tv",
+    calendar: {
+      enabled: true,
+      defaultSelected: true,
+      groupByContainer: true,
+      artworkSlot: "poster",
+      cardStyle: "episode",
+      label: "Airings & Releases",
+      expectedLabel: "Expected",
+    },
+  },
+  {
+    id: "library-films",
+    title: "Films",
+    pluginID: "filmtv",
+    previewClips: false,
+    icon: "film",
+    calendar: {
+      enabled: true,
+      defaultSelected: true,
+      groupByContainer: true,
+      artworkSlot: "poster",
+      cardStyle: "episode",
+      label: "Airings & Releases",
+      expectedLabel: "Expected",
+    },
+  },
 ];
 
 const SEVERANCE_POSTER = createPosterSvgDataUri("Severance", "TV Series", "show-severance");

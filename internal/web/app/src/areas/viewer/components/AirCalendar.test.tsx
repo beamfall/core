@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchSourceItems } from "@/lib/graphql";
 import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { AirCalendar, clearCalendarCache, parseCalendarEntry } from "./AirCalendar";
+import {
+  AirCalendar,
+  clearCalendarCache,
+  defaultCalendarLibraryID,
+  parseCalendarEntry,
+  selectableCalendarLibraries,
+} from "./AirCalendar";
 
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
@@ -457,5 +463,142 @@ describe("AirCalendar", () => {
     expect(
       within(inspector).getByRole("heading", { name: /December 16, 2026/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("AirCalendar plugin-declared metadata", () => {
+  const pluginLibs: LibrarySummary[] = [
+    {
+      id: "library-films",
+      title: "Films",
+      pluginID: "filmtv",
+      previewClips: false,
+      calendar: {
+        enabled: true,
+        defaultSelected: true,
+        groupByContainer: true,
+        artworkSlot: "poster",
+        cardStyle: "episode",
+        expectedLabel: "Expected",
+      },
+    },
+    {
+      id: "library-tv",
+      title: "TV",
+      pluginID: "filmtv",
+      previewClips: false,
+      icon: "tv",
+      calendar: {
+        enabled: true,
+        defaultSelected: true,
+        groupByContainer: true,
+        artworkSlot: "poster",
+        cardStyle: "episode",
+        expectedLabel: "Projected",
+      },
+    },
+    {
+      id: "library-music",
+      title: "Music",
+      pluginID: "music",
+      previewClips: false,
+      calendar: {
+        enabled: true,
+        groupByContainer: true,
+        artworkSlot: "square",
+        cardStyle: "release",
+      },
+    },
+    {
+      id: "library-photos",
+      title: "Photos",
+      pluginID: "photos",
+      previewClips: false,
+      calendar: { enabled: false },
+    },
+    {
+      id: "library-archive",
+      title: "Archive",
+      pluginID: "archive",
+      previewClips: false,
+    },
+  ];
+
+  it("filters selectable libraries and picks defaultSelected preferring TV", () => {
+    const selectable = selectableCalendarLibraries(pluginLibs);
+    expect(selectable.map((l) => l.id)).toEqual(["library-films", "library-tv", "library-music"]);
+    expect(defaultCalendarLibraryID(pluginLibs, "en")).toBe("library-tv");
+
+    // Single non-TV defaultSelected picks that library.
+    const singlePreferred: LibrarySummary[] = [
+      {
+        id: "library-shows",
+        title: "Series",
+        pluginID: "filmtv",
+        previewClips: false,
+        calendar: { enabled: true, defaultSelected: true },
+      },
+      pluginLibs[2],
+    ];
+    expect(defaultCalendarLibraryID(singlePreferred, "en")).toBe("library-shows");
+
+    // No defaultSelected falls back to All Libraries ("").
+    expect(defaultCalendarLibraryID([pluginLibs[2]], "en")).toBe("");
+  });
+
+  it("renders square artworkSlot, release cardStyle, and custom expectedLabel", () => {
+    const items: SourceItem[] = [
+      {
+        id: "track-1",
+        kind: "media",
+        libraryID: "library-music",
+        mediaClass: "video",
+        title: "Track 1",
+        subtitle: { en: "2026-12-15|aired" },
+        container: { id: "album-1", title: "New Album" },
+      },
+      {
+        id: "show-projected",
+        kind: "entity",
+        libraryID: "library-tv",
+        mediaClass: "video",
+        title: "Severance",
+        subtitle: { en: "2026-12-16|expected" },
+      },
+    ];
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MemoryRouter>
+          <AirCalendar
+            items={items}
+            libraries={pluginLibs}
+            defaultLibraryID=""
+            initialView="agenda"
+            today={TODAY}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    // Library filter dropdown excludes Photos (disabled) and Archive (absent alongside calendar metadata).
+    const select = screen.getByRole("combobox");
+    const optionValues = within(select)
+      .getAllByRole("option")
+      .map((o) => (o as HTMLOptionElement).value);
+    expect(optionValues).toEqual(["", "library-films", "library-tv", "library-music"]);
+
+    // Music card uses square artworkSlot (even if mediaClass was video) and release cardStyle.
+    const albumTitle = screen.getByText("New Album");
+    const musicCard = albumTitle.closest("article");
+    expect(musicCard).toHaveAttribute("data-artwork-slot", "square");
+    expect(musicCard).toHaveAttribute("data-card-style", "release");
+    expect(musicCard?.querySelector(".bf-cal-poster")).toHaveClass("is-square");
+    expect(
+      within(musicCard as HTMLElement).getByRole("link", { name: "Details" }),
+    ).toBeInTheDocument();
+
+    // TV expected item renders custom expectedLabel ("Projected").
+    expect(screen.getByText("Projected")).toBeInTheDocument();
   });
 });

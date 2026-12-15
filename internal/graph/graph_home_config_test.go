@@ -461,6 +461,24 @@ func TestCalendarGraphHydratesMediaAndEntities(t *testing.T) {
 		Version:     "0.1.0",
 		DisplayName: plugin.L("Cal Kit"),
 		MediaLabel:  plugin.L("Episode"),
+		Calendar: &plugin.CalendarSpec{
+			Enabled:          true,
+			DateFields:       []string{"air-date", "release-date"},
+			EntityDateFields: []string{"air-date", "first-air-date", "release-date"},
+			DefaultSelected:  true,
+			GroupByContainer: true,
+			ArtworkSlot:      "poster",
+			CardStyle:        "episode",
+			Label:            plugin.L("Airings & Releases"),
+			Projection: &plugin.CalendarProjectionSpec{
+				StatusField:    "status",
+				ActiveStatuses: []string{"Returning Series", "In Production"},
+				DateField:      "air-date",
+				LookbackDays:   28,
+				MaxFuture:      4,
+				ExpectedLabel:  plugin.L("Expected"),
+			},
+		},
 		MediaSubtitle: []plugin.LocaleString{
 			plugin.L("S{sequence} · E{index}"),
 		},
@@ -540,5 +558,130 @@ func TestCalendarGraphHydratesMediaAndEntities(t *testing.T) {
 	if items[2].Kind != "entity" || items[2].ID != string(showID) ||
 		items[2].Subtitle.Resolve("en") != day0.AddDate(0, 0, 7).Format("2006-01-02")+"|expected" {
 		t.Fatalf("items[2] = %+v, want expected entity for +7d", items[2])
+	}
+}
+
+func TestCalendarGraphPluginOptInAndCustomRules(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	const profile = store.ProfileID("profile-default")
+	optOutBundle := plugin.Bundle{
+		ID:           "optout",
+		Version:      "0.1.0",
+		DisplayName:  plugin.L("Opt Out"),
+		MediaLabel:   plugin.L("Photo"),
+		MediaClasses: []string{"image"},
+		Layouts:      []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	}
+	customBundle := plugin.Bundle{
+		ID:           "customcal",
+		Version:      "0.1.0",
+		DisplayName:  plugin.L("Custom Cal"),
+		MediaLabel:   plugin.L("Issue"),
+		MediaClasses: []string{"audio"},
+		Calendar: &plugin.CalendarSpec{
+			Enabled:          true,
+			DateFields:       []string{"pub-date"},
+			GroupByContainer: true,
+			ArtworkSlot:      "square",
+			CardStyle:        "release",
+			Projection: &plugin.CalendarProjectionSpec{
+				StatusField:    "feed-state",
+				ActiveStatuses: []string{"Active"},
+				DateField:      "pub-date",
+				LookbackDays:   28,
+				MaxFuture:      1,
+			},
+		},
+		EntityKinds: []plugin.EntityKind{
+			{Name: "feed", Archetype: "container", OrderedChildren: true, Relations: []plugin.RelationSpec{
+				{Name: "holds", ToKind: plugin.MediaKindName, Cardinality: "one"},
+			}},
+		},
+		Layouts: []plugin.LayoutSpec{{
+			ID:   "home",
+			Role: "browse",
+			Sections: []plugin.SectionSpec{
+				{ID: "feeds", Kind: "grid", Title: plugin.L("Feeds"), Source: plugin.SourceSpec{Kind: "entity-items", EntityKind: "feed"}},
+			},
+		}},
+	}
+	registry, err := newTestPluginRegistry([]plugin.Bundle{optOutBundle, customBundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	libOut, err := st.CreateLibrary(ctx, "Photos", false, string(optOutBundle.ID), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libIn, err := st.CreateLibrary(ctx, "Feeds", false, string(customBundle.ID), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const feedID = store.EntityID("feed-1")
+	if err := st.UpsertEntity(ctx, store.Entity{
+		ID: feedID, LibraryID: libIn.ID, Kind: "feed", Title: "Daily Feed",
+		Fields: []store.EntityField{{Name: "feed-state", Type: store.EntityFieldText, Text: "Active"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	day0 := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+
+	// Excluded library media with release-date must NOT appear on Calendar.
+	photo, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: libOut.ID, Path: "/photos/p1.jpg", Title: "Photo 1",
+		Container: "jpg", Codec: "jpeg", Class: store.MediaClassImage, ContentFingerprint: "fp-optout-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMediaFields(ctx, photo.ID, []store.MediaField{
+		{Name: "release-date", Type: store.EntityFieldDate, Date: day0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Custom library media with pub-date on -7d and 0d -> 2 aired + 1 projected (+7d) due to MaxFuture=1.
+	for i, d := range []time.Time{day0.AddDate(0, 0, -7), day0} {
+		issue, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+			LibraryID: libIn.ID, Path: "/feeds/i" + string(rune('1'+i)) + ".mp3", Title: "Issue " + string(rune('1'+i)),
+			Container: "mp3", Codec: "mp3", Class: store.MediaClassAudio, ContentFingerprint: "fp-custom-" + string(rune('1'+i)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMediaFields(ctx, issue.ID, []store.MediaField{
+			{Name: "pub-date", Type: store.EntityFieldDate, Date: d},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertEntityRelation(ctx, store.EntityRelation{
+			FromEntityID: feedID, Name: "holds", ToMediaID: issue.ID, SortOrder: new(i + 1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	from := day0.AddDate(0, 0, -10).Format("2006-01-02")
+	to := day0.AddDate(0, 0, 21).Format("2006-01-02")
+	var items []SourceItem
+	execGraph(t, handler, authorizeViewer,
+		`query($val: String!) { sourceItems(kind: "calendar", value: $val, limit: 400) { id kind libraryID title subtitle } }`,
+		map[string]any{"val": from + ".." + to}, "sourceItems", &items)
+
+	if len(items) != 3 {
+		t.Fatalf("calendar items = %+v, want 3 (2 aired + 1 projected from customcal; optout excluded)", items)
+	}
+	for _, it := range items {
+		if it.LibraryID != string(libIn.ID) {
+			t.Fatalf("unexpected libraryID %q in %+v", it.LibraryID, it)
+		}
+	}
+	if items[2].Kind != "entity" || items[2].ID != string(feedID) ||
+		items[2].Subtitle.Resolve("en") != day0.AddDate(0, 0, 7).Format("2006-01-02")+"|expected" {
+		t.Fatalf("items[2] = %+v, want expected projection for +7d", items[2])
 	}
 }

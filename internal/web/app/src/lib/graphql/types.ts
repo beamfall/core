@@ -34,6 +34,17 @@ export interface NavigationManifest {
   theme: Theme;
 }
 
+/** Plugin-declared Calendar configuration for a Library (manifest.LibraryCalendarSummary). */
+export interface LibraryCalendarSummary {
+  enabled: boolean;
+  defaultSelected?: boolean;
+  groupByContainer?: boolean;
+  artworkSlot?: "poster" | "square" | "thumb" | string;
+  cardStyle?: "episode" | "release" | "event" | string;
+  label?: DisplayString;
+  expectedLabel?: DisplayString;
+}
+
 /** A top-level Library row (manifest.LibrarySummary). */
 export interface LibrarySummary {
   id: string;
@@ -44,6 +55,8 @@ export interface LibrarySummary {
   accent?: string;
   /** Library icon name from the fixed vocabulary (see lib/libraryIcons). */
   icon?: string;
+  /** Plugin-declared Calendar settings; omitted when disabled or absent. */
+  calendar?: LibraryCalendarSummary;
 }
 
 /** An allowlisted navigation entry (manifest.NavigationNode). */
